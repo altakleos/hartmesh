@@ -110,4 +110,4 @@ class ServiceQuestionRepository:
         """A person's own questions, for their data download; never the service's opaque state."""
         async with self._sf() as session:
             rows = (await session.execute(select(Row).where(Row.requester_id == user_id).order_by(Row.created_at))).scalars()
-            return [{key: value for key, value in _plain(row).items() if key != "request_state"} for row in rows]
+            return [{key: value for key, value in _plain(row).items() if key not in {"request_state", "connection_binding"}} for row in rows]

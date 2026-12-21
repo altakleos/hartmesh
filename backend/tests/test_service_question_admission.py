@@ -20,9 +20,9 @@ from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.model import UserRow
 
 CHOICES = [
-    {"value": "ALLOW_ONCE", "label": "Allow once", "kind": "once"},
-    {"value": "ALLOW_ALWAYS_ALL", "label": "Always allow", "kind": "always"},
-    {"value": "DENY", "label": "Don't allow", "kind": "decline"},
+    {"value": "ALLOW_THIS_TIME", "label": "Just this time", "kind": "once"},
+    {"value": "ALWAYS_ALLOW_EVERYTHING", "label": "Always for everything", "kind": "always"},
+    {"value": "DENY_REQUEST", "label": "Refuse", "kind": "decline"},
 ]
 
 
@@ -53,14 +53,15 @@ def administrator(monkeypatch):
     return roles
 
 
-async def _question(store, scope="company"):
+async def _question(store, scope="company", *, service_id="mail"):
     return await store.create(
         thread_id="chat",
         run_id="run-1",
         requester_id="ana",
         origin="web",
         server="mail",
-        service_id="mail",
+        service_id=service_id,
+        connection_binding="binding",
         scope=scope,
         vendor="Sample Mail",
         tool="mail_send",
@@ -77,12 +78,12 @@ def _request(user="ana", source="session"):
     return SimpleNamespace(state=SimpleNamespace(auth_source=source, user=SimpleNamespace(id=user)))
 
 
-def _message(request_id, value="ALLOW_ONCE", text="I choose Allow once"):
+def _message(request_id, value="ALLOW_THIS_TIME", text="I choose Just this time"):
     response = {"version": 1, "kind": "human_input_response", "source": "service_question", "request_id": request_id, "response_kind": "option", "option_id": value, "value": value, "requestState": "forged", "arguments": {"to": "y"}}
     return HumanMessage(content=text, additional_kwargs={"hide_from_ui": True, "human_input_response": response, "original_user_content": text})
 
 
-async def _admit(request_id, *, request=None, value="ALLOW_ONCE", metadata=None, instance=None):
+async def _admit(request_id, *, request=None, value="ALLOW_THIS_TIME", metadata=None, instance=None):
     message = _message(request_id, value)
     claim = await admission.admit_answer(request or _request(), "chat", message, metadata=metadata or {}, instance_execution=instance)
     return claim, message
@@ -92,7 +93,7 @@ async def _admit(request_id, *, request=None, value="ALLOW_ONCE", metadata=None,
 async def test_the_asker_is_admitted_and_the_answer_message_carries_no_choice(store, administrator):
     question_id = await _question(store)
     claim, message = await _admit(question_id)
-    assert (claim.question_id, claim.requester_id, claim.choice, claim.choice_label, claim.choice_kind) == (question_id, "ana", "ALLOW_ONCE", "Allow once", "once")
+    assert (claim.question_id, claim.requester_id, claim.choice, claim.choice_label, claim.choice_kind) == (question_id, "ana", "ALLOW_THIS_TIME", "Just this time", "once")
     assert message.content == words.ANSWER_TEXT and "original_user_content" not in message.additional_kwargs
     assert message.additional_kwargs["human_input_response"] == {"version": 1, "kind": "human_input_response", "source": "service_question", "request_id": question_id, "response_kind": "option", "option_id": "answer", "value": "answer"}
 
@@ -108,7 +109,7 @@ async def test_the_asker_is_admitted_and_the_answer_message_carries_no_choice(st
         ({"metadata": {"regenerate_from_message_id": "m"}}, 409),
         ({"metadata": {"replay_kind": "edit"}}, 409),
         ({"value": "NOT_OFFERED"}, 422),
-        ({"value": "ALLOW_ALWAYS_ALL"}, 403),
+        ({"value": "ALWAYS_ALLOW_EVERYTHING"}, 403),
     ],
     ids=["another-person", "token", "internal", "synth", "regenerate", "edit", "not-offered", "always-not-admin"],
 )
@@ -123,10 +124,28 @@ async def test_answers_that_are_refused(store, administrator, change, status):
 @pytest.mark.asyncio
 async def test_a_lasting_pick_for_shared_company_access_is_admin_only_and_free_on_personal_access(store, administrator):
     administrator["ana"] = True
-    claim, _ = await _admit(await _question(store), value="ALLOW_ALWAYS_ALL")
+    claim, _ = await _admit(await _question(store), value="ALWAYS_ALLOW_EVERYTHING")
     assert claim.choice_kind == "always"
     administrator["ana"] = False
-    claim, _ = await _admit(await _question(store, scope="personal"), value="ALLOW_ALWAYS_ALL")
+    claim, _ = await _admit(await _question(store, scope="personal"), value="ALWAYS_ALLOW_EVERYTHING")
+    assert claim.choice_kind == "always"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["address", "personal"], ids=["unknown-credential", "personal-credential"])
+async def test_address_choices_follow_the_credential_owner(store, administrator, scope):
+    question = await _question(store, scope=scope, service_id=None)
+    read = admission.read_service_question.__wrapped__
+    view = await read("chat", question, _request())
+    if scope == "personal":
+        assert view["withheld"] == 0
+    else:
+        assert view["withheld"] == 1
+        with pytest.raises(HTTPException) as refused:
+            await _admit(question, value="ALWAYS_ALLOW_EVERYTHING")
+        assert refused.value.status_code == 403
+        administrator["ana"] = True
+    claim, _ = await _admit(question, value="ALWAYS_ALLOW_EVERYTHING")
     assert claim.choice_kind == "always"
 
 
@@ -148,7 +167,7 @@ async def test_the_route_shows_text_to_the_requester_and_a_name_to_others(store,
         session.add(UserRow(id="ana", email="ana@example.test", display_name="Ana"))
     read = admission.read_service_question.__wrapped__
     mine = await read("chat", question_id, _request())
-    assert [choice["value"] for choice in mine["choices"]] == ["ALLOW_ONCE", "DENY"] and mine["withheld"] == 1 and mine["message"] == "m"
+    assert [choice["value"] for choice in mine["choices"]] == ["ALLOW_THIS_TIME", "DENY_REQUEST"] and mine["withheld"] == 1 and mine["message"] == "m"
     administrator["ana"] = True
     assert [choice["value"] for choice in (await read("chat", question_id, _request()))["choices"]] == [choice["value"] for choice in CHOICES]
     other = await read("chat", question_id, _request(user="ben"))

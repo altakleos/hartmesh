@@ -1769,7 +1769,7 @@ async def test_account_export_carries_telegram_json_without_tokens_or_bodies(tmp
 @pytest.mark.anyio
 async def test_account_export_carries_the_questions_services_asked_the_person(tmp_path, monkeypatch) -> None:
     deployment = _Deployment(tmp_path, monkeypatch)
-    rows = [{"id": "q", "thread_id": "t", "vendor": "records", "state": "answered", "choice": "ALLOW_ONCE", "form": None}]
+    rows = [{"id": "q", "thread_id": "t", "vendor": "records", "state": "answered", "choice": "ALLOW_THIS_TIME", "form": None}]
     asked: list[str] = []
 
     async def questions(user_id: str) -> list:

@@ -72,7 +72,8 @@ def test_the_card_carries_ids_and_only_the_asker_reads_the_question(gateway, ask
         assert MARKER not in json.dumps(stored) and "opaque-state" not in json.dumps(stored)
     question = asked.person.client.get(f"{asked.person.thread}/service-questions/{asked.request_id}").json()
     assert question["state"] == "open" and MARKER in question["message"] and question["vendor"] == "records"
-    assert [choice["value"] for choice in question["choices"]] == [value for value, _ in FOUR]
+    assert question["scope"] == "company"
+    assert [choice["value"] for choice in question["choices"]] == [value for value, _ in FOUR if question["administrator"] or "ALWAYS" not in value]
     assert "request_state" not in question and "opaque-state" not in json.dumps(question)
 
     stranger = _person(gateway)
@@ -85,32 +86,32 @@ def test_the_question_text_and_state_reach_no_stored_or_logged_surface(gateway, 
     person = _person(gateway)
     first = _wait(person, _run_body(ASK))
     request_id = first.json()["messages"][-1]["artifact"]["human_input"]["request_id"]
-    _wait(person, answer_body(request_id, "ALLOW_ONCE"))
+    _wait(person, answer_body(request_id, "ALLOW_THIS_TIME"))
     surfaces = {"wait": first.text, "state": person.client.get(person.thread + "/state").text, "feed": person.client.get(person.thread + "/messages/page").text, "export": person.client.get(person.thread + "/export").text}
     for run in person.client.get(person.thread + "/runs").json():
         surfaces["events " + run["run_id"]] = person.client.get(f"{person.thread}/runs/{run['run_id']}/events").text
     surfaces["log"] = "\n".join(record.getMessage() for record in caplog.records)
     for name, text in surfaces.items():
-        assert MARKER not in text and "opaque-state" not in text and "Always allow every tool" not in text, name
+        assert MARKER not in text and "opaque-state" not in text and "Always for everything" not in text, name
     person.client.close()
 
 
 def test_an_answer_is_replayed_once_and_the_model_reads_the_result_not_the_answer(gateway, asked, asking):
-    response = _wait(asked.person, answer_body(asked.request_id, "ALLOW_ONCE", text="I pick ALLOW_ONCE, Allow once"))
+    response = _wait(asked.person, answer_body(asked.request_id, "ALLOW_THIS_TIME", text="I pick ALLOW_THIS_TIME, Just this time"))
     assert response.is_success, response.text
-    assert asking.replays[0]["inputResponses"]["approval"]["content"] == {"decision": "ALLOW_ONCE"}
-    assert response.json()["messages"][-1]["content"].endswith("done:ALLOW_ONCE")
+    assert asking.replays[0]["inputResponses"]["approval"]["content"] == {"decision": "ALLOW_THIS_TIME"}
+    assert response.json()["messages"][-1]["content"].endswith("done:ALLOW_THIS_TIME")
     given = SEEN[-1]
     hidden = [message for message in given if getattr(message, "additional_kwargs", {}).get("human_input_response")]
     [answer] = [message.text for message in hidden]
-    assert words.ANSWER_TEXT in answer and "ALLOW_ONCE" not in answer and "pick" not in answer
+    assert words.ANSWER_TEXT in answer and "ALLOW_THIS_TIME" not in answer and "pick" not in answer
     assert hidden[0].additional_kwargs["human_input_response"]["option_id"] == "answer"
-    assert "Allow once" not in json.dumps([message.model_dump() for message in given if message.type == "human"], default=str)
+    assert "Just this time" not in json.dumps([message.model_dump() for message in given if message.type == "human"], default=str)
 
     question = asked.person.client.get(f"{asked.person.thread}/service-questions/{asked.request_id}").json()
-    assert question["state"] == "answered" and question["outcome"] == {"kind": "once", "label": "Allow once"} and "message" not in question
+    assert question["state"] == "answered" and question["outcome"] == {"kind": "once", "label": "Just this time"} and "message" not in question
 
-    again = _wait(asked.person, answer_body(asked.request_id, "ALLOW_ONCE"))
+    again = _wait(asked.person, answer_body(asked.request_id, "ALLOW_THIS_TIME"))
     assert again.status_code == 409 and len(asking.replays) == 1
 
 
@@ -118,8 +119,8 @@ def test_an_answer_is_replayed_once_and_the_model_reads_the_result_not_the_answe
     ("change", "status"),
     [
         (lambda card: answer_body(card["request_id"], "NOT_OFFERED"), 422),
-        (lambda card: answer_body(uuid.uuid4().hex, "ALLOW_ONCE"), 409),
-        (lambda card: {**answer_body(card["request_id"], "ALLOW_ONCE"), "metadata": {"regenerate_from_message_id": "m", "replay_kind": "edit"}}, 409),
+        (lambda card: answer_body(uuid.uuid4().hex, "ALLOW_THIS_TIME"), 409),
+        (lambda card: {**answer_body(card["request_id"], "ALLOW_THIS_TIME"), "metadata": {"regenerate_from_message_id": "m", "replay_kind": "edit"}}, 409),
     ],
     ids=["value-not-offered", "unknown-question", "replay"],
 )
@@ -130,15 +131,27 @@ def test_answers_that_are_not_admitted_send_nothing(gateway, asked, asking, chan
     assert asked.person.client.get(f"{asked.person.thread}/service-questions/{asked.request_id}").json()["state"] == "open"
 
 
-def test_always_on_an_address_connection_is_the_askers_choice(gateway, asked, asking):
-    response = _wait(asked.person, answer_body(asked.request_id, "ALLOW_ALWAYS_TOOL"))
+@pytest.mark.parametrize("administrator", [False, True])
+def test_an_address_configured_for_everyone_limits_lasting_choices_to_administrators(gateway, asked, asking, administrator, monkeypatch):
+    async def role(request):
+        return administrator
+
+    monkeypatch.setattr("app.gateway.deps.is_admin_user", role)
+    question = asked.person.client.get(f"{asked.person.thread}/service-questions/{asked.request_id}").json()
+    assert question["scope"] == "company"
+    assert question["withheld"] == (0 if administrator else 2)
+    response = _wait(asked.person, answer_body(asked.request_id, "ALWAYS_ALLOW_ACTION"))
+    if not administrator:
+        assert response.status_code == 403
+        assert asking.replays == []
+        return
     assert response.is_success, response.text
-    assert asking.replays[0]["inputResponses"]["approval"]["content"] == {"decision": "ALLOW_ALWAYS_TOOL"}
+    assert asking.replays[0]["inputResponses"]["approval"]["content"] == {"decision": "ALWAYS_ALLOW_ACTION"}
 
 
 def test_another_person_cannot_answer(gateway, asked, asking):
     stranger = _person(gateway)
-    response = stranger.client.post(asked.person.thread + "/runs/wait", json=answer_body(asked.request_id, "ALLOW_ONCE"))
+    response = stranger.client.post(asked.person.thread + "/runs/wait", json=answer_body(asked.request_id, "ALLOW_THIS_TIME"))
     assert response.status_code in {403, 404}
     assert asking.replays == []
 
@@ -150,7 +163,7 @@ def test_writing_on_ends_the_open_question_for_good(gateway, asked, asking):
     assert question["state"] == "not_answered" and "message" not in question
     card = next(message for message in SEEN[-1] if message.type == "tool")
     assert words.NOT_ANSWERED.replace("{vendor}", "records") in card.text
-    assert _wait(asked.person, answer_body(asked.request_id, "ALLOW_ONCE")).status_code == 409
+    assert _wait(asked.person, answer_body(asked.request_id, "ALLOW_THIS_TIME")).status_code == 409
     assert asking.replays == []
 
 
@@ -158,7 +171,7 @@ def test_a_token_run_has_nobody_there_and_a_token_cannot_answer(gateway, asked, 
     created = asked.person.client.post("/api/v1/auth/pats", json={"name": "script", "scopes": ["threads:read", "threads:write", "runs:create", "runs:read"]})
     assert created.status_code == 201, created.text
     with httpx.Client(base_url=gateway.loopback_url, timeout=60, headers={"Authorization": f"Bearer {created.json()['token']}"}) as api:
-        refused = api.post(asked.person.thread + "/runs/wait", json=answer_body(asked.request_id, "ALLOW_ONCE"))
+        refused = api.post(asked.person.thread + "/runs/wait", json=answer_body(asked.request_id, "ALLOW_THIS_TIME"))
         assert refused.status_code == 403, refused.text
         thread_id = str(uuid.uuid4())
         assert api.post("/api/threads", json={"thread_id": thread_id, "metadata": {}}).status_code == 200

@@ -95,7 +95,7 @@ async def admit_answer(request: Request, thread_id: str, message: Any, *, metada
     choice = next((choice for choice in row["form"]["choices"] if choice["value"] == value), None)
     if choice is None:
         raise HTTPException(422, "Choose one of the question's choices.")
-    if choice["kind"] == "always" and row["scope"] == "company" and not await is_admin_user(request):
+    if choice["kind"] == "always" and row["scope"] != "personal" and not await is_admin_user(request):
         raise HTTPException(403, "This choice is limited to administrators.")
     message.content = ANSWER_TEXT
     message.additional_kwargs.pop("original_user_content", None)
@@ -146,6 +146,6 @@ async def read_service_question(thread_id: ThreadId, request_id: str, request: R
     view: dict[str, Any] = {"request_id": row["id"], "state": row["state"], "vendor": row["vendor"], "service_id": row["service_id"], "scope": row["scope"], "round": row["round"], "administrator": administrator, "outcome": _outcome(row)}
     if pending and row["form"]:
         form = row["form"]
-        offered = [choice for choice in form["choices"] if administrator or row["scope"] != "company" or choice["kind"] != "always"]
+        offered = [choice for choice in form["choices"] if administrator or row["scope"] == "personal" or choice["kind"] != "always"]
         view.update(title=form["title"], message=form["message"], choices=offered, withheld=len(form["choices"]) - len(offered))
     return view

@@ -1,7 +1,6 @@
 """A scripted MCP tool that asks the person first, for ``EndpointStub.tool_answers``.
 
-The first call (no ``requestState``) answers ``resultType: "input_required"``
-with a form of one listed-values field, if the call's ``_meta`` carries the
+The initial reply asks for a choice from a list if ``_meta`` carries the
 elicitation capability; otherwise it answers JSON-RPC ``-32021``. A replay must repeat the
 first call's name and arguments and carry the last ``requestState``; it then
 answers as ``then`` says: ``"complete"``, ``"ask"`` (another round),
@@ -18,8 +17,8 @@ from typing import Any
 
 CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities"
 MARKER = "zq-unique-form-marker-7731"
-TWO = [("ALLOW_ONCE", "Allow once"), ("DENY", "Don't allow")]
-FOUR = [("ALLOW_ONCE", "Allow once"), ("ALLOW_ALWAYS_TOOL", "Always allow this tool"), ("ALLOW_ALWAYS_ALL", "Always allow every tool"), ("DENY", "Don't allow")]
+TWO = [("ALLOW_THIS_TIME", "Just this time"), ("DENY_REQUEST", "Refuse")]
+FOUR = [("ALLOW_THIS_TIME", "Just this time"), ("ALWAYS_ALLOW_ACTION", "Always for this action"), ("ALWAYS_ALLOW_EVERYTHING", "Always for everything"), ("DENY_REQUEST", "Refuse")]
 
 
 def form(choices=TWO, *, style: str = "enum", message: str | None = None, title: str = "Send the reply to the supplier?") -> dict:

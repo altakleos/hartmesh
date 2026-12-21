@@ -30,11 +30,12 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, override
+from uuid import uuid4
 
 from langchain.agents import AgentState
 from langchain.agents.middleware import AgentMiddleware, hook_config
 from langchain.agents.middleware.types import ModelCallResult, ModelRequest, ModelResponse
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.runtime import Runtime
 from langgraph.types import Command
@@ -42,7 +43,7 @@ from langgraph.types import Command
 from deerflow.agents.interaction_policy import resolve_run_interaction_policy
 from deerflow.agents.middlewares.tool_result_meta import append_notice_for_model
 from deerflow.mcp import service_questions as words
-from deerflow.mcp.remote_calls import client_identity, replaying
+from deerflow.mcp.remote_calls import Replay, client_identity, replaying
 from deerflow.mcp.service_answers import ServiceBlocked
 from deerflow.mcp.service_questions import MAX_ROUNDS, ServiceAsksFirst, ServiceForm, ServiceQuestionExpired, input_responses
 from deerflow.runtime.user_context import resolve_runtime_user_id
@@ -121,6 +122,20 @@ def _failed_attempt(message: Any) -> bool:
     return isinstance(message, ToolMessage) and isinstance(message.artifact, Mapping) and "service_question_attempt" in message.artifact
 
 
+def _without_failed_attempts(messages: list) -> list:
+    """Drop only the failed exchange. A later call may reuse an earlier id."""
+    kept = []
+    for message in messages:
+        if not _failed_attempt(message):
+            kept.append(message)
+            continue
+        if kept and isinstance(kept[-1], AIMessage) and [call["id"] for call in kept[-1].tool_calls] == [message.tool_call_id]:
+            kept.pop()
+            if kept and isinstance(kept[-1], HumanMessage) and kept[-1].additional_kwargs.get("hide_from_ui"):
+                kept.pop()
+    return kept
+
+
 class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
     """Turns a service's approval request into the requester's card, or into a refusal."""
 
@@ -133,7 +148,7 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
     async def awrap_tool_call(self, request: ToolCallRequest, handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command]]) -> ToolMessage | Command:
         context = _context(request.runtime)
         replay = context.get(_REPLAY)
-        if isinstance(replay, Mapping) and request.tool_call.get("id") == replay["call_id"] and not replay.get("sent"):
+        if isinstance(replay, Mapping) and not context.get("is_subagent") and replay.get("call_id") and request.tool_call.get("id") == replay["call_id"] and not replay.get("sent"):
             replay["sent"] = True
             return await self._replay(request, handler, replay["row"])
         if context.get(_DECLINED):
@@ -167,6 +182,7 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             server=question.server,
             service_id=question.service_id,
             scope=question.scope,
+            connection_binding=question.connection_binding,
             vendor=vendor,
             tool=str(request.tool_call.get("name") or ""),
             remote_tool=question.tool,
@@ -197,14 +213,18 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
         repository = _repository()
         run_id = str(context.get("run_id") or "")
         form = ServiceForm.from_json(row["form"])
-        token = replaying.set((row["remote_tool"], row["request_state"], input_responses(form, row["choice"])))
+        token = replaying.set(Replay(row["remote_tool"], row["request_state"], input_responses(form, row["choice"]), row["connection_binding"], row["round"]))
         outcome = {"service_question_outcome": {"request_id": row["id"]}}
-        if request.tool is None:
-            # This run no longer has the connection: no replay goes out and the row reopens.
-            await repository.release(row["id"], run_id)
-            return await handler(request)
         try:
+            if request.tool is None:
+                raise LookupError("The tool is unavailable.")
+            expected = ("service", row["service_id"], row["remote_tool"]) if row["service_id"] else ("server", row["server"], row["remote_tool"])
+            if _target(request) != expected:
+                raise words.ConnectionChangedError
             result = await handler(request)
+        except words.ConnectionChangedError:
+            await repository.finish(row["id"], run_id, "not_done")
+            return _message(request, "The connection changed. Nothing was sent. Do not try again.", artifact=outcome)
         except ServiceAsksFirst as question:
             if question.form is None or question.request_state is None or row["round"] >= MAX_ROUNDS:
                 await repository.finish(row["id"], run_id, "not_done")
@@ -250,24 +270,21 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
         context = _context(runtime)
         if self._pending_card(state, runtime) or (context.get(_REPLAY) or {}).get("failed"):
             return {"jump_to": "end"}
-        if _REPLAY in context or not context.get("run_id"):
+        if _REPLAY in context or not context.get("run_id") or context.get("is_subagent"):
             return None
         repository = _repository()
         row = await repository.claimed_by(str(context["run_id"])) if repository is not None else None
         context[_REPLAY] = {"call_id": None}
         if row is None or row["thread_id"] != context.get("thread_id") or row["requester_id"] != resolve_runtime_user_id(runtime) or not row["form"]:
             return None
-        call_id = f"{CARD_ID_PREFIX}{row['id']}:{row['round']}"
+        call_id = f"call_{uuid4().hex}"
         context[_REPLAY] = {"call_id": call_id, "row": row}
         call = AIMessage(content="", tool_calls=[{"name": row["tool"], "args": row["arguments"], "id": call_id, "type": "tool_call"}])
         return {"messages": [call], "jump_to": "tools"}
 
     async def _model_view(self, request: ModelRequest) -> ModelRequest:
         """The model's copy: failed attempts left out, and a card the person wrote past says it was not done."""
-        messages = list(request.messages)
-        failed = {message.tool_call_id for message in messages if _failed_attempt(message)}
-        if failed:
-            messages = [m for m in messages if not (_failed_attempt(m) or (isinstance(m, AIMessage) and m.tool_calls and {c["id"] for c in m.tool_calls} <= failed))]
+        messages = _without_failed_attempts(request.messages)
         cards = [index for index, message in enumerate(messages) if _is_card(message)]
         if cards:
             context = _context(request.runtime)
@@ -276,7 +293,7 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
                 context[_STATES] = await repository.states(str(context.get("thread_id") or "")) if repository is not None else {}
             for index in cards:
                 card = messages[index]
-                if context[_STATES].get(_is_card(card)) == "not_answered":
+                if context[_STATES].get(_is_card(card), "not_answered") == "not_answered":
                     vendor = card.artifact["human_input"].get("vendor") or ""
                     messages[index] = append_notice_for_model(card, _message_for(card, words.NOT_ANSWERED.replace("{vendor}", vendor)))
         return request.override(messages=messages) if messages != list(request.messages) else request

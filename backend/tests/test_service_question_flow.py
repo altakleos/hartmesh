@@ -9,6 +9,9 @@ which is what it runs inside the run insert's transaction.
 from __future__ import annotations
 
 import json
+import logging
+import re
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -21,6 +24,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from support.asking_service import FOUR, MARKER, TWO, AskingService
 from support.mcp_endpoint_stubs import EndpointStub
+from support.service_installation import service_installation  # noqa: F401 - fixture
 
 from deerflow.agents.middlewares.service_question_middleware import ASKER_KEY, CARD_ID_PREFIX, VENDOR_KEY, ServiceQuestionMiddleware
 from deerflow.agents.middlewares.tool_error_handling_middleware import ToolErrorHandlingMiddleware
@@ -91,6 +95,10 @@ class Conversation:
         self.asker = asker
         self.contexts: list[dict] = []
 
+    def rebuild(self, tools, script):
+        """The same conversation in a later run whose tools changed."""
+        self.graph = create_agent(Scripted(responses=script), tools=tools, middleware=[ToolErrorHandlingMiddleware(), ServiceQuestionMiddleware()], checkpointer=self.graph.checkpointer, context_schema=dict)
+
     async def turn(self, message, run_id, **context):
         stamped = {ASKER_KEY: {"user_id": PERSON, "origin": "web"}} if self.asker else {}
         self.contexts.append({"thread_id": THREAD, "run_id": run_id, "user_id": PERSON, **stamped, **context})
@@ -131,7 +139,7 @@ async def test_a_question_becomes_a_card_with_ids_only_and_the_run_ends(store, s
     card, request_id = _card(messages)
     assert card.content == words.ASKED.replace("{vendor}", "records")
     assert set(card.artifact) == {"human_input"} and card.artifact["human_input"]["source"] == "service_question"
-    assert MARKER not in _text(messages) and "opaque-state" not in _text(messages) and "Allow once" not in _text(messages)
+    assert MARKER not in _text(messages) and "opaque-state" not in _text(messages) and "Just this time" not in _text(messages)
     row = await store.questions.get(request_id)
     assert (row["state"], row["requester_id"], row["incarnation"], row["round"]) == ("open", PERSON, "incarnation-1", 1)
     assert MARKER in row["form"]["message"] and row["request_state"] == "opaque-state-1"
@@ -144,19 +152,19 @@ async def test_the_answer_replays_the_stored_call_once_and_the_model_reads_its_r
     chat = Conversation([tool], [_call(tool, args={"text": "stored"}), AIMessage(content="Sent."), AIMessage(content="Nothing else.")])
     _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
 
-    await _answer(store, request_id, "ALLOW_ONCE", "run-2")
+    await _answer(store, request_id, "ALLOW_THIS_TIME", "run-2")
     messages = await chat.turn(_answer_message(request_id), "run-2")
 
     [replay] = asking.replays
     assert asking.mismatches == [] and replay["arguments"] == {"text": "stored"} and replay["requestState"] == "opaque-state-1"
-    assert replay["inputResponses"] == {"approval": {"action": "accept", "content": {"decision": "ALLOW_ONCE"}}}
+    assert replay["inputResponses"] == {"approval": {"action": "accept", "content": {"decision": "ALLOW_THIS_TIME"}}}
     result = messages[-2]
-    assert isinstance(result, ToolMessage) and "done:ALLOW_ONCE" in result.text and result.artifact["service_question_outcome"] == {"request_id": request_id}
+    assert isinstance(result, ToolMessage) and "done:ALLOW_THIS_TIME" in result.text and result.artifact["service_question_outcome"] == {"request_id": request_id}
     assert messages[-1].content == "Sent."
     seen = _text(SEEN[-1])
-    assert "done:ALLOW_ONCE" in seen and MARKER not in seen and "opaque-state" not in seen
+    assert "done:ALLOW_THIS_TIME" in seen and MARKER not in seen and "opaque-state" not in seen
     row = await store.questions.get(request_id)
-    assert (row["state"], row["choice"], row["form"], row["request_state"]) == ("answered", "ALLOW_ONCE", None, None)
+    assert (row["state"], row["choice"], row["form"], row["request_state"]) == ("answered", "ALLOW_THIS_TIME", None, None)
 
     await chat.turn(HumanMessage("Thanks."), "run-3")
     assert len(asking.replays) == 1, "a later run sends nothing"
@@ -168,12 +176,12 @@ async def test_the_declining_choice_is_sent_as_accept_and_refuses_the_rest_of_th
     tool = await _tool(service)
     chat = Conversation([tool], [_call(tool), _call(tool, "call-again"), AIMessage(content="It was not sent.")])
     _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
-    await _answer(store, request_id, "DENY", "run-2", kind="decline")
+    await _answer(store, request_id, "DENY_REQUEST", "run-2", kind="decline")
     messages = await chat.turn(_answer_message(request_id), "run-2")
 
     [replay] = asking.replays
-    assert replay["inputResponses"]["approval"] == {"action": "accept", "content": {"decision": "DENY"}}
-    declined = next(message for message in messages if isinstance(message, ToolMessage) and "done:DENY" in message.text)
+    assert replay["inputResponses"]["approval"] == {"action": "accept", "content": {"decision": "DENY_REQUEST"}}
+    declined = next(message for message in messages if isinstance(message, ToolMessage) and "done:DENY_REQUEST" in message.text)
     assert words.DECLINED in declined.text
     refused = next(message for message in messages if isinstance(message, ToolMessage) and message.tool_call_id == "call-again")
     assert refused.text == words.REFUSED_IN_RUN
@@ -186,7 +194,7 @@ async def test_an_expired_question_tells_the_model_and_ends_the_row(store, servi
     tool = await _tool(service)
     chat = Conversation([tool], [_call(tool), AIMessage(content="It expired.")])
     _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
-    await _answer(store, request_id, "ALLOW_ONCE", "run-2")
+    await _answer(store, request_id, "ALLOW_THIS_TIME", "run-2")
     messages = await chat.turn(_answer_message(request_id), "run-2")
 
     assert messages[-2].text == words.EXPIRED.replace("{vendor}", "records")
@@ -200,33 +208,49 @@ async def test_a_failed_send_reopens_the_question_without_a_model_turn(store, se
     tool = await _tool(service)
     chat = Conversation([tool], [_call(tool), AIMessage(content="Sent.")])
     _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
-    await _answer(store, request_id, "ALLOW_ONCE", "run-2")
+    await _answer(store, request_id, "ALLOW_THIS_TIME", "run-2")
     await chat.turn(_answer_message(request_id), "run-2")
 
     assert len(SEEN) == 1, "the model is not called after a failed send"
     assert (await store.questions.get(request_id))["state"] == "open"
 
     # A second attempt repeats the stored state; the failed attempt stays out of the model's view.
-    await _answer(store, request_id, "ALLOW_ONCE", "run-3")
-    await chat.turn(_answer_message(request_id), "run-3")
+    await _answer(store, request_id, "ALLOW_THIS_TIME", "run-3")
+    messages = await chat.turn(_answer_message(request_id), "run-3")
     assert [replay["requestState"] for replay in asking.replays] == ["opaque-state-1", "opaque-state-1"]
     seen = SEEN[-1]
-    assert "done:ALLOW_ONCE" in _text(seen) and "The answer was not sent." not in _text(seen)
+    assert "done:ALLOW_THIS_TIME" in _text(seen) and "The answer was not sent." not in _text(seen)
+    replay_ids = [call["id"] for message in messages if isinstance(message, AIMessage) for call in message.tool_calls if call["id"] != "call-1"]
+    assert len(replay_ids) == len(set(replay_ids)) == 2
+    assert all(re.fullmatch(r"[A-Za-z0-9_-]{1,40}", call_id) for call_id in replay_ids)
+    assert sum(isinstance(m, HumanMessage) and m.additional_kwargs.get("hide_from_ui", False) for m in seen) == 1
+    pending = set()
+    for message in seen:
+        if isinstance(message, AIMessage):
+            pending.update(call["id"] for call in message.tool_calls)
+        if isinstance(message, ToolMessage):
+            assert message.tool_call_id in pending
+            pending.remove(message.tool_call_id)
+    assert not pending
     assert (await store.questions.get(request_id))["state"] == "answered"
 
 
 @pytest.mark.asyncio
-async def test_another_round_is_a_new_card_and_a_fourth_is_not_shown(store, service):
+async def test_another_round_is_a_new_card_and_a_fourth_is_not_shown(store, service, caplog):
+    caplog.set_level(logging.INFO, logger="deerflow.mcp.answer_shape")
     service.tool_answers["echo"] = AskingService(TWO, then="ask")
     tool = await _tool(service)
     chat = Conversation([tool], [_call(tool), AIMessage(content="It could not be done.")])
     _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
     for round_ in (2, 3):
-        await _answer(store, request_id, "ALLOW_ONCE", f"run-{round_}")
+        await _answer(store, request_id, "ALLOW_THIS_TIME", f"run-{round_}")
         _, request_id = _card(await chat.turn(_answer_message(request_id), f"run-{round_}"))
         assert (await store.questions.get(request_id))["round"] == round_
-    await _answer(store, request_id, "ALLOW_ONCE", "run-4")
+    await _answer(store, request_id, "ALLOW_THIS_TIME", "run-4")
     messages = await chat.turn(_answer_message(request_id), "run-4")
+    lines = [rec.getMessage() for rec in caplog.records if rec.name == "deerflow.mcp.answer_shape" and "tool=echo" in rec.getMessage()]
+    assert len(lines) == 4
+    assert all(f"round={number}" in line for number, line in enumerate(lines, 1))
 
     assert messages[-2].text == words.CANNOT_SHOW.replace("{vendor}", "records").replace("{product}", "Example Desk")
     assert messages[-2].artifact == {"service_question_outcome": {"request_id": request_id}}
@@ -239,7 +263,7 @@ async def test_an_unreadable_form_on_a_replay_ends_the_question(store, service):
     tool = await _tool(service)
     chat = Conversation([tool], [_call(tool), AIMessage(content="It could not be done.")])
     _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
-    await _answer(store, request_id, "ALLOW_ONCE", "run-2")
+    await _answer(store, request_id, "ALLOW_THIS_TIME", "run-2")
     messages = await chat.turn(_answer_message(request_id), "run-2")
 
     assert messages[-2].artifact == {"service_question_outcome": {"request_id": request_id}}
@@ -329,3 +353,105 @@ async def test_a_refusal_covers_the_same_tool_on_every_connection_of_a_catalogue
     await call(tool("added", service_id=None))
     await call(tool("added-too", service_id=None))
     assert calls == ["company-mail_send", "my-mail_read", "added_send", "added-too_send"]
+
+
+@pytest.mark.asyncio
+async def test_a_removed_connection_sends_nothing_reopens_the_question_and_runs_no_model_step(store):
+    with EndpointStub() as first, EndpointStub() as other:
+        first.tool_answers["echo"] = asking = AskingService(TWO)
+        old = await _tool(first)
+        chat = Conversation([old], [_call(old)])
+        _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
+        chat.rebuild([await _tool(other, name="elsewhere")], [AIMessage(content="The model ran.")])
+        before = len(SEEN)
+        await _answer(store, request_id, "ALLOW_THIS_TIME", "run-2")
+        await chat.turn(_answer_message(request_id), "run-2")
+
+    assert asking.replays == []
+    assert len(SEEN) == before, "no model step runs after an answer that could not be sent"
+    assert (await store.questions.get(request_id))["state"] == "open"
+
+
+@pytest.mark.asyncio
+async def test_a_removed_connection_leaves_no_replay_set(store, service):
+    from langgraph.prebuilt.tool_node import ToolCallRequest
+
+    from deerflow.agents.middlewares.service_question_middleware import _REPLAY
+    from deerflow.mcp.remote_calls import replaying
+
+    service.tool_answers["echo"] = AskingService(TWO)
+    tool = await _tool(service)
+    _, request_id = _card(await Conversation([tool], [_call(tool)]).turn(HumanMessage("Send the reply."), "run-1"))
+    await _answer(store, request_id, "ALLOW_THIS_TIME", "run-2")
+    row = await store.questions.claimed_by("run-2")
+    runtime = SimpleNamespace(context={"thread_id": THREAD, "run_id": "run-2", "user_id": PERSON, _REPLAY: {"call_id": "replay", "row": row}})
+    request = ToolCallRequest(tool_call={"name": row["tool"], "id": "replay", "args": {}}, tool=None, state={}, runtime=runtime)
+
+    async def handler(request):
+        raise AssertionError("nothing is called without the connection")
+
+    result = await ServiceQuestionMiddleware().awrap_tool_call(request, handler)
+    assert replaying.get() is None
+    assert runtime.context[_REPLAY]["failed"] is True
+    assert result.artifact == {"service_question_attempt": {"request_id": request_id}}
+
+
+@pytest.mark.asyncio
+async def test_a_changed_address_under_the_same_name_receives_no_call(store, service):
+    service.tool_answers["echo"] = AskingService(TWO)
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool)])
+    _, question = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
+    with EndpointStub() as replacement:
+        replacement.tool_answers["echo"] = second = AskingService(TWO)
+        chat.rebuild([await _tool(replacement)], [AIMessage(content="Not sent.")])
+        await _answer(store, question, "ALLOW_THIS_TIME", "run-2")
+        await chat.turn(_answer_message(question), "run-2")
+    assert not second.calls
+    row = await store.questions.get(question)
+    assert row["state"] == "not_done" and row["request_state"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_reconnected_account_cannot_receive_an_answer_even_through_a_cached_tool(store, service_installation, monkeypatch):  # noqa: F811
+    from deerflow.mcp import service_connections
+    from deerflow.persistence.service_connections.model import ServiceConnectionRow
+
+    monkeypatch.setattr("deerflow.runtime.user_context.get_effective_user_id", lambda: PERSON)
+    env = service_installation("sample-mail")
+    env.stub.tool_answers["search_messages"] = asking = AskingService(TWO)
+    definition = service_connections.stored_definitions()["sample-mail"]
+    found = await service_connections.discover_service_connection("sample-mail", expected_definition=definition)
+    tool = next(tool for tool in found.tools if tool.name.endswith("search_messages"))
+    chat = Conversation([tool], [_call(tool), AIMessage(content="Not sent.")])
+    _, question = _card(await chat.turn(HumanMessage("Find the reply."), "run-1"))
+    with env.store.transaction(write=True) as session:
+        connection = session.get(ServiceConnectionRow, env.id)
+        connection.connected_at += timedelta(seconds=1)
+        connection.version += 1
+    await _answer(store, question, "ALLOW_THIS_TIME", "run-2")
+    await chat.turn(_answer_message(question), "run-2")
+    assert len(asking.calls) == 1
+    assert (await store.questions.get(question))["state"] == "not_done"
+
+
+@pytest.mark.asyncio
+async def test_a_subagent_does_not_replay_an_answer_claimed_by_its_parent(store, service):
+    service.tool_answers["echo"] = asking = AskingService(TWO)
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool), AIMessage(content="Done.")])
+    _, question = _card(await chat.turn(HumanMessage("Send it."), "run-1"))
+    await _answer(store, question, "ALLOW_THIS_TIME", "run-2")
+    await chat.turn(HumanMessage("A delegated step."), "run-2", is_subagent=True)
+    assert asking.replays == []
+
+
+@pytest.mark.asyncio
+async def test_a_missing_question_reads_as_unanswered(store, service):
+    service.tool_answers["echo"] = AskingService(TWO)
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool), AIMessage(content="Understood.")])
+    await chat.turn(HumanMessage("Send it."), "run-1")
+    await store.questions.delete_by_thread(THREAD)
+    await chat.turn(HumanMessage("Never mind."), "run-2")
+    assert words.NOT_ANSWERED.replace("{vendor}", "records") in next(m.text for m in SEEN[-1] if isinstance(m, ToolMessage))

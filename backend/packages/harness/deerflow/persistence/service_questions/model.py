@@ -38,6 +38,7 @@ class ServiceQuestionRow(Base):
     server: Mapped[str] = mapped_column(String(128), nullable=False)
     service_id: Mapped[str | None] = mapped_column(String(128))
     scope: Mapped[str] = mapped_column(String(16), nullable=False)
+    connection_binding: Mapped[str] = mapped_column(String(64), nullable=False)
     vendor: Mapped[str] = mapped_column(String(200), nullable=False)
     tool: Mapped[str] = mapped_column(String(256), nullable=False)
     remote_tool: Mapped[str] = mapped_column(String(256), nullable=False)

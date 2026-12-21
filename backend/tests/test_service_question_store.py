@@ -13,7 +13,7 @@ from deerflow.persistence.service_questions.model import ServiceQuestionRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.runtime.runs.manager import ConflictError
 
-FORM = {"key": "approval", "field": "decision", "title": "t", "message": "m", "choices": [{"value": "ALLOW_ONCE", "label": "Allow once", "kind": "once"}]}
+FORM = {"key": "approval", "field": "decision", "title": "t", "message": "m", "choices": [{"value": "ALLOW_THIS_TIME", "label": "Just this time", "kind": "once"}]}
 
 
 def test_0073_adds_the_questions_table_after_0071_and_downgrade_drops_it(template):  # noqa: F811
@@ -24,8 +24,8 @@ def test_0073_adds_the_questions_table_after_0071_and_downgrade_drops_it(templat
     db.upgrade("0073_service_questions")
     assert db.rows("service_questions") == []
     db.write(
-        "INSERT INTO service_questions (id, thread_id, run_id, requester_id, origin, server, scope, vendor, tool, remote_tool, tool_call_id, arguments, form, round, state, created_at) "
-        "VALUES ('q', 't', 'r', 'u', 'web', 's', 'address', 'v', 'x', 'y', 'c', '{}', '{}', 1, 'open', CURRENT_TIMESTAMP)"
+        "INSERT INTO service_questions (id, thread_id, run_id, requester_id, origin, server, scope, vendor, tool, remote_tool, tool_call_id, arguments, form, round, state, created_at, connection_binding) "
+        "VALUES ('q', 't', 'r', 'u', 'web', 's', 'address', 'v', 'x', 'y', 'c', '{}', '{}', 1, 'open', CURRENT_TIMESTAMP, 'binding')"
     )
     assert len(db.rows("service_questions")) == 1
 
@@ -55,6 +55,7 @@ async def _open(questions, requester="ana", thread="chat"):
         requester_id=requester,
         origin="web",
         server="records",
+        connection_binding="binding",
         service_id=None,
         scope="address",
         vendor="records",
@@ -71,7 +72,7 @@ async def _open(questions, requester="ana", thread="chat"):
 async def _claim(questions, question_id, run_id, requester="ana", status="running"):
     async with questions.sessions.begin() as session:
         session.add(RunRow(run_id=run_id, thread_id="chat-" + run_id, status=status))
-        await claim_in_admission(session, ServiceQuestionClaim(question_id, "chat", requester, "ALLOW_ONCE", "Allow once", "once"), run_id)
+        await claim_in_admission(session, ServiceQuestionClaim(question_id, "chat", requester, "ALLOW_THIS_TIME", "Just this time", "once"), run_id)
 
 
 @pytest.mark.asyncio
@@ -142,3 +143,4 @@ async def test_the_persons_download_has_their_questions_without_the_services_sta
     await _open(questions, requester="ben")
     [mine] = await questions.for_requester("ana")
     assert mine["requester_id"] == "ana" and "request_state" not in mine and mine["form"] == FORM
+    assert "connection_binding" not in mine

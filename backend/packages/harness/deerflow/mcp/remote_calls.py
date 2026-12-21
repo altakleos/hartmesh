@@ -39,21 +39,24 @@ library's path and see no change.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from functools import cache
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
+from urllib.parse import urlsplit
 
 from mcp import types
 from mcp.shared.exceptions import McpError
 from pydantic import ConfigDict
 
 from deerflow.mcp.headers import apply_header_overrides
-from deerflow.mcp.service_questions import ServiceAsksFirst, ServiceQuestionExpired, read_form, read_request_state
+from deerflow.mcp.service_questions import ConnectionChangedError, ServiceAsksFirst, ServiceQuestionExpired, catalogue_account, read_form, read_request_state
 
 REMOTE_TRANSPORTS = frozenset({"http", "sse"})
 PROTOCOL_VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
@@ -65,10 +68,32 @@ _MAX_PAGES = 1000
 _STATE_REFUSED = -32602
 _declares_questions = True  # Tests switch it off to see a service that requires the declaration.
 
-replaying: ContextVar[tuple[str, str, dict] | None] = ContextVar("deerflow_mcp_replaying", default=None)
-"""``(tool, requestState, inputResponses)`` for the one call a person's answer replays."""
+
+@dataclass(frozen=True, repr=False)
+class Replay:
+    tool: str
+    state: str
+    responses: dict
+    binding: str
+    round: int
+
+
+replaying: ContextVar[Replay | None] = ContextVar("deerflow_mcp_replaying", default=None)
 
 shape_logger = logging.getLogger("deerflow.mcp.answer_shape")
+
+
+def _binding(connection: dict, server: str, scope: str) -> str:
+    """Compare destinations without storing an address or any credential."""
+    if server.startswith("catalogue:"):
+        account = catalogue_account.get()
+        if account is None:
+            raise ConnectionChangedError
+        parts = (server, *account)
+    else:
+        url = urlsplit(connection["url"])
+        parts = (server, scope, url.scheme, url.hostname, url.port, url.path)
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
 @cache
@@ -173,19 +198,21 @@ def _shape(value: Any, schema: Any = None, depth: int = 0) -> str:
     return type(value).__name__
 
 
-def answer_shape(*, server: str, tool: str, protocol: str | None, answer: _AnyCallResult | None = None, failure: BaseException | None = None, omitted=None, tools: int | None = None, output_schema: Any = None, replay: bool = False) -> None:
+def answer_shape(*, server: str, tool: str, protocol: str | None, answer: _AnyCallResult | None = None, failure: BaseException | None = None, omitted=None, tools: int | None = None, output_schema: Any = None, replay_round: int = 0) -> None:
     """Log what an answer looked like, never what it said."""
     from deerflow.mcp.service_answers import left_out_counts
 
     fields = {"server": server, "tool": tool if _TOKEN.fullmatch(tool or "") else "<other>", "protocol": protocol if protocol and _TOKEN.fullmatch(protocol) else "-"}
-    if replay:
+    if replay_round:
         fields["replay"] = "true"
+        fields["round"] = str(replay_round)
     if tools is not None:
         fields["tools"] = str(tools)
     if answer is not None:
         result_type = (answer.model_extra or {}).get("resultType")
         fields["result_type"] = result_type if isinstance(result_type, str) and _SAFE_KEY.fullmatch(result_type) else "-"
         if result_type == "input_required":
+            fields["round"] = str(replay_round + 1)
             form = read_form(answer.model_extra or {})
             fields["question"] = f"choices:{len(form.choices)}" if form is not None else "other"
         fields["is_error"] = str(answer.isError).lower()
@@ -253,7 +280,7 @@ async def list_remote_tools(connection: dict[str, Any], *, server: str, init_tim
 
 
 async def call_remote_tool(
-    connection: dict[str, Any], name: str, arguments: dict[str, Any] | None, *, server: str, init_timeout: float | None = None, omitted=None, output_schema: Any = None, server_name: str | None = None
+    connection: dict[str, Any], name: str, arguments: dict[str, Any] | None, *, server: str, init_timeout: float | None = None, omitted=None, output_schema: Any = None, server_name: str | None = None, connection_scope: str | None = None
 ) -> types.CallToolResult:
     """One ``tools/call`` with the product's ``_meta``, read whole.
 
@@ -264,22 +291,26 @@ async def call_remote_tool(
     answer: _AnyCallResult | None = None
     failure: BaseException | None = None
     replay = replaying.get()
-    replay = replay[1:] if replay is not None and replay[0] == name else None
+    scope = "personal" if connection_scope == "personal" else "company"
+    binding = _binding(connection, server, scope)
+    replay = replay if replay is not None and replay.tool == name else None
+    if replay is not None and replay.binding != binding:
+        raise ConnectionChangedError
     async with _session(connection, identity, init_timeout) as (session, protocol):
-        extra = {"requestState": replay[0], "inputResponses": replay[1]} if replay is not None else {}
+        extra = {"requestState": replay.state, "inputResponses": replay.responses} if replay is not None else {}
         params = types.CallToolRequestParams(name=name, arguments=arguments, _meta=client_meta(identity, protocol), **extra)
         try:
             answer = await session.send_request(types.ClientRequest(types.CallToolRequest(params=params)), _AnyCallResult)
         except Exception as exc:  # Re-raised outside the session, as the adapter does.
             failure = exc
-    answer_shape(server=server, tool=name, protocol=protocol, answer=answer, failure=failure, omitted=omitted, output_schema=output_schema, replay=replay is not None)
+    answer_shape(server=server, tool=name, protocol=protocol, answer=answer, failure=failure, omitted=omitted, output_schema=output_schema, replay_round=replay.round if replay else 0)
     if failure is not None:
         if replay is not None and isinstance(failure, McpError) and failure.error.code == _STATE_REFUSED:
             raise ServiceQuestionExpired() from None
         raise failure
     extras = answer.model_extra or {}
     if extras.get("resultType") == "input_required":
-        raise ServiceAsksFirst(read_form(extras), read_request_state(extras), tool=name, server=server_name or server)
+        raise ServiceAsksFirst(read_form(extras), read_request_state(extras), tool=name, server=server_name or server, scope=scope, connection_binding=binding)
     content = list(answer.content)
     if not answer.isError:
         texts = [block.text for block in content if isinstance(block, types.TextContent)]
@@ -288,7 +319,7 @@ async def call_remote_tool(
     return types.CallToolResult(content=content, structuredContent=answer.structuredContent, isError=answer.isError)
 
 
-def remote_call_interceptor(connection: dict[str, Any], *, server: str, init_timeout: float | None, omitted=lambda: None, server_name: str | None = None):
+def remote_call_interceptor(connection: dict[str, Any], *, server: str, init_timeout: float | None, omitted=lambda: None, server_name: str | None = None, connection_scope: str | None = None):
     """The innermost interceptor of a remote server: it sends the call itself.
 
     Headers the outer interceptors added replace the connection's own,
@@ -300,6 +331,6 @@ def remote_call_interceptor(connection: dict[str, Any], *, server: str, init_tim
         effective = connection
         if request.headers:
             effective = {**connection, "headers": apply_header_overrides(connection.get("headers") or {}, request.headers)}
-        return await call_remote_tool(effective, request.name, request.args, server=server, init_timeout=init_timeout, omitted=omitted(), output_schema=output_schema, server_name=server_name)
+        return await call_remote_tool(effective, request.name, request.args, server=server, init_timeout=init_timeout, omitted=omitted(), output_schema=output_schema, server_name=server_name, connection_scope=connection_scope)
 
     return send

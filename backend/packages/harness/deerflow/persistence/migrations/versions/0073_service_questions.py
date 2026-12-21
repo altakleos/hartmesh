@@ -35,6 +35,7 @@ def upgrade() -> None:
         sa.Column("server", sa.String(128), nullable=False),
         sa.Column("service_id", sa.String(128), nullable=True),
         sa.Column("scope", sa.String(16), nullable=False),
+        sa.Column("connection_binding", sa.String(64), nullable=False),
         sa.Column("vendor", sa.String(200), nullable=False),
         sa.Column("tool", sa.String(256), nullable=False),
         sa.Column("remote_tool", sa.String(256), nullable=False),

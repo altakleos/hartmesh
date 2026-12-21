@@ -1,6 +1,6 @@
 """What a remote MCP server is told about questions, and how its question and the replay travel.
 
-Remote ``tools/list`` and ``tools/call`` requests carry the elicitation
+Remote MCP discovery and invocation both advertise the elicitation
 capability in ``params._meta``. A ``resultType: "input_required"`` answer
 raises ``ServiceAsksFirst`` (never a result, never its text); a replay repeats
 the call with ``requestState`` and ``inputResponses`` beside ``_meta``. A form
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from mcp.shared.exceptions import McpError
@@ -25,7 +26,7 @@ from deerflow.mcp import service_connections as runtime
 from deerflow.mcp.service_questions import ServiceAsksFirst, ServiceQuestionExpired, choice_kind, input_responses, read_form
 from deerflow.mcp.tools import get_mcp_tools_by_server
 
-CAPABILITIES = {"io.modelcontextprotocol/clientCapabilities": {"elicitation": {"form": {}}}}
+CAPABILITIES = {remote_calls.CLIENT_CAPABILITIES_KEY: {"elicitation": {"form": {}}}}
 
 
 @pytest.fixture(autouse=True)
@@ -48,6 +49,7 @@ async def _ask(tool, args=None):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("transport", ["http", "sse"])
 async def test_list_and_call_requests_carry_the_elicitation_capability(transport):
+    assert remote_calls.CLIENT_CAPABILITIES_KEY == "io.modelcontextprotocol/clientCapabilities"
     with EndpointStub() as stub:
         tool = await _tool(stub, transport)
         await tool.ainvoke({"text": "x"})
@@ -80,21 +82,39 @@ async def test_an_asking_answer_raises_the_question_and_never_returns_its_text()
 
 
 @pytest.mark.asyncio
+async def test_a_personal_address_connection_marks_the_question_personal(monkeypatch):
+    with EndpointStub() as stub:
+        stub.tool_answers["echo"] = AskingService(FOUR)
+        config = ExtensionsConfig(mcpServers={"records": {"type": "http", "url": stub.url("/mcp")}})
+        monkeypatch.setattr("deerflow.mcp.user_config.load_user_mcp_config", lambda owner: config)
+        monkeypatch.setattr("deerflow.mcp.personal_access.authorized_personal_config", AsyncMock(return_value=config))
+        grouped = await get_mcp_tools_by_server(config, server_names={"records"}, personal_user_id="ana", raise_on_error=True)
+        assert (await _ask(grouped["records"].tools[0])).scope == "personal"
+
+
+@pytest.mark.parametrize("other", ["http://example.test/r", "https://elsewhere.test/r", "https://example.test:8000/r", "https://example.test/other"])
+def test_endpoint_changes_break_an_address_binding(other):
+    current = remote_calls._binding({"url": "https://example.test/r"}, "address", "company")
+    assert current != remote_calls._binding({"url": other}, "address", "company")
+    assert current != remote_calls._binding({"url": "https://example.test/r"}, "address", "personal")
+
+
+@pytest.mark.asyncio
 async def test_the_replay_repeats_the_call_with_the_state_and_answer_beside_meta():
     with EndpointStub() as stub:
         stub.tool_answers["echo"] = asking = AskingService(TWO)
         tool = await _tool(stub)
         question = await _ask(tool, {"text": "send it"})
-        token = remote_calls.replaying.set(("echo", question.request_state, input_responses(question.form, "ALLOW_ONCE")))
+        token = remote_calls.replaying.set(remote_calls.Replay("echo", question.request_state, input_responses(question.form, "ALLOW_THIS_TIME"), question.connection_binding, 1))
         try:
             content = await tool.ainvoke({"type": "tool_call", "id": "call-2", "name": tool.name, "args": {"text": "send it"}})
         finally:
             remote_calls.replaying.reset(token)
-        assert "done:ALLOW_ONCE" in content.content[0]["text"]
+        assert "done:ALLOW_THIS_TIME" in content.content[0]["text"]
         [replay] = asking.replays
         assert replay["name"] == "echo" and replay["arguments"] == {"text": "send it"}
         assert replay["requestState"] == "opaque-state-1"
-        assert replay["inputResponses"] == {"approval": {"action": "accept", "content": {"decision": "ALLOW_ONCE"}}}
+        assert replay["inputResponses"] == {"approval": {"action": "accept", "content": {"decision": "ALLOW_THIS_TIME"}}}
         assert set(replay) == {"name", "arguments", "_meta", "requestState", "inputResponses"}
         assert "requestState" not in replay["_meta"] and "inputResponses" not in replay["_meta"]
         assert asking.mismatches == []
@@ -105,7 +125,7 @@ async def test_a_replay_for_another_tool_carries_nothing():
     with EndpointStub() as stub:
         stub.tool_answers["echo"] = asking = AskingService(TWO)
         tool = await _tool(stub)
-        token = remote_calls.replaying.set(("other", "opaque-state-1", {}))
+        token = remote_calls.replaying.set(remote_calls.Replay("other", "opaque-state-1", {}, "other-binding", 1))
         try:
             await _ask(tool)
         finally:
@@ -119,7 +139,7 @@ async def test_a_refused_state_on_a_replay_is_an_expired_question_and_elsewhere_
         stub.tool_answers["echo"] = AskingService(TWO, then="expire")
         tool = await _tool(stub)
         question = await _ask(tool)
-        token = remote_calls.replaying.set(("echo", question.request_state, input_responses(question.form, "DENY")))
+        token = remote_calls.replaying.set(remote_calls.Replay("echo", question.request_state, input_responses(question.form, "DENY_REQUEST"), question.connection_binding, 1))
         try:
             with pytest.raises(ServiceQuestionExpired):
                 await tool.ainvoke({"type": "tool_call", "id": "call-2", "name": tool.name, "args": {"text": "hello"}})
@@ -151,7 +171,7 @@ async def test_the_shape_log_counts_choices_and_names_no_text(caplog):
         await _ask(tool)
     [line] = [record.getMessage() for record in caplog.records if "tool=echo" in record.getMessage()]
     assert "result_type=input_required" in line and "question=choices:4" in line
-    for secret in (MARKER, "Allow once", "ALLOW_ONCE", "opaque-state", "supplier"):
+    for secret in (MARKER, "Just this time", "ALLOW_THIS_TIME", "opaque-state", "supplier"):
         assert secret not in line
 
 
@@ -193,8 +213,8 @@ def test_a_titled_one_of_and_missing_labels_read_as_choices():
         ("DENY_ALWAYS", "decline"),
         ("always-deny", "decline"),
         ("ALLOW", "once"),
-        ("ALLOW_ONCE", "once"),
-        ("ALLOW_ALWAYS_TOOL", "always"),
+        ("ALLOW_THIS_TIME", "once"),
+        ("ALWAYS_ALLOW_ACTION", "always"),
         ("allow.always", "always"),
         ("ALLOWANCE", "other"),
         ("UNDENYABLE", "other"),

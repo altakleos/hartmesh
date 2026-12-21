@@ -24,6 +24,7 @@ Product rules, not settings:
 from __future__ import annotations
 
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -33,6 +34,15 @@ MAX_TITLE = 500
 MAX_MESSAGE = 16_000
 MAX_REQUEST_STATE = 64 * 1024
 MAX_ROUNDS = 3
+
+# Bound only while invoking a tool with a catalogue credential. Refreshes
+# keep the sign-in timestamp, while replacing the account resets it.
+catalogue_account: ContextVar[tuple[str, str] | None] = ContextVar("mcp_catalogue_account", default=None)
+
+
+class ConnectionChangedError(Exception):
+    """The destination of the stored reply no longer matches the call."""
+
 
 # Sentences only the model reads, kept in English like the rest of its
 # instructions; its reply still follows the conversation's language.
@@ -48,7 +58,7 @@ ANSWER_TEXT = "The requester replied to the service's approval request."
 
 
 VENDOR_CONTEXT_KEY = "service_question_vendor"
-"""Run context: the vendor whose question nobody was there to answer."""
+"""Identifies the vendor that requested approval during an unattended run."""
 STOP_PREFIX = "service_asks:"
 _STOP_LIMIT = 50  # The run's ``stop_reason`` column.
 
@@ -164,6 +174,7 @@ class ServiceAsksFirst(Exception):  # noqa: N818 - a question, not a failure
     request_state: str | None
     tool: str
     server: str
+    connection_binding: str = ""
     service_id: str | None = None
     scope: str = "address"
     vendor: str | None = None

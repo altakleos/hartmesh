@@ -1226,7 +1226,7 @@ def _prepare_server_client(
         prepare_service_client(server_cfg, connection)
     # A remote server's tools end their interceptor chain here, so headers
     # added further out are already in place; the product sends the call.
-    remote_send = remote_call_interceptor(connection, server=server_kind, init_timeout=session_init_timeout, omitted=omitted, server_name=server_name) if transport in REMOTE_TRANSPORTS else None
+    remote_send = remote_call_interceptor(connection, server=server_kind, init_timeout=session_init_timeout, omitted=omitted, server_name=server_name, connection_scope=connection_scope) if transport in REMOTE_TRANSPORTS else None
 
     client = client_cls(
         {server_name: connection},
