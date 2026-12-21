@@ -205,7 +205,9 @@ version so CI exercises the manager against the binary production actually runs.
 newer uv can bump `uv.lock`'s `revision` (or make `uv lock --check` disagree with a lock
 generated elsewhere) while CI stays green, and the pinned uv in the production image then
 fails on the committed lock. `backend/tests/test_ci_uv_version_pin.py` keeps the four
-locations in step, which makes a uv upgrade one deliberate, reviewable change.
+locations in step, which makes a uv upgrade one deliberate, reviewable change. It also
+keeps every setup-uv step on one release of the action, pinned by commit, with
+`prune-cache: true`.
 Rebuild the Gateway image after changing the managed set. Every install, upgrade, enable,
 disable, remove, or config mutation also requires a Gateway restart because plugin loading
 is startup-only.

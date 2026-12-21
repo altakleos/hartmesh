@@ -53,23 +53,32 @@ def _workflow_paths() -> list[Path]:
     return sorted(path for path in WORKFLOWS_DIR.iterdir() if path.suffix in {".yml", ".yaml"})
 
 
+def _composite_action_paths() -> list[Path]:
+    return sorted((REPO_ROOT / ".github" / "actions").glob("*/action.y*ml"))
+
+
 def _setup_uv_steps() -> list[tuple[str, str, dict]]:
-    """Return (workflow name, action ref, step mapping) for each setup-uv step."""
-    steps: list[tuple[str, str, dict]] = []
+    """Return (file name, action ref, step mapping) for each setup-uv step in a workflow or composite action."""
+    candidates: list[tuple[str, object]] = []
     for path in _workflow_paths():
         workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         for job in (workflow.get("jobs") or {}).values():
-            if not isinstance(job, dict):
-                continue
-            for step in job.get("steps") or []:
-                if not isinstance(step, dict):
-                    continue
-                uses = step.get("uses")
-                if not isinstance(uses, str):
-                    continue
-                match = _SETUP_UV_ACTION.match(uses.strip())
-                if match is not None:
-                    steps.append((path.name, match.group("ref"), step))
+            if isinstance(job, dict):
+                candidates += [(path.name, step) for step in job.get("steps") or []]
+    for path in _composite_action_paths():
+        runs = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("runs") or {}
+        candidates += [(f"{path.parent.name}/{path.name}", step) for step in runs.get("steps") or []]
+
+    steps: list[tuple[str, str, dict]] = []
+    for name, step in candidates:
+        if not isinstance(step, dict):
+            continue
+        uses = step.get("uses")
+        if not isinstance(uses, str):
+            continue
+        match = _SETUP_UV_ACTION.match(uses.strip())
+        if match is not None:
+            steps.append((name, match.group("ref"), step))
     return steps
 
 
@@ -99,6 +108,32 @@ def test_every_setup_uv_step_uses_the_same_action_version():
     refs = {ref for _workflow_name, ref, _step in _setup_uv_steps()}
 
     assert len(refs) == 1, f"astral-sh/setup-uv is referenced at mixed action versions, so the steps do not share caching or input behavior: {sorted(refs)}"
+
+
+# setup-uv v7 fetched its version list from raw.githubusercontent.com in one
+# try, and three unit shards failed at "Install uv" on "fetch failed" in
+# December 2026. v10.4.2 fetches it from Astral's mirror, falling back to
+# GitHub, and tries each three times when the connection fails.
+SETUP_UV_COMMIT = "36300bab3f61b84e19f32b6bd26b7897f3c7e951"
+SETUP_UV_LINE = re.compile(r"""uses:\s*["']?astral-sh/setup-uv@[^\s"']+["']?(.*)$""", re.MULTILINE)
+
+
+def test_every_setup_uv_step_runs_the_pinned_release_by_commit():
+    steps = _setup_uv_steps()
+    stale = [f"{name}: @{ref}" for name, ref, _step in steps if ref != SETUP_UV_COMMIT]
+    assert not stale, f"pin astral-sh/setup-uv to {SETUP_UV_COMMIT}, the immutable v10.4.2 release: {stale}"
+
+    # The comment names the release for readers; YAML drops it, so read the text.
+    texts = [path.read_text(encoding="utf-8") for path in [*_workflow_paths(), *_composite_action_paths()]]
+    comments = [rest.strip() for text in texts for rest in SETUP_UV_LINE.findall(text)]
+    assert len(comments) == len(steps), "a setup-uv step is written in a form this test cannot read"
+    assert set(comments) == {"# v10.4.2"}, comments
+
+
+def test_every_setup_uv_step_keeps_pruning_its_cache():
+    """v9 stopped pruning by default; unpruned caches keep every wheel and would crowd the repository's cache budget."""
+    unpruned = [name for name, _ref, step in _setup_uv_steps() if (step.get("with") or {}).get("prune-cache") is not True]
+    assert not unpruned, f"set prune-cache: true on these setup-uv steps: {unpruned}"
 
 
 def test_a_job_that_runs_the_version_gate_installs_uv_first():
