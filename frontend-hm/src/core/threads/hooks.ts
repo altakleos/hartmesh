@@ -137,7 +137,7 @@ export type ThreadStreamOptions = {
   context: LocalSettings["context"];
   isMock?: boolean;
   onSend?: (threadId: string) => void;
-  inlineSendFailures?: boolean;
+  inlineSendFailures?: boolean | "no-model";
   conversationView?: boolean;
   replyInInterface?: boolean;
   firstReplyAccount?: string;
@@ -2007,7 +2007,11 @@ export function useThreadStream({
   );
   const reportAdmissionFailure = useCallback(
     (error: unknown, target: string | null) => {
-      if (!inlineSendFailures || target !== currentViewThreadIdRef.current)
+      if (
+        !inlineSendFailures ||
+        target !== currentViewThreadIdRef.current ||
+        (inlineSendFailures === "no-model" && !isNoModelRefusal(error))
+      )
         return false;
       setComposerFailure({
         threadId: target,
@@ -4118,13 +4122,16 @@ export function useThreadStream({
             resend_of: notice,
           },
         });
-      } catch {
-        if (active()) toast.error(t.reply.againFailed);
+      } catch (error) {
+        if (!active()) return;
+        if (isNoModelRefusal(error) && reportAdmissionFailure(error, id))
+          return;
+        toast.error(t.reply.againFailed);
       } finally {
         if (pendingResend.current === owner) pendingResend.current = null;
       }
     },
-    [t],
+    [reportAdmissionFailure, t],
   );
 
   const stoppedSubmission =

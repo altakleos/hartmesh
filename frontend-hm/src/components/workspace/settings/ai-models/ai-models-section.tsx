@@ -136,6 +136,7 @@ function Screens({ onTitle }: TitleProps) {
     body =
       layer === "keys" || layer === "detail" || editing ? (
         <KeysList
+          context={context}
           layer={layer}
           onTitle={onTitle}
           onRemoved={() => setRemoved(true)}
@@ -174,7 +175,16 @@ function Screens({ onTitle }: TitleProps) {
       ) : layer === "default" ? (
         <DefaultModel {...shared} />
       ) : (
-        <FirstScreen {...shared} onOpen={openAIModelsLayer} />
+        <FirstScreen
+          {...shared}
+          onOpen={openAIModelsLayer}
+          restricted={keys.provider_managed || !!keys.problem}
+          replace={(id) => {
+            openAIModelsLayer("keys");
+            showKey({ id });
+            openAIModelsLayer("replace");
+          }}
+        />
       );
   }
 

@@ -110,7 +110,7 @@ export function KeysList({
   layer,
   onTitle,
   ...actions
-}: Pick<ScreenProps, "refresh" | "onAct"> & {
+}: Pick<ScreenProps, "refresh" | "onAct" | "context"> & {
   layer: "keys" | "detail" | "models" | "replace";
   onTitle?: (name?: string) => void;
   failed: boolean;

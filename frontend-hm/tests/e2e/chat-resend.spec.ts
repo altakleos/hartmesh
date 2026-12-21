@@ -39,6 +39,62 @@ const source = {
 };
 const options = { name: "Send again", exact: true };
 
+test("a resend refused with no model gives the administrator a way to settings @phone", async ({
+  page,
+}) => {
+  let refused = false;
+  mockLangGraphAPI(page, {
+    threads: [
+      {
+        thread_id: MOCK_THREAD_ID,
+        title: "Meeting",
+        messages: [question, notice],
+      },
+    ],
+    runStreamHandler: async (route) => {
+      refused = true;
+      await route.fulfill({
+        status: 409,
+        json: { detail: { code: "no_model", message: "Internal reason" } },
+      });
+    },
+  });
+  await page.route("**/api/models", (route) =>
+    route.fulfill({
+      json: {
+        models: refused
+          ? []
+          : [
+              {
+                name: "usual",
+                display_name: "Usual",
+                model: "usual",
+                id: "usual",
+                supports_thinking: false,
+              },
+            ],
+        token_usage: { enabled: false },
+      },
+    }),
+  );
+  await page.route("**/runs/resend/prepare", (route) =>
+    route.fulfill({
+      json: { text: question.content, files: [], knowledge_scope: null },
+    }),
+  );
+  await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+  await page.getByRole("button", options).click();
+  const availability = page.getByTestId("model-availability");
+  await expect(
+    availability.getByRole("button", { name: "Open AI models" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      /Ask an administrator\.|Internal reason|A new reply could not be started/,
+    ),
+  ).toHaveCount(0);
+});
+
 for (const custom of [false, true]) {
   test(`resend a saved message in a ${custom ? "custom agent" : "regular"} chat @phone`, async ({
     page,

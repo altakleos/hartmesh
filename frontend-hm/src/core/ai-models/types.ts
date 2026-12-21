@@ -41,18 +41,32 @@ export const keyStateSchema = z.enum([
   "working",
 ]);
 
-const noticeSchema = z.looseObject({
+const noticeSchema = z.object({
   id: z.string(),
   kind: z.string(),
   asks: z.boolean(),
-  key: z.looseObject({ kind: z.string() }).nullish(),
+  since: z.string().nullish(),
+  nobody_can_reply: z.boolean().optional(),
+  provider_keeps_keys: z.boolean().optional(),
+  key: z
+    .object({
+      kind: z.string(),
+      id: id.optional(),
+      model_provider: z.string().nullish(),
+    })
+    .nullish(),
   models: z.array(z.string()).optional(),
   meanwhile: z
     .array(
-      z.looseObject({
+      z.object({
         model: z.string(),
+        answered_by: z.string().nullish(),
         through: z
-          .looseObject({ kind: z.string(), key: id.optional() })
+          .object({
+            kind: z.string(),
+            key: id.optional(),
+            model_provider: z.string().nullish(),
+          })
           .nullable(),
       }),
     )
@@ -99,6 +113,12 @@ export const summarySchema = z.object({
   asks_for_administrator: z.boolean(),
   notices: z.array(noticeSchema),
 });
+
+export const checkSchema = summarySchema.extend({
+  checks: z.array(z.object({ at: z.string(), works: z.boolean() })),
+});
+
+export type ModelNotice = z.infer<typeof noticeSchema>;
 
 /** `GET /api/company-model-keys`: only what the page reads from it. */
 export const companyKeysSchema = z.object({

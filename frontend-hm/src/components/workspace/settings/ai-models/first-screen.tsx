@@ -1,13 +1,7 @@
 "use client";
 
 import { ChevronRightIcon } from "lucide-react";
-import {
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type PropsWithChildren,
-} from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -33,31 +27,12 @@ import { LowRow } from "../low-row";
 import { providerName } from "../provider-keys-section";
 
 import type { AIModelsLayer } from "./layer";
+import { Notice } from "./notice";
+import { Notices } from "./notices";
 import { Question } from "./switch-question";
 
 type Copy = SourceContext["copy"];
-type NoticeProps = PropsWithChildren<{ title: string }>;
-export function Notice({ title, children }: NoticeProps) {
-  const id = useId();
-  return (
-    <div
-      role="group"
-      aria-labelledby={id}
-      className="bg-warn-bg flex gap-3 rounded-lg p-4 text-sm"
-    >
-      <span
-        aria-hidden="true"
-        className="bg-warn mt-1.5 size-2 shrink-0 rounded-full"
-      />
-      <div className="min-w-0 space-y-2">
-        <p id={id} className="font-semibold">
-          {title}
-        </p>
-        {children}
-      </div>
-    </div>
-  );
-}
+export { Notice };
 
 export const shownName = (row: ModelRow) => row.display_name ?? row.name;
 
@@ -165,7 +140,11 @@ type Asking =
   | { kind: "default" | "last"; row: ModelRow };
 
 export function FirstScreen(
-  props: ScreenProps & { onOpen: (layer: AIModelsLayer) => void },
+  props: ScreenProps & {
+    onOpen: (layer: AIModelsLayer) => void;
+    restricted: boolean;
+    replace: (id: string) => void;
+  },
 ) {
   const { models, context, onOpen } = props;
   const edit = useModelEdit<HTMLButtonElement>(props);
@@ -214,7 +193,8 @@ export function FirstScreen(
   }
 
   const providerFill = { provider: context.provider ?? "" };
-  const canAdd = !models.provider_keeps_keys && models.problem === null;
+  const canAdd =
+    !props.restricted && !models.provider_keeps_keys && models.problem === null;
   const lead: { id: AIModelsLayer; label: string; state?: string }[] = [
     {
       id: "default",
@@ -252,6 +232,7 @@ export function FirstScreen(
           )}
         </p>
       )}
+      <Notices {...props} restricted={!canAdd} />
       {rows.length === 0 && (
         <Notice title={copy.noModel.title}>
           <p>

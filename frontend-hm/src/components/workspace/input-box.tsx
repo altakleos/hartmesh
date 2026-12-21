@@ -14,6 +14,7 @@ import {
   TargetIcon,
   XIcon,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import {
   useCallback,
   useEffect,
@@ -75,7 +76,7 @@ import {
   isHiddenFromUIMessage,
   type FileInMessage,
 } from "@/core/messages/utils";
-import { useModels, useRefreshModels } from "@/core/models/hooks";
+import { useModelRecovery, useModels } from "@/core/models/hooks";
 import {
   pickModel,
   runModelContext,
@@ -164,6 +165,7 @@ import { ComposerStatus, composerUploadSize } from "./chats/composer-status";
 import { ConversationActionRow } from "./chats/conversation-action-row";
 import { ConversationFilePicker } from "./chats/conversation-file-picker";
 import { FilesStateNotice } from "./chats/files-state-notice";
+import { OpenAIModels } from "./chats/open-ai-models";
 import { PersonalAttachmentAction } from "./chats/personal-attachment-action";
 import {
   abortGoalRequest,
@@ -196,6 +198,10 @@ import {
 
 type InputMode = "flash" | "thinking" | "pro" | "ultra";
 
+const ModelNoticeLine = dynamic(
+  () => import("./chats/model-notice-line").then((m) => m.ModelNoticeLine),
+  { ssr: false },
+);
 const COMPOSER_DRAFT_SAVE_DELAY_MS = 300;
 const COMPOSER_PRESS_CONTROLS =
   "a[href], button, input, select, textarea, label, [contenteditable], [role=button], [role=combobox], [role=menuitem], [data-composer-chip]";
@@ -465,7 +471,6 @@ export function InputBox({
     isFetching: modelsFetching,
     refetch: reloadModels,
   } = useModels();
-  const refreshModels = useRefreshModels();
   const { user } = useAuth();
   const { thread, isMock } = useThread();
   const { attachments, textInput } = usePromptInputController();
@@ -885,8 +890,11 @@ export function InputBox({
     !isMock &&
     (sendFailure === "no-model" ||
       (!selectedModel && !defaultModelLoading && hasLoadedModels));
+  const manageModels = user?.system_role === "admin" && !isMock;
   const modelSubmitError = noModel
-    ? t.chatModels.noModel
+    ? manageModels
+      ? t.aiModels.notices.noModel
+      : t.chatModels.noModel
     : isMock || selectedModel
       ? null
       : defaultModelLoading
@@ -894,27 +902,12 @@ export function InputBox({
         : modelsError
           ? t.inputBox.modelsLoadFailed
           : t.inputBox.modelsLoading;
-  // That refusal sticks until some later load returns rows.
-  const noModelRefusedAt = useRef<number | null>(null);
-  useEffect(() => {
-    if (sendFailure !== "no-model") {
-      noModelRefusedAt.current = null;
-      return;
-    }
-    if (noModelRefusedAt.current === null) {
-      noModelRefusedAt.current = modelsLoadedAt;
-      void refreshModels();
-      return;
-    }
-    if (modelsLoadedAt > noModelRefusedAt.current && models.length > 0)
-      clearSendFailure?.();
-  }, [
-    sendFailure,
+  useModelRecovery(
+    sendFailure === "no-model",
     modelsLoadedAt,
-    models.length,
+    models.length > 0,
     clearSendFailure,
-    refreshModels,
-  ]);
+  );
 
   const threadEffort = useSyncExternalStore(
     subscribe,
@@ -3017,6 +3010,7 @@ export function InputBox({
       ) : (
         header
       )}
+      {manageModels && !earlyComposer && <ModelNoticeLine />}
       <ComposerStatus
         failure={sendFailure}
         violations={uploadViolations}
@@ -3279,10 +3273,11 @@ export function InputBox({
           {!earlyComposer && modelSubmitError && (
             <div
               role="status"
-              className="text-muted-foreground flex w-full items-center gap-2 text-sm"
+              className="text-muted-foreground flex w-full flex-wrap items-center gap-x-2 text-sm"
               data-testid="model-availability"
             >
               <span>{modelSubmitError}</span>
+              {noModel && manageModels && <OpenAIModels />}
               {modelsError && !noModel && (
                 <button
                   type="button"

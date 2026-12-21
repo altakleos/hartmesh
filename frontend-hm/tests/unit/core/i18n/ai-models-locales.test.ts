@@ -27,7 +27,7 @@ describe("AI models locale entries", () => {
 
   it("matches keys and placeholders across locales", () => {
     expect([...zh.keys()]).toEqual([...en.keys()]);
-    for (const [path, text] of en) {
+    for (const [path, text] of [...en, ...zh]) {
       const other = zh.get(path);
       expect(typeof other, path).toBe("string");
       expect((other as string).trim(), path).not.toBe("");
@@ -63,6 +63,8 @@ describe("AI models locale entries", () => {
 
   it("addresses the reader as 你 in Chinese", () => {
     for (const [path, text] of zh)
-      expect((text as string).includes("您"), path).toBe(false);
+      expect(text, path).not.toMatch(
+        /您|凭据|端点|配额|API\s*密钥|大语言模型|配置/,
+      );
   });
 });

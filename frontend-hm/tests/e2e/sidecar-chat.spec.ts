@@ -13,8 +13,11 @@ import {
   MOCK_SIDECAR_THREAD_ID,
   MOCK_THREAD_ID,
   MOCK_THREAD_ID_2,
-  runStreamThreadId,
 } from "./utils/mock-api";
+import {
+  acceptStreamRequest,
+  connectRunStream,
+} from "./utils/run-stream-fixture";
 
 function textFromContent(content: unknown) {
   if (typeof content === "string") {
@@ -402,6 +405,161 @@ async function openSidecarAndExpectNoAnimatedScroll(page: Page) {
 }
 
 test.describe("Side chat", () => {
+  for (const refused of [true, false]) {
+    test(`first side chat send keeps the draft until ${refused ? "refusal" : "admission"}`, async ({
+      page,
+    }) => {
+      const passage = "Start with the summary.";
+      const next = "Then include the dates.";
+      mockLangGraphAPI(page, {
+        threads: [
+          {
+            thread_id: MOCK_THREAD_ID,
+            title: "Agenda",
+            messages: [
+              { type: "ai", id: "reply", content: `${passage} ${next}` },
+            ],
+          },
+        ],
+      });
+      let sends = 0;
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route("**/api/threads/*/uploads", (route) =>
+        route.fulfill({
+          json: {
+            success: true,
+            message: "Uploaded",
+            files: [
+              {
+                filename: "dates.txt",
+                size: 4,
+                path: "dates.txt",
+                virtual_path: "/mnt/user-data/uploads/dates.txt",
+                extension: ".txt",
+              },
+            ],
+          },
+        }),
+      );
+      await page.route("**/runs/stream", async (route) => {
+        sends++;
+        await hold;
+        if (!refused) return route.fallback();
+        await route.fulfill({
+          status: 409,
+          json: { detail: { code: "no_model", message: "Internal reason" } },
+        });
+      });
+      await page.route("**/api/models", (route) =>
+        refused && sends
+          ? route.fulfill({
+              json: { models: [], token_usage: { enabled: false } },
+            })
+          : route.fallback(),
+      );
+      await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+      await expect(
+        page.getByText(passage, { exact: false }).first(),
+      ).toBeVisible();
+      await selectTextAndClickToolbarButton(page, passage, "Ask in side chat");
+      const panel = page.getByTestId("sidecar-panel");
+      const input = panel.getByPlaceholder(/deeper follow-up/i);
+      const form = panel
+        .locator("form")
+        .filter({ has: page.getByPlaceholder(/deeper follow-up/i) });
+      const attach = (name: string) =>
+        panel.getByLabel("Upload files").setInputFiles({
+          name,
+          mimeType: "text/plain",
+          buffer: Buffer.from("data"),
+        });
+      const refs = panel.getByTestId("sidecar-reference-attachment");
+      await expect(panel.getByTestId("sidecar-close-button")).toBeVisible();
+      await attach("dates.txt");
+      await input.fill("Check the dates");
+      await input.press("Enter");
+      await expect.poll(() => sends).toBe(1);
+      await expect(input).toHaveValue("Check the dates");
+      await expect(form.getByText("dates.txt")).toBeVisible();
+      await attach("venues.txt");
+      await selectTextAndClickToolbarButton(page, next, "Ask in side chat");
+      await expect(refs).toContainText("2 selected text fragments");
+      release();
+      if (refused) {
+        await expect(
+          panel.getByRole("button", { name: "Open AI models" }),
+        ).toBeVisible();
+        await expect(input).toHaveValue("Check the dates");
+        await expect(form.getByText("dates.txt")).toBeVisible();
+        await expect(refs).toContainText("2 selected text fragments");
+        await expect(
+          page.getByText(/Internal reason|Ask an administrator\./),
+        ).toHaveCount(0);
+      } else {
+        await expect(input).toHaveValue("");
+        await expect(form.getByText("dates.txt")).toHaveCount(0);
+        await expect(refs).toContainText("1 selected text fragment");
+      }
+      await expect(form.getByText("venues.txt")).toBeVisible();
+      expect(sends).toBe(1);
+    });
+  }
+
+  test("editing during the first side chat lookup leaves the new text in place", async ({
+    page,
+  }) => {
+    const passage = "Use the latest dates.";
+    mockLangGraphAPI(page, {
+      threads: [
+        {
+          thread_id: MOCK_THREAD_ID,
+          title: "Agenda",
+          messages: [{ type: "ai", id: "reply", content: passage }],
+        },
+      ],
+    });
+    await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+    await expect(page.getByText(passage).first()).toBeVisible();
+    await selectTextAndClickToolbarButton(page, passage, "Ask in side chat");
+    const panel = page.getByTestId("sidecar-panel");
+    const input = panel.getByPlaceholder(/deeper follow-up/i);
+    await expect(panel.getByTestId("sidecar-close-button")).toBeVisible();
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let waiting = false;
+    const submitted: string[] = [];
+    await page.route("**/threads/search", async (route) => {
+      if (route.request().postData()?.includes("deerflow_sidecar")) {
+        waiting = true;
+        await hold;
+      }
+      await route.fallback();
+    });
+    await page.route("**/runs/stream", async (route) => {
+      submitted.push(route.request().postData() ?? "");
+      await route.fallback();
+    });
+    await input.fill("Review the dates");
+    await input.press("Enter");
+    await expect.poll(() => waiting).toBe(true);
+    await input.fill("Next draft");
+    await input.press("Enter");
+    release();
+    await expect(
+      panel.getByTestId("sidecar-reference-attachment"),
+    ).toBeHidden();
+    await expect(input).toBeEnabled();
+    await expect(input).toHaveValue("Next draft");
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]).toContain("Review the dates");
+    expect(submitted[0]).not.toContain("Next draft");
+  });
+
   test("names the side chat send button in the viewer's language", async ({
     page,
     context,
@@ -1649,10 +1807,11 @@ test.describe("Side chat", () => {
     // in `Content-Location`, which is what reports the created run.
     let liveRun: ServerResponse | undefined;
     let runThreadId = "";
-    const server = createServer((_request, response) => {
+    const server = createServer((request, response) => {
+      if (!acceptStreamRequest(request, response)) return;
+      runThreadId =
+        /\/threads\/([^/]+)\/runs\/stream/.exec(request.url ?? "")?.[1] ?? "";
       response.writeHead(200, {
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Expose-Headers": "Content-Location",
         "Cache-Control": "no-cache",
         "Content-Location": `/threads/${runThreadId}/runs/${MOCK_RUN_ID}`,
         "Content-Type": "text/event-stream",
@@ -1669,10 +1828,7 @@ test.describe("Side chat", () => {
       server.listen(0, "127.0.0.1", () => resolve()),
     );
     const { port } = server.address() as AddressInfo;
-    await page.route("**/runs/stream", (route) => {
-      runThreadId = runStreamThreadId(route);
-      return route.continue({ url: `http://127.0.0.1:${port}/runs/stream` });
-    });
+    await connectRunStream(page, `http://127.0.0.1:${port}`);
     // Once the run starts, list fetches stay pending, as on a slow network:
     // the visible chat list then shows the optimistic cache state.
     let holdListFetches = false;

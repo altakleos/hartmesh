@@ -25,8 +25,9 @@ import { KeyEditor } from "./key-editor";
 import { RemovalQuestion } from "./key-remove";
 import { rows, useKeyCopy } from "./keys-list";
 import { closeAIModelsLayer, openAIModelsLayer } from "./layer";
+import { Notices } from "./notices";
 
-export type Details = Omit<ScreenProps, "context"> & {
+export type Details = ScreenProps & {
   item: SavedKey;
   name: string;
   layer: "detail" | "models" | "replace";
@@ -241,6 +242,15 @@ export function KeyScreen(props: Details) {
           )}
         </p>
       </div>
+      <Notices
+        {...props}
+        keyId={item.id}
+        blocked={action.blocked}
+        replace={() => {
+          begin("");
+          openAIModelsLayer("replace");
+        }}
+      />
       <ul className={rows}>
         {link(
           copy.models,
@@ -291,6 +301,15 @@ export function KeyScreen(props: Details) {
       <ul className={rows}>
         {link(copy.discover, look, looked)}
         {!restricted &&
+          !models.notices.some(
+            (n) =>
+              n.key?.id === item.id &&
+              [
+                "company_key_refused",
+                "company_key_moved",
+                "company_key_unreadable",
+              ].includes(n.kind),
+          ) &&
           link(copy.replace, () => {
             begin("");
             openAIModelsLayer("replace");
