@@ -37,7 +37,7 @@ export function hostOf(address: string | null): string | null {
 }
 
 type Lookup = Pick<SourceContext, "keys" | "providers">;
-function keyFacts(asked: Asked & { kind: "company" }, context: Lookup) {
+export function keyFacts(asked: Asked & { kind: "company" }, context: Lookup) {
   const held = context.keys.find((item) => item.id === asked.key);
   const id = asked.model_provider ?? held?.provider ?? null;
   const name =

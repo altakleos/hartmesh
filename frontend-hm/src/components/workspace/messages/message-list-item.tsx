@@ -49,6 +49,7 @@ import {
   resolveArtifactURL,
   resolveMessageImageURL,
 } from "@/core/artifacts/utils";
+import { useAuth } from "@/core/auth/AuthProvider";
 import { extractCitationSources } from "@/core/citations/sources";
 import { useI18n } from "@/core/i18n/hooks";
 import {
@@ -76,6 +77,7 @@ import { SafeReasoningContent } from "@/core/streamdown/components";
 import { cn } from "@/lib/utils";
 
 import { WorkspaceChangeBadge } from "../changes";
+import { OpenAIModels } from "../chats/open-ai-models";
 import { CitationSourcesPanel } from "../citations/citation-sources-panel";
 import { ServiceLeftOutNotice } from "../connections/service-notices";
 import { CopyButton } from "../copy-button";
@@ -509,6 +511,7 @@ function MessageContent_({
   const { t } = useI18n();
   const isHuman = message.type === "human";
   const noticeRef = useRef<HTMLDivElement>(null);
+  const administrator = useAuth(true)?.user?.system_role === "admin";
   const getReasoningMessage = useCallback(
     (isStreaming: boolean) =>
       isStreaming ? (
@@ -691,29 +694,42 @@ function MessageContent_({
   const modelFailure =
     message.type === "ai" ? readModelFailure(message.additional_kwargs) : null;
   if (modelFailure) {
+    const manage =
+      administrator &&
+      modelFailure.kind === "unanswered" &&
+      !message.additional_kwargs?.shared_history;
     return (
       <AIElementMessageContent className={className}>
         <StatusBlock
           kind="incomplete"
           className="p-3"
           inlineTitle
-          title={modelFailureSentence(modelFailure, t.chatModels)}
+          title={
+            manage
+              ? t.aiModels.notices.unanswered
+              : modelFailureSentence(modelFailure, t.chatModels)
+          }
           data-testid="model-failure"
           ref={noticeAnchor ?? noticeRef}
           tabIndex={-1}
           action={
-            resend && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={resend.busy}
-                onClick={() => {
-                  noticeRef.current?.focus({ preventScroll: true });
-                  resend.send();
-                }}
-              >
-                {t.composer.retry}
-              </Button>
+            (manage || resend) && (
+              <div className="flex flex-wrap gap-2">
+                {manage && <OpenAIModels />}
+                {resend && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={resend.busy}
+                    onClick={() => {
+                      noticeRef.current?.focus({ preventScroll: true });
+                      resend.send();
+                    }}
+                  >
+                    {t.composer.retry}
+                  </Button>
+                )}
+              </div>
             )
           }
         />

@@ -22,7 +22,7 @@ function useAdministrator() {
   return { administrator: user?.system_role === "admin", id: user?.id ?? null };
 }
 
-export function useAIModels(editingKey = false) {
+export function useAIModels(editingKey = false, enabled = true) {
   const { administrator, id } = useAdministrator();
   return useQuery({
     queryKey: ["ai-models", id],
@@ -44,7 +44,7 @@ export function useAIModels(editingKey = false) {
       }
       return { models, keys };
     },
-    enabled: administrator,
+    enabled: administrator && enabled,
     retry: false,
   });
 }

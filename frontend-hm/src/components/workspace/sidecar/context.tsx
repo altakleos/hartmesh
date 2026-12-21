@@ -43,7 +43,7 @@ type SidecarContextValue = {
   }) => Promise<string | null>;
   addContextToConversation: (context: SidecarContext) => void;
   clearConversationQuotes: (ids?: number[]) => void;
-  clearActiveReferences: () => void;
+  clearActiveReferences: (ids?: number[]) => void;
   openSidecar: () => void;
   openContext: (context: SidecarContext) => void;
   openSelectedText: (
@@ -263,8 +263,10 @@ export function SidecarProvider({
     );
   }, []);
 
-  const clearActiveReferences = useCallback(() => {
-    setActiveReferences([]);
+  const clearActiveReferences = useCallback((ids?: number[]) => {
+    setActiveReferences((references) =>
+      ids ? references.filter((ref) => !ids.includes(ref.id)) : [],
+    );
   }, []);
 
   const openSidecar = useCallback(() => {

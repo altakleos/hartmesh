@@ -94,6 +94,23 @@ beforeEach(() => {
   state.retry.mockClear();
 });
 afterEach(cleanup);
+test.each(["admin", "user"])(
+  "shared failure has no settings action for %s",
+  (role) => {
+    state.role = role;
+    state.detail = {
+      data: {
+        ...copy,
+        messages: [
+          { type: "ai", content: "hidden", failure: { kind: "unanswered" } },
+        ],
+      },
+    };
+    view();
+    expect(screen.getByText(/Ask an administrator\./)).toBeTruthy();
+    expect(screen.queryByText("Open AI models")).toBeNull();
+  },
+);
 test("shared messages localize typed errors and name an alternate", () => {
   state.detail = {
     data: {

@@ -70,13 +70,14 @@ import {
   type HumanInputRequest,
   type HumanInputResponse,
 } from "@/core/messages/human-input";
-import { useModels } from "@/core/models/hooks";
+import { useModelRecovery, useModels } from "@/core/models/hooks";
 import {
   pickModel,
   runModelContext,
   shownModel,
   withoutPick,
 } from "@/core/models/pick";
+import { isNoModelRefusal } from "@/core/models/refusal";
 import { useLocalSettings, useThreadSettings } from "@/core/settings";
 import {
   buildParentConversationContext,
@@ -86,6 +87,7 @@ import {
 } from "@/core/sidecar";
 import { createSidecarThread } from "@/core/sidecar/api";
 import {
+  ThreadSendNotAdmittedError,
   useDeleteThread,
   useThreadStream,
   type ThreadStreamOptions,
@@ -106,6 +108,7 @@ import {
 import { env } from "@/env";
 import { cn } from "@/lib/utils";
 
+import { OpenAIModels } from "../chats/open-ai-models";
 import { MessageList, MESSAGE_LIST_DEFAULT_PADDING_BOTTOM } from "../messages";
 import { useThread as useParentThread } from "../messages/context";
 import { ModeHoverGuide } from "../mode-hover-guide";
@@ -154,6 +157,7 @@ export function SidecarPanel({ className }: { className?: string }) {
   const [localSettings] = useLocalSettings();
   const {
     models,
+    modelsLoadedAt,
     tokenUsageEnabled,
     hasLoadedModels,
     error: modelsError,
@@ -186,13 +190,12 @@ export function SidecarPanel({ className }: { className?: string }) {
     },
     [deleteLifetime],
   );
+  const submitting = useRef(false);
   const [queuedSubmit, setQueuedSubmit] = useState<{
     parentId: string;
     targetId: string;
-    message: PromptInputMessage;
-    references: SidecarReference[];
     artifactEdit: ArtifactSelectionEdit | null;
-    onSent: () => void;
+    ready: (submit: typeof submitToSidecarThread | null) => void;
   } | null>(null);
   useConversationSharing(
     sidecar.sidecarThreadId ?? "",
@@ -221,16 +224,14 @@ export function SidecarPanel({ className }: { className?: string }) {
     () => ({ ...withoutPick(sidecar.context), model_name: pick }),
     [sidecar.context, pick],
   );
-  const modelSubmitError = selectedModel
-    ? null
-    : hasLoadedModels
-      ? t.chatModels.noModel
-      : modelsError
-        ? t.inputBox.modelsLoadFailed
-        : t.inputBox.modelsLoading;
-
+  const noModel =
+    user?.system_role === "admin"
+      ? t.aiModels.notices.noModel
+      : t.chatModels.noModel;
   const {
     thread,
+    composerSendFailure,
+    clearComposerSendFailure,
     sendMessage,
     resendMessage,
     isUploading,
@@ -238,6 +239,7 @@ export function SidecarPanel({ className }: { className?: string }) {
     hasMoreHistory,
     loadMoreHistory,
   } = useThreadStream({
+    inlineSendFailures: "no-model",
     replyInInterface: true,
     firstReplyAccount: user?.id,
     threadId: sidecar.sidecarThreadId ?? undefined,
@@ -249,6 +251,22 @@ export function SidecarPanel({ className }: { className?: string }) {
       sidecar.setSidecarThreadId(createdThreadId);
     },
   });
+
+  const refused = composerSendFailure === "no-model";
+  useModelRecovery(
+    refused,
+    modelsLoadedAt,
+    models.length > 0,
+    clearComposerSendFailure,
+  );
+  const modelSubmitError =
+    refused || (!selectedModel && hasLoadedModels)
+      ? noModel
+      : selectedModel
+        ? null
+        : modelsError
+          ? t.inputBox.modelsLoadFailed
+          : t.inputBox.modelsLoading;
 
   const referenceCountLabel = useMemo(() => {
     const count = sidecar.activeReferences.length;
@@ -400,9 +418,9 @@ export function SidecarPanel({ className }: { className?: string }) {
         !canSend(sidecar.parentThreadId, artifactEdit) ||
         currentSidecar.current.sidecarThreadId !== threadId
       )
-        return;
+        return false;
       if (modelSubmitError || !selectedModel)
-        throw new Error(modelSubmitError ?? t.chatModels.noModel);
+        throw new Error(modelSubmitError ?? noModel);
       const referencedContexts = references.map(
         (reference) => reference.context,
       );
@@ -449,6 +467,7 @@ export function SidecarPanel({ className }: { className?: string }) {
         },
         onSent,
       });
+      return true;
     },
     [
       parentThread.messages,
@@ -459,7 +478,7 @@ export function SidecarPanel({ className }: { className?: string }) {
       sidecar.context,
       selectedModel,
       modelSubmitError,
-      t.chatModels.noModel,
+      noModel,
     ],
   );
 
@@ -503,40 +522,30 @@ export function SidecarPanel({ className }: { className?: string }) {
     [sidecar, submitToSidecarThread, thread.messages],
   );
 
+  // A new thread has to become the stream's current view before it can
+  // accept a send. Retire the waiter if the panel goes away first.
+  useEffect(() => () => queuedSubmit?.ready(null), [queuedSubmit]);
   useEffect(() => {
     if (!queuedSubmit) return;
     if (
+      !sidecar.open ||
       !canSend(queuedSubmit.parentId, queuedSubmit.artifactEdit) ||
-      (sidecar.sidecarThreadId !== null &&
-        sidecar.sidecarThreadId !== queuedSubmit.targetId)
+      sidecar.sidecarThreadId !== queuedSubmit.targetId ||
+      modelSubmitError
     ) {
-      setQueuedSubmit(null);
-      return;
+      queuedSubmit.ready(null);
+    } else {
+      if (thread.isLoading) return;
+      queuedSubmit.ready(submitToSidecarThread);
     }
-    if (!sidecar.sidecarThreadId || thread.isLoading || modelSubmitError)
-      return;
-
-    const nextSubmit = queuedSubmit;
     setQueuedSubmit(null);
-    void submitToSidecarThread(
-      sidecar.sidecarThreadId,
-      nextSubmit.message,
-      nextSubmit.references,
-      nextSubmit.artifactEdit,
-      nextSubmit.onSent,
-    ).catch((error) => {
-      toast.error(
-        error instanceof Error ? error.message : t.sidecar.sendFailed,
-      );
-    });
   }, [
     queuedSubmit,
     canSend,
     modelSubmitError,
-    sidecar,
+    sidecar.open,
     sidecar.sidecarThreadId,
     submitToSidecarThread,
-    t.sidecar.sendFailed,
     thread.isLoading,
   ]);
 
@@ -544,9 +553,9 @@ export function SidecarPanel({ className }: { className?: string }) {
     async (message: PromptInputMessage, event: FormEvent<HTMLFormElement>) => {
       const text = message.text.trim();
       const files = promptMessageFiles(message);
-      if ((!text && message.files.length === 0) || disabled) {
-        return;
-      }
+      if (submitting.current || disabled)
+        throw new ThreadSendNotAdmittedError();
+      if (!text && message.files.length === 0) return;
       if (modelSubmitError) {
         toast.error(modelSubmitError);
         return Promise.reject(new Error("No available model"));
@@ -563,39 +572,44 @@ export function SidecarPanel({ className }: { className?: string }) {
       const artifactEdit =
         submitter?.getAttribute("value") === "rewrite" ? edit : null;
       const onSent = () => {
-        if (pendingReferences.length > 0) sidecar.clearActiveReferences();
+        if (pendingReferences.length > 0)
+          sidecar.clearActiveReferences(pendingReferences.map((ref) => ref.id));
         if (edit && !artifactEdit) sidecar.clearArtifactEdit(edit.id);
       };
+      submitting.current = true;
       try {
-        if (!sidecar.sidecarThreadId) {
-          const targetId = await ensureSidecarThread(
-            pendingReferences,
-            artifactEdit,
-          );
-          if (!targetId || !canSend(sidecar.parentThreadId, artifactEdit))
-            return;
-          setQueuedSubmit({
-            targetId,
-            parentId: sidecar.parentThreadId,
-            message,
-            references: pendingReferences,
-            artifactEdit,
-            onSent,
-          });
-          return;
-        }
-
-        await submitToSidecarThread(
-          sidecar.sidecarThreadId,
+        const targetId =
+          sidecar.sidecarThreadId ??
+          (await ensureSidecarThread(pendingReferences, artifactEdit));
+        if (!targetId || !canSend(sidecar.parentThreadId, artifactEdit))
+          return Promise.reject(new ThreadSendNotAdmittedError());
+        const submit = sidecar.sidecarThreadId
+          ? submitToSidecarThread
+          : await new Promise<typeof submitToSidecarThread | null>((ready) => {
+              setQueuedSubmit({
+                targetId,
+                parentId: sidecar.parentThreadId,
+                artifactEdit,
+                ready,
+              });
+            });
+        if (!submit) return Promise.reject(new ThreadSendNotAdmittedError());
+        const sent = await submit(
+          targetId,
           message,
           pendingReferences,
           artifactEdit,
           onSent,
         );
+        if (!sent) return Promise.reject(new ThreadSendNotAdmittedError());
       } catch (error) {
-        toast.error(
-          error instanceof Error ? error.message : t.sidecar.sendFailed,
-        );
+        if (!isNoModelRefusal(error))
+          toast.error(
+            error instanceof Error ? error.message : t.sidecar.sendFailed,
+          );
+        throw error;
+      } finally {
+        submitting.current = false;
       }
     },
     [
@@ -754,7 +768,10 @@ export function SidecarPanel({ className }: { className?: string }) {
             className="text-muted-foreground mb-2 text-sm"
             data-testid="sidecar-model-availability"
           >
-            {modelSubmitError}
+            {modelSubmitError}{" "}
+            {hasLoadedModels && user?.system_role === "admin" && (
+              <OpenAIModels />
+            )}
             {modelsError && (
               <button
                 type="button"

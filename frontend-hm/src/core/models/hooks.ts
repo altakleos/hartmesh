@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 import { UnauthorizedError } from "@/core/api/errors";
 
@@ -53,4 +53,25 @@ export function useRefreshModels() {
     () => void queryClient.invalidateQueries({ queryKey: MODELS_QUERY_KEY }),
     [queryClient],
   );
+}
+
+/** Keep a refusal visible until a newer list contains a model. */
+export function useModelRecovery(
+  refused: boolean,
+  loadedAt: number,
+  hasModels: boolean,
+  clear?: () => void,
+) {
+  const refresh = useRefreshModels();
+  const refusedAt = useRef<number | null>(null);
+  useEffect(() => {
+    if (!refused) {
+      refusedAt.current = null;
+    } else if (refusedAt.current === null) {
+      refusedAt.current = loadedAt;
+      refresh();
+    } else if (loadedAt > refusedAt.current && hasModels) {
+      clear?.();
+    }
+  }, [refused, loadedAt, hasModels, clear, refresh]);
 }

@@ -356,8 +356,13 @@ test("a failed answer is written from its class @phone", async ({ page }) => {
   await expect(page.getByText("Draft a quote").first()).toBeVisible();
   await expect(
     page.getByText(
-      "No AI model can answer right now. Your message is kept here. Ask an administrator.",
+      "No AI model can answer right now. Your message is kept here.",
     ),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByTestId("model-failure")
+      .getByRole("button", { name: "Open AI models" }),
   ).toBeVisible();
   await expect(
     page.getByText("Stored words the page does not show."),
@@ -431,9 +436,14 @@ test("an empty catalog explains itself @phone", async ({ page }) => {
   mockLangGraphAPI(page);
   await serveModels(page, () => []);
   await page.goto("/workspace/chats/new");
-  await expect(page.getByTestId("model-availability")).toHaveText(
-    "No AI model is set up here yet. Ask an administrator.",
-  );
+  const availability = page.getByTestId("model-availability");
+  await expect(
+    availability.getByText("No AI model is set up here yet."),
+  ).toBeVisible();
+  await expect(
+    availability.getByRole("button", { name: "Open AI models" }),
+  ).toBeVisible();
+  await expect(availability).not.toContainText("Ask an administrator.");
   await expect(page.getByRole("button", { name: "Reload models" })).toHaveCount(
     0,
   );
@@ -469,9 +479,14 @@ test("a send refused for no model says the same sentence until rows load", async
   await page.goto("/workspace/chats/new");
   const input = await fillMessage(page, "Hello");
   await input.press("Enter");
-  await expect(page.getByTestId("model-availability")).toHaveText(
-    "No AI model is set up here yet. Ask an administrator.",
-  );
+  const availability = page.getByTestId("model-availability");
+  await expect(
+    availability.getByText("No AI model is set up here yet."),
+  ).toBeVisible();
+  await expect(
+    availability.getByRole("button", { name: "Open AI models" }),
+  ).toBeVisible();
+  await expect(availability).not.toContainText("Ask an administrator.");
   await expect(page.getByText("Words the page never shows")).toHaveCount(0);
   await expect(page.getByTestId("composer-status")).toHaveCount(0);
   releaseList();

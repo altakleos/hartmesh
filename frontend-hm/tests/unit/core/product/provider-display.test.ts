@@ -70,6 +70,7 @@ const administratorStaticEntries = new Set([
   "aiModels.top.unnamedShort",
   "aiModels.company.fallback",
   "aiModels.company.unnamed",
+  "aiModels.notices.askUnnamed",
   "aiModels.source.provider.unnamed",
   "aiModels.source.providerThenKey.unnamed",
   "aiModels.source.providerThenKey.unnamedFour",

@@ -5,6 +5,7 @@ import { getBackendBaseURL } from "@/core/config";
 
 import {
   aiModelsSchema,
+  checkSchema,
   companyKeysSchema,
   searchKeysSchema,
   summarySchema,
@@ -50,6 +51,15 @@ export const loadAIModels = (signal?: AbortSignal) =>
 
 export const loadSummary = (signal?: AbortSignal) =>
   call("/api/ai-models/summary", summarySchema, { signal });
+
+export function checkNotice(notice: string, signal: AbortSignal) {
+  return call("/api/ai-models/notices/check", checkSchema, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ notice }),
+    signal,
+  });
+}
 
 export const loadCompanyKeys = (signal?: AbortSignal) =>
   call("/api/company-model-keys", companyKeysSchema, { signal });

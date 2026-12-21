@@ -2395,6 +2395,10 @@ An administrator can inspect model availability and recent usage at
 `GET /api/ai-models`. The response identifies current routing problems and
 any substitutes. If a provider changes its endpoint, enter a replacement
 key to use the new destination. HartMesh never forwards a stored key there.
+Administrators can review interruptions in **Settings → AI models** and
+check whether access has returned. Chat links to these settings when an
+administrator can help. Closing an alert hides it in that browser for the
+current account. A later interruption can show another alert.
 When a saved model is unavailable, conversations use an allowed fallback. Run events identify the substitute for each reply.
 At the first start with the wrapping secret, the model keys saved under
 Provider keys and the saved models (`/api/managed-models`)

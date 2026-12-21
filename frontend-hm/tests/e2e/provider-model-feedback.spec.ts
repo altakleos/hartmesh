@@ -190,9 +190,16 @@ test("preserves an empty-catalog draft and sends it after a key save refreshes m
   });
   await page.goto("/workspace/chats/new");
   const input = page.getByPlaceholder("Type your message");
-  await expect(page.getByTestId("model-availability")).toHaveText(
-    "No AI model is set up here yet. Ask an administrator.",
-  );
+  await expect(
+    page
+      .getByTestId("model-availability")
+      .getByText("No AI model is set up here yet."),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByTestId("model-availability")
+      .getByRole("button", { name: "Open AI models" }),
+  ).toBeVisible();
   await input.fill("Keep this draft until a model is available");
   await input.press("Enter");
   await expect(input).toHaveValue("Keep this draft until a model is available");
@@ -278,9 +285,16 @@ test("allows goal status and clear with no models but preserves a new goal draft
     return route.fulfill({ json: { goal: null } });
   });
   await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
-  await expect(page.getByTestId("model-availability")).toHaveText(
-    "No AI model is set up here yet. Ask an administrator.",
-  );
+  await expect(
+    page
+      .getByTestId("model-availability")
+      .getByText("No AI model is set up here yet."),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByTestId("model-availability")
+      .getByRole("button", { name: "Open AI models" }),
+  ).toBeVisible();
   const input = page.getByPlaceholder("Type your message");
   await input.fill("/goal");
   await input.press("Escape");
@@ -360,3 +374,81 @@ test("preserves a side-chat draft with no models and submits its resolved fallba
   expect(submitted).not.toHaveProperty("model_name");
   expect(submitted?.mode).toBe("flash");
 });
+
+for (const role of ["admin", "user"]) {
+  test(`side chat refused after the last model disappears for ${role}`, async ({
+    page,
+  }) => {
+    let refused = false;
+    let release!: () => void;
+    const paused = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mockLangGraphAPI(page, {
+      threads: [
+        {
+          thread_id: MOCK_THREAD_ID,
+          title: "Morning",
+          messages: [{ type: "ai", id: "main", content: "Welcome." }],
+        },
+        {
+          thread_id: MOCK_SIDECAR_THREAD_ID,
+          title: "Notes",
+          metadata: {
+            deerflow_sidecar: true,
+            parent_thread_id: MOCK_THREAD_ID,
+          },
+          messages: [{ type: "ai", id: "side", content: "Notes here." }],
+        },
+      ],
+      runStreamHandler: async (route) => {
+        refused = true;
+        await route.fulfill({
+          status: 409,
+          json: { detail: { code: "no_model", message: "Internal reason" } },
+        });
+      },
+    });
+    await page.route("**/api/models", async (route) => {
+      if (refused) await paused;
+      await route.fulfill({
+        json: { models: [first], token_usage: { enabled: false } },
+      });
+    });
+    await page.route("**/api/v1/auth/me", (route) =>
+      route.fulfill({
+        json: {
+          id: "account",
+          email: "reader@example.test",
+          system_role: role,
+          needs_setup: false,
+        },
+      }),
+    );
+    await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+    await expect(page.getByPlaceholder("Type your message")).toBeVisible();
+    const session = page.waitForResponse("**/api/v1/auth/me");
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    await session;
+    await chooseConversationAction(page, "sidecar-header-trigger");
+    const panel = page.getByTestId("sidecar-panel");
+    const input = panel.getByPlaceholder(/deeper follow-up/i);
+    await expect(input).toBeVisible();
+    await input.fill("Side question");
+    await input.press("Enter");
+    const status = panel.getByTestId("sidecar-model-availability");
+    await expect(status).toContainText("No AI model is set up here yet.");
+    await expect(
+      status.getByRole("button", { name: "Open AI models" }),
+    ).toHaveCount(role === "admin" ? 1 : 0);
+    await expect(page.getByText(/Ask an administrator\./)).toHaveCount(
+      role === "admin" ? 0 : 1,
+    );
+    await expect(page.getByText(/Internal reason/)).toHaveCount(0);
+    await expect(input).toHaveValue("Side question");
+    release();
+    await expect(status).toHaveCount(0);
+  });
+}
