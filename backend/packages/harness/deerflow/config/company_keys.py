@@ -363,13 +363,15 @@ class _Row:
         self.template = template
         self.own: dict[str, Any] | None = None
         self.keys: list[tuple[CompanyKey, dict[str, Any]]] = []
+        self.model_ids: dict[str, str] = {}
         # Where a row of no list goes: an earlier place first, then the order it was added in.
         self.place = place
         self.order = order
 
-    def add(self, key: CompanyKey, values: dict[str, Any]) -> None:
+    def add(self, key: CompanyKey, model_id: str, values: dict[str, Any]) -> None:
         # A key reaches a row once, by the first of its models that is that row.
-        if all(known.id != key.id for known, _ in self.keys):
+        if key.id not in self.model_ids:
+            self.model_ids[key.id] = model_id
             self.keys.append((key, values))
 
     def line(self) -> list[tuple[str, CompanyKey | None, dict[str, Any]]]:
@@ -447,7 +449,7 @@ def _merge(base: AppConfig, snapshot: Held, states: States = NO_STATES, choices:
                     continue
                 values = _row_values(listed[index], key, provider, model.id)
                 if values is not None:
-                    rows.setdefault(index, _Row(listed[index].name, listed[index])).add(key, values)
+                    rows.setdefault(index, _Row(listed[index].name, listed[index])).add(key, model.id, values)
                 continue
             entry = named_rows.get(model.name)
             if entry is None:
@@ -456,7 +458,7 @@ def _merge(base: AppConfig, snapshot: Held, states: States = NO_STATES, choices:
                     continue
                 taken.add(model.name)
                 entry = named_rows[model.name] = _Row(model.name, template, place=model.place, order=(key.sequence, 0, position))
-            entry.add(key, {**model.entry, "api_key": key.key})
+            entry.add(key, model.id, {**model.entry, "api_key": key.key})
     named_identities = {name: _row_identity(row.template, providers) for name, row in named_rows.items()}
 
     for key in readable:
@@ -467,12 +469,12 @@ def _merge(base: AppConfig, snapshot: Held, states: States = NO_STATES, choices:
             for index in joined:
                 values = _row_values(listed[index], key, provider, model_id)
                 if values is not None:
-                    rows.setdefault(index, _Row(listed[index].name, listed[index])).add(key, values)
+                    rows.setdefault(index, _Row(listed[index].name, listed[index])).add(key, model_id, values)
             kept = [name for name, value in named_identities.items() if identity is not None and value == identity]
             for name in kept:
                 values = _row_values(named_rows[name].template, key, provider, model_id)
                 if values is not None:
-                    named_rows[name].add(key, values)
+                    named_rows[name].add(key, model_id, values)
             if joined or kept:
                 continue
             if identity is None:
@@ -498,7 +500,7 @@ def _merge(base: AppConfig, snapshot: Held, states: States = NO_STATES, choices:
                 display = _display_name(providers, identity, key.provider, model_id)
             else:
                 display = entry.keys[0][1]["display_name"]
-            entry.add(key, {**values, "display_name": display})
+            entry.add(key, model_id, {**values, "display_name": display})
 
     models: list[ModelConfig] = []
     key_entries: list[ModelConfig] = []
@@ -510,7 +512,7 @@ def _merge(base: AppConfig, snapshot: Held, states: States = NO_STATES, choices:
 
     def build(row: _Row) -> ModelConfig:
         line = _buildable(row.name, row.line())
-        sources[row.name] = tuple(Source("provider") if key is None else Source("company", key.id, key.provider) for _, key, _ in line)
+        sources[row.name] = tuple(Source("provider") if key is None else Source("company", key.id, key.provider, row.model_ids[key.id]) for _, key, _ in line)
         if row.template is not None and all(key is None for _, key, _ in line):
             # Every company key of the row was dropped: it is the row the lists give.
             return row.template

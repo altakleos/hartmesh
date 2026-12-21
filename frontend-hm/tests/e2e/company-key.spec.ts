@@ -96,6 +96,7 @@ async function start(page: Page, chinese = false) {
       provider: "relayco",
       address: null,
       last_four: "XY23",
+      version: 1,
       models: answer.partial ? ["b"] : ["a", "b"],
       added_at: "2026-12-06T10:00:00Z",
       first: false,

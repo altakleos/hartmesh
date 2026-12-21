@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { AIModelsRefusal, call, request } from "./api";
 import { readLines } from "./ndjson";
-import { modelProviderSchema } from "./types";
+import { modelProviderSchema, type CompanyKey } from "./types";
 
 const entry = modelProviderSchema.extend({
   id: z.string(),
@@ -117,4 +117,99 @@ export async function addKey(
     return end;
   }
   throw new Error("Missing final result");
+}
+
+export type SavedKey = CompanyKey & { version: number; models: string[] };
+const route = (item: CompanyKey) => path + "/" + encodeURIComponent(item.id);
+const inventory = listing.omit({ first: true });
+
+export function loadChoices(item: CompanyKey, signal: AbortSignal) {
+  return call(route(item) + "/choices", inventory, { signal });
+}
+
+export function discover(item: CompanyKey, signal: AbortSignal) {
+  return call(
+    route(item) + "/discover",
+    inventory.extend({
+      new: z.array(z.string()),
+      since: z.string().nullable(),
+      reached: z.number().int().nonnegative(),
+    }),
+    { method: "POST", signal },
+  );
+}
+
+function update(item: SavedKey, body: object, signal: AbortSignal) {
+  return {
+    method: "PUT",
+    signal,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...body, version: item.version }),
+  };
+}
+
+export function prioritize(item: SavedKey, signal: AbortSignal) {
+  return call(
+    route(item) + "/first",
+    z.object({ id: z.literal(item.id), first: z.literal(!item.first) }),
+    update(item, { first: !item.first }, signal),
+  );
+}
+
+export function removeKey(item: SavedKey, last: boolean, signal: AbortSignal) {
+  const query = new URLSearchParams({ version: String(item.version) });
+  if (last) query.set("last_model", "1");
+  return call(
+    route(item) + "?" + query.toString(),
+    z.object({ id: z.literal(item.id) }),
+    { method: "DELETE", signal },
+  );
+}
+
+const outcome = summary.extend({
+  replaced: z.boolean().optional(),
+  lost: z.array(z.string()).optional(),
+  reason: z.enum(["default", "none"]).optional(),
+});
+
+export async function editKey(
+  item: SavedKey,
+  change:
+    | { key: string; models?: string[] }
+    | { models: string[]; last_model?: boolean },
+  signal: AbortSignal,
+  report: (test: Result) => void,
+) {
+  const replacing = "key" in change;
+  const expected = replacing
+    ? item.models.filter((id) => !change.models || change.models.includes(id))
+    : change.models.filter((id) => !item.models.includes(id));
+  const response = await request(
+    route(item) + (replacing ? "" : "/models"),
+    update(item, change, signal),
+  );
+  const waiting = [...expected];
+  for await (const line of readLines(response)) {
+    signal.throwIfAborted();
+    const test = result.safeParse(line);
+    if (test.success) {
+      const i = waiting.indexOf(test.data.id);
+      if (i < 0) break;
+      waiting.splice(i, 1);
+      report(test.data);
+      continue;
+    }
+    const end = outcome.parse(line);
+    if (end.code) throw new AIModelsRefusal(end.code, response.status);
+    if (
+      end.id !== item.id ||
+      waiting.length ||
+      end.results.length !== expected.length ||
+      end.results.some((r, i) => r.id !== expected[i]) ||
+      (replacing && end.replaced === undefined)
+    )
+      break;
+    return end;
+  }
+  throw new Error("Incomplete key update");
 }

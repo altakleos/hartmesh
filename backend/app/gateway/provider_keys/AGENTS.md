@@ -217,6 +217,10 @@ SQL NULL in runs.model_record identifies older runs. Count the primary
 model for them. New runs start with JSON null and contribute only through
 saved answers. Both nulls read as None in Python.
 
+In an administrator's model list, pair each company source's `key` with
+its `model_id` to find the saved selection. An alias can differ from the
+row's own ID. Keep this pair out of the chat catalogue.
+
 `model_notices.Overview` derives the summary without usage or agent reads.
 Feature flags skip note details and key events as well. Keep settings and
 secrets out of responses and use opaque IDs per occurrence.

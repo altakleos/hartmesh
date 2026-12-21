@@ -37,7 +37,7 @@ test("the selected models persist through the Gateway", async ({
   await panel.getByRole("checkbox", { name: "Blue" }).check();
   await panel.getByRole("checkbox", { name: "Amber" }).check();
   await press("Add 2 models");
-  await expect(panel.getByText("Relayco key ending in XQ51")).toBeVisible();
+  await expect(panel.getByText(/ends in XQ51/)).toBeVisible();
   await press("Back to AI models");
   for (const name of ["Blue", "Amber"])
     await expect(panel.getByRole("switch", { name })).toBeVisible();
@@ -53,5 +53,26 @@ test("the selected models persist through the Gateway", async ({
       "/fixture",
   );
   expect(await probes.json()).toEqual({ blue: 1, amber: 1 });
+  await press(/Your company's own keys/);
+  await press(/Relayco key ending in XQ51/);
+  const submit = async (value: string) => {
+    await press("Replace key");
+    await panel.locator('input[type="password"]').fill(value);
+    await press("Replace");
+  };
+  await submit("sample-token-for-testing-RQ91");
+  await expect(panel.getByText(/ends in RQ91/)).toBeVisible();
+  await submit("sample-token-for-testing-blue-only");
+  await expect(panel.getByText(/Amber can't be used/)).toBeVisible();
+  const inventory = async () =>
+    (await context.request.get("/api/company-model-keys")).json();
+  expect(await inventory()).toMatchObject({
+    keys: [{ models: ["blue", "amber"], last_four: "RQ91" }],
+  });
+  await press("Use the new key");
+  await expect(panel.getByText(/ends in only/)).toBeVisible();
+  expect(await inventory()).toMatchObject({
+    keys: [{ models: ["blue"], last_four: "only" }],
+  });
   expect(warnings).toEqual([]);
 });

@@ -17,7 +17,8 @@ const LAYERS = [
   "check",
   "choose",
   "detail",
-  "manage",
+  "models",
+  "replace",
 ] as const;
 export type AIModelsLayer = (typeof LAYERS)[number];
 const PREFIX = "ai-models-";

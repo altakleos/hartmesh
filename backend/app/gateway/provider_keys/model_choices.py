@@ -377,7 +377,11 @@ async def check_replacement(db, config, current, providers, key_id, failed):
         return
     name = merged.default_row()
     info = next((i for i in merged.row_infos() if i.name == name), None)
-    if info and len(info.sources) == 1 and info.sources[0].key == key_id and merged.without_states().model_id_of(name) in failed:
+    if not info or len(info.sources) != 1 or info.sources[0].key != key_id:
+        return
+    # Discovery tests the saved ID. A listed row may call the same model by
+    # a different name when the company key supplies just the credential.
+    if info.sources[0].model_id in failed or merged.without_states().model_id_of(name) in failed:
         raise company.Conflict("default")
 
 

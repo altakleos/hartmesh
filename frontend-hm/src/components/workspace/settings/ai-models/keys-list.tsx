@@ -1,5 +1,5 @@
 import { ChevronRightIcon } from "lucide-react";
-import { type ReactNode } from "react";
+import { type ReactNode, useLayoutEffect } from "react";
 
 import { Button } from "@/components/ui/button";
 import { dateText } from "@/core/agent-instances/dates";
@@ -11,12 +11,15 @@ import type {
 } from "@/core/ai-models/types";
 import { fill } from "@/core/connections/presentation";
 import { useBranding } from "@/core/features/hooks";
+import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
 
 import { ServiceTile } from "../../connections/parts";
 import { LowRow } from "../low-row";
 import { closeSettingsLayers } from "../settings-dialog-store";
 
+import type { ScreenProps } from "./first-screen";
+import { KeyScreen } from "./key-screen";
 import { openAIModelsLayer } from "./layer";
 
 export interface Selection {
@@ -104,7 +107,15 @@ export function KeysList({
   selection,
   showKey,
   adding,
-}: {
+  layer,
+  onTitle,
+  ...actions
+}: Pick<ScreenProps, "refresh" | "onAct"> & {
+  layer: "keys" | "detail" | "models" | "replace";
+  onTitle?: (name?: string) => void;
+  failed: boolean;
+  onRemoved: () => void;
+  clearAdded: () => void;
   models: AIModels;
   keys: CompanyKeys;
   selection?: Selection;
@@ -115,10 +126,35 @@ export function KeysList({
   const managed = keys.provider_managed || models.provider_keeps_keys;
   const restricted = managed || Boolean(keys.problem ?? models.problem);
   const selected = keys.keys.find((k) => k.id === selection?.id);
-  const added = selected && selection?.added;
+  const { signal } = useFileActionLifetime();
+  const missing = layer !== "keys" && !selected && !selection?.added;
+  useLayoutEffect(() => {
+    if (missing)
+      closeSettingsLayers(() => {
+        if (!signal.aborted) openAIModelsLayer("keys");
+      });
+  }, [missing, signal]);
+  const added = selected && layer === "detail" && selection?.added;
+  const name = selected?.provider
+    ? models.model_providers[selected.provider]?.name
+    : hostOf(selected?.address ?? null);
+  const title = selected
+    ? fill(copy.field, { name: name ?? copy.custom })
+    : undefined;
+  useLayoutEffect(() => {
+    onTitle?.(title);
+    return () => onTitle?.();
+  }, [onTitle, title]);
   const items = selected ? [selected] : keys.keys;
+  if (missing) return null;
   return (
-    <div className="space-y-4 text-sm [overflow-wrap:anywhere]">
+    <div
+      className={
+        layer === "models" || layer === "replace"
+          ? "flex min-h-0 flex-1 flex-col gap-3 text-sm [overflow-wrap:anywhere]"
+          : "space-y-4 text-sm [overflow-wrap:anywhere]"
+      }
+    >
       {added && (
         <div className="bg-accent space-y-2 rounded-lg p-3">
           <div role="status" className="font-semibold">
@@ -144,7 +180,7 @@ export function KeysList({
         </div>
       )}
       {!managed && !selected && <p>{copy.intro}</p>}
-      {items.length > 0 && (
+      {!selected && items.length > 0 && (
         <ul className={rows}>
           {items.map((item) => {
             const n = item.models?.length;
@@ -180,7 +216,7 @@ export function KeysList({
                 key={item.id}
                 entry={entry}
                 title={title}
-                open={selected ? undefined : () => showKey({ id: item.id })}
+                open={() => showKey({ id: item.id })}
                 state={
                   <>
                     <span
@@ -199,9 +235,25 @@ export function KeysList({
         </ul>
       )}
       {selected ? (
-        <Button variant="outline" onClick={() => openAIModelsLayer("manage")}>
-          {t.settings.providerKeys.title}
-        </Button>
+        selected.version !== undefined &&
+        selected.models &&
+        layer !== "keys" ? (
+          <KeyScreen
+            key={selected.id}
+            item={{
+              ...selected,
+              version: selected.version,
+              models: selected.models,
+            }}
+            name={name ?? copy.custom}
+            models={models}
+            restricted={restricted}
+            layer={layer}
+            {...actions}
+          />
+        ) : (
+          <p role="alert">{t.aiModels.load.failed}</p>
+        )
       ) : (
         <>
           {adding && <p role="status">{copy.pending}</p>}

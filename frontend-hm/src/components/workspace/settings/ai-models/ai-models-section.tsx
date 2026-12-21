@@ -20,19 +20,24 @@ import { FirstScreen, Notice } from "./first-screen";
 import { KeysList, type Selection } from "./keys-list";
 import { openAIModelsLayer, useAIModelsLayer } from "./layer";
 
-export function AIModelsSection() {
+type TitleProps = { onTitle?: (name?: string) => void };
+
+export function AIModelsSection({ onTitle }: TitleProps = {}) {
   const { user } = useAuth();
-  return user?.system_role === "admin" ? <Screens key={user.id} /> : null;
+  return user?.system_role === "admin" ? (
+    <Screens key={user.id} onTitle={onTitle} />
+  ) : null;
 }
 
-function Screens() {
+function Screens({ onTitle }: TitleProps) {
   const { t } = useI18n();
   const copy = t.aiModels;
   const { providerName } = useBranding();
-  const query = useAIModels();
   const client = useQueryClient();
   const { user } = useAuth();
   const layer = useAIModelsLayer(true);
+  const editing = layer === "models" || layer === "replace";
+  const query = useAIModels(editing || layer === "detail");
   const slow = useSlow(query.isFetching);
   const [changed, setChanged] = useState(false);
   const conflicted = useRef(false);
@@ -42,13 +47,18 @@ function Screens() {
   const opened = useRef(layer);
   const [selection, select] = useState<Selection>();
   const [adding, setAdding] = useState(false);
+  const [removed, setRemoved] = useState(false);
+  const keep =
+    editing || layer === "detail" || layer === "check" || layer === "choose";
   const { refetch } = query;
 
   useEffect(() => {
     if (layer === "keys") void refetch();
+    else setRemoved(false);
   }, [layer, refetch]);
 
   function showKey(key: Selection) {
+    setChanged(false);
     select(key);
     openAIModelsLayer("detail");
   }
@@ -99,14 +109,9 @@ function Screens() {
   );
 
   let body;
-  if (layer === "manage" || layer === "search") {
-    body = (
-      <ProviderKeysSection kind={layer === "manage" ? "models" : "tools"} />
-    );
-  } else if (
-    !query.data ||
-    (query.isError && !(layer === "check" || layer === "choose"))
-  ) {
+  if (layer === "search") {
+    body = <ProviderKeysSection kind="tools" />;
+  } else if (!query.data || (query.isError && !keep)) {
     return query.isError ? (
       failed
     ) : (
@@ -129,11 +134,20 @@ function Screens() {
       onAct: setChanged,
     };
     body =
-      layer === "keys" || layer === "detail" ? (
+      layer === "keys" || layer === "detail" || editing ? (
         <KeysList
+          layer={layer}
+          onTitle={onTitle}
+          onRemoved={() => setRemoved(true)}
+          clearAdded={() =>
+            select((old) => (old?.added ? { id: old.id } : old))
+          }
+          refresh={refresh}
+          onAct={setChanged}
+          failed={query.isError}
           models={models}
           keys={keys}
-          selection={layer === "detail" ? selection : undefined}
+          selection={layer !== "keys" ? selection : undefined}
           showKey={showKey}
           adding={adding}
         />
@@ -168,7 +182,7 @@ function Screens() {
     <div
       ref={root}
       className={
-        layer === "choose" || layer === "check"
+        layer === "choose" || layer === "check" || editing
           ? "flex min-h-0 flex-1 flex-col gap-4"
           : "space-y-4"
       }
@@ -183,10 +197,10 @@ function Screens() {
           {copy.changed}
         </p>
       )}
-      {query.isError &&
-        query.data &&
-        (layer === "check" || layer === "choose") &&
-        failed}
+      {query.isError && query.data && keep && failed}
+      {removed && layer === "keys" && (
+        <p role="status">{copy.company.removed}</p>
+      )}
       {body}
     </div>
   );

@@ -39,6 +39,8 @@ def provider_calls(server: ModelProviderStandIn):
     async def send(request):
         if request.url.host == "relayco.example":
             if request.method == "GET" and request.url.path == "/v1/models":
+                if request.headers["authorization"].endswith("-blue-only"):
+                    return httpx.Response(200, json={"data": [{"id": "blue"}]})
                 return httpx.Response(200, json={"data": [{"id": "blue"}, {"id": "amber"}]})
             if request.method == "POST" and request.url.path == "/v1/chat/completions":
                 async with httpx.AsyncClient(trust_env=False) as client:
