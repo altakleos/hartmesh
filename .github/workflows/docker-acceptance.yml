@@ -55,8 +55,9 @@ jobs:
             --basetemp="$mount_point/cases/pytest" -q
       - name: Prepare isolated native writer image
         run: |
-          docker pull python:3.12-slim
-          writer_ref=$(docker image inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)
+          # python:3.12-slim, copied from Docker Hub; see .github/ci-image-copies.txt.
+          writer_ref=ghcr.io/altakleos/hartmesh-ci-images@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+          bash scripts/pull_pinned_images.sh "$writer_ref"
           echo "HARTMESH_STORAGE_WRITER_IMAGE=$writer_ref" >> "$GITHUB_ENV"
       - name: Prepare pinned Compose AIO and relay images
         run: |

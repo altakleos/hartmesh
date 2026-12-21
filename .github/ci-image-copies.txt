@@ -1,0 +1,13 @@
+# Official Docker Hub images that CI's service containers and named pulls
+# use, copied by digest to ghcr.io/altakleos/hartmesh-ci-images so that they
+# do not depend on Docker Hub. Workflows pin the copies by these digests.
+# Docker builds, the Compose bundle and the Docker acceptance Compose files
+# still pull from Docker Hub. scripts/check_ci_image_copies.sh, run daily,
+# says when a tag moves.
+#
+# Docker Hub tag      digest
+postgres:17           sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
+postgres:17-alpine    sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+redis:7-alpine        sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+registry:2            sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+python:3.12-slim      sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14

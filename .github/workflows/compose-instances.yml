@@ -173,7 +173,10 @@ jobs:
       - name: Start the registry for locally built images
         if: inputs.backend_image == ''
         run: |
-          docker run -d --name ci-registry -p 127.0.0.1:80:5000 registry:2
+          # registry:2, copied from Docker Hub; see .github/ci-image-copies.txt.
+          registry=ghcr.io/altakleos/hartmesh-ci-images@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+          bash scripts/pull_pinned_images.sh "$registry"
+          docker run -d --name ci-registry -p 127.0.0.1:80:5000 "$registry"
           for attempt in $(seq 1 20); do curl -fsS http://127.0.0.1/v2/ && break; sleep 0.5; done
           curl -fsS http://127.0.0.1/v2/
 
