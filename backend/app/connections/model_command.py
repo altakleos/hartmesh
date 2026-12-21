@@ -231,7 +231,7 @@ def _stored_choices(session):
 def _choices_lines(merged, events, waits=None):
     """The ``choices`` lines: the default in force and where it comes from, each row on or off, the latest choices.
 
-    *waits* says why the upgrade's default is not kept yet; None once it is.
+    *waits* says what keeps the earlier release's default from being recorded; None once it is.
     """
     from app.gateway.provider_keys.model_choices import MOVED_BY
 
@@ -242,7 +242,7 @@ def _choices_lines(merged, events, waits=None):
         words = DEFAULT_WORDS[facts.source].format(by=facts.by or "nobody", day=_day(facts.at) if facts.at else "")
         lines = [f"default in force: {facts.name}, {words}"]
     if waits:
-        lines.append(f"the upgrade's default is not kept yet: {waits}")
+        lines.append(f"earlier release's default: waiting, {waits}")
     for info in merged.row_infos():
         if info.off is None:
             lines.append(f"{info.name}: on")

@@ -216,7 +216,7 @@ def inherited(rows: Sequence[Row], choices: Choices, name: str) -> tuple[dict[st
 
 
 def chosen_row(choice: DefaultChoice | None, rows: Sequence[Row], offered: Iterable[str] | None = None) -> str | None:
-    """The row a default choice is now: the row of its name while it exists, else the first row its model follows to.
+    """The row a default choice is now: the row bearing its name, else the first row its model follows to.
 
     Among rows it follows to, one in *offered* comes first. None when no row is reached.
     """

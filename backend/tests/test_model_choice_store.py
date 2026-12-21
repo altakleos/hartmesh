@@ -200,7 +200,7 @@ def test_a_start_without_the_secret_over_stored_model_keys_leaves_the_upgrade_to
     assert stored(install, default_row) == [] and events(install) == []
     # The operator is told what holds it back and what to do.
     _, report = cn()
-    assert f"the upgrade's default is not kept yet: {NO_SECRET}" in report["choices"]
+    assert f"earlier release's default: waiting, {NO_SECRET}" in report["choices"]
     # With the secret back the key moves, and the default it gave is the one kept.
     install.monkeypatch.setenv(WRAPPING_KEY_ENV, secret)
     served = install.start()
@@ -208,7 +208,7 @@ def test_a_start_without_the_secret_over_stored_model_keys_leaves_the_upgrade_to
     assert (kept.name, kept.kept, kept.model_provider, kept.model_id, kept.listed) == ("deepseek-v4", True, "deepseek", "deepseek-v4-pro", True)
     assert served.default_facts().source == "upgrade" and [event[0] for event in events(install)] == ["kept", "upgraded"]
     _, report = cn()
-    assert not [line for line in report["choices"] if "not kept yet" in line]
+    assert not [line for line in report["choices"] if line.startswith("earlier release's default")]
 
 
 @pytest.mark.parametrize("stored_key", ["none", "a search key only"])

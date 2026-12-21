@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 MOVED_BY = "gateway-move"
 UPGRADE_BY = "gateway-upgrade"
 START_BY = "gateway-start"
-# Why the upgrade's default is not kept yet (``upgrade_waits_now``).
+# What keeps the earlier release's default from being recorded (``upgrade_waits_now``).
 NO_SECRET = "model keys are stored that only the wrapping secret opens; supply the secret, or replace or remove those keys"
 NEXT_START = "the next Gateway start keeps it"
 # How many of the latest choices ``cn models`` prints.
@@ -88,7 +88,7 @@ async def _waits_for_the_secret(db, providers: Mapping[str, Any]) -> bool:
 
 
 def upgrade_waits_now(session, providers: Mapping[str, Any]) -> str | None:
-    """Why the upgrade's default is not kept yet, through a synchronous session (``cn models``); None once it is."""
+    """What keeps the earlier release's default from being recorded, through a synchronous session (``cn models``); None once it is."""
     tables = inspect(session.connection())
     if not tables.has_table(ModelChoiceEvent.__tablename__):
         return NEXT_START
@@ -193,7 +193,7 @@ async def load_choices(sessions, config) -> None:
     recorded either way. With no wrapping secret beside a stored model key,
     the start cannot serve the default the
     earlier release had, and writes nothing: the first start with the secret
-    does it. A key unreadable under a present secret, or a search key, does
+    does it. A key the present secret cannot open, or a search key, does
     not hold it back. A merge that fails writes nothing either. Once the
     lists name a default, the kept one is released.
     """
@@ -208,7 +208,7 @@ async def load_choices(sessions, config) -> None:
         now = datetime.now(UTC)
         if not upgraded:
             if await _waits_for_the_secret(db, providers):
-                logger.warning("models: the upgrade's default is not kept yet: %s", NO_SECRET)
+                logger.warning("models: earlier release's default: waiting, %s", NO_SECRET)
                 return
             kept = None
             if not requested and choices.default is None:

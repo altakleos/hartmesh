@@ -68,8 +68,8 @@ force when the lists name none; a kept default is released as soon as they name
 one. While the wrapping secret is missing and model keys are stored (a company
 key, or a model provider's setting under Provider keys; search keys do not
 count), a start writes neither `kept` nor `upgraded`, and the first start with
-the secret does it; `cn models` says why (`upgrade_waits_now`). A key unreadable
-under a present secret does not hold it back. A start whose merge fails writes
+the secret does it; `cn models` says why (`upgrade_waits_now`). A key the present
+secret cannot open does not hold it back. A start whose merge fails writes
 nothing either. That default comes from the configuration the start was handed, merged
 with what is held, never from the file read again: after the move the file would
 put a moved model after its own, and a Gateway may have been handed no file. `describe()` now carries the key row's `version` column.
