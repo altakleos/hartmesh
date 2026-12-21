@@ -1,3 +1,4 @@
+import asyncio
 from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -213,6 +214,25 @@ def test_continue_reports_final_file_admission_result(site, monkeypatch, detail,
     result = site.client.post("/api/shared-conversations/published/continue", json={"request_id": str(uuid4()), "answerer": {"kind": "assistant"}})
     assert result.status_code == 200
     assert result.json()["files"] == [{"path": "files/report.txt", "status": "not_copied", "reason": reason}]
+
+
+def test_a_continued_conversation_copies_no_stored_words_of_a_failed_call(site):
+    """A snapshot published before the person view froze a failed call as DeerFlow's unclassified
+    text, the provider's words after it. The copy holds the product's sentence; the human's words
+    and any other answer are copied as published."""
+    from deerflow.models.call_failures import UNANSWERED
+
+    stored = "LLM request failed: Error code: 401 - Incorrect API key provided: sk-proj-****abcd."
+    site.snapshot.messages = [SimpleNamespace(type="human", content="LLM request failed: what does this mean?"), SimpleNamespace(type="ai", content=stored), SimpleNamespace(type="ai", content="An answer")]
+
+    result = site.client.post("/api/shared-conversations/published/continue", json={"request_id": str(uuid4()), "answerer": {"kind": "assistant"}})
+
+    assert result.status_code == 200, result.text
+    conversation = result.json()["thread_id"]
+    state = site.app.state.checkpointer.get_tuple({"configurable": {"thread_id": conversation}})
+    assert [message.content for message in state.checkpoint["channel_values"]["messages"]] == ["LLM request failed: what does this mean?", UNANSWERED, "An answer"]
+    rows = asyncio.run(site.app.state.run_event_store.list_messages(conversation, limit=10, user_id=None))
+    assert [row["content"]["content"] for row in rows] == ["LLM request failed: what does this mean?", UNANSWERED, "An answer"]
 
 
 def test_shared_history_requires_the_feed_read_permission(site, monkeypatch):

@@ -394,16 +394,21 @@ def person_view_of_messages(value: Any) -> Any:
         extra = value.get("additional_kwargs")
         if isinstance(extra, dict) and extra.get("deerflow_error_fallback") is True:
             kept = {key: item for key, item in extra.items() if key not in _ERROR_OWN_FIELDS}
-            return {**value, "additional_kwargs": kept, "content": _without_unclassified_text(value.get("content"))}
+            return {**value, "additional_kwargs": kept, "content": without_unclassified_text(value.get("content"))}
         return {key: person_view_of_messages(item) for key, item in value.items()}
     extra = getattr(value, "additional_kwargs", None)
     if isinstance(extra, dict) and extra.get("deerflow_error_fallback") is True and hasattr(value, "model_copy"):
         kept = {key: item for key, item in extra.items() if key not in _ERROR_OWN_FIELDS}
-        return value.model_copy(update={"additional_kwargs": kept, "content": _without_unclassified_text(value.content)})
+        return value.model_copy(update={"additional_kwargs": kept, "content": without_unclassified_text(value.content)})
     return value
 
 
-def _without_unclassified_text(content: Any) -> Any:
+def without_unclassified_text(content: Any) -> Any:
+    """*content* with DeerFlow's unclassified form of a failure read as the product's sentence.
+
+    A shared snapshot keeps an answer's text alone, without the mark: continuing one reads its
+    answers by this, since the form begins with words only DeerFlow's handler wrote.
+    """
     if isinstance(content, str):
         return UNANSWERED if content.lstrip().startswith(_UNCLASSIFIED_PREFIX) else content
     if isinstance(content, list):
