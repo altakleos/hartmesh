@@ -11,9 +11,10 @@ from deerflow.mcp.service_catalog import load_service_pack
 
 def catalogue_fixture(tmp_path, *entries):
     root = tmp_path / "product"
-    services = root / "services"
+    services = root / "connections" / "services"
     services.mkdir(parents=True)
     (root / "pack.json").write_bytes((EXAMPLE_PACK / "pack.json").read_bytes())
+    (root / "connections/connections.json").write_bytes((EXAMPLE_PACK / "connections/connections.json").read_bytes())
     for index, entry in enumerate(entries):
         file = services / f"{entry['id']}.json"
         if file.exists():
@@ -23,7 +24,7 @@ def catalogue_fixture(tmp_path, *entries):
 
 
 def service(name):
-    return json.loads((EXAMPLE_PACK / "services" / (name + ".json")).read_text(encoding="utf-8"))
+    return json.loads((EXAMPLE_PACK / "connections" / "services" / (name + ".json")).read_text(encoding="utf-8"))
 
 
 def test_every_example_entry_is_valid_and_only_dated_entries_are_offered(monkeypatch, tmp_path):
@@ -32,7 +33,7 @@ def test_every_example_entry_is_valid_and_only_dated_entries_are_offered(monkeyp
     monkeypatch.setenv("HARTMESH_CONNECTION_VERIFY", "on")
     catalogue = example_catalogue()
     assert not catalogue.invalid_ids
-    assert {entry.id for entry in catalogue.entries()} == {file.stem for file in (EXAMPLE_PACK / "services").glob("*.json")}
+    assert {entry.id for entry in catalogue.entries()} == {file.stem for file in (EXAMPLE_PACK / "connections" / "services").glob("*.json")}
     assert example_catalogue(verification=False).entries() == tuple(entry for entry in catalogue.entries() if entry.verified)
     mail = catalogue.entry("sample-mail")
     assert mail.tools.personal is None
@@ -106,7 +107,7 @@ def test_malformed_shared_registration_leaves_the_valid_sibling(tmp_path):
     path = catalogue_fixture(tmp_path, dict(service("sample-mail"), verified="2024-04-05"), dict(service("sample-calendar"), token_endpoint_auth_method="unsupported"))
     result = load_service_pack(path)
     assert [entry.id for entry in result.entries()] == ["sample-mail"]
-    assert result.report.left_out == (("services/sample-calendar.json", "token_endpoint_auth_method"),)
+    assert result.report.left_out == (("connections/services/sample-calendar.json", "token_endpoint_auth_method"),)
 
 
 @pytest.mark.parametrize(
@@ -131,7 +132,7 @@ def test_a_file_with_a_different_id_cannot_replace_the_existing_service(tmp_path
     result = load_service_pack(path, verification=True)
     assert {entry.id for entry in result.entries()} == {"sample-notes", "sample-pay"}
     assert result.entry("sample-notes").name == "Sample Notes"
-    assert result.report.left_out == (("services/repeated-1.json", "id"),)
+    assert result.report.left_out == (("connections/services/repeated-1.json", "id"),)
 
 
 def test_a_consumer_cannot_change_sign_in_parameters_for_the_next_lookup():

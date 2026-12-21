@@ -87,7 +87,7 @@ async def test_oauth_binding_blocks_new_destination_and_a_restored_catalogue_wor
 
     candidate = shutil.copytree(pack, tmp_path / "changed")
     for identifier in (MAIL, "sample-calendar"):
-        edit(candidate, f"services/{identifier}.json", ("token_endpoint",), "https://renewal.example.com/token")
+        edit(candidate, f"connections/services/{identifier}.json", ("token_endpoint",), "https://renewal.example.com/token")
     with caplog.at_level(logging.INFO):
         changed = install(sessions, candidate)
     current = changed.catalog.entry(MAIL)
@@ -158,7 +158,7 @@ async def test_key_binding_preserves_path_changes_and_refuses_a_different_host(p
     assert connection(sessions, PAY).issued_hosts == connection_hosts(entry)
 
     candidate = shutil.copytree(pack, tmp_path / "changed")
-    edit(candidate, f"services/{PAY}.json", ("mcp_url",), entry.mcp_url.rstrip("/") + "/v2")
+    edit(candidate, f"connections/services/{PAY}.json", ("mcp_url",), entry.mcp_url.rstrip("/") + "/v2")
     same_host = install(sessions, candidate)
     assert same_host.service_view(PAY, ACTOR, True)["company"]["state"] == "connected"
     operation = AsyncMock()
@@ -166,7 +166,7 @@ async def test_key_binding_preserves_path_changes_and_refuses_a_different_host(p
     operation.assert_awaited_once()
 
     moved_pack = shutil.copytree(candidate, tmp_path / "other-host")
-    edit(moved_pack, f"services/{PAY}.json", ("mcp_url",), "https://pay-new.example.com/mcp")
+    edit(moved_pack, f"connections/services/{PAY}.json", ("mcp_url",), "https://pay-new.example.com/mcp")
     moved = install(sessions, moved_pack)
     assert moved.service_view(PAY, ACTOR, True)["company"]["state_reason"] == "service-moved"
     operation.reset_mock()
@@ -211,7 +211,7 @@ async def test_registered_clients_remain_unbound_and_register_again_after_a_move
         assert client.client_secret_enc is None and client.issued_hosts is None
 
     candidate = shutil.copytree(pack, tmp_path / "changed")
-    edit(candidate, f"services/{identifier}.json", ("token_endpoint",), "https://notes-new.example.com/token")
+    edit(candidate, f"connections/services/{identifier}.json", ("token_endpoint",), "https://notes-new.example.com/token")
     changed = install(sessions, candidate)
     assert changed.service_view(identifier, ACTOR, True)["company"]["state_reason"] == "service-moved"
     await sign_in.callback(changed, user=ACTOR, administrator=True, parameters=await pending_sign_in(changed, identifier))

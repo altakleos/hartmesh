@@ -9,12 +9,12 @@ import type {
   ServiceView,
 } from "@/core/connections/types";
 
-const packPath = resolve("../deploy/compose/examples/product");
+const packPath = resolve("../deploy/compose/examples/product/connections");
 function read<T>(file: string): T {
   return JSON.parse(readFileSync(resolve(packPath, file), "utf8")) as T;
 }
 
-const pack = read<{ categories: ServiceCategory[] }>("pack.json");
+const pack = read<{ categories: ServiceCategory[] }>("connections.json");
 export const sampleCategories = pack.categories;
 
 type ExampleService = {

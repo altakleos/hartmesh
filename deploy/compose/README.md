@@ -4955,13 +4955,33 @@ fictional services on `example.com`.
 
 | File | Contents |
 | --- | --- |
-| `pack.json` | Format number, revision label and ordered categories |
-| `services/<id>.json` | One service's connection settings, optional display information and optional `omitted` rule |
-| `clients/<key>.json` | Optional vendor label, setup guide, disconnect notes, `blocked` rule and `approvals_address` for a client registration |
-| `pictures/<name>.png` or `.jpg` | Optional picture used by a service |
+| `pack.json` | Format 2 and optional revision label |
+| `connections/connections.json` | Ordered categories in the format 1 index |
+| `connections/services/<id>.json` | One service's connection settings, optional display information and optional `omitted` rule |
+| `connections/clients/<key>.json` | Optional vendor label, setup guide, disconnect notes, `blocked` rule and `approvals_address` for a client registration |
+| `connections/pictures/<name>.png` or `.jpg` | Optional picture used by a service |
 | `themes/themes.json` | Optional ordered categories and default theme |
 | `themes/<id>/theme.json` | English and Chinese names, drawing settings, dark palette and optional light palette |
 | `themes/<id>/*.svg` and `*.woff2` | Background artwork and typefaces referenced by that theme |
+
+**Upgrade and rollback.** Save the old pack. Move its three catalogue
+directories under `connections/` and put the categories in
+`connections/connections.json`. Set the label to format 2. Replace the pack
+and application in the same maintenance window. Restore both to roll back.
+The previous version reports this layout as unreadable, and this version
+ignores legacy directories. During a mismatch the list is empty, existing
+entries are unavailable and the saved setup stays on disk. Restart with
+the matching files to recover it. Other pack areas load independently.
+
+Omit `connections/` entirely to provide no services. A malformed label
+leaves the revision blank. The catalogue hash excludes the label.
+An unreadable index causes `cn pack` to report attention even on a fresh
+installation. The offline check skips service comparison when the older
+pack still uses top-level service folders. Review the transition manually.
+On subsequent upgrades use `--notes <file>` to acknowledge each removed
+service ID or change of host, client key, token endpoint, credential field
+name, header or prefix. Check the shared model list too. A list rejected
+at startup also fails the offline check.
 
 The pack holds connection definitions. Store client IDs and secrets through
 the existing Connections setup or `cn set-client`. Use stable service IDs,

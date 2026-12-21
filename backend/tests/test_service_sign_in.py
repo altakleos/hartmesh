@@ -35,7 +35,7 @@ RETURN = "https://workspace.example/api/connections/callback"
 def install(request, tmp_path, monkeypatch):
     with ServiceEndpointStub(request.param) as provider:
         route_service_stubs(monkeypatch, provider)
-        entry = json.loads((EXAMPLE_PACK / "services" / f"{request.param}.json").read_text(encoding="utf-8"))
+        entry = json.loads((EXAMPLE_PACK / "connections" / "services" / f"{request.param}.json").read_text(encoding="utf-8"))
         for field, endpoint in dict(mcp_url="mcp", authorization_endpoint="authorize", token_endpoint="token", registration_endpoint="register", revocation_endpoint="revoke", resource="mcp").items():
             if entry.get(field) is not None:
                 entry[field] = provider.endpoint(endpoint)
@@ -43,9 +43,10 @@ def install(request, tmp_path, monkeypatch):
         entry["account_label"] = {"from": "id-token", "claim": "email"}
         entry.setdefault("scopes", []).append("openid")
         pack = tmp_path / "product"
-        (pack / "services").mkdir(parents=True)
+        (pack / "connections" / "services").mkdir(parents=True)
         (pack / "pack.json").write_bytes((EXAMPLE_PACK / "pack.json").read_bytes())
-        (pack / "services" / f"{request.param}.json").write_text(json.dumps(entry), encoding="utf-8")
+        (pack / "connections/connections.json").write_bytes((EXAMPLE_PACK / "connections/connections.json").read_bytes())
+        (pack / "connections" / "services" / f"{request.param}.json").write_text(json.dumps(entry), encoding="utf-8")
         engine = sa.create_engine(f"sqlite:///{tmp_path / 'app.db'}", connect_args={"timeout": 30})
         for row in [UserRow, DisabledIdentityRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow]:
             row.__table__.create(engine)

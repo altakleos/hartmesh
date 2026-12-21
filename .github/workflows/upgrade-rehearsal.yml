@@ -226,11 +226,13 @@ jobs:
           data=$(mktemp -d "$TMPDIR/connection-sqlite.XXXXXX")
           support="$GITHUB_WORKSPACE/backend/tests"
           phase() {
-            local operation="$1" image="$2"
+            local operation="$1" image="$2" source="$REHEARSAL_OLDER_DIR/examples/product"
+            if [[ "$operation" == candidate ]]; then source="$pack"; fi
+            if [[ ! -d "$source" ]]; then source=$(mktemp -d); fi
             docker run --rm --pull never --network none --user "$(id -u):$(id -g)" \
               --workdir /app/backend -e PYTHONPATH=/app/backend -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \
               --mount "type=bind,src=$data,dst=/data" \
-              --mount "type=bind,src=$pack,dst=/srv/hartmesh/operator/product,readonly" \
+              --mount "type=bind,src=$source,dst=/srv/hartmesh/operator/product,readonly" \
               --mount "type=bind,src=$support/_compose_connection_fixture.py,dst=/proof/_compose_connection_fixture.py,readonly" \
               --mount "type=bind,src=$support/_signed_sqlite_connection_upgrade.py,dst=/proof/_signed_sqlite_connection_upgrade.py,readonly" \
               --entrypoint /app/backend/.venv/bin/python "$image" /proof/_signed_sqlite_connection_upgrade.py "$operation" /data "$REHEARSAL_WAY_BACK"

@@ -30,6 +30,9 @@ _TESTED = (
 
 def _previous_entries(path: Path) -> tuple[ServiceEntry, ...]:
     if path.is_dir():
+        if not (path / "connections").exists() and any((path / name).is_dir() for name in ("services", "clients", "pictures")):
+            print("Previous layout detected. Services were not compared.")
+            return ()
         catalogue = load_service_pack(path)
         if catalogue.report.state != "ready":
             raise ValueError("Previous pack cannot be read")
@@ -44,8 +47,9 @@ def _credential_names(entry: ServiceEntry) -> frozenset[str]:
     return frozenset(field.name for field in entry.key_fields or ())
 
 
-def _hosts(entry: ServiceEntry) -> frozenset[str]:
-    return frozenset(host for field in _ADDRESSES if (host := urlsplit(getattr(entry, field) or "").hostname))
+def _hosts(entry: ServiceEntry):
+    destinations = [urlsplit(getattr(entry, field) or "") for field in _ADDRESSES]
+    return [(url.hostname, url.port) for url in destinations]
 
 
 def _comparable(entry: ServiceEntry, field: str):
@@ -58,21 +62,30 @@ def _comparable(entry: ServiceEntry, field: str):
 def _compare(previous: tuple[ServiceEntry, ...], entries: tuple[ServiceEntry, ...]) -> set[str]:
     current = {entry.id: entry for entry in entries}
     older = {entry.id: entry for entry in previous}
-    removed = older.keys() - current.keys()
-    for identifier in sorted(removed):
+    affected = older.keys() - current.keys()
+    for identifier in sorted(affected):
         print(f"removed: {identifier}")
     for identifier in sorted(older.keys() & current.keys()):
         before, after = older[identifier], current[identifier]
         fields = [field for field in _TESTED if _comparable(before, field) != _comparable(after, field)]
         if fields:
             print(f"changed: {identifier}: {', '.join(fields)}; tested day: {after.verified or 'unset'}")
+        changes = []
         if _hosts(before) != _hosts(after):
-            print(f"identity: {identifier}: hosts changed")
+            changes.append("hosts changed")
         if before.client_key != after.client_key:
-            print(f"identity: {identifier}: client key changed")
+            changes.append("client key changed")
         if _credential_names(before) != _credential_names(after):
-            print(f"identity: {identifier}: key field names changed")
-    return removed
+            changes.append("key field names changed")
+        if before.token_endpoint != after.token_endpoint:
+            changes.append("token endpoint changed")
+        if {k.name: (k.header, k.prefix) for k in before.key_fields or ()} != {k.name: (k.header, k.prefix) for k in after.key_fields or ()}:
+            changes.append("key delivery changed")
+        if changes:
+            affected.add(identifier)
+        for reason in changes:
+            print(f"identity: {identifier}: {reason}")
+    return affected
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -93,6 +106,8 @@ def main(argv: list[str] | None = None) -> int:
         print(line)
     catalogue = load_service_pack(args.directory)
     print(pack_summary(catalogue))
+    for problem in catalogue.report.problems:
+        print(problem)
     import os
 
     from deerflow.config.channel_catalog import load_channels
@@ -109,6 +124,18 @@ def main(argv: list[str] | None = None) -> int:
         previous = load_themes(args.previous)
         for theme in sorted(previous.records.keys() - themes.records.keys()):
             print(f"removed theme: {theme}")
+    from deerflow.config.model_lists import ListFault, read_lists, resolve_lists
+
+    try:
+        inputs = read_lists(args.directory, None)
+        if inputs[1] is not None:
+            from app.gateway.provider_keys.profile import _load_renderer
+
+            renderer = _load_renderer(Path(__file__).resolve().parents[3] / "deploy/compose/gateway/render_config.py")
+            resolve_lists(inputs, (), {}, renderer.validate_model_entry)
+    except ListFault as error:
+        print(error)
+        attention = True
     if catalogue.report.state != "ready":
         return 1
     entries = catalogue.valid_entries()
@@ -121,15 +148,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"left out: {identifier}")
     if args.previous:
         try:
-            removed = _compare(_previous_entries(args.previous), entries)
+            affected = _compare(_previous_entries(args.previous), entries)
             notes = args.notes.read_text(encoding="utf-8") if args.notes else None
         except (OSError, ValueError, TypeError, AttributeError) as error:
             print(f"Cannot compare service packs: {error.__class__.__name__}", file=sys.stderr)
             return 1
-        if notes is not None:
-            missing = sorted(identifier for identifier in removed if not re.search(rf"(?<![\w-]){re.escape(identifier)}(?![\w-])", notes))
+        if affected:
+            missing = sorted(identifier for identifier in affected if not re.search(rf"(?<![\w-]){re.escape(identifier)}(?![\w-])", notes or ""))
             if missing:
-                print(f"Name the removed service ids in the notes: {', '.join(missing)}", file=sys.stderr)
+                print(f"Name the affected service ids in the notes: {', '.join(missing)}", file=sys.stderr)
                 return 1
     return int(attention)
 

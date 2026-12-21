@@ -25,9 +25,9 @@ def test_example_pack_and_digest(pack):
     assert len(catalogue.valid_entries()) == 8
     assert catalogue.report.problems == (
         "product pack: 1 file is not part of the pack",
-        "product pack: clients/sample-board.json: guide: missing for a client set up by hand",
+        "product pack: connections/clients/sample-board.json: guide: missing for a client set up by hand",
     )
-    files = sorted(path for path in pack.rglob("*") if path.relative_to(pack).parts[0] in {"pack.json", "services", "clients", "pictures"} and path.suffix in {".json", ".png"})
+    files = sorted(path for path in pack.rglob("*") if path.relative_to(pack).parts[0] == "connections" and path.suffix in {".json", ".png"})
     digest = hashlib.sha256()
     for path in files:
         digest.update(path.relative_to(pack).as_posix().encode() + b"\x00")
@@ -42,7 +42,7 @@ def test_example_pack_and_digest(pack):
 
 @pytest.mark.parametrize("content", ['{"format":2}', '{"format":1,"format":1}', "[]", '{"format":1,}'])
 def test_unreadable_index(pack, content):
-    (pack / "pack.json").write_text(content, encoding="utf-8")
+    (pack / "connections/connections.json").write_text(content, encoding="utf-8")
     catalogue = load_service_pack(pack, verification=True)
     assert catalogue.report.state == "unreadable"
     assert len(catalogue.report.problems) == 1
@@ -50,16 +50,16 @@ def test_unreadable_index(pack, content):
 
 
 def test_a_broken_entry_and_a_bad_text_are_isolated(pack):
-    pay = pack / "services" / "sample-pay.json"
+    pay = pack / "connections" / "services" / "sample-pay.json"
     service = json.loads(pay.read_text(encoding="utf-8"))
     service["future_top_level"] = "a value"
     pay.write_text(json.dumps(service), encoding="utf-8")
-    calendar = pack / "services" / "sample-calendar.json"
+    calendar = pack / "connections" / "services" / "sample-calendar.json"
     service = json.loads(calendar.read_text(encoding="utf-8"))
     service["display"]["note"]["en"] = "Contact {provider}."
     calendar.write_text(json.dumps(service), encoding="utf-8")
     catalogue = load_service_pack(pack, verification=True)
-    assert catalogue.report.left_out == (("services/sample-pay.json", "entry"),)
+    assert catalogue.report.left_out == (("connections/services/sample-pay.json", "entry"),)
     assert catalogue.entry("sample-pay") is None
     assert catalogue.entry("sample-calendar").display.note is None
     assert catalogue.entry("sample-mail") is not None
@@ -79,19 +79,19 @@ def edit(pack, filename, fields, value):
 @pytest.mark.parametrize(
     ("filename", "fields", "value", "problem", "removed"),
     [
-        ("services/sample-pay.json", ("id",), "different", "id: does not match the file's name", {"sample-pay"}),
-        ("services/sample-pay.json", ("tools", "future"), None, "tools: a field this release does not know", {"sample-pay"}),
-        ("services/sample-pay.json", ("mcp_url",), "http://sample.example.com", "mcp_url: not a fixed HTTPS address", {"sample-pay"}),
-        ("services/sample-pay.json", ("mcp_url",), "https://192.0.2.10", "mcp_url: not a DNS name", {"sample-pay"}),
-        ("services/sample-pay.json", ("description", "en"), "One\nTwo", "description.en: more than one line, or a control or reordering character", {"sample-pay"}),
-        ("services/sample-pay.json", ("description", "zh"), "One\u202eTwo", "description.zh: more than one line, or a control or reordering character", {"sample-pay"}),
-        ("services/sample-pay.json", ("verified",), "2026-02-30", "verified: not a calendar date", {"sample-pay"}),
-        ("services/sample-pay.json", ("token_endpoint",), "https://sample.example.com/token", "token_endpoint: must be null for a service without sign-in", {"sample-pay"}),
-        ("services/sample-notes.json", ("token_endpoint",), "https://sample.example.com/token?arg=1", "token_endpoint: has a query", {"sample-notes"}),
-        ("services/sample-mail.json", ("tools",), {"company": []}, "tools.personal: missing", {"sample-mail"}),
-        ("services/sample-mail.json", ("tools", "company"), [], "tools.company: empty", {"sample-mail"}),
-        ("services/sample-mail.json", ("authorize_params",), {"redirect_uri": "private test value"}, "authorize_params: names a protected parameter", {"sample-mail"}),
-        ("services/sample-calendar.json", ("token_endpoint",), "https://sample.example.com/token", "token_endpoint: differs among the services of one client_key", {"sample-calendar", "sample-mail"}),
+        ("connections/services/sample-pay.json", ("id",), "different", "id: does not match the file's name", {"sample-pay"}),
+        ("connections/services/sample-pay.json", ("tools", "future"), None, "tools: a field this release does not know", {"sample-pay"}),
+        ("connections/services/sample-pay.json", ("mcp_url",), "http://sample.example.com", "mcp_url: not a fixed HTTPS address", {"sample-pay"}),
+        ("connections/services/sample-pay.json", ("mcp_url",), "https://192.0.2.10", "mcp_url: not a DNS name", {"sample-pay"}),
+        ("connections/services/sample-pay.json", ("description", "en"), "One\nTwo", "description.en: more than one line, or a control or reordering character", {"sample-pay"}),
+        ("connections/services/sample-pay.json", ("description", "zh"), "One\u202eTwo", "description.zh: more than one line, or a control or reordering character", {"sample-pay"}),
+        ("connections/services/sample-pay.json", ("verified",), "2026-02-30", "verified: not a calendar date", {"sample-pay"}),
+        ("connections/services/sample-pay.json", ("token_endpoint",), "https://sample.example.com/token", "token_endpoint: must be null for a service without sign-in", {"sample-pay"}),
+        ("connections/services/sample-notes.json", ("token_endpoint",), "https://sample.example.com/token?arg=1", "token_endpoint: has a query", {"sample-notes"}),
+        ("connections/services/sample-mail.json", ("tools",), {"company": []}, "tools.personal: missing", {"sample-mail"}),
+        ("connections/services/sample-mail.json", ("tools", "company"), [], "tools.company: empty", {"sample-mail"}),
+        ("connections/services/sample-mail.json", ("authorize_params",), {"redirect_uri": "private test value"}, "authorize_params: names a protected parameter", {"sample-mail"}),
+        ("connections/services/sample-calendar.json", ("token_endpoint",), "https://sample.example.com/token", "token_endpoint: differs among the services of one client_key", {"sample-calendar", "sample-mail"}),
     ],
 )
 def test_connection_errors_leave_out_only_affected_entries(pack, filename, fields, value, problem, removed):
@@ -110,12 +110,12 @@ def test_connection_errors_leave_out_only_affected_entries(pack, filename, field
         ("note", {"en": "One\nTwo", "zh": "说明"}, "display.note.en: more than one line, or a control or reordering character"),
         ("note", {"en": "Only one language"}, "display.note: both en and zh are needed"),
         ("note", {"en": "x" * 601, "zh": "说明"}, "display.note.en: longer than 600 characters"),
-        ("category", "unlisted", "display.category: is not a category of pack.json"),
+        ("category", "unlisted", "display.category: is not a category of connections.json"),
         ("glyph", "unlisted", "display.glyph: is not a glyph this release draws"),
     ],
 )
 def test_a_bad_display_value_is_removed_without_removing_its_service(pack, field, value, problem):
-    filename = "services/sample-pay.json"
+    filename = "connections/services/sample-pay.json"
     edit(pack, filename, ("display", field), value)
     catalogue = load_service_pack(pack, verification=True)
     assert getattr(catalogue.entry("sample-pay").display, field) is None
@@ -124,11 +124,11 @@ def test_a_bad_display_value_is_removed_without_removing_its_service(pack, field
 
 def test_extra_display_client_step_index_and_language_keys_are_counted(pack):
     for filename, fields in (
-        ("pack.json", ("unused_key",)),
-        ("services/sample-pay.json", ("display", "unused_key")),
-        ("services/sample-pay.json", ("description", "fr")),
-        ("clients/sample-suite.json", ("unused_key",)),
-        ("clients/sample-suite.json", ("guide", "steps", 0, "unused_key")),
+        ("connections/connections.json", ("unused_key",)),
+        ("connections/services/sample-pay.json", ("display", "unused_key")),
+        ("connections/services/sample-pay.json", ("description", "fr")),
+        ("connections/clients/sample-suite.json", ("unused_key",)),
+        ("connections/clients/sample-suite.json", ("guide", "steps", 0, "unused_key")),
     ):
         edit(pack, filename, fields, "private test value")
     catalogue = load_service_pack(pack, verification=True)
@@ -151,7 +151,7 @@ def test_extra_display_client_step_index_and_language_keys_are_counted(pack):
     ],
 )
 def test_bad_steps_drop_the_guide_but_keep_disconnect_notes(pack, fields, value, problem):
-    filename = "clients/sample-suite.json"
+    filename = "connections/clients/sample-suite.json"
     edit(pack, filename, ("guide", *fields), value)
     catalogue = load_service_pack(pack, verification=True)
     client = catalogue.client_display("sample-suite")
@@ -163,7 +163,7 @@ def test_bad_steps_drop_the_guide_but_keep_disconnect_notes(pack, fields, value,
 
 @pytest.mark.parametrize("link", ["http://example.com/settings", "javascript:void(0)", "https://user:pass@example.com/settings", "https://example.com/settings#tab", "https://example.com/" + "x" * 181])
 def test_bad_link_is_the_only_part_of_the_step_dropped(pack, link):
-    filename = "clients/sample-suite.json"
+    filename = "connections/clients/sample-suite.json"
     edit(pack, filename, ("guide", "steps", 0, "link"), link)
     catalogue = load_service_pack(pack, verification=True)
     step = catalogue.client_display("sample-suite").guide.steps[0]
@@ -175,12 +175,12 @@ def test_bad_link_is_the_only_part_of_the_step_dropped(pack, link):
 @pytest.mark.parametrize(
     ("where", "fields", "value", "notice"),
     [
-        ("services/sample-mail.json", ("display", "limit_notes", "company", "en"), "Ask {vendor}", "display.limit_notes.company.en: unknown placeholder or stray brace"),
-        ("services/sample-mail.json", ("display", "limit_notes", "shared_synth", "zh"), "Ask {nmae}", "display.limit_notes.shared_synth.zh: unknown placeholder or stray brace"),
-        ("services/sample-pay.json", ("display", "limit_notes"), {"company": {"en": "Limited", "zh": "有限"}}, "display.limit_notes.company: no such limit in tools"),
-        ("services/sample-pay.json", ("display", "key_help", "api_key", "en"), "Copy {", "display.key_help.api_key.en: unknown placeholder or stray brace"),
-        ("services/sample-pay.json", ("display", "key_help", "unused"), {"en": "Help", "zh": "帮助"}, "display.key_help: names no key field"),
-        ("clients/sample-suite.json", ("guide", "note", "en"), "Call {provider}", "guide.note.en: unknown placeholder or stray brace"),
+        ("connections/services/sample-mail.json", ("display", "limit_notes", "company", "en"), "Ask {vendor}", "display.limit_notes.company.en: unknown placeholder or stray brace"),
+        ("connections/services/sample-mail.json", ("display", "limit_notes", "shared_synth", "zh"), "Ask {nmae}", "display.limit_notes.shared_synth.zh: unknown placeholder or stray brace"),
+        ("connections/services/sample-pay.json", ("display", "limit_notes"), {"company": {"en": "Limited", "zh": "有限"}}, "display.limit_notes.company: no such limit in tools"),
+        ("connections/services/sample-pay.json", ("display", "key_help", "api_key", "en"), "Copy {", "display.key_help.api_key.en: unknown placeholder or stray brace"),
+        ("connections/services/sample-pay.json", ("display", "key_help", "unused"), {"en": "Help", "zh": "帮助"}, "display.key_help: names no key field"),
+        ("connections/clients/sample-suite.json", ("guide", "note", "en"), "Call {provider}", "guide.note.en: unknown placeholder or stray brace"),
     ],
 )
 def test_bad_optional_help_keeps_entries_and_other_texts(pack, where, fields, value, notice):
@@ -195,14 +195,14 @@ def test_bad_optional_help_keeps_entries_and_other_texts(pack, where, fields, va
 @pytest.mark.parametrize(
     ("content", "problem"),
     [
-        (None, "services/sample-mail.json: display.picture: names no usable file in pictures/; the glyph or the first letter is shown"),
-        (b"plain text", "pictures/sample-mail.png: not a PNG or JPEG picture; not used"),
-        (b"\xff\xd8", "pictures/sample-mail.png: not a PNG or JPEG picture; not used"),
-        (b"\0" * (1024 * 1024 + 1), "pictures/sample-mail.png: larger than 1 MiB; not used"),
+        (None, "connections/services/sample-mail.json: display.picture: names no usable file in connections/pictures/; the glyph or the first letter is shown"),
+        (b"plain text", "connections/pictures/sample-mail.png: not a PNG or JPEG picture; not used"),
+        (b"\xff\xd8", "connections/pictures/sample-mail.png: not a PNG or JPEG picture; not used"),
+        (b"\0" * (1024 * 1024 + 1), "connections/pictures/sample-mail.png: larger than 1 MiB; not used"),
     ],
 )
 def test_bad_picture_falls_back_to_the_glyph(pack, content, problem):
-    picture = pack / "pictures" / "sample-mail.png"
+    picture = pack / "connections" / "pictures" / "sample-mail.png"
     if content is None:
         picture.unlink()
     else:
@@ -214,7 +214,7 @@ def test_bad_picture_falls_back_to_the_glyph(pack, content, problem):
 
 
 def test_picture_must_be_named_by_a_service_and_fit_its_bounds(pack, tmp_path):
-    directory = pack / "pictures"
+    directory = pack / "connections" / "pictures"
     source = directory / "sample-mail.png"
     original = source.read_bytes()
     outside = tmp_path / "outside.png"
@@ -223,16 +223,16 @@ def test_picture_must_be_named_by_a_service_and_fit_its_bounds(pack, tmp_path):
     source.symlink_to(outside)
     catalogue = load_service_pack(pack)
     assert catalogue.picture("sample-mail") is None
-    assert "product pack: pictures/sample-mail.png: resolves outside the pack; not used" in catalogue.report.problems
+    assert "product pack: connections/pictures/sample-mail.png: resolves outside the pack; not used" in catalogue.report.problems
     source.unlink()
     source.write_bytes(original[:16] + (32).to_bytes(4, "big") * 2 + original[24:])
     unused = directory / "unused.png"
     unused.write_bytes(original)
     catalogue = load_service_pack(pack)
     assert catalogue.picture("sample-mail") is None and catalogue.picture("unused") is None
-    assert "product pack: pictures/sample-mail.png: smaller than 64 px; not used" in catalogue.report.problems
+    assert "product pack: connections/pictures/sample-mail.png: smaller than 64 px; not used" in catalogue.report.problems
     assert not any("unused" in line for line in catalogue.report.problems)
-    edit(pack, "services/sample-mail.json", ("display", "picture"), "sample-mail.svg")
+    edit(pack, "connections/services/sample-mail.json", ("display", "picture"), "sample-mail.svg")
     catalogue = load_service_pack(pack)
     assert catalogue.picture("sample-mail") is None
-    assert "product pack: services/sample-mail.json: display.picture: names no usable file in pictures/; the glyph or the first letter is shown" in catalogue.report.problems
+    assert "product pack: connections/services/sample-mail.json: display.picture: names no usable file in connections/pictures/; the glyph or the first letter is shown" in catalogue.report.problems
