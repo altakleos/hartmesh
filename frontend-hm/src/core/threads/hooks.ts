@@ -48,7 +48,7 @@ import {
 } from "../file-areas/storage-state";
 import { useI18n } from "../i18n/hooks";
 import type { Translations } from "../i18n/locales";
-import { readModelFailure } from "../messages/model-failure";
+import { readModelFailure, resendTarget } from "../messages/model-failure";
 import {
   applyMarks,
   readLine,
@@ -4062,6 +4062,71 @@ export function useThreadStream({
     messages: mergedMessages,
   } as typeof thread;
 
+  const pendingResend = useRef<typeof viewOwner.current | null>(null);
+  const latestSend = useRef({ sendMessage, mergedThread });
+  latestSend.current = { sendMessage, mergedThread };
+
+  const resendMessage = useCallback(
+    async (id: string, notice: string, surface?: "sidecar") => {
+      const owner = viewOwner.current;
+      if (
+        owner.threadId !== id ||
+        pendingResend.current === owner ||
+        sendInFlightRef.current
+      )
+        return;
+      const active = () => owner.active && owner === viewOwner.current;
+      pendingResend.current = owner;
+      try {
+        const response = await fetch(
+          `${getBackendBaseURL()}/api/threads/${encodeURIComponent(id)}/runs/resend/prepare`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            body: JSON.stringify({ message_id: notice }),
+          },
+        );
+        if (!response.ok) throw new Error();
+        const source = (await response.json()) as {
+          text: string;
+          files: FileInMessage[];
+          knowledge_scope: Record<string, unknown> | null;
+        };
+        if (
+          typeof source.text !== "string" ||
+          !Array.isArray(source.files) ||
+          source.knowledge_scope === undefined
+        )
+          throw new Error();
+        const { sendMessage: send, mergedThread: current } = latestSend.current;
+        if (
+          !active() ||
+          current.isLoading ||
+          resendTarget(current.messages) !== notice
+        )
+          return;
+        await send(id, { text: source.text, files: [] }, undefined, {
+          callerReportsAdmissionFailure: true,
+          savedFiles: source.files,
+          additionalKwargs: {
+            // Start a separate side-chat turn, without the active edit or quotes.
+            ...(surface === "sidecar" ? { sidecar_visible_message: true } : {}),
+            ...(source.files.length ? { files: source.files } : {}),
+            // Null explicitly preserves an unscoped turn if an agent acquired a default.
+            knowledge_scope: source.knowledge_scope,
+            resend_of: notice,
+          },
+        });
+      } catch {
+        if (active()) toast.error(t.reply.againFailed);
+      } finally {
+        if (pendingResend.current === owner) pendingResend.current = null;
+      }
+    },
+    [t],
+  );
+
   const stoppedSubmission =
     stoppedBeforeReply?.owner === viewOwner.current
       ? stoppedBeforeReply.submission
@@ -4088,6 +4153,7 @@ export function useThreadStream({
     sentTurn,
     pendingUsageMessages,
     sendMessage,
+    resendMessage,
     regenerateMessage,
     editAndRegenerateMessage,
     isUploading,

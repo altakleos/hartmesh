@@ -147,6 +147,83 @@ test("artifact quotes retain the selected source line in the conversation", asyn
   expect(writes).toHaveLength(0);
 });
 
+test("resending an earlier question in a side chat leaves the rewrite alone", async ({
+  page,
+}) => {
+  const { writes, api } = await setup(page);
+  const text = "What day is the meeting?";
+  const history: unknown[] = [
+    {
+      type: "human",
+      id: "ask",
+      content: text,
+      additional_kwargs: { sidecar_visible_message: true },
+    },
+    {
+      type: "ai",
+      id: "miss",
+      content: "Unavailable",
+      additional_kwargs: { error_type: "model_failure" },
+    },
+  ];
+  let submitted: unknown;
+  await page.route("**/runs/resend/prepare", (route) =>
+    route.fulfill({ json: { text, files: [], knowledge_scope: null } }),
+  );
+  await page.route("**/api/langgraph/threads/*/runs/stream", (route) => {
+    const id = runStreamThreadId(route);
+    const editing = history.length === 2;
+    const answer = editing
+      ? { type: "ai", id: "rewrite", content: "Sales grew by a fifth." }
+      : { type: "ai", id: "weekday", content: "Thursday." };
+    if (!editing) {
+      const body = route.request().postDataJSON() as { input: unknown };
+      submitted = body.input;
+    }
+    history.push(...visibleRunInputMessages(route));
+    const before = [...history];
+    history.push(answer);
+    api.upsertThread({
+      ...api.getThread(id),
+      thread_id: id,
+      messages: [...history],
+    });
+    return handleRunStream(route, {}, before, { responseMessage: answer });
+  });
+  await select(page, selected);
+  await page
+    .getByTestId("artifact-selection-toolbar")
+    .getByRole("button", { name: "Rewrite selection" })
+    .click();
+  const panel = page.getByTestId("sidecar-panel");
+  const composer = panel.getByPlaceholder(/deeper follow-up/i);
+  await composer.fill("Use fewer words");
+  await panel
+    .getByRole("button", { name: "Rewrite selection", exact: true })
+    .click();
+  const review = panel.getByRole("button", { name: "Review replacement" });
+  await expect(review).toBeEnabled();
+  await composer.fill("Unsaved draft");
+  await panel.getByRole("button", { name: "Send again", exact: true }).click();
+  await expect(panel.getByText("Thursday.")).toBeVisible();
+  await expect(review).toBeDisabled();
+  expect(submitted).toEqual({
+    messages: [
+      {
+        type: "human",
+        content: [{ type: "text", text }],
+        additional_kwargs: {
+          sidecar_visible_message: true,
+          resend_of: "miss",
+          knowledge_scope: null,
+        },
+      },
+    ],
+  });
+  await expect(composer).toHaveValue("Unsaved draft");
+  expect(writes).toHaveLength(0);
+});
+
 test("rewriting changes only the selection after review, then uses revision-checked Save", async ({
   page,
 }, testInfo) => {

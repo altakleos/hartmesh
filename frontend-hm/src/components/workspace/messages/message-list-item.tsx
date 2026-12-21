@@ -156,9 +156,12 @@ function FeedbackButtons({
   );
 }
 
+type Resend = { busy: boolean; send: () => void };
 export function MessageListItem({
   className,
   message,
+  resend,
+  noticeAnchor,
   taskFailure,
   isLoading,
   feedback,
@@ -179,6 +182,8 @@ export function MessageListItem({
 }: {
   className?: string;
   message: Message;
+  resend?: Resend;
+  noticeAnchor?: React.RefObject<HTMLDivElement | null>;
   taskFailure?: ModelFailure;
   isLoading?: boolean;
   threadId: string;
@@ -291,6 +296,8 @@ export function MessageListItem({
       <MessageContent
         className={isHuman ? "w-fit" : "w-full"}
         message={message}
+        resend={resend}
+        noticeAnchor={noticeAnchor}
         isLoading={isLoading}
         threadId={threadId}
         artifactPaths={artifactPaths}
@@ -466,6 +473,8 @@ function HumanSlashSkillText({ content }: { content: string }) {
 function MessageContent_({
   className,
   message,
+  resend,
+  noticeAnchor,
   isLoading = false,
   threadId,
   artifactPaths,
@@ -478,6 +487,8 @@ function MessageContent_({
 }: {
   className?: string;
   message: Message;
+  resend?: Resend;
+  noticeAnchor?: React.RefObject<HTMLDivElement | null>;
   isLoading?: boolean;
   threadId: string;
   artifactPaths: readonly string[];
@@ -497,6 +508,7 @@ function MessageContent_({
 }) {
   const { t } = useI18n();
   const isHuman = message.type === "human";
+  const noticeRef = useRef<HTMLDivElement>(null);
   const getReasoningMessage = useCallback(
     (isStreaming: boolean) =>
       isStreaming ? (
@@ -687,6 +699,23 @@ function MessageContent_({
           inlineTitle
           title={modelFailureSentence(modelFailure, t.chatModels)}
           data-testid="model-failure"
+          ref={noticeAnchor ?? noticeRef}
+          tabIndex={-1}
+          action={
+            resend && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={resend.busy}
+                onClick={() => {
+                  noticeRef.current?.focus({ preventScroll: true });
+                  resend.send();
+                }}
+              >
+                {t.composer.retry}
+              </Button>
+            )
+          }
         />
       </AIElementMessageContent>
     );

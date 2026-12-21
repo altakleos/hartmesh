@@ -1,10 +1,11 @@
 ### Reply captions (`answer_caption.py`)
 
-ModelSwitchMiddleware assigns a caption to the first qualifying lead response.
-The worker scopes this decision to one execution. Gateway joins llm.stand_in
-to feed copies by run and message IDs as additional_kwargs.model_line.
-Branches and shared continuations keep captions in seed metadata. Optional
-snapshot fields line and failure carry typed labels for localized rendering.
+ModelSwitchMiddleware omits failure notices from prompts and captions the
+first eligible lead answer per run. Gateway joins llm.stand_in by run and
+message IDs as additional_kwargs.model_line. Branch and continuation seeds
+keep captions. Localize snapshot line and failure. For resend_of, recheck
+input, sender, files and scope at admission. Key admission by thread and
+notice ID so delayed requests on other workers cannot start another copy.
 
 ### MindIE XML tool arguments (`packages/harness/deerflow/models/mindie_provider.py`)
 

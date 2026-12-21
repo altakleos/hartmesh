@@ -179,6 +179,23 @@ def graph(name: str, *, deerflow: bool = False):
 _RUNS = itertools.count(1)
 
 
+@pytest.mark.parametrize("asynchronous", [True, False])
+def test_unanswered_turns_keep_their_place_but_skip_the_failure_on_both_calls(rows, asynchronous):
+    rows.hold(key("co", 1))
+    rows.stand_in.fail(SIGNED_KEY, **LIMIT_SIGN)
+    built = graph("signed-model")
+    notice = AIMessage(content="skip this", additional_kwargs={"error_type": "model_failure", "deerflow_error_fallback": True})
+    messages = [HumanMessage(content="first"), notice, HumanMessage(content="second")]
+    given = {"messages": messages}
+    context = {"thread_id": "thread-1", "run_id": "run-new"}
+    result = asyncio.run(built.ainvoke(given, context=context)) if asynchronous else built.invoke(given, context=context)
+    assert result["messages"][1] == notice
+    assert result["messages"][-1].content == ANSWER
+    assert len(rows.stand_in.calls) == 2
+    for call in rows.stand_in.calls:
+        assert call.body["messages"] == [{"role": "user", "content": "first"}, {"role": "user", "content": "second"}]
+
+
 def ask(built) -> tuple[AIMessage, list[dict]]:
     """The run's last message, and the custom events it streamed."""
     custom: list[dict] = []

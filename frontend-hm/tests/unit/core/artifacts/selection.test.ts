@@ -64,6 +64,21 @@ describe("artifact selections", () => {
     expect(isArtifactRewriteClarification(messages, "other", "request")).toBe(
       false,
     );
+    const resend: Message = {
+      type: "human",
+      content: "Question from before the edit",
+      additional_kwargs: { resend_of: "failed", sidecar_visible_message: true },
+    };
+    const retry = [messages[0]!, resend, messages[1]!];
+    expect(isArtifactRewriteClarification(retry, "edit", "request")).toBe(
+      false,
+    );
+    expect(
+      artifactReplacement(
+        [...retry, { type: "ai", content: "An unrelated answer" }],
+        "edit",
+      ),
+    ).toBeNull();
     messages.push({
       type: "human",
       content: "Ordinary question",
@@ -197,6 +212,13 @@ describe("artifact selections", () => {
     expect(artifactReplacement([answer], "edit")).toBeNull();
     expect(artifactReplacement([request, answer], "other")).toBeNull();
     expect(artifactReplacement([request, answer], "edit")).toBe("replacement");
+    const failed = {
+      type: "ai" as const,
+      content: "No answer",
+      additional_kwargs: { error_type: "model_failure" },
+    };
+    expect(artifactReplacement([request, failed], "edit")).toBeNull();
+    expect(artifactReplacement([request, answer, failed], "edit")).toBeNull();
     expect(
       artifactReplacement(
         [request, { ...answer, content: "    indented code\n" }],

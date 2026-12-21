@@ -90,6 +90,7 @@ export default function AgentChatPage() {
     thread,
     sentTurn,
     sendMessage,
+    resendMessage,
     composerSendFailure,
     clearComposerSendFailure,
     regenerateMessage,
@@ -312,6 +313,13 @@ export default function AgentChatPage() {
                         !thread.isLoading
                       }
                       onRegenerateMessage={handleRegenerate}
+                      onResendMessage={
+                        !isNewThread &&
+                        !isMock &&
+                        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true"
+                          ? resendMessage
+                          : undefined
+                      }
                       canEdit={
                         !isNewThread &&
                         !isMock &&

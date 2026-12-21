@@ -84,7 +84,7 @@ def own_messages_for_memory(messages: list[Any], imported_history: object = None
     own = without_imported_history(messages)
     is_copy = len(own) != len(messages) or bool(imported_history)
     if not is_copy:
-        return own
+        return [message for message in own if not is_failure_notice(message)]
     # A reply or compaction summary can repeat the other person’s details.
     # Only a newly authored user turn can contribute personal memory in a copy.
     return [message.model_copy(update={"additional_kwargs": {**message.additional_kwargs, FOLLOWS_IMPORTED_HISTORY_KEY: True}}) for message in own if is_real_user_message(message)]
@@ -241,6 +241,15 @@ def restore_original_human_message(message: HumanMessage) -> HumanMessage:
         },
         deep=True,
     )
+
+
+def is_failure_notice(message: object) -> bool:
+    """An assistant status saved for readers and excluded from model prompts."""
+    if isinstance(message, Mapping):
+        role, data = message.get("type"), message.get("additional_kwargs")
+    else:
+        role, data = getattr(message, "type", None), getattr(message, "additional_kwargs", None)
+    return role == "ai" and isinstance(data, Mapping) and (data.get("deerflow_error_fallback") is True or data.get("error_type") == "model_failure")
 
 
 def is_real_user_message(message: object) -> bool:

@@ -232,6 +232,7 @@ export function SidecarPanel({ className }: { className?: string }) {
   const {
     thread,
     sendMessage,
+    resendMessage,
     isUploading,
     isHistoryLoading,
     hasMoreHistory,
@@ -715,6 +716,11 @@ export function SidecarPanel({ className }: { className?: string }) {
             isHistoryLoading={isHistoryLoading}
             tokenUsageInlineMode={tokenUsageInlineMode}
             sidecarSurface
+            onResendMessage={
+              !disabled && !modelSubmitError
+                ? (id, notice) => resendMessage(id, notice, "sidecar")
+                : undefined
+            }
             initialScroll="instant"
             resizeScroll="instant"
             onSubmitHumanInput={

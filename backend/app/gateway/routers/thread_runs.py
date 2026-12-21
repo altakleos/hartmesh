@@ -108,7 +108,7 @@ from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.sandbox.exceptions import SandboxAuthorizationError
 from deerflow.utils.file_io import await_drained
 from deerflow.utils.llm_text import strip_leading_think_blocks
-from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, get_original_user_content_text, message_to_text
+from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, get_original_user_content_text, message_to_text, without_imported_history
 from deerflow.utils.thread_id import ThreadId
 from deerflow.workspace_changes import get_workspace_changes_response
 
@@ -363,6 +363,16 @@ def stamp_turn_duration_on_last_ai(messages, run_durations: dict[str, int], *, r
 
 class RegeneratePrepareRequest(BaseModel):
     message_id: str = Field(..., min_length=1, description="Assistant message id to regenerate")
+
+
+class ResendRequest(BaseModel):
+    message_id: str = Field(min_length=1, max_length=512)
+
+
+class ResendInput(BaseModel):
+    text: str
+    files: list[dict[str, Any]]
+    knowledge_scope: dict[str, Any] | None
 
 
 class RegeneratePrepareResponse(BaseModel):
@@ -1363,6 +1373,120 @@ async def replayed_turn(thread_id: str, request: Request, replays: dict[str, Any
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
+
+
+def _unanswered(message: Any) -> bool:
+    if not _is_visible_ai_message(message):
+        return False
+    data = _message_additional_kwargs(message)
+    model = data.get("error_model")
+    return data.get("error_type") == "model_failure" and not (data.get("error_reason") == "rejected_request" and isinstance(model, str) and model.strip())
+
+
+async def _resend_source(request: Request, thread_id: str, notice: str) -> Any:
+    """Read the live branch, following parents only for compacted turns."""
+    accessor, config = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id)
+    snapshot = await accessor.aget(config)
+    seen = set()
+    while snapshot is not None:
+        history = _checkpoint_messages(snapshot)
+        for index in range(len(history) - 1, -1, -1):
+            message = history[index]
+            if _is_visible_human_message(message) and _message_additional_kwargs(message).get("resend_of") == notice:
+                raise HTTPException(409, "Already sent")
+            if not _unanswered(message):
+                continue
+            if _message_id(message) != notice:
+                raise HTTPException(409, "This response cannot be retried")
+            source = next((m for m in reversed(history[:index]) if _message_type(m) == "human"), None)
+            if source is not None and _message_name(source) != "summary":
+                data = _message_additional_kwargs(source)
+                if not _is_visible_human_message(source) or len(without_imported_history([source, message])) != 2 or data.get("deerflow_scheduled_origin"):
+                    raise HTTPException(409, "Input cannot be reused")
+                await require_own_turn(request, thread_id, source)
+                return source
+            break
+        if not any(_message_name(m) == "summary" for m in history):
+            break
+        parent = getattr(snapshot, "parent_config", None)
+        link = parent.get("configurable") if isinstance(parent, dict) else None
+        if not isinstance(link, dict) or link.get("thread_id") != thread_id or link.get("checkpoint_ns"):
+            break
+        key = link.get("checkpoint_id")
+        if not isinstance(key, str) or not key or key in seen:
+            break
+        seen.add(key)
+        if len(seen) % 64 == 0:
+            await asyncio.sleep(0)
+        snapshot = await accessor.aget({**config, "configurable": {**config.get("configurable", {}), "checkpoint_id": key}})
+        actual = _checkpoint_configurable(snapshot)
+        if actual.get("thread_id") != thread_id or actual.get("checkpoint_ns") or actual.get("checkpoint_id") != key:
+            break
+    raise HTTPException(404, "No matching input")
+
+
+async def _current_uploads(request: Request, thread_id: str, names: set[str]) -> dict[str, tuple[int, str]]:
+    from app.gateway.agent_conversations import execution_for_run
+    from app.gateway.routers.uploads import list_uploaded_files
+    from deerflow.agent_instances.presentation import upload_metadata
+    from deerflow.utils.file_io import run_file_io
+
+    execution = await execution_for_run(request, thread_id)
+    if execution is None:
+        listing = await list_uploaded_files(thread_id, request)
+        return {f.filename: (f.size, f.virtual_path) for f in listing.files}
+
+    def inspect_uploads():
+        folder = execution.thread_paths["uploads_path"]
+        return {name: (info.st_size, f"{folder}/{name}") for name in names if (info := upload_metadata(execution, name)) is not None}
+
+    return await run_file_io(inspect_uploads)
+
+
+async def _resend_files(request: Request, thread_id: str, raw: Any) -> list[dict[str, Any]]:
+    """Reuse only whole attachments still present in this conversation."""
+    invalid = HTTPException(409, "Attachment unavailable")
+    if not isinstance(raw, list):
+        raise invalid
+    files = []
+    for item in raw:
+        name = item.get("filename") if isinstance(item, dict) else None
+        if not isinstance(name, str) or not name or name in {".", ".."} or any(c in name for c in ("/", "\\", "\x00")):
+            raise invalid
+        if item.get("status") != "uploaded" or type(item.get("size")) is not int or item["size"] < 0 or not isinstance(item.get("path"), str):
+            raise invalid
+        files.append({key: item[key] for key in ("filename", "path", "size", "status")})
+    if files:
+        current = await _current_uploads(request, thread_id, {f["filename"] for f in files})
+        if any(current.get(f["filename"]) != (f["size"], f["path"]) for f in files):
+            raise invalid
+    return files
+
+
+@router.post("/{thread_id}/runs/resend/prepare")
+@require_permission("runs", "create", owner_check=True, require_existing=True)
+@require_permission("runs", "read")
+async def prepare_resend(thread_id: ThreadId, body: ResendRequest, request: Request) -> ResendInput:
+    """Supply composer data only. Admission and model resolution happen on send."""
+    from deerflow.knowledge_scope import KNOWLEDGE_SCOPE_KEY, canonicalize_knowledge_scope
+
+    try:
+        async with asyncio.timeout(30):
+            source = await _resend_source(request, thread_id, body.message_id)
+    except TimeoutError as exc:
+        raise HTTPException(504, "Input lookup timed out") from exc
+    except _CHECKPOINT_MODE_ERRORS as exc:
+        raise _checkpoint_mode_http_error(exc, thread_id) from exc
+    data = _message_additional_kwargs(source)
+    text = get_original_user_content_text(_message_content(source), data)
+    files = await _resend_files(request, thread_id, data.get("files", []))
+    if not text.strip() and not files:
+        raise HTTPException(409, "Input unavailable")
+    scope = data.get(KNOWLEDGE_SCOPE_KEY)
+    try:
+        return ResendInput(text=text, files=files, knowledge_scope=canonicalize_knowledge_scope(scope) if scope is not None else None)
+    except ValueError as exc:
+        raise HTTPException(409, "Invalid knowledge selection") from exc
 
 
 @router.post("/{thread_id}/runs/regenerate/prepare", response_model=RegeneratePrepareResponse)

@@ -1,6 +1,7 @@
 import type { Message } from "@langchain/langgraph-sdk";
 
 import { extractHumanInputRequest } from "@/core/messages/human-input";
+import { canQuoteForModel } from "@/core/messages/model-failure";
 import { extractTextFromMessage } from "@/core/messages/utils";
 import type { SidecarContext } from "@/core/sidecar";
 
@@ -168,7 +169,7 @@ export function artifactReplacement(messages: Message[], editId: string) {
         message.additional_kwargs?.hide_from_ui !== true &&
         extractTextFromMessage(message).trim(),
     );
-  if (!answer) return null;
+  if (!answer || !canQuoteForModel(answer)) return null;
   const visible = extractTextFromMessage(answer);
   const raw =
     typeof answer.content === "string"
