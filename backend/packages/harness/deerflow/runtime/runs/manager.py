@@ -344,6 +344,7 @@ class RunRecord:
     lead_agent_tokens: int = 0
     subagent_tokens: int = 0
     middleware_tokens: int = 0
+    model_record: dict[str, Any] | None = None
     # Per-model token breakdown
     token_usage_by_model: dict[str, dict[str, int]] = field(default_factory=dict)
     message_count: int = 0
@@ -1127,6 +1128,7 @@ class RunManager:
             subagent_tokens=row.get("subagent_tokens") or 0,
             middleware_tokens=row.get("middleware_tokens") or 0,
             token_usage_by_model=row.get("token_usage_by_model") or {},
+            model_record=row.get("model_record"),
             message_count=row.get("message_count") or 0,
             last_ai_message=row.get("last_ai_message"),
             first_human_message=row.get("first_human_message"),
@@ -1143,6 +1145,10 @@ class RunManager:
             idempotency_key=row.get("idempotency_key"),
             idempotency_request=row.get("idempotency_request"),
         )
+
+    async def last_model_label(self, row: str) -> str | None:
+        lookup = getattr(self._store, "last_model_label", None)
+        return await lookup(row) if lookup is not None else None
 
     async def update_run_completion(self, run_id: str, **kwargs) -> None:
         """Persist token usage and completion data to the backing store."""
@@ -1740,6 +1746,7 @@ class RunManager:
                 record
                 for record in self._thread_records_locked(thread_id)
                 if record.operation_kind == ThreadOperationKind.run
+                and (user_id is None or record.user_id == user_id)
                 and not record.evicted
                 and run_is_before_cursor(
                     record.created_at,

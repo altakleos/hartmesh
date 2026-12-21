@@ -3324,6 +3324,14 @@ async def _start_run(
             if not scope_runtime_config.get("is_bootstrap")
             else None
         )
+        # Only a retired name needs a lookup. Carry the matched pair outside
+        # the request dictionary so a caller cannot supply a misleading label.
+        requested = scope_runtime_config.get("model_name") or scope_runtime_config.get("model") or getattr(agent_config, "model", None)
+        if isinstance(requested, str) and requested and app_config.get_row_config(requested) is None and not any(row.name == requested for row in app_config.row_infos()):
+            previous = await run_mgr.last_model_label(requested)
+            if previous:
+                run_ctx = replace(run_ctx, previous_model=(requested, previous))
+
         execution_receipt = None
         if publication is not None:
             # The v1 receipt's agent slot describes custom-agent selection.

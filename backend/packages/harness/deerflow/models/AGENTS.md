@@ -319,7 +319,8 @@ Tests: `test_managed_models.py`, `test_managed_deepseek.py`,
   first row it may use). `ModelSwitchMiddleware.not_offered` makes every
   answer carry an `llm.stand_in` event with `not_offered: true` and
   `reason: no_longer_offered`. The `asked` field uses the row's display
-  name if the row still exists, otherwise null. Optional fields: `runtime/events/catalog.py`.
+  name if present. For a retired name the Gateway looks up the most recent
+  label used in a reply, leaving it null if there is no match.
 - Subagents inherit the parent model if their selection becomes unavailable
   (`subagents/config.py::subagent_model_choice`); the executor keeps that in
   `RunFindings.stand_ins`, with no event.
@@ -331,6 +332,21 @@ Tests: `test_managed_models.py`, `test_managed_deepseek.py`,
 
 Tests: `test_model_not_offered*.py`, `test_subagent_model_not_offered.py`,
 `test_agent_model_not_offered.py`.
+
+### Recording which models ran
+
+`ModelSwitchMiddleware` identifies the selected entry on each attempt.
+`CALLED_ROW` feeds the journal and subagent usage reports. Keep the existing
+per-SDK counts separate from the row totals. `RunFindings` tracks the
+initial choice, substitutions, and up to 256 successful responses across
+the lead and its subagents.
+
+At completion, `RunRepository` writes the public summary in
+`runs.model_record` and the restricted routing facts in
+`run_model_answers` within the terminal update transaction. Run deletion
+also removes those details. `thread_runs._run_responses` fetches routing
+facts for admin sessions only. Never include any credential or credential
+reference. Runs without a recorded choice keep a null summary.
 
 ### Provider request and cancellation compatibility
 
