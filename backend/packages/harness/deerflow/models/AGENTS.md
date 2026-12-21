@@ -307,6 +307,31 @@ Tests: `test_managed_models.py`, `test_managed_deepseek.py`,
 `test_managed_deepseek_live.py` / `test_managed_presets_live.py`, and
 `tests/blocking_io/test_managed_models.py`.
 
+### A model not offered
+
+- Admission (`app/gateway/services.py::_admit_model_choice`) refuses a start
+  only with `409 {"code": "no_model"}` when `AppConfig.rows()` is empty, or
+  `400 {"code": "not_offered"}` when `context.model_selection_requested` names
+  a model not offered. A plain `model_name` switched off or gone is admitted;
+  a key's own entry, an over-long name or control characters keep the 400.
+- The lead agent answers such a run with the default in force at its start (a
+  custom agent's own model in its chats; for a role denied the default, the
+  first row it may use). `ModelSwitchMiddleware.not_offered` makes every
+  answer carry an `llm.stand_in` event with `not_offered: true` and
+  `reason: no_longer_offered`. The `asked` field uses the row's display
+  name if the row still exists, otherwise null. Optional fields: `runtime/events/catalog.py`.
+- A subagent whose model is not offered runs on its conversation's model
+  (`subagents/config.py::subagent_model_choice`); the executor keeps that in
+  `RunFindings.stand_ins`, with no event.
+- Configured system models go through `offered_or_default`. `/api/models`,
+  suggestions and manual compaction use the reader's own default
+  (`app/gateway/authz.py::reader_default_model`).
+- Agent and managed subagent saves keep the stored model sent back unchanged;
+  only a new model not offered is refused.
+
+Tests: `test_model_not_offered*.py`, `test_subagent_model_not_offered.py`,
+`test_agent_model_not_offered.py`.
+
 ### Provider request and cancellation compatibility
 
 Claude OAuth betas precede both request betas and an `anthropic-beta` header;

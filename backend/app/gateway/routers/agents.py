@@ -167,8 +167,11 @@ def _require_agents_api_enabled() -> None:
         )
 
 
-def _validate_model_exists(model: str | None) -> None:
-    """Reject an agent ``model`` that is not a configured profile.
+def _validate_model_exists(model: str | None, stored: str | None = None) -> None:
+    """Reject an agent ``model`` that is not offered, unless it is the agent's *stored* model sent back.
+
+    Retain an existing selection during edits to other fields. The runner
+    already handles missing or disabled models.
 
     Mirrors the ``update_agent`` harness tool: without this, an unknown model
     silently falls back to the default at runtime and the user sees confusing
@@ -181,7 +184,7 @@ def _validate_model_exists(model: str | None) -> None:
     It reads the live config, so async routes call it through
     ``asyncio.to_thread``.
     """
-    if not model:
+    if not model or model == stored:
         return
     try:
         app_config = get_app_config()
@@ -189,7 +192,7 @@ def _validate_model_exists(model: str | None) -> None:
         logger.warning("Could not load app config to validate agent model %r; skipping model existence check.", model)
         return
     if app_config.get_row_config(model) is None:
-        raise HTTPException(status_code=422, detail=f"Unknown model '{model}'. Use a model name defined under `models:` in config.yaml.")
+        raise HTTPException(status_code=422, detail=f"Unknown model '{model}'. Choose a model that is offered here.")
 
 
 def _merge_model_settings_update(value: AgentModelSettings, existing: AgentModelSettings | None) -> dict:
@@ -598,7 +601,7 @@ async def update_agent(name: str, body: AgentUpdateRequest, request: Request) ->
         )
 
     if "model" in body.model_fields_set:
-        await asyncio.to_thread(_validate_model_exists, body.model)
+        await asyncio.to_thread(_validate_model_exists, body.model, agent_cfg.model)
 
     try:
         # Update config if any config fields changed

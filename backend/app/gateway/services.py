@@ -2899,6 +2899,31 @@ async def start_run_reporting_reuse(
     return await (runtime.own_operation(operation) if runtime is not None else operation)
 
 
+# Refusals read by their code: the web client and the chat apps show the message.
+NO_MODEL_DETAIL = {"code": "no_model", "message": "No AI model is set up here yet. Ask an administrator."}
+NOT_OFFERED_DETAIL = {"code": "not_offered", "message": "The model you chose is not available here. Choose another one."}
+# Longest name of a model not offered that a run may carry: it reaches the run's events.
+MAX_MODEL_NAME = 255
+
+
+def _admit_model_choice(app_config: AppConfig, model_name: str | None, express: Any) -> None:
+    """Refuse a run before it is created when no model is offered, or for a choice no run may carry.
+
+    Runs can resolve stale model names. Only explicit selections must
+    currently be available. Reject internal key entries and bound the
+    names passed to the event stream.
+    """
+    if not app_config.rows():
+        raise HTTPException(status_code=409, detail=dict(NO_MODEL_DETAIL))
+    if isinstance(express, str) and app_config.get_row_config(express) is None:
+        raise HTTPException(status_code=400, detail=dict(NOT_OFFERED_DETAIL))
+    if not model_name or app_config.get_row_config(model_name) is not None:
+        return
+    entry = app_config.row_of(model_name) not in (None, model_name)
+    if entry or len(model_name) > MAX_MODEL_NAME or any(ord(char) < 32 or 127 <= ord(char) < 160 for char in model_name):
+        raise HTTPException(status_code=400, detail=f"Model {model_name[:MAX_MODEL_NAME]!r} is not in the configured model allowlist")
+
+
 async def _start_run(
     body: RunCreateRequest,
     thread_id: str,
@@ -3005,14 +3030,7 @@ async def _start_run(
     if model_name is not None and not isinstance(model_name, str):
         model_name = str(model_name)
 
-    # Validate model against the allowlist when a model_name is provided.
-    if model_name:
-        resolved = app_config.get_row_config(model_name)
-        if resolved is None:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Model {model_name!r} is not in the configured model allowlist",
-            )
+    _admit_model_choice(app_config, model_name, body_context.get("model_selection_requested"))
 
     owner_user_id = get_trusted_internal_owner_user_id(request)
     # Stateless run endpoints carry thread_id in the request *body*, so the

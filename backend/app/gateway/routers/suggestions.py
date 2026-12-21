@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 import deerflow.utils.llm_text as llm_text
-from app.gateway.authz import _is_internal_caller, authorize_model_use, require_permission
+from app.gateway.authz import _is_internal_caller, authorize_model_use, offered_or_reader_default, require_permission
 from app.gateway.deps import get_config, get_current_user_from_request
 from deerflow.agents.language import UI_LANGUAGES
 from deerflow.config.app_config import AppConfig
@@ -122,11 +122,12 @@ async def generate_suggestions(
     if not conversation:
         return SuggestionsResponse(suggestions=[])
 
-    # Check the same effective model the factory will use, including its
-    # default when the caller omits model_name. Keep permission failures out
-    # of the best-effort LLM error handler below so a denial remains a 403.
+    # A model not offered, or none, is the reader's own default; the model used is checked as a run's
+    # is. Keep permission failures out of the best-effort LLM error handler below so a denial remains a 403.
     user = await get_current_user_from_request(request)
-    await asyncio.to_thread(authorize_model_use, user, body.model_name, is_internal=_is_internal_caller(request, user), app_config=config)
+    internal = _is_internal_caller(request, user)
+    model_name = await asyncio.to_thread(offered_or_reader_default, user, body.model_name, is_internal=internal, app_config=config)
+    await asyncio.to_thread(authorize_model_use, user, model_name, is_internal=internal, app_config=config)
 
     language = UI_LANGUAGES.get(body.locale or "", "the language of the latest user message")
     system_instruction = (
@@ -147,7 +148,7 @@ async def generate_suggestions(
             user_content=user_content,
             run_name="suggest_agent",
             app_config=config,
-            model_name=body.model_name,
+            model_name=model_name,
             thread_id=thread_id,
         )
         suggestions = _parse_json_string_list(raw) or []

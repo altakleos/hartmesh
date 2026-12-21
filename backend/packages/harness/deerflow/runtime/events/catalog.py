@@ -66,6 +66,9 @@ LLM_TOOL_RESULT_EVENT = RunEventDefinition("llm.tool.result", "message")
 LLM_ERROR_EVENT = RunEventDefinition("llm.error", "trace")
 # Another model answered for the one asked: which, by the names people know, why, and which answer.
 LLM_STAND_IN_EVENT = RunEventDefinition("llm.stand_in", "trace")
+# The fields it always has, then those it has only when they apply (for a choice not offered, or pictures left out).
+LLM_STAND_IN_FIELDS = ("asked", "answered", "reason", "message_id")
+LLM_STAND_IN_OPTIONAL_FIELDS = ("asked_row", "not_offered", "default", "default_row", "default_reason", "pictures_left_out")
 MEMORY_CONTEXT_EVENT = RunEventDefinition("context:memory", "context")
 
 SUBAGENT_START_EVENT = RunEventDefinition("subagent.start", "subagent")

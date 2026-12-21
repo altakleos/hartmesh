@@ -81,8 +81,9 @@ class ManagedSubagentUpdateRequest(BaseModel):
     enabled: bool | None = None
 
 
-def _validate_model(model: str, app_config) -> None:
-    if model == "inherit":
+def _validate_model(model: str, app_config, stored: str | None = None) -> None:
+    """Refuse a model that is not offered, unless it is the definition's *stored* model sent back."""
+    if model == "inherit" or model == stored:
         return
     if app_config.get_row_config(model) is None:
         raise HTTPException(status_code=422, detail=f"Unknown model '{model}'. Use 'inherit' or a configured model name.")
@@ -221,7 +222,7 @@ async def update_managed_subagent(name: str, request: Request, body: ManagedSuba
         updated = ManagedSubagentDefinition.model_validate(updated.model_dump())
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=exc.errors()) from exc
-    _validate_model(updated.model, app_config)
+    _validate_model(updated.model, app_config, existing.model)
     try:
         await run_drained_write("Update managed subagent", store.update, (FileNotFoundError,), updated)
     except FileNotFoundError:

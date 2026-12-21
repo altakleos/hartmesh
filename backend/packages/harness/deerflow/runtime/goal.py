@@ -27,7 +27,7 @@ from deerflow.agents.goal_state import GoalBlocker, GoalEvaluation, GoalOutcomeS
 from deerflow.agents.human_input import read_human_input_response
 from deerflow.agents.interaction_policy import RunInteractionPolicy
 from deerflow.config.pii_redaction_config import PiiRedactionConfig
-from deerflow.models import create_chat_model
+from deerflow.models import create_chat_model, offered_or_default
 from deerflow.runtime.goal_progress import previous_goal_operations
 from deerflow.runtime.keyed_lock import AsyncKeyedLockTable
 from deerflow.tracing import inject_langfuse_metadata
@@ -447,7 +447,7 @@ def create_goal_evaluator_model(
     the evaluator through ``run_assembly`` instead of on the event loop.
     """
     return create_chat_model(
-        name=model_name,
+        name=offered_or_default(app_config, model_name),
         thinking_enabled=False,
         app_config=app_config,
         attach_tracing=True,

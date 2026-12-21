@@ -20,7 +20,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from html import escape
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any
 from urllib.parse import quote, urlparse
 
 import httpx
@@ -226,26 +226,6 @@ def _note_run_confirmed() -> None:
 def _note_run_error(error: BaseException) -> None:
     if (admission := _RUN_ADMISSION.get()) is not None:
         admission.error = error
-
-
-# Recovery replies must say the turn was dropped: the run was rejected before
-# starting, so the triggering message never reached the agent.
-_STALE_PIN_RETRY_NOTE = "Your message was not processed — please send it again."
-
-
-class StalePinRecovery(NamedTuple):
-    """Outcome of a handled stale-pin admission failure.
-
-    ``text`` is the user-facing reply; ``resolved`` tells requeueing callers
-    (the follow-up drain) whether the next attempt is free of *this*
-    rejection — True when the pin was cleared or a different selection is now
-    current, False when nothing was cleared and the next attempt rejects
-    identically (the durable reset failed, or the selection came from session
-    configuration, which still carries it).
-    """
-
-    text: str
-    resolved: bool
 
 
 BOUND_IDENTITY_REQUIRED_MESSAGE = "Connect this channel from Settings in the web app, complete the in-channel connect step, then send your message again."
@@ -709,17 +689,28 @@ def _turn_of_message(values: Any, message_id: str, *, thread_id: str | None = No
     return None
 
 
-def _is_model_allowlist_error(exc: BaseException | None) -> bool:
-    """True when *exc* is the run-admission rejection for an unlisted model.
+# Run starts the Gateway refuses before any run, read by the code in the error's body, never its text.
+_START_REFUSAL_CODES = frozenset({"no_model"})
 
-    ``start_run`` rejects a run whose carried ``model_name`` is not in the
-    configured model allowlist with this message; a stale ``/model`` pin
-    surfaces here. Matched on the stable message substring, the same style
-    as ``_is_thread_busy_error``.
-    """
-    if exc is None:
-        return False
-    return "is not in the configured model allowlist" in str(exc)
+
+def _start_refusal_detail(exc: BaseException | None) -> dict[str, Any] | None:
+    """The ``{code, message}`` detail of a start refused before any run (``_START_REFUSAL_CODES``), else None."""
+    body = getattr(exc, "body", None) if isinstance(exc, APIStatusError) else None
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if isinstance(detail, dict) and isinstance(detail.get("code"), str) and detail["code"] in _START_REFUSAL_CODES and isinstance(detail.get("message"), str):
+        return detail
+    return None
+
+
+def _start_refusal_code(exc: BaseException | None) -> str | None:
+    detail = _start_refusal_detail(exc)
+    return detail["code"] if detail is not None else None
+
+
+def _start_refusal_text(exc: BaseException | None) -> str | None:
+    """The reply to a start refused before any run: the refusal's own message, the same for everyone."""
+    detail = _start_refusal_detail(exc)
+    return detail["message"] if detail is not None else None
 
 
 def _followup_dedupe_key(msg: InboundMessage) -> str:
@@ -2324,11 +2315,6 @@ class ChannelManager:
             len(entries),
             thread_id,
         )
-        # Initialized before the try: ``_resolve_run_params`` itself is covered
-        # by the except below, and a failure there has no submitted selection
-        # for stale-pin recovery to compare (``expected_pin=None`` short-circuits
-        # it), so the batch simply requeues as before.
-        expected_pin: str | None = None
         try:
             # Everything from here through runs.create is covered by the
             # same except below: a pre-create failure (e.g. the target agent
@@ -2337,12 +2323,6 @@ class ChannelManager:
             # a runs.create failure does — none of these steps get to
             # silently drop entries that were already popped off the buffer.
             assistant_id, run_config, run_context = self._resolve_run_params(carrier_msg, thread_id)
-            # Same stale-pin contract as ``_handle_chat_on_thread``: the drained
-            # run submits the pinned model too, so an allowlist rejection here
-            # must clear the pin instead of requeueing the batch into the same
-            # failure on every drain cycle.
-            pinned_model_value = run_context.get("model_name")
-            expected_pin = pinned_model_value.strip() if isinstance(pinned_model_value, str) and pinned_model_value.strip() else None
             await self._apply_channel_policy(carrier_msg, run_context)
 
             human_message = _human_input_message(_format_followup_block(entries))
@@ -2358,41 +2338,15 @@ class ChannelManager:
 
             result = await client.runs.create(thread_id, assistant_id, **run_kwargs)
         except Exception as exc:
-            if _is_thread_busy_error(exc):
+            if (code := _start_refusal_code(exc)) is not None:
+                # Refused before any run (no model offered): kept for the next drain, never read as a busy thread.
+                logger.warning("[Manager] follow-up drain refused (%s) for thread_id=%s; re-buffering %d entries", code, thread_id, len(entries))
+            elif _is_thread_busy_error(exc):
                 logger.warning(
                     "[Manager] follow-up drain hit a busy thread_id=%s (a run this manager did not create is active); re-buffering %d entries",
                     thread_id,
                     len(entries),
                 )
-            elif recovery := await self._stale_pin_recovery(carrier_msg, exc, expected_pin=expected_pin, thread_id=thread_id):
-                # Log structured facts only: the recovery text ends with a
-                # "please resend" note meant for chat replies, but the buffered
-                # messages are retried automatically — echoing it here would
-                # invite double-processing. GitHub, the only buffering channel
-                # today, delivers outbound sends log-only anyway.
-                if recovery.resolved:
-                    # Pin cleared, or a newer selection already current: the
-                    # requeued batch goes out on the next cycle. The verb
-                    # stays neutral — ``resolved`` covers both sub-cases, and
-                    # in the replacement case nothing was actually cleared.
-                    logger.info(
-                        "[Manager] follow-up drain recovered from stale model %r (thread_id=%s); re-buffering %d entries for automatic retry",
-                        expected_pin,
-                        thread_id,
-                        len(entries),
-                    )
-                else:
-                    # Nothing was cleared — the durable reset failed, or the
-                    # selection came from session configuration, which still
-                    # carries it — so the next drain cycle rejects identically.
-                    # Keep an operator-visible signal instead of a per-cycle
-                    # INFO line; the batch is still requeued, never dropped.
-                    logger.warning(
-                        "[Manager] follow-up drain could not self-recover from stale model %r (thread_id=%s); re-buffering %d entries into a repeated admission failure",
-                        expected_pin,
-                        thread_id,
-                        len(entries),
-                    )
             else:
                 logger.exception(
                     "[Manager] follow-up drain failed for thread_id=%s; re-buffering %d entries",
@@ -2956,7 +2910,7 @@ class ChannelManager:
         handled are still deduped, but if handling fails we must not turn a
         recoverable error into a TTL-long black hole for the same message_id.
         Generic failure paths ask ``_keep_dedupe_key_after`` first; sites that
-        know the Gateway rejected the run (busy thread, stale pin) release
+        know the Gateway rejected the run (busy thread, no model offered) release
         unconditionally.
         """
         key = self._inbound_dedupe_key(msg)
@@ -3218,17 +3172,14 @@ class ChannelManager:
     async def _load_thread_model(self, client, msg: InboundMessage, thread_id: str) -> str | None:
         """Load an explicit /model pin from durable thread metadata.
 
-        Reading is deliberately lenient: a stale pin (a model later removed
-        from the configured allowlist) is left in place and rejected at run
-        admission, where the run-creation paths route the failure to
-        ``_stale_pin_recovery`` so the user gets an actionable reply instead
-        of the generic fallback. Anything that is not a non-empty string reads
-        as "no pin".
+        Keep forwarding the pin even during a model's absence. The Gateway
+        resolves a fallback until the pinned model returns.
+        Anything that is not a non-empty string reads as "no pin".
 
         The ``threads.get`` deliberately runs *outside* ``_model_pin_lock``:
         one slow GET must not serialize every conversation's preload and every
         ``/model`` write process-wide. Writes are the deliberate exception:
-        ``/model`` writes and stale-pin resets hold the lock across the durable
+        ``/model`` writes hold the lock across the durable
         ``threads.update`` itself (see ``_persist_model_pin``), so the durable
         write and the cache publication stay atomic against a cold load's
         older snapshot — and the post-GET re-check below then sees the fresh
@@ -3763,11 +3714,6 @@ class ChannelManager:
         human_message_id = self._human_message_id(msg)
 
         assistant_id, run_config, run_context = self._resolve_run_params(msg, thread_id)
-        # The pin this run actually submits — stale-pin recovery compares the
-        # rejected selection against it so a delayed rejection for an old pin
-        # can never erase a newer /model choice committed mid-flight.
-        pinned_model_value = run_context.get("model_name")
-        expected_pin = pinned_model_value.strip() if isinstance(pinned_model_value, str) and pinned_model_value.strip() else None
 
         # Apply the run policy registered by the channel.
         policy = await self._apply_channel_policy(msg, run_context)
@@ -3858,6 +3804,10 @@ class ChannelManager:
                     _note_run_confirmed()
                     logger.info("[Manager] run already admitted for this message: thread_id=%s (%s)", thread_id, exc)
                     return
+                if (refusal_text := _start_refusal_text(exc)) is not None:
+                    logger.warning("[Manager] run start refused (%s): thread_id=%s", _start_refusal_code(exc), thread_id)
+                    await self._send_error_then_release_dedupe(msg, refusal_text)
+                    return
                 if _is_thread_busy_error(exc):
                     logger.warning("[Manager] thread busy (concurrent run rejected): thread_id=%s", thread_id)
                     if policy.buffer_followups_on_busy:
@@ -3867,9 +3817,6 @@ class ChannelManager:
                     # frees, instead of being dropped for the dedupe TTL. A
                     # buffered follow-up keeps it.
                     await self._send_error_then_release_dedupe(msg, THREAD_BUSY_MESSAGE, release=not policy.buffer_followups_on_busy)
-                    return
-                if recovery := await self._stale_pin_recovery(msg, exc, expected_pin=expected_pin, thread_id=thread_id):
-                    await self._send_error_then_release_dedupe(msg, recovery.text)
                     return
                 raise
             _note_run_confirmed()
@@ -3897,6 +3844,10 @@ class ChannelManager:
                 logger.info("[Manager] run already admitted for this message: thread_id=%s (%s)", thread_id, exc)
                 await self._send_error(msg, await self._admitted_reply(msg))
                 return
+            if (refusal_text := _start_refusal_text(exc)) is not None:
+                logger.warning("[Manager] run start refused (%s): thread_id=%s", _start_refusal_code(exc), thread_id)
+                await self._send_error_then_release_dedupe(msg, refusal_text)
+                return
             if _is_thread_busy_error(exc):
                 logger.warning("[Manager] thread busy (concurrent run rejected): thread_id=%s", thread_id)
                 # Same reason as the fire-and-forget branch above: this error is
@@ -3908,9 +3859,6 @@ class ChannelManager:
                 logger.warning("[Manager] run stopped at its step limit: thread_id=%s", thread_id)
                 # The run ended, as after a terminal error frame: release the key.
                 await self._send_error_then_release_dedupe(msg, step_limit_text)
-                return
-            if recovery := await self._stale_pin_recovery(msg, exc, expected_pin=expected_pin, thread_id=thread_id):
-                await self._send_error_then_release_dedupe(msg, recovery.text)
                 return
             raise
         _note_run_confirmed()
@@ -4006,9 +3954,7 @@ class ChannelManager:
         stream_error: BaseException | None = None
         step_limit_text: str | None = None
         replay_gap = False
-        pin_recovery_text: str | None = None
-        pinned_model_value = run_context.get("model_name")
-        expected_pin = pinned_model_value.strip() if isinstance(pinned_model_value, str) and pinned_model_value.strip() else None
+        refusal_text: str | None = None
         stream_kwargs: dict[str, Any] = {
             "input": {"messages": [human_message]},
             "config": run_config,
@@ -4093,16 +4039,13 @@ class ChannelManager:
             if _is_admitted_run_conflict(exc):
                 _note_run_confirmed()
                 logger.info("[Manager] run already admitted for this message: thread_id=%s (%s)", thread_id, exc)
+            elif (refusal_text := _start_refusal_text(exc)) is not None:
+                # Refused before any run: the reply is the refusal's own message, delivered in the finally block.
+                logger.warning("[Manager] run start refused (%s): thread_id=%s", _start_refusal_code(exc), thread_id)
             elif _is_thread_busy_error(exc):
                 logger.warning("[Manager] thread busy (concurrent run rejected): thread_id=%s", thread_id)
             else:
                 logger.exception("[Manager] streaming error: thread_id=%s", thread_id)
-                # start_run's 400 surfaces here before any SSE response, so
-                # stale-pin recovery must run in this path — _handle_message's
-                # generic handler never sees streaming failures. The text is
-                # delivered as the single final outbound in the finally block.
-                pin_recovery = await self._stale_pin_recovery(msg, exc, expected_pin=expected_pin, thread_id=thread_id)
-                pin_recovery_text = pin_recovery.text if pin_recovery else None
         finally:
             if stream_error is not None:
                 _note_run_error(stream_error)
@@ -4127,10 +4070,12 @@ class ChannelManager:
                 elif stream_error:
                     if _is_admitted_run_conflict(stream_error):
                         response_text = await self._admitted_reply(msg)
+                    elif refusal_text is not None:
+                        response_text = refusal_text
                     elif _is_thread_busy_error(stream_error):
                         response_text = THREAD_BUSY_MESSAGE
                     else:
-                        response_text = pin_recovery_text or "An error occurred while processing your request. Please try again."
+                        response_text = "An error occurred while processing your request. Please try again."
                 else:
                     response_text = latest_text or "(No response from agent)"
 
@@ -4358,86 +4303,6 @@ class ChannelManager:
             return f"Agent '{display_name}' selected. New conversation started."
 
         return "Usage: /agent list or /agent use <name>"
-
-    async def _stale_pin_recovery(
-        self,
-        msg: InboundMessage,
-        exc: BaseException,
-        *,
-        expected_pin: str | None,
-        thread_id: str,
-    ) -> StalePinRecovery | None:
-        """Turn a stale ``/model`` pin admission failure into an actionable reply.
-
-        Run admission rejects any run whose carried ``model_name`` is not in
-        the configured allowlist. ``expected_pin`` is the selection the failed
-        run actually submitted (read from its run context), so recovery only
-        ever clears *that* selection: a delayed rejection for an old pin must
-        not erase a newer selection committed while the rejected run was in
-        flight. ``thread_id`` is the caller-authoritative conversation: every
-        call site already holds it, so it is never re-derived from *msg* — a
-        store-mapping rewrite between dispatch and recovery can never make
-        this clear a different conversation's pin. Returns a
-        :class:`StalePinRecovery` when *exc* was handled here (the caller owns
-        outbound delivery); returns None when the error is not the allowlist
-        rejection or no safe recovery exists.
-        """
-        if expected_pin is None or not _is_model_allowlist_error(exc):
-            return None
-        client = self._get_client()
-        current: str | None = self._thread_model_names.get(thread_id)
-        if current is None:
-            try:
-                current = await self._load_thread_model(client, msg, thread_id)
-            except Exception:
-                logger.warning(
-                    "[Manager] failed to load model pin while recovering from an admission error (thread_id=%s)",
-                    thread_id,
-                    exc_info=True,
-                )
-                return None
-        if current == expected_pin:
-            cleared = False
-            async with self._model_pin_lock:
-                # Re-check under the lock: a /model write may have committed
-                # between the read above and lock acquisition.
-                if self._thread_model_names.get(thread_id) == expected_pin:
-                    # Any truthy return means the durable write failed.
-                    persist_failed = await self._persist_model_pin(client, msg, thread_id, None, "__persist_failed__")
-                    if not persist_failed:
-                        self._remember_thread_model(thread_id, None)
-                        cleared = True
-            if cleared:
-                return StalePinRecovery(
-                    f"The model '{expected_pin}' selected for this conversation is no longer available, "
-                    "so I reset the model selection. This conversation now follows the configured default. "
-                    f"Use /model <name> to pick a different model. {_STALE_PIN_RETRY_NOTE}",
-                    True,
-                )
-            current = self._thread_model_names.get(thread_id)
-            if current == expected_pin:
-                # State unchanged but the durable write failed.
-                return StalePinRecovery(
-                    f"The model '{expected_pin}' is no longer available, but I could not reset the selection automatically. Send /model default, then pick another model with /model <name>. {_STALE_PIN_RETRY_NOTE}",
-                    False,
-                )
-        # The rejected selection is no longer current (replaced by a newer
-        # /model, already reset, or never pinned — e.g. the rejection came
-        # from session configuration): reassure without touching the current
-        # selection.
-        if current:
-            return StalePinRecovery(
-                f"That message used model '{expected_pin}', which is no longer available. The current selection '{current}' is unchanged. {_STALE_PIN_RETRY_NOTE}",
-                True,
-            )
-        # No pin is held for this thread, so the rejected selection came from
-        # the session configuration — which still carries it, so the next
-        # message would fail identically. Name the real source and the fix
-        # instead of claiming a default takeover that did not happen.
-        return StalePinRecovery(
-            f"That message used model '{expected_pin}' from the session configuration, which is no longer available. Update the configured model, or pin a working one for this conversation with /model <name>. {_STALE_PIN_RETRY_NOTE}",
-            False,
-        )
 
     async def _handle_model_command(self, msg: InboundMessage, args: str) -> str:
         """Show, pin, or reset the model used by the current conversation.

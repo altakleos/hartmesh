@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -157,6 +157,7 @@ async def compact_thread_context(
     app_config: AppConfig | None = None,
     agent_execution=None,
     memory_flush: bool = True,
+    check_model: Callable[[str | None, AppConfig], Awaitable[str | None]] | None = None,
 ) -> ThreadCompactionResult:
     """Summarize old messages in a thread and write a compacted checkpoint."""
     from deerflow.agent_instances.conversations import AgentExecution
@@ -201,6 +202,8 @@ async def compact_thread_context(
         resolved_app_config,
         agent_config=agent_config,
     )
+    if check_model is not None:
+        run_model_name = await check_model(run_model_name, resolved_app_config)
     memory_enabled = agent_execution is None and binding_known and (checkpoint_agent_name is None or (agent_config is not None and getattr(agent_config, "memory_enabled", True) is not False))
     if agent_execution is not None:
         from deerflow.agent_instances.memory import execution_memory_enabled

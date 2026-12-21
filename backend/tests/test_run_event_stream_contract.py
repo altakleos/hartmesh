@@ -318,6 +318,9 @@ async def test_run_journal_observed_events_exactly_match_its_catalog():
     )
     journal.on_llm_error(RuntimeError("model failed"), run_id=uuid4())
     journal.on_custom_event("llm.stand_in", {"type": "llm.stand_in", "asked": "Large", "answered": "Small", "reason": "limit_reached", "message_id": "lc_run--1"}, run_id=uuid4())
+    # For a choice not offered, with every field it can carry.
+    not_offered = {"asked": None, "asked_row": "retired", "not_offered": True, "default": "Large", "default_row": "large", "default_reason": "did_not_answer", "pictures_left_out": True}
+    journal.on_custom_event("llm.stand_in", {"type": "llm.stand_in", "answered": "Small", "reason": "no_longer_offered", "message_id": "lc_run--2", **not_offered}, run_id=uuid4())
     # Other custom events are the stream's alone.
     journal.on_custom_event("llm_retry", {"type": "llm_retry", "attempt": 1}, run_id=uuid4())
     journal.on_chain_error(ValueError("run failed"), run_id=uuid4())

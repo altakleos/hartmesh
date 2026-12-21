@@ -18,6 +18,7 @@ import logging
 import shutil
 import uuid
 from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -27,7 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.exc import IntegrityError
 
 from app.gateway.agent_discovery import THREAD_BINDING_HEADER_NAME
-from app.gateway.authz import _is_internal_caller, authorize_model_use, require_permission
+from app.gateway.authz import _is_internal_caller, authorize_model_use, reader_default_model, require_permission
 from app.gateway.checkpoint_lineage import (
     CheckpointLineageError,
     CheckpointLineageTimeoutError,
@@ -48,7 +49,7 @@ from app.gateway.checkpoint_mode_errors import (
 from app.gateway.checkpoint_mode_errors import (
     checkpoint_mode_http_error as _checkpoint_mode_http_error,
 )
-from app.gateway.deps import get_checkpointer, get_config, get_current_user_from_request, get_run_event_store, get_run_manager, get_run_store
+from app.gateway.deps import get_checkpointer, get_config, get_current_user_from_request, get_optional_user_from_request, get_run_event_store, get_run_manager, get_run_store
 from app.gateway.hidden_context import hide_context
 from app.gateway.history_seed import reserve_history_seed, write_history_seed
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
@@ -68,6 +69,7 @@ from deerflow.agents.thread_state import THREAD_STATE_REDUCER_FIELDS
 from deerflow.config.app_config import AppConfig
 from deerflow.config.paths import Paths, get_paths
 from deerflow.config.summarization_config import ContextSize
+from deerflow.models import offered_or_default
 from deerflow.models.call_failures import log_failed_call
 from deerflow.persistence.thread_meta import PROJECT_FILTER_UNSET, THREAD_ARCHIVED_METADATA_KEY, THREAD_PINNED_METADATA_KEY, THREAD_PROJECT_METADATA_KEY, ThreadMetaStore, ThreadOwnershipConflictError
 from deerflow.runtime import ThreadOperationKind, serialize_channel_values_for_api
@@ -2113,6 +2115,26 @@ def _thread_compact_response(result: ThreadCompactionResult) -> ThreadCompactRes
     )
 
 
+async def _compaction_model(request: Request, body: ThreadCompactRequest, resolved: str | None, config: AppConfig) -> str | None:
+    """Check the selected model after resolving the agent bound to the checkpoint."""
+    user = await get_optional_user_from_request(request)
+    if user is None or not config.models:
+        return resolved
+    internal = _is_internal_caller(request, user)
+    if resolved:
+        try:
+            await asyncio.to_thread(authorize_model_use, user, resolved, is_internal=internal, app_config=config)
+            return resolved
+        except HTTPException as exc:
+            # Never substitute for an explicit choice that the role cannot use.
+            if exc.status_code != 403 or body.model_name == resolved:
+                raise
+    fallback = await asyncio.to_thread(reader_default_model, user, is_internal=internal, app_config=config)
+    if fallback is None:
+        raise HTTPException(status_code=403, detail="No model is available for your role.")
+    return fallback
+
+
 @router.post("/{thread_id}/compact", response_model=ThreadCompactResponse)
 @require_permission("threads", "write", owner_check=True, require_existing=True)
 async def compact_thread(thread_id: ThreadId, body: ThreadCompactRequest, request: Request) -> ThreadCompactResponse:
@@ -2142,7 +2164,8 @@ async def compact_thread(thread_id: ThreadId, body: ThreadCompactRequest, reques
                 force=body.force,
                 user_id=get_effective_user_id(),
                 agent_name=body.agent_name,
-                model_name=body.model_name,
+                model_name=offered_or_default(await asyncio.to_thread(get_config), body.model_name) if body.model_name else None,
+                check_model=partial(_compaction_model, request, body),
                 **({"agent_execution": instance_execution} if instance_execution is not None else {}),
             )
     except ConflictError:

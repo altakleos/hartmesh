@@ -11,7 +11,7 @@ from typing import Any
 
 from deerflow.config import get_app_config
 from deerflow.config.app_config import AppConfig
-from deerflow.models import create_chat_model
+from deerflow.models import create_chat_model, offered_or_default
 from deerflow.models.call_failures import log_failed_call
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.skills.types import SKILL_MD_FILE
@@ -134,7 +134,7 @@ async def scan_skill_content(
         # local credentials. The fail-closed fallback below reuses this config.
         if config is None:
             config = await run_assembly(get_app_config)
-        model_name = config.skill_evolution.moderation_model_name
+        model_name = offered_or_default(config, config.skill_evolution.moderation_model_name)
         model_kwargs = {"thinking_enabled": False, "app_config": config, "attach_tracing": attach_tracing}
         model = await run_assembly(create_chat_model, name=model_name, **model_kwargs) if model_name else await run_assembly(create_chat_model, **model_kwargs)
         invoke_config: dict[str, Any] = {"run_name": "security_agent"}

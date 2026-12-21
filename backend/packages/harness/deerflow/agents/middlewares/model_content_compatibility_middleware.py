@@ -85,6 +85,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from contextvars import ContextVar
 from typing import Any, override
 from urllib.parse import urlparse
 
@@ -220,6 +221,17 @@ def _sanitize_messages(messages: list[AnyMessage], model: Any, supports_vision: 
     return updated if changed else None
 
 
+_PICTURE_BLOCKS = ("image", "image_url", "input_image")
+# Set by the model handler for one model call: whether the last call it made had its pictures replaced
+# because the model called cannot see them.
+PICTURES_LEFT_OUT: ContextVar[list[bool] | None] = ContextVar("pictures_left_out", default=None)
+
+
+def _has_picture(message: AnyMessage) -> bool:
+    content = message.content
+    return isinstance(content, list) and any(isinstance(block, dict) and block.get("type") in _PICTURE_BLOCKS for block in content)
+
+
 class ModelContentCompatibilityMiddleware(AgentMiddleware[AgentState]):
     """Downgrades persisted URL-sourced content blocks the model cannot accept.
 
@@ -275,7 +287,11 @@ class ModelContentCompatibilityMiddleware(AgentMiddleware[AgentState]):
         return await handler(self._sanitize_request(request))
 
     def _sanitize_request(self, request: ModelRequest) -> ModelRequest:
-        patched = _sanitize_messages(request.messages, request.model, self._supports_vision_for(request.model) is not False)
+        vision = self._supports_vision_for(request.model) is not False
+        patched = _sanitize_messages(request.messages, request.model, vision)
+        if (told := PICTURES_LEFT_OUT.get()) is not None:
+            # The model handler around this call reads it for the call that answered: the last one made.
+            told[:] = [not vision and any(_has_picture(message) for message in request.messages)]
         if patched is None:
             return request
         # An OpenAI response ID references the provider's original history.

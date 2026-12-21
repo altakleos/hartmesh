@@ -49,7 +49,7 @@ from deerflow.subagents.capacity import (
     configured_subagent_queue_timeout_seconds,
     get_subagent_execution_capacity,
 )
-from deerflow.subagents.config import SubagentConfig, resolve_subagent_model_name
+from deerflow.subagents.config import SubagentConfig, subagent_model_choice
 from deerflow.subagents.context_snapshot import SNAPSHOT_SYSTEM_NOTE, ParentContextSnapshot
 from deerflow.subagents.report_contract import (
     build_acceptance_criteria_system_note,
@@ -1087,8 +1087,10 @@ class SubagentExecutor:
         # to _create_agent (which already loads app_config) so unit tests can construct
         # executors without a config file present. A configured model is checked
         # against the configured models, which needs app_config.
+        # The model not offered this subagent's model answers for, kept in the run's findings once its run is known.
+        self._stood_in_for: str | None = None
         if app_config is not None or (config.model == "inherit" and parent_model is not None):
-            self.model_name: str | None = resolve_subagent_model_name(config, parent_model, app_config=app_config)
+            self.model_name, self._stood_in_for = subagent_model_choice(config, parent_model, app_config=app_config)
         else:
             self.model_name = None
         # Resolve thinking_enabled: config explicit > False
@@ -1118,6 +1120,7 @@ class SubagentExecutor:
         self.oauth_provider = oauth_provider
         self.oauth_id = oauth_id
         self.run_id = run_id
+        self._note_model_choice()
         # IM-channel sender identity captured at task_tool dispatch: group
         # chats share one thread across senders, so delegated bash commands
         # must export the dispatching turn's id, not none at all.
@@ -1190,6 +1193,15 @@ class SubagentExecutor:
 
         logger.info(f"[trace={self.trace_id}] SubagentExecutor initialized: {config.name} with {len(self.tools)} tools")
 
+    def _note_model_choice(self) -> None:
+        """Keep in the run's findings that this subagent's model answers for one not offered; no event says it."""
+        if self._stood_in_for is None or self.model_name is None or not self.run_id:
+            return
+        from deerflow.models.run_findings import findings_for, was_released
+
+        if not was_released(self.run_id):
+            findings_for(self.run_id).stood_in(self._stood_in_for, self.model_name, "no_longer_offered", not_offered=True, subagent=True)
+
     def _get_resolved_app_config(self) -> AppConfig:
         """Return the one AppConfig snapshot used throughout this execution."""
         if self._resolved_app_config is None:
@@ -1217,7 +1229,8 @@ class SubagentExecutor:
         """
         app_config = self._get_resolved_app_config()
         if self.model_name is None:
-            self.model_name = resolve_subagent_model_name(self.config, self.parent_model, app_config=app_config)
+            self.model_name, self._stood_in_for = subagent_model_choice(self.config, self.parent_model, app_config=app_config)
+            self._note_model_choice()
         from deerflow.models.reasoning import ReasoningPolicyError, resolve_reasoning_contract, resolve_reasoning_request
 
         get_model_config = getattr(app_config, "get_model_config", None)
