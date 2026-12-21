@@ -241,6 +241,7 @@ def test_an_unsigned_check_that_sent_nothing_does_not_hold_back_the_next(lists, 
             # Handed to the sender again, within the ten minutes.
             assert len(sent) == 2
     finally:
+        model_checks.unregister()
         key_states.reset_check_receiver()
         loop.call_soon_threadsafe(loop.stop)
         serving.join(5)
@@ -507,6 +508,33 @@ def test_a_custom_agents_own_model_is_the_row_its_run_waits_for(lists, monkeypat
     assert receiver.targets[0].row == "alpha"
     # A model the message names still comes first.
     assert worker._row_asked({"configurable": {"agent_name": "writer", "model_name": "first"}}, None) == "first"
+
+
+@pytest.mark.parametrize("source", ["instance", "mcp task"])
+def test_an_agent_instances_or_mcp_tasks_own_model_is_the_row_asked(monkeypatch, source):
+    """Read where the lead agent reads them: an instance's adopted definition, or the agent an MCP task was admitted as."""
+    from types import SimpleNamespace
+
+    from deerflow.agent_instances.contract import DefinitionSnapshot
+    from deerflow.config.agents_config import AgentConfig
+    from deerflow.mcp.agent_auth import AGENT_AUTH_CONTEXT_KEY, AgentMcpAuthority
+    from deerflow.runtime.runs import worker
+
+    def no_file(name, user_id=None):
+        raise AssertionError("the agent's file is not read for this run")
+
+    monkeypatch.setattr("deerflow.config.agents_config.load_agent_config", no_file)
+    settings = {"name": "writer", "model": "alpha"}
+    if source == "instance":
+        execution = SimpleNamespace(definition=DefinitionSnapshot.capture(owner_id="owner-1", config=settings, soul=""))
+        asked, given = {"configurable": {"agent_name": "writer"}}, execution
+    else:
+        authority = AgentMcpAuthority(user_id="owner-1", references=(), definition_json=AgentConfig.model_validate(settings).model_dump_json())
+        asked, given = {"configurable": {"agent_name": "writer"}, "context": {AGENT_AUTH_CONTEXT_KEY: authority}}, None
+
+    assert worker._row_asked(asked, given) == "alpha"
+    # A bootstrap run reads no agent: its row is the default.
+    assert worker._row_asked({**asked, "configurable": {"agent_name": "writer", "is_bootstrap": True}}, None) is None
 
 
 async def _held_for_a_check(worker, config, asked) -> bool:
