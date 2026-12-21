@@ -897,14 +897,26 @@ def test_unlink_error_is_logged_and_retried_next_start(install):
     assert not catalog.exists() and not catalog.with_name("key").exists()
 
 
+def _change_the_moved_key(install: Install, change: str) -> None:
+    """An administrator rotates the moved key, removes it, or takes the saved model off it for another model."""
+    from app.gateway.provider_keys.model_choices import choose_default
+
+    actor, sessions = company.Actor("admin-1", "admin"), get_session_factory()
+    (row,) = install.company()
+    if change == "selection":
+        # The saved model is the default: the other model is added and chosen before it goes.
+        asyncio.run(company.change(sessions, row, actor, "selection", models=[*row.models, {"id": "deepseek-v4-pro"}]))
+        asyncio.run(choose_default(sessions, "deepseek:deepseek-v4-pro", actor))
+        (row,) = install.company()
+    arguments = {"replaced": {"key": REPLACED}, "removed": {"last_model": True}, "selection": {"models": [{"id": "deepseek-v4-pro"}]}}[change]
+    asyncio.run(company.change(sessions, row, actor, change, **arguments))
+
+
 @pytest.mark.parametrize("change", ["replaced", "removed", "selection"])
 def test_recorded_saved_model_is_only_taken_out_of_the_file(install, change):
     install.save_model(name="alpha", provider="deepseek", model="deepseek-v4-flash", api_key=OTHER)
     _start_keeping_the_file(install)
-    (row,) = install.company()
-    # An administrator then rotates the moved key, removes it, or takes the saved model off it.
-    arguments = {"replaced": {"key": REPLACED}, "removed": {"last_model": True}, "selection": {"models": [{"id": "deepseek-v4-pro"}]}}[change]
-    asyncio.run(company.change(get_session_factory(), row, company.Actor("admin-1", "admin"), change, **arguments))
+    _change_the_moved_key(install, change)
     changed = _holders(install)
 
     # Two starts while catalog.enc still cannot be unlinked, then one where it can.
@@ -921,9 +933,7 @@ def test_file_that_stays_serves_no_moved_model(install, provider, change):
     install.save_model(name="alpha", provider="deepseek", model="deepseek-v4-flash", api_key=OTHER)
     config = _start_keeping_the_file(install)
     assert ask(agent("alpha", config)) == ANSWER and keys_asked(provider) == [OTHER]
-    (row,) = install.company()
-    arguments = {"replaced": {"key": REPLACED}, "removed": {"last_model": True}, "selection": {"models": [{"id": "deepseek-v4-pro"}]}}[change]
-    asyncio.run(company.change(get_session_factory(), row, company.Actor("admin-1", "admin"), change, **arguments))
+    _change_the_moved_key(install, change)
 
     def served_from_the_company_store(config) -> None:
         provider.seen.clear()
