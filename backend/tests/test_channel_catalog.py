@@ -16,6 +16,21 @@ from deerflow.config.channel_catalog import load_channels
 EXAMPLE = Path(__file__).resolve().parents[2] / "deploy/compose/examples/product/channels"
 
 
+def test_model_verification_is_scoped(render_config):
+    env = dict(_environ(), HARTMESH_MODEL_VERIFY="on")
+    baseline = TEMPLATE.read_text()
+    catalog = render_config.load_catalog(CATALOG)
+    rendered, _ = render_config.render_text(baseline, catalog, env)
+    document = yaml.safe_load(rendered)
+    assert document["product_pack"]["model_verification"] is True
+    assert not document["product_pack"].get("channel_verification")
+    assert not document["connection_sign_in"]["verification"]
+    for invalid in ("yes", "", "off"):
+        changed = dict(env, HARTMESH_MODEL_VERIFY=invalid)
+        with pytest.raises(render_config.RenderError, match="HARTMESH_MODEL_VERIFY must"):
+            render_config.render_text(baseline, catalog, changed)
+
+
 @pytest.fixture
 def root(tmp_path):
     shutil.copytree(EXAMPLE, tmp_path / "channels")
@@ -32,6 +47,7 @@ def test_independent_switches(root, render_config, telegram, flag):
     document = yaml.safe_load(rendered)
     assert document["telegram_bots"]["enabled"] is (telegram != "off")
     assert document["connection_sign_in"]["verification"] is (not flag)
+    assert not document["product_pack"].get("model_verification")
     config = AppConfig.model_validate(dict(sandbox=source["sandbox"], product_pack=document["product_pack"], channel_connections=document.get("channel_connections", {})))
     assert config.channel_connections.enabled and config.channel_connections.slack.enabled
     assert config.channel_connections.discord.enabled == bool(flag)

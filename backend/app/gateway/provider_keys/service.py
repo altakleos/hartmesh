@@ -65,6 +65,7 @@ from app.gateway.provider_keys.probe import ProbeOutcome, probe_model, with_key
 from app.gateway.provider_keys.profile import CatalogProvider, ProfileRenderer, RenderRefused
 from deerflow.config import company_keys
 from deerflow.config.company_keys import _key_fields
+from deerflow.config.model_provider_catalog import ProviderCatalog
 from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
@@ -723,6 +724,9 @@ class ProviderKeyService:
                         elif row is None:
                             row = CompanyModelKey(id=str(uuid.uuid4()), provider=provider_id, address=places[provider_id], models=[], version=0)
                             fresh = True
+                    # Detaching a setting from saved models also creates a second credential.
+                    if fresh and row is not current and not ProviderCatalog.offered(catalog[provider_id], config.product_pack.model_verification):
+                        raise ProviderKeysRefused("unknown_provider", "this release's catalog names no model provider for that key", status=409)
                     company.join(row, models, variable)
                     row.ciphertext = wrapper.wrap(company.binding(row), key)
                     row.last_four = key[-4:] if len(key) >= 20 else None
@@ -731,6 +735,7 @@ class ProviderKeyService:
                     # it, until the setting leaves and ``release`` puts back the row's own.
                     row.first = True
                     if fresh:
+                        row.reached = row.reached_at = None
                         # A row that already held this value keeps who added it, and when.
                         row.added_at, row.added_by_id, row.added_by = now, actor_id, actor
                     row.version += 1

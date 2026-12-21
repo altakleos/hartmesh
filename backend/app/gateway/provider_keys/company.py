@@ -113,6 +113,42 @@ async def keys(sessions):
         return list(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)))
 
 
+def _check_version(row, version, providers):
+    if row.version != version:
+        raise Conflict("changed", facts=describe(row, cipher(), providers))
+
+
+async def check_revision(sessions, key_id, version):
+    """Avoid running any probe for a client that has already fallen behind.
+
+    The write transaction checks this snapshot again after any remote calls.
+    """
+    providers = await asyncio.to_thread(catalogue)
+    async with sessions.begin() as db:
+        await _lock(db)
+        row = await db.scalar(select(CompanyModelKey).where(CompanyModelKey.id == key_id))
+        if row:
+            _check_version(row, version, providers)
+        return row
+
+
+async def save_inventory(sessions, original, ids):
+    """Refreshing a listing changes neither the credential nor its configuration.
+
+    Keep this outside the version counter and the audit stream.
+    """
+    async with sessions.begin() as db:
+        await _lock(db)
+        row = await db.scalar(select(CompanyModelKey).where(CompanyModelKey.id == original.id))
+        if row is None or row.version != original.version:
+            raise Conflict("changed")
+        previous = set(row.reached) if row.reached is not None else set(ids)
+        since = row.reached_at.replace(tzinfo=UTC).isoformat() if row.reached_at else None
+        row.reached = ids
+        row.reached_at = datetime.now(UTC)
+        return dict(new=[name for name in ids if name not in previous], since=since, reached=len(ids))
+
+
 async def events(sessions):
     async with reader_session(sessions) as db:
         records = await db.scalars(select(CompanyModelEvent).order_by(CompanyModelEvent.sequence.desc()).limit(200))
@@ -335,7 +371,7 @@ def _at_endpoint(model, provider):
     return {**model, "entry": entry}
 
 
-async def change(sessions, original, actor, action, *, key=None, models=None, first=None, last_model=False, checked_address=None):
+async def change(sessions, original, actor, action, *, key=None, models=None, first=None, last_model=False, checked_address=None, reached=None, keep_ids=None, failed=None, lost=None):
     """Make one change of one key, refused (``model_choices.keep_default``) where it would take the default row away.
 
     *last_model* is the administrator's consent to a change after which every
@@ -348,6 +384,11 @@ async def change(sessions, original, actor, action, *, key=None, models=None, fi
     providers = await asyncio.to_thread(catalogue, config)
     async with sessions.begin() as db:
         await _lock(db)
+        if action != "added":
+            row = await db.scalar(select(CompanyModelKey).where(CompanyModelKey.id == original.id))
+            if not row:
+                raise Conflict("changed")
+            _check_version(row, original.version, providers)
         if checked_address is not None:
             # Use the already loaded keys for the guard. Never reopen the
             # ciphertext that was sealed for the previous endpoint.
@@ -361,9 +402,6 @@ async def change(sessions, original, actor, action, *, key=None, models=None, fi
             row = original
             before = {}
         else:
-            row = await db.scalar(select(CompanyModelKey).where(CompanyModelKey.id == original.id))
-            if not row or row.version != original.version:
-                raise Conflict("changed")
             if checked_address is None:
                 before = {row.id: _value(row, wrapper)}
             else:
@@ -384,7 +422,15 @@ async def change(sessions, original, actor, action, *, key=None, models=None, fi
                 elif checked_address != row.address:
                     raise Conflict("changed")
                 row.address = checked_address
+                if failed:
+                    await model_choices.check_replacement(db, config, current, providers, row.id, failed)
+                if lost:
+                    raise Conflict("lost", facts={"lost": lost})
+                if keep_ids is not None:
+                    row.models = [m for m in row.models if m["id"] in keep_ids]
         if key is not None:
+            row.reached = reached
+            row.reached_at = datetime.now(UTC) if reached is not None else None
             if not wrapper:
                 raise Conflict("secret")
             query = select(CompanyModelKey).where(CompanyModelKey.provider == row.provider, CompanyModelKey.id != row.id)

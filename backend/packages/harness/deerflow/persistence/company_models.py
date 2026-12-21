@@ -23,6 +23,8 @@ class CompanyModelKey(Base):
     # ``name`` and ``entry`` (what it was called with, without the key), and
     # may carry ``place`` and ``off`` (switched off: never offered).
     models: Mapped[list[dict]] = mapped_column(sa.JSON)
+    reached: Mapped[list[str] | None] = mapped_column(sa.JSON(none_as_null=True))
+    reached_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     first: Mapped[bool]
     version: Mapped[int]
     # A moved key whose saved value could not be decrypted: kept, never used.

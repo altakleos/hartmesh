@@ -14,12 +14,14 @@ import httpx
 import pytest
 import test_company_model_keys as company_routes
 import test_provider_keys_routes as provider_routes
+from sqlalchemy import select
 from test_company_model_keys import ADD, IDS, KEY, NOTE, ROOT
 
 from app.gateway.provider_keys import company, discovery
 from app.gateway.provider_keys.discovery import MESSAGES, Destination, ProbeError, address
 from app.gateway.routers import company_model_keys as api
 from deerflow.config.model_provider_catalog import Provider, load_providers
+from deerflow.persistence.company_models import CompanyModelKey
 from deerflow.persistence.engine import get_session_factory
 
 # The fixtures of the company keys' route tests.
@@ -393,10 +395,10 @@ def test_a_key_of_a_hundred_models_counts_as_one_check_each_time(admin, monkeypa
 # ``http.disconnect``, and the work the request started is still here to be awaited.
 
 
-async def _call(gateway, client, path, body, *, until):
-    """POST *body* to *path* as *client*'s session; leave once *until*(lines so far) is true."""
+async def _call(gateway, client, path, body, *, until, method="POST"):
+    """Send *body* as *client* and disconnect once *until*(lines so far) is true."""
     # The cookies the client would send this request, as its own requests are sent.
-    sent = client.build_request("POST", path)
+    sent = client.build_request(method, path)
     headers = [(b"host", b"testserver"), (b"content-type", b"application/json"), (b"cookie", sent.headers["cookie"].encode())]
     headers += [(name.lower().encode(), value.encode()) for name, value in client.headers.items() if name.lower().startswith("x-")]
     raw = json.dumps(body).encode()
@@ -424,7 +426,7 @@ async def _call(gateway, client, path, body, *, until):
         "type": "http",
         "asgi": {"version": "3.0", "spec_version": "2.3"},
         "http_version": "1.1",
-        "method": "POST",
+        "method": method,
         "scheme": "http",
         "path": path,
         "raw_path": path.encode(),
@@ -481,6 +483,36 @@ async def test_leaving_after_two_results_still_tests_the_rest_and_saves_once(gat
 
 
 @pytest.mark.asyncio
+async def test_confirmation_survives_departure_after_first_result(gateway, admin, monkeypatch):
+    names = ["a", "b", "c"]
+    _timed(monkeypatch, 0, names)
+    initial = await _call(gateway, admin, ROOT, dict(ADD, models=names), until=lambda got: False)
+    path = f"{ROOT}/{initial[-1]['id']}"
+    new = "other-stand-in-key-4567"
+    departed = asyncio.Event()
+    seen = []
+
+    async def probe(self, key, name):
+        assert key == new
+        seen.append(name)
+        if name == "b":
+            await departed.wait()
+
+    monkeypatch.setattr(Destination, "test", probe)
+    try:
+        got = await _call(gateway, admin, path, {"key": new, "models": names[:2]}, method="PUT", until=lambda got: True)
+    finally:
+        departed.set()
+        await _settle()
+    assert got == [{"id": "a", "ok": True}]
+    assert sorted(seen) == names[:2]
+    (row,), events = await _stored()
+    assert company.read_key(row, company.cipher()).key == new
+    assert [m["id"] for m in row.models] == names[:2]
+    assert [e["action"] for e in events] == ["replaced", "added"]
+
+
+@pytest.mark.asyncio
 async def test_shutdown_discards_unfinished_batch(gateway, admin, monkeypatch):
     names = [f"model-{n}" for n in range(10)]
     _timed(monkeypatch, 0.1, names)
@@ -524,6 +556,58 @@ def moved(admin, remote, monkeypatch):
 def test_reading_the_keys_marks_a_changed_address(admin, moved):
     (key,) = admin.get(ROOT).json()["keys"]
     assert key["address_changed"] is True and key["id"] == moved
+
+
+@pytest.mark.parametrize("confirm", [False, True])
+def test_omission_is_known_even_when_all_probe_slots_stay_busy(admin, monkeypatch, confirm):
+    names = ["ok", *(f"slow{i}" for i in range(api.AT_ONCE)), "missing"]
+    original = [*names, "extra"] if confirm else names
+    _timed(monkeypatch, 0, original)
+    key_id = lines(admin.post(ROOT, json=dict(ADD, models=original)))[-1]["id"]
+    seen = _timed(monkeypatch, lambda name: 0 if name == "ok" else 3, names[:-1])
+    monkeypatch.setattr(api, "TEST_WINDOW", 0.05)
+    data = {"key": "fresh-stand-in-key-4321"}
+    if confirm:
+        data["models"] = names
+    *sent, answer = lines(admin.put(f"{ROOT}/{key_id}", json=data))
+    assert answer["replaced"] is False and answer["lost"] == ["missing"]
+    assert answer["results"][-1]["code"] == "model"
+    assert answer["results"][-1] in sent and len(sent) == len(names)
+    assert answer["results"][0]["ok"]
+    assert all(r["code"] == "timeout" for r in answer["results"][1:-1])
+    assert "missing" not in seen["started"]
+    (row,), events = asyncio.run(_stored())
+    assert company.read_key(row, company.cipher()).key == KEY
+    assert [m["id"] for m in row.models] == original and row.reached == original
+    assert row.version == 1 and len(events) == 1
+
+
+@pytest.mark.parametrize("missing", [False, True])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_cached_choices_do_not_depend_on_a_live_destination(admin, remote, moved, monkeypatch, missing, legacy):
+    if missing:
+        company.catalogue().pop("openai")
+    if legacy:
+
+        async def clear_inventory():
+            async with get_session_factory().begin() as db:
+                row = await db.scalar(select(CompanyModelKey).where(CompanyModelKey.id == moved))
+                row.reached = row.reached_at = None
+
+        asyncio.run(clear_inventory())
+    remote.clear()
+
+    def forbidden(*args):
+        pytest.fail("local read attempted a credential operation")
+
+    monkeypatch.setattr(company, "read_key", forbidden)
+    monkeypatch.setattr(company, "reserve_check", forbidden)
+    response = admin.get(f"{ROOT}/{moved}/choices")
+    assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+    choices = response.json()["models"]
+    assert [m["id"] for m in choices] == (IDS if legacy else IDS + ["skip", "narrow", "$SAMPLE_MODEL"])
+    assert all(m["name"] is None and m["capabilities"] == {} for m in choices)
+    assert not remote
 
 
 def test_changed_endpoint_blocks_discovery_and_selection(admin, remote, moved):

@@ -53,6 +53,7 @@ other. Documentation values are in `.env.example`, which renders under
 | `HARTMESH_TENANT` | `DEER_FLOW_TENANT_ID` on the Gateway (a DNS label). |
 | `HARTMESH_PUBLIC_HOST` | nginx server name, the public address for Telegram buttons, the sign-on callback and the HTTPS return address for catalogue connections. The frontend derives its API origin from the page. |
 | `HARTMESH_CHANNEL_VERIFY` | Set to `on` to include undated chat apps. Otherwise leave unset. |
+| `HARTMESH_MODEL_VERIFY` | Test systems only. Set `on` to try model providers lacking a verification date. Omit elsewhere. No other value is valid. |
 | `HARTMESH_CONNECTION_VERIFY` | On a dedicated verification installation, `on` includes undated catalogue entries and logs a notice at Gateway startup. Leave this unset on customer installations. |
 | `HARTMESH_TRUSTED_PROXIES` | nginx `set_real_ip_from`, one per comma-separated address or CIDR. The front-door proxies whose `X-Forwarded-For` is trusted as the client address. |
 | `HARTMESH_LISTEN` | nginx's published port, `<bind address>:<port>`; the only published port in the stack. |
@@ -5384,6 +5385,24 @@ folder, up to 1 MiB and 64 to 4096 pixels per side.
 Only administrator sessions can read `GET /api/provider-keys/catalog` and its
 picture URLs. The server keeps adapter settings and failure rules private.
 
+### Checking a model provider
+
+1. On a test system, add `HARTMESH_MODEL_VERIFY=on` to its `.env`
+   and recreate the Gateway. Check its startup log and `cn pack` for the
+   provider name on the verification line.
+2. In an administrator session, check the provider label, image, account
+   link and instructions. Use a disposable credential to list its models,
+   choose one and save it. Confirm that a chat receives an answer using it.
+3. Verify that an invalid credential is rejected and that replacing a
+   credential and refreshing its models both work. Check failure rules
+   against actual responses without recording keys or private message text.
+4. Remove the flag and recreate the Gateway. Confirm the saved credential
+   still works and the undated entry is absent from the choices for new
+   keys. Remove the test credential and revoke it at its issuer.
+5. After successful checks, set `verified` in the provider JSON to the
+   test date, reinstall the pack and restart the Gateway. Check that the
+   provider appears without the flag.
+
 ### Model artwork
 
 To distinguish models sold through a common relay, add JSON records under
@@ -5696,6 +5715,8 @@ The new administrator API at `/api/company-model-keys` supports discovery,
 model selection, priority changes, replacement and removal. It accepts
 only interactive administrator sessions. Checks and changes that inspect a
 provider share five listing attempts per minute across the installation.
+Confirming a reduced selection during replacement repeats its tests
+without consuming another attempt.
 Check an address carefully before submitting a key. The address must be
 a public HTTPS base URL for a service that understands OpenAI chat requests.
 Changing the destination requires a separate key entry.

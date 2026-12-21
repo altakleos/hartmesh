@@ -137,7 +137,7 @@ def _catalog(request: Request):
 async def provider_catalog(request: Request, response: Response):
     await require_admin_user(request, detail=_ADMIN_DETAIL)
     response.headers["Cache-Control"] = "private, no-store"
-    return {"providers": list(_catalog(request).public())}
+    return {"providers": list(_catalog(request).public(only_offered=True))}
 
 
 @router.get("/catalog/{identifier}/picture")

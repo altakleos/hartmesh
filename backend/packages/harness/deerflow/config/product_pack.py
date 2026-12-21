@@ -1,6 +1,6 @@
 """Startup configuration for the operator's optional service pack."""
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictBool
 
 
 class ProductPackConfig(BaseModel):
@@ -8,3 +8,4 @@ class ProductPackConfig(BaseModel):
 
     path: str | None = None
     channel_verification: bool = False
+    model_verification: StrictBool = False

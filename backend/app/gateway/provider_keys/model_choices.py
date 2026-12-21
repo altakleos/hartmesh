@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Iterable, Mapping
+from dataclasses import asdict
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -319,7 +320,7 @@ async def switch(sessions, name: str, on: bool, actor: company.Actor) -> dict[st
     return _switch_facts(name, choices.switches.get(name))
 
 
-async def choose_default(sessions, name: str, actor: company.Actor, *, seen: str | None = None) -> dict[str, Any]:
+async def choose_default(sessions, name: str, actor: company.Actor, *, seen: str | None = None, company_pays: bool = False) -> dict[str, Any]:
     """Make a row the default; the default's facts after the change.
 
     *seen* is the default as displayed when the administrator acted. If
@@ -345,6 +346,10 @@ async def choose_default(sessions, name: str, actor: company.Actor, *, seen: str
             raise company.Conflict("changed", facts=default_facts(facts))
         if seen is not None and (facts is None or facts.name != seen):
             raise company.Conflict("changed", facts=default_facts(facts))
+        # Recheck the source order here. It can change while the page is open.
+        first = infos[name].sources[0]
+        if first.kind == "company" and not company_pays:
+            raise company.Conflict("company_pays", facts={"asked": asdict(first)})
         now = datetime.now(UTC)
         row = await db.get(ModelDefaultChoice, 1)
         if row is None:
@@ -359,6 +364,21 @@ async def choose_default(sessions, name: str, actor: company.Actor, *, seen: str
     logger.info("models: %s chosen as the default by %s", name, actor.label)
     await company.warm()
     return default_facts(held.DefaultFacts(name, "administrator", actor.label, now))
+
+
+async def check_replacement(db, config, current, providers, key_id, failed):
+    """A default with no alternate source must work on the new credential.
+
+    Use the actual remote id behind the row, which may be an alias. The
+    default can have changed during the tests, so resolve it under the lock.
+    """
+    merged = await asyncio.to_thread(_merge_or_none, config, Held(tuple(current), providers), key_states.held_states(), await _read(db))
+    if merged is None:
+        return
+    name = merged.default_row()
+    info = next((i for i in merged.row_infos() if i.name == name), None)
+    if info and len(info.sources) == 1 and info.sources[0].key == key_id and merged.without_states().model_id_of(name) in failed:
+        raise company.Conflict("default")
 
 
 async def keep_default(db, config, before: Iterable[Any], after: Iterable[Any], providers: Mapping[str, Any], *, last_model: bool = False) -> bool:

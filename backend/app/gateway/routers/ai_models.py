@@ -27,6 +27,7 @@ ERRORS = {
     "invalid": "Check the model and what to do with it.",
     "absent": "There is no such model here.",
     "off": "This model is switched off. Switch it on first.",
+    "company_pays": "Confirm that this default uses a company key first.",
     "default": "This model is the default. Make another model the default first.",
     "only_model": "This is the only model switched on, so it stays on.",
     "changed": "Someone changed this a moment ago. Refresh to see it.",
@@ -93,14 +94,18 @@ async def switch(request: Request, actor=Depends(_admin)):
 @router.put("/default")
 async def choose_default(request: Request, actor=Depends(_admin)):
     # ``from``: the default as displayed when the administrator acted; when absent, no staleness check.
-    data = await _body(request, {"name", "from"}, {"name"})
+    data = await _body(request, {"name", "from", "company_pays"}, {"name"})
+    pays = data.get("company_pays", False)
+    if type(pays) is not bool:
+        refuse("invalid")
     seen = _name(data["from"]) if "from" in data else None
-    return await model_choices.choose_default(_sessions(), _name(data["name"]), actor, seen=seen)
+    return await model_choices.choose_default(_sessions(), _name(data["name"]), actor, seen=seen, company_pays=pays)
 
 
 @router.get("")
-async def overview():
-    return await model_overview.read(_sessions())
+async def overview(request: Request):
+    service = getattr(request.app.state, "connection_service", None)
+    return await model_overview.read(_sessions(), getattr(service, "model_providers", None))
 
 
 @router.get("/summary")

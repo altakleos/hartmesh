@@ -93,12 +93,12 @@ def main(argv: list[str] | None = None) -> int:
         print(line)
     catalogue = load_service_pack(args.directory)
     print(pack_summary(catalogue))
-    for line in load_providers(args.directory).lines():
-        print(line)
     import os
 
     from deerflow.config.channel_catalog import load_channels
 
+    for line in load_providers(args.directory, os.environ.get("HARTMESH_MODEL_VERIFY") == "on").lines():
+        print(line)
     for line in load_channels(args.directory, os.environ.get("HARTMESH_CHANNEL_VERIFY") == "on").lines():
         print(line)
     themes = load_themes(args.directory)

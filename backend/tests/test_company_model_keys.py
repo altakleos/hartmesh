@@ -85,6 +85,17 @@ def remote(monkeypatch):
     return calls
 
 
+@pytest.mark.parametrize("first", [False, True])
+def test_preview_reports_key_priority_and_artwork(admin, remote, first):
+    get_app_config().model_policy["company_keys"]["first"] = first
+    checked = admin.post(ROOT + "/check", json=CANDIDATE).json()
+    assert checked["first"] is first
+    assert checked["models"][1]["logo"]["letter"] == "O"
+    custom = admin.post(ROOT + "/check", json={"key": KEY, "address": "https://sample.example/v1"}).json()
+    assert custom["first"] is first
+    assert custom["models"][0]["logo"] == {"picture": None, "letter": "G"}
+
+
 def test_store_and_inspect(admin, remote, tmp_path, caplog):
     prior = admin.get("/api/models").json()
     get_app_config().model_policy["company_keys"]["first"] = True

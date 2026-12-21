@@ -6,6 +6,7 @@ import logging
 from time import time as _clock
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import MutableHeaders
@@ -16,7 +17,7 @@ from app.gateway.provider_keys.discovery import MESSAGES, Destination, ProbeErro
 from app.gateway.provider_keys.service import KEY_MAX_LENGTH
 from app.gateway.routers.auth import require_session_source
 from deerflow.config.app_config import get_app_config
-from deerflow.config.model_provider_catalog import canonical
+from deerflow.config.model_provider_catalog import ProviderCatalog, canonical, load_providers, logo_of
 from deerflow.persistence.engine import get_session_factory
 from deerflow.utils.file_io import await_drained
 
@@ -69,8 +70,8 @@ class PrivateResponses:
         await self.app(scope, receive, private)
 
 
-def refuse(code, status=422):
-    raise HTTPException(status, detail={"code": code, "message": ERRORS[code]})
+def refuse(code, status=422, facts=None):
+    raise HTTPException(status, detail={"code": code, "message": ERRORS[code], **jsonable_encoder(facts or {})})
 
 
 async def _admin(request: Request):
@@ -78,7 +79,7 @@ async def _admin(request: Request):
     try:
         yield company.Actor(str(user.id), getattr(user, "display_name", None) or getattr(user, "email", None) or str(user.id))
     except company.Conflict as exc:
-        refuse(str(exc), 429 if str(exc) == "busy" else 409)
+        refuse(str(exc), 429 if str(exc) == "busy" else 409, exc.facts)
     except ProbeError as exc:
         refuse(exc.code)
     except SQLAlchemyError:
@@ -148,11 +149,14 @@ async def _destination(data, providers=None):
     if ("provider" in data) == ("address" in data):
         refuse("invalid")
     if "provider" in data:
+        enrolling = providers is None
         providers = providers if providers is not None else await _catalogue()
         name = data["provider"]
         if not isinstance(name, str) or name not in providers:
             refuse("invalid")
         provider = providers[name]
+        if enrolling and not ProviderCatalog.offered(provider, (await asyncio.to_thread(get_app_config)).product_pack.model_verification):
+            refuse("invalid")
         return Destination(provider, address(provider.address), providers)
     if not isinstance(data["address"], str) or len(data["address"]) > 2048 or not data["address"].isprintable():
         refuse("address")
@@ -170,7 +174,14 @@ async def _existing(row, *, replacing=False):
     return dest
 
 
-async def _row(key_id):
+async def _row(key_id, data=None):
+    if data and "version" in data:
+        if type(data["version"]) is not int:
+            refuse("invalid")
+        row = await company.check_revision(_sessions(), key_id, data["version"])
+        if not row:
+            refuse("missing", 404)
+        return row
     for row in await company.keys(_sessions()):
         if row.id == key_id:
             return row
@@ -184,31 +195,33 @@ def _open(row):
     return value.key
 
 
-def _choices(dest, ids):
-    provider = dest.provider
+def _choices(provider, catalog, ids):
     known = {m.id: m for m in provider.models} if provider else {}
     # What the provider offers is the lists' rows, before any company key is merged in.
     config = get_app_config()
-    active = {canonical(dest.catalog, getattr(m, "model_provider", None), m.model) for m in config.listed_models()}
+    active = {canonical(catalog, getattr(m, "model_provider", None), m.model) for m in config.listed_models()}
     # Off only when each row with that identity is off.
     rows: dict[object, list[bool]] = {}
     for info in config.row_infos():
-        rows.setdefault(canonical(dest.catalog, info.model_provider, info.model_id), []).append(info.off is not None)
+        rows.setdefault(canonical(catalog, info.model_provider, info.model_id), []).append(info.off is not None)
     result = []
-    targets = {p.id: {m.id: m for m in p.models} for p in dest.catalog.values()}
+    artwork = load_providers(config.product_pack.path)
+    targets = {p.id: {m.id: m for m in p.models} for p in catalog.values()}
     for name in ids:
         alias = provider.same_as.get(name) if provider else None
-        identity = canonical(dest.catalog, provider.id if provider else None, name)
+        identity = canonical(catalog, provider.id if provider else None, name)
         offered = bool(provider and identity in active)
         owner = provider
         model = known.get(name)
         if alias and not model:
-            owner = dest.catalog.get(identity[0])
+            owner = catalog.get(identity[0])
             model = targets.get(identity[0], {}).get(identity[1])
         fields = {**owner.entry, **model.entry} if model else {}
         capabilities = {k: v for k, v in fields.items() if k.startswith("supports_") or k in {"reasoning", "context_window", "max_tokens"}}
         off = rows.get(identity, [])
-        result.append(dict(id=name, name=model.name if model else None, capabilities=capabilities, same_as=alias, offered=offered, off=bool(off) and all(off)))
+        label = model.name if model else None
+        logo = logo_of(artwork, provider.id if provider else None, name, label or name)
+        result.append(dict(id=name, name=label, logo=logo, capabilities=capabilities, same_as=alias, offered=offered, off=bool(off) and all(off)))
     return {"models": result}
 
 
@@ -216,7 +229,7 @@ def _failed(name, code):
     return {"id": name, "ok": False, "code": code, "message": MESSAGES[code]}
 
 
-async def _test(dest, key, names, send):
+async def _test(dest, key, names, send, *, listed=None):
     """Test each of *names*, ``AT_ONCE`` at a time, and give *send* each result as its test ends.
 
     Individual probes use ``discovery.CALL_SECONDS``. The batch ends
@@ -240,7 +253,14 @@ async def _test(dest, key, names, send):
         found[index] = result
         send(result)
 
-    tests = [asyncio.create_task(one(index, name)) for index, name in enumerate(names)]
+    tests = []
+    for index, name in enumerate(names):
+        # A missing ID is definitive even if the probes exhaust the batch deadline.
+        if listed is not None and name not in listed:
+            found[index] = _failed(name, "model")
+            send(found[index])
+        else:
+            tests.append(asyncio.create_task(one(index, name)))
     try:
         if tests:
             await asyncio.wait(tests, timeout=TEST_WINDOW)
@@ -290,6 +310,12 @@ async def _stored(answer, store):
         return {**answer, **await store()}
     except company.Conflict as exc:
         code = str(exc)
+        if "replaced" in answer:
+            if code == "default":
+                return {**answer, "reason": "default"}
+            if code == "lost":
+                return {**answer, **exc.facts}
+        answer = {**answer, **jsonable_encoder(exc.facts or {})}
     except SQLAlchemyError:
         code = "unavailable"
     return {**answer, "code": code, "message": ERRORS[code]}
@@ -322,7 +348,9 @@ async def check_key(request: Request):
     dest = await _destination(data)
     key = _key(data)
     await company.reserve_check(_sessions(), _clock())
-    return await asyncio.to_thread(_choices, dest, await dest.discover(key))
+    choices = await asyncio.to_thread(_choices, dest.provider, dest.catalog, await dest.discover(key))
+    _, first = await _policy()
+    return {**choices, "first": first}
 
 
 @router.post("/{key_id}/discover")
@@ -330,7 +358,20 @@ async def discover(key_id: str):
     row = await _row(key_id)
     dest = await _existing(row)
     await company.reserve_check(_sessions(), _clock())
-    return await asyncio.to_thread(_choices, dest, await dest.discover(_open(row)))
+    ids = await dest.discover(_open(row))
+    choices = await asyncio.to_thread(_choices, dest.provider, dest.catalog, ids)
+    return {**choices, **await company.save_inventory(_sessions(), row, ids)}
+
+
+@router.get("/{key_id}/choices")
+async def choices(key_id: str):
+    row = await _row(key_id)
+    # A cached listing belongs to the saved endpoint. Never attribute a
+    # replacement endpoint's capabilities to those IDs.
+    catalog = await _catalogue()
+    provider = None if company.address_changed(row, catalog) else catalog.get(row.provider)
+    ids = row.reached if row.reached is not None else list(dict.fromkeys(m["id"] for m in row.models))
+    return await asyncio.to_thread(_choices, provider, catalog, ids)
 
 
 async def _candidate(dest, key, *, replacing=None):
@@ -351,11 +392,13 @@ async def _new(dest, key, names, existing):
     """
     carried = {m["id"] for m in existing}
     new = [name for name in names if name not in carried]
+    listed = None
     if new:
         await company.reserve_check(_sessions(), _clock())
-        if not set(new) <= set(await dest.discover(key)):
+        listed = await dest.discover(key)
+        if not set(new) <= set(listed):
             refuse("invalid")
-    return new
+    return new, listed
 
 
 def _chosen(names, existing, results):
@@ -387,7 +430,7 @@ async def add(request: Request, actor=Depends(_admin)):
     if not names:
         refuse("invalid")
     await _candidate(dest, key)
-    await _new(dest, key, names, [])
+    _, listed = await _new(dest, key, names, [])
 
     async def work(send):
         results = await _test(dest, key, names, send)
@@ -398,7 +441,7 @@ async def add(request: Request, actor=Depends(_admin)):
 
         async def store():
             row = company.new_key(data.get("provider"), dest.base, actor, first)
-            return {"id": await company.change(_sessions(), row, actor, "added", key=key, models=models)}
+            return {"id": await company.change(_sessions(), row, actor, "added", key=key, models=models, reached=listed)}
 
         return await _stored(answer, store)
 
@@ -408,21 +451,45 @@ async def add(request: Request, actor=Depends(_admin)):
 @router.put("/{key_id}")
 async def replace(key_id: str, request: Request, actor=Depends(_admin)):
     await _allow_add()
-    key = _key(await _body(request, {"key"}))
-    row = await _row(key_id)
+    data = await _body(request, {"key", "models", "version"})
+    key = _key(data)
+    row = await _row(key_id, data)
+    names = [m["id"] for m in row.models]
+    keep = None
+    if "models" in data:
+        keep = set(_models(data))
+        if not keep or not keep < set(names):
+            refuse("invalid")
+        names = [name for name in names if name in keep]
     dest = await _existing(row, replacing=True)
     await _candidate(dest, key, replacing=row.id)
-    await company.reserve_check(_sessions(), _clock())
-    await dest.discover(key)
+    listed = None
+    if keep is None:
+        await company.reserve_check(_sessions(), _clock())
+        listed = await dest.discover(key)
 
     async def work(send):
-        results = await _test(dest, key, [m["id"] for m in row.models], send)
+        if keep is None:
+            inventory = listed
+        else:
+            # A confirmation rechecks only retained models, using the submitted
+            # credential again. Complete this step even after a disconnect.
+            try:
+                inventory = await dest.discover(key)
+            except ProbeError as exc:
+                if exc.code not in ("timeout", "limit", "not_now", "no_answer"):
+                    return {"id": row.id, "replaced": False, "results": [], "code": exc.code, "message": MESSAGES[exc.code]}
+                inventory = None
+        results = await _test(dest, key, names, send, listed=set(inventory) if inventory is not None else None)
         answer = {"id": row.id, "replaced": False, "results": results}
-        if results and not any(r["ok"] for r in results):
-            return answer
+        passed = {r["id"] for r in results if r["ok"]}
+        if keep is None and results and not passed:
+            return {**answer, "reason": "none"}
+        lost = list(dict.fromkeys(r["id"] for r in results if r.get("code") in {"refused", "model", "address"}))
+        failed = set(names) - passed if keep is None else set(lost)
 
         async def store():
-            await company.change(_sessions(), row, actor, "replaced", key=key, checked_address=dest.base)
+            await company.change(_sessions(), row, actor, "replaced", key=key, checked_address=dest.base, reached=inventory, keep_ids=keep, failed=failed, lost=lost)
             return {"replaced": True}
 
         return await _stored(answer, store)
@@ -432,18 +499,18 @@ async def replace(key_id: str, request: Request, actor=Depends(_admin)):
 
 @router.put("/{key_id}/models")
 async def select_models(key_id: str, request: Request, actor=Depends(_admin)):
-    data = await _body(request, {"models", "last_model"})
+    data = await _body(request, {"models", "last_model", "version"})
     names = _models(data)
     # True: the administrator accepts that every model will be off afterwards.
     last_model = data.get("last_model", False)
     if type(last_model) is not bool:
         refuse("invalid")
-    row = await _row(key_id)
+    row = await _row(key_id, data)
     if (await _policy())[0] and not set(names) <= {m["id"] for m in row.models}:
         refuse("managed", 409)
     dest = await _existing(row)
     key = _open(row)
-    new = await _new(dest, key, names, row.models)
+    new, _ = await _new(dest, key, names, row.models)
 
     if not new:
         # No probes precede this edit. A rejected removal can still return
@@ -465,10 +532,11 @@ async def select_models(key_id: str, request: Request, actor=Depends(_admin)):
 
 @router.put("/{key_id}/first")
 async def priority(key_id: str, request: Request, actor=Depends(_admin)):
-    first = (await _body(request, {"first"})).get("first")
+    data = await _body(request, {"first", "version"})
+    first = data.get("first")
     if type(first) is not bool:
         refuse("invalid")
-    await company.change(_sessions(), await _row(key_id), actor, "first" if first else "backup", first=first)
+    await company.change(_sessions(), await _row(key_id, data), actor, "first" if first else "backup", first=first)
     return {"id": key_id, "first": first}
 
 
@@ -478,5 +546,11 @@ async def remove(key_id: str, request: Request, actor=Depends(_admin)):
     last_model = request.query_params.get("last_model")
     if last_model not in (None, "0", "1"):
         refuse("invalid")
-    await company.change(_sessions(), await _row(key_id), actor, "removed", last_model=last_model == "1")
+    data = {}
+    if "version" in request.query_params:
+        raw = request.query_params["version"]
+        if not raw.isascii() or not raw.isdigit() or len(raw) > 20:
+            refuse("invalid")
+        data["version"] = int(raw)
+    await company.change(_sessions(), await _row(key_id, data), actor, "removed", last_model=last_model == "1")
     return {"id": key_id}
