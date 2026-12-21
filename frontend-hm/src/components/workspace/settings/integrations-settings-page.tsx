@@ -27,7 +27,12 @@ import { Input } from "@/components/ui/input";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { writeTextToClipboard } from "@/core/clipboard";
 import { useCustomerAdministration } from "@/core/features/hooks";
+import { useProductName } from "@/core/i18n/context";
 import { useI18n } from "@/core/i18n/hooks";
+import {
+  integrationsEn,
+  integrationsZh,
+} from "@/core/i18n/locales/integrations";
 import {
   larkIntegrationQueryKey,
   LarkIntegrationRequestError,
@@ -117,18 +122,16 @@ function uniqueScopes(scopes: string[]) {
 }
 
 export function IntegrationsSettingsPage() {
-  const { t } = useI18n();
+  const copy = useIntegrationCopy();
   return (
-    <SettingsSection
-      title={t.settings.integrations.title}
-      description={t.settings.integrations.description}
-    >
+    <SettingsSection title={copy.title} description={copy.description}>
       <LarkIntegrationCard />
     </SettingsSection>
   );
 }
 
 function LarkIntegrationCard() {
+  const copy = useIntegrationCopy();
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const { user } = useAuth();
@@ -188,7 +191,7 @@ function LarkIntegrationCard() {
       onSuccess: (result) => toast.success(result.message),
       onError: (err) => {
         if (err instanceof LarkIntegrationRequestError && err.isAdminRequired) {
-          toast.error(t.settings.integrations.adminRequired);
+          toast.error(copy.adminRequired);
           return;
         }
         toast.error(err instanceof Error ? err.message : String(err));
@@ -278,9 +281,7 @@ function LarkIntegrationCard() {
           if (!isActiveFlow(generation)) return;
           setPendingFlow({ kind: "auth", ...result });
           openAuthorizationUrl(result.verification_url, browserWindow);
-          authToastIdRef.current = toast.info(
-            t.settings.integrations.lark.authStarted,
-          );
+          authToastIdRef.current = toast.info(copy.lark.authStarted);
           startAutomaticAuthorizationCheck(result, generation);
         },
         onError: (err) => {
@@ -307,7 +308,7 @@ function LarkIntegrationCard() {
         onSuccess: (result) => {
           if (!isActiveFlow(generation)) return;
           queryClient.setQueryData(larkIntegrationQueryKey, result.status);
-          toast.success(t.settings.integrations.lark.connectionReady);
+          toast.success(copy.lark.connectionReady);
           setPendingFlow(null);
           startUserAuth(
             browserWindowRef.current,
@@ -337,7 +338,7 @@ function LarkIntegrationCard() {
           if (!isActiveFlow(generation)) return;
           setPendingFlow({ kind: "config", ...result });
           openAuthorizationUrl(result.verification_url, browserWindow);
-          toast.success(t.settings.integrations.lark.connectionStarted);
+          toast.success(copy.lark.connectionStarted);
         },
         onError: (err) => {
           if (!isActiveFlow(generation)) return;
@@ -385,7 +386,7 @@ function LarkIntegrationCard() {
         onSuccess: (result) => {
           if (!isActiveFlow(generation)) return;
           queryClient.setQueryData(larkIntegrationQueryKey, result.status);
-          toast.success(t.settings.integrations.lark.changeAppSwitched);
+          toast.success(copy.lark.changeAppSwitched);
           setChangeAppSecret("");
           setShowChangeApp(false);
           // The new app has no user authorization yet; drive the browser auth
@@ -499,8 +500,7 @@ function LarkIntegrationCard() {
             return;
           }
           toast.info(
-            result.message ||
-              t.settings.integrations.lark.authorizationStillPending,
+            result.message || copy.lark.authorizationStillPending,
             toastOptions,
           );
           if (automatic && attemptId != null) {
@@ -522,10 +522,7 @@ function LarkIntegrationCard() {
             err instanceof LarkIntegrationRequestError &&
             err.status === 504
           ) {
-            toast.info(
-              t.settings.integrations.lark.authorizationStillPending,
-              toastOptions,
-            );
+            toast.info(copy.lark.authorizationStillPending, toastOptions);
             if (attemptId != null) {
               scheduleAuthorizationRetry(
                 deviceCode,
@@ -555,7 +552,7 @@ function LarkIntegrationCard() {
     clearAuthRetryTimer();
     if (!isActiveFlow(generation)) return;
     if (Date.now() >= authDeadlineRef.current) {
-      toast.info(t.settings.integrations.lark.authorizationStillPending);
+      toast.info(copy.lark.authorizationStillPending);
       return;
     }
     authRetryTimeoutRef.current = setTimeout(() => {
@@ -617,19 +614,19 @@ function LarkIntegrationCard() {
     integrationBusy;
 
   const connectButtonLabel = isCheckingConnection
-    ? t.settings.integrations.lark.checkingConnection
+    ? copy.lark.checkingConnection
     : connectBusy
-      ? t.settings.integrations.lark.authStarting
+      ? copy.lark.authStarting
       : credentialsConfigured && hasAdditionalPermissionRequest
-        ? t.settings.integrations.lark.requestPermissions
+        ? copy.lark.requestPermissions
         : credentialsConfigured
-          ? t.settings.integrations.lark.connectedAction
-          : t.settings.integrations.lark.connect;
+          ? copy.lark.connectedAction
+          : copy.lark.connect;
 
   const permissionDomains = LARK_AUTH_DOMAINS.map((id) => ({
     id,
-    label: t.settings.integrations.lark.authDomains[id].label,
-    description: t.settings.integrations.lark.authDomains[id].description,
+    label: copy.lark.authDomains[id].label,
+    description: copy.lark.authDomains[id].description,
   }));
 
   return (
@@ -643,10 +640,8 @@ function LarkIntegrationCard() {
             <PlugZapIcon className="size-5" />
           </div>
           <div>
-            <CardTitle>{t.settings.integrations.lark.title}</CardTitle>
-            <CardDescription>
-              {t.settings.integrations.lark.description}
-            </CardDescription>
+            <CardTitle>{copy.lark.title}</CardTitle>
+            <CardDescription>{copy.lark.description}</CardDescription>
           </div>
         </div>
         <CardAction>
@@ -659,7 +654,7 @@ function LarkIntegrationCard() {
             <RefreshCwIcon
               className={cn("size-4", isFetching && "animate-spin")}
             />
-            {t.settings.integrations.refresh}
+            {copy.refresh}
           </Button>
         </CardAction>
       </CardHeader>
@@ -671,7 +666,7 @@ function LarkIntegrationCard() {
         ) : error ? (
           <Alert variant="destructive">
             <XCircleIcon />
-            <AlertTitle>{t.settings.integrations.loadFailed}</AlertTitle>
+            <AlertTitle>{copy.loadFailed}</AlertTitle>
             <AlertDescription>
               {error instanceof Error ? error.message : String(error)}
             </AlertDescription>
@@ -685,56 +680,52 @@ function LarkIntegrationCard() {
               )}
             >
               <StatusItem
-                label={t.settings.integrations.lark.skillPack}
+                label={copy.lark.skillPack}
                 ok={data.installed}
                 value={
                   data.installed
-                    ? t.settings.integrations.lark.skillsInstalled(
+                    ? copy.lark.skillsInstalled(
                         data.skills_installed,
                         data.skills_expected,
                       )
-                    : t.settings.integrations.lark.notInstalled
+                    : copy.lark.notInstalled
                 }
               />
               <StatusItem
-                label={t.settings.integrations.lark.gatewayCli}
+                label={copy.lark.gatewayCli}
                 ok={data.cli.available}
                 value={
                   data.cli.available
-                    ? (data.cli.version ?? t.settings.integrations.available)
-                    : (data.cli.error ?? t.settings.integrations.unavailable)
+                    ? (data.cli.version ?? copy.available)
+                    : (data.cli.error ?? copy.unavailable)
                 }
               />
               <StatusItem
-                label={t.settings.integrations.lark.auth}
+                label={copy.lark.auth}
                 ok={isConnected}
                 value={
                   data.auth.status === "authenticated"
                     ? data.auth.verified
-                      ? (data.auth.user ?? t.settings.integrations.connected)
+                      ? (data.auth.user ?? copy.connected)
                       : data.auth.user
-                        ? t.settings.integrations.lark.authConfiguredFor(
-                            data.auth.user,
-                          )
-                        : t.settings.integrations.lark.authConfigured
-                    : t.settings.integrations.lark.authNotConfigured
+                        ? copy.lark.authConfiguredFor(data.auth.user)
+                        : copy.lark.authConfigured
+                    : copy.lark.authNotConfigured
                 }
               />
               {showSandboxRuntime && (
                 <StatusItem
-                  label={t.settings.integrations.lark.sandboxRuntime}
+                  label={copy.lark.sandboxRuntime}
                   ok={data.sandbox_runtime_ready}
                   value={
                     data.sandbox_runtime_ready
                       ? data.sandbox_runtime_mode === "broker"
-                        ? t.settings.integrations.lark.sandboxRuntimeBroker
+                        ? copy.lark.sandboxRuntimeBroker
                         : data.sandbox_runtime_mode === "init-container"
-                          ? t.settings.integrations.lark
-                              .sandboxRuntimeInitContainer
-                          : t.settings.integrations.lark
-                              .sandboxRuntimeGatewayDownload
+                          ? copy.lark.sandboxRuntimeInitContainer
+                          : copy.lark.sandboxRuntimeGatewayDownload
                       : (data.sandbox_runtime_detail ??
-                        t.settings.integrations.lark.sandboxRuntimeNotReady)
+                        copy.lark.sandboxRuntimeNotReady)
                   }
                 />
               )}
@@ -742,7 +733,7 @@ function LarkIntegrationCard() {
             {data.installed && (
               <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                 <span>
-                  {t.settings.integrations.lark.installedVersion(
+                  {copy.lark.installedVersion(
                     data.manifest_version ?? data.version,
                   )}
                 </span>
@@ -750,14 +741,12 @@ function LarkIntegrationCard() {
                   data.latest_available_version !==
                     (data.manifest_version ?? data.version) && (
                     <span className="text-warn">
-                      {t.settings.integrations.lark.updateAvailable(
-                        data.latest_available_version,
-                      )}
+                      {copy.lark.updateAvailable(data.latest_available_version)}
                     </span>
                   )}
                 {data.runtime_version_mismatch && (
                   <span className="text-warn">
-                    {t.settings.integrations.lark.runtimeVersionMismatch}
+                    {copy.lark.runtimeVersionMismatch}
                   </span>
                 )}
               </div>
@@ -772,10 +761,10 @@ function LarkIntegrationCard() {
               <div className="rounded-lg border p-3">
                 <div className="space-y-1">
                   <div className="text-sm font-medium">
-                    {t.settings.integrations.lark.permissionTitle}
+                    {copy.lark.permissionTitle}
                   </div>
                   <p className="text-muted-foreground text-sm">
-                    {t.settings.integrations.lark.permissionDescription}
+                    {copy.lark.permissionDescription}
                   </p>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
@@ -803,13 +792,11 @@ function LarkIntegrationCard() {
                       setCustomAuthScope(event.currentTarget.value)
                     }
                     disabled={integrationBusy}
-                    placeholder={
-                      t.settings.integrations.lark.customScopePlaceholder
-                    }
-                    aria-label={t.settings.integrations.lark.customScopeLabel}
+                    placeholder={copy.lark.customScopePlaceholder}
+                    aria-label={copy.lark.customScopeLabel}
                   />
                   <p className="text-muted-foreground text-xs">
-                    {t.settings.integrations.lark.customScopeDescription}
+                    {copy.lark.customScopeDescription}
                   </p>
                 </div>
               </div>
@@ -821,10 +808,10 @@ function LarkIntegrationCard() {
                   <RefreshCwIcon className="size-4 animate-spin" />
                 ) : null}
                 {install.isPending
-                  ? t.settings.integrations.installing
+                  ? copy.installing
                   : data.installed
-                    ? t.settings.integrations.reinstall
-                    : t.settings.integrations.install}
+                    ? copy.reinstall
+                    : copy.install}
               </Button>
               <Button
                 variant="outline"
@@ -845,12 +832,12 @@ function LarkIntegrationCard() {
                     integrationBusy
                   }
                 >
-                  {t.settings.integrations.lark.changeAppButton}
+                  {copy.lark.changeAppButton}
                 </Button>
               )}
               {!isAdmin && (
                 <span className="text-muted-foreground text-sm">
-                  {t.settings.integrations.adminRequired}
+                  {copy.adminRequired}
                 </span>
               )}
             </div>
@@ -858,10 +845,10 @@ function LarkIntegrationCard() {
               <div className="space-y-3 rounded-lg border p-3">
                 <div className="space-y-1">
                   <div className="text-sm font-medium">
-                    {t.settings.integrations.lark.changeAppTitle}
+                    {copy.lark.changeAppTitle}
                   </div>
                   <p className="text-muted-foreground text-sm">
-                    {t.settings.integrations.lark.changeAppDescription}
+                    {copy.lark.changeAppDescription}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -875,8 +862,8 @@ function LarkIntegrationCard() {
                       disabled={integrationBusy}
                     >
                       {brand === "feishu"
-                        ? t.settings.integrations.lark.brandFeishu
-                        : t.settings.integrations.lark.brandLark}
+                        ? copy.lark.brandFeishu
+                        : copy.lark.brandLark}
                     </Button>
                   ))}
                 </div>
@@ -887,8 +874,8 @@ function LarkIntegrationCard() {
                       setChangeAppId(event.currentTarget.value)
                     }
                     disabled={integrationBusy}
-                    placeholder={t.settings.integrations.lark.changeAppIdLabel}
-                    aria-label={t.settings.integrations.lark.changeAppIdLabel}
+                    placeholder={copy.lark.changeAppIdLabel}
+                    aria-label={copy.lark.changeAppIdLabel}
                   />
                   <Input
                     type="password"
@@ -897,15 +884,11 @@ function LarkIntegrationCard() {
                       setChangeAppSecret(event.currentTarget.value)
                     }
                     disabled={integrationBusy}
-                    placeholder={
-                      t.settings.integrations.lark.changeAppSecretLabel
-                    }
-                    aria-label={
-                      t.settings.integrations.lark.changeAppSecretLabel
-                    }
+                    placeholder={copy.lark.changeAppSecretLabel}
+                    aria-label={copy.lark.changeAppSecretLabel}
                   />
                   <p className="text-muted-foreground text-xs">
-                    {t.settings.integrations.lark.changeAppAuthResetNote}
+                    {copy.lark.changeAppAuthResetNote}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -921,7 +904,7 @@ function LarkIntegrationCard() {
                     {switchApp.isPending ? (
                       <RefreshCwIcon className="size-4 animate-spin" />
                     ) : null}
-                    {t.settings.integrations.lark.changeAppSubmit}
+                    {copy.lark.changeAppSubmit}
                   </Button>
                   <Button
                     size="sm"
@@ -930,7 +913,7 @@ function LarkIntegrationCard() {
                     disabled={integrationBusy}
                   >
                     <ExternalLinkIcon className="size-4" />
-                    {t.settings.integrations.lark.changeAppReRegister}
+                    {copy.lark.changeAppReRegister}
                   </Button>
                 </div>
               </div>
@@ -938,11 +921,9 @@ function LarkIntegrationCard() {
             {install.isPending && (
               <Alert>
                 <RefreshCwIcon className="size-4 animate-spin" />
-                <AlertTitle>
-                  {t.settings.integrations.lark.installingTitle}
-                </AlertTitle>
+                <AlertTitle>{copy.lark.installingTitle}</AlertTitle>
                 <AlertDescription>
-                  {t.settings.integrations.lark.installingDescription}
+                  {copy.lark.installingDescription}
                 </AlertDescription>
               </Alert>
             )}
@@ -951,21 +932,19 @@ function LarkIntegrationCard() {
                 <ExternalLinkIcon />
                 <AlertTitle>
                   {pendingFlow.kind === "config"
-                    ? t.settings.integrations.lark.openConnectionLinkTitle
+                    ? copy.lark.openConnectionLinkTitle
                     : completeAuth.isPending
-                      ? t.settings.integrations.lark.waitingAuthTitle
-                      : t.settings.integrations.lark.openAuthLinkTitle}
+                      ? copy.lark.waitingAuthTitle
+                      : copy.lark.openAuthLinkTitle}
                 </AlertTitle>
                 <AlertDescription>
                   <div className="space-y-3">
                     <p>
                       {pendingFlow.kind === "config"
-                        ? t.settings.integrations.lark
-                            .openConnectionLinkDescription
+                        ? copy.lark.openConnectionLinkDescription
                         : completeAuth.isPending
-                          ? t.settings.integrations.lark.waitingAuthDescription
-                          : t.settings.integrations.lark
-                              .openAuthLinkDescription}
+                          ? copy.lark.waitingAuthDescription
+                          : copy.lark.openAuthLinkDescription}
                     </p>
                     <div className="bg-muted text-foreground rounded-md px-3 py-2 text-xs break-all">
                       {pendingFlow.verification_url}
@@ -978,7 +957,7 @@ function LarkIntegrationCard() {
                           rel="noreferrer"
                         >
                           <ExternalLinkIcon className="size-4" />
-                          {t.settings.integrations.lark.openAuthLink}
+                          {copy.lark.openAuthLink}
                         </a>
                       </Button>
                       <Button
@@ -987,7 +966,7 @@ function LarkIntegrationCard() {
                         onClick={() => void handleCopyAuthLink()}
                       >
                         <CopyIcon className="size-4" />
-                        {t.settings.integrations.lark.copyAuthLink}
+                        {copy.lark.copyAuthLink}
                       </Button>
                       {pendingFlow.kind === "config" ? (
                         <Button
@@ -1000,9 +979,8 @@ function LarkIntegrationCard() {
                             <RefreshCwIcon className="size-4 animate-spin" />
                           ) : null}
                           {completeConfig.isPending
-                            ? t.settings.integrations.lark
-                                .preparingAuthorization
-                            : t.settings.integrations.lark.continueAuth}
+                            ? copy.lark.preparingAuthorization
+                            : copy.lark.continueAuth}
                         </Button>
                       ) : (
                         <Button
@@ -1012,16 +990,14 @@ function LarkIntegrationCard() {
                           disabled={completeAuth.isPending}
                         >
                           {completeAuth.isPending
-                            ? t.settings.integrations.lark.completingAuth
-                            : t.settings.integrations.lark.completeAuth}
+                            ? copy.lark.completingAuth
+                            : copy.lark.completeAuth}
                         </Button>
                       )}
                     </div>
                     {pendingFlow.expires_in != null && (
                       <p className="text-muted-foreground text-xs">
-                        {t.settings.integrations.lark.authExpiresIn(
-                          pendingFlow.expires_in,
-                        )}
+                        {copy.lark.authExpiresIn(pendingFlow.expires_in)}
                       </p>
                     )}
                   </div>
@@ -1044,7 +1020,7 @@ function StatusItem({
   ok: boolean;
   value: string;
 }) {
-  const { t } = useI18n();
+  const copy = useIntegrationCopy();
   return (
     <div className="rounded-lg border p-3">
       <div className="mb-2 flex items-center justify-between gap-2">
@@ -1055,7 +1031,7 @@ function StatusItem({
           ) : (
             <XCircleIcon className="size-3" />
           )}
-          {ok ? t.settings.integrations.ready : t.settings.integrations.pending}
+          {ok ? copy.ready : copy.pending}
         </Badge>
       </div>
       <div className="text-muted-foreground text-sm break-words">{value}</div>
@@ -1074,24 +1050,20 @@ function IntegrationNextStep({
   connected: boolean;
   credentialsConfigured: boolean;
 }) {
-  const { t } = useI18n();
+  const copy = useIntegrationCopy();
   if (!installed) {
     return (
       <Alert>
-        <AlertTitle>{t.settings.integrations.lark.installNextTitle}</AlertTitle>
-        <AlertDescription>
-          {t.settings.integrations.lark.installNextDescription}
-        </AlertDescription>
+        <AlertTitle>{copy.lark.installNextTitle}</AlertTitle>
+        <AlertDescription>{copy.lark.installNextDescription}</AlertDescription>
       </Alert>
     );
   }
   if (!cliReady) {
     return (
       <Alert>
-        <AlertTitle>{t.settings.integrations.lark.cliNextTitle}</AlertTitle>
-        <AlertDescription>
-          {t.settings.integrations.lark.cliNextDescription}
-        </AlertDescription>
+        <AlertTitle>{copy.lark.cliNextTitle}</AlertTitle>
+        <AlertDescription>{copy.lark.cliNextDescription}</AlertDescription>
       </Alert>
     );
   }
@@ -1099,10 +1071,8 @@ function IntegrationNextStep({
     return (
       <Alert>
         <CheckCircle2Icon />
-        <AlertTitle>{t.settings.integrations.lark.connectedTitle}</AlertTitle>
-        <AlertDescription>
-          {t.settings.integrations.lark.connectedDescription}
-        </AlertDescription>
+        <AlertTitle>{copy.lark.connectedTitle}</AlertTitle>
+        <AlertDescription>{copy.lark.connectedDescription}</AlertDescription>
       </Alert>
     );
   }
@@ -1110,20 +1080,22 @@ function IntegrationNextStep({
     return (
       <Alert>
         <CheckCircle2Icon />
-        <AlertTitle>{t.settings.integrations.lark.configuredTitle}</AlertTitle>
-        <AlertDescription>
-          {t.settings.integrations.lark.configuredDescription}
-        </AlertDescription>
+        <AlertTitle>{copy.lark.configuredTitle}</AlertTitle>
+        <AlertDescription>{copy.lark.configuredDescription}</AlertDescription>
       </Alert>
     );
   }
   return (
     <Alert>
       <ExternalLinkIcon />
-      <AlertTitle>{t.settings.integrations.lark.authNextTitle}</AlertTitle>
-      <AlertDescription>
-        {t.settings.integrations.lark.authNextDescription}
-      </AlertDescription>
+      <AlertTitle>{copy.lark.authNextTitle}</AlertTitle>
+      <AlertDescription>{copy.lark.authNextDescription}</AlertDescription>
     </Alert>
   );
+}
+
+function useIntegrationCopy() {
+  const { locale } = useI18n();
+  const product = useProductName();
+  return locale === "zh-CN" ? integrationsZh(product) : integrationsEn(product);
 }
