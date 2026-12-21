@@ -315,7 +315,9 @@ class RunRepository(RunStore):
                 if row is None and status in {"success", "error", "timeout", "interrupted"} or row is not None and any(getattr(row, key) != values[key] for key in ("status", "kwargs_json", "user_id", "thread_id", "owner_worker_id")):
                     raise OutputEvidenceError() from None
             if row is None:
-                row = RunRow(run_id=run_id, created_at=created, evidence_seal_state="pending", run_incarnation=uuid4().hex, producer_epoch=uuid4().hex, producer_state="open", **values)
+                # Explicit None writes JSON null. Reserve SQL NULL for runs
+                # from before answer history, including on a retried put.
+                row = RunRow(run_id=run_id, model_record=None, created_at=created, evidence_seal_state="pending", run_incarnation=uuid4().hex, producer_epoch=uuid4().hex, producer_state="open", **values)
                 session.add(row)
             else:
                 for key, value in values.items():
@@ -1779,7 +1781,7 @@ class RunRepository(RunStore):
                     claimed.append(self._row_to_dict(row))
 
             values["change_seq"] = change_seq
-            new_row = RunRow(run_id=run_id, **values)
+            new_row = RunRow(run_id=run_id, model_record=None, **values)
             session.add(new_row)
             try:
                 await session.flush()

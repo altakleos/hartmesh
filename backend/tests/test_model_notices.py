@@ -81,6 +81,51 @@ def test_shared_key_collapse_and_default_fallback(lists):  # noqa: F811
     assert notices(seed()) == []
 
 
+@pytest.mark.parametrize("shared", [False, True])
+def test_partial_recovery_starts_a_new_incident_when_silence_returns(lists, shared):  # noqa: F811
+    lists.configure(row("option-0", SLOT), row("option-1", SLOT))
+    if shared:
+        lists.hold(key(OWN.ref, 1, "model-option-0"))
+    first = silence(0)
+    second = replace(silence(0, OWN) if shared else silence(1), began_at=NOW + timedelta(minutes=5))
+    (original,) = notices(seed(first, second))
+    assert original["kind"] == ("default_unanswered" if shared else "provider_key_unanswered")
+    assert original["kind"] not in {item["kind"] for item in notices(seed(first))}
+    (renewed,) = notices(seed(first, replace(second, began_at=NOW + timedelta(minutes=30))))
+    assert original["since"] == renewed["since"] == NOW
+    assert original["id"] != renewed["id"]
+
+
+def test_offline_key_uses_the_name_of_the_matching_public_row(lists):  # noqa: F811
+    lists.configure(row("option-1", SLOT))
+    own = key(OWN.ref, 1, "model-option-1", "unmatched")
+    lists.hold(own)
+    (issue,) = notices(lists.hold(replace(own, key=None)))
+    assert issue["kind"] == "company_key_unreadable"
+    assert issue["models"] == ["option-1", "unmatched"]
+
+
+def test_offline_key_resolves_other_ids_for_the_same_model(lists, monkeypatch):  # noqa: F811
+    lists.configure(row("option-1", SLOT))
+    monkeypatch.setitem(company_keys.held().providers["openai"].same_as, "alias", "openai:model-option-1")
+    own = key(OWN.ref, 1, "alias")
+    (issue,) = notices(lists.hold(replace(own, key=None)))
+    assert issue["models"] == ["option-1"]
+
+
+def test_inflight_checks_split_when_only_the_binding_changes(lists):  # noqa: F811
+    lists.configure(row("option-1", SLOT))
+    own = key(OWN.ref, 1, "model-option-1")
+
+    def target(item):
+        return key_states.target_of_key(lists.hold(item), OWN)
+
+    old = target(own)
+    assert key_states._joins(target(own), old)
+    assert not key_states._joins(target(replace(own, key="another-value")), old)
+    assert not key_states._joins(target(replace(own, address="https://another.example/v1")), old)
+
+
 def test_limits_group_per_key_and_recovery_renews_id(lists):  # noqa: F811
     seven(lists)
     first = state(MAIN, model="model-option-1")

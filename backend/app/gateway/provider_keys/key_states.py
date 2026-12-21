@@ -70,6 +70,7 @@ def _utc(moment: datetime | None) -> datetime | None:
 
 def state_of(row: ModelKeyState) -> KeyState:
     return KeyState(
+        record_id=row.id,
         key=KeyRef(row.key_kind, row.key_ref),
         model=row.model or None,
         kind=row.kind,
@@ -390,7 +391,7 @@ async def change(sessions, config: Any, subject: KeyRef, kind: str, *, model: st
     return changed
 
 
-async def end(sessions, subject: KeyRef, *, model: str | None = None, by: str, at: datetime | None = None, seen: datetime | None = None) -> bool:
+async def end(sessions, subject: KeyRef, *, model: str | None = None, by: str, at: datetime | None = None, seen: datetime | None = None, probe: key_states.CheckTarget | None = None) -> bool:
     """End the state of *subject* (with *model*, of that model through it); False when it is in none.
 
     With *seen*, as for ``change``: False once another probe moved it on.
@@ -399,9 +400,14 @@ async def end(sessions, subject: KeyRef, *, model: str | None = None, by: str, a
         raise ValueError("unknown cause")
     now = key_states.clock() if at is None else at
     async with sessions.begin() as db:
-        await _lock(db)
+        if probe is None:
+            await _lock(db)
+        elif await _locked_with_value(db, probe.config, subject, os.environ) is _CHANGED:
+            return False
         row = await db.scalar(select(ModelKeyState).where(_matching(subject, model)))
         if row is None or _moved_on(row, seen):
+            return False
+        if probe is not None and (probe.observed is None or probe.observed.record_id != row.id or probe.observed != state_of(row)):
             return False
         ended = await _ended(db, row, by, now)
         await db.flush()
@@ -420,8 +426,8 @@ def _note_matching(subject: KeyRef):
     return (ModelKeyNote.key_kind == subject.kind) & (ModelKeyNote.key_ref == subject.ref)
 
 
-async def _noted_keys(db) -> list[KeyRef]:
-    return [KeyRef(kind, ref) for kind, ref in await db.execute(select(ModelKeyNote.key_kind, ModelKeyNote.key_ref))]
+async def _noted_keys(db) -> dict[KeyRef, str]:
+    return {KeyRef(kind, ref): uid for kind, ref, uid in await db.execute(select(ModelKeyNote.key_kind, ModelKeyNote.key_ref, ModelKeyNote.id))}
 
 
 def _log_note(action: str, subject: KeyRef, status: int | None = None, code: str | None = None) -> None:
@@ -454,11 +460,17 @@ async def note(sessions, config: Any, subject: KeyRef, *, model: str, provider: 
     return True
 
 
-async def end_note(sessions, subject: KeyRef) -> bool:
+async def end_note(sessions, subject: KeyRef, *, probe: key_states.CheckTarget | None = None) -> bool:
     """End *subject*'s note, after an answer through it; False when it had none."""
     async with sessions.begin() as db:
-        await _lock(db)
-        result = await db.execute(delete(ModelKeyNote).where(_note_matching(subject)))
+        condition = _note_matching(subject)
+        if probe is None:
+            await _lock(db)
+        else:
+            if probe.note_id is None or await _locked_with_value(db, probe.config, subject, os.environ) is _CHANGED:
+                return False
+            condition &= ModelKeyNote.id == probe.note_id
+        result = await db.execute(delete(ModelKeyNote).where(condition))
         keys_noted = await _noted_keys(db)
     key_states.hold_notes(keys_noted)
     if result.rowcount:
@@ -576,7 +588,7 @@ async def refresh(sessions) -> bool:
 _ABSENT = object()
 
 
-async def end_for_company_keys(db, before: Mapping[str, str | None], held: Sequence[CompanyKey], providers: Mapping[str, Any], config: Any, *, relocated: str | None = None) -> tuple[list[KeyState], States | None, list[KeyRef] | None]:
+async def end_for_company_keys(db, before: Mapping[str, str | None], held: Sequence[CompanyKey], providers: Mapping[str, Any], config: Any, *, relocated: str | None = None) -> tuple[list[KeyState], States | None, dict[KeyRef, str] | None]:
     """End, inside a change to the company's keys, the states and notes it leaves without a subject.
 
     *before* is each changed key's value at the start of the change (None:
@@ -639,7 +651,7 @@ def _reached(config: Any, held: Sequence[CompanyKey], providers: Mapping[str, An
     return found
 
 
-def settle_company_change(ended: Sequence[KeyState], states: States | None, notes: Sequence[KeyRef] | None = None) -> None:
+def settle_company_change(ended: Sequence[KeyState], states: States | None, notes: Mapping[KeyRef, str] | None = None) -> None:
     """After a change to the company's keys is committed: hold the states and notes it left, and log each state that ended."""
     if states is not None:
         _settle(states, ended=ended)

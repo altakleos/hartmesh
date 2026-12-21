@@ -182,9 +182,10 @@ check` hold `reserve_check`; a failed manual check writes nothing.
 
 `model_overview.read` uses the routing order and agent definitions. SQL
 counts distinct users across live threads in a rolling 30-day window. Rows
-with one company source also contribute to that key's distinct count. Before
-the upgrade event, only the run's primary model is known. While the event is
-deferred, count only completed successes as historical traffic.
+with one company source also contribute to that key's distinct count. A
+SQL NULL in runs.model_record identifies older runs. Count the primary
+model for them. New runs start with JSON null and contribute only through
+saved answers. Both nulls read as None in Python.
 
 `model_notices.Overview` derives the summary without usage or agent reads.
 Feature flags skip note details and key events as well. Keep settings and
@@ -201,4 +202,7 @@ secrets out of responses and use opaque IDs per occurrence.
 
 Manual probes share the existing budget. Stop a sequence of silent
 routes at its first failure. Concurrent requests for one ID get a single
-slot. See `test_ai_models_routes.py` and `test_model_notices.py`.
+slot. Do not reuse a probe for a different destination, key value or
+incident. A successful probe closes only its observed state and note.
+Verify the binding and identities under the writer locks before clearing.
+See `test_ai_models_routes.py` and `test_model_notices.py`.

@@ -15,6 +15,7 @@ from deerflow.config import company_keys, key_states
 from deerflow.config.app_config import AppConfig
 from deerflow.config.company_keys import CompanyKey, Held, KeyRef
 from deerflow.config.key_states import CheckTarget, KeyState, States, blocking
+from deerflow.config.model_provider_catalog import canonical
 
 
 def _id(*parts) -> str:
@@ -133,7 +134,10 @@ class Overview:
             covered.update(entries)
             first = min(entries, key=lambda s: s.began_at)
             names = tuple(r for r in self.rows if r in affected[kind, subject])
-            yield Incident(_id(kind, subject, first.began_at), kind, names, first.began_at, first.key, first.provider, tuple(entries))
+            # Silence across all routes recurs when the last route falls
+            # silent again, though the earliest outage may still be open.
+            start = max(s.began_at for s in entries) if kind == "provider_key_unanswered" else first.began_at
+            yield Incident(_id(kind, subject, start), kind, names, first.began_at, first.key, first.provider, tuple(entries))
 
         if self.default and not self.config.answers(self.default):
             uncovered = []
@@ -143,7 +147,8 @@ class Overview:
             if uncovered:
                 began = min(item.began_at for item in uncovered)
                 kind = "default_unanswered"
-                yield Incident(_id(kind, self.default, began), kind, (self.default,), began, states=tuple(uncovered))
+                start = max(item.began_at for item in uncovered)
+                yield Incident(_id(kind, self.default, start), kind, (self.default,), began, states=tuple(uncovered))
 
     def incidents(self) -> Iterable[Incident]:
         yield from self._by_state()
@@ -158,8 +163,17 @@ class Overview:
             key = self.keys[key_id]
             endpoint = address(self.providers[key.provider].address) if kind == "company_key_moved" else None
             occurrence = _id(kind, key_id, self.events.get(key_id), endpoint)
-            names = {model: name for name, model in self.served.get(KeyRef("company", key.id), {}).items()}
-            models = [m.name for m in key.named] + [names.get(m, m) for m in key.models]
+            names = defaultdict(list)
+            if key.provider is not None:
+                for row in self.config.row_infos():
+                    names[canonical(self.providers, row.model_provider, row.model_id)].append(row.name)
+            else:
+                for name, model in self.served.get(KeyRef("company", key.id), {}).items():
+                    names[None, model].append(name)
+            models = [m.name for m in key.named]
+            for model in key.models:
+                models.extend(names.get(canonical(self.providers, key.provider, model), [model]))
+            models = list(dict.fromkeys(models))
             yield Incident(occurrence, kind, tuple(models), subject=KeyRef("company", key_id), provider=key.provider)
 
     def _meanwhile(self, row: str, unknown: bool) -> dict:

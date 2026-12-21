@@ -82,6 +82,7 @@ class KeyState:
     wait: int
     due_at: datetime
     checked_at: datetime | None = None
+    record_id: str | None = field(default=None, repr=False, compare=False)
 
     @property
     def subject(self) -> tuple[KeyRef, str | None]:
@@ -213,6 +214,11 @@ class CheckTarget:
     # The configuration *entry* is named in: a confirm check's, the one the failed call was built from.
     config: Any = field(default=None, repr=False, compare=False)
     seen: datetime | None = field(default=None, compare=False)
+    observed: KeyState | None = field(default=None, repr=False, compare=False)
+    note_id: str | None = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        object.__setattr__(self, "note_id", _noted.get(self.key))
 
 
 @dataclass(frozen=True)
@@ -239,7 +245,7 @@ _in_flight: dict[Any, list[tuple[CheckTarget, Future[CheckOutcome]]]] = {}
 # When each key last sent a probe after an unsigned refusal.
 _unsigned_sent: dict[Any, datetime] = {}
 # The keys noted as refusing for no known reason, and what ends a note when a call through one answers.
-_noted: frozenset[Any] = frozenset()
+_noted: dict[Any, str | None] = {}
 _note_receiver: Callable[[Any], Future[Any]] | None = None
 _note_ends: dict[Any, Future[Any]] = {}
 
@@ -286,6 +292,21 @@ def _joins(target: CheckTarget, running: CheckTarget) -> bool:
     is shared; an administrator's check and a confirmation may also take a
     recheck's, whose recording covers theirs.
     """
+    if target.note_id != running.note_id:
+        return False
+    if target.observed is not None and (running.observed is None or target.observed != running.observed or target.observed.record_id != running.observed.record_id):
+        return False
+    if target.config is not running.config:
+        from deerflow.config.company_keys import key_value
+
+        def binding(item):
+            if item.config is None or (entry := item.config.get_model_config(item.entry)) is None:
+                return None
+            destination = item.config.company_destination(item.key.ref) if item.key.kind == "company" else item.config.address_of(item.entry)
+            return destination, key_value(entry)
+
+        if binding(target) != binding(running):
+            return False
     if target.purpose == running.purpose == "due" and target.kind in KEY_KINDS and running.kind in KEY_KINDS:
         return True
     if target.model != running.model:
@@ -378,11 +399,11 @@ def hold_notes(keys: Iterable[Any]) -> None:
     """Replace the keys held as noted; a note is no state, so nothing built from the configuration reads it."""
     global _noted
     with _checks_lock:
-        _noted = frozenset(keys)
+        _noted = dict(keys) if isinstance(keys, Mapping) else dict.fromkeys(keys)
 
 
 def noted() -> frozenset[Any]:
-    return _noted
+    return frozenset(_noted)
 
 
 def answered(key: Any) -> None:
@@ -433,7 +454,7 @@ def target_of(config: Any, state: KeyState, purpose: CheckPurpose = "due", state
         return None
     row_name, entry = chosen
     seen = state.due_at if purpose == "due" else None
-    return CheckTarget(key=state.key, model=config.model_id_of(entry), entry=entry, row=row_name, purpose=purpose, kind=state.kind, config=config, seen=seen)
+    return CheckTarget(key=state.key, model=config.model_id_of(entry), entry=entry, row=row_name, purpose=purpose, kind=state.kind, config=config, seen=seen, observed=state)
 
 
 def target_of_key(config: Any, key: Any) -> CheckTarget | None:
@@ -464,7 +485,7 @@ def targets_asked(config: Any, state: KeyState, states: States) -> list[CheckTar
             continue
         model_id = config.model_id_of(model.name)
         held = states.by_subject.get((key, model_id))
-        found.append(CheckTarget(key=key, model=model_id, entry=model.name, row=first.row, purpose="asked", kind=None if held is None else held.kind, config=config))
+        found.append(CheckTarget(key=key, model=model_id, entry=model.name, row=first.row, purpose="asked", kind=None if held is None else held.kind, config=config, observed=held))
     return found
 
 
@@ -498,7 +519,7 @@ def before_run(app_config: Any, row: str | None) -> Future[CheckOutcome] | None:
                         # The key's own state, through a model held through that key: checked where it can tell.
                         waited = target_of(base, state, states=states)
                     else:
-                        waited = CheckTarget(key=state.key, model=base.model_id_of(place), entry=place, row=base.row_of(place) or place, purpose="due", kind=state.kind, config=base, seen=state.due_at)
+                        waited = CheckTarget(key=state.key, model=base.model_id_of(place), entry=place, row=base.row_of(place) or place, purpose="due", kind=state.kind, config=base, seen=state.due_at, observed=state)
                     break
     future = request_check(waited) if waited is not None else None
     for state in states.by_subject.values():

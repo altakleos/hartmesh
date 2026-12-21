@@ -17,7 +17,6 @@ from deerflow.config.company_keys import KeyRef
 from deerflow.config.model_provider_catalog import load_providers, logo_of
 from deerflow.persistence import agents, managed_subagents
 from deerflow.persistence.company_models import CompanyModelEvent
-from deerflow.persistence.model_choices import ModelChoiceEvent
 from deerflow.persistence.model_key_states import ModelKeyNote
 from deerflow.persistence.readers import reader_session
 from deerflow.persistence.run.model import RunModelAnswerRow, RunRow
@@ -58,10 +57,8 @@ def _activity(now, exclusive):
         .join(ThreadMetaRow, ThreadMetaRow.thread_id == RunRow.thread_id)
         .where(answer.at.between(start, now), RunRow.operation_kind == "run")
     )
-    # Upgraded installations have no per-call table for earlier runs. Use
-    # the chosen model up to that transition only. While the event is
-    # deferred (missing encryption configuration), ignore incomplete runs.
-    transition = select(func.min(ModelChoiceEvent.at)).where(ModelChoiceEvent.action == "upgraded").scalar_subquery()
+    # Only pre-history runs have SQL NULL. New runs start with JSON null,
+    # even if they stop without making a call.
     historic = (
         select(RunRow.model_name, RunRow.user_id)
         .join(ThreadMetaRow, ThreadMetaRow.thread_id == RunRow.thread_id)
@@ -70,7 +67,6 @@ def _activity(now, exclusive):
             RunRow.model_name.is_not(None),
             RunRow.model_record.is_(None),
             RunRow.created_at.between(start, now),
-            case((transition.is_(None), RunRow.status == "success"), else_=RunRow.created_at < transition),
         )
     )
     calls = union_all(recorded, historic).cte()

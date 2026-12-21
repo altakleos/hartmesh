@@ -16,6 +16,7 @@ from _config_singleton_guard import restore_config_singletons  # noqa: F401 -- a
 from fastapi.testclient import TestClient
 from test_company_model_keys import ADD, IDS, KEY, last
 from test_company_model_keys import remote as remote
+from test_migration_0059_synths import template as template
 from test_move_saved_keys import command as command
 from test_move_saved_keys import install as install
 from test_move_saved_keys import provider  # noqa: F401 - fixture
@@ -232,7 +233,7 @@ def test_usage_joins_live_threads_and_deduplicates_people_per_key(admin, remote,
             run(a, "missing", deleted=True)
             run(a, "old", deleted=True, legacy=True)
             run(a, "expired", days=40, legacy=True)
-            run(a, "cancelled", status="interrupted", days=0, legacy=True)
+            db.add(RunRow(run_id="cancelled", user_id="cancelled", thread_id="here", model_name=a, status="interrupted", model_record=None, created_at=now))
             run(a, "other", legacy=True, operation="rollback")
             run(b, "one")
             run(shared, "elsewhere")
@@ -251,6 +252,78 @@ def test_usage_joins_live_threads_and_deduplicates_people_per_key(admin, remote,
     assert by_name[b]["people_last_30_days"] == by_name[b]["custom_agents"] == by_name[b]["subagents"] == 1
     assert by_name[shared]["people_last_30_days"] == 1
     assert read["keys"] == [{"id": key_id, "state": "working", "custom_agents": 3, "subagents": 1, "people_last_30_days": 3}]
+
+
+def test_interrupted_admissions_remain_unanswered_when_choices_initialize_later(admin):
+    from sqlalchemy import delete
+
+    from deerflow.persistence.model_choices import ModelChoiceEvent
+    from deerflow.persistence.run.sql import RunRepository
+
+    name = get_app_config().default_row()
+    sessions = get_session_factory()
+    runs = RunRepository(sessions)
+
+    async def seed():
+        now = datetime.now(UTC)
+        async with sessions.begin() as db:
+            await db.execute(delete(ModelChoiceEvent))
+            db.add(ThreadMetaRow(thread_id="still-here", created_at=now - timedelta(days=3)))
+            db.add(RunRow(run_id="legacy", user_id="previous", thread_id="still-here", model_name=name, status="success", created_at=now - timedelta(days=1)))
+        await runs.put("aborted", thread_id="still-here", user_id="second", model_name=name, status="interrupted")
+        admitted, _ = await runs.create_thread_operation_atomic("cancelled", thread_id="still-here", user_id="third", model_name=name, owner_worker_id="worker", lease_expires_at=None)
+        assert admitted.get("model_record") is None
+        assert await runs.update_run_completion("cancelled", status="interrupted")
+        assert (await runs.get("cancelled", user_id="third")).get("model_record") is None
+
+    async def initialize():
+        async with sessions.begin() as db:
+            db.add(ModelChoiceEvent(action="upgraded", actor="runtime", actor_id="runtime", at=datetime.now(UTC)))
+
+    def count():
+        return next(item["people_last_30_days"] for item in overview(admin)["rows"] if item["name"] == name)
+
+    asyncio.run(seed())
+    assert count() == 1
+    asyncio.run(initialize())
+    assert count() == 1
+
+
+def test_history_boundary_survives_run_updates_and_migration(template):
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.gateway.provider_keys.model_overview import _activity
+    from deerflow.persistence.run.sql import RunRepository
+
+    db = template.blank()
+    db.upgrade("0073_service_questions")
+    db.run(lambda con: con.execute(RunRow.__table__.insert().values(run_id="old", thread_id="chat", user_id="earlier", model_name="alpha", status="success")) and None)
+    db.upgrade("head")
+
+    async def exercise():
+        sessions = async_sessionmaker(db.engine, expire_on_commit=False)
+        runs = RunRepository(sessions)
+        async with sessions.begin() as session:
+            session.add(ThreadMetaRow(thread_id="chat"))
+        await runs.put("old", thread_id="chat", user_id="earlier", model_name="alpha", status="success")
+        await runs.put("no-call", thread_id="chat", user_id="new", model_name="alpha", status="interrupted")
+        await runs.create_thread_operation_atomic("next", thread_id="chat", user_id="latest", owner_worker_id="worker", lease_expires_at=None)
+        await runs.update_model_name("next", "alpha")
+
+        async def counts():
+            async with sessions() as session:
+                return sorted((await session.execute(_activity(datetime.now(UTC), {"alpha": "a"}))).all())
+
+        assert await counts() == [("a", 1, True), ("alpha", 1, False)]
+        for run_id, user in [("old", "earlier"), ("no-call", "new"), ("next", "latest")]:
+            assert (await runs.get(run_id, user_id=user))["model_record"] is None
+        answer = dict(row="alpha", display_name="Alpha", message_id="m", key_kind="company", subagent=False)
+        assert await runs.update_run_completion("next", status="success", model_record={"rows": {}}, model_answers=[answer])
+        assert (await runs.get("next", user_id="latest"))["model_record"] == {"rows": {}}
+        assert await counts() == [("a", 2, True), ("alpha", 2, False)]
+
+    asyncio.run(exercise())
+    assert db.execute("SELECT run_id FROM runs WHERE model_record IS NULL") == [("old",)]
 
 
 def _on_loop():
@@ -545,6 +618,58 @@ def test_check_stops_on_silence_then_reports_current_conditions(admin, monkeypat
     checked = admin.post(path, json=body).json()
     assert seen[1:] == [m.name for m in initial] and all(item["works"] for item in checked["checks"])
     assert checked["notices"] == [] and not key_states.held_states().by_subject
+
+
+@pytest.mark.parametrize("change", ["move", "value", "renew"])
+def test_probe_cannot_clear_a_new_failure(admin, remote, monkeypatch, change):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    catalog = load_providers(None).providers
+    monkeypatch.setattr(company, "catalogue", lambda config=None: catalog)
+    key_id = last(admin.post(KEYS, json=ADD))["id"]
+    sessions = get_session_factory()
+    ref = company_keys.KeyRef("company", key_id)
+    config = get_app_config()
+    assert asyncio.run(store.begin(sessions, config, ref, "at_limit", provider="openai"))
+    assert asyncio.run(store.note(sessions, config, ref, model=IDS[-1], provider="openai", status=401, code=None))
+    old = next(i for i in overview(admin)["notices"] if i["kind"] == "company_key_limit")
+    started_probe, finish = Event(), Event()
+    targets = []
+
+    async def delayed(target):
+        targets.append(target)
+        started_probe.set()
+        assert await asyncio.to_thread(finish.wait, 20)
+        return key_states.CheckOutcome(True, None, datetime.now(UTC))
+
+    monkeypatch.setattr(model_checks, "send", delayed)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        request = pool.submit(admin.post, ROOT + "/notices/check", json={"notice": old["id"]})
+        try:
+            assert started_probe.wait(20)
+            if change == "renew":
+                assert asyncio.run(store.end(sessions, ref, by="operator"))
+                assert asyncio.run(store.end_note(sessions, ref))
+            else:
+                if change == "move":
+                    catalog["openai"].address = "https://revised.example/v1"
+                    asyncio.run(company.load(sessions, config))
+                assert last(admin.put(f"{KEYS}/{key_id}", json={"key": KEY if change == "move" else "new-value"}))["replaced"]
+            active = get_app_config()
+            current = asyncio.run(store.begin(sessions, active, ref, "refused", provider="openai"))
+            assert current
+            assert asyncio.run(store.note(sessions, active, ref, model=IDS[-1], provider="openai", status=401, code=None))
+            fresh = key_states.target_of(active.without_states(), current, "asked")
+            assert fresh.model == targets[0].model
+            before = overview(admin)["notices"]
+        finally:
+            finish.set()
+        response = request.result()
+        assert response.status_code == 200 and response.json()["checks"][0]["works"]
+    assert {i["kind"] for i in before} == {"company_key_refused", "unknown_refusal"}
+    assert overview(admin)["notices"] == before
+    assert not key_states._joins(fresh, targets[0])
 
 
 def test_overlapping_checks_do_not_duplicate_a_probe(admin, monkeypatch):
