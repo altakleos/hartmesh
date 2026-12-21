@@ -473,6 +473,32 @@ def test_the_first_merge_after_a_state_changes_runs_off_the_event_loop(install, 
         assert threads and threading.main_thread() not in threads
 
 
+def test_a_key_removed_under_provider_keys_without_the_secret_warms_the_merge_its_ended_states_change(install, at, monkeypatch):  # noqa: F811
+    """Removing needs no secret; the states it ends still change the next merge, which runs in a worker thread."""
+    import threading
+
+    from deerflow.config import company_keys
+
+    install.start()
+    asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
+    (row,) = [row for row in install.company() if row.setting == "DEEPSEEK_API_KEY"]
+    subject = KeyRef("company", row.id)
+    begin(subject)
+    monkeypatch.delenv(WRAPPING_KEY_ENV)
+    threads = []
+    real = company_keys.merge
+
+    def merge(*args, **kwargs):
+        threads.append(threading.current_thread())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(company_keys, "merge", merge)
+    asyncio.run(install.service.remove("deepseek", **ADMIN))
+
+    assert held(subject) is None
+    assert threads and threading.main_thread() not in threads
+
+
 # ── the times in force ────────────────────────────────────────────────────────
 
 

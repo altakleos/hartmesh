@@ -92,6 +92,13 @@ def assert_logs_clean(records, *, words_allowed: bool, status: str, code: str | 
         assert code in joined
 
 
+def assert_in_no_line(records, *fragments: str) -> None:
+    """No captured line, of any logger, holds a fragment: a key that reached another logger fails too."""
+    for record in records:
+        told = record.getMessage() + ("".join(traceback.format_exception(*record.exc_info)) if record.exc_info else "")
+        assert not [fragment for fragment in fragments if fragment in told], f"a key reached the log: {record.name}"
+
+
 def run(built):
     bridge = _RecordingStreamBridge()
     events = MemoryRunEventStore()
@@ -210,6 +217,43 @@ def test_a_run_another_model_answered_keeps_the_providers_words_private(rows, ca
     assert handler_lines
     assert_logs_clean(handler_lines, words_allowed=True, status="429", code="spend_limit_reached")
     assert_logs_clean([record for record in caplog.records if record not in handler_lines], words_allowed=False, status="", code=None)
+
+
+@pytest.mark.parametrize("kind", ["rejection", "403"])
+def test_a_failure_that_ends_the_call_is_a_persons_to_read_though_another_key_was_next(rows, kind):  # noqa: F811
+    """The asked model's own rejection, or a refusal no sign explains, ends the message at the row's first key.
+
+    The row's next key is never asked, so that failure is the only one the message has: a person reads it.
+    """
+    from deerflow.models.call_failures import person_view_of_run_events
+
+    rows.hold(key("co", 1))
+    failure, cls = FAILURES[kind][:2]
+    rows.stand_in.fail(SIGNED_KEY, **failure)
+
+    ran = run(graph("signed-model"))
+
+    assert ran.record.status == RunStatus.error
+    assert rows.stand_in.keys_asked() == [SIGNED_KEY]
+    stored = [event for event in ran.events._events[THREAD] if event["event_type"] == "llm.error"]
+    assert [event["content"] for event in stored] == [cls]
+    assert "administrators_only" not in stored[0]["metadata"]
+    assert [event["content"] for event in person_view_of_run_events(stored, get_app_config())] == [cls]
+
+
+def test_a_failure_the_rows_next_key_answered_for_is_an_administrators_alone(rows):  # noqa: F811
+    from deerflow.models.call_failures import person_view_of_run_events
+
+    rows.hold(key("co", 1))
+    rows.stand_in.fail(SIGNED_KEY, **LIMIT_SIGN)
+
+    ran = run(graph("signed-model"))
+
+    assert ran.record.status == RunStatus.success
+    assert rows.stand_in.keys_asked() == [SIGNED_KEY, secret("co")]
+    stored = [event for event in ran.events._events[THREAD] if event["event_type"] == "llm.error"]
+    assert [(event["content"], event["metadata"].get("administrators_only")) for event in stored] == [("limit_reached", True)]
+    assert person_view_of_run_events(stored, get_app_config()) == []
 
 
 @pytest.mark.parametrize("line", ["stand-in", "another-companys-key", "keys-alone"])
@@ -483,6 +527,7 @@ def test_a_bug_beside_a_conversation_is_logged_as_text_without_a_masked_key(logg
     told = record.getMessage()
     assert "KeyError" in told and "convert_reply" in told
     assert masked not in told and "WXYZ" not in told
+    assert_in_no_line(caplog.records, masked, "abcd****", "WXYZ")
 
 
 @pytest.mark.parametrize("logger_kind", ["log_failed_call", "deermem"])
@@ -534,9 +579,13 @@ def test_an_integer_code_that_is_no_http_status_is_not_read_as_one(logger_kind, 
 def test_an_integer_code_without_a_body_is_the_codes_own_error(logger_kind, caplog):
     """An integer ``code`` alone, as an application's own errors carry, is no model provider's answer."""
     caplog.set_level(logging.DEBUG)
+    masked = "sk-proj-abcd" + "*" * 24 + "WXYZ"
 
     def save_reply():
-        raise _ClientErrorWithACode(409, None)
+        error = _ClientErrorWithACode(409, None)
+        # The application's own words, quoting a key masked: the traceback printed in the line holds them.
+        error.args = (f"the call failed beside {masked}",)
+        raise error
 
     try:
         save_reply()
@@ -546,6 +595,7 @@ def test_an_integer_code_without_a_body_is_the_codes_own_error(logger_kind, capl
     (line,) = [record.getMessage() for record in _logged_beside_a_conversation(logger_kind, caplog.records)]
     assert "(_ClientErrorWithACode" in line and "Traceback" in line and "save_reply" in line
     assert "HTTP" not in line.splitlines()[0]
+    assert_in_no_line(caplog.records, masked, "abcd****", "WXYZ")
 
 
 @pytest.mark.parametrize("logger_kind", ["log_failed_call", "deermem"])
@@ -561,6 +611,7 @@ def test_a_providers_code_is_logged_without_a_masked_key_and_cut(logger_kind, ca
     assert "HTTP 401" in line and "****" not in line and "abcd" not in line and "bad.key.[key removed].z" in line
     code = line.split("code ", 1)[1].rstrip(")")
     assert len(code) == 64
+    assert_in_no_line(caplog.records, masked, "abcd****", "WXYZ")
 
 
 def _refusing_model(configured):

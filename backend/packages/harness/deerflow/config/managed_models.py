@@ -298,6 +298,8 @@ def merge_managed_models(config: AppConfig) -> AppConfig:
     adds none of them.
     """
     global _cache
+    # The per-field check the company keys' merge keeps its copy by: a field replaced in place is a change.
+    from deerflow.config.company_keys import _fields, _same
     from deerflow.config.company_keys import moved as moved_models
 
     store = ManagedModelStore()
@@ -305,13 +307,14 @@ def merge_managed_models(config: AppConfig) -> AppConfig:
     signature = (str(store.path), get_config_signature(store.path), get_config_signature(store.key_path), moved)
     if signature[1] is None:
         return config
+    fields = _fields(config)
     with _lock:
-        if _cache is not None and _cache[0] is config and _cache[1] == signature:
+        if _cache is not None and _cache[0] is config and _cache[1] == signature and _same(_cache[3], fields):
             return _cache[2]
         yaml_names = {item.name for item in config.models}
         managed = [item.runtime_config() for item in store.list() if item.enabled and item.name not in yaml_names and (item.name, item.revision) not in moved]
         result = config.model_copy(update={"models": [*config.models, *managed]})
         result._models_by_name = {**config._models_by_name, **{item.name: item for item in managed}}
         result._managed_model_names = {item.name for item in managed}
-        _cache = (config, signature, result)
+        _cache = (config, signature, result, fields)
         return result

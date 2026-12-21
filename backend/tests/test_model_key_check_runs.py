@@ -551,18 +551,38 @@ def test_thirty_messages_at_once_wait_for_one_check_and_are_answered(seven_rows,
     assert checked(places) == [SHARED]
 
 
-def test_a_key_still_used_up_gives_every_waiting_message_the_fixed_reply(seven_rows, checks, at):
-    places = seven_rows  # noqa: F811
+def test_a_key_still_used_up_gives_every_waiting_message_the_fixed_reply(seven_rows, slow_checks, at, monkeypatch):
+    import time
+
+    places, checks = seven_rows, slow_checks  # noqa: F811
     _at_limit_again(places, checks, at, NOW)
     at(NOW + timedelta(minutes=10))
+    landed: list[float] = []
+    held_until: list[float] = []
+    send, wait_for_checks = checks.module.send, worker._checked_before_run
+
+    async def timed_send(target, **kwargs):
+        outcome = await send(target, **kwargs)
+        landed.append(time.monotonic())
+        return outcome
+
+    async def timed_wait(ctx, config):
+        done = await wait_for_checks(ctx, config)
+        held_until.append(time.monotonic())
+        return done
+
+    monkeypatch.setattr(checks.module, "send", timed_send)
+    monkeypatch.setattr(worker, "_checked_before_run", timed_wait)
 
     answers = run_many(places, "r3", 30)
+    # Each message held until the slow check had landed, and the pause it doubled is held by then.
+    assert len(landed) == 1 and len(held_until) == 30 and min(held_until) >= landed[0]
+    state = held(KeyRef("provider", "SHARED_KEY"))
+    assert (state.wait, state.due_at) == (20, NOW + timedelta(minutes=30))
     checks.settle()
 
     assert [content(message) for message in answers] == [UNANSWERED] * 30
     assert checked(places) == [SHARED] and sent(places) == []
-    state = held(KeyRef("provider", "SHARED_KEY"))
-    assert (state.wait, state.due_at) == (20, NOW + timedelta(minutes=30))
 
 
 def test_a_silent_recheck_of_a_used_up_key_counts_as_the_same_and_sets_no_model_aside(seven_rows, checks, at, monkeypatch):

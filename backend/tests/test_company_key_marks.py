@@ -35,8 +35,14 @@ def saved_key(id: str, sequence: int, *models: NamedModel, provider: str | None 
 
 
 def own_keys(config, row: str) -> list[str]:
-    """The row's own keys in its line; the other models standing in after them are left out."""
-    return [name for name in config.get_model_config(row).fallbacks if config.row_of(name) == row]
+    """The row's own keys in its line; the other models standing in after them are left out.
+
+    They lead the line: a stand-in mixed in among them fails here.
+    """
+    line = list(config.get_model_config(row).fallbacks)
+    own = [name for name in line if config.row_of(name) == row]
+    assert line[: len(own)] == own
+    return own
 
 
 def with_policy(lists, *names: str) -> None:  # noqa: F811 - the imported fixture

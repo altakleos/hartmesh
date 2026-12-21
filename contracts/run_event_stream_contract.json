@@ -269,7 +269,7 @@
           "error_type": {"type": "string"},
           "status_code": {"type": ["integer", "null"]},
           "class_from": {"enum": ["signs", "general_rules"]},
-          "administrators_only": {"const": true, "description": "Present when the next place in line was another of that model's keys, whichever model it was: the run's event list leaves it out for a person."},
+          "administrators_only": {"const": true, "description": "Present when the call moved on from this failure to another of that model's keys, whichever model it was: the run's event list leaves it out for a person. A failure that ended the call there has none."},
           "request_chars": {"type": "integer", "minimum": 0},
           "request_message_chars": {"type": "integer", "minimum": 0},
           "request_tools_chars": {"type": ["integer", "null"], "minimum": 0},
@@ -278,7 +278,7 @@
         },
         "additionalProperties": true
       },
-      "notes": "Stored as written. GET /threads/{thread_id}/runs/{run_id}/events gives provider and the provider's model id to an administrator's own session alone; any other session reads no provider, and model is the name of the row whose entries, each key's included, call the model under that id, left out when no single row does."
+      "notes": "Stored as written. GET /threads/{thread_id}/runs/{run_id}/events gives provider and the provider's model id to an administrator's own session alone; any other session reads no provider, and model is the name of the row whose entries, each key's included, call the model under that id, left out when no single row does. That session reads error_type as model_failure, never the client's exception class, and a content outside the five classes (an earlier release stored the error's text) as did_not_answer; the page may then hold fewer events than limit."
     },
     {
       "event_type": "llm.stand_in",

@@ -317,14 +317,8 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             if (line := _LINE.get()) is not None:
                 line.otherwise = True
             return super()._classify_error(exc)
-        failure = exc.failure
-        if failure.sign in _SWITCH_AT_ONCE:
-            return False, failure.sign
-        if failure.status in REJECTED_STATUSES:
-            return False, "rejected_request" if exc.asked else _REJECTED_BY_STAND_IN
-        if refused_without_sign(failure, exc.deerflow):
-            return False, _REFUSED_NO_SIGN
-        return exc.deerflow
+        reason = _switch_reason(exc.failure, exc.asked, exc.deerflow)
+        return exc.deerflow if reason is None else (False, reason)
 
     def _max_attempts_for(self, exc: BaseException, reason: str = "transient") -> int:
         if isinstance(exc, ModelCallFailed):
@@ -646,23 +640,36 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
         rest = self.fallback_models if position is None else self.fallback_models[position + 1 :]
         return any(self._switch_ruled_out(findings, getattr(fallback, "name", None)) is None for fallback in rest)
 
-    def _switch_same_model_next(self, request: ModelRequest) -> bool:
-        """Whether the next place left after the called one is another of the called row's keys, for any row.
+    def _switch_same_model_next(self, request: ModelRequest) -> Callable[[BaseException], bool] | None:
+        """While the next place left after the called one is another of the called row's keys, for any
+        row: whether a failure of this call moves on to it (``_switch_moves_on``); else None.
 
-        Decided before the call, so its failure is marked when written: an answer through that next
-        key is that row's own, and the person then reads nothing of the key before it.
+        The next place is found before the call; whether the failure moves on is read from the
+        failure itself, as the journal writes it: an answer through that next key is that row's
+        own, and the person then reads nothing of the key before it. A failure that ends the call
+        (the asked model's own rejection, a refusal no sign explains) is the message's, and is shown.
         """
         position, entry = self._switch_called(request)
         row = self._switch_row(entry)[2]
         if row is None:
-            return False
+            return None
         findings = self._switch_findings(request)
         start = 0 if position is None else position + 1
         for index in range(start, len(self.fallback_models)):
             name = getattr(self.fallback_models[index], "name", None)
             if self._switch_ruled_out(findings, name) is None:
-                return self._switch_row(name)[2] == row
-        return False
+                if self._switch_row(name)[2] != row:
+                    return None
+                return lambda exc: self._switch_moves_on(request, position, entry, exc)
+        return None
+
+    def _switch_moves_on(self, request: ModelRequest, position: int | None, entry: str | None, exc: BaseException) -> bool:
+        """Whether DeerFlow's loop moves on past the failure *exc* of the call to *entry*, rather than ending the call there."""
+        provider_id = self._switch_row(entry)[0]
+        failure = read_failure(exc, provider_named(provider_id), secrets=secrets_of(getattr(request, "model", None)))
+        deerflow = LLMErrorHandlingMiddleware._classify_error(self, exc)
+        reason = _switch_reason(failure, self._switch_is_asked(position, entry), deerflow)
+        return self._can_fallback(deerflow[1] if reason is None else reason)
 
     def _switch_answered(self, request: ModelRequest) -> None:
         """Note the place whose call returned, for the event after DeerFlow's loop."""
@@ -740,6 +747,21 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             "reason": self._switch_findings(request).reason_left(self._switch_row(asked)[2]) or "did_not_answer",
             "message_id": message.id,
         }
+
+
+def _switch_reason(failure: Failure, asked: bool, deerflow: tuple[bool, str]) -> str | None:
+    """The handler's own reason for a failed call, or None where DeerFlow's reading (*deerflow*) stands.
+
+    A sign moves straight to the next place; a rejection (400, 413, 422) ends the call when *asked*
+    (the asked model's own call) and asks the next otherwise; a refusal no sign explains ends it.
+    """
+    if failure.sign in _SWITCH_AT_ONCE:
+        return failure.sign
+    if failure.status in REJECTED_STATUSES:
+        return "rejected_request" if asked else _REJECTED_BY_STAND_IN
+    if refused_without_sign(failure, deerflow):
+        return _REFUSED_NO_SIGN
+    return None
 
 
 def _state_signed(failure: Failure) -> str | None:

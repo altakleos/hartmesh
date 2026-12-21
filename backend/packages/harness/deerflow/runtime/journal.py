@@ -76,6 +76,20 @@ _MAX_RUN_SKILL_SNAPSHOTS = 64
 _MODEL_FAILURES_KEPT = 8
 
 
+def _moves_to_the_same_model(moves_on: Any, error: BaseException) -> bool:
+    """Whether a failed call moves on to another key of its model (``call_failures.SAME_MODEL_NEXT``).
+
+    Never fails the callback: a failure that cannot be read is marked, as before the reading existed.
+    """
+    if not callable(moves_on):
+        return False
+    try:
+        return bool(moves_on(error))
+    except Exception:
+        logger.warning("Whether a failed model call moves on could not be read (%s)", type(error).__name__)
+        return True
+
+
 def _failure_class(error: BaseException, provider_id: str | None = None) -> tuple[str, int | None, str]:
     """The public class and HTTP status of a failed model call, and what it was read with; never fails the callback.
 
@@ -971,8 +985,8 @@ class RunJournal(BaseCallbackHandler):
         cls, status, class_from = _failure_class(error, provider_id)
         self._model_failures.append((error, cls, status))
         metadata = {**(error_metadata or {}), "status_code": status, "class_from": class_from}
-        if started.get("same_model_next"):
-            # Another of this model's keys is next: the run's event list shows this one to administrators alone.
+        if _moves_to_the_same_model(started.get("same_model_next"), error):
+            # The call moves on to another of this model's keys: the run's event list shows this one to administrators alone.
             metadata["administrators_only"] = True
         self._put(
             event_type=LLM_ERROR_EVENT.event_type,
