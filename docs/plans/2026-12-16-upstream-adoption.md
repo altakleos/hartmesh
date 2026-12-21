@@ -398,6 +398,20 @@ its switch event is withheld (13). The line, the states and the probes are the p
 a sync that brings DeerFlow a line of its own must decide which one writes
 `fallbacks`.
 
+### Model administration
+
+Keep the AI models view in `frontend-hm` connected to the administrator
+routes. A change to the active set can move the default and change who
+pays for messages. Test the confirmation flows in `ai-models.spec.ts`
+and company key setup before adopting changes to model selection.
+
+Check that search credentials still use their dedicated editor and that
+the shared catalogue endpoint still serves model setup. The notice in
+Settings uses a separate query with a deadline so an unavailable list
+cannot block the other actions. A save or key check has its own lifecycle.
+Exercise `model-notices.spec.ts` and `search-key.spec.ts` when adapting
+the settings UI.
+
 ### Model selection and answer metadata
 
 Keep the runtime boundary between model preferences and resolved routes.

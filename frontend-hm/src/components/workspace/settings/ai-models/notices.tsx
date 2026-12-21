@@ -74,10 +74,15 @@ export function Notices(props: Props) {
 function useAddOffer(enabled: boolean) {
   const { user } = useAuth();
   const { t } = useI18n();
+  const explanation = useRef<HTMLDivElement>(null);
   const catalog = useQuery({
-    queryKey: ["key-providers", user?.id],
+    queryKey: ["key-providers", user?.id, "notice"],
     enabled,
-    queryFn: ({ signal }) => loadKeyProviders(signal),
+    // A paused query would never start the deadline, even on manual retry.
+    networkMode: "always",
+    // An optional lookup must eventually yield to the recovery controls.
+    queryFn: ({ signal }) =>
+      loadKeyProviders(AbortSignal.any([signal, AbortSignal.timeout(20_000)])),
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -92,15 +97,19 @@ function useAddOffer(enabled: boolean) {
   const feedback =
     enabled &&
     (catalog.isError ? (
-      <div role="alert">
-        <p>{t.aiModels.load.failed}</p>
+      <div role="alert" className="space-y-2">
         <Button
           type="button"
           variant="outline"
-          onClick={() => void catalog.refetch()}
+          className="h-auto max-w-full [overflow-wrap:anywhere] whitespace-normal"
+          onClick={() => {
+            explanation.current?.focus({ preventScroll: true });
+            void catalog.refetch();
+          }}
         >
           {t.aiModels.load.retry}
         </Button>
+        <p>{t.aiModels.load.failed}</p>
       </div>
     ) : (
       placingActions && (
@@ -109,7 +118,7 @@ function useAddOffer(enabled: boolean) {
         </p>
       )
     ));
-  return { offer, feedback, placingActions };
+  return { offer, feedback, placingActions, explanation };
 }
 
 function Issue(
@@ -137,7 +146,7 @@ function Issue(
   const gone = kind === "model_gone";
   const chosen =
     gone && models.rows.some((r) => r.default && item.models?.includes(r.name));
-  const { offer, feedback, placingActions } = useAddOffer(
+  const { offer, feedback, placingActions, explanation } = useAddOffer(
     !!item.nobody_can_reply &&
       !restricted &&
       !models.keys.length &&
@@ -222,7 +231,17 @@ function Issue(
   const button = "h-auto max-w-full whitespace-normal [overflow-wrap:anywhere]";
   return (
     <Notice title={text.title} failed={kind === "company_key_refused"}>
-      <div>
+      <div
+        ref={explanation}
+        tabIndex={item.nobody_can_reply ? -1 : undefined}
+        className={
+          item.nobody_can_reply
+            ? "min-h-[var(--control-target-size)]"
+            : undefined
+        }
+      >
+        {/* After a retry, leave text under the pointer, never another action. */}
+        {feedback}
         {paragraphs.map((paragraph, i) => (
           <p
             key={i}
@@ -234,7 +253,6 @@ function Issue(
           </p>
         ))}
       </div>
-      {feedback}
       {!placingActions && (
         <div className="flex flex-wrap items-center gap-2">
           {link && (

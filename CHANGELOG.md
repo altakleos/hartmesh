@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Models
 
 - AI models now shows active service problems and lets administrators recheck them. The chat composer links administrators to the affected settings. Dismissing a warning leaves conversations unchanged.
+- If the supplier list stalls, administrators can still check the affected model and reach support. Web search credentials have a separate editor.
 - Administrators can turn models on or off, select a default and inspect recent use. The model list marks the default and flags temporary outages. A chat can keep its saved preference while another available model handles the request.
 - Chat remembers the model you choose. Changing a different preference in an older tab leaves your newer model choice intact.
 - When another model handles a reply, the conversation identifies it. Shared copies, downloads and messaging apps keep that explanation. You can retry a failed message without losing a draft.
