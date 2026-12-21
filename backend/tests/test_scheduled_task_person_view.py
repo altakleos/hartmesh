@@ -90,7 +90,7 @@ def test_every_error_the_tasks_page_tells_in_its_own_words_passes():
     import json
     from pathlib import Path
 
-    from app.gateway.scheduled_task_person_view import known_error
+    from app.gateway.person_view_of_errors import known_error
 
     contract = json.loads((Path(__file__).resolve().parents[2] / "contracts/scheduled_goal_notes_contract.json").read_text(encoding="utf-8"))
     pinned = [

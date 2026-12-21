@@ -155,6 +155,14 @@ def sentence(cls: str, model: str | None) -> str:
     return UNANSWERED
 
 
+_REJECTED = re.compile("[^\n]{1,200}".join(re.escape(part) for part in NOT_ACCEPTED.split("{model}")))
+
+
+def is_sentence(text: object) -> bool:
+    """Whether *text* is one of the sentences ``sentence`` writes."""
+    return isinstance(text, str) and (text == UNANSWERED or bool(_REJECTED.fullmatch(text)))
+
+
 def public_class(failure: Failure, deerflow: tuple[bool, str]) -> str:
     """The class of a failure, from its sign or, without one, from its status and DeerFlow's reading."""
     if failure.sign:

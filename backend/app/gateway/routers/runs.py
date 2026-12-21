@@ -15,8 +15,9 @@ from fastapi.responses import StreamingResponse
 from app.gateway.agent_conversations import admit_run, offers_synths, require_conversation
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge
-from app.gateway.hidden_context import hide_context
+from app.gateway.hidden_context import administrator_session, hide_context
 from app.gateway.pagination import trim_run_message_page
+from app.gateway.person_view_of_errors import person_view_of_run_error
 from app.gateway.refusals import SynthUnavailable
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.services import (
@@ -86,7 +87,7 @@ async def stateless_wait(body: RunCreateRequest, request: Request) -> dict:
     await require_conversation(request, thread_id)
 
     if completed and record.status == RunStatus.error:
-        return serialize_wait_run_status(record)
+        return serialize_wait_run_status(record, administrator=administrator_session(request))
 
     if completed:
         state = None
@@ -106,7 +107,7 @@ async def stateless_wait(body: RunCreateRequest, request: Request) -> dict:
         if state is not None:
             return hide_context(request, thread_id, state)
 
-    return {"status": record.status.value, "error": record.error}
+    return {"status": record.status.value, "error": person_view_of_run_error(record.error, administrator=administrator_session(request))}
 
 
 # ---------------------------------------------------------------------------

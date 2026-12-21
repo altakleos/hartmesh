@@ -1,11 +1,12 @@
-"""What a person reads of a scheduled task's stored errors.
+"""What a person reads of a run's and a scheduled task's stored errors.
 
-A scheduled run's ``error`` (and the task's ``last_error``) is copied from the run record. The host
-writes fixed notes there that the tasks page tells in its own words. Anything else is an error's own
-text: a failed model call's, in an earlier release (the model provider's words, which can quote a
-masked key), and an error of the code around a run, still. A session other than an administrator's
-reads the host's notes and the product's model sentences as written, and any other error as none,
-which the page tells as a failure it cannot explain. The stored rows are unchanged.
+A run record's ``error`` is read by the console's run list and a waited run's response; a scheduled
+run's ``error`` (and the task's ``last_error``) is copied from it. The host writes fixed notes there
+that the pages tell in their own words. Anything else is an error's own text: a failed model call's,
+in an earlier release (the model provider's words, which can quote a masked key), and an error of
+the code around a run, still. A session other than an administrator's reads the host's notes and
+the product's model sentences as written, and any other error as none, which the tasks page tells
+as a failure it cannot explain. The stored rows are unchanged.
 """
 
 from __future__ import annotations
@@ -14,8 +15,12 @@ import re
 from typing import Any
 
 from app.gateway.hidden_context import administrator_session
-from deerflow.models.call_failures import CLASSES, NOT_ACCEPTED, sentence
+from deerflow.models.call_failures import CLASSES, is_sentence, sentence
 from deerflow.persistence.scheduled_task_runs.finalization import AGENT_STOP_LAST_ERROR_PREFIX, AUTO_PAUSE_LAST_ERROR, STOPPED_EARLY_ERROR, STOPPED_EARLY_ERRORS
+from deerflow.runtime.runs.delivery import DELIVERY_INCOMPLETE_ERROR, DELIVERY_SCAN_INCOMPLETE_ERROR
+from deerflow.runtime.runs.manager import LEASE_ORPHAN_RECOVERY_ERROR, STARTUP_ORPHAN_RECOVERY_ERROR
+from deerflow.runtime.runs.terminal import UNCONFIRMED_ERROR
+from deerflow.runtime.runs.worker import FIXED_RUN_ERRORS, STEP_LIMIT_ERROR_PREFIX
 from deerflow.scheduler import host_notes
 from deerflow.scheduler.schedules import UNSCHEDULABLE_ERROR_PREFIX
 
@@ -33,21 +38,27 @@ _NOTES = frozenset(
         AUTO_PAUSE_LAST_ERROR,
         # What the product writes for a failed model call that names no model.
         *(sentence(cls, None) for cls in CLASSES),
+        # The run's own notes.
+        *FIXED_RUN_ERRORS,
+        DELIVERY_INCOMPLETE_ERROR,
+        DELIVERY_SCAN_INCOMPLETE_ERROR,
+        STARTUP_ORPHAN_RECOVERY_ERROR,
+        LEASE_ORPHAN_RECOVERY_ERROR,
+        UNCONFIRMED_ERROR,
     }
 )
 # The run-time bound writes "the task did not finish within {duration}; ..." (``app/scheduler/run_time_bound.py``).
-_PREFIXES = (AGENT_STOP_LAST_ERROR_PREFIX, UNSCHEDULABLE_ERROR_PREFIX, "the task did not finish within ")
+# A step-limit stop lists the outputs the run made and never presented; chat apps relay it.
+_PREFIXES = (AGENT_STOP_LAST_ERROR_PREFIX, UNSCHEDULABLE_ERROR_PREFIX, "the task did not finish within ", STEP_LIMIT_ERROR_PREFIX)
 # Goal outcomes and check failures: lowercase codes (``scheduled_task_access._REASON_CODE``).
 _REASON_CODE = re.compile(r"[a-z_]+(:[a-z_]+)?")
 # The run of a conversation that is gone, as the tasks page reads it (``core/scheduled-tasks/failure.ts``).
 _CONVERSATION_GONE = re.compile(r"(?:(?:target |reuse |originating )?conversation|(?:target |reuse )?thread(?: [a-z0-9_-]+)?) (?:is missing|not found|no longer exists)", re.IGNORECASE)
-# The product's sentence for a rejection, which names the model.
-_REJECTED = re.compile("[^\n]{1,200}".join(re.escape(part) for part in NOT_ACCEPTED.split("{model}")))
 
 
 def known_error(error: str) -> bool:
     """Whether *error* is one the host writes, which says nothing of what an error held."""
-    return error in _NOTES or error.startswith(_PREFIXES) or bool(_REASON_CODE.fullmatch(error) or _CONVERSATION_GONE.fullmatch(error) or _REJECTED.fullmatch(error))
+    return error in _NOTES or error.startswith(_PREFIXES) or is_sentence(error) or bool(_REASON_CODE.fullmatch(error) or _CONVERSATION_GONE.fullmatch(error))
 
 
 def _error(error: Any) -> Any:
@@ -70,3 +81,8 @@ def person_view_of_runs(request, runs: Any) -> Any:
     if administrator_session(request) or not isinstance(runs, list):
         return runs
     return [{**run, "error": _error(run["error"])} if isinstance(run, dict) and "error" in run else run for run in runs]
+
+
+def person_view_of_run_error(error: str | None, *, administrator: bool) -> str | None:
+    """A run record's ``error`` as a session reads it: as stored for an administrator."""
+    return error if administrator else _error(error)

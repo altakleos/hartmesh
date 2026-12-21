@@ -1975,10 +1975,13 @@ POST   /api/scheduled-tasks/preview-cron
 and each run's `error` in these responses hold, for any session but an
 administrator's own, only what the host writes (the notes and codes in
 `contracts/scheduled_goal_notes_contract.json`, a gone conversation, and the
-product's sentences for a failed model call); any other error, an error's own
-text, reads as `null`, and the tasks page tells it as a failure it cannot
-explain. An earlier release stored a failed model call's text there. The
-stored rows are unchanged (`app/gateway/scheduled_task_person_view.py`).
+product's sentences for a failed model call, and the run's own fixed notes);
+any other error, an error's own text, reads as `null`, and the tasks page
+tells it as a failure it cannot explain. An earlier release stored a failed
+model call's text there. The stored rows are unchanged
+(`app/gateway/person_view_of_errors.py`). The console's run list and a
+waited run's `error` follow the same rule; a waited run's
+`__error__.message` then reads "Run failed.".
 
 For one-time `schedule_spec.run_at` and `end_at` without an offset, a local time
 skipped by a timezone clock change is rejected: `422 invalid_schedule` for
