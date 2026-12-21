@@ -2412,6 +2412,8 @@ downgrade restores that backup.
 
 Operators can inspect [model provider descriptions](deploy/compose/README.md#model-provider-catalogue) with `cn pack`. Adding a description does not change which models answer.
 
+The [search catalogue](deploy/compose/README.md#search-catalogue) describes the nine search integrations shipped in the Compose bundle. Reading a description runs no search and sends no key.
+
 Without an installed service pack, Connections has no listed services. **Add by address** still works. Operators can check the current pack or a candidate with `cn pack`. For catalogue services, an operator can inspect the installation with
 `python -m app.connections.cli status` or list the services with
 `python -m app.connections.cli services` from the Gateway's backend directory.

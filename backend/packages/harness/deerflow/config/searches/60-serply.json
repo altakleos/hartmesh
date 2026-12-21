@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "id": "serply",
+  "name": "Serply",
+  "picture": null,
+  "verified": null,
+  "key": {
+    "settings": [
+      "SERPLY_API_KEY"
+    ],
+    "starts_with": [],
+    "found": {
+      "en": "Get an API key from your Serply account.",
+      "zh": "请从您的 Serply 账户获取 API 密钥。"
+    },
+    "page": null
+  },
+  "check": {
+    "address": "https://api.serply.io/v1/search/",
+    "key_in": "x-api-key"
+  },
+  "tools": [
+    {
+      "name": "web_search",
+      "use": "deerflow.community.serply.tools:web_search_tool",
+      "max_results": 5,
+      "max_item_bytes": 16384,
+      "max_total_bytes": 65536
+    }
+  ],
+  "signs": {}
+}

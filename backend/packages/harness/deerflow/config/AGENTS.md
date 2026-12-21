@@ -414,6 +414,14 @@ a model call), then the general 401/404 rules for each kind it has none of. `cn 
 `provider_keys.discovery.Destination.discover`, the public-only paginated
 listing administrators' key checks use.
 
+### Search catalogue
+
+`search_catalog.load_searches` returns an isolated snapshot. Only the trusted
+JSON in `searches/` defines callable adapters and supported tool options.
+Keep it equivalent to the Compose fragments in `tests/test_search_catalog.py`.
+Validate pack files without imports or network requests. Key-state matching
+uses only the entry's explicit signs, independent of transport logging.
+
 ### Web model provider presets
 
 The five exact OpenAI GPT-6 IDs (`OPENAI_GPT6_MODELS`) explicitly select Responses:

@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "id": "tavily",
+  "name": "Tavily",
+  "picture": null,
+  "verified": null,
+  "key": {
+    "settings": [
+      "TAVILY_API_KEY"
+    ],
+    "starts_with": [],
+    "found": {
+      "en": "Get an API key from your Tavily account.",
+      "zh": "请从您的 Tavily 账户获取 API 密钥。"
+    },
+    "page": null
+  },
+  "check": {
+    "address": "https://api.tavily.com/search",
+    "key_in": "bearer"
+  },
+  "tools": [
+    {
+      "name": "web_search",
+      "use": "deerflow.community.tavily.tools:web_search_tool",
+      "max_results": 5
+    }
+  ],
+  "signs": {}
+}
