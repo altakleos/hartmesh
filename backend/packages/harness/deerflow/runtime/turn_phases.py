@@ -1453,6 +1453,11 @@ def sse_frame_carries_assistant_text(event: object, data: object) -> bool:
         return False
     if str(message.get("type", "")) not in _ASSISTANT_MESSAGE_TYPES:
         return False
+    # A terminal notice can arrive as a separate AI message even when
+    # every attempt ended before the model returned any answer text.
+    extra = message.get("additional_kwargs")
+    if isinstance(extra, dict) and extra.get("deerflow_error_fallback") is True and extra.get("error_type") == "model_failure":
+        return False
     content = message.get("content")
     if isinstance(content, str):
         return bool(content.strip())
