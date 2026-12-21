@@ -120,7 +120,8 @@ See [GitHub's merge queue semantics](https://docs.github.com/en/repositories/con
    job: **Stop at the first failed job** cancels the rest of the run, so the
    other jobs show as cancelled and only the one it names needs reading.
    That job holds one runner while the others run, and ends when the gate
-   job appears.
+   job appears. A job still running ten minutes after one of its steps
+   failed, such as one whose runner lost contact, counts as failed too.
    Inspect that run, resolve the failure and renew review for any changed
    head before requeueing.
 4. After merge, inspect **Main checks and backend regression** for that commit.

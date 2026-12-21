@@ -144,6 +144,8 @@ def test_a_queue_entry_leaves_at_its_first_failed_job():
     assert "fail-fast" not in workflow["jobs"]["gate"]["needs"]
     (step,) = watcher["steps"]
     assert step["env"]["SELF"] == watcher["name"] and "uses" not in step
+    # A forced cancel bypasses always(), so the gate might never report and the queue would wait hours for the check.
+    assert "force-cancel" not in step["run"]
     assert "actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" in step["run"]
     assert 'gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"' in step["run"]
     # The cancelled run fails the required check, which runs whatever happens to the others.
@@ -178,9 +180,9 @@ cat "$STATE/look-$n"
         encoding="utf-8",
     )
     fake.chmod(0o755)
-    env = {**os.environ, **step["env"], "PATH": f"{fake.parent}:{os.environ['PATH']}", "STATE": str(state), "INTERVAL": "0", "GITHUB_STEP_SUMMARY": str(tmp_path / "summary")}
-    env |= {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"}
-    result = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True, timeout=60, check=False)
+    settings = {**os.environ, **step["env"], "PATH": f"{fake.parent}:{os.environ['PATH']}", "STATE": str(state), "INTERVAL": "0", "GITHUB_STEP_SUMMARY": str(tmp_path / "summary")}
+    settings |= {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"}
+    result = subprocess.run(["bash", "-e", "-c", step["run"]], env=settings, capture_output=True, text=True, timeout=60, check=False)
 
     def counted(name):
         return int((state / name).read_text()) if (state / name).exists() else 0
@@ -217,6 +219,82 @@ def test_the_watcher_tries_again_after_an_error_and_gives_up_when_errors_persist
     result, looks, cancels = watch(tmp_path / "b", [None] * 40)
     # A watcher that cannot see the jobs must not hold a runner, or fail a run that passed.
     assert (result.returncode, cancels) == (0, 0) and looks < 40
+
+
+def test_a_job_still_running_ten_minutes_after_a_failed_step_counts_as_failed(tmp_path):
+    # A runner that lost contact after a failed step left its job open for 45 minutes.
+    lost = ("compose-instances / Compose bundle (chat-recovery)", "in_progress", "", "600")
+    result, looks, cancels = watch(tmp_path, [[SELF, PASSED, RUNNING], [SELF, RUNNING, lost], [SELF]])
+    assert (result.returncode, looks, cancels) == (0, 2, 1), result.stderr
+    assert "Compose bundle (chat-recovery) (a step failed 600s ago and the job has not ended)" in (tmp_path / "summary").read_text(encoding="utf-8")
+    # Ages are compared as numbers, not text.
+    (tmp_path / "long").mkdir()
+    result, looks, cancels = watch(tmp_path / "long", [[SELF, RUNNING, (*lost[:3], "2700")], [SELF]])
+    assert (result.returncode, looks, cancels) == (0, 1, 1), result.stderr
+
+
+def test_a_failed_step_inside_the_grace_or_in_a_job_that_passed_cancels_nothing(tmp_path):
+    # A step that may fail lets its job go on, and that job ends soon after.
+    recent = ("backend-unit-tests / backend-unit-tests (2)", "in_progress", "", "599")
+    allowed = ("scope / Classify PR paths", "completed", "success", "4000")
+    result, looks, cancels = watch(tmp_path, [[SELF, recent, allowed], [SELF, PASSED, allowed, ("Queue gate", "queued", "")], [SELF]])
+    assert (result.returncode, looks, cancels) == (0, 2, 0), result.stderr
+
+
+def test_every_step_that_may_fail_ends_its_job_soon_after():
+    # The watcher counts a job as failed ten minutes after a failed step. A step that
+    # may fail lets its job go on, so each one must sit where its job ends soon after.
+    places = set()
+    for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+        for name, job in (yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}).items():
+            for step in job.get("steps") or []:
+                if "continue-on-error" in step:
+                    places.add((path.name, name, step.get("name") or step.get("uses", "").split("@")[0]))
+    for path in sorted((ROOT / ".github/actions").glob("**/action.y*ml")):
+        for step in (yaml.safe_load(path.read_text(encoding="utf-8")).get("runs") or {}).get("steps") or []:
+            assert "continue-on-error" not in step, path
+    # The watcher needs scope, so scope has ended before the watcher looks.
+    assert places == {
+        ("pr-check-scope.yml", "scope", "actions/checkout"),
+        ("backend-unit-tests.yml", "backend-unit-tests", "Report backend test time by area"),
+    }, "a new continue-on-error step must end its job within seconds, or the watcher cancels the run"
+    unit = yaml.safe_load((ROOT / ".github/workflows/backend-unit-tests.yml").read_text(encoding="utf-8"))["jobs"]["backend-unit-tests"]["steps"]
+    assert unit[-1]["name"] == "Report backend test time by area"
+
+
+def test_the_job_list_gives_the_age_of_each_jobs_first_failed_step(tmp_path):
+    # The same filter, run by jq over a job list shaped like the API's.
+    workflow = yaml.load((ROOT / ".github/workflows/pr-gate.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    (step,) = workflow["jobs"]["fail-fast"]["steps"]
+    query = re.search(r"--jq '(.*?)'\);", step["run"], re.S).group(1)
+    jobs = {
+        "jobs": [
+            {
+                "name": "lost",
+                "status": "in_progress",
+                "conclusion": None,
+                "steps": [
+                    {"conclusion": "success", "completed_at": "2026-12-21T00:32:41Z"},
+                    {"conclusion": "failure", "completed_at": "2026-12-21T00:33:22Z"},
+                    {"conclusion": "failure", "completed_at": "2026-12-21T00:35:00Z"},
+                    {"conclusion": None, "completed_at": None},
+                ],
+            },
+            {"name": "fine", "status": "in_progress", "conclusion": None, "steps": [{"conclusion": "success", "completed_at": "2026-12-21T00:32:41.000Z"}]},
+            {"name": "queued", "status": "queued", "conclusion": None, "steps": []},
+            {"name": "fraction", "status": "completed", "conclusion": "failure", "steps": [{"conclusion": "failure", "completed_at": "2026-12-21T00:40:00.123Z"}]},
+            # A date the filter cannot read only leaves the age out; the other columns still come.
+            {"name": "odd", "status": "in_progress", "conclusion": None, "steps": [{"conclusion": "failure", "completed_at": "not a date"}]},
+        ]
+    }
+    result = subprocess.run(["jq", "-r", query], input=json.dumps(jobs), capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    rows = [line.split("\t") for line in result.stdout.splitlines()]
+    assert [row[:3] for row in rows] == [["lost", "in_progress", ""], ["fine", "in_progress", ""], ["queued", "queued", ""], ["fraction", "completed", "failure"], ["odd", "in_progress", ""]]
+    assert rows[1][3] == rows[2][3] == rows[4][3] == ""
+    lost, fraction = int(rows[0][3]), int(rows[3][3])
+    # jq reads the clock once per row, so the two ages can straddle a second.
+    assert lost > 0 and lost - fraction in (397, 398)
 
 
 def test_full_gate_rejects_missing_jobs_or_invalid_scope(gate):

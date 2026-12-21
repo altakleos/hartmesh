@@ -143,6 +143,17 @@ jobs:
     # instead of after the last one. This job can only cancel the run, which
     # fails the gate. It is never required, and a watcher that breaks does not
     # change the run's conclusion, which main reads to reuse the result.
+    #
+    # A job still running ten minutes after one of its steps failed counts as
+    # failed too. On 2026-12-21 a runner lost contact after a failed step, and
+    # GitHub closed that job 45 minutes later; until then the queue waited.
+    # The only step that may fail (continue-on-error) in a job this watcher
+    # sees running is the last step of a unit job, which ends seconds later.
+    # GitHub ends a job marked for cancellation that is still running five
+    # minutes after the cancel, whether or not its runner answers (Workflow
+    # cancellation reference). A forced cancel is not used: it bypasses
+    # always(), so the gate job might never report and leave the queue
+    # waiting for the check's four-hour limit. That has not been tried.
     name: Stop at the first failed job
     needs: scope
     if: github.event_name == 'merge_group'
@@ -159,16 +170,20 @@ jobs:
           GATE: Queue gate
           INTERVAL: '10'
           LIMIT: '6600'
+          GRACE: '600'
         run: |
           errors=0
           while (( SECONDS < LIMIT && errors < 30 )); do
             if jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
-                 --jq '.jobs[] | [.name, .status, .conclusion // ""] | @tsv'); then
+                 --jq '.jobs[] | [.name, .status, .conclusion // "",
+                   ([.steps[]? | select(.conclusion == "failure" and .completed_at != null) | (.completed_at | sub("\\.[0-9]+"; "") | fromdateiso8601)?] | min
+                    | if . == null then "" else (now - . | floor | tostring) end)] | @tsv'); then
               errors=0
               # The gate job appears when every other job is done. Leave before
               # it ends: main reuses this run's result only once the run closes.
               if awk -F'\t' '$1 == ENVIRON["GATE"] { found = 1 } END { exit !found }' <<< "$jobs"; then exit 0; fi
-              failed=$(awk -F'\t' '$1 != ENVIRON["SELF"] && $2 == "completed" && $3 != "success" && $3 != "skipped" && $3 != "neutral" { print $1 " (" $3 ")" }' <<< "$jobs")
+              failed=$(awk -F'\t' '$1 != ENVIRON["SELF"] && $2 == "completed" && $3 != "success" && $3 != "skipped" && $3 != "neutral" { print $1 " (" $3 ")" }
+                $1 != ENVIRON["SELF"] && $2 != "completed" && $4 != "" && $4 + 0 >= ENVIRON["GRACE"] + 0 { print $1 " (a step failed " $4 "s ago and the job has not ended)" }' <<< "$jobs")
               if [[ -n "$failed" ]]; then
                 echo 'Cancelling the run at the first failed job:'
                 echo "$failed"
