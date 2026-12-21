@@ -1,5 +1,6 @@
 import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
+import { aiModelsEn } from "./ai-models-en";
 import { chatModelsEn } from "./chat-models-en";
 import { connectionsEn } from "./connections-en";
 import type { Translations } from "./types";
@@ -12,6 +13,7 @@ export function createEnUS(product: string): Translations {
       ? `Chats work without files until ${provider} has fixed this.`
       : "Chats work without files until this is fixed.";
   return {
+    aiModels: aiModelsEn,
     chatModels: chatModelsEn,
     connections: connectionsEn,
     people: {

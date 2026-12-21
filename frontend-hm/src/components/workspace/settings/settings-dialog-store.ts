@@ -82,14 +82,17 @@ export function onSettingsPopState() {
 
 export function syncSettingsLocation() {
   const raw = new URL(window.location.href).searchParams.get("settings");
+  // Old addresses of renamed sections keep working.
   const section =
     raw === "tools"
       ? "connections"
-      : raw === "list" || isSettingsSection(raw)
-        ? raw
-        : raw
-          ? "account"
-          : "list";
+      : raw === "providerKeys"
+        ? "aiModels"
+        : raw === "list" || isSettingsSection(raw)
+          ? raw
+          : raw
+            ? "account"
+            : "list";
   const open = raw !== null;
   const search = new URL(location.href).searchParams;
   const app =

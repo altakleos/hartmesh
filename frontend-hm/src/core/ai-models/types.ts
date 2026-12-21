@@ -1,0 +1,123 @@
+import { z } from "zod";
+
+/** Validate the entire model list before rendering any controls. */
+
+const id = z.union([z.string(), z.number()]).transform(String);
+
+export const askedSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("provider") }),
+  z.object({
+    kind: z.literal("company"),
+    key: id,
+    model_provider: z.string().nullable(),
+  }),
+]);
+
+export const modelRowSchema = z.object({
+  name: z.string(),
+  display_name: z.string().nullable(),
+  model_provider: z.string().nullable(),
+  logo: z.object({ picture: z.string().nullable(), letter: z.string() }),
+  asked: z.array(askedSchema),
+  on: z.boolean(),
+  switched_off: z
+    .object({ by: z.string().nullable(), at: z.string().nullable() })
+    .nullable(),
+  default: z.boolean(),
+  answering: z.boolean(),
+  people_last_30_days: z.number().int().nonnegative(),
+  custom_agents: z.number().int().nonnegative(),
+  subagents: z.number().int().nonnegative(),
+});
+
+export const keyStateSchema = z.enum([
+  "needs_replacing",
+  "refused",
+  "at_limit",
+  "turns_away",
+  "unused",
+  "not_answering",
+  "working",
+]);
+
+// The notices are read whole by a later screen; here only their count.
+const noticeSchema = z.looseObject({
+  id: z.string(),
+  kind: z.string(),
+  asks: z.boolean(),
+});
+
+export const modelProviderSchema = z.object({
+  name: z.string(),
+  picture: z.string().nullable(),
+  letter: z.string(),
+});
+
+export const aiModelsSchema = z.object({
+  rows: z.array(modelRowSchema),
+  default: z
+    .object({
+      name: z.string().nullable(),
+      source: z.string().nullable(),
+      by: z.string().nullable(),
+      at: z.string().nullable(),
+      answering: z.boolean(),
+      answered_by: z.string().nullable(),
+    })
+    .nullable(),
+  switched_on: z.number().int().nonnegative(),
+  asks_for_administrator: z.boolean(),
+  keys: z.array(
+    z.object({
+      id,
+      state: keyStateSchema,
+      people_last_30_days: z.number().int().nonnegative(),
+      custom_agents: z.number().int().nonnegative(),
+      subagents: z.number().int().nonnegative(),
+    }),
+  ),
+  provider_keeps_keys: z.boolean(),
+  problem: z.string().nullable(),
+  notices: z.array(noticeSchema),
+  model_providers: z.record(z.string(), modelProviderSchema),
+});
+
+export const summarySchema = z.object({
+  switched_on: z.number().int().nonnegative(),
+  asks_for_administrator: z.boolean(),
+  notices: z.array(noticeSchema),
+});
+
+/** `GET /api/company-model-keys`: only what the page reads from it. */
+export const companyKeysSchema = z.object({
+  keys: z.array(
+    z.object({
+      id,
+      provider: z.string().nullable(),
+      address: z.string().nullable(),
+      last_four: z.string().nullable(),
+    }),
+  ),
+  provider_managed: z.boolean(),
+  problem: z.string().nullable(),
+});
+
+/** `GET /api/provider-keys`, for the web search keys only. */
+export const searchKeysSchema = z.object({
+  providers: z.array(
+    z.object({
+      provider: z.string(),
+      kind: z.enum(["models", "tools"]),
+      source: z.enum(["product", "environment", "none"]),
+    }),
+  ),
+});
+
+export type Asked = z.infer<typeof askedSchema>;
+export type ModelRow = z.infer<typeof modelRowSchema>;
+export type AIModels = z.infer<typeof aiModelsSchema>;
+export type ModelProvider = z.infer<typeof modelProviderSchema>;
+export type Summary = z.infer<typeof summarySchema>;
+export type CompanyKeys = z.infer<typeof companyKeysSchema>;
+export type CompanyKey = CompanyKeys["keys"][number];
+export type KeyState = z.infer<typeof keyStateSchema>;

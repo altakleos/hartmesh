@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
 
+import { read } from "../fixtures/ai-models";
+
+import { mockAIModels } from "./utils/ai-models";
 import { chooseConversationAction } from "./utils/conversation-menu";
 import {
   handleRunStream,
@@ -121,6 +124,8 @@ test("preserves an empty-catalog draft and sends it after a key save refreshes m
       json: { models: enabled ? [first] : [], token_usage: { enabled: false } },
     }),
   );
+  // No model yet: "AI models" leads to the company's keys from its notice.
+  await mockAIModels(page, { read: read([]) });
   const status = () => ({
     available: true,
     refusal: null,
@@ -164,6 +169,7 @@ test("preserves an empty-catalog draft and sends it after a key save refreshes m
   // Settings and the restored draft share the mounted model observer.
   await page.goto("/workspace/chats/new?settings=providerKeys");
   const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Add a key", exact: true }).click();
   await dialog.getByRole("button", { name: "Add key", exact: true }).click();
   await dialog.getByLabel("OpenAI key").fill("SYNTHETIC-TEST-KEY");
   await dialog.getByRole("button", { name: "Test key", exact: true }).click();

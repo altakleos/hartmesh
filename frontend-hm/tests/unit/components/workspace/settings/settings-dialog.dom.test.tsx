@@ -58,6 +58,7 @@ rs.mock("@/core/features/hooks", () => ({
     localSkillManagement: presentation.localSkillManagement,
   }),
   useTelegram: () => ({ known: channels.telegramKnown }),
+  useFeatures: () => ({ data: undefined }),
 }));
 
 rs.mock("@/core/channels/hooks", () => ({

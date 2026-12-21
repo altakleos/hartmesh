@@ -1,0 +1,646 @@
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+
+/**
+ * The AI models section against a mocked gateway: the first screen, its
+ * switches and questions, the default model screen and the load states.
+ */
+const gateway = rs.hoisted(() => ({
+  role: "admin",
+  provider: "Northwind Hosting" as string | null,
+  read: null as unknown,
+  keys: [] as unknown[],
+  search: [] as unknown[],
+  failRead: 0,
+  hangRead: false,
+  reads: 0,
+  sent: [] as { route: string; body: unknown }[],
+  refuse: null as null | { code: string; status: number },
+}));
+
+rs.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: { id: "u1", system_role: gateway.role } }),
+}));
+rs.mock("@/core/features/hooks", () => ({
+  useBranding: () => ({ providerName: gateway.provider }),
+  useFeatures: () => ({ data: false }),
+}));
+rs.mock("@/components/workspace/settings/provider-keys-section", () => ({
+  ProviderKeysSection: ({ kind }: { kind?: string }) => (
+    <p>Keys of kind {kind}</p>
+  ),
+  providerName: (id: string) => ({ exa: "Exa" })[id] ?? id,
+}));
+rs.mock("@/core/ai-models/api", () => {
+  class AIModelsRefusal extends Error {
+    constructor(
+      readonly code: string,
+      readonly status: number,
+    ) {
+      super(code);
+    }
+  }
+  const answer = async (route: string, body: unknown) => {
+    gateway.sent.push({ route, body });
+    if (gateway.refuse) {
+      const { code, status } = gateway.refuse;
+      gateway.refuse = null;
+      throw new AIModelsRefusal(code, status);
+    }
+  };
+  return {
+    AIModelsRefusal,
+    loadAIModels: async () => {
+      gateway.reads++;
+      if (gateway.hangRead) return new Promise(() => undefined);
+      if (gateway.failRead) {
+        gateway.failRead--;
+        throw new AIModelsRefusal("", 503);
+      }
+      const { aiModelsSchema } = await import("@/core/ai-models/types");
+      return aiModelsSchema.parse(gateway.read);
+    },
+    loadCompanyKeys: async () => ({
+      keys: gateway.keys,
+      provider_managed: false,
+      problem: null,
+    }),
+    loadSearchKeys: async () => ({ providers: gateway.search }),
+    loadSummary: async () => ({
+      switched_on: 1,
+      asks_for_administrator: false,
+      notices: [],
+    }),
+    switchModel: (name: string, on: boolean) => answer("switch", { name, on }),
+    chooseDefault: (name: string, from: string | null, pays: boolean) =>
+      answer("default", { name, from, pays }),
+  };
+});
+
+import { AIModelsSection } from "@/components/workspace/settings/ai-models/ai-models-section";
+import { closeAIModelsLayer } from "@/components/workspace/settings/ai-models/layer";
+import { I18nContext } from "@/core/i18n/context";
+import { enUS } from "@/core/i18n/locales/en-US";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
+
+import {
+  key,
+  PROVIDER,
+  read,
+  row,
+  providerOnly,
+  type CompanyKeyFixture,
+} from "../../../../fixtures/ai-models";
+
+const OWN_KEY: CompanyKeyFixture = {
+  id: "k1",
+  provider: "quillworks",
+  address: null,
+  last_four: "AB12",
+};
+
+function show(chinese = false) {
+  const client = new QueryClient();
+  return render(
+    <QueryClientProvider client={client}>
+      <I18nContext.Provider
+        value={{
+          locale: chinese ? "zh-CN" : "en-US",
+          setLocale: () => undefined,
+          t: chinese ? zhCN : enUS,
+        }}
+      >
+        <AIModelsSection />
+      </I18nContext.Provider>
+    </QueryClientProvider>,
+  );
+}
+
+const switchOf = (name: string) => screen.getByRole("switch", { name });
+
+beforeEach(() => {
+  gateway.read = providerOnly();
+});
+
+afterEach(() => {
+  act(() => closeAIModelsLayer());
+  cleanup();
+  rs.useRealTimers();
+  Object.assign(gateway, {
+    role: "admin",
+    provider: "Northwind Hosting",
+    keys: [],
+    search: [],
+    failRead: 0,
+    hangRead: false,
+    reads: 0,
+    sent: [],
+    refuse: null,
+  });
+  window.history.replaceState(null, "", "/");
+});
+
+describe("the first screen", () => {
+  it("says the provider set things up and lists the rows in order", async () => {
+    show();
+    expect(
+      await screen.findByText(
+        "Northwind Hosting set up the AI models people here can choose for a message. Nothing here needs doing.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("Models people can choose")).toBeTruthy();
+    expect(
+      screen
+        .getAllByRole("switch")
+        .map((item) => item.getAttribute("aria-label")),
+    ).toEqual([
+      "Lumen 4 Flash",
+      "Orbit 5",
+      "Quarry Max",
+      "Glaze 5.4",
+      "Kestrel Pro",
+      "Glaze 5.3 Flash",
+      "Heron Flash",
+    ]);
+    const first = switchOf("Lumen 4 Flash").closest("li")!;
+    expect(within(first).getByText("Default")).toBeTruthy();
+    expect(screen.queryByText(/^From /)).toBeNull();
+  });
+
+  it("leads on to three rows with their state", async () => {
+    gateway.search = [{ provider: "exa", kind: "tools", source: "product" }];
+    show();
+    const lead = await screen.findByRole("button", { name: /Default model/ });
+    expect(lead.textContent).toContain("Lumen 4 Flash");
+    expect(
+      screen.getByRole("button", { name: /Your company's own keys/ })
+        .textContent,
+    ).toContain("None · optional");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Web search/ }).textContent,
+      ).toContain("Exa"),
+    );
+  });
+
+  it("says the source once above the list with a key of the company's", async () => {
+    gateway.keys = [OWN_KEY];
+    const rows = ["a", "b", "c", "d"].map((name) =>
+      row(name, { asked: [PROVIDER, key("k1", "quillworks")] }),
+    );
+    rows.push(row("e", { asked: [key("k1", "quillworks")] }));
+    gateway.read = read(rows, { keys: [{ id: "k1", state: "working" }] });
+    show();
+    expect(
+      await screen.findByText(
+        "From Northwind Hosting, then your Quillworks key, unless a model's row says something else.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(enUS.aiModels.top.general)).toBeTruthy();
+    expect(screen.getAllByText("Your Quillworks key")).toHaveLength(1);
+  });
+
+  it("preserves the disabled model’s position, author and date", async () => {
+    gateway.read = read([
+      row("a", { default: true }),
+      row("b", {
+        on: false,
+        switched_off: { by: "Robin Vale", at: "2026-12-03T10:00:00Z" },
+      }),
+      row("c"),
+    ]);
+    show();
+    const off = (await screen.findByRole("switch", { name: "b" })).closest(
+      "li",
+    )!;
+    expect(off.textContent).toContain(
+      "Switched off by Robin Vale, Dec 3, 2026",
+    );
+    expect(switchOf("b").getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("says a silent row can't answer and drops the second sentence", async () => {
+    gateway.read = read([
+      row("a", { default: true }),
+      row("b", { answering: false }),
+    ]);
+    show();
+    expect(await screen.findByText("Can't answer now")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Northwind Hosting set up the AI models people here can choose for a message.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("avoids reassurance when a notice is active", async () => {
+    gateway.read = read([row("a", { default: true })], {
+      notices: [{ id: "n1", kind: "model_gone", asks: true }],
+    });
+    gateway.provider = null;
+    show();
+    expect(
+      await screen.findByText(
+        "Your provider set up the AI models people here can choose for a message.",
+      ),
+    ).toBeTruthy();
+  });
+});
+
+describe("empty states", () => {
+  it("rows empty shows the no-model notice", async () => {
+    gateway.read = read([]);
+    show();
+    expect(await screen.findByText("There is no AI model yet")).toBeTruthy();
+    expect(screen.queryByText("Models people can choose")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Default model/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add a key" }));
+    expect(await screen.findByText("Keys of kind models")).toBeTruthy();
+  });
+
+  it("distinguishes disabled models from an empty installation", async () => {
+    gateway.read = read([
+      row("a", {
+        on: false,
+        switched_off: { by: null, at: "2026-12-03T10:00:00Z" },
+      }),
+    ]);
+    show();
+    expect(await screen.findByText("No AI model is switched on")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Nobody here can send a message until one is. Switch one on below.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("Switched off on Dec 3, 2026")).toBeTruthy();
+  });
+});
+
+describe("switching", () => {
+  it("confirms both counts before disabling a model", async () => {
+    show();
+    fireEvent.click(await screen.findByRole("switch", { name: "Quarry Max" }));
+    const question = await screen.findByRole("dialog", {
+      name: "Switch Quarry Max off?",
+    });
+    expect(question.textContent).toContain(
+      "4 people used it in the last 30 days, and 1 custom agent is set to it. They get Lumen 4 Flash until it is switched on again.",
+    );
+    expect(gateway.sent).toEqual([]);
+    fireEvent.click(
+      within(question).getByRole("button", { name: "Switch off" }),
+    );
+    await waitFor(() =>
+      expect(gateway.sent).toEqual([
+        { route: "switch", body: { name: "quarry-max", on: false } },
+      ]),
+    );
+  });
+
+  it("restores switch focus on cancellation without writing", async () => {
+    show();
+    fireEvent.click(await screen.findByRole("switch", { name: "Quarry Max" }));
+    const question = await screen.findByRole("dialog");
+    fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(switchOf("Quarry Max")),
+    );
+    expect(gateway.sent).toEqual([]);
+  });
+
+  it("disables an idle model immediately", async () => {
+    show();
+    fireEvent.click(await screen.findByRole("switch", { name: "Orbit 5" }));
+    await waitFor(() =>
+      expect(gateway.sent).toEqual([
+        { route: "switch", body: { name: "orbit-5", on: false } },
+      ]),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("skips the prompt when only subagents use it", async () => {
+    gateway.read = read([
+      row("a", { default: true }),
+      row("b", { subagents: 4 }),
+    ]);
+    show();
+    fireEvent.click(await screen.findByRole("switch", { name: "b" }));
+    await waitFor(() => expect(gateway.sent).toHaveLength(1));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("offers to choose a replacement for the current default", async () => {
+    show();
+    fireEvent.click(
+      await screen.findByRole("switch", { name: "Lumen 4 Flash" }),
+    );
+    const question = await screen.findByRole("dialog", {
+      name: "Lumen 4 Flash is the default model",
+    });
+    expect(question.textContent).toContain(
+      "Choose another default model to switch this one off.",
+    );
+    fireEvent.click(
+      within(question).getByRole("button", { name: "Default model" }),
+    );
+    expect(
+      await screen.findByText(enUS.aiModels.defaultScreen.intro),
+    ).toBeTruthy();
+    expect(gateway.sent).toEqual([]);
+  });
+
+  it.each([false, true])(
+    "the last model's sentences with default=%s",
+    async (isDefault) => {
+      gateway.read = read([
+        row("a", { default: isDefault, display_name: "Only One" }),
+        row("b", { on: false, switched_off: { by: "Robin Vale", at: null } }),
+      ]);
+      show();
+      fireEvent.click(await screen.findByRole("switch", { name: "Only One" }));
+      const question = await screen.findByRole("dialog", {
+        name: "Switch another model on first",
+      });
+      expect(question.textContent).toContain(
+        "Only One is the only model switched on. Without one nobody here can send a message.",
+      );
+      expect(gateway.sent).toEqual([]);
+    },
+  );
+
+  it("switches a row on at once", async () => {
+    gateway.read = read([
+      row("a", { default: true }),
+      row("b", { on: false, switched_off: { by: "Robin Vale", at: null } }),
+    ]);
+    show();
+    fireEvent.click(await screen.findByRole("switch", { name: "b" }));
+    await waitFor(() =>
+      expect(gateway.sent).toEqual([
+        { route: "switch", body: { name: "b", on: true } },
+      ]),
+    );
+  });
+
+  it("reports errors beside the focused switch", async () => {
+    gateway.refuse = { code: "unavailable", status: 503 };
+    show();
+    fireEvent.click(await screen.findByRole("switch", { name: "Orbit 5" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "The AI models can't be changed right now. Try again in a minute.",
+    );
+    expect(switchOf("Orbit 5").closest("li")!.contains(alert)).toBe(true);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(switchOf("Orbit 5")),
+    );
+  });
+
+  it("announces a refresh after conflicting edits", async () => {
+    gateway.refuse = { code: "changed", status: 409 };
+    show();
+    fireEvent.click(await screen.findByRole("switch", { name: "Orbit 5" }));
+    const said = await screen.findByText(
+      "This was changed a moment ago. This is how it is now.",
+    );
+    expect(gateway.reads).toBeGreaterThan(1);
+    await waitFor(() => expect(document.activeElement).toBe(said));
+  });
+});
+
+describe("default model", () => {
+  function companyFirst() {
+    gateway.keys = [OWN_KEY];
+    gateway.read = read(
+      [
+        row("lumen", { default: true, display_name: "Lumen 4 Flash" }),
+        row("quill", {
+          display_name: "Quill 2",
+          asked: [key("k1", "quillworks"), PROVIDER],
+        }),
+        row("orbit", { display_name: "Orbit 5" }),
+      ],
+      { keys: [{ id: "k1", state: "working" }] },
+    );
+  }
+
+  async function openDefault() {
+    show();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Default model/ }),
+    );
+    await screen.findByText(enUS.aiModels.defaultScreen.intro);
+  }
+
+  it("shows enabled models, their sources and the current selection", async () => {
+    companyFirst();
+    await openDefault();
+    const chosen = screen.getByRole("radio", { name: /Lumen 4 Flash/ });
+    expect((chosen as HTMLInputElement).checked).toBe(true);
+    expect(
+      screen.getByRole("radio", { name: /Quill 2/ }).closest("label")!
+        .textContent,
+    ).toContain("Your Quillworks key, then Northwind Hosting");
+  });
+
+  it("includes the previous default and approval flag after confirmation", async () => {
+    companyFirst();
+    await openDefault();
+    fireEvent.click(screen.getByRole("radio", { name: /Quill 2/ }));
+    const question = await screen.findByRole("dialog", {
+      name: "Make Quill 2 the default model?",
+    });
+    expect(question.textContent).toContain(
+      "Everyone who has not chosen a model will use Quill 2. Those conversations go to Quillworks, and your company pays for them.",
+    );
+    expect(gateway.sent).toEqual([]);
+    fireEvent.click(
+      within(question).getByRole("button", { name: "Make it the default" }),
+    );
+    await waitFor(() =>
+      expect(gateway.sent).toEqual([
+        {
+          route: "default",
+          body: { name: "quill", from: "lumen", pays: true },
+        },
+      ]),
+    );
+  });
+
+  it("preserves the current choice after cancellation", async () => {
+    companyFirst();
+    await openDefault();
+    fireEvent.click(screen.getByRole("radio", { name: /Quill 2/ }));
+    const question = await screen.findByRole("dialog");
+    fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(gateway.sent).toEqual([]);
+    expect(
+      screen.getByRole<HTMLInputElement>("radio", { name: /Lumen 4 Flash/ })
+        .checked,
+    ).toBe(true);
+  });
+
+  it("applies a provider-funded selection immediately", async () => {
+    companyFirst();
+    await openDefault();
+    fireEvent.click(screen.getByRole("radio", { name: /Orbit 5/ }));
+    await waitFor(() =>
+      expect(gateway.sent).toEqual([
+        {
+          route: "default",
+          body: { name: "orbit", from: "lumen", pays: false },
+        },
+      ]),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("asks again after the server refuses an unasked company-paid default", async () => {
+    // The page last read Quill 2 as the provider's; a colleague has since
+    // made the company's key its first.
+    gateway.read = read([
+      row("lumen", { default: true, display_name: "Lumen 4 Flash" }),
+      row("quill", { display_name: "Quill 2" }),
+    ]);
+    await openDefault();
+    companyFirst();
+    gateway.refuse = { code: "company_pays", status: 409 };
+    fireEvent.click(screen.getByRole("radio", { name: /Quill 2/ }));
+    await waitFor(() =>
+      expect(gateway.sent).toEqual([
+        {
+          route: "default",
+          body: { name: "quill", from: "lumen", pays: false },
+        },
+      ]),
+    );
+    const question = await screen.findByRole("dialog");
+    expect(question.textContent).toContain("Make Quill 2 the default model?");
+  });
+
+  it("never asks for payment using stale details after a failed refresh", async () => {
+    companyFirst();
+    await openDefault();
+    gateway.failRead = 1;
+    gateway.refuse = { code: "company_pays", status: 409 };
+    fireEvent.click(screen.getByRole("radio", { name: /Orbit 5/ }));
+    await screen.findByText(enUS.aiModels.load.failed);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(gateway.sent).toEqual([
+      { route: "default", body: { name: "orbit", from: "lumen", pays: false } },
+    ]);
+  });
+
+  it("identifies the substitute when the current selection fails", async () => {
+    gateway.read = read([
+      row("lumen", {
+        default: true,
+        answering: false,
+        display_name: "Lumen 4 Flash",
+      }),
+      row("orbit", { display_name: "Orbit 5" }),
+    ]);
+    (
+      gateway.read as { default: { answered_by: string | null } }
+    ).default.answered_by = "orbit";
+    await openDefault();
+    expect(screen.getByText("Lumen 4 Flash can't answer now")).toBeTruthy();
+    expect(screen.getByText("People get Orbit 5 in its place.")).toBeTruthy();
+  });
+
+  it("says nobody gets a reply when nothing answers in its place", async () => {
+    gateway.read = read([row("lumen", { default: true, answering: false })]);
+    await openDefault();
+    expect(screen.getByText("Nobody here can get a reply.")).toBeTruthy();
+  });
+});
+
+describe("load", () => {
+  it("offers retry after a failed read", async () => {
+    gateway.failRead = 1;
+    show();
+    expect(
+      await screen.findByText("The AI models could not be loaded. Try again."),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Models people can choose")).toBeTruthy();
+  });
+
+  it("handles a malformed response without rendering partial data", async () => {
+    gateway.read = { rows: [{ name: "x" }] };
+    show();
+    expect(
+      await screen.findByText("The AI models could not be loaded. Try again."),
+    ).toBeTruthy();
+  });
+
+  it("shows progress during a delayed response", async () => {
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    gateway.hangRead = true;
+    show();
+    await act(async () => {
+      await rs.advanceTimersByTimeAsync(10_500);
+    });
+    expect(screen.getByText(enUS.aiModels.load.slow)).toBeTruthy();
+    expect(screen.queryByText(enUS.aiModels.load.failed)).toBeNull();
+  });
+
+  it("reads nothing for someone who is not an administrator", async () => {
+    gateway.role = "user";
+    const { container } = show();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(container.textContent).toBe("");
+    expect(gateway.reads).toBe(0);
+  });
+});
+
+describe("logos", () => {
+  it("uses the supplied initial without changing the accessible name", async () => {
+    gateway.read = read([
+      row("a", {
+        default: true,
+        display_name: "Alpha",
+        logo: { picture: null, letter: "M" },
+      }),
+      row("b", {
+        display_name: "Beta",
+        model_provider: "tallmast",
+        logo: { picture: null, letter: "M" },
+      }),
+    ]);
+    show();
+    const alpha = (
+      await screen.findByRole("switch", { name: "Alpha" })
+    ).closest("li")!;
+    const beta = switchOf("Beta").closest("li")!;
+    const tile = (item: Element) =>
+      item.querySelector("[data-theme-part='tile']")!;
+    expect(tile(alpha).textContent).toBe("M");
+    expect(tile(alpha).outerHTML).toBe(tile(beta).outerHTML);
+    expect(tile(alpha).getAttribute("aria-hidden")).toBe("true");
+    expect(within(alpha).getByText("Alpha")).toBeTruthy();
+  });
+});
+
+describe("Chinese", () => {
+  it("says each state in whole Chinese sentences", async () => {
+    show(true);
+    expect(
+      await screen.findByText(
+        "Northwind Hosting 已设置好这里的人发送消息时可以选择的 AI 模型。这里无需任何操作。",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("可选择的模型")).toBeTruthy();
+  });
+});

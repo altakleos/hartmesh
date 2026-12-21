@@ -1478,6 +1478,12 @@ export function mockLangGraphAPI(page: Page, options?: MockAPIOptions) {
       },
     }),
   );
+  // The administrators' "AI models" entry reads this when Settings opens.
+  void page.route("**/api/ai-models/summary", (route) =>
+    route.fulfill({
+      json: { switched_on: 1, asks_for_administrator: false, notices: [] },
+    }),
+  );
   void page.route("**/api/agent-instances/notices", (route) =>
     route.fulfill({ json: { new_for_me: 0, ownerless: null } }),
   );

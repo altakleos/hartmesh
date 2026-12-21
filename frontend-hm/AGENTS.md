@@ -447,14 +447,14 @@ before still opens and continues. Undo sends the exact receipt and created IDs. 
 turns by verified thread seed IDs. Bind continued upload paths to account, thread and confirmed
 answerer. Retry the same transport request. A new answerer needs a new click.
 
-Workspace dialogs stack in history. Consume the active entry when a successful
-action navigates away. Settings keeps URL-scoped history and standalone export
-history. Connections uses catalogue rows and plain shared service tiles.
-Scroll action-dialog forms between fixed titles and footers.
-[Settings and Connections guidance](../docs/repository-guidance-details.md#workspace-ui).
+Pop the active workspace dialog on successful navigation. Settings tracks URL
+and export histories separately. Connections shares plain service tiles across
+catalogue rows. Legacy providerKeys links open settings/ai-models for admins.
+Use settings/low-row.tsx for switches with inline errors and grouped links.
+Text lives in core/i18n/locales/ai-models-{en,zh}.ts. Scroll forms between fixed dialog headers and footers.
 
-PeoplePicker follows the discovery mode for its hint, keyboard and debounce.
-Directory reads stay scoped to the active browser account and its permissions.
+PeoplePicker uses discovery mode for hints, keyboard and debounce.
+Scope directory reads to the active account and its permissions.
 
 [Workspace UI](../docs/repository-guidance-details.md#workspace-ui).
 

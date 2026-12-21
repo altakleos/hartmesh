@@ -211,7 +211,11 @@ function ModelObserver() {
     </output>
   );
 }
-function renderPage(observeModels = false, strict = false) {
+function renderPage(
+  observeModels = false,
+  strict = false,
+  kind?: "models" | "tools",
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -222,7 +226,7 @@ function renderPage(observeModels = false, strict = false) {
         <I18nContext.Provider
           value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
         >
-          {showSettings && <ProviderKeysSection />}
+          {showSettings && <ProviderKeysSection kind={kind} />}
           {observeModels && <ModelObserver />}
         </I18nContext.Provider>
       </FileActionLifetimeProvider>
@@ -245,6 +249,18 @@ afterEach(() => {
 });
 
 describe("the Provider keys section", () => {
+  it("narrows to one kind of key when asked", async () => {
+    installGateway(MANAGED);
+    renderPage(false, false, "tools");
+    expect(await screen.findByTestId("provider-key-tavily")).toBeTruthy();
+    expect(screen.queryByTestId("provider-key-openai")).toBeNull();
+    expect(screen.queryByText(copy.groupModels)).toBeNull();
+    cleanup();
+    renderPage(false, false, "models");
+    expect(await screen.findByTestId("provider-key-openai")).toBeTruthy();
+    expect(screen.queryByTestId("provider-key-tavily")).toBeNull();
+  });
+
   it("shows an administrator where each key comes from and sends a new one without keeping it", async () => {
     const calls = installGateway(MANAGED);
     const { container } = renderPage();

@@ -1,0 +1,63 @@
+"use client";
+
+import { useEffect, useSyncExternalStore } from "react";
+
+import {
+  isSettingsLayerActive,
+  pushSettingsLayer,
+} from "../settings-dialog-store";
+
+/** Drive the Settings title and content from the same history entry. */
+export type AIModelsLayer = "default" | "keys" | "search";
+const LAYERS: readonly AIModelsLayer[] = ["default", "keys", "search"];
+const PREFIX = "ai-models-";
+
+let current: AIModelsLayer | null = null;
+const listeners = new Set<() => void>();
+
+function set(next: AIModelsLayer | null) {
+  if (current === next) return;
+  current = next;
+  for (const listener of listeners) listener();
+}
+
+/** The layer history says is open, so a reload keeps it. */
+function fromHistory(): AIModelsLayer | null {
+  return LAYERS.find((layer) => isSettingsLayerActive(PREFIX + layer)) ?? null;
+}
+
+export function openAIModelsLayer(layer: AIModelsLayer) {
+  if (current === layer) return;
+  pushSettingsLayer(PREFIX + layer);
+  set(layer);
+}
+
+export function closeAIModelsLayer() {
+  if (current && isSettingsLayerActive(PREFIX + current)) window.history.back();
+  else set(null);
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** The open layer, kept in step with history while mounted. */
+export function useAIModelsLayer(active: boolean): AIModelsLayer | null {
+  const layer = useSyncExternalStore(
+    subscribe,
+    () => current,
+    () => null,
+  );
+  useEffect(() => {
+    if (!active) {
+      set(null);
+      return;
+    }
+    set(fromHistory());
+    const follow = () => set(fromHistory());
+    window.addEventListener("popstate", follow);
+    return () => window.removeEventListener("popstate", follow);
+  }, [active]);
+  return active ? layer : null;
+}

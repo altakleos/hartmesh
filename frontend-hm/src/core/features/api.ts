@@ -158,6 +158,12 @@ export interface FeaturesResponse {
     has_logo?: unknown;
     provider?: { display_name?: unknown; support_url?: unknown };
   };
+  /** Administrators only: something on the AI models page asks for them. */
+  ai_models_attention?: unknown;
+}
+
+export function selectAIModelsAttention(features: FeaturesResponse): boolean {
+  return features.ai_models_attention === true;
 }
 
 export function selectScheduledTaskLimit(features: FeaturesResponse) {

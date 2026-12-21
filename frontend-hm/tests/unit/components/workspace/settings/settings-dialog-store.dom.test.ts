@@ -60,3 +60,12 @@ test("notifies subscribers only when navigation changes", () => {
   openSettingsDialog("about");
   expect(listener).toHaveBeenCalledTimes(2);
 });
+
+test("resolves a legacy providerKeys URL to aiModels", () => {
+  window.history.replaceState(null, "", "/?settings=providerKeys");
+  syncSettingsLocation();
+  expect(getSettingsDialogSnapshot()).toMatchObject({
+    open: true,
+    section: "aiModels",
+  });
+});
