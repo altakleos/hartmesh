@@ -69,7 +69,7 @@ from deerflow.config.subagents_config import (
 )
 from deerflow.mcp.agent_auth import AGENT_AUTH_CONTEXT_KEY, AgentMcpAuthority
 from deerflow.models import create_chat_model
-from deerflow.models.fallbacks import resolve_model_fallbacks
+from deerflow.models.fallbacks import client_retries_for, resolve_model_fallbacks
 from deerflow.models.reasoning import resolve_reasoning_contract, resolve_reasoning_request
 from deerflow.runtime.checkpoint_mode import (
     INTERNAL_CHECKPOINT_MODE_KEY,
@@ -1544,7 +1544,7 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
             container_base_path=container_base_path,
             skill_authorization=skill_authorization,
         )
-        chat_model = create_chat_model(name=model_name, thinking_enabled=thinking_enabled, app_config=resolved_app_config, attach_tracing=False)
+        chat_model = create_chat_model(name=model_name, thinking_enabled=thinking_enabled, app_config=resolved_app_config, attach_tracing=False, **client_retries_for(model_fallbacks))
         raw_tools = get_available_tools(model_name=model_name, subagent_enabled=subagent_enabled, app_config=resolved_app_config, chat_model=chat_model) + [setup_agent]
         configured_tools = raw_tools
         configured_tools = [tool for tool in configured_tools if tool.name not in interaction_policy.disabled_tool_names]
@@ -1714,7 +1714,15 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
         if suggestion is not None:
             extra_tools.append(suggestion)
     # Resolve the model once so tool guidance uses the same effective settings.
-    chat_model = create_chat_model(name=model_name, thinking_enabled=thinking_enabled, reasoning_effort=reasoning_effort, app_config=resolved_app_config, attach_tracing=False, model_overrides=agent_model_overrides)
+    chat_model = create_chat_model(
+        name=model_name,
+        thinking_enabled=thinking_enabled,
+        reasoning_effort=reasoning_effort,
+        app_config=resolved_app_config,
+        attach_tracing=False,
+        model_overrides=agent_model_overrides,
+        **client_retries_for(model_fallbacks),
+    )
     raw_tools = get_available_tools(
         **({"include_mcp": False, "include_upload_tool": False} if instance_execution else {}),
         model_name=model_name,

@@ -34,6 +34,11 @@ def saved_key(id: str, sequence: int, *models: NamedModel, provider: str | None 
     return CompanyKey(id=id, sequence=sequence, provider=provider, address=address, key=f"{id}-stand-in", named=models, first=first)
 
 
+def own_keys(config, row: str) -> list[str]:
+    """The row's own keys in its line; the other models standing in after them are left out."""
+    return [name for name in config.get_model_config(row).fallbacks if config.row_of(name) == row]
+
+
 def with_policy(lists, *names: str) -> None:  # noqa: F811 - the imported fixture
     """The lists as a render writes them: ``model_policy.rows`` names every row in order, unavailable ones included."""
     document = yaml.safe_load(CONFIG)
@@ -47,7 +52,7 @@ def test_named_entry_builds_its_own_row_from_its_entry(lists, stand_in):  # noqa
 
     # Its own row under the name it had, after the lists' rows; not a second key of "large".
     assert [model.name for model in config.rows()] == ["large", "large-precise", "small", "mine"]
-    assert config.get_model_config("large").fallbacks == ["small"]
+    assert own_keys(config, "large") == []
     mine = config.get_model_config("mine")
     assert mine.model_dump(exclude_unset=True, exclude={"fallbacks", "aliases", "description"}) == {**SAVED_ENTRY, "name": "mine", "api_key": "saved-stand-in"}
 
@@ -79,7 +84,7 @@ def test_named_entry_matching_a_listed_row_becomes_its_first_key(lists, stand_in
     config = get_app_config()
 
     assert [model.name for model in config.rows()] == ["large", "large-precise", "small"]
-    assert config.get_model_config("large").fallbacks == ["large~provider"]
+    assert own_keys(config, "large") == ["large~provider"]
     stand_in.refused = {"moved-stand-in"}
     assert ask(agent("large")) == ANSWER
     assert keys_asked(stand_in) == ["moved-stand-in", PROVIDER_KEY]
@@ -94,7 +99,7 @@ def test_named_entry_with_another_model_id_than_the_listed_row_is_skipped(lists)
     config = get_app_config()
 
     assert [model.name for model in config.rows()] == ["large", "large-precise", "small"]
-    assert config.get_model_config("small").fallbacks == []
+    assert own_keys(config, "small") == []
     assert config.get_model_config("small").model_extra["api_key"] == PROVIDER_KEY
 
 
@@ -105,7 +110,7 @@ def test_plain_key_for_a_named_entrys_model_becomes_its_next_key(lists, stand_in
 
     # No second row for the model: the later key is the named row's next key.
     assert [model.name for model in config.rows()] == ["large", "large-precise", "small", "kept"]
-    assert config.get_model_config("kept").fallbacks == ["kept~later"]
+    assert own_keys(config, "kept") == ["kept~later"]
     later = config.get_model_config("kept~later")
     assert (later.model_extra["api_key"], later.model_extra["request_timeout"]) == ("later-stand-in", 600.0)
     stand_in.refused = {"moved-stand-in"}

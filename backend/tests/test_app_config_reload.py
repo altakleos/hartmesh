@@ -817,7 +817,9 @@ def test_get_app_config_does_not_mutate_singletons_when_reload_validation_fails(
     _reset_config_singletons()
 
     try:
-        previous_app_config = get_app_config()
+        get_app_config()
+        # The loaded configuration itself: get_app_config() hands out the copy with every row's line written.
+        previous_app_config = app_config_module._app_config
         initial_checkpointer = get_checkpointer()
         initial_store = get_store()
 

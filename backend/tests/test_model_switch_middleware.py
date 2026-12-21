@@ -130,13 +130,12 @@ def rows(tmp_path, monkeypatch):
 
     with ModelProviderStandIn() as stand_in:
 
-        def configure(*, retries: int = 3, timeout: float = 5, plain_falls_back: bool = False, signed_falls_back: bool = False) -> None:
+        def configure(*, retries: int = 3, timeout: float = 5, only: str | None = None) -> None:
             text = CONFIG.format(retries=retries, timeout=timeout, base=stand_in.base_url(), signed=SIGNED_KEY, plain=PLAIN_KEY)
-            # Another row stands in for the row asked, as a list's ``fallbacks`` names it.
-            if plain_falls_back:
-                text = text.replace("    model: model-b\n", "    model: model-b\n    fallbacks: [signed-model]\n")
-            if signed_falls_back:
-                text = text.replace("    model: model-a\n", "    model: model-a\n    fallbacks: [plain-model]\n")
+            if only is not None:
+                # One row alone: no other model stands in for it.
+                head, *entries = text.split("\n  - name: ")
+                text = "\n  - name: ".join([head, *(entry for entry in entries if entry.startswith(f"{only}\n"))])
             path.write_text(text, encoding="utf-8")
             reset_app_config()
             reset_extensions_config()
@@ -177,11 +176,16 @@ def graph(name: str, *, deerflow: bool = False):
     return create_agent(model=model, tools=[], middleware=[handler], context_schema=dict)
 
 
+_RUNS = itertools.count(1)
+
+
 def ask(built) -> tuple[AIMessage, list[dict]]:
     """The run's last message, and the custom events it streamed."""
     custom: list[dict] = []
     final = None
-    for mode, chunk in built.stream({"messages": [HumanMessage(content="hello")]}, context={"thread_id": "thread-1", "run_id": "run-1"}, stream_mode=["values", "custom"]):
+    # A run of its own each time: what one run found failing is not the next one's.
+    context = {"thread_id": "thread-1", "run_id": f"run-{next(_RUNS)}"}
+    for mode, chunk in built.stream({"messages": [HumanMessage(content="hello")]}, context=context, stream_mode=["values", "custom"]):
         if mode == "custom":
             custom.append(chunk)
         else:
@@ -430,7 +434,7 @@ def test_the_listed_providers_rejection_names_the_model_though_a_stand_in_reject
 @pytest.mark.parametrize("mode", ["sync", "async"])
 def test_a_stand_in_rows_rejection_after_the_asked_row_did_not_answer_names_no_model(rows, mode):
     """Plain does not answer, then Signed, standing in, rejects: that is not Plain's verdict, so no model is named."""
-    rows.configure(retries=2, plain_falls_back=True)
+    rows.configure(retries=2)
     rows.stand_in.fail(PLAIN_KEY, status=503, body=None)
     rows.stand_in.fail(SIGNED_KEY, status=400, body=provider_message(MARKER, code="bad_request"))
 
@@ -444,7 +448,6 @@ def test_a_stand_in_rows_rejection_after_the_asked_row_did_not_answer_names_no_m
 @pytest.mark.parametrize("mode", ["sync", "async"])
 def test_a_stand_in_rows_rejection_after_the_asked_rows_limit_keeps_the_limit(rows, mode):
     """Signed reaches its limit, then Plain, standing in, rejects: the message is Signed's, and so is the run's stop."""
-    rows.configure(signed_falls_back=True)
     rows.stand_in.fail(SIGNED_KEY, **LIMIT_SIGN)
     rows.stand_in.fail(PLAIN_KEY, status=400, body=provider_message(MARKER, code="bad_request"))
 
@@ -512,8 +515,8 @@ KINDS = [
 
 @pytest.mark.parametrize(("failure", "cls", "rejected_by"), KINDS, ids=[f"{kind[0]['status'] if kind[0] else 'silence'}-{kind[1]}" for kind in KINDS])
 def test_single_entry_failure_makes_deerflows_calls_and_marks_its_class(rows, failure, cls, rejected_by):
+    rows.configure(timeout=0.3 if failure is None else 5, only="plain-model")
     if failure is None:
-        rows.configure(timeout=0.3)
         rows.stand_in.silent(PLAIN_KEY)
     else:
         rows.stand_in.fail(PLAIN_KEY, **failure)
@@ -529,6 +532,7 @@ def test_single_entry_failure_makes_deerflows_calls_and_marks_its_class(rows, fa
 
 
 def test_single_entry_limit_sign_skips_retries(rows):
+    rows.configure(only="signed-model")
     rows.stand_in.fail(SIGNED_KEY, **LIMIT_SIGN)
     message, custom = ask(graph("signed-model"))
     assert_marked(message, "limit_reached", UNANSWERED)

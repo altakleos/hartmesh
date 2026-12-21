@@ -112,6 +112,11 @@ def _embedded_client_models(agent_name: str):
     return built["model"], built["fallbacks"]
 
 
+def own_keys(config, row: str) -> list[str]:
+    """The row's own keys in its line; the other models standing in after them are left out."""
+    return [name for name in config.get_model_config(row).fallbacks if config.row_of(name) == row]
+
+
 def _graph(model, fallbacks, name: str = "large"):
     """A run's graph from what was built: the model, its stand-ins, and the middleware that switches between them."""
     errors = LLMErrorHandlingMiddleware(app_config=get_app_config(), primary_model_name=name, fallback_models=fallbacks)
@@ -131,9 +136,10 @@ def test_agent_settings_reach_each_key_of_the_asked_row(lists, stand_in, monkeyp
     for build in (lambda: _lead_agent_models(monkeypatch, name), lambda: _embedded_client_models(name)):
         stand_in.seen.clear()
         model, fallbacks = build()
-        assert [fallback.name for fallback in fallbacks] == ["large~one", "large~relay"]
+        keys = [fallback for fallback in fallbacks if get_app_config().row_of(fallback.name) == "large"]
+        assert [fallback.name for fallback in keys] == ["large~one", "large~relay"]
         # Each key's place in the chain carries the agent's output limit, not the model's.
-        assert [fallback.output_cap for fallback in fallbacks] == [OUTPUT_LIMIT, OUTPUT_LIMIT]
+        assert [fallback.output_cap for fallback in keys] == [OUTPUT_LIMIT, OUTPUT_LIMIT]
         assert ask(_graph(model, fallbacks)) == ANSWER
         asked = [(r.key, r.host, r.body.get("temperature"), r.body.get("max_completion_tokens")) for r in stand_in.seen]
         assert asked == [
@@ -142,11 +148,13 @@ def test_agent_settings_reach_each_key_of_the_asked_row(lists, stand_in, monkeyp
             ("relay-stand-in", "relay.example.test", TEMPERATURE, OUTPUT_LIMIT),
         ]
 
-    # Another model that stands in, as the lists name it, gets none of them.
+    # Another model that stands in gets none of them.
     lists.hold()
     for build in (lambda: _lead_agent_models(monkeypatch, name), lambda: _embedded_client_models(name)):
         _, fallbacks = build()
-        assert [(fallback.name, fallback.model.temperature, fallback.model.max_tokens) for fallback in fallbacks] == [("small", None, None)]
+        assert fallbacks and all(get_app_config().row_of(fallback.name) != "large" for fallback in fallbacks)
+        # Each keeps its own settings (large-precise its own temperature), never the agent's.
+        assert not [fallback.name for fallback in fallbacks if fallback.model.temperature == TEMPERATURE or fallback.model.max_tokens == OUTPUT_LIMIT]
 
 
 @pytest.fixture
@@ -205,7 +213,9 @@ def test_keys_the_factory_refuses_leave_the_line(cause, lists, messages_api, mon
     assert keys_asked(messages_api) == [PROVIDER_KEY]
     # The row is as the lists give it, its other models included.
     listed = next(model for model in config.listed_models() if model.name == row)
-    assert config.get_model_config(row) is listed
+    # Its line names the other models as stand-ins; everything else is the listed entry.
+    assert config.get_model_config(row).model_dump(exclude={"fallbacks"}) == listed.model_dump(exclude={"fallbacks"})
+    assert all(config.row_of(name) != row for name in config.get_model_config(row).fallbacks)
     assert f"{row}~" not in " ".join(model.name for model in config.models)
     # The row's one warning carries the key's id; the secret is absent from the log.
     (warning,) = _warnings_for(caplog, row)
@@ -249,7 +259,7 @@ def test_a_refused_key_after_the_providers_own_is_dropped_too(lists, stand_in, m
 
     # The line was the provider's key, the relay's, then OpenAI's second key.
     assert config.get_model_config("large").model_extra["api_key"] == PROVIDER_KEY
-    assert config.get_model_config("large").fallbacks == ["large~one"]
+    assert own_keys(config, "large") == ["large~one"]
     assert config.get_model_config("large~relayed") is None
     (warning,) = _warnings_for(caplog, "large")
     assert "relay key relayed" in warning
@@ -274,7 +284,7 @@ def test_a_keyless_row_keeps_its_refused_keys(lists, messages_api, monkeypatch, 
         config = get_app_config()
 
     assert config.key_of("claude") == "north"
-    assert config.get_model_config("claude").fallbacks == ["claude~south"]
+    assert own_keys(config, "claude") == ["claude~south"]
     north, south = sorted(_warnings_for(caplog, "claude"))
     assert "anthropic key north" in north and "anthropic key south" in south
     with pytest.raises(ValueError):

@@ -194,6 +194,9 @@ class SubagentResult:
     tool_receipts: list[dict[str, Any]] | None = field(default=None, kw_only=True)
     bash_executions: list[dict[str, Any]] | None = field(default=None, kw_only=True)
     knowledge_sources: list[dict[str, Any]] = field(default_factory=list, kw_only=True)
+    # The ``llm.stand_in`` events of the subagent's model calls, the collector's own list; the task
+    # tool stores them in the parent run's events.
+    stand_ins: list[dict[str, Any]] = field(default_factory=list, kw_only=True)
     _knowledge_messages: list[Any] = field(default_factory=list, init=False, repr=False)
     _execution_timeout: _ExecutionTimeout | None = field(default=None, init=False, repr=False, compare=False)
     cancel_event: threading.Event = field(default_factory=threading.Event, repr=False)
@@ -1225,26 +1228,16 @@ class SubagentExecutor:
             effective_reasoning = resolve_reasoning_request(resolve_reasoning_contract(model_config), thinking_enabled=self.thinking_enabled, reasoning_effort=self.reasoning_effort)
         except ReasoningPolicyError as exc:
             raise ValueError(f"Model {self.model_name}: {exc}") from exc
-        # Preserve the original request for the factory's validation and logs.
-        # Provider construction can read local credentials (the Codex provider
-        # loads the CLI auth.json), so keep the build off the event loop.
-        model = await run_assembly(
-            create_chat_model,
-            name=self.model_name,
-            thinking_enabled=self.thinking_enabled,
-            reasoning_effort=self.reasoning_effort,
-            app_config=app_config,
-            attach_tracing=False,
-        )
-
         # Resolve the subagent model's fallback chain with the same principal and
-        # provider the tool authorization layer used. Building fallback models
-        # can read local credentials too, so keep it off the event loop. The
-        # import stays lazy so hosts that stub the models package for tests do
-        # not need this module just to build an agent.
+        # provider the tool authorization layer used, before the model itself:
+        # with a stand-in, the model is built with its client's own retries off.
+        # Building fallback models can read local credentials, so keep it off
+        # the event loop. The import stays lazy so hosts that stub the models
+        # package for tests do not need this module just to build an agent.
         model_fallbacks: tuple[object, ...] = ()
+        client_retries: dict[str, object] = {}
         if model_config is not None and getattr(model_config, "fallbacks", None):
-            from deerflow.models.fallbacks import resolve_model_fallbacks
+            from deerflow.models.fallbacks import client_retries_for, resolve_model_fallbacks
 
             model_fallbacks = await run_assembly(
                 resolve_model_fallbacks,
@@ -1255,12 +1248,26 @@ class SubagentExecutor:
                 thinking_enabled=self.thinking_enabled,
                 reasoning_effort=self.reasoning_effort,
             )
+            client_retries = client_retries_for(model_fallbacks)
             if model_fallbacks:
                 logger.info(
                     "Subagent model '%s' has fallback chain: %s",
                     self.model_name,
                     ", ".join(fallback.name for fallback in model_fallbacks),
                 )
+
+        # Preserve the original request for the factory's validation and logs.
+        # Provider construction can read local credentials (the Codex provider
+        # loads the CLI auth.json), so keep the build off the event loop.
+        model = await run_assembly(
+            create_chat_model,
+            name=self.model_name,
+            thinking_enabled=self.thinking_enabled,
+            reasoning_effort=self.reasoning_effort,
+            app_config=app_config,
+            attach_tracing=False,
+            **client_retries,
+        )
 
         from deerflow.agents.middlewares.tool_error_handling_middleware import build_subagent_runtime_middlewares
 
@@ -2065,6 +2072,7 @@ class SubagentExecutor:
             # Token collector for subagent LLM calls
             collector_caller = f"subagent:{self.config.name}"
             collector = SubagentTokenCollector(caller=collector_caller)
+            result.stand_ins = collector.stand_ins
 
             # Do not put checkpoint coordinates (thread_id/checkpoint_ns/etc.)
             # in the child config. LangGraph inherits those coordinates from

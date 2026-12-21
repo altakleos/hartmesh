@@ -89,8 +89,9 @@ jobs:
       matrix:
         # The plan leaves out the files a run ignores, so nine shards of the
         # reduced selection weigh about what twenty-four of the whole suite do.
-        # More shards would not end sooner: the slowest file, about eight
-        # minutes, already has a process to itself.
+        # More shards would not end sooner: the slowest file, about seven
+        # minutes, already has a process to itself, and the slowest job is one
+        # that runs a file alone after its four processes.
         shard: ${{ fromJSON(inputs.repository_only && '[1, 2, 3, 4, 5, 6, 7, 8, 9]' || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]') }}
 
     services:

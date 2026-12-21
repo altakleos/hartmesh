@@ -224,6 +224,20 @@ def test_omitted_backup_does_not_block_start(site):
     assert doc["models"][0]["fallbacks"] == []
 
 
+def test_a_list_row_that_still_names_fallbacks_is_said_in_one_line(site, capsys):
+    renderer, shared, tenant, env = site
+    shared.write_text(yaml.safe_dump({"format": 2, "models": [row("blue"), row("gray", fallbacks=["blue"]), row("gold")]}))
+    Path(env["DEER_FLOW_CONFIG_PATH"]).write_text(renderer.render(env))
+    tenant.write_text(yaml.safe_dump({"format": 2, "models": [row("rose", fallbacks=["blue"])]}))
+
+    assert cli.main(["models", "--check", str(tenant)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    # The pack's row in the running lists, and both rows in the candidate.
+    assert [line.split(":")[0] for line in report["running"] if "fallbacks" in line] == ["gray"]
+    candidate = [line for line in report["candidate"] if "fallbacks" in line]
+    assert [line.split(":")[0] for line in candidate] == ["gray", "rose"]
+
+
 def test_bundle_rows_keep_their_settings(site):
     renderer, shared, _, env = site
     shared.unlink()

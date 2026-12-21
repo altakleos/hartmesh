@@ -10,15 +10,38 @@ import math
 import threading
 import time
 from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from time import monotonic
 
 from langchain_core.rate_limiters import BaseRateLimiter
 
 from deerflow.config.model_config import RequestAdmissionConfig
 
+# A slot already taken from this admission for the call about to run in this context: the
+# model's own acquire uses it instead of waiting for a second one.
+_TAKEN: ContextVar["RequestAdmission | None"] = ContextVar("request_admission_taken", default=None)
+
 
 class AdmissionError(RuntimeError):
     """Local admission failed before making an upstream request."""
+
+
+@contextmanager
+def slot_taken(admission: "RequestAdmission") -> Iterator[None]:
+    """Hand the slot just acquired from *admission* to the next acquire in this context, once.
+
+    The model handler acquires before it starts a clock of its own, so the
+    wait for the slot is not counted against the call; the model's acquire
+    inside the call then passes at once. Set before a thread copies the
+    context, it reaches that thread.
+    """
+    token = _TAKEN.set(admission)
+    try:
+        yield
+    finally:
+        _TAKEN.reset(token)
 
 
 class RequestAdmission(BaseRateLimiter):
@@ -77,7 +100,15 @@ class RequestAdmission(BaseRateLimiter):
         # Non-head waiters still yield when the schedule is already due.
         return min(0.05, until_next if until_next > 0 else self._interval, remaining)
 
+    def _use_taken(self) -> bool:
+        if _TAKEN.get() is not self:
+            return False
+        _TAKEN.set(None)
+        return True
+
     def acquire(self, *, blocking: bool = True) -> bool:
+        if self._use_taken():
+            return True
         acquired, ticket = self._try_or_enqueue(blocking=blocking)
         if acquired:
             return True
@@ -94,6 +125,8 @@ class RequestAdmission(BaseRateLimiter):
             self._remove(ticket)
 
     async def aacquire(self, *, blocking: bool = True) -> bool:
+        if self._use_taken():
+            return True
         acquired, ticket = self._try_or_enqueue(blocking=blocking)
         if acquired:
             return True

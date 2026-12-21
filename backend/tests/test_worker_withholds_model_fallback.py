@@ -81,6 +81,9 @@ def test_a_person_is_not_told_another_key_answered(retried, stand_in):  # noqa: 
     before = run("large-precise")
     retries_before = custom(before.published, "llm_retry")
     assert retries_before
+    # One notice for each entry tried, the same words each time, naming none.
+    (notice,) = {repr(item) for item in retries_before}
+    asked_before = len(stand_in.seen)
 
     retried.hold(key("one", 1, "gpt-4.1"))
     stand_in.seen.clear()
@@ -90,16 +93,17 @@ def test_a_person_is_not_told_another_key_answered(retried, stand_in):  # noqa: 
     assert keys_asked(stand_in) == [PROVIDER_KEY, PROVIDER_KEY, "one-stand-in"]
     assert answered.status == RunStatus.success
     assert last_message(answered.published) == ANSWER
-    assert custom(answered.published, "llm_retry") == retries_before
+    assert [repr(item) for item in custom(answered.published, "llm_retry")] == [notice]
     assert_withheld(answered)
 
-    # Every key refused: it ends as it ended with the provider's key alone.
+    # Every key refused: it ends as it ended with the provider's key alone, one notice more.
+    stand_in.seen.clear()
     stand_in.refused = {PROVIDER_KEY, "one-stand-in"}
     failed = run("large")
     assert (failed.status, failed.error) == (before.status, before.error)
     assert last_message(failed.published) == last_message(before.published)
-    # The retry notice comes again for the second key, the same words, naming no key.
-    assert custom(failed.published, "llm_retry") == retries_before * 2
+    assert [repr(item) for item in custom(failed.published, "llm_retry")] == [notice] * (len(stand_in.seen) // 2)
+    assert len(stand_in.seen) == 2 * (asked_before // 2 + 1)
     assert_withheld(failed)
 
 

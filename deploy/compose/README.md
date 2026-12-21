@@ -5664,9 +5664,8 @@ it), the list still shows it once, with its name and place, and its keys
 are tried in turn: company keys marked to be used first, oldest first; the
 model's own key from the list; the remaining company keys, oldest first. A
 key is tried only when the one before does not answer, and nobody is told
-which key answered. An entry a company key is added to loses any
-`fallbacks` it set: only its own keys stand in. If every key fails, people
-see the same failure as before. A model that is not in the list is shown
+which key answered. When its keys cannot answer, the other models stand in
+(see **Backup models** below). A model that is not in the list is shown
 after the others as `{provider}:{model}`, or as `{model}@{digest}` (a short
 hash of the address) for a key at a typed-in address. Calls with a key at a
 typed-in address use only the HTTP clients that refuse private addresses.
@@ -5980,20 +5979,60 @@ The first entry is the tenant's default model. Several providers and several
 models may share one credential, and nothing requires a `$NAME` to be a key the
 bundled catalog knows about.
 
-**Backup models.** In the file selected by `HARTMESH_MODELS_FILE`, add
-`fallbacks: [spare, reserve]` to a model entry to try those two entries in
-order. Use up to eight distinct names from the same file. A model cannot
-name itself. Each backup must be available to the caller. The list is flat,
-so a backup does not add its own list. By default there are no backups.
+**Backup models.** Every model people can choose has a line of up to
+eight models that answer for it: its other keys first, then the default
+model (the first entry), then the other entries in the file's order. The
+Gateway builds the line itself; a `fallbacks:` list on an entry no longer
+does anything, and a file that still has one loads as before.
+`render_config.py --check` (and `cn models --check`) prints one note for each
+entry that has the field, naming the entry. The note is not a fault, but a
+name in the field that the file does not hold still refuses it. Adding or
+removing a company key, or moving it to first or backup, rebuilds every line
+from the following message on. A key that misses the cut
+gets an empty slot while the line is shorter than eight, else the rearmost
+slot of a key that appears twice; the selected model's own key counts as
+appearing already. When no two slots share a key (ten entries on ten keys,
+say), the keys left over get none, and one line of the Gateway log names
+each. Each backup must be available to the caller.
 
-After retries, a temporary service failure, burst throttling or an empty
-answer can move the run to a backup. Each model has its own circuit breaker.
-An open breaker skips that model immediately. The chosen backup stays active
-for the rest of the run. A new run starts with the selected model again.
+The next model in the line answers when a key has run out or is turned away, a
+model is gone, a model did not answer, or the message was rejected. Only
+a rejection by the selected model's listed provider, through one of that
+model's keys, ends the message; a different provider's key that `same_as`
+joins to the model may refuse what the listed one would take, so the next
+model is asked. People read a sentence naming a model only when the selected
+model's listed provider rejected, or every model tried rejected (the first
+one's name); after any other failure they read that no model can answer.
+Whichever model answered stays for the rest of the run, and a new run starts
+with the selected model again. Each model has its own circuit breaker; an
+open breaker skips that model at once. Once a key is found used up or turned
+away, neither that run nor its subagents call it again. The run's events
+hold `llm.stand_in` with both models' display names, why, and the id of the
+reply's message, a subagent's included. A failed call through one of a
+model's keys, made while another of its keys was next, is listed in
+the run's events to administrators only; the person sees nothing of it when
+that next key answers.
 
-Invalid keys, denied access, exhausted credit, oversized conversations and
-other invalid requests do not trigger a switch. Choose compatible context
-windows. If a backup rejects a long conversation, the request fails as usual.
+How long a person waits: each call gets the Gateway's usual attempts, a 503
+included, with three exceptions. While another model is left, a silent call,
+or one whose provider asks for a wait above 10 seconds, is tried once. Once
+two models failed to answer from one address, each further model there is
+tried once. With none left, a retry waits 30 seconds at most. After a call
+at an address went silent, each later call there with another model behind
+it must start its answer within 30 seconds of its pacing slot or is cut off;
+a chunk with only the role in it is not a start, and after the start only the
+model's own time limit applies. The last model, a model at another address,
+and the Codex client, which sends its answer whole, keep their own time
+limit, so a wait can last a full time limit more than once. A model with
+others in its line is built with no retries in its client.
+
+What a run finds is held in the Gateway's memory until the run ends. This
+behaviour is designed for one Gateway process, which is what the profile
+runs.
+
+Choose compatible context windows. The selected model's own rejection of a
+long conversation ends the message, and people are told it was not accepted;
+when every model rejects it, they are told the same.
 
 **Credential references.** A credential is written as the reference the Gateway
 expands itself, exactly as the bundled fragments do, and the render enforces

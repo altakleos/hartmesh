@@ -639,13 +639,13 @@ first, then the entry's own key, then the remaining company keys, oldest first.
 A key at the entry's own provider sends the entry's own request with a
 different key; a key at another provider is called the way that provider's
 description says. A custom agent's own `temperature` and `max_tokens` apply
-to each of the entry's keys; a different model in `fallbacks` gets neither.
-The next key is tried when the one before does not answer
-after its retries (the provider is unavailable or throttles a burst, or the
-answer is empty; not a refused key, a used-up quota or a request the provider
-rejects). No other model stands in: an entry a company key is added to loses
-the `fallbacks` it set. If every key fails, people see the same failure as
-before, and they are never told which key answered. A key at the entry's own
+to each of the entry's keys; another model standing in for it gets neither.
+Moving on to the next key follows the rules of *Which model
+answers when one cannot* below: after DeerFlow's retries for an unavailable
+provider, a throttled burst or an empty answer, and without them for a key
+used up or refused or a model withdrawn. When none of its keys can answer,
+the other models of the list stand in. People are never told
+which key answered. A key at the entry's own
 provider is paced by the entry's `request_admission`, with a separate budget.
 A key the wrapping secret does not open is skipped, with a warning in the
 Gateway log. So is a key the model factory would refuse to build before any
@@ -759,6 +759,85 @@ characters. A moved key's `added_by` is who saved it under Provider keys; a
 saved model's key gives none, and the move's own name appears only in the
 keys' history (`company_model_events`). A row that the company's key for its setting carries says
 so, and `cn models reach SETTING` lists what that key reaches.
+
+#### Which model answers when one cannot
+
+The Gateway gives every model people can choose up to eight stand-ins, its
+line, in this order: the model's remaining keys, as they are tried; the
+default model (the top of the list) when another model was chosen; the
+remaining models from top to bottom. Models people cannot choose are left
+out. A key that this cut leaves out, yet that some offered model uses, is
+then seated: in an empty slot while fewer than eight are taken, otherwise in
+the rearmost slot held by a key that already appears. The chosen model's own
+key counts as appearing, since the model itself uses it. With ten models on
+ten keys no key appears twice, so the two keys left over are not seated, and
+the Gateway log names each once. Company keys or none, the same holds. A key
+added, removed, or moved to first or backup in **Settings** rebuilds every
+line, and the message after it reads the new one; a started run keeps its own.
+
+A `fallbacks` list in a model list or `HARTMESH_MODELS_FILE` no longer
+chooses anything: the line above takes its place, and the file still loads.
+`render_config.py --check`, `cn models` and `cn models --check` print one
+note per entry that still has the field, naming it; the note is not a fault.
+A name in it that no entry of the file has still refuses the file.
+
+The next place is asked when the one before cannot answer: its key is used
+up or turned away, its model is gone, it did not answer, or it rejected the
+message. A rejection (status 400, 413 or 422) ends the message only when the
+chosen model's listed provider made it, through one of that model's keys:
+the provider named by its list entry, or for a model no list entry offers,
+its first key's. A key at a different provider that the catalogue's `same_as`
+joins to the model may refuse what the listed provider would take, so its
+rejection counts as another model's, and the next place is asked. When every
+place tried rejects, people read the first rejection's sentence, which names
+that model. Once a place failed in another way (no answer, a key used up or
+turned away, a model gone) or was passed over, a later rejection tells people
+that no model can answer, and the message's `error_reason` is the chosen
+model's own last failure in the run, or `did_not_answer` when it had none. An answer through
+another key of the chosen model is that model's answer. An answer by another
+model adds an `llm.stand_in` event to the run's events: which model was
+chosen and which one replied, by the names people know, why, and the id of
+the reply's message; entries, keys, model providers and addresses stay out of
+it. A subagent's stand-in is recorded in its parent run's events too, with the
+subagent's `task_id`. The run's `llm.error` events hold one failed call each.
+A failure through one of a model's keys while another of its keys is next in
+line, chosen model or stand-in, carries `administrators_only`, and the run's event list gives it
+to administrators alone: a model answered through its next key shows a person
+nothing of the key before. Other failures are listed to everyone. The Gateway
+log and the stored journal keep every failure.
+
+What a run finds lasts until it ends, and its subagents read it too. A key
+found used up or refused is not called again by any place, and a model found
+withdrawn is not asked again through that key. Attempts follow DeerFlow's
+`llm_call.retry_max_attempts` (a 503 included), with three exceptions. While
+another place remains, a call that was accepted and then fell silent, or that
+asks for a pause above 10 seconds, is tried once. Once two models gave no
+answer from one address, every further model there is tried once. When
+nothing remains, the pause before a retry is 30 seconds at most.
+
+After a call falls silent at an address, each later call there that still
+has a place behind it, the chosen model's and a subagent's included, has 30
+seconds to start its answer or is cut off. The 30 seconds begin once the
+model's `request_admission` grants its slot. A chunk with no text, reasoning
+or tool call in it, such as the role-only opening of an OpenAI stream, is not
+a start; a reasoning model's thoughts are, when its client streams them.
+After the start only the model's own time limit counts. The last place, any
+place at an address that has not fallen silent, and a client that cannot
+stream (Codex) keep their own time limit. So a person waits a full time limit
+at the first silent call of an address; later places there get up to 30
+seconds each to start, plus any pacing wait and the time the answer takes.
+A synchronous call, as the embedded client makes, cannot be stopped once cut
+off: it runs on in its thread, outside `max_concurrent_llm_calls`, until its
+next chunk or its own time limit, and while four of them run, further
+synchronous calls are not cut.
+
+Each model with a place in its line is built with no retries in its client,
+and `ClaudeChatModel` and `CodexChatModel` with `retry_max_attempts: 1`, so
+the handler sees every failed call; a model with no place keeps them.
+
+What a run finds is held in the Gateway's memory until the run ends. This
+behaviour is designed for one Gateway process per installation; more than
+one is not covered.
 
 #### MindIE XML tool arguments
 

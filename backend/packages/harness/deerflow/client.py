@@ -123,6 +123,16 @@ def _stream_with_sandbox_lease_cleanup(items: Iterator[Any], context: dict[str, 
             logger.warning("Failed to release embedded sandbox execution lease", exc_info=True)
 
 
+def _stream_releasing_run_findings(items: Iterator[Any], run: str) -> Iterator[Any]:
+    """Forget what the run's model calls found once its stream ends, read to the end, failed or closed."""
+    from deerflow.models import run_findings
+
+    try:
+        yield from items
+    finally:
+        run_findings.release_findings(run)
+
+
 def _stream_with_customer_administration_scope(items: Iterator[Any], context: dict[str, Any]) -> Iterator[Any]:
     """Bind each execution step without leaking host authority across yields."""
     from deerflow.runtime.customer_administration import (
@@ -604,7 +614,7 @@ class DeerFlowClient:
         max_total_subagents = effective_total_subagents_per_run(cfg.get("max_total_subagents"), self._app_config)
 
         # Same assembly-time fallback resolution as the Gateway lead agent.
-        from deerflow.models.fallbacks import resolve_model_fallbacks
+        from deerflow.models.fallbacks import client_retries_for, resolve_model_fallbacks
 
         model_fallbacks = resolve_model_fallbacks(
             model_name,
@@ -620,7 +630,14 @@ class DeerFlowClient:
         # callbacks at the graph invocation root so a single embedded run
         # produces one trace with correct session_id / user_id propagation.
         # Attaching them again on the model would emit duplicate spans.
-        chat_model = create_chat_model(name=model_name, thinking_enabled=thinking_enabled, reasoning_effort=reasoning_effort, attach_tracing=False, model_overrides=agent_model_overrides)
+        chat_model = create_chat_model(
+            name=model_name,
+            thinking_enabled=thinking_enabled,
+            reasoning_effort=reasoning_effort,
+            attach_tracing=False,
+            model_overrides=agent_model_overrides,
+            **client_retries_for(model_fallbacks),
+        )
         tools = self._get_tools(model_name=model_name, subagent_enabled=subagent_enabled, mcp_plugins=mcp_plugins, groups=tool_groups, chat_model=chat_model)
 
         # Add framework-provided tools before authorization so Layer 1 sees
@@ -1320,7 +1337,7 @@ class DeerFlowClient:
             context=context,
             stream_mode=["values", "messages", "custom"],
         )
-        stream_items = _stream_with_sandbox_lease_cleanup(_stream_with_customer_administration_scope(agent_items, context), context)
+        stream_items = _stream_releasing_run_findings(_stream_with_sandbox_lease_cleanup(_stream_with_customer_administration_scope(agent_items, context), context), run_id)
         try:
             for item in stream_items:
                 if isinstance(item, tuple) and len(item) == 2:

@@ -41,11 +41,12 @@ from deerflow.agents.human_input import read_human_input_response
 from deerflow.agents.middlewares.skill_usage import MAX_SKILL_SNAPSHOT_CHARS, SKILL_USAGES_KEY
 from deerflow.agents.middlewares.tool_receipt import TOOL_RECEIPT_KEY
 from deerflow.agents.middlewares.tool_result_meta import TOOL_META_KEY, restore_tool_results_for_journal
-from deerflow.models.call_failures import CALLED_PROVIDER
+from deerflow.models.call_failures import CALLED_PROVIDER, SAME_MODEL_NEXT
 from deerflow.runtime.events.catalog import (
     LLM_AI_RESPONSE_EVENT,
     LLM_ERROR_EVENT,
     LLM_HUMAN_INPUT_EVENT,
+    LLM_STAND_IN_EVENT,
     LLM_TOOL_RESULT_EVENT,
     MEMORY_CONTEXT_EVENT,
     MIDDLEWARE_EVENT_PATTERN,
@@ -461,6 +462,8 @@ class RunJournal(BaseCallbackHandler):
         # Dedup: LangChain may fire on_llm_end multiple times for the same run_id
         self._counted_llm_run_ids: set[str] = set()
         self._counted_external_source_ids: set[str] = set()
+        # A subagent's stand-ins already stored, by task and message.
+        self._stored_subagent_stand_ins: set[tuple[str | None, Any]] = set()
         self._counted_message_llm_run_ids: set[str] = set()
         self._llm_response_callers: dict[str, str] = {}
         self._memory_context_recorded = False
@@ -959,18 +962,23 @@ class RunJournal(BaseCallbackHandler):
             return
         rid = str(run_id)
         self._llm_start_times.pop(rid, None)
-        # The model provider the handler named when the call started, read before the telemetry is dropped.
-        provider_id = (self._llm_start_telemetry.get(rid) or {}).get("model_provider")
+        # What the handler named when the call started, read before the telemetry is dropped.
+        started = self._llm_start_telemetry.get(rid) or {}
+        provider_id = started.get("model_provider")
         error_metadata = self._error_telemetry(rid, error, kwargs.get("tags"), kwargs.get("parent_run_id"))
         # Its class and status, never the error's text: a model provider's
         # message can quote the call's key.
         cls, status, class_from = _failure_class(error, provider_id)
         self._model_failures.append((error, cls, status))
+        metadata = {**(error_metadata or {}), "status_code": status, "class_from": class_from}
+        if started.get("same_model_next"):
+            # Another of this model's keys is next: the run's event list shows this one to administrators alone.
+            metadata["administrators_only"] = True
         self._put(
             event_type=LLM_ERROR_EVENT.event_type,
             category=LLM_ERROR_EVENT.category,
             content=cls,
-            metadata={**(error_metadata or {}), "status_code": status, "class_from": class_from},
+            metadata=metadata,
         )
 
     def model_failure(self, error: BaseException) -> tuple[str, int | None] | None:
@@ -1020,6 +1028,7 @@ class RunJournal(BaseCallbackHandler):
             # The provider of the entry the product's handler is calling, kept for on_llm_error's
             # reading of signs; never written to an event (only request_* keys are).
             telemetry["model_provider"] = CALLED_PROVIDER.get()
+            telemetry["same_model_next"] = SAME_MODEL_NEXT.get()
             if telemetry["provider"] is None and isinstance(serialized, Mapping):
                 serialized_id = serialized.get("id")
                 if isinstance(serialized_id, list) and serialized_id:
@@ -1069,6 +1078,33 @@ class RunJournal(BaseCallbackHandler):
         except Exception:
             logger.warning("LLM error telemetry build failed for %s", rid, exc_info=True)
             return {}
+
+    def on_custom_event(self, name: str, data: Any, *, run_id: UUID, tags: list[str] | None = None, metadata: dict[str, Any] | None = None, **kwargs: Any) -> None:
+        """Record that another model answered for the one asked; other custom events are the stream's alone."""
+        if name != LLM_STAND_IN_EVENT.event_type or not isinstance(data, Mapping) or self._owned_producers_closed():
+            return
+        # The fields the event names, and nothing else the payload may carry.
+        content = {field: data.get(field) for field in ("asked", "answered", "reason", "message_id")}
+        self._put(event_type=LLM_STAND_IN_EVENT.event_type, category=LLM_STAND_IN_EVENT.category, content=content)
+
+    def record_subagent_stand_ins(self, events: list[Mapping[str, Any]], *, task_id: str | None) -> None:
+        """Record that another model answered inside a subagent, once per message, with the subagent's ``task_id``.
+
+        A subagent's own callbacks leave the parent's journal out, so the task
+        tool hands its events over (``task_tool._report_stand_ins``), on the
+        loop it reports usage on.
+        """
+        if self._owned_producers_closed():
+            return
+        for data in events:
+            if not isinstance(data, Mapping):
+                continue
+            content = {field: data.get(field) for field in ("asked", "answered", "reason", "message_id")}
+            mark = (task_id, content["message_id"])
+            if mark in self._stored_subagent_stand_ins:
+                continue
+            self._stored_subagent_stand_ins.add(mark)
+            self._put(event_type=LLM_STAND_IN_EVENT.event_type, category=LLM_STAND_IN_EVENT.category, content=content, metadata={"task_id": task_id})
 
     def on_tool_start(self, serialized, input_str, *, run_id, parent_run_id=None, tags=None, metadata=None, inputs=None, **kwargs):
         """Cache the executing tool name for artifact attribution."""

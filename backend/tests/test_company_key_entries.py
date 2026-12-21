@@ -234,21 +234,30 @@ def test_a_stand_in_is_authorised_by_its_row(held, monkeypatch):
     monkeypatch.setattr(fallbacks, "create_chat_model", lambda name, **kwargs: object())
     config = held.config.model_copy(update={"authorization": AuthorizationConfig(enabled=True)})
     chain = resolve_model_fallbacks("large", app_config=config, authorization_provider=Policy())
+    # The other models of the line are asked for by their rows' names, and left out for this person.
     assert [fallback.name for fallback in chain] == ["large~provider", "large~two"]
-    assert checked == ["large", "large"]
+    assert checked == [config.row_of(name) for name in config.get_model_config("large").fallbacks]
+    assert checked[:2] == ["large", "large"] and {"large-precise", "small"} <= set(checked)
 
 
 def test_a_keys_own_entry_is_built_only_as_its_rows_stand_in(held):
     """No name a caller chooses picks one key: whatever route takes a model name, the factory refuses it."""
     from deerflow.models.factory import create_chat_model
 
+    rows = [model.name for model in held.config.rows()]
+    refused = 0
     for entry in held.entries:
-        row = held.config.row_of(entry)
         with pytest.raises(ValueError, match="not found"):
             create_chat_model(entry, app_config=held.config, attach_tracing=False)
-        with pytest.raises(ValueError, match="not found"):
-            create_chat_model(entry, app_config=held.config, attach_tracing=False, stand_in_for="small")
-        assert create_chat_model(entry, app_config=held.config, attach_tracing=False, stand_in_for=row) is not None
+        for row in rows:
+            # Built for its own row, and for another only as a place in that row's line.
+            if row == held.config.row_of(entry) or entry in held.config.get_model_config(row).fallbacks:
+                assert create_chat_model(entry, app_config=held.config, attach_tracing=False, stand_in_for=row) is not None
+            else:
+                refused += 1
+                with pytest.raises(ValueError, match="not found"):
+                    create_chat_model(entry, app_config=held.config, attach_tracing=False, stand_in_for=row)
+    assert refused
 
 
 @pytest.fixture
@@ -326,14 +335,15 @@ def test_run_metadata_names_rows(held, monkeypatch):
 
     config: dict = {"configurable": {"model_name": "large"}}
     lead_agent_module._make_lead_agent(config, app_config=held.config)
-    # Its own model through other keys is the same model, not a stand-in.
-    assert config["metadata"]["model_fallbacks"] is None
+    # The other models of its line, each once, by the names people know: its own model
+    # through other keys is the same model, not a stand-in.
+    assert config["metadata"]["model_fallbacks"] == ["large-precise", "small", "openai:gpt-4.1-nano"]
     assert "~" not in repr(config["metadata"])
-    # A row with no company key keeps the other model its list names, by its row's name.
+    # Keys change, the line follows.
     held.hold(key("one", 1, "gpt-4.1-mini", first=True))
     config = {"configurable": {"model_name": "large"}}
     lead_agent_module._make_lead_agent(config, app_config=get_app_config())
-    assert config["metadata"]["model_fallbacks"] == ["small"]
+    assert config["metadata"]["model_fallbacks"] == ["large-precise", "small"]
 
 
 def test_the_embedded_clients_graph_follows_the_keys(held):
@@ -384,4 +394,10 @@ def test_approvals_survive_a_key_and_a_switch(lists):  # noqa: F811
     assert "openai:gpt-4.1-nano" in [model.name for model in get_app_config().rows()]
     assert scanner.policy_version_sync() == approved
     lists.hold(key("one", 1, "gpt-4.1", "gpt-4.1-nano"), key("two", 2, "gpt-4.1-nano", first=True))
+    assert scanner.policy_version_sync() == approved
+    # Nor does the line a key changes, through which another row may answer for a run.
+    lines = {row.name: list(row.fallbacks) for row in get_app_config().rows()}
+    assert "small" in lines["large"] and "large" in lines["small"]
+    lists.hold()
+    assert {row.name: list(row.fallbacks) for row in get_app_config().rows()} != lines
     assert scanner.policy_version_sync() == approved

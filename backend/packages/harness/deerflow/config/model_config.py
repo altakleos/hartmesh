@@ -149,7 +149,9 @@ class ModelConfig(BaseModel):
             "fallback is a provider-level availability measure, not a quality or cost ranking: it "
             "inherits the run's thinking setting and never applies this entry's sampling overrides. "
             "Each name is resolved and authorized for the caller at agent assembly; unknown or "
-            "unauthorized entries are skipped with a warning. Empty (the default) disables fallback."
+            "unauthorized entries are skipped with a warning. The Gateway writes each model's line "
+            "here itself (company_keys._place_lines), replacing what a model list sets; a value "
+            "written in a list is accepted and not used."
         ),
     )
     description: str | None = Field(..., default_factory=lambda: None, description="Description for the model")

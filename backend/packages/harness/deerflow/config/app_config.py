@@ -501,10 +501,16 @@ class AppConfig(BaseModel):
     _entry_keys: dict[str, str] = PrivateAttr(default_factory=dict)
     _row_models: dict[str, str] = PrivateAttr(default_factory=dict)
     _company_base: "AppConfig | None" = PrivateAttr(default=None)
+    # Also set by the merge, for every entry: the key it calls through, where
+    # its calls go, and the model identifier it sends.
+    _key_refs: dict[str, Any] = PrivateAttr(default_factory=dict)
+    _addresses: dict[str, str] = PrivateAttr(default_factory=dict)
+    _model_ids: dict[str, str] = PrivateAttr(default_factory=dict)
     # On a configuration keys are laid over: the held keys it was last laid
-    # under, the configuration itself, and the result, so each configuration
-    # in use keeps its own.
-    _company_merged: "tuple[Any, AppConfig, AppConfig] | None" = PrivateAttr(default=None)
+    # under, the configuration itself, the result, and the objects its fields
+    # held then, so each configuration in use keeps its own until one of its
+    # fields is replaced.
+    _company_merged: "tuple[Any, AppConfig, AppConfig, tuple[tuple[str, Any], ...]] | None" = PrivateAttr(default=None)
     _models_by_name: dict[str, ModelConfig] = PrivateAttr(default_factory=dict)
     _tools_by_name: dict[str, ToolConfig] = PrivateAttr(default_factory=dict)
     _tool_groups_by_name: dict[str, ToolGroupConfig] = PrivateAttr(default_factory=dict)
@@ -859,6 +865,21 @@ class AppConfig(BaseModel):
         """
         row = self.get_row_config(name)
         return None if row is None else self._row_models.get(name, row.model)
+
+    def key_ref_of(self, name: str) -> Any:
+        """The ``company_keys.KeyRef`` of the key an entry calls through; None for a name the merge did not see."""
+        return self._key_refs.get(name)
+
+    def address_of(self, name: str) -> str:
+        """Where an entry's calls go: its address field, else its model provider's address, else its name."""
+        return self._addresses.get(name, name)
+
+    def model_id_of(self, name: str) -> str:
+        """The model identifier an entry's calls send."""
+        if name in self._model_ids:
+            return self._model_ids[name]
+        model = self.get_model_config(name)
+        return model.model if model is not None else name
 
     def listed_models(self) -> list[ModelConfig]:
         """The rows as the lists give them, before any company key joined them."""
