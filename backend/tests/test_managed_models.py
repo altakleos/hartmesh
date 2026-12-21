@@ -49,6 +49,26 @@ def test_snapshot_merge_yaml_precedence_and_disable(store):
     assert merge_managed_models(base).get_model_config("yaml").use == "test"
 
 
+def test_a_field_replaced_on_the_loaded_configuration_reaches_the_next_merge_with_saved_models(store, monkeypatch):
+    """The merge's copy is kept per configuration; a field replaced in place on that configuration is merged again."""
+    from deerflow.config.authorization_config import AuthorizationConfig
+
+    base = AppConfig.model_validate({"sandbox": {"use": "test"}, "models": [{"name": "yaml", "model": "yaml", "use": "test"}]})
+    store.save(profile(), expected_revision=None)
+    before = merge_managed_models(base)
+    assert merge_managed_models(base) is before
+    revoked = AuthorizationConfig.model_validate({"enabled": True})
+    monkeypatch.setattr(base, "authorization", revoked)
+
+    after = merge_managed_models(base)
+
+    assert after.authorization is revoked
+    assert [model.name for model in after.models] == ["yaml", "managed-test"]
+    # A run that took the earlier snapshot keeps it, and the new one is kept in its place.
+    assert before.authorization is not revoked
+    assert merge_managed_models(base) is after
+
+
 def test_missing_encryption_key_never_replaced(store):
     store.save(profile(), expected_revision=None)
     store.key_path.unlink()

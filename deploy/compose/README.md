@@ -5702,6 +5702,52 @@ typed-in address use only the HTTP clients that refuse private addresses.
 Removing a key applies to the next message; a run under way finishes with
 the key it started with.
 
+### Switching models off and choosing the default
+
+Two session-only administrator routes take a model out of the list or put
+it back (`/api/ai-models/switch`, body `{"name": ..., "on": false}`), and
+pick the default model (`/api/ai-models/default`, body
+`{"name": ..., "from": ...}`). `from` is optional: the default as displayed
+when the administrator acted; if another administrator has changed it
+since, the request is refused. Changes take effect from the next message,
+need no restart, and record the administrator and the time. Taking a model
+out keeps its keys, and adding another company key for it later leaves it
+out.
+A model taken out, and the default picked, keep to their list entry, also
+when the lists point that entry at another model. When a key saved under
+**Provider keys** joins or leaves a company key, their shared models take
+the setting's names (or get their own back); a model taken out stays out
+under its new name, and a default picked stays the default. A model taken
+out never takes out another model of the lists.
+Run one Gateway per database while you use these choices: a second Gateway
+process keeps offering a model taken out until it restarts.
+
+The default model, in order of precedence: one an administrator
+picked, while it is in the list; the default the model lists name; after
+an upgrade, the one that was the default at this release's first start;
+the first model in the list. While model keys are stored and the wrapping
+secret is missing, that start cannot serve the earlier default, so it keeps
+nothing: the first start with the secret does, and meanwhile `cn models`
+reports it. Neither the default nor the only model left
+can be taken out. Removing a company key, or unticking its models, is
+refused while it is the only way to the default and other models stay
+in the list: make another model the default first. When it would leave
+every model off, the company keys request must carry the acknowledgement
+(`DELETE ...?last_model=1`, or `"last_model": true` with the models), and
+"Provider keys" refuses it.
+
+A saved model an earlier release left disabled moves as a model taken out
+of the list, unless the model lists name it; `cn models` credits that to the
+move. `cn models` prints every model as on or off, names the default and its
+source, and shows the ten most recent choices; when every model is off it
+says so and exits 1. `cn models --check FILE` warns when the file, with
+today's switches, would leave every model off, or drops the default an
+administrator picked.
+
+The migration that removes these choices refuses to run while any model is
+out of the list or the record holds an administrator's act. To roll back,
+put the models back and restore the pre-upgrade backup.
+
 ### Keys and models an earlier release saved
 
 **Take a backup of the data disk before the upgrade, and keep it.** At its
@@ -5827,7 +5873,14 @@ entry recognises. Each such line carries the HTTP status, the provider's code
 (add a sign for it to the entry) and since when. A note sets
 nothing aside, and the Gateway keeps sending messages through the key. While
 a setting's key has one, `cn models` exits with status 1. The note ends with
-the next reply through the key, a successful check, or a new value of the key.
+the next reply to a message through the key (a title, summary or memory call
+the key answers does not end it), a successful check, or a new value of the
+key; it leaves nothing in the states' history. A key gets at most one such
+probe every ten minutes, and a probe that sent nothing does not count.
+
+A message held for a due probe holds for the model it names, else its
+custom agent's own model, else the default, and for 90 seconds at most; the
+probe of a whole key may go through another model of that key.
 
 Once a quota is raised or credit added, run `cn models check SETTING`; this
 picks the same key `cn models reach` uses (a company key saved for the

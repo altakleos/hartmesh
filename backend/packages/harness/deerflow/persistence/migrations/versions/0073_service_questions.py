@@ -8,7 +8,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "0073_service_questions"
-down_revision = "0071_model_key_notes"
+down_revision = "0072_model_choices"
 branch_labels = None
 depends_on = None
 

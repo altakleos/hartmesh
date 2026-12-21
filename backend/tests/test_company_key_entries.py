@@ -418,3 +418,10 @@ def test_approvals_survive_a_key_and_a_switch(lists):  # noqa: F811
     assert scanner.policy_version_sync() == approved
     assert key_states.hold_states([], version=3)
     assert scanner.policy_version_sync() == approved
+    # Nor do an administrator's choices: a row switched off, another default.
+    from deerflow.config import model_choices
+
+    chosen = model_choices.Choices({"small": model_choices.RowSwitch("small", True, "a", "admin", began)}, model_choices.DefaultChoice("large-precise", False, "a", "admin", began), 1)
+    assert model_choices.hold_choices(chosen, version=1)
+    assert [row.name for row in get_app_config().rows()] == ["large-precise", "large"]
+    assert scanner.policy_version_sync() == approved

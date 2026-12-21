@@ -29,11 +29,24 @@ Both are pure functions over the single-owner citation format in
 
 from __future__ import annotations
 
+import json
+import re
+
 #: Bounds for model-supplied acceptance criteria before they enter a subagent
 #: prompt. Criteria are model-supplied (ultimately user-influenceable) data, so
 #: hygiene is twofold: neutralize framework/injection tags, then cap size.
 MAX_ACCEPTANCE_CRITERIA = 20
 MAX_CRITERION_CHARS = 500
+
+# Older batch writers could replace literal field names or clip invalid
+# suffixes. Only the writer that normalized the original list can vouch for it.
+JSON_KEYS_FORMAT_KEY = "_json_keys_format"
+JSON_KEYS_FORMAT = "literal-v1"
+
+FILE_NAME_LIST_LEAF_RE = re.compile(
+    r"^file:(?P<path>[^\r\n]+?)\s+(?P<op>json-keys|csv-columns):(?P<payload>[\s\S]*)$",
+    re.IGNORECASE,
+)
 
 _HANDLES_LINE = "- Attach a verifiable handle to every deliverable: absolute file path, URL, record ID, or HTTP status."
 _HONESTY_LINE = "- State explicitly what failed, was skipped, or remains uncertain — never claim an action you did not execute."
@@ -113,6 +126,26 @@ def build_acceptance_criteria_system_note(*, receipts_enabled: bool = True) -> s
     )
 
 
+def escape_name_list(payload: str) -> str:
+    """Keep tag openers and input boundaries inert without changing decoded names."""
+    return payload.replace("<", r"\u003c").replace("--- ", r"--\u002d ")
+
+
+def _protect_literal_names(criterion: str) -> str:
+    """Use JSON escapes so prompt sanitization cannot rename a required field."""
+    match = FILE_NAME_LIST_LEAF_RE.match(criterion)
+    if match is None:
+        return criterion
+    payload = match.group("payload")
+    try:
+        names = json.loads(payload)
+    except (ValueError, RecursionError):
+        return criterion
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        return criterion
+    return criterion[: match.start("payload")] + escape_name_list(payload)
+
+
 def normalize_acceptance_criteria(acceptance_criteria: list[str] | None) -> list[str]:
     """Return the bounded, neutralized list shared by storage and execution.
 
@@ -130,8 +163,17 @@ def normalize_acceptance_criteria(acceptance_criteria: list[str] | None) -> list
     for criterion in acceptance_criteria:
         if not isinstance(criterion, str):
             continue
-        cleaned = criterion.strip()[:MAX_CRITERION_CHARS].strip()
+        original = criterion.strip()
+        cleaned = original[:MAX_CRITERION_CHARS].strip()
         if cleaned:
+            if re.match(r"^file(?:_written)?:", cleaned, re.IGNORECASE):
+                if neutralize_untrusted_tags(cleaned) != cleaned:
+                    cleaned = _protect_literal_names(cleaned)
+                # A changed path could point to a different file. A truncated
+                # list could discard a malformed suffix and pass by mistake.
+                # Keep the requirement visible but outside executable syntax.
+                if len(original) > MAX_CRITERION_CHARS or len(cleaned) > MAX_CRITERION_CHARS or neutralize_untrusted_tags(cleaned) != cleaned:
+                    cleaned = "Unverified file criterion: " + cleaned
             # Expansion can move the cap into an otherwise allowed tag name
             # (e.g. <systematic> -> <system). Neutralize that final prefix too;
             # recapping its escaped form cannot expose another literal tag.

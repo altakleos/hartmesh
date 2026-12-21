@@ -113,8 +113,14 @@ def _embedded_client_models(agent_name: str):
 
 
 def own_keys(config, row: str) -> list[str]:
-    """The row's own keys in its line; the other models standing in after them are left out."""
-    return [name for name in config.get_model_config(row).fallbacks if config.row_of(name) == row]
+    """The row's own keys in its line; the other models standing in after them are left out.
+
+    They lead the line: a stand-in mixed in among them fails here.
+    """
+    line = list(config.get_model_config(row).fallbacks)
+    own = [name for name in line if config.row_of(name) == row]
+    assert line[: len(own)] == own
+    return own
 
 
 def _graph(model, fallbacks, name: str = "large"):
@@ -138,6 +144,8 @@ def test_agent_settings_reach_each_key_of_the_asked_row(lists, stand_in, monkeyp
         model, fallbacks = build()
         keys = [fallback for fallback in fallbacks if get_app_config().row_of(fallback.name) == "large"]
         assert [fallback.name for fallback in keys] == ["large~one", "large~relay"]
+        # The row's keys lead its line, before any other model.
+        assert list(fallbacks)[: len(keys)] == keys
         # Each key's place in the chain carries the agent's output limit, not the model's.
         assert [fallback.output_cap for fallback in keys] == [OUTPUT_LIMIT, OUTPUT_LIMIT]
         assert ask(_graph(model, fallbacks)) == ANSWER

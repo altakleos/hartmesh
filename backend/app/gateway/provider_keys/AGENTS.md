@@ -32,6 +32,48 @@ Revision `0068_company_model_keys` adds empty company key, audit and rate
 limit tables after the batch retry generation. Downgrade refuses to discard
 keys or audit records. Restore a pre-upgrade backup in that case.
 
+## Model choices (`model_choices.py`)
+
+Rows switched off and the chosen default live in `model_row_switches`,
+`model_default_choice` (one row) and `model_choice_events` (revision
+`0072_model_choices`; its downgrade refuses while a row is off or a record not
+written by the Gateway itself exists). `switch` and `choose_default` take
+`company._lock`, so they serialise with every key change, write the row and its
+event, then hold and warm. An act that would change nothing writes nothing: the
+same administrator gets the facts back, anyone else `changed` with them.
+Refusals are `Conflict` codes: `absent`, `off`, `default` (switching off the
+default), `only_model`, `changed`. Routes: `routers/ai_models.py`
+(`PUT /api/ai-models/switch`, `PUT /api/ai-models/default`).
+
+`keep_default` runs on every company key change, from `company.change`,
+`_remove_company` and `_put_company`. It previews the change with the stored
+choices. The change goes on while the default's row is still offered, under
+its name or the one a setting joining or leaving a key gives it
+(`held.carried`); otherwise it refuses `default` while any row is offered
+afterwards, and `last_model` if `rows()` would be empty. When either merge
+fails, the guard stands aside with the error's class logged, as the lists then
+answer alone; `_merged` (for `switch` and `choose_default`) answers such a
+merge with `_lists_with_choices`. Switches and the default store the row's
+name, its model and `listed`; `switch` replaces a switch followed from a name
+gone, and the other rows it reached keep a copy under their own names. `last_model` can be acknowledged from `routers/company_model_keys.py` alone
+(DELETE `?last_model=1`, PUT models `"last_model": true`); "Provider keys"
+answers 409 with its own message and logs the key id. An acknowledged change
+logs a warning naming the administrator.
+
+At start, `convert_moved_marks` (before `company.load`, needs the wrapping
+secret) turns an earlier release's `off` mark on a moved saved model the lists
+do not name into a row switched off by `gateway-move`. `load_choices` (after
+the states) holds the choices and, once (`upgraded` event), keeps the default in
+force when the lists name none; a kept default is released as soon as they name
+one. While the wrapping secret is missing and model keys are stored (a company
+key, or a model provider's setting under Provider keys; search keys do not
+count), a start writes neither `kept` nor `upgraded`, and the first start with
+the secret does it; `cn models` says why (`upgrade_waits_now`). A key the present
+secret cannot open does not hold it back. A start whose merge fails writes
+nothing either. That default comes from the configuration the start was handed, merged
+with what is held, never from the file read again: after the move the file would
+put a moved model after its own, and a Gateway may have been handed no file. `describe()` now carries the key row's `version` column.
+
 ## Moving saved keys and models (`move.py`)
 
 `start_key_stores` runs at start, before the config is used:
@@ -92,19 +134,32 @@ opens stay. The move at start does the same in `_write` (each row's value
 read before it changes, company lock then states lock). `load_states` ends a
 company key's state once the key is gone. Notes (`model_key_notes`,
 `note`/`end_note`) mark a key refused twice with no sign; they are no state,
-end with an answer (`key_states.answered` from the harness), a changed value
-or a removed key, and `cn models` fails only for a setting's key.
-`begin` takes the failed call's configuration: the key's value there must
-equal the current one (a company key's under its lock, then the states'), or
-nothing begins. Each write warms the merge off the loop.
+end with an answer (`key_states.answered` from the harness, called by the
+model handler only, so title, summary and memory calls end none), a changed
+value or a removed key, and `cn models` fails only for a setting's key. Notes
+write no `model_key_state_events` row.
+`begin`, `note` and `change_kind` take the failed call's configuration: the
+key's value there must equal the current one, compared under the locks (a
+company key's under its lock, then the states'; a setting's under the
+states'), or nothing is written. Nothing that changes a setting's value at
+runtime ends its states yet, so that lock guards no writer today.
+`change_kind` ends one state and begins the other kind (key-wide for one
+model, or back) in one transaction. Each write warms the merge off the loop,
+and so does a removal that ended states without the secret.
 
-Only `model_checks.py` calls `begin`, `change` and `end` in the Gateway: one
+Only `model_checks.py` calls `begin`, `change`, `change_kind` and `end` in the Gateway: one
 fixed message, streamed to the first piece, one attempt, `CHECK_SECONDS` as
 the client timeout and an outer limit, read as a person's failed call is
 (`call_failures`, with signs), one log line without key or provider text. `register` runs after the states load;
 each probe runs in an empty `contextvars.Context`. A due probe carries the
 `due_at` it saw (`CheckTarget.seen`); `change`/`end` act only while the row
-still has it. A `not_built_*` outcome records nothing.
+still has it. A `not_built_*` outcome records nothing, and it, a failed
+sender or one never handed the probe gives back the key's 10-minute unsigned
+mark (`key_states.request_check`). A key-wide recheck goes through the first
+row whose model is not held through that key (`target_of`), so a held run may
+wait on a probe of another model of the same key; the worker's wait is bounded
+by `BEFORE_RUN_WAIT_SECONDS`, and the row it waits for falls back to the
+agent's own model (`_row_asked`).
 `refresh` at each run's admission reads only the version unless `cn` wrote.
 `POST /api/model-states/{id}/check` (`routers/model_states.py`; a per-model
 entry probes that model through each key of its row, `targets_asked`) and `cn models

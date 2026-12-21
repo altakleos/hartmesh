@@ -28,6 +28,13 @@ or not one row able to answer (the running rows merged with the company's
 keys and the stored states). Before the state tables exist it reads no state.
 Notes (`read_notes`, guarded by `has_table`) are listed under `states` with
 status and code; a setting's key with one is also `failing`.
+The stored model choices (guarded by `has_table`) join that merge: `choices`
+lists the default in force with its source and each row on or off (who, or
+the move, and the day), `choice_events` the latest ten. No row switched on is
+its own first line and `failing`. A state or note of a key that serves only
+rows switched off is marked not in use and is not `failing`. `--check` adds
+`warnings`: the candidate file with the stored switches leaving no row on, or
+leaving out the default an administrator chose.
 `cn models check SETTING` takes the key where `reach` does, checks it through
 the setting's first row (`model_checks.send`, the client proven to carry the
 key), and on success ends the key's state with `end_now` (`by: operator`)

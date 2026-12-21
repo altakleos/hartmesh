@@ -1541,11 +1541,12 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
 
     # CSRF: Double Submit Cookie pattern for state-changing requests
     app.add_middleware(CSRFMiddleware)
-    from app.gateway.routers import company_model_keys, model_states
+    from app.gateway.routers import ai_models, company_model_keys, model_states
 
     app.add_middleware(company_model_keys.PrivateResponses)
     app.include_router(company_model_keys.router)
     app.include_router(model_states.router)
+    app.include_router(ai_models.router)
 
     # CORS: the unified nginx endpoint is same-origin by default. Split-origin
     # browser clients must opt in with this explicit Gateway allowlist so CORS

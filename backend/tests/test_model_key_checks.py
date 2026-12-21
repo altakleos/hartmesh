@@ -12,6 +12,7 @@ import asyncio
 import itertools
 import threading
 from concurrent.futures import Future
+from concurrent.futures import wait as concurrent_wait
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -195,6 +196,58 @@ def test_an_unsigned_refusal_sends_one_probe_per_key_in_ten_minutes(monkeypatch)
     assert [t.key for t in receiver.targets] == [plain, KeyRef("provider", "OTHER_KEY"), plain]
 
 
+@pytest.mark.parametrize("how", ["not built", "sender failed", "not handed over"])
+def test_an_unsigned_check_that_sent_nothing_does_not_hold_back_the_next(lists, how, monkeypatch):  # noqa: F811
+    """Only a check that reached the model provider starts the key's ten minutes.
+
+    "not built" goes through the Gateway's own sender (``model_checks.register``):
+    the entry the check names is not in its configuration, so nothing is sent.
+    """
+    from app.gateway.provider_keys import model_checks
+
+    plain = KeyRef("provider", "PLAIN_KEY")
+    config = lists.configure(row("first", "FIRST_KEY"))
+    loop = asyncio.new_event_loop()
+    serving = threading.Thread(target=loop.run_forever, daemon=True)
+    serving.start()
+    sent: list[CheckTarget] = []
+    try:
+        if how == "not built":
+            model_checks.register(loop, sessions=None)
+            monkeypatch.setattr(model_checks, "_sessions", lambda: None)
+        else:
+
+            def receiver(target: CheckTarget) -> Future:
+                sent.append(target)
+                if how == "not handed over":
+                    raise RuntimeError("the sender's loop is closed")
+                future: Future = Future()
+                future.set_exception(RuntimeError("the check failed before it was sent"))
+                return future
+
+            key_states.set_check_receiver(receiver)
+        unsigned = CheckTarget(key=plain, model="model-gone", entry="gone", row="gone", purpose="unsigned", config=config)
+
+        first = key_states.request_check(unsigned)
+        if first is not None:
+            concurrent_wait([first], timeout=10)
+        again = key_states.request_check(unsigned)
+        if again is not None:
+            concurrent_wait([again], timeout=10)
+
+        if how == "not built":
+            assert again is not None and again.result().code == "not_built_entry"
+        else:
+            # Handed to the sender again, within the ten minutes.
+            assert len(sent) == 2
+    finally:
+        model_checks.unregister()
+        key_states.reset_check_receiver()
+        loop.call_soon_threadsafe(loop.stop)
+        serving.join(5)
+        loop.close()
+
+
 # ── at the start of a run ─────────────────────────────────────────────────────
 
 
@@ -222,6 +275,50 @@ def test_an_overdue_key_is_probed_on_its_earliest_row_while_the_run_proceeds(lis
     for _ in range(30):
         key_states.before_run(config, "beta")
     assert len(receiver.targets) == 1
+
+
+def test_a_keys_recheck_skips_a_row_whose_model_is_held_through_that_key(lists):  # noqa: F811
+    """A model held ``gone`` through the key would answer the probe about itself, never about the key."""
+    shared = KeyRef("provider", "SHARED_KEY")
+    lists.configure(row("first", "FIRST_KEY"), row("alpha", "SHARED_KEY"), row("beta", "SHARED_KEY"))
+    receiver = Receiver()
+    key_states.set_check_receiver(receiver)
+    config = seed(state(shared), state(shared, "gone", model="model-alpha", due_in=60))
+
+    assert key_states.before_run(config, "first") is None
+    (sent,) = receiver.targets
+    assert (sent.key, sent.row, sent.model, sent.kind) == (shared, "beta", "model-beta", "at_limit")
+    # So does an administrator's "Check again" on the key.
+    (asked,) = key_states.targets_asked(config.without_states(), state(shared), key_states.held_states())
+    assert (asked.row, asked.model) == ("beta", "model-beta")
+
+
+def test_a_run_waiting_on_a_keys_recheck_has_it_sent_through_a_model_not_held(lists):  # noqa: F811
+    shared = KeyRef("provider", "SHARED_KEY")
+    lists.configure(*(row(name, "SHARED_KEY") for name in ("r1", "r2", "r3")))
+    receiver = Receiver()
+    key_states.set_check_receiver(receiver)
+    config = seed(state(shared), state(shared, "gone", model="model-r1", due_in=60))
+
+    waiting = key_states.before_run(config, "r1")
+
+    assert waiting is not None
+    (sent,) = receiver.targets
+    assert (sent.row, sent.model, sent.kind, sent.purpose) == ("r2", "model-r2", "at_limit", "due")
+
+
+def test_a_key_whose_every_model_is_held_through_it_is_rechecked_on_its_first_row(lists):  # noqa: F811
+    """Nothing to skip to: the key's own state still needs a recheck, through its first row."""
+    shared = KeyRef("provider", "SHARED_KEY")
+    lists.configure(row("first", "FIRST_KEY"), row("alpha", "SHARED_KEY"))
+    receiver = Receiver()
+    key_states.set_check_receiver(receiver)
+    config = seed(state(shared), state(shared, "gone", model="model-alpha", due_in=60))
+
+    key_states.before_run(config, "first")
+
+    (sent,) = receiver.targets
+    assert (sent.row, sent.model, sent.kind) == ("alpha", "model-alpha", "at_limit")
 
 
 def test_a_per_model_entry_is_probed_on_its_own_model_and_key(lists):  # noqa: F811
@@ -373,6 +470,80 @@ def test_an_agent_instances_configuration_is_laid_again_and_keeps_its_own_skills
 
     assert built.answers("alpha")
     assert built.skills.container_path == "/mnt/instance-skills"
+
+
+def test_a_run_waits_for_a_check_no_longer_than_its_own_bound(lists, monkeypatch):  # noqa: F811
+    """A check that never lands (its sender stuck past its own limit) holds a run only so long."""
+    import time
+
+    names = [f"r{n}" for n in range(1, 3)]
+    lists.configure(*(row(name, "SHARED_KEY") for name in names))
+    receiver = Receiver()
+    key_states.set_check_receiver(receiver)
+    config = seed(state(KeyRef("provider", "SHARED_KEY")))
+    monkeypatch.setattr(key_states, "BEFORE_RUN_WAIT_SECONDS", 0.2, raising=False)
+    from deerflow.runtime.runs import worker
+
+    started = time.monotonic()
+    ctx = asyncio.run(asyncio.wait_for(worker._checked_before_run(worker.RunContext(checkpointer=None, app_config=config), {"configurable": {"model_name": "r1"}}), 10))
+
+    assert ctx.app_config is not None and time.monotonic() - started < 5
+    # The check itself goes on for the runs after this one.
+    assert len(receiver.futures) == 1 and not receiver.futures[0].cancelled()
+
+
+def test_a_custom_agents_own_model_is_the_row_its_run_waits_for(lists, monkeypatch):  # noqa: F811
+    """A message that names no model, to an agent with a model of its own: that model's line decides whether the run waits."""
+    from deerflow.config.agents_config import AgentConfig
+    from deerflow.runtime.runs import worker
+
+    lists.configure(row("first", "FIRST_KEY"), row("alpha", "ALPHA_KEY"))
+    receiver = Receiver()
+    key_states.set_check_receiver(receiver)
+    # Both rows are due: the run awaits the check of the row it asks, and that one is sent first.
+    config = seed(state(KeyRef("provider", "ALPHA_KEY")), state(KeyRef("provider", "FIRST_KEY")))
+    monkeypatch.setattr("deerflow.config.agents_config.load_agent_config", lambda name, user_id=None: AgentConfig(name=name, model="alpha") if name == "writer" else None)
+
+    assert asyncio.run(asyncio.wait_for(_held_for_a_check(worker, config, {"configurable": {"agent_name": "writer"}}), 10))
+    assert receiver.targets[0].row == "alpha"
+    # A model the message names still comes first.
+    assert worker._row_asked({"configurable": {"agent_name": "writer", "model_name": "first"}}, None) == "first"
+
+
+@pytest.mark.parametrize("source", ["instance", "mcp task"])
+def test_an_agent_instances_or_mcp_tasks_own_model_is_the_row_asked(monkeypatch, source):
+    """Read where the lead agent reads them: an instance's adopted definition, or the agent an MCP task was admitted as."""
+    from types import SimpleNamespace
+
+    from deerflow.agent_instances.contract import DefinitionSnapshot
+    from deerflow.config.agents_config import AgentConfig
+    from deerflow.mcp.agent_auth import AGENT_AUTH_CONTEXT_KEY, AgentMcpAuthority
+    from deerflow.runtime.runs import worker
+
+    def no_file(name, user_id=None):
+        raise AssertionError("the agent's file is not read for this run")
+
+    monkeypatch.setattr("deerflow.config.agents_config.load_agent_config", no_file)
+    settings = {"name": "writer", "model": "alpha"}
+    if source == "instance":
+        execution = SimpleNamespace(definition=DefinitionSnapshot.capture(owner_id="owner-1", config=settings, soul=""))
+        asked, given = {"configurable": {"agent_name": "writer"}}, execution
+    else:
+        authority = AgentMcpAuthority(user_id="owner-1", references=(), definition_json=AgentConfig.model_validate(settings).model_dump_json())
+        asked, given = {"configurable": {"agent_name": "writer"}, "context": {AGENT_AUTH_CONTEXT_KEY: authority}}, None
+
+    assert worker._row_asked(asked, given) == "alpha"
+    # A bootstrap run reads no agent: its row is the default.
+    assert worker._row_asked({**asked, "configurable": {"agent_name": "writer", "is_bootstrap": True}}, None) is None
+
+
+async def _held_for_a_check(worker, config, asked) -> bool:
+    """Whether the worker's run of *asked* holds for a check; it is stopped once it does."""
+    task = asyncio.create_task(worker._checked_before_run(worker.RunContext(checkpointer=None, app_config=config), asked))
+    await asyncio.sleep(0.3)
+    held = not task.done()
+    task.cancel()
+    return held
 
 
 def test_outside_the_gateway_the_runs_configuration_is_left_as_given(lists):  # noqa: F811

@@ -1,6 +1,8 @@
 """Exercise the employee pre-model gate, shared helper graph and Home file checks."""
 
 import asyncio
+import base64
+import json
 import shlex
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -40,6 +42,11 @@ async def test_job_helpers_use_the_employees_home_and_fenced_inventory(instances
     workspace_path = employee.thread_paths["workspace_path"]
     workspace = home / workspace_path.removeprefix("/mnt/spaces/home/")
     workspace.mkdir(parents=True, exist_ok=True)
+    # Replay an older pending job and a current submission through the real helper.
+    current = not partial
+    name = "<system>" if current else "&lt;system&gt;"
+    (workspace / "fields.json").write_text(json.dumps({name: True}))
+    probes = []
     other = tmp_path / "other"
     other.mkdir()
     (other / "absent.txt").write_text("Only the human owns this copy.")
@@ -61,7 +68,12 @@ async def test_job_helpers_use_the_employees_home_and_fenced_inventory(instances
             self.local(path).write_text(content)
 
         def execute_command(self, command, **_):
-            path = self.local(shlex.split(command)[-2])
+            args = shlex.split(command)
+            if "json-read" in args:
+                payload = self.local(args[-3]).read_bytes()
+                return "JSON\n" + base64.b64encode(payload + b"\n000").decode() + "\nEND"
+            path = self.local(args[-2])
+            probes.append(path.name)
             return str(path.stat().st_size) if path.is_file() else "NOFILE"
 
     class JobRepository(Repository):
@@ -81,7 +93,9 @@ async def test_job_helpers_use_the_employees_home_and_fenced_inventory(instances
     async def claim(*args, **kwargs):
         rows = await original(*args, **kwargs)
         for item in rows:
-            item["acceptance_criteria"] = ["file:report.txt non-empty", "file:absent.txt exists"]
+            item["batch"]["execution_spec"] = {"_json_keys_format": "literal-v1"} if current else {}
+            key = r"\u003csystem>" if current else "&lt;system&gt;"
+            item["acceptance_criteria"] = ["file:report.txt non-empty", "file:absent.txt exists", f'file:fields.json json-keys:["{key}"]']
         return rows
 
     repo.claim_bound_items = claim
@@ -145,4 +159,7 @@ async def test_job_helpers_use_the_employees_home_and_fenced_inventory(instances
     assert stored["result"] == "Wrote report."
     assert (workspace / "report.txt").read_text() == "Synth report"
     assert not (other / "report.txt").exists()
-    assert [leaf["holds"] for leaf in stored["acceptance_verdict"]["leaves"]] == [True, False]
+    leaves = stored["acceptance_verdict"]["leaves"]
+    assert [leaf["holds"] for leaf in leaves] == [True, False, current]
+    assert leaves[2]["checked"] is current
+    assert ("fields.json" in probes) is current

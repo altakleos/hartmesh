@@ -30,7 +30,11 @@ class Actor:
 
 
 class Conflict(Exception):
-    """The caller maps these codes to fixed messages."""
+    """The caller maps these codes to fixed messages; *facts* is what is so now, where the caller shows it."""
+
+    def __init__(self, code: str, *, facts: dict | None = None) -> None:
+        super().__init__(code)
+        self.facts = facts
 
 
 def cipher():
@@ -67,6 +71,7 @@ def describe(row, wrapper):
         first=row.first,
         models=[v["id"] for v in row.models],
         readable=read_key(row, wrapper) is not None,
+        version=row.version,
     )
 
 
@@ -302,12 +307,20 @@ async def load(sessions, config):
     await asyncio.to_thread(company_keys.apply_company_keys, config)
 
 
-async def change(sessions, original, actor, action, *, key=None, models=None, first=None):
+async def change(sessions, original, actor, action, *, key=None, models=None, first=None, last_model=False):
+    """Make one change of one key, refused (``model_choices.keep_default``) where it would take the default row away.
+
+    *last_model* is the administrator's consent to a change after which every
+    model is off; without it such a change is refused too.
+    """
+    from app.gateway.provider_keys import model_choices
+
     wrapper = cipher()
     config = await asyncio.to_thread(get_app_config)
     providers = await asyncio.to_thread(_providers, config)
     async with sessions.begin() as db:
         await _lock(db)
+        current = _held(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)), wrapper, providers, warn=False)
         if action == "added":
             row = original
             before = {}
@@ -348,12 +361,15 @@ async def change(sessions, original, actor, action, *, key=None, models=None, fi
         # Read under the same lock as the change, and held only once committed:
         # the next message uses what is now stored, a run under way keeps its own.
         held = _held(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)), wrapper, providers)
+        left_none = await model_choices.keep_default(db, config, current, held, providers, last_model=last_model)
         # In this transaction: close the states of a replaced or deleted key, and of models the keys stopped serving.
         ended, states, notes = await key_states.end_for_company_keys(db, before, held, providers, config)
         changed = row.id
     # The states first: no message is built with a new value and a state the old value left.
     key_states.settle_company_change(ended, states, notes)
     company_keys.hold(held, providers, version=event.sequence)
+    if left_none:
+        model_choices.left_none(actor.label, f"company key {changed} {action}")
     await warm()
     return changed
 

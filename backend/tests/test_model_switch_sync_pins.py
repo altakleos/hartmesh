@@ -10,7 +10,8 @@ fail if a DeerFlow sync reverts one of the first four:
    its text, read by the called provider's signs, which the handler names.
 
 ``test_failed_model_call_privacy.py`` and ``test_run_worker_rollback.py`` pin
-the others.
+the other three; the plan names the further places the line of stand-ins,
+the key states and the probes depart, each with its own pin.
 
 The class copies neither of DeerFlow's call loops: it overrides the methods
 they call. The last tests break if a sync renames such a method, drops one of

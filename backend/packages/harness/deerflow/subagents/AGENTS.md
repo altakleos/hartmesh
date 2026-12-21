@@ -38,7 +38,7 @@ Clean up temporary schemas.
 
 **CSV headers**: `file:<path> csv-columns:["id","name"]` shares authorized file admission/bounded reads. Require UTF-8-encodable decoded names before access. Parse the first logical record: definite header syntax errors are checked negatives even with later rows; truncated quoting/exhausted budgets stay UNVERIFIED. Local read/parse share a cooperative 5s deadline; remote keeps transport timeouts and starts a separate 5s parse deadline after reading. Exact matching/dialect: README.
 
-**JSON**: See README. Authorize before local metadata and reads; inaccessible paths stay UNVERIFIED.
+**JSON checks** (`json-valid`, `json-keys`) require complete reads within 50,000 bytes. Authorize before local metadata and reads. Inaccessible paths stay UNVERIFIED. Match decoded keys literally at the root and neutralize control tags when displaying missing names.
 
 Apply each subagent's prompt overlay after assembling its full SystemMessage.
 Registry overrides must not mutate `BUILTIN_SUBAGENTS`.

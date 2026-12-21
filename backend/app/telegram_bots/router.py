@@ -32,7 +32,7 @@ from app.telegram_bots.config import load_config, section_present
 from app.telegram_bots.deployment import GuardRefused
 from app.telegram_bots.links import CONNECT_CODES_MAX, AgentLinked, BotLinked, BotLinkRepository, LimitDeployment, LimitPerson, TooManyCodes
 from app.telegram_bots.token_pattern import TOKEN_IN_TEXT
-from app.telegram_bots.voice import resolve_transcriber
+from app.telegram_bots.voice import resolve_transcriber, voice_rows
 from deerflow.config import get_app_config
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
@@ -125,7 +125,7 @@ def telegram_feature(app, config):
         return None
     try:
         settings = load_config(config)
-        transcriber = resolve_transcriber(settings, models=config.listed_models())
+        transcriber = resolve_transcriber(settings, models=voice_rows(config))
         provider = getattr(transcriber, "provider", None)
         reason = app.state.telegram_bots.reason()
         return TelegramFeature(enabled=settings.enabled, bots="ready" if reason is None else "unavailable", reason=reason, voice="available" if provider else "unavailable", voice_provider=provider)

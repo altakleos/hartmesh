@@ -128,7 +128,7 @@ release versions, deployment defaults and merge checks.
     configurable truncation marker. Its connection form already gives a
     localized error for malformed URLs and requires credential-free HTTPS.
 
-12. **Install remote sandbox SDKs on request.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-sandbox-extras-dec16).
+12. **Install remote sandbox SDKs on request.** [Pull request and checks](https://github.com/altakleos/hartmesh/pull/886).
     Based on `2d649681df1fe76cea57966e159cb243d329bf1a`, after [#877](https://github.com/altakleos/hartmesh/pull/877).
     Rows 18–20 advance the checkpoint to `1c74f95fbcc087c9f70d4c2358b02a05fc8af6d8`.
     The reference frontend stays at tree `5bad908b0988d6f2b40a058a3c7981dd03547a00`.
@@ -140,6 +140,19 @@ release versions, deployment defaults and merge checks.
     and lifecycle requirements. The Chinese development guide now locates
     the default state directory under `backend/` and names the home override.
 
+13. **Check required fields in JSON deliverables.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-json-keys-dec16).
+    Based on `3b345210dd2a2377533a4ee616057e53a8aa70ba`, after [#886](https://github.com/altakleos/hartmesh/pull/886).
+    Row 21 advances the checkpoint to `feba1a158b28818eb07f5c35c079e9bdd24b8e9a`.
+    The reference frontend stays at tree `5bad908b0988d6f2b40a058a3c7981dd03547a00`.
+    A task or batch can require exact top-level names in a JSON output.
+    A missing name fails the check. A malformed list, incomplete read or
+    revoked access leaves it unverified. Preserve the 50,000-byte limit,
+    current storage permissions and existing retry rules. Parse name lists
+    before bare file modes to avoid accepting malformed criteria, bringing
+    forward that part of row 53. Markdown heading checks remain in row 53.
+    Only new batches record the literal name format. Keep these checks
+    unverified for older queued items whose original spelling is unknown.
+
 ## Early port beyond the fixed target
 
 DeerFlow `77d15401dca255ef8b238b8a61bb24de16ca000b` (#9252) supplied
@@ -148,9 +161,12 @@ embedded and subagent wiring, per-model circuits, retry and switch events,
 vision selection and regression tests. This port advances neither the
 checkpoint nor the inventory. The Compose renderer additionally checks
 cross-references. Preserve endpoint restrictions, key selection and session
-checks. Profiles without a chain retain their existing policy fingerprints.
-Keep credentials out of diagnostics and nested policy settings, and release
-a half-open probe if cancellation interrupts the switch event.
+checks. Profiles without a chain kept their policy fingerprints through this
+port; the product's model handler below has since changed every profile's
+fingerprint once. Keep credentials out of diagnostics and nested policy settings.
+DeerFlow's loops still release a half-open probe around the switch event, but
+the product's handler sends no switch event (see 13 below), so no switch
+event is ever interrupted.
 
 When `d127ddb79` arrives, reconcile the context guard with the switch in
 both call paths. Apply the backup window at rebinding and on subsequent
@@ -162,6 +178,198 @@ errors, graph reuse, vision, and client and subagent construction. Keep
 the product stream silent on model changes. Adopt the reference frontend
 only through its normal checkpoint. Reconcile examples and Helm versions
 with the newer local schema and keep operator instructions in Compose.
+
+## The product's model handler
+
+Runs build `ModelSwitchMiddleware` (in the harness, beside DeerFlow's
+handler: `model_switch_middleware.py`), a subclass of DeerFlow's
+`LLMErrorHandlingMiddleware`. DeerFlow's file stays
+unchanged. The subclass overrides the methods DeerFlow's two call loops call
+and copies neither loop. Where the product's files now differ from DeerFlow's,
+each with the test that breaks when a sync drops it (`sync pins` is
+`tests/test_model_switch_sync_pins.py`, `privacy` is
+`tests/test_failed_model_call_privacy.py`):
+
+1. `tool_error_handling_middleware.py`: `_build_runtime_middlewares` makes
+   the subclass in both branches. Without a chain it passes the asked row as
+   `asked_model` and leaves `primary_model_name` unset, so the breaker key and
+   the policy parameters keep their values. Sync pins:
+   `test_the_handler_built_for_a_run_is_the_products`,
+   `test_without_stand_ins_the_handlers_policy_is_deerflows`.
+2. `agents/lead_agent/agent.py`: `build_middlewares` passes the builder
+   DeerFlow's arguments, which names `primary_model_name` only with a
+   chain, and then calls the built handler's `ask` with the run's model, so
+   the handler names the row asked with no chain too. Sync pins:
+   `test_the_lead_agents_actual_assembly_builds_the_products_handler`.
+3. `qualified_types` in the same file lists the subclass beside DeerFlow's
+   class. Sync pins:
+   `test_a_run_holding_the_products_handler_still_qualifies_its_outputs`.
+4. `RunJournal.on_llm_error` in `runtime/journal.py` records a public class
+   and the HTTP status, never the error's text, read by the called
+   provider's signs (`class_from`). The handler names that provider
+   in `call_failures.CALLED_PROVIDER` around each attempt, and
+   `on_chat_model_start` keeps it for the call; it stays in the process, off
+   the messages stream. Sync pins:
+   `test_the_journal_records_a_failed_calls_class_and_status_never_its_text`,
+   `test_the_journal_reads_the_named_providers_signs`;
+   privacy: `test_a_run_whose_keys_all_fail_keeps_the_providers_words_private`,
+   `test_an_answer_streams_no_model_provider_id`.
+5. `RunJournal.on_chain_error` records `run.error` for a failed model call by
+   the class its `llm.error` read, kept beside the error;
+   `runtime/runs/worker.py` records and streams the sentence of a failed
+   call that got out of the run (`_escaped_model_failure`). Sync pins:
+   `test_a_failed_call_that_escapes_the_run_has_one_class_in_both_events`;
+   privacy:
+   `test_a_run_whose_model_error_escapes_the_graph_records_the_sentence`.
+6. Background model calls log a failed call's status and code, never its
+   text, and after silence alone its type and frames too, through
+   `call_failures.log_failed_call`: the title
+   (`title_middleware.py`), the summary (`summarization_middleware.py`), the
+   goal evaluator (`worker.py`), follow-up suggestions
+   (`app/gateway/routers/suggestions.py`), input polishing
+   (`app/gateway/routers/input_polish.py`), drafting a goal from a chat
+   (`app/gateway/routers/threads.py`), document summaries
+   (`projects/summaries.py`) and the skill security scan
+   (`skills/security_scanner.py`). DeerMem's `core/updater.py` does the same
+   with its own helper, as DeerMem imports nothing from the rest of
+   `deerflow`. Privacy: the
+   `test_a_failing_*` and `test_failing_*` tests, one for each.
+7. `runtime/runs/terminal.py` is the product's own file: its
+   `MODEL_REFUSED_ERROR_REASONS` holds `key_refused` and `limit_reached`.
+   `tests/test_run_worker_rollback.py`:
+   `test_run_agent_marks_llm_error_fallback_as_error_status`.
+
+The handler's policy parameters match DeerFlow's, but the assembly
+descriptor names the class, so each profile's policy version and assembly
+fingerprint change one time with this switch, chain or none.
+
+A sync keeps all of these, and keeps the loops calling the overridden methods
+with the same names and parameters; the last sync pins fail if a DeerFlow
+method the class overrides is renamed, loses a parameter, or is no longer
+called. A new DeerFlow failure reason must be mapped in `_classify_error` and
+`models/call_failures.py`; `RETRIED_4XX` there must stay the 4xx statuses
+DeerFlow retries (`test_the_4xx_statuses_that_refuse_nothing_are_those_deerflow_retries`). `TOO_LONG` stays unused until DeerFlow reports an
+over-long conversation as its own reason.
+
+### Stand-ins, key states and probes
+
+The product's line of stand-ins, its key states and its probes differ from
+DeerFlow's fallback behaviour in these further places, again each with its
+pin (`ST` is `tests/test_model_stand_ins.py`, `KSR`
+`tests/test_model_key_state_runs.py`, `KCR`
+`tests/test_model_key_check_runs.py`, `KS` `tests/test_model_key_states.py`,
+`KC` `tests/test_model_key_checks.py`):
+
+8. The line itself. DeerFlow takes a row's `fallbacks` from the model list;
+   the product writes every row's line (its own keys first, then the default,
+   then the other rows, cut at DeerFlow's bound) over the list
+   (`config/company_keys.py`, `_place_lines`), and a list's own `fallbacks`
+   give way. `config/app_config.py` gains the accessors the line reads by,
+   and `config/model_config.py` describes `fallbacks` as written by the
+   Gateway, a list's own value accepted and not used.
+   `tests/test_model_line.py`:
+   `test_each_entry_knows_its_key_its_address_and_its_model`,
+   `test_a_field_replaced_on_the_loaded_configuration_reaches_the_next_merge`.
+9. Who stands in on which failure. DeerFlow switches on its own reasons;
+   the handler also moves to a row's next key at once on a provider's sign
+   (a reached limit, a refused key, a retired model) or HTTP 401 and 404, and
+   treats a rejection through another company's key of the same model as a
+   different model's. Sync pins and `ST` cover the loop's calls.
+10. The clients' own retries. `models/factory.py` (`create_chat_model`'s
+    `client_retries`, `_client_retries_off`), `models/fallbacks.py`
+    (`client_retries_for`; `resolve_model_fallbacks` builds stand-ins with
+    none), the lead agent's `_assemble_lead_agent_body`, the embedded
+    client's `_ensure_agent_with_policy` and the subagent executor's
+    `_create_agent`. `ST`:
+    `test_with_a_stand_in_the_clients_own_retries_are_off`,
+    `test_each_family_makes_one_call_with_its_clients_retries_off`,
+    `test_a_class_with_its_own_retry_loop_makes_one_attempt_of_it`,
+    `test_a_lone_row_is_built_with_the_retries_its_client_was_given`,
+    `test_a_subagents_model_is_built_without_its_clients_retries_when_a_stand_in_may_answer`;
+    `tests/test_client.py`:
+    `test_builds_the_model_without_its_clients_retries_when_a_stand_in_may_answer`.
+    The lead agent's bootstrap build has no pin of its own.
+11. Silence. DeerFlow waits out a silent call's full retries; the handler
+    gives it one attempt while another place is left and then a first-piece
+    limit at that address, and a wait for a pacing slot
+    (`models/request_admission.py`, `slot_taken`) is not silence. `ST`:
+    `test_silence_gives_one_attempt_and_later_places_the_first_piece_limit`,
+    `test_a_wait_for_a_pacing_slot_is_not_counted_as_silence`.
+    `Retry-After` too: DeerFlow waits what the provider asks within its own
+    budget; the handler's `_max_attempts_for` gives one attempt when the wait
+    asked is over 10 seconds (`LONG_WAIT_MS`) and another place is left, and
+    `_build_retry_delay_ms` waits 30 seconds at most (`LAST_WAIT_MS`) when
+    none is. `ST`:
+    `test_retry_after_over_long_wait_ms_ends_attempts_with_a_place_left`,
+    `test_a_lone_row_waits_no_longer_than_last_wait_ms`.
+12. Fingerprints. The descriptor names the line's identity
+    (`ModelFallbacks.identity`, `row_identity_config`) in the lead agent,
+    the subagent executor and `model_content_compatibility_middleware`, so
+    a state that sets a key aside changes no fingerprint. `KSR`:
+    `test_a_runs_fingerprint_is_the_same_before_during_and_after_a_state`,
+    `test_a_subagents_fingerprint_is_the_same_before_during_and_after_a_state`.
+    The lead agent's `build_middlewares` and `_build_runtime_middlewares`
+    also hand the handler an empty chain that carries an identity; no test
+    pins that alone.
+13. Events. `runtime/events/catalog.py` adds `llm.stand_in`, written by
+    `RunJournal.on_custom_event` and, for a subagent, by the task tool's
+    `_report_stand_ins` and the token collector. `RunJournal.on_llm_error`
+    marks `administrators_only` a failure the call moved on from to another
+    of that model's keys (`same_model_next`), and the run-events route
+    (`app/gateway/routers/thread_runs.py`, `list_run_events`) lists a
+    person's events through `call_failures.person_view_of_run_events`.
+    DeerFlow's switch event is not sent: the handler's
+    `_emit_fallback_event` and `_aemit_fallback_event` return `None`, and
+    the worker withholds `llm_model_fallback` (`_WITHHELD_CUSTOM_EVENTS`),
+    so a switch is told only by `llm.stand_in`.
+    `tests/test_worker_withholds_model_fallback.py`:
+    `test_a_person_is_not_told_another_key_answered`,
+    `test_the_notice_is_dropped_for_a_subagent_too`;
+    `tests/test_run_event_stream_contract.py`:
+    `test_contract_and_runtime_catalog_have_the_same_fixed_events`; `ST`:
+    `test_another_model_answers_and_the_run_says_which`,
+    `test_a_reply_by_the_same_model_on_its_second_key_leaves_the_person_nothing_of_the_first`;
+    privacy:
+    `test_a_failure_the_rows_next_key_answered_for_is_an_administrators_alone`;
+    `tests/test_task_tool_usage_recorder.py`:
+    `test_a_subagents_stand_in_is_stored_once_in_its_parents_run_events`;
+    `tests/test_run_events_endpoint.py`:
+    `test_a_person_reads_no_client_class_and_no_stored_words_of_a_failed_call`.
+14. What a run found. The worker's `_run_agent_measured`, the embedded
+    client's `_stream_releasing_run_findings` and the subagent executor's
+    `stand_ins` keep a run's findings until it ends. `ST`:
+    `test_a_run_that_fails_or_is_stopped_forgets_what_it_found`,
+    `test_a_subagent_reads_its_parents_findings_by_run_id`;
+    `tests/test_client.py`:
+    `test_an_embedded_run_forgets_what_its_model_calls_found_when_it_ends`.
+15. Key states. `models/factory.py` builds a row in a state as a model that
+    sends nothing (`UnansweredChatModel`) and builds an entry only for a line
+    that holds it (`_may_build`); memory's `_host_default_llm` reads the
+    default as it is at each update, and DeerMem's updater logs an update
+    that could not ask in one line; the embedded client's graph cache key
+    holds the states. `KS`:
+    `test_a_row_that_cannot_answer_is_built_as_a_model_that_sends_nothing`;
+    `KSR`: `test_while_a_key_is_in_a_state_no_call_through_it_reaches_the_model_provider`,
+    `test_memory_asks_the_default_model_as_it_is_at_each_update`,
+    `test_a_memory_update_that_could_not_ask_is_logged_in_one_line`;
+    `tests/test_model_line.py`:
+    `test_an_entry_of_another_rows_key_builds_only_for_a_line_that_holds_it`;
+    `tests/test_client.py`: `test_recreates_agent_when_key_states_change`.
+16. Probes. The worker holds a run for a due probe (`_checked_before_run`,
+    bounded, for the row `_row_asked` reads), the Gateway's `deps.py`
+    registers the sender and refreshes the states at each admission, and
+    `app.py` mounts the `model_states` router. `KCR`:
+    `test_thirty_messages_at_once_wait_for_one_check_and_are_answered`,
+    `test_the_gateway_sends_checks_from_its_start_until_it_stops`,
+    `test_a_state_another_process_ended_is_left_from_the_next_run_built_with_the_gateways_configuration`;
+    `KC`: `test_a_custom_agents_own_model_is_the_row_its_run_waits_for`;
+    `tests/test_model_key_check_commands.py`:
+    `test_check_again_refuses_members_and_runs_out_of_budget`.
+
+DeerFlow's per-model circuits and retry events stay as the port left them;
+its switch event is withheld (13). The line, the states and the probes are the product's own;
+a sync that brings DeerFlow a line of its own must decide which one writes
+`fallbacks`.
 
 ## Integration order and regression cases
 

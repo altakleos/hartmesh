@@ -16,9 +16,9 @@ from deerflow.runtime.runs.manager import ConflictError
 FORM = {"key": "approval", "field": "decision", "title": "t", "message": "m", "choices": [{"value": "ALLOW_THIS_TIME", "label": "Just this time", "kind": "once"}]}
 
 
-def test_0073_adds_the_questions_table_after_0071_and_downgrade_drops_it(template):  # noqa: F811
+def test_0073_adds_the_questions_table_after_0072_and_downgrade_drops_it(template):  # noqa: F811
     db = template.blank()
-    db.upgrade("0071_model_key_notes")
+    db.upgrade("0072_model_choices")
     before = db.contents()
 
     db.upgrade("0073_service_questions")
@@ -29,7 +29,7 @@ def test_0073_adds_the_questions_table_after_0071_and_downgrade_drops_it(templat
     )
     assert len(db.rows("service_questions")) == 1
 
-    db.downgrade("0071_model_key_notes")
+    db.downgrade("0072_model_choices")
     assert db.contents() == before
 
 

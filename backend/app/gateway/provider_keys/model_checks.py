@@ -140,7 +140,7 @@ async def send(target: CheckTarget, *, key: str | None = None) -> CheckOutcome:
             else:
                 raise _NoAnswer()
     except _NotBuilt as error:
-        outcome = CheckOutcome(works=False, kind=None, at=key_states.clock(), code=f"not_built_{error.args[0]}")
+        outcome = CheckOutcome(works=False, kind=None, at=key_states.clock(), code=f"{key_states.NOT_BUILT}{error.args[0]}")
         _log(target, outcome)
         return outcome
     except Exception as error:  # noqa: BLE001 - every failure is a finding about the key, and its words are never passed on
@@ -193,9 +193,7 @@ async def check(target: CheckTarget, sessions: Any = None) -> CheckOutcome:
     return outcome
 
 
-def sent_nothing(outcome: CheckOutcome) -> bool:
-    """Whether a check could not be built, so nothing reached the model provider: it finds nothing about the key."""
-    return not outcome.works and (outcome.code or "").startswith("not_built_")
+sent_nothing = key_states.sent_nothing
 
 
 async def _record(store, sessions: Any, target: CheckTarget, outcome: CheckOutcome, provider_id: str | None) -> None:
@@ -234,9 +232,9 @@ async def _record(store, sessions: Any, target: CheckTarget, outcome: CheckOutco
         # A failure that maps to no kind (an unsigned refusal or a rejection) counts as a repeat.
         await store.change(sessions, target.config, target.key, found, model=subject_model, by="check", at=outcome.at, seen=target.seen)
         return
-    # A model's entry whose key now has a key-wide sign: close it and open the key's, with its initial pause.
-    if await store.end(sessions, target.key, model=subject_model, by="check", at=outcome.at, seen=target.seen):
-        await store.begin(sessions, target.config, target.key, found, model=_subject_model(target, found), provider=provider_id, by="check", at=outcome.at)
+    # Another scope: a model's entry whose key now has a key-wide sign, or a key's whose model was withdrawn.
+    # One closes and the other opens with its initial pause, in one transaction.
+    await store.change_kind(sessions, target.config, target.key, found, ended_model=subject_model, model=_subject_model(target, found), provider=provider_id, by="check", at=outcome.at, seen=target.seen)
 
 
 def register(loop: asyncio.AbstractEventLoop, sessions: Any = None) -> None:

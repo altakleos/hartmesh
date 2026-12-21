@@ -31,7 +31,7 @@ from app.gateway.provider_keys.cipher import PREVIOUS_WRAPPING_KEY_ENV, WRAPPING
 from app.gateway.provider_keys.move import start_key_stores
 from app.gateway.provider_keys.profile import PROFILE_DIR_ENV
 from app.gateway.provider_keys.service import ProviderKeyService
-from deerflow.config import company_keys, managed_models
+from deerflow.config import company_keys, managed_models, model_choices
 from deerflow.config.app_config import get_app_config, reset_app_config
 from deerflow.config.managed_models import ManagedModel, ManagedModelStore
 from deerflow.models.factory import create_chat_model
@@ -81,6 +81,7 @@ class Install:
         reset_app_config()
         reset_extensions_config()
         company_keys.forget()
+        model_choices.forget_choices()
         self.monkeypatch.setattr(managed_models, "_cache", None)
 
     def earlier(self) -> ProviderKeyService:
@@ -476,6 +477,7 @@ def _status(install: Install, variable: str) -> tuple[str, str]:
 
 
 def test_value_another_setting_holds_leaves_the_setting_in_provider_keys(install):
+    from app.gateway.provider_keys.model_choices import choose_default
     from app.gateway.provider_keys.service import ProviderKeysRefused
 
     install.save_key("deepseek", SAVED)
@@ -491,7 +493,11 @@ def test_value_another_setting_holds_leaves_the_setting_in_provider_keys(install
         asyncio.run(install.service.put("moonshot", OTHER, **ADMIN))
     assert (refused.value.code, refused.value.status) == ("unknown_provider", 409)
     assert "`cn models` gives the reason" in refused.value.message and "has not completed" not in refused.value.message
-    # Removing the first setting's key leaves the second's where it is.
+    # Removing the first setting's key leaves the second's where it is; the default it alone
+    # serves is another model first.
+    config = get_app_config()
+    other = next(row.name for row in config.rows() if row.name != config.default_row())
+    asyncio.run(choose_default(get_session_factory(), other, company.Actor("admin-1", "admin")))
     asyncio.run(install.service.remove("deepseek", **ADMIN))
     assert install.company() == [] and install.earlier_rows() == {"MOONSHOT_API_KEY"}
     assert _status(install, "MOONSHOT_API_KEY") == ("set", "product")
@@ -543,15 +549,17 @@ def test_move_merges_saved_model_keys_by_decrypted_value_at_an_address(install, 
     assert keys_asked(provider) == [SAVED, SAVED, OTHER]
 
 
-def test_disabled_saved_model_moves_with_its_off_mark(install):
+def test_disabled_saved_model_moves_switched_off(install):
     install.save_model(name="kept", provider="openai-compatible", model="example-chat", base_url=OWN_ADDRESS, api_key=SAVED)
     install.save_model(name="switched-off", provider="openai-compatible", model="example-reasoner", base_url=OWN_ADDRESS, api_key=SAVED, enabled=False)
     config = install.start()
 
     assert names(config) == ["kept"]
     assert config.get_model_config("switched-off") is None
+    # The same start turns the move's mark into a row switched off (``test_model_choice_store``).
     (key,) = install.company()
-    assert [(model["name"], model.get("off", False)) for model in key.models] == [("kept", False), ("switched-off", True)]
+    assert [model["name"] for model in key.models] == ["kept", "switched-off"]
+    assert [(info.name, info.off is not None) for info in config.row_infos()] == [("kept", False), ("switched-off", True)]
 
 
 def test_moved_key_names_the_administrator_who_saved_it_and_a_saved_model_names_nobody(install):
@@ -889,14 +897,26 @@ def test_unlink_error_is_logged_and_retried_next_start(install):
     assert not catalog.exists() and not catalog.with_name("key").exists()
 
 
+def _change_the_moved_key(install: Install, change: str) -> None:
+    """An administrator rotates the moved key, removes it, or takes the saved model off it for another model."""
+    from app.gateway.provider_keys.model_choices import choose_default
+
+    actor, sessions = company.Actor("admin-1", "admin"), get_session_factory()
+    (row,) = install.company()
+    if change == "selection":
+        # The saved model is the default: the other model is added and chosen before it goes.
+        asyncio.run(company.change(sessions, row, actor, "selection", models=[*row.models, {"id": "deepseek-v4-pro"}]))
+        asyncio.run(choose_default(sessions, "deepseek:deepseek-v4-pro", actor))
+        (row,) = install.company()
+    arguments = {"replaced": {"key": REPLACED}, "removed": {"last_model": True}, "selection": {"models": [{"id": "deepseek-v4-pro"}]}}[change]
+    asyncio.run(company.change(sessions, row, actor, change, **arguments))
+
+
 @pytest.mark.parametrize("change", ["replaced", "removed", "selection"])
 def test_recorded_saved_model_is_only_taken_out_of_the_file(install, change):
     install.save_model(name="alpha", provider="deepseek", model="deepseek-v4-flash", api_key=OTHER)
     _start_keeping_the_file(install)
-    (row,) = install.company()
-    # An administrator then rotates the moved key, removes it, or takes the saved model off it.
-    arguments = {"replaced": {"key": REPLACED}, "removed": {}, "selection": {"models": [{"id": "deepseek-v4-pro"}]}}[change]
-    asyncio.run(company.change(get_session_factory(), row, company.Actor("admin-1", "admin"), change, **arguments))
+    _change_the_moved_key(install, change)
     changed = _holders(install)
 
     # Two starts while catalog.enc still cannot be unlinked, then one where it can.
@@ -913,9 +933,7 @@ def test_file_that_stays_serves_no_moved_model(install, provider, change):
     install.save_model(name="alpha", provider="deepseek", model="deepseek-v4-flash", api_key=OTHER)
     config = _start_keeping_the_file(install)
     assert ask(agent("alpha", config)) == ANSWER and keys_asked(provider) == [OTHER]
-    (row,) = install.company()
-    arguments = {"replaced": {"key": REPLACED}, "removed": {}, "selection": {"models": [{"id": "deepseek-v4-pro"}]}}[change]
-    asyncio.run(company.change(get_session_factory(), row, company.Actor("admin-1", "admin"), change, **arguments))
+    _change_the_moved_key(install, change)
 
     def served_from_the_company_store(config) -> None:
         provider.seen.clear()
@@ -1032,6 +1050,11 @@ def test_unknown_provider_saved_model_stays_alone_in_the_file(install, provider)
     assert ask(agent("beta", config)) == ANSWER
     assert keys_asked(provider) == [SAVED]
     # Removing the company's key takes the moved model away; the one that stayed still answers.
+    # The default the key alone serves is the one that stayed first.
+    from app.gateway.provider_keys.model_choices import choose_default
+
+    assert config.default_row() == "beta"
+    asyncio.run(choose_default(get_session_factory(), "gamma", company.Actor("admin-1", "admin")))
     asyncio.run(company.change(get_session_factory(), key, company.Actor("admin-1", "admin"), "removed"))
     config = get_app_config()
     assert config.get_model_config("beta") is None and config.get_model_config("gamma") is not None
@@ -1332,6 +1355,8 @@ def test_delete_after_an_older_gateway_write_clears_both_stores(install):
 
 
 def test_history_shows_one_line_per_change_of_a_two_provider_setting(install):
+    # Another model stays on, and is the default, so Provider keys may remove this one.
+    seeded(install, DEEPSEEK_API_KEY=SEED)
     install.start()
     asyncio.run(install.service.put("volcengine", SAVED, **ADMIN))
     asyncio.run(install.service.put("volcengine", REPLACED, **ADMIN))

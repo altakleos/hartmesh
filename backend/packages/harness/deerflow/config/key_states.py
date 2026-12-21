@@ -184,6 +184,9 @@ def _minutes(value: object, default: int) -> int:
 CheckPurpose = Literal["confirm", "due", "asked", "unsigned"]
 # How long a key waits between probes asked for by calls refused with no sign.
 UNSIGNED_CHECK_EVERY = timedelta(minutes=10)
+# The longest a run holds for the probe ``before_run`` gives it, in seconds: above the Gateway's own
+# limit on a probe, so it bounds only a sender that never finishes one.
+BEFORE_RUN_WAIT_SECONDS = 90.0
 
 
 @dataclass(frozen=True)
@@ -314,20 +317,49 @@ def request_check(target: CheckTarget) -> Future[CheckOutcome] | None:
                 return running
         if target.purpose == "due" and not _still_due(target):
             return None
+        unsigned_at = None
         if target.purpose == "unsigned":
-            now = clock()
+            unsigned_at = clock()
             last = _unsigned_sent.get(target.key)
-            if last is not None and now - last < UNSIGNED_CHECK_EVERY:
+            if last is not None and unsigned_at - last < UNSIGNED_CHECK_EVERY:
                 return None
-            _unsigned_sent[target.key] = now
+            # Marked while the check is out, so the key has one at a time; taken back if it sends nothing.
+            _unsigned_sent[target.key] = unsigned_at
         try:
             future = receiver(target)
         except Exception as error:  # noqa: BLE001 - a check that cannot be sent leaves the key as it is
             logger.warning("A model key check could not be started (%s).", type(error).__name__)
+            if unsigned_at is not None:
+                _unmark_unsigned(target.key, unsigned_at)
             return None
         _in_flight.setdefault(target.key, []).append((target, future))
     future.add_done_callback(lambda done, key=target.key: _landed(key, done))
+    if unsigned_at is not None:
+        future.add_done_callback(lambda done, key=target.key, at=unsigned_at: _unsigned_landed(key, at, done))
     return future
+
+
+# The code of a check's outcome when the check could not be built, so nothing reached the model provider.
+NOT_BUILT = "not_built_"
+
+
+def sent_nothing(outcome: CheckOutcome) -> bool:
+    """Whether a check could not be built, so nothing reached the model provider: it finds nothing about the key."""
+    return not outcome.works and (outcome.code or "").startswith(NOT_BUILT)
+
+
+def _unmark_unsigned(key: Any, at: datetime) -> None:
+    """Take back a key's mark of an unsigned check sent at *at*, unless a later one replaced it; called under ``_checks_lock``."""
+    if _unsigned_sent.get(key) == at:
+        del _unsigned_sent[key]
+
+
+def _unsigned_landed(key: Any, at: datetime, future: Future[CheckOutcome]) -> None:
+    """An unsigned check that failed before it reached the model provider does not count against the key's ten minutes."""
+    reached = not future.cancelled() and future.exception() is None and not sent_nothing(future.result())
+    if not reached:
+        with _checks_lock:
+            _unmark_unsigned(key, at)
 
 
 def _landed(key: Any, future: Future[CheckOutcome]) -> None:
@@ -375,18 +407,33 @@ def _note_ended(key: Any) -> None:
         _note_ends.pop(key, None)
 
 
-def target_of(config: Any, state: KeyState, purpose: CheckPurpose = "due") -> CheckTarget | None:
+def target_of(config: Any, state: KeyState, purpose: CheckPurpose = "due", states: States | None = None) -> CheckTarget | None:
     """The check of *state* in *config* (read with no state): for a key's, the first row it reaches; for a model's, that model through it.
 
-    None when the key reaches no row the list offers: then nothing is checked.
+    A key's check passes over a row whose model *states* (else those held)
+    hold in a state of its own through that key: a model no longer offered
+    would answer about itself, never about the key. When every row's model is
+    so held, the first row it reaches is checked. None when the key reaches
+    no row the list offers: then nothing is checked.
     """
+    held = held_states() if states is None else states
+    first: tuple[str, str] | None = None
     for row in config.rows():
         entry = config.entry_for(row.name, state.key)
         if entry is None or (state.model is not None and config.model_id_of(entry) != state.model):
             continue
-        seen = state.due_at if purpose == "due" else None
-        return CheckTarget(key=state.key, model=config.model_id_of(entry), entry=entry, row=row.name, purpose=purpose, kind=state.kind, config=config, seen=seen)
-    return None
+        first = first or (row.name, entry)
+        if state.model is None and (state.key, config.model_id_of(entry)) in held.by_subject:
+            continue
+        chosen = (row.name, entry)
+        break
+    else:
+        chosen = first
+    if chosen is None:
+        return None
+    row_name, entry = chosen
+    seen = state.due_at if purpose == "due" else None
+    return CheckTarget(key=state.key, model=config.model_id_of(entry), entry=entry, row=row_name, purpose=purpose, kind=state.kind, config=config, seen=seen)
 
 
 def target_of_key(config: Any, key: Any) -> CheckTarget | None:
@@ -407,7 +454,7 @@ def targets_asked(config: Any, state: KeyState, states: States) -> list[CheckTar
     a success there can close something; with nothing held, its answer is
     reported and nothing is recorded. Empty when *state*'s key serves no row.
     """
-    first = target_of(config, state, "asked")
+    first = target_of(config, state, "asked", states)
     if first is None or state.model is None:
         return [] if first is None else [first]
     found = [first]
@@ -447,7 +494,11 @@ def before_run(app_config: Any, row: str | None) -> Future[CheckOutcome] | None:
         if all(state is not None for state in found):
             for place, state in zip(places, found, strict=True):
                 if state.due_at <= now:
-                    waited = CheckTarget(key=state.key, model=base.model_id_of(place), entry=place, row=base.row_of(place) or place, purpose="due", kind=state.kind, config=base, seen=state.due_at)
+                    if state.model is None and (state.key, base.model_id_of(place)) in states.by_subject:
+                        # The key's own state, through a model held through that key: checked where it can tell.
+                        waited = target_of(base, state, states=states)
+                    else:
+                        waited = CheckTarget(key=state.key, model=base.model_id_of(place), entry=place, row=base.row_of(place) or place, purpose="due", kind=state.kind, config=base, seen=state.due_at)
                     break
     future = request_check(waited) if waited is not None else None
     for state in states.by_subject.values():

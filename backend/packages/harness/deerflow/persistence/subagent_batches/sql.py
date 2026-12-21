@@ -19,11 +19,11 @@ from deerflow.persistence.subagent_batches.bound_items import BoundBatchItems
 from deerflow.persistence.subagent_batches.model import SubagentBatchDependencyRow, SubagentBatchItemRow, SubagentBatchRow
 from deerflow.persistence.subagent_batches.public import bound_followup_projection
 from deerflow.persistence.subagent_batches.scope import known_scope_candidate, ordinary_batch, startup_lock_budget
-from deerflow.subagents.acceptance_checks import AcceptanceVerdict, validate_acceptance_verdict
+from deerflow.subagents.acceptance_checks import AcceptanceVerdict, parse_file_criterion, validate_acceptance_verdict
 from deerflow.subagents.batch_dependencies import batch_dependencies
 from deerflow.subagents.batch_runtime import BATCH_CONTINUATION_NAMESPACE, BATCH_SUBMISSION_DIGEST_KEY, BATCH_SUBMISSION_KEY_PREFIX, BatchItemInput, batch_continuation_key
 from deerflow.subagents.batch_scope import is_ordinary_batch_spec, known_agent_batch_scope
-from deerflow.subagents.report_contract import normalize_acceptance_criteria
+from deerflow.subagents.report_contract import JSON_KEYS_FORMAT, JSON_KEYS_FORMAT_KEY, normalize_acceptance_criteria
 from deerflow.utils.time import coerce_iso
 
 BATCH_ACTIVE_STATUSES = ("queued", "running", "paused")
@@ -268,6 +268,9 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             )
             for position, item in enumerate(items)
         ]
+        file_checks = (parse_file_criterion(criterion) for row in rows for criterion in row.acceptance_criteria or ())
+        if (is_ordinary_batch_spec(execution_spec) or known_agent_batch_scope(execution_spec) is not None) and any(check and check[0] == "file_json_keys" for check in file_checks):
+            batch.execution_spec = {**execution_spec, JSON_KEYS_FORMAT_KEY: JSON_KEYS_FORMAT}
         async with self._sf() as session:
             try:
                 if known_agent_batch_scope(execution_spec) is not None:

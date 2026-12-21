@@ -120,7 +120,8 @@ def test_mutations_and_replacement(admin, remote, monkeypatch):
     changed = admin.put(url, json={"key": KEY})
     assert changed.json()["results"] == [{"id": "gpt-4.1", "ok": True}]
     first, second = admin.get(ROOT).json()["keys"]
-    assert second == b and first == dict(a, first=True, last_four="1234", models=["gpt-4.1"])
+    assert second == b and first == dict(a, first=True, last_four="1234", models=["gpt-4.1"], version=first["version"])
+    assert first["version"] > a["version"]
     assert admin.delete(url).status_code == 200
     assert admin.get(ROOT).json()["keys"] == [b]
 
@@ -287,6 +288,30 @@ def test_current_run_still_uses_the_installed_setting(admin, remote, monkeypatch
     assert admin.post(ROOT, json=ADD).json()["id"]
     run()
     assert seen == ["Bearer " + SEED] * 2
+
+
+@pytest.mark.skipif(os.name != "posix" or (hasattr(os, "geteuid") and os.geteuid() == 0), reason="a folder no one may read needs POSIX permissions and a user other than root")
+def test_a_start_without_the_secret_holds_the_bundled_providers_when_the_packs_cannot_be_read(admin, tmp_path, monkeypatch):
+    """Without the secret a start holds the model providers for their signs alone: a pack it cannot read stops nothing."""
+    import asyncio
+
+    from app.gateway.provider_keys.company import load
+    from deerflow.config import company_keys
+    from deerflow.config.model_provider_catalog import carried
+
+    monkeypatch.delenv(WRAPPING_KEY_ENV, raising=False)
+    folder = tmp_path / "pack" / "models" / "providers"
+    folder.mkdir(parents=True)
+    loaded = get_app_config()
+    started_with = loaded.model_copy(update={"product_pack": loaded.product_pack.model_copy(update={"path": str(tmp_path / "pack")})})
+    folder.chmod(0)
+    try:
+        asyncio.run(load(get_session_factory(), started_with))
+    finally:
+        folder.chmod(0o700)
+
+    assert company_keys.held().keys == ()
+    assert set(company_keys.held().providers) == set(carried())
 
 
 def test_the_gateway_holds_the_store_at_start_and_after_each_change(admin, remote, monkeypatch):

@@ -228,56 +228,119 @@ async def begin(
     it begins at *at*, the check's own time, else now. A subject already in a
     state keeps it as it is: this returns that state.
     """
-    from app.gateway.provider_keys import company
-
     _checked(subject, kind, model, by)
     environ = os.environ if environ is None else environ
     times = try_again_in_force(config)
-    called = value_in(config, subject)
-    if subject.kind == "provider":
-        # What the next message would call with.
-        current = value_in(await asyncio.to_thread(_live_config), subject)
-        if current != called:
-            logger.info("Model key state not begun: %s changed after the call that found it failing.", _subject_text(subject))
-            return None
-        keys = _digest_keys(environ)
-        digest = _digest(keys[0], subject.ref, called) if keys is not None and called is not None else None
-    else:
-        digest = None
     now = key_states.clock() if at is None else at
     async with sessions.begin() as db:
-        if subject.kind == "company":
-            # The company keys' lock, then the states': the order every change of the company keys takes.
-            await company._lock(db)
-            stored_key = await db.scalar(select(CompanyModelKey).where(CompanyModelKey.id == subject.ref))
-            current = company._value(stored_key, company.cipher()) if stored_key is not None else None
-            if called is None or current != called:
-                logger.info("Model key state not begun: %s changed after the call that found it failing.", COMPANY)
-                return None
-        await _lock(db)
-        row = await db.scalar(select(ModelKeyState).where(_matching(subject, model)))
-        if row is not None:
-            return state_of(row)
-        wait = first_wait(kind, times)
-        row = ModelKeyState(
-            id=str(uuid4()),
-            key_kind=subject.kind,
-            key_ref=subject.ref,
-            key_digest=digest,
-            model=model or "",
-            provider=provider,
-            kind=kind,
-            began_at=now,
-            due_at=now + timedelta(minutes=wait),
-            wait_minutes=wait,
-            checked_at=now,
-        )
-        db.add(row)
-        _event(db, row, "began", by, now)
-        await db.flush()
-        began = state_of(row)
+        digest = await _locked_with_value(db, config, subject, environ)
+        if digest is _CHANGED:
+            logger.info("Model key state not begun: %s changed after the call that found it failing.", _subject_text(subject))
+            return None
+        began, new = await _began(db, subject, kind, model, provider, digest, by, now, times)
+        if not new:
+            return began
         states = await snapshot(db)
     _settle(states, began=[began])
+    await _warm()
+    return began
+
+
+# What ``_locked_with_value`` gives when the key no longer has the value the failed call was made with.
+_CHANGED = object()
+
+
+async def _locked_with_value(db, config: Any, subject: KeyRef, environ: Mapping[str, str]) -> Any:
+    """Take the locks a state's writer takes, then compare *subject*'s value in *config* with the one in force.
+
+    The company keys' lock, then the states', for a company key: the order
+    every change of the company keys takes; the states' alone for a
+    provider's key. The value in force is read under them: a company key's
+    in the store, a provider's key in the configuration the next message is
+    built with. Gives ``_CHANGED`` when the two differ, else the digest to
+    keep (a provider's key under a secret; else None).
+    """
+    from app.gateway.provider_keys import company
+
+    called = value_in(config, subject)
+    if subject.kind == "company":
+        await company._lock(db)
+        stored_key = await db.scalar(select(CompanyModelKey).where(CompanyModelKey.id == subject.ref))
+        current = company._value(stored_key, company.cipher()) if stored_key is not None else None
+        await _lock(db)
+        return _CHANGED if called is None or current != called else None
+    await _lock(db)
+    if value_in(await asyncio.to_thread(_live_config), subject) != called:
+        return _CHANGED
+    keys = _digest_keys(environ)
+    return _digest(keys[0], subject.ref, called) if keys is not None and called is not None else None
+
+
+async def _began(db, subject: KeyRef, kind: str, model: str | None, provider: str | None, digest: str | None, by: str, now: datetime, times) -> tuple[KeyState, bool]:
+    """Write a state of *subject* and its record, under the locks; a subject already in one keeps it (False)."""
+    row = await db.scalar(select(ModelKeyState).where(_matching(subject, model)))
+    if row is not None:
+        return state_of(row), False
+    wait = first_wait(kind, times)
+    row = ModelKeyState(
+        id=str(uuid4()),
+        key_kind=subject.kind,
+        key_ref=subject.ref,
+        key_digest=digest,
+        model=model or "",
+        provider=provider,
+        kind=kind,
+        began_at=now,
+        due_at=now + timedelta(minutes=wait),
+        wait_minutes=wait,
+        checked_at=now,
+    )
+    db.add(row)
+    _event(db, row, "began", by, now)
+    await db.flush()
+    return state_of(row), True
+
+
+async def change_kind(
+    sessions,
+    config: Any,
+    subject: KeyRef,
+    kind: str,
+    *,
+    ended_model: str | None,
+    model: str | None,
+    provider: str | None,
+    by: str = "check",
+    at: datetime | None = None,
+    seen: datetime | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> KeyState | None:
+    """End *subject*'s state of the other scope (with *ended_model*) and begin one of *kind* (with *model*), in one transaction.
+
+    A recheck that finds a key's state is about one model alone, or a
+    model's about the whole key. Both happen or neither: a process stopped
+    between them would lose the key's state and never begin the model's.
+    With *seen*, as for ``change``: nothing changes once another probe moved
+    the state on, and this returns None. The new state begins only while the
+    key keeps the value *config* gave the check (as ``begin``); otherwise the
+    old one still ends. Returns the state begun, or None.
+    """
+    if by not in BY:
+        raise ValueError("unknown cause")
+    _checked(subject, kind, model, by)
+    environ = os.environ if environ is None else environ
+    times = try_again_in_force(config)
+    now = key_states.clock() if at is None else at
+    async with sessions.begin() as db:
+        digest = await _locked_with_value(db, config, subject, environ)
+        row = await db.scalar(select(ModelKeyState).where(_matching(subject, ended_model)))
+        if row is None or _moved_on(row, seen):
+            return None
+        ended = await _ended(db, row, by, now)
+        began, new = (None, False) if digest is _CHANGED else await _began(db, subject, kind, model, provider, digest, by, now, times)
+        await db.flush()
+        states = await snapshot(db)
+    _settle(states, began=[began] if new else [], ended=[ended])
     await _warm()
     return began
 
@@ -372,23 +435,11 @@ async def note(sessions, config: Any, subject: KeyRef, *, model: str, provider: 
     if subject.kind not in ("company", "provider"):
         raise ValueError("unknown key")
     environ = os.environ if environ is None else environ
-    called = value_in(config, subject)
-    digest = None
-    if subject.kind == "provider":
-        if value_in(await asyncio.to_thread(_live_config), subject) != called:
-            return False
-        keys = _digest_keys(environ)
-        digest = _digest(keys[0], subject.ref, called) if keys is not None and called is not None else None
     now = key_states.clock() if at is None else at
-    from app.gateway.provider_keys import company
-
     async with sessions.begin() as db:
-        if subject.kind == "company":
-            await company._lock(db)
-            stored_key = await db.scalar(select(CompanyModelKey).where(CompanyModelKey.id == subject.ref))
-            if called is None or stored_key is None or company._value(stored_key, company.cipher()) != called:
-                return False
-        await _lock(db)
+        digest = await _locked_with_value(db, config, subject, environ)
+        if digest is _CHANGED:
+            return False
         if await db.scalar(select(ModelKeyNote.id).where(_note_matching(subject))) is not None:
             return False
         db.add(ModelKeyNote(id=str(uuid4()), key_kind=subject.kind, key_ref=subject.ref, key_digest=digest, model=model, provider=provider, began_at=now, status=status, code=code))
