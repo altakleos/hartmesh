@@ -243,6 +243,46 @@ async def test_a_person_reads_a_runs_error_by_fixed_words_alone(monkeypatch, rol
     assert escaped["content"] == words
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("role", ["user", "admin"])
+async def test_a_person_reads_a_subagents_failure_by_fixed_words(monkeypatch, role):
+    """A subagent's end event keeps its error's own text, and a step keeps its message's text without the mark.
+
+    An earlier release's failed call left the provider's words in both; any other error of a subagent
+    still leaves its own. A person reads the product's sentence as written and fixed words otherwise.
+    """
+    from app.gateway.routers import thread_runs
+    from deerflow.models.call_failures import UNANSWERED
+
+    words = "LLM request failed: Error code: 401 - Incorrect API key provided: sk-proj-stand-in-4417."
+    failed = {"seq": 1, "event_type": "subagent.end", "category": "subagent", "content": {"task_id": "call-1", "status": "failed", "error": words}, "metadata": {"task_id": "call-1"}}
+    step = {"seq": 2, "event_type": "subagent.step", "category": "subagent", "content": {"task_id": "call-2", "message_index": 0, "kind": "ai", "text": words, "truncated": False}, "metadata": {"task_id": "call-2"}}
+    timed_out = {"seq": 3, "event_type": "subagent.end", "category": "subagent", "content": {"task_id": "call-3", "status": "timed_out", "error": "could not read /srv/example/settings.yaml"}, "metadata": {}}
+    told = {"seq": 4, "event_type": "subagent.end", "category": "subagent", "content": {"task_id": "call-4", "status": "failed", "error": UNANSWERED}, "metadata": {}}
+
+    class FakeStore:
+        async def list_events(self, thread_id, run_id, *, event_types=None, task_id=None, limit=500, after_seq=None, user_id=None):
+            return [failed, step, timed_out, told]
+
+    class FakeRequest:
+        app = SimpleNamespace(state=SimpleNamespace(run_event_store=FakeStore()))
+        state = SimpleNamespace(auth_source=None, user=SimpleNamespace(id="owner-1", system_role=role))
+        _deerflow_test_bypass_auth = True
+        cookies: dict = {}
+        headers: dict = {}
+
+    monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: SimpleNamespace(models=[], row_of=lambda name: name))
+
+    events = await thread_runs.list_run_events(thread_id="t1", run_id="r1", request=FakeRequest(), event_types=None, task_id=None, limit=500, after_seq=None)
+
+    if role == "admin":
+        assert events == [failed, step, timed_out, told]
+        return
+    assert [event["content"].get("error") for event in events] == ["Task failed.", None, "Task timed out.", UNANSWERED]
+    assert events[1]["content"]["text"] == UNANSWERED
+    assert "sk-proj" not in repr(events) and "/srv/" not in repr(events)
+
+
 def test_a_model_id_two_rows_call_names_no_row_to_a_person():
     """Two rows whose entries send the same model id: which one failed cannot be told, so ``model`` is left out."""
     from deerflow.models.call_failures import person_view_of_run_events

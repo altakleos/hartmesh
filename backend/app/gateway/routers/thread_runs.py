@@ -74,7 +74,7 @@ from app.gateway.conversation_reader import (
 from app.gateway.conversation_reader import (
     scan_visible_thread_messages as _scan_visible_thread_messages,
 )
-from app.gateway.deps import get_current_user, get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge, is_admin_user
+from app.gateway.deps import get_current_user, get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge
 from app.gateway.hidden_context import administrator_session, hide_context
 from app.gateway.internal_auth import INTERNAL_SYSTEM_ROLE, get_trusted_internal_owner_user_id
 from app.gateway.message_senders import require_own_turn
@@ -2260,7 +2260,7 @@ async def list_run_events(
         else event
         for event in events
     ]
-    if any(isinstance(event, dict) and event.get("event_type") in {"llm.error", "run.error"} for event in events) and not await is_admin_user(request):
+    if any(isinstance(event, dict) and event.get("event_type") in {"llm.error", "run.error", "subagent.end", "subagent.step"} for event in events) and not administrator_session(request):
         # Only an administrator's own session reads which model provider a failed call went to, or an error's own words.
         from deerflow.config.app_config import get_app_config
         from deerflow.models.call_failures import person_view_of_run_events

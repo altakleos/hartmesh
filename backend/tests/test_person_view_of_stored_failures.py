@@ -49,6 +49,23 @@ def current_fallback() -> AIMessage:
     return AIMessage(content=NEW_SENTENCE, additional_kwargs=marks)
 
 
+def failed_task(error: str):
+    """The tool message the task tool writes when its subagent failed with *error*."""
+    from deerflow.tools.builtins.task_tool import _task_result_command
+
+    return _task_result_command(tool_call_id="call-1", status="failed", error=error).update["messages"][0]
+
+
+def assert_task_read_as(role: str, messages: list[dict]) -> None:
+    """The subagent's error was its own fallback message's text: DeerFlow's unclassified form, in the earlier release."""
+    (task,) = [message for message in messages if isinstance(message, dict) and message.get("type") == "tool"]
+    if role == "admin":
+        assert task["content"].startswith("Task failed. Error: LLM request failed: ") and MASKED in task["additional_kwargs"]["subagent_error"]
+        return
+    assert task["content"] == "Task failed." and task["additional_kwargs"]["subagent_error"] == "Task failed."
+    assert task["additional_kwargs"]["subagent_status"] == "failed"
+
+
 def user(role: str):
     return lambda: User(email=f"{role}@example.com", password_hash="x", system_role=role, id=uuid4())
 
@@ -62,6 +79,7 @@ def the_ai_messages(messages: list[dict]) -> list[dict]:
 
 
 def assert_read_as(role: str, body: str, messages: list[dict]) -> None:
+    assert_task_read_as(role, messages)
     auth, generic, current = the_ai_messages(messages)
     if role == "admin":
         assert leaks(body) == [MASKED, "Incorrect API key provided", CLASS, "LLM request failed"]
@@ -88,6 +106,8 @@ def seeded_events() -> MemoryRunEventStore:
         await store.put(thread_id="thread-1", run_id="run-1", event_type="llm.human.input", category="message", content={"type": "human", "id": "h-1", "content": "hi", "additional_kwargs": {}}, metadata={"caller": "lead_agent"})
         for message_id, message in (("ai-auth", stored_fallback("auth")), ("ai-generic", stored_fallback("generic")), ("ai-current", current_fallback())):
             await store.put(thread_id="thread-1", run_id="run-1", event_type="llm.ai.response", category="message", content={**message.model_dump(), "id": message_id}, metadata={"caller": "lead_agent"})
+        task = failed_task(stored_fallback("generic").content)
+        await store.put(thread_id="thread-1", run_id="run-1", event_type="llm.tool.result", category="message", content={**task.model_dump(), "id": "tool-1"}, metadata={"caller": "lead_agent"})
 
     asyncio.run(seed())
     return store
@@ -141,7 +161,7 @@ def thread_app(role: str):
 
 def checkpoint_snapshot():
     failures = [("ai-auth", stored_fallback("auth")), ("ai-generic", stored_fallback("generic")), ("ai-current", current_fallback())]
-    messages = [HumanMessage(content="hi", id="h-1"), *(message.model_copy(update={"id": message_id}) for message_id, message in failures)]
+    messages = [HumanMessage(content="hi", id="h-1"), *(message.model_copy(update={"id": message_id}) for message_id, message in failures), failed_task(stored_fallback("generic").content)]
     return SimpleNamespace(
         config={"configurable": {"checkpoint_id": "cp-1"}},
         parent_config={},
@@ -195,6 +215,8 @@ def test_a_runs_stream_gives_a_person_no_stored_words_of_an_earlier_failed_call(
         collector = asyncio.create_task(collect())
         await asyncio.sleep(0)
         await bridge.publish(record.run_id, "values", values)
+        # The task tool's progress event for a subagent that failed, as it is streamed.
+        await bridge.publish(record.run_id, "custom", {"type": "task_failed", "task_id": "call-1", "error": stored_fallback("generic").content})
         await bridge.publish_end(record.run_id)
         await asyncio.wait_for(collector, timeout=10)
         return frames
@@ -203,6 +225,12 @@ def test_a_runs_stream_gives_a_person_no_stored_words_of_an_earlier_failed_call(
     (frame,) = [frame for frame in frames if frame.startswith("event: values")]
     data = json.loads(next(line[5:] for line in frame.split("\n") if line.startswith("data:")))
     assert_read_as(role, frame, data["messages"])
+    (progress,) = [frame for frame in frames if frame.startswith("event: custom")]
+    error = json.loads(next(line[5:] for line in progress.split("\n") if line.startswith("data:")))["error"]
+    if role == "admin":
+        assert error.startswith("LLM request failed: ") and MASKED in error
+    else:
+        assert error == "Task failed."
 
 
 @pytest.mark.parametrize("role", ["user", "admin"])
