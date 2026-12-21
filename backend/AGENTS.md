@@ -2,9 +2,7 @@
 
 Use `config/identity_pack.py` before UI validation. Provider data is admin-only.
 
-Search failures use LangChain tool errors with a fixed message. Preserve
-the error status and the instruction to summarize without a retry in both
-sync and async calls. Check the stored tool result as well as its text.
+Check saved search errors for failure status and no retry guidance.
 
 ## Project Overview
 
