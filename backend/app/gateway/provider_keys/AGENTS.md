@@ -27,6 +27,17 @@ lock, in the transaction it writes, and hands them over only after the commit,
 with the event's sequence as the version, so a slower reader never puts an
 older state back. Any new write path must do the same. A key's address is its
 provider's own when it equals the catalogue address after `discovery.address`.
+`company.address_changed` is the one check for a key its provider's address
+left: the list's mark and every route's refusal call it, against
+`company.catalogue`, which the store reads too. Do not reuse a stored credential at a
+new address.
+
+The add, replace and models routes do every refusing check before the answer
+begins, then stream NDJSON from a task apart from the request
+(`company_model_keys._lines`): tests five at a time, the save once at the
+end, even after the client left; `stop` cancels them at shutdown. A test reads
+a failed answer once with `read_failure`, signs first; only the codes are
+`discovery`'s own (`_failure_code`). Never pass the provider's text on.
 
 Revision `0068_company_model_keys` adds empty company key, audit and rate
 limit tables after the batch retry generation. Downgrade refuses to discard

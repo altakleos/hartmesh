@@ -158,7 +158,7 @@ async def convert_moved_marks(sessions, config) -> int:
     if company.cipher() is None:
         return 0
     listed = await asyncio.to_thread(_listed, config)
-    providers = await asyncio.to_thread(company._providers, config)
+    providers = await asyncio.to_thread(company.catalogue, config)
     converted: set[str] = set()
     async with sessions.begin() as db:
         await company._lock(db)
@@ -199,7 +199,7 @@ async def load_choices(sessions, config) -> None:
     """
     held.forget_choices()
     requested = _requested_default(config)
-    providers = await asyncio.to_thread(company._providers, config)
+    providers = await asyncio.to_thread(company.catalogue, config)
     async with sessions.begin() as db:
         await company._lock(db)
         choices = await _read(db)
@@ -259,7 +259,7 @@ async def switch(sessions, name: str, on: bool, actor: company.Actor) -> dict[st
     facts; otherwise a colleague acted first (``changed``, with the facts).
     """
     config = await asyncio.to_thread(get_app_config)
-    providers = await asyncio.to_thread(company._providers, config)
+    providers = await asyncio.to_thread(company.catalogue, config)
     async with sessions.begin() as db:
         await company._lock(db)
         merged, choices = await _merged(db, config, providers)
@@ -312,7 +312,7 @@ async def choose_default(sessions, name: str, actor: company.Actor, *, seen: str
     changed it meanwhile: ``changed``, with no write.
     """
     config = await asyncio.to_thread(get_app_config)
-    providers = await asyncio.to_thread(company._providers, config)
+    providers = await asyncio.to_thread(company.catalogue, config)
     async with sessions.begin() as db:
         await company._lock(db)
         merged, choices = await _merged(db, config, providers)

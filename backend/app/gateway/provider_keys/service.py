@@ -670,7 +670,7 @@ class ProviderKeyService:
         async with self._lock:
             targets = (await asyncio.to_thread(setting_rows, self._renderer, self._environ, [variable], applying=self._applying()))[variable]
             config = await asyncio.to_thread(get_app_config)
-            catalog = await asyncio.to_thread(company._providers, config)
+            catalog = await asyncio.to_thread(company.catalogue, config)
             places = {}
             if not targets:
                 raise ProviderKeysRefused("unknown_provider", "this release's catalog names no model provider for that key", status=409)
@@ -758,7 +758,7 @@ class ProviderKeyService:
         wrapper = company.cipher()
         async with self._lock:
             config = await asyncio.to_thread(get_app_config)
-            catalog = await asyncio.to_thread(company._providers, config)
+            catalog = await asyncio.to_thread(company.catalogue, config)
             async with self._company.begin() as db:
                 await company._lock(db)
                 held_before = company._held(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)), wrapper, catalog, warn=False)

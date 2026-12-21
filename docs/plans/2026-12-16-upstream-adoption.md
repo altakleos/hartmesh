@@ -9,7 +9,7 @@ Previous DeerFlow checkpoint `0f270dfc5b21a66f8489ceffd23da658195da226`
 Fixed DeerFlow target `9a6a6089b1b911595edbb06b3809a07440abde27`
 
 The inventory contains 213 commits in reverse topological order. The plan calls for
-75 direct adoptions, 95 adaptations and 43 deferrals. Only the progress
+75 direct adoptions, 96 adaptations and 42 deferrals. Only the progress
 entries identify integrated work.
 Carry the exact upstream reference frontend at each checkpoint and port selected
 client behavior separately. Preserve the published migration chain, local
@@ -140,7 +140,7 @@ release versions, deployment defaults and merge checks.
     and lifecycle requirements. The Chinese development guide now locates
     the default state directory under `backend/` and names the home override.
 
-13. **Check required fields in JSON deliverables.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-json-keys-dec16).
+13. **Check required fields in JSON deliverables.** [Pull request and checks](https://github.com/altakleos/hartmesh/pull/888).
     Based on `3b345210dd2a2377533a4ee616057e53a8aa70ba`, after [#886](https://github.com/altakleos/hartmesh/pull/886).
     Row 21 advances the checkpoint to `feba1a158b28818eb07f5c35c079e9bdd24b8e9a`.
     The reference frontend stays at tree `5bad908b0988d6f2b40a058a3c7981dd03547a00`.
@@ -152,6 +152,25 @@ release versions, deployment defaults and merge checks.
     forward that part of row 53. Markdown heading checks remain in row 53.
     Only new batches record the literal name format. Keep these checks
     unverified for older queued items whose original spelling is unknown.
+
+14. **Resolve replay against visible run history.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-visible-replay-dec16).
+    Based on `f887fe938f54fb7e87e87d3a26200bc834224a57`, after [#888](https://github.com/altakleos/hartmesh/pull/888).
+    Row 22 advances the checkpoint to `227010fe8720a58f35db866779266437ec8a2589`.
+    A failed edit can leave a long hidden history. Look up the visible
+    answer in the caller's thread and check the original sender and run
+    before replacing it. A pending input card, an active goal or conflicting
+    evidence blocks editing. Drop earlier conversation references on replay.
+    Only edit turns that a single run can replace. A confirmed card reply
+    starts a new run. Allow regeneration of that reply with distinct evidence.
+    Drop saved conversation references from client replay submissions too.
+    For older records without a run ID, only infer a source from a summary
+    in a single user's history.
+    Require one exact match at the 2,000-character storage limit and check
+    that it is the newest visible run. Never infer from shared summaries.
+    Edit preparation requires changed text and a successful answer. A raw
+    replay marker cannot prove that replacement text differs. Keep the
+    current client controls and defer broader retries until prior actions
+    can be reconciled reliably.
 
 ## Local MCP behavior to preserve on sync
 
@@ -456,7 +475,7 @@ revocation, cancellation and settlement before enabling them.
 | 19 | `f8a15a817` | Defer | The veFaaS adapter is absent. Include its path alias checks when qualifying the complete provider with managed storage. |
 | 20 | `1c74f95fb` | Adopt | Correct the Chinese development instructions to identify the backend working directory and the home override. |
 | 21 | `feba1a158` | Adapt | Check required top-level JSON keys on complete bounded reads through current storage authorization. Preserve the distinction between unchecked and invalid output. |
-| 22 | `227010fe8` | Defer | Unchanged edit submissions overlap retry and cannot establish which actions already ran. Revisit with unambiguous terminal evidence and sender authorization. |
+| 22 | `227010fe8` | Adapt | Resolve visible replay sources and omit stale references. Require a successful answer and changed text during edit preparation. Revisit failed and unchanged turns once prior side effects can be reconciled. |
 | 23 | `3ed609a87` | Adapt | Suppress unfinished tool calls on interrupted streams. Preserve run evidence and teach the product client the new subtask stop reason. |
 | 24 | `09ab6527c` | Adapt | Use extended Windows paths for projection staging while preserving local skill ownership checks and CI policy. |
 | 25 | `6c87b6f2e` | Adapt | Reserve the SQLite writer before a versioned upgrade reads the revision. Leave task listings and the coordination index out until the task and grant store is integrated. |

@@ -16,7 +16,8 @@ BACKEND = {
     ],
     "backend-blocking-io-tests": [
         "backend-blocking-io",
-        *(f"backend-blocking-io ({n})" for n in range(1, 7)),
+        # Two jobs, each running three of the six strict I/O groups.
+        *(f"backend-blocking-io ({n})" for n in range(1, 3)),
     ],
 }
 # A product UI source change: nine unit shards and no strict I/O suite.

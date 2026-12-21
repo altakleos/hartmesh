@@ -621,6 +621,23 @@ message; a run already under way finishes with the keys it started with. The
 Gateway holds them in its own process, so with more than one Gateway process
 another process sees a change only at its next start.
 
+Adding a key, replacing it and choosing its models test each model with one
+short message, up to five at a time, each within 20 seconds and all within
+five minutes. The answer is `application/x-ndjson`: one JSON line per model
+as its test ends (`id`, `ok`, and for a failure `code` and `message`), then a
+last line with the whole answer and the results in the order chosen. A test
+says `refused` (the key was not accepted), `limit` (the key is at its limit),
+`model` (this key cannot use this model: HTTP 403, 404 or another 4xx but
+429), `not_now` (HTTP 429 with no known quota error), `no_answer` or
+`timeout`. Provider rules take precedence. The Gateway commits the
+successful models in a single transaction even if the
+administrator has left; a Gateway that stops first saves nothing. A refusal
+before the tests begin keeps its HTTP status; a save that fails at the end is
+told in the last line's `code` and `message`. A key saved at an address its
+provider description no longer gives is marked `address_changed: true` in
+the list, and looking again or choosing its models answers `409
+address_changed`. Chats keep sending it to the address it was saved with.
+
 The entries of `models:` and the saved models stay what people choose from. A
 company key's model is added to every entry with the same `model_provider` and
 `model`, and to every entry the provider description's `same_as` maps it to.
