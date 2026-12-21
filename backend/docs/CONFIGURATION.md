@@ -667,10 +667,13 @@ off is out of the list, of every stand-in line and of the default, whichever
 key would serve it. Whichever model comes first is the default in force. In
 order of precedence: a model an administrator picked, while it is on; the
 `default` the model lists name; the default kept at the upgrade; the first
-model on.
-A company key change that would take the default away is refused with
-`409 default` while other models stay on, and with `409 last_model` when it
-would leave none; the company keys routes accept the latter with
+model on. A switch or a picked default follows its model (model provider and
+model id) when a change of keys renames the model's row. Switches and the
+default need one Gateway per database: another Gateway process keeps
+offering a model switched off until it restarts.
+A company key change that would take the default's model away is refused
+with `409 default` while any model stays on, and with `409 last_model` when
+it would leave none; the company keys routes accept the latter with
 `last_model`. With no model on, a message has no model to go to and
 `cn models` exits 1.
 

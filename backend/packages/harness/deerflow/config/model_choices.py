@@ -17,15 +17,27 @@ never be the default.
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Literal
+
+# The model a row is, as the merge joins a key's model to a row of the lists:
+# its model provider and the canonical identifier there. None for a row that
+# names no model provider (an address's model), which is known by its name alone.
+Identity = tuple[str | None, str]
 
 
 @dataclass(frozen=True)
 class RowSwitch:
-    """One row's most recent on or off act, keyed by row name; absent for a row nobody has touched."""
+    """One model's most recent on or off act; absent for a model nobody has touched.
+
+    Kept under the row name it was made under, for display and the record.
+    It applies to the row of that name while that row is still its model,
+    and otherwise to the rows that are (``switches_of``): a row's name changes
+    when a setting's row of the lists takes over a model only keys brought,
+    and back when the setting leaves.
+    """
 
     name: str
     off: bool
@@ -33,17 +45,22 @@ class RowSwitch:
     # The actor's label, as the company keys record it; "" when no person acted.
     by: str
     at: datetime
+    identity: Identity | None = None
 
 
 @dataclass(frozen=True)
 class DefaultChoice:
-    """The default an administrator chose, or (``kept``) the one written down when the installation was upgraded."""
+    """The default an administrator chose, or (``kept``) the one written down when the installation was upgraded.
+
+    Like a switch, it follows its model to whichever row is that model (``chosen_row``).
+    """
 
     name: str
     kept: bool
     by_id: str
     by: str
     at: datetime
+    identity: Identity | None = None
 
 
 @dataclass(frozen=True)
@@ -56,7 +73,7 @@ class Choices:
     version: int = -1
 
     def off(self) -> frozenset[str]:
-        """The names of the rows switched off."""
+        """The names the switches that are off were made under; ``switches_of`` says which rows they reach now."""
         return frozenset(name for name, switch in self.switches.items() if switch.off)
 
 
@@ -87,6 +104,7 @@ class RowInfo:
     sources: tuple[Source, ...]
     # The switch that took the row out of ``models``; None while it is offered.
     off: RowSwitch | None = None
+    identity: Identity | None = None
 
 
 @dataclass(frozen=True)
@@ -126,6 +144,51 @@ def forget_choices() -> None:
     global _held
     with _lock:
         _held = NO_CHOICES
+
+
+def _reaches(name: str, identity: Identity | None, rows: Mapping[str, Identity | None]) -> bool:
+    """Whether a choice made under *name* for the model *identity* stays with the row of that name."""
+    return name in rows and (identity is None or rows[name] == identity)
+
+
+def switches_of(rows: Sequence[tuple[str, Identity | None]], choices: Choices) -> dict[str, RowSwitch]:
+    """The switch that applies to each row, by row name; a row nobody switched has none.
+
+    *rows* are each row's name and model, in the list's order. A switch
+    applies to the row of its own name while that row is its model; otherwise
+    to every row that is its model, the latest switch first.
+    """
+    by_name = dict(rows)
+    found: dict[str, RowSwitch] = {}
+    following: dict[Identity, RowSwitch] = {}
+    for switch in choices.switches.values():
+        if _reaches(switch.name, switch.identity, by_name):
+            found[switch.name] = switch
+        elif switch.identity is not None:
+            latest = following.get(switch.identity)
+            if latest is None or switch.at > latest.at:
+                following[switch.identity] = switch
+    for name, identity in rows:
+        if name not in found and identity is not None and identity in following:
+            found[name] = following[identity]
+    return found
+
+
+def chosen_row(choice: DefaultChoice | None, rows: Sequence[tuple[str, Identity | None]]) -> str | None:
+    """The row a default choice is now, among *rows* (name and model, in order); None when no row is its model."""
+    if choice is None:
+        return None
+    if _reaches(choice.name, choice.identity, dict(rows)):
+        return choice.name
+    if choice.identity is None:
+        return None
+    return next((name for name, identity in rows if identity == choice.identity), None)
+
+
+def following(choice: DefaultChoice | None, rows: Sequence[tuple[str, Identity | None]]) -> DefaultChoice | None:
+    """*choice* under the name of the row it is now among *rows*; None when it is none of them."""
+    name = chosen_row(choice, rows)
+    return None if name is None or choice is None else replace(choice, name=name)
 
 
 def effective_default(order: Iterable[str], offered: Iterable[str], choice: DefaultChoice | None, lists_default: str | None) -> tuple[str, DefaultSource] | None:

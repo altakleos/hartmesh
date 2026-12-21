@@ -206,7 +206,7 @@ def apply_company_keys(config: AppConfig) -> AppConfig:
     except Exception as error:
         # The error's type only: its text can quote an entry, key included.
         logger.error("The company's keys could not be added to the models of the lists (%s); the lists answer alone.", type(error).__name__)
-        result = _lists_with_choices(base, choices)
+        result = _lists_with_choices(base, choices, snapshot.providers)
     base._company_merged = ((snapshot, states, choices), base, result, fields)
     return result
 
@@ -241,17 +241,21 @@ def preview(config: AppConfig, held_keys: Held, states: States = NO_STATES, choi
     return _merge(config._company_base or config, held_keys, states, choices)
 
 
-def _lists_with_choices(base: AppConfig, choices: Choices) -> AppConfig:
+def _lists_with_choices(base: AppConfig, choices: Choices, providers: Mapping[str, Provider] | None = None) -> AppConfig:
     """The lists alone under *choices*, for a merge that failed: no row switched off, the default first.
 
     Reads no key, so it cannot fail on one; whatever else fails, the lists
     answer as they are.
     """
     try:
-        off = choices.off()
-        infos = [_info(row, row.name, row.model, (Source("provider"),), choices.switches.get(row.name) if row.name in off else None) for row in base.models]
+        pairs = [(row.name, _row_identity(row, providers or {})) for row in base.models]
+        switches = model_choices.switches_of(pairs, choices)
+        off = {name for name, switch in switches.items() if switch.off}
+        identities = dict(pairs)
+        infos = [_info(row, row.name, row.model, (Source("provider"),), switches.get(row.name) if row.name in off else None, identities[row.name]) for row in base.models]
         kept = [row.model_copy(update={"fallbacks": [name for name in row.fallbacks if name not in off]}) for row in base.models if row.name not in off]
-        found = model_choices.effective_default([row.name for row in kept], [row.name for row in kept], choices.default, _requested_default(base))
+        choice = model_choices.following(choices.default, pairs)
+        found = model_choices.effective_default([row.name for row in kept], [row.name for row in kept], choice, _requested_default(base))
         if found is not None:
             kept.sort(key=lambda row: row.name != found[0])
         result = base.model_copy(update={"models": kept})
@@ -261,7 +265,7 @@ def _lists_with_choices(base: AppConfig, choices: Choices) -> AppConfig:
         result._company_merged = None
         result._without_states = None
         result._row_infos = infos
-        result._default_facts = model_choices.facts_of(found, choices.default)
+        result._default_facts = model_choices.facts_of(found, choice)
         return result
     except Exception as error:  # noqa: BLE001 - the lists as they are, rather than none
         logger.error("The administrators' choices could not be applied to the models of the lists (%s).", type(error).__name__)
@@ -275,9 +279,9 @@ def _requested_default(config: AppConfig) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _info(row: ModelConfig, name: str, model_id: str, sources: tuple[Source, ...], off: Any) -> RowInfo:
+def _info(row: ModelConfig, name: str, model_id: str, sources: tuple[Source, ...], off: Any, identity: tuple[str | None, str] | None) -> RowInfo:
     provider = (row.model_extra or {}).get("model_provider")
-    return RowInfo(name, row.display_name, provider if isinstance(provider, str) else None, model_id, sources, off)
+    return RowInfo(name, row.display_name, provider if isinstance(provider, str) else None, model_id, sources, off, identity)
 
 
 def _may_stand_in(config: AppConfig, entry: str) -> bool:
@@ -574,6 +578,11 @@ def _merge(base: AppConfig, snapshot: Held, states: States = NO_STATES, choices:
     result._key_entries = key_rows
     result._entry_keys = entry_keys
     result._row_models = row_models
+    # The model each row is, as rows are joined: what a choice follows when a row's name changes.
+    row_identities = {listed[index].name: identities[index] for index in reversed(range(len(listed)))}
+    row_identities.update(named_identities)
+    row_identities.update({row.name: group if len(group) == 2 else None for group, row in new_rows.items()})
+    result._row_identities = row_identities
     result._company_base = base
     # The copy carried the base's cache, which holds the result before this
     # one: dropped, so a removed key's secret is not kept alive by its successor.
@@ -591,8 +600,11 @@ def _apply_choices(config: AppConfig, choices: Choices, sources: Mapping[str, tu
     (``AppConfig.row_infos``). The default is derived here, from what is
     offered once the switches apply (``model_choices.effective_default``).
     """
-    off = choices.off()
-    config._row_infos = [_info(row, row.name, config.row_model_id(row.name) or row.model, sources.get(row.name, (Source("provider"),)), choices.switches.get(row.name) if row.name in off else None) for row in config.rows()]
+    pairs = [(row.name, config._row_identities.get(row.name)) for row in config.rows()]
+    switches = model_choices.switches_of(pairs, choices)
+    off = {name for name, switch in switches.items() if switch.off}
+    identities = dict(pairs)
+    config._row_infos = [_info(row, row.name, config.row_model_id(row.name) or row.model, sources.get(row.name, (Source("provider"),)), switches.get(row.name) if row.name in off else None, identities[row.name]) for row in config.rows()]
     if off:
         dropped = {model.name for model in config.models if model.name in off or config._key_entries.get(model.name) in off}
         config.models = [model for model in config.models if model.name not in dropped]
@@ -600,8 +612,9 @@ def _apply_choices(config: AppConfig, choices: Choices, sources: Mapping[str, tu
         config._entry_keys = {name: key for name, key in config._entry_keys.items() if name not in dropped}
         config._row_models = {name: model for name, model in config._row_models.items() if name not in dropped}
     rows = [model.name for model in config.rows()]
-    found = model_choices.effective_default(rows, rows, choices.default, _requested_default(config))
-    config._default_facts = model_choices.facts_of(found, choices.default)
+    choice = model_choices.following(choices.default, pairs)
+    found = model_choices.effective_default(rows, rows, choice, _requested_default(config))
+    config._default_facts = model_choices.facts_of(found, choice)
     if found is not None and rows[0] != found[0]:
         # Rows come before keys' entries in ``models``: the default moves among the rows alone.
         at = next(index for index, model in enumerate(config.models) if model.name == found[0])

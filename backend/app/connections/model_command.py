@@ -310,7 +310,7 @@ def _states_report(running, policy):
 
     def unused(subject):
         reached = serves.get(subject)
-        return bool(reached) and reached <= choices.off()
+        return bool(reached) and reached <= {info.name for info in merged.row_infos() if info.off is not None}
 
     lines, failing = [], []
     for state in states.by_subject.values():
@@ -573,7 +573,9 @@ def _candidate_warnings(running, candidate):
     warnings = []
     if not merged.rows():
         warnings.append("with this file and today's switches, every model would be off")
+    from deerflow.config.model_choices import chosen_row
+
     chosen = choices.default
-    if chosen is not None and not chosen.kept and chosen.name not in {info.name for info in merged.row_infos()}:
+    if chosen is not None and not chosen.kept and chosen_row(chosen, [(info.name, info.identity) for info in merged.row_infos()]) is None:
         warnings.append(f"this file leaves out {chosen.name}, the default {chosen.by} chose; another model would be the default")
     return warnings

@@ -346,7 +346,12 @@ default they chose, held like the states (`hold_choices`, version-guarded,
 merge caches on keys, states and choices, and the client's graph key includes
 them. Before `_place_lines`, `_apply_choices` records `row_infos()` (every row,
 switched off or not, with the keys serving it), drops each row switched off with
-its key entries, and moves the default's entry to `models[0]`. The default is
+its key entries, and moves the default's entry to `models[0]`. A switch or
+default choice keeps the row name it was made under and the row's model
+(`Identity`: model provider and canonical id, as rows are joined;
+`_row_identities`): it applies to the row of that name while that row is its
+model, otherwise to the rows that are (`switches_of`, `following`), so a
+rename by a setting joining or leaving a key keeps it. The default is
 `effective_default`: the administrator's choice, then the lists'
 `requested_default`, then the one kept at the upgrade, then the first row on;
 each only while it is a row switched on. `default_row()` names it and

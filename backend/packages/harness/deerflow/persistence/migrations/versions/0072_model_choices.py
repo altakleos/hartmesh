@@ -27,6 +27,8 @@ def upgrade() -> None:
         op.create_table(
             "model_row_switches",
             sa.Column("name", sa.String(255), primary_key=True),
+            sa.Column("model_provider", sa.String(255), nullable=True),
+            sa.Column("model_id", sa.String(255), nullable=True),
             sa.Column("off", sa.Boolean, nullable=False),
             sa.Column("by_id", sa.String(64), nullable=False),
             sa.Column("by", sa.String(320), nullable=False),
@@ -37,6 +39,8 @@ def upgrade() -> None:
             "model_default_choice",
             sa.Column("id", sa.Integer, primary_key=True),
             sa.Column("name", sa.String(255), nullable=False),
+            sa.Column("model_provider", sa.String(255), nullable=True),
+            sa.Column("model_id", sa.String(255), nullable=True),
             sa.Column("kept", sa.Boolean, nullable=False),
             sa.Column("by_id", sa.String(64), nullable=False),
             sa.Column("by", sa.String(320), nullable=False),

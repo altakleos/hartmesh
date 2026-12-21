@@ -5683,19 +5683,22 @@ since, the request is refused. Changes take effect from the next message,
 need no restart, and record the administrator and the time. Taking a model
 out keeps its keys, and adding another company key for it later leaves it
 out.
-Switches follow the name a model has in the list. When a key saved under
-**Provider keys** joins or leaves a company key, their shared models take
-the setting's names (or get their own back), so a model taken out comes back
-under its new name until an administrator takes it out again.
+Switches and the default follow the model, not its name. When a key saved
+under **Provider keys** joins or leaves a company key, their shared models
+take the setting's names (or get their own back); a model taken out stays
+out under its new name, and a default picked stays the default.
+Switches and the default need one Gateway per database: another Gateway
+process keeps offering a model taken out until it restarts.
 
 The default model, in order of precedence: one an administrator
 picked, while it is in the list; the default the model lists name; after
 an upgrade, the one that was the default at this release's first start;
 the first model in the list. Neither the default nor the only model left
 can be taken out. Removing a company key, or unticking its models, is
-refused while it is the only way to the default and other models that
-are on now stay on: make another model the default first. When it would
-leave every model off, the company keys page must confirm it, and
+refused while it is the only way to the default and other models stay
+in the list: make another model the default first. When it would leave
+every model off, the company keys request must carry the acknowledgement
+(`DELETE ...?last_model=1`, or `"last_model": true` with the models), and
 "Provider keys" refuses it.
 
 A saved model an earlier release left disabled moves as a model taken out

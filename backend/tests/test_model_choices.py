@@ -136,6 +136,32 @@ def test_another_key_leaves_an_off_row_off(lists):  # noqa: F811
     assert info.off is not None and info.sources[0].key == "one"
 
 
+def test_a_switch_keeps_to_its_rows_name_while_that_row_is_its_model_else_follows_the_model(lists):  # noqa: F811
+    from deerflow.config import model_choices
+
+    # large and large-precise are both gpt-4.1 at openai.
+    model = ("openai", "gpt-4.1")
+    by_name = model_choices.RowSwitch("large", True, "admin-id", "admin", AT, identity=model)
+    assert model_choices.hold_choices(model_choices.Choices({"large": by_name}, None, 900), version=900)
+    assert names(get_app_config()) == ["large-precise", "small"]
+    # Made under a name no row has now: every row that is that model.
+    gone = model_choices.RowSwitch("openai:gpt-4.1", True, "admin-id", "admin", AT, identity=model)
+    assert model_choices.hold_choices(model_choices.Choices({"openai:gpt-4.1": gone}, None, 901), version=901)
+    config = get_app_config()
+    assert names(config) == ["small"]
+    assert [(info.name, info.off) for info in config.row_infos() if info.off is not None] == [("large", gone), ("large-precise", gone)]
+
+
+def test_a_chosen_default_follows_its_model_to_the_row_that_carries_it(lists):  # noqa: F811
+    from deerflow.config import model_choices
+
+    chosen = model_choices.DefaultChoice("openai:gpt-4.1-mini", False, "admin-id", "admin", AT, identity=("openai", "gpt-4.1-mini"))
+    assert model_choices.hold_choices(model_choices.Choices({}, chosen, 902), version=902)
+    facts = get_app_config().default_facts()
+    assert (facts.name, facts.source, facts.by) == ("small", "administrator", "admin")
+    assert names(get_app_config())[0] == "small"
+
+
 def test_switches_and_default_apply_to_the_lists_alone(lists):  # noqa: F811
     # Nothing is held but the choices: the merge runs anyway.
     assert company_keys.held().keys == ()

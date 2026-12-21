@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 from datetime import UTC, datetime
 
 import pytest
@@ -184,7 +185,7 @@ def test_first_start_keeps_the_earlier_releases_default_when_its_saved_model_mov
     assert [model.name for model in served.rows()] == ["beta", "gamma"] and served.default_facts().source == "upgrade"
 
 
-def test_first_start_keeps_the_default_this_release_serves_not_a_key_it_left_unmoved(install):  # noqa: F811
+def test_a_start_that_cannot_open_a_stored_key_leaves_the_upgrade_to_one_that_can(install):  # noqa: F811
     from app.gateway.provider_keys.cipher import WRAPPING_KEY_ENV
 
     _, default_row, _ = tables()
@@ -192,9 +193,26 @@ def test_first_start_keeps_the_default_this_release_serves_not_a_key_it_left_unm
     seeded(install, MOONSHOT_API_KEY=SEED)
     install.save_key("deepseek", SAVED)
     assert install.today().default_row() == "deepseek-v4"
+    secret = os.environ[WRAPPING_KEY_ENV]
     install.monkeypatch.delenv(WRAPPING_KEY_ENV)
     served = install.start()
     assert install.company() == [] and served.default_row() == "kimi-k3.1-pro"
+    assert stored(install, default_row) == [] and events(install) == []
+    # With the secret back the key moves, and the default it gave is the one kept.
+    install.monkeypatch.setenv(WRAPPING_KEY_ENV, secret)
+    served = install.start()
+    (kept,) = stored(install, default_row)
+    assert (kept.name, kept.kept, kept.model_provider, kept.model_id) == ("deepseek-v4", True, "deepseek", "deepseek-v4-pro")
+    assert served.default_facts().source == "upgrade" and [event[0] for event in events(install)] == ["kept", "upgraded"]
+
+
+def test_a_start_that_holds_no_key_and_no_secret_still_keeps_the_default(install):  # noqa: F811
+    from app.gateway.provider_keys.cipher import WRAPPING_KEY_ENV
+
+    _, default_row, _ = tables()
+    seeded(install, MOONSHOT_API_KEY=SEED)
+    install.monkeypatch.delenv(WRAPPING_KEY_ENV)
+    install.start()
     (kept,) = stored(install, default_row)
     assert (kept.name, kept.kept) == ("kimi-k3.1-pro", True)
 
@@ -527,28 +545,150 @@ def test_a_setting_joining_the_only_key_renames_its_row_and_is_not_refused(insta
     assert names() == [PRO] and get_app_config().default_row() == PRO
 
 
-def test_a_renaming_change_is_still_refused_while_another_row_stays_on(install):  # noqa: F811
-    from app.gateway.provider_keys.service import ProviderKeysRefused
+def off_rows() -> list[str]:
+    return [info.name for info in get_app_config().row_infos() if info.off is not None]
 
+
+def test_a_chosen_default_follows_its_model_when_a_setting_renames_its_row(install):  # noqa: F811
     seeded(install, MOONSHOT_API_KEY=SEED)
     install.start()
     add_key("deepseek-v4-pro", key=SAVED)
     choose(PRO)
-    with pytest.raises(ProviderKeysRefused) as caught:
+    # The setting's row is the same model under the lists' name: the default is still the one chosen.
+    asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
+    facts = get_app_config().default_facts()
+    assert (facts.name, facts.source, facts.by) == ("deepseek-v4", "administrator", "admin")
+    asyncio.run(install.service.remove("deepseek", **ADMIN))
+    facts = get_app_config().default_facts()
+    assert (facts.name, facts.source) == (PRO, "administrator")
+
+
+@pytest.mark.parametrize("rename", ["same value", "another value", "restart with the provider's key"])
+def test_a_switched_off_model_stays_off_under_the_name_its_row_takes(install, rename):  # noqa: F811
+    seeded(install, MOONSHOT_API_KEY=SEED)
+    install.start()
+    add_key("deepseek-v4-pro", key=SAVED)
+    switch(PRO, False)
+    if rename == "same value":
         asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
-    assert caught.value.code == "default"
-    assert get_app_config().default_row() == PRO
+    elif rename == "another value":
+        asyncio.run(install.service.put("deepseek", SECOND, **ADMIN))
+    else:
+        seeded(install, MOONSHOT_API_KEY=SEED, DEEPSEEK_API_KEY=SEED)
+        install.start()
+    assert names() == ["kimi-k3.1-pro"] and off_rows() == ["deepseek-v4"]
+    # The switch keeps the name it was made under, and its maker.
+    (row,) = stored(install, tables()[0])
+    assert (row.name, row.off, row.by_id) == (PRO, True, ACTOR.id)
 
 
-def test_a_row_switched_off_comes_back_under_the_name_a_setting_gives_it(install):  # noqa: F811
-    # Switches are kept by row name: a change that renames the row offers its model again under the new name.
+def test_a_row_switched_off_under_a_settings_name_stays_off_when_the_setting_leaves(install):  # noqa: F811
+    seeded(install, MOONSHOT_API_KEY=SEED)
+    install.start()
+    add_key("deepseek-v4-pro", key=SAVED)
+    asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
+    switch("deepseek-v4", False)
+    asyncio.run(install.service.remove("deepseek", **ADMIN))
+    assert names() == ["kimi-k3.1-pro"] and off_rows() == [PRO]
+
+
+def test_switching_a_renamed_row_on_takes_over_its_switch(install):  # noqa: F811
     seeded(install, MOONSHOT_API_KEY=SEED)
     install.start()
     add_key("deepseek-v4-pro", key=SAVED)
     switch(PRO, False)
     asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
-    assert "deepseek-v4" in names() and PRO not in names()
-    assert [info.name for info in get_app_config().row_infos() if info.off is not None] == []
+    assert switch("deepseek-v4", True, COLLEAGUE)["on"] is True
+    assert off_rows() == [] and [(row.name, row.off) for row in stored(install, tables()[0])] == [("deepseek-v4", False)]
+    # Back under its earlier name, the model is still on.
+    asyncio.run(install.service.remove("deepseek", **ADMIN))
+    assert names() == ["kimi-k3.1-pro", PRO] and off_rows() == []
+
+
+def test_swapping_every_model_of_the_only_key_is_refused_as_default(install):  # noqa: F811
+    install.start()
+    one = add_key("deepseek-v4-flash", "deepseek-v4-pro")
+    choose(PRO)
+    # No model of today stays: the new one must be added and chosen before the old ones go.
+    code, _ = refused(lambda: select_models(install, one, "deepseek-flash"))
+    assert code == "default"
+    assert sorted(names()) == sorted([FLASH, PRO]) and get_app_config().default_row() == PRO
+
+
+# ── a merge that fails ────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def failing_merge(monkeypatch, caplog):
+    """Make every merge of the company's keys raise, with a text that must not reach the log."""
+    from deerflow.config import company_keys
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("text-of-the-failure")
+
+    caplog.set_level(logging.ERROR)
+    return lambda: monkeypatch.setattr(company_keys, "_merge", fail)
+
+
+def logged_class_only(caplog) -> bool:
+    text = caplog.text
+    return "RuntimeError" in text and "text-of-the-failure" not in text
+
+
+def test_a_first_start_whose_merge_fails_starts_and_writes_nothing(install, failing_merge, caplog, monkeypatch):  # noqa: F811
+    from deerflow.config import company_keys
+
+    _, default_row, _ = tables()
+    seeded(install, DEEPSEEK_API_KEY=SEED, MOONSHOT_API_KEY=SEED)
+    working = company_keys._merge
+    failing_merge()
+    install.start()
+    assert stored(install, default_row) == [] and events(install) == []
+    assert logged_class_only(caplog)
+    monkeypatch.setattr(company_keys, "_merge", working)
+    install.start()
+    assert [event[0] for event in events(install)] == ["kept", "upgraded"]
+
+
+def test_a_switch_whose_merge_fails_applies_to_the_lists(install, failing_merge, caplog):  # noqa: F811
+    seeded(install, DEEPSEEK_API_KEY=SEED, MOONSHOT_API_KEY=SEED)
+    install.start()
+    failing_merge()
+    assert switch("kimi-k3.1-pro", False)["on"] is False
+    assert [(row.name, row.off) for row in stored(install, tables()[0])] == [("kimi-k3.1-pro", True)]
+    assert logged_class_only(caplog)
+
+
+def test_a_default_chosen_while_the_merge_fails_applies_to_the_lists(install, failing_merge, caplog):  # noqa: F811
+    seeded(install, DEEPSEEK_API_KEY=SEED, MOONSHOT_API_KEY=SEED)
+    install.start()
+    failing_merge()
+    assert choose("kimi-k3.1-pro")["name"] == "kimi-k3.1-pro"
+    assert [(row.name, row.kept) for row in stored(install, tables()[1])] == [("kimi-k3.1-pro", False)]
+    assert logged_class_only(caplog)
+
+
+def test_a_company_key_removed_while_the_merge_fails_is_removed(install, failing_merge, caplog):  # noqa: F811
+    install.start()
+    one = add_key("deepseek-v4-pro")
+    failing_merge()
+    remove(install, one)
+    assert install.company() == [] and logged_class_only(caplog)
+
+
+@pytest.mark.parametrize("act", ["put", "remove"])
+def test_a_provider_key_changed_while_the_merge_fails_is_changed(install, failing_merge, caplog, act):  # noqa: F811
+    seeded(install, MOONSHOT_API_KEY=SEED)
+    install.start()
+    add_key("deepseek-v4-pro", key=SAVED)
+    if act == "remove":
+        asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
+    failing_merge()
+    if act == "put":
+        asyncio.run(install.service.put("deepseek", SECOND, **ADMIN))
+    else:
+        asyncio.run(install.service.remove("deepseek", **ADMIN))
+    assert logged_class_only(caplog)
 
 
 # ── racing writers ────────────────────────────────────────────────────────────

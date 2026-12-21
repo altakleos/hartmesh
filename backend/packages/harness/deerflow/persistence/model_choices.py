@@ -1,8 +1,11 @@
 """Administrators' choices about the rows people pick from: per-row on/off state, the chosen default, and an event log.
 
 The Gateway writes all three (``app.gateway.provider_keys.model_choices``) and
-holds what they say in ``deerflow.config.model_choices``. Rows are named as
-people know them, by the row's name; nothing here holds key material.
+holds what they say in ``deerflow.config.model_choices``. Each switch and the
+default keep the row's name as people knew it then, and the model the row was
+(its model provider and canonical identifier; both empty for a model known by
+its address alone): a choice follows its model when a change renames the row.
+Nothing here holds key material.
 """
 
 from datetime import datetime
@@ -23,6 +26,8 @@ class ModelRowSwitch(Base):
     __tablename__ = "model_row_switches"
 
     name: Mapped[str] = mapped_column(sa.String(255), primary_key=True)
+    model_provider: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
+    model_id: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
     off: Mapped[bool] = mapped_column(sa.Boolean)
     by_id: Mapped[str] = mapped_column(sa.String(64))
     # The actor's label; "" where no person acted.
@@ -37,6 +42,8 @@ class ModelDefaultChoice(Base):
 
     id: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
     name: Mapped[str] = mapped_column(sa.String(255))
+    model_provider: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
+    model_id: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
     kept: Mapped[bool] = mapped_column(sa.Boolean)
     by_id: Mapped[str] = mapped_column(sa.String(64))
     by: Mapped[str] = mapped_column(sa.String(320))

@@ -500,6 +500,8 @@ class AppConfig(BaseModel):
     _key_entries: dict[str, str] = PrivateAttr(default_factory=dict)
     _entry_keys: dict[str, str] = PrivateAttr(default_factory=dict)
     _row_models: dict[str, str] = PrivateAttr(default_factory=dict)
+    # Each row's model as the merge joins rows (``model_choices.Identity``).
+    _row_identities: dict[str, Any] = PrivateAttr(default_factory=dict)
     _company_base: "AppConfig | None" = PrivateAttr(default=None)
     # Also set by the merge, for every entry: the key it calls through, where
     # its calls go, and the model identifier it sends.
@@ -935,7 +937,8 @@ class AppConfig(BaseModel):
         found = []
         for model in self.rows():
             provider = (model.model_extra or {}).get("model_provider")
-            found.append(RowInfo(model.name, model.display_name, provider if isinstance(provider, str) else None, model.model, (Source("provider"),)))
+            provider = provider if isinstance(provider, str) else None
+            found.append(RowInfo(model.name, model.display_name, provider, model.model, (Source("provider"),), identity=(provider, model.model) if provider else None))
         return found
 
     def default_facts(self) -> Any:
