@@ -85,10 +85,11 @@ REGISTRY=ghcr.io/yourorg
 TAG=latest
 
 # backend - build with the `postgres` extra so multi-replica deploys can use
-# shared Postgres (matches the published image)
+# shared Postgres (matches the HartMesh release image build argument).
+# For a custom image with a remote sandbox SDK, use postgres,opensandbox or postgres,tenki.
 docker build -t $REGISTRY/deer-flow-backend:$TAG --build-arg UV_EXTRAS=postgres -f backend/Dockerfile .
-# frontend
-docker build -t $REGISTRY/deer-flow-frontend:$TAG -f frontend/Dockerfile .
+# HartMesh frontend
+docker build -t $REGISTRY/deer-flow-frontend:$TAG -f frontend-hm/Dockerfile .
 # provisioner
 docker build -t $REGISTRY/deer-flow-provisioner:$TAG -f docker/provisioner/Dockerfile docker/provisioner
 

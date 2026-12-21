@@ -1876,7 +1876,7 @@ reject those retries with 409. See the [run API contract](backend/docs/API.md#cr
 
 If you prefer running services locally:
 
-Prerequisite: complete the "Configuration" steps above first (`make setup`). `make dev` requires a valid `config.yaml` in the project root. Set `DEER_FLOW_PROJECT_ROOT` to define that root explicitly, or `DEER_FLOW_CONFIG_PATH` to point at a specific config file. Runtime state defaults to `.deer-flow` under the project root and can be moved with `DEER_FLOW_HOME`; skills default to `skills/` under the project root and can be moved with `DEER_FLOW_SKILLS_PATH`. Run `make doctor` to verify your setup before starting.
+Prerequisite: complete the "Configuration" steps above first (`make setup`). `make dev` requires a valid `config.yaml` in the project root. Set `DEER_FLOW_PROJECT_ROOT` to define that root explicitly, or `DEER_FLOW_CONFIG_PATH` to point at a specific config file. With `make dev`, runtime state defaults to `backend/.deer-flow`. Set `DEER_FLOW_HOME` to move it. Skills default to `skills/` under the project root. Set `DEER_FLOW_SKILLS_PATH` to move them. Run `make doctor` to verify your setup before starting.
 
 Configuration checks and agent-storage migrations use the installed backend environment through `uv run --no-sync --project backend` from the repository root. This preserves relative runtime paths and installed optional dependencies; see the [setup checks](backend/docs/SETUP.md#steps) and [agent-storage migration](backend/docs/CONFIGURATION.md#agent-storage).
 
@@ -2106,6 +2106,14 @@ the default is `null`. Local execution, remote provisioners and unverified image
 receive generic dependency guidance. The declaration performs no runtime probe
 or installation. Restart the Gateway after changing the image or profile so its
 prompt and running provider use the same configuration.
+
+For OpenSandbox or Tenki, add `opensandbox` or `tenki` to `UV_EXTRAS` in the
+root `.env` for a source checkout or to the build argument for a custom
+backend image. A nonempty list replaces the extras detected from
+`config.yaml`. Include every extra you need. For example, a deployment
+using PostgreSQL and Discord can set `UV_EXTRAS=postgres,discord,opensandbox`
+or `UV_EXTRAS=postgres,discord,tenki`. Select the provider in `config.yaml`.
+Installing an SDK leaves the storage requirements for managed synths unchanged.
 
 The optional [Tenki provider](backend/packages/harness/deerflow/community/tenki/README.md)
 retains failed termination handles for retry and rejects late acquisitions after

@@ -6,11 +6,20 @@ using the synchronous Python SDK behind DeerFlow's `Sandbox` and
 
 ## Installation and configuration
 
-Install the optional SDK, then select the provider:
+For a standalone harness install, add the optional SDK:
 
 ```bash
 pip install "deerflow-harness[opensandbox]"
 ```
+
+For a source checkout, set `UV_EXTRAS=opensandbox` in the root `.env` for
+`make dev`, `make docker-start` or `make up`. For a custom backend image,
+pass `--build-arg UV_EXTRAS=opensandbox` to the build. Both use the SDK
+version in `backend/uv.lock`. A nonempty `UV_EXTRAS` overrides extras
+detected from `config.yaml`, so include each one you need, for example
+`UV_EXTRAS=postgres,opensandbox` for PostgreSQL.
+
+Then select the provider in `config.yaml`:
 
 ```yaml
 sandbox:

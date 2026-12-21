@@ -2226,7 +2226,8 @@ sandbox:
 # Option 5: Tenki cloud microVM Sandbox
 # Runs each sandbox as an isolated Tenki cloud microVM. Released sandboxes stay
 # in an in-process warm pool and are reclaimed by the same user/thread without a
-# cold start. Requires the optional SDK: pip install "deerflow-harness[tenki]".
+# cold start. Install "deerflow-harness[tenki]" or add tenki to UV_EXTRAS
+# in the root .env or custom image build args (include all needed extras).
 # sandbox:
 #   use: deerflow.community.tenki:TenkiSandboxProvider
 #   # api_key: $TENKI_API_KEY        # falls back to TENKI_API_KEY / TENKI_AUTH_TOKEN env var
@@ -2249,7 +2250,8 @@ sandbox:
 # Option 6: OpenSandbox remote Sandbox
 # Runs each sandbox through an OpenSandbox server. Released sandboxes stay in an
 # in-process warm pool and are reclaimed only by the same user/thread. Requires
-# the optional SDK: pip install "deerflow-harness[opensandbox]".
+# the optional SDK. Install "deerflow-harness[opensandbox]" or add opensandbox
+# to UV_EXTRAS in the root .env or custom image build args (include all needed extras).
 # sandbox:
 #   use: deerflow.community.opensandbox:OpenSandboxProvider
 #   image: python:3.11

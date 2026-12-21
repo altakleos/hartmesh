@@ -116,7 +116,7 @@ release versions, deployment defaults and merge checks.
     Keep missing measurements distinct from a measured zero and prevent
     a missing evaluation ID from creating a false match.
 
-11. **Match GPT-6 sampling settings to the provider request.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-provider-routes-dec16).
+11. **Match GPT-6 sampling settings to the provider request.** [Pull request and checks](https://github.com/altakleos/hartmesh/pull/877).
     Based on `1b83bb24ee286082f9a235066e4055365a2f7b02`, after [#875](https://github.com/altakleos/hartmesh/pull/875).
     Rows 15–17 advance the checkpoint to `c93afef8b8f7b011271688dcdede973bb9f95339`
     and the reference frontend to tree `5bad908b0988d6f2b40a058a3c7981dd03547a00`.
@@ -127,6 +127,18 @@ release versions, deployment defaults and merge checks.
     Rows 16 and 17 affect only the reference client. HartMesh has no
     configurable truncation marker. Its connection form already gives a
     localized error for malformed URLs and requires credential-free HTTPS.
+
+12. **Install remote sandbox SDKs on request.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-sandbox-extras-dec16).
+    Based on `2d649681df1fe76cea57966e159cb243d329bf1a`, after [#877](https://github.com/altakleos/hartmesh/pull/877).
+    Rows 18–20 advance the checkpoint to `1c74f95fbcc087c9f70d4c2358b02a05fc8af6d8`.
+    The reference frontend stays at tree `5bad908b0988d6f2b40a058a3c7981dd03547a00`.
+    Source installs and custom images can select OpenSandbox or Tenki
+    alongside PostgreSQL. Verify that the selected SDK imports and that
+    neither SDK enters the default or published profile. Keep the existing
+    image build arguments so operators choose their own sandbox dependencies.
+    Boxd and veFaaS remain absent until their providers meet the storage
+    and lifecycle requirements. The Chinese development guide now locates
+    the default state directory under `backend/` and names the home override.
 
 ## Early port beyond the fixed target
 

@@ -2392,6 +2392,12 @@ Install the optional SDK before selecting this provider:
 pip install "deerflow-harness[opensandbox]"
 ```
 
+For a source checkout, add `opensandbox` to `UV_EXTRAS` in the root `.env`.
+For an image deployment, build your own backend with
+`--build-arg UV_EXTRAS=postgres,opensandbox` to include the locked SDK
+alongside PostgreSQL support. A nonempty `UV_EXTRAS` overrides the extras
+detected from `config.yaml`, so list each extra your deployment needs.
+
 The provider creates a sandbox per effective user/thread scope and parks it in
 an in-process warm pool after each turn. The same scope can reclaim it after a
 health check; another user or thread cannot. Create-time readiness and
