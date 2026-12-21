@@ -68,6 +68,7 @@ from deerflow.config import key_states
 from deerflow.config.app_config import AppConfig
 from deerflow.config.company_keys import KeyRef
 from deerflow.config.key_states import STATE_OF_CLASS, CheckTarget
+from deerflow.models import answer_caption
 from deerflow.models.call_failures import (
     CALLED_PROVIDER,
     CALLED_ROW,
@@ -267,6 +268,7 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
     def _switch_call(self, request: ModelRequest, answered: list[tuple[int | None, str | None]], pictures: list[bool]) -> Iterator[None]:
         """What one model call keeps for its hooks, the run's findings pinned while it lasts."""
         tokens = (
+            (answer_caption.streamed, answer_caption.streamed.set(None if self._switch_subagent(request) else set())),
             (_LINE, _LINE.set(_Line())),
             (_ANSWERED, _ANSWERED.set(answered)),
             (PICTURES_LEFT_OUT, PICTURES_LEFT_OUT.set(pictures)),
@@ -420,12 +422,15 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
         if reason not in CLASSES:
             # DeerFlow's own paths, such as an open circuit: the model did not answer.
             reason, content = "did_not_answer", UNANSWERED
-        return super()._build_error_fallback_message(content, error_type=ERROR_TYPE, reason=reason, detail=content, response_message=response_message)
+        message = super()._build_error_fallback_message(content, error_type=ERROR_TYPE, reason=reason, detail=content, response_message=response_message)
+        message.id = f"lc_run--{uuid.uuid4()}"
+        return message
 
     # --- The product's own ----------------------------------------------------
 
     def _switch_read(self, request: ModelRequest, exc: BaseException) -> ModelCallFailed:
         """Read one failed call, record what it shows, log it once without the key, and return the error raised in its place."""
+        answer_caption.withdraw()
         if isinstance(exc, ModelUnanswered):
             # A model in a state reached by a way ``_switch_passed_over`` did not see: still nothing was sent.
             return self._switch_unsent(request, exc.cls)
@@ -807,6 +812,8 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
                 event["default_reason"] = left
         if pictures_left_out:
             event["pictures_left_out"] = True
+        if not subagent:
+            (answer_caption.current.get() or findings.caption).attach(event)
         findings.stood_in(
             event["asked_row"], row, event["reason"], not_offered=self._switch_not_offered is not None, subagent=subagent, default=event.get("default_row"), default_label=event.get("default"), pictures_left_out=pictures_left_out
         )

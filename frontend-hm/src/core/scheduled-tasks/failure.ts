@@ -1,13 +1,21 @@
 import type { ScheduledTaskOverviewCopy } from "@/core/i18n/locales/scheduled-task-overview";
+import type { Translations } from "@/core/i18n/locales/types";
 
-import { formatInterval, scheduledTaskErrorReason } from "./presentation";
+import {
+  formatInterval,
+  scheduledModelError,
+  scheduledTaskErrorReason,
+} from "./presentation";
 export function explainFailure(
   error: string | null | undefined,
   copy: ScheduledTaskOverviewCopy,
-  product: string,
+  t: Translations,
   provider: string | undefined,
   locale: string,
 ) {
+  const model = error && scheduledModelError(error, t.chatModels);
+  if (model) return { sentence: model };
+  const product = t.pages.appName;
   const reason = error ? scheduledTaskErrorReason(error) : undefined;
   const { advice, why } = copy;
   switch (reason) {

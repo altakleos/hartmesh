@@ -50,6 +50,13 @@ import { useI18n } from "../i18n/hooks";
 import type { Translations } from "../i18n/locales";
 import { readModelFailure } from "../messages/model-failure";
 import {
+  applyMarks,
+  readLine,
+  updateMarks,
+  type ModelLine,
+  type ResponseMarks,
+} from "../messages/model-line";
+import {
   getMessageRunId,
   getTurnOutcome,
   parseRunStartTime,
@@ -399,7 +406,11 @@ function messageIdentity(message: Message): string | undefined {
   return undefined;
 }
 
-type TurnMetadata = { turn_duration?: number; turn_outcome?: TurnOutcome };
+type TurnMetadata = {
+  model_line?: ModelLine;
+  turn_duration?: number;
+  turn_outcome?: TurnOutcome;
+};
 
 function rememberTurnMetadata(
   known: Map<string, TurnMetadata>,
@@ -408,9 +419,13 @@ function rememberTurnMetadata(
 ) {
   const duration = message.additional_kwargs?.turn_duration;
   const outcome = getTurnOutcome(message.additional_kwargs?.turn_outcome);
-  if (typeof duration === "number" || outcome !== undefined) {
+  const line = readLine(message);
+  if (typeof duration === "number" || outcome !== undefined || line) {
     known.set(identity, {
       ...known.get(identity),
+      ...(line
+        ? { model_line: message.additional_kwargs?.model_line as ModelLine }
+        : {}),
       ...(typeof duration === "number" ? { turn_duration: duration } : {}),
       ...(outcome === undefined ? {} : { turn_outcome: outcome }),
     });
@@ -422,12 +437,18 @@ function restoreTurnMetadata(message: Message, saved?: TurnMetadata): Message {
   const current = message.additional_kwargs;
   const duration = current?.turn_duration ?? saved.turn_duration;
   const outcome = current?.turn_outcome ?? saved.turn_outcome;
-  if (duration === current?.turn_duration && outcome === current?.turn_outcome)
+  const line = current?.model_line ?? saved.model_line;
+  if (
+    duration === current?.turn_duration &&
+    outcome === current?.turn_outcome &&
+    line === current?.model_line
+  )
     return message;
   return {
     ...message,
     additional_kwargs: {
       ...current,
+      ...(line ? { model_line: line } : {}),
       ...(duration === undefined ? {} : { turn_duration: duration }),
       ...(outcome === undefined ? {} : { turn_outcome: outcome }),
     },
@@ -2364,6 +2385,13 @@ export function useThreadStream({
   // The run the stream carries now, and the run the retry notice was shown for.
   const streamRunRef = useRef<string | null>(null);
   const retryNoticeRunRef = useRef<string | null>(null);
+  const [liveMarks, setLiveMarks] = useState<{
+    owner: typeof viewOwner.current;
+    marks: ResponseMarks;
+  }>();
+  const responseMarks =
+    liveMarks?.owner === viewOwner.current ? liveMarks.marks : undefined;
+  const alternate = useRef(false);
   const thread = useStream<AgentThreadState>({
     client: getAPIClient(isMock),
     assistantId: "lead_agent",
@@ -2479,6 +2507,18 @@ export function useThreadStream({
           ? (event as { type: unknown }).type
           : undefined;
 
+      if (eventType === "llm.stand_in" || eventType === "llm.withdrawn") {
+        if (eventType === "llm.stand_in") alternate.current = true;
+        const owner = viewOwner.current;
+        setLiveMarks((prior) => ({
+          owner,
+          marks: updateMarks(
+            prior?.owner === owner ? prior.marks : new Map(),
+            event,
+          ),
+        }));
+        return;
+      }
       if (eventType === "client_reply_recovery") {
         const { run_id, kind } = event as { run_id?: unknown; kind?: unknown };
         if (
@@ -2654,8 +2694,9 @@ export function useThreadStream({
       streamRunRef.current = null;
       retryNoticeRunRef.current = null;
       // A failed answer may mean a row stopped answering: read the marks again.
-      if (endsInModelFailure(state.values.messages ?? []))
+      if (alternate.current || endsInModelFailure(state.values.messages ?? []))
         void queryClient.invalidateQueries({ queryKey: MODELS_QUERY_KEY });
+      alternate.current = false;
       const finishedRunId = meta?.run_id ?? recoveryRun?.runId;
       if (finishedRunId)
         setReplyIssues((current) => {
@@ -3934,17 +3975,21 @@ export function useThreadStream({
       transientHistoryOrder,
       previouslyRenderedOrder,
     );
-    const merged = mergeMessages(
-      effectiveHistory,
-      renderMessages,
-      visibleOptimisticMessages,
-      sentTurn,
+    const merged = applyMarks(
+      mergeMessages(
+        effectiveHistory,
+        renderMessages,
+        visibleOptimisticMessages,
+        sentTurn,
+      ),
+      responseMarks,
     );
     const localTurnOrderBaseline = localTurnOrderBaselineIdentitiesRef.current;
     return localTurnOrderBaseline === null
       ? restoreReconnectedTurnMessageOrder(merged)
       : restoreLocalTurnMessageOrder(merged, localTurnOrderBaseline);
   }, [
+    responseMarks,
     previouslyRenderedOrder,
     renderMessages,
     sentTurn,

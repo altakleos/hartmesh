@@ -1,5 +1,9 @@
 /** Words about the chat's AI models: the menu, failed answers, no model. */
 export interface ChatModelsTranslations {
+  substitution: (asked: string, answered: string) => string;
+  noPictures: (asked: string, answered: string) => string;
+  discontinued: (model: string, answered: string) => string;
+  scheduledFailure: string;
   /** Mark on the row the server answers with when nothing is picked. */
   defaultMark: string;
   /** Mark on a currently silent row. */
@@ -21,6 +25,14 @@ export interface ChatModelsTranslations {
 }
 
 export const chatModelsEn: ChatModelsTranslations = {
+  substitution: (asked, answered) =>
+    `${asked} could not answer, so ${answered} did.`,
+  noPictures: (asked, answered) =>
+    `${asked} could not answer, so ${answered} did, without the pictures.`,
+  discontinued: (model, answered) =>
+    `${model} is no longer offered here, so ${answered} answered.`,
+  scheduledFailure:
+    "No AI model could answer when this task ran. Ask an administrator, then run it again.",
   defaultMark: "Default",
   notAnsweringMark: "Not answering now",
   option: (model, marks) => [model, ...marks].join(" · "),

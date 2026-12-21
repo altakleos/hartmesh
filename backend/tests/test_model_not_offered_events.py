@@ -29,7 +29,7 @@ from deerflow.runtime.events.store.memory import MemoryRunEventStore
 from deerflow.runtime.runs import worker
 
 
-def run(places, name: str | None, *, text="hello", tools=(), context: dict | None = None, keep: type | None = None):
+def run(places, name: str | None, *, text="hello", tools=(), context: dict | None = None, keep: type | None = None, told=False):
     """One run through the worker and the lead agent's assembly, keeping its model handler (and *keep*, inside it)."""
     import deerflow.tools as tools_module
     from deerflow.agents.lead_agent import agent as lead_agent_module
@@ -54,7 +54,7 @@ def run(places, name: str | None, *, text="hello", tools=(), context: dict | Non
             bridge,
             manager,
             record,
-            ctx=worker.RunContext(checkpointer=InMemorySaver(), event_store=events),
+            ctx=worker.RunContext(checkpointer=InMemorySaver(), event_store=events, **({"choice_announced": True} if told else {})),
             agent_factory=factory,
             graph_input={"messages": [HumanMessage(content=text)]},
             config={"configurable": configurable},
@@ -90,6 +90,7 @@ def test_disabled_selection_reports_substitute(places):
     assert _event(ran) == {
         "asked": "Asked Model",
         "asked_row": "asked",
+        "line": {"asked": "Asked Model", "answered": "Default Model", "kind": "no_longer_offered"},
         "answered": "Default Model",
         "not_offered": True,
         "reason": "no_longer_offered",
@@ -107,9 +108,19 @@ def test_deleted_selection_reports_substitute(places):
     assert content(ran.last) == ANSWER
     event = _event(ran)
     # A name no row ever carried is not shown back as a model's name.
+    assert "line" not in event
     assert event["asked"] is None and event["asked_row"] == "retired-model"
     assert event["answered"] == "Default Model" and event["not_offered"] is True and event["reason"] == "no_longer_offered"
     assert "default_reason" not in event
+
+
+def test_second_turn_uses_effective_default(places):
+    _rows(places, default_provider="signed")
+    hold(off=["asked"])
+    assert "line" not in _event(run(places, "asked", told=True))
+    places.stand_in.fail(key_of("default"), **LIMIT_SIGN)
+    event = _event(run(places, "asked", told=True))
+    assert event["line"] == {"kind": "other_model", "asked": "Default Model", "answered": event["answered"]}
 
 
 def test_substitution_identifies_failed_default(places):
@@ -121,6 +132,7 @@ def test_substitution_identifies_failed_default(places):
 
     assert content(ran.last) == ANSWER
     event = _event(ran)
+    assert event["line"] == {"asked": "Asked Model", "answered": event["answered"], "kind": "no_longer_offered"}
     assert event["answered"] != "Default Model" and event["default_row"] == "default"
     assert event["default_reason"] == "limit_reached" and event["reason"] == "no_longer_offered"
 
@@ -158,6 +170,7 @@ def test_substitution_repeats_for_each_answer(places):
     events = stored(ran, "llm.stand_in")
     assert len(events) == 2 and len({event["content"]["message_id"] for event in events}) == 2
     assert all(event["content"]["not_offered"] is True for event in events)
+    assert ["line" in e["content"] for e in events] == [True, False]
 
 
 @pytest.mark.parametrize("agent_model", ["asked", "retired-model"])
@@ -172,6 +185,7 @@ def test_unavailable_agent_preference_reports_substitute(places, agent_model):
 
     assert content(ran.last) == ANSWER
     event = _event(ran)
+    assert ("line" in event) == (agent_model == "asked")
     assert event["asked_row"] == agent_model and event["answered"] == "Default Model" and event["not_offered"] is True
 
 
@@ -216,6 +230,7 @@ def test_text_only_substitute_reports_omitted_images(places):
 
     event = _event(ran)
     assert event["answered"] == "Default Model" and event["pictures_left_out"] is True
+    assert event["line"]["kind"] == "other_model_without_pictures"
     assert "not_offered" not in event
     # Without a picture, nothing was left out.
     places.stand_in.calls.clear()

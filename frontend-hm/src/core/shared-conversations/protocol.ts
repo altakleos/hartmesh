@@ -1,4 +1,5 @@
 import type { FeaturesResponse } from "@/core/features/api";
+import type { ModelLine } from "@/core/messages/model-line";
 import type { ImportReceipt } from "@/core/threads/conversation-file-import";
 
 export type SharingOperation = "read" | "publish" | "continue";
@@ -75,7 +76,15 @@ export function validAnswerer(value: unknown): value is Answerer {
 }
 export interface Snapshot extends SnapshotSummary {
   with: { kind: "employee" | "assistant"; id: string; name: string } | null;
-  messages: { type: "ai" | "human"; content: string }[];
+  messages: {
+    type: "ai" | "human";
+    content: string;
+    line?: ModelLine | null;
+    failure?: {
+      kind: "not_accepted" | "too_long" | "unanswered";
+      model?: string | null;
+    } | null;
+  }[];
   transcript: SharedMember;
   files: SharedMember[];
   can_remove: boolean;

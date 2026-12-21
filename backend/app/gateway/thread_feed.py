@@ -44,6 +44,9 @@ async def history_hidden_run_ids(run_mgr: Any, thread_id: str, *, user_id: str |
 async def feed_messages(event_store: Any, run_mgr: Any, thread_id: str, *, user_id: str | None, observe: Callable[[str, dict], None] | None = None) -> list[dict[str, Any]]:
     """Every message of the conversation's feed, oldest first, as the page's history pages hold them."""
     hidden_runs = await history_hidden_run_ids(run_mgr, thread_id, user_id=user_id)
+    from app.gateway.model_lines import captions, overlay
+
+    lines = await captions(event_store, thread_id, hidden_runs)
     messages: list[dict[str, Any]] = []
     after_seq = 0
     while True:
@@ -51,7 +54,7 @@ async def feed_messages(event_store: Any, run_mgr: Any, thread_id: str, *, user_
         for row in rows:
             content = row.get("content")
             if isinstance(content, dict) and not is_history_hidden_row(row) and row.get("run_id") not in hidden_runs:
-                messages.append(content)
+                messages.append(overlay(row, lines)["content"])
                 if observe is not None and isinstance(run_id := row.get("run_id"), str):
                     observe(run_id, content)
         if len(rows) < FEED_SCAN_BATCH:

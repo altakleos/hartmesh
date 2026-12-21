@@ -97,6 +97,8 @@ def test_host_run_errors_match_the_host_note_constants():
         "paused_while_queued": host_notes.RUN_ERROR_PAUSED_WHILE_QUEUED,
         "deleted_while_queued": host_notes.RUN_ERROR_DELETED_WHILE_QUEUED,
         "end_reached": host_notes.RUN_ERROR_END_REACHED,
+        "model_unavailable": host_notes.MODEL_UNAVAILABLE,
+        "model_rejection_prefix": host_notes.MODEL_REJECTION_PREFIX,
         "interrupted": host_notes.RUN_ERROR_INTERRUPTED,
     }
 

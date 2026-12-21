@@ -96,7 +96,11 @@ def assert_read_as(role: str, body: str, messages: list[dict]) -> None:
     assert leaks(body) == []
     for message in (auth, generic, current):
         kept = message["additional_kwargs"]
-        assert "error_detail" not in kept and "error_type" not in kept
+        assert "error_detail" not in kept
+        if message is current:
+            assert kept["error_type"] == "model_failure"
+        else:
+            assert "error_type" not in kept
         # What the page reads a failure by stays: the mark and the kind.
         assert kept["deerflow_error_fallback"] is True and kept["error_reason"]
     # DeerFlow's fixed sentence says nothing of the provider; its unclassified one quoted it.

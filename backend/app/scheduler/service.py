@@ -226,7 +226,9 @@ class ScheduledTaskService:
         web_notice_observer: WebNoticeObserver | None = None,
         own_stop_available: bool | None = None,
         resolve_human_input_request: Callable[[RunRecord], Any] | None = None,
+        event_store=None,
     ) -> None:
+        self._event_store = event_store
         self._task_repo = task_repo
         self._task_run_repo = task_run_repo
         self._launch_run = launch_run
@@ -1139,6 +1141,27 @@ class ScheduledTaskService:
             now=now,
         )
 
+    async def _scheduled_error(self, record):
+        if self._event_store is None or record.status.value != "error":
+            return record.error
+        from deerflow.models.call_failures import CLASSES, RUN_ERROR_TYPE
+        from deerflow.scheduler.host_notes import MODEL_REJECTION_PREFIX, MODEL_UNAVAILABLE
+
+        try:
+            events = await self._event_store.list_events(record.thread_id, record.run_id, event_types=["run.error"], user_id=record.user_id)
+        except Exception:
+            logger.warning("Could not read scheduled run error category")
+            return record.error
+        notes = set()
+        for event in events:
+            fields = event.get("metadata") or {}
+            cls = event.get("content")
+            if fields.get("error_type") != RUN_ERROR_TYPE or not isinstance(cls, str) or cls not in CLASSES:
+                return record.error
+            name = fields.get("model")
+            notes.add(MODEL_REJECTION_PREFIX + name if cls == "rejected_request" and isinstance(name, str) and name else MODEL_UNAVAILABLE)
+        return notes.pop() if len(notes) == 1 else record.error
+
     async def handle_run_completion(self, record: RunRecord) -> None:
         if getattr(record, "terminal_status_persisted", True) is False:
             return
@@ -1167,7 +1190,7 @@ class ScheduledTaskService:
             error = record.error or RUN_ERROR_INTERRUPTED
         elif record.status.value in {"error", "timeout"}:
             terminal_status = "failed"
-            error = record.error
+            error = await self._scheduled_error(record)
         else:
             terminal_status = None
             error = record.error

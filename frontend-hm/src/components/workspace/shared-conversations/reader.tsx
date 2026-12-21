@@ -44,6 +44,7 @@ import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
 import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
 import { sentenceSubject } from "@/core/i18n/sentence-subject";
+import { caption } from "@/core/messages/model-line";
 import {
   continueSnapshot,
   SnapshotError,
@@ -319,6 +320,7 @@ function ActiveSnapshot({
   canContinue: boolean;
   refresh: () => void;
 }) {
+  const { t } = useI18n();
   const w = useReaderCopy(),
     client = useQueryClient(),
     router = useRouter(),
@@ -756,14 +758,29 @@ function ActiveSnapshot({
                       ? viewer.author
                       : (row.with?.name ?? w.product)}
                   </h2>
-                  <MarkdownContent
-                    className={
-                      m.type === "human" ? "theme-message" : "theme-answer"
-                    }
-                    components={messageMarkup}
-                    content={m.content}
-                    isLoading={false}
-                  />
+                  {m.line && (
+                    <p className="border-primary/30 text-muted-foreground border-s-[3px] ps-2.5 text-sm wrap-anywhere">
+                      {caption(m.line, t.chatModels)}
+                    </p>
+                  )}
+                  {m.failure ? (
+                    <p>
+                      {m.failure.kind === "too_long" && m.failure.model
+                        ? t.chatModels.tooLong(m.failure.model)
+                        : m.failure.kind === "not_accepted" && m.failure.model
+                          ? t.chatModels.notAccepted(m.failure.model)
+                          : t.chatModels.unanswered}
+                    </p>
+                  ) : (
+                    <MarkdownContent
+                      className={
+                        m.type === "human" ? "theme-message" : "theme-answer"
+                      }
+                      components={messageMarkup}
+                      content={m.content}
+                      isLoading={false}
+                    />
+                  )}
                 </li>
               ))}
             </ol>

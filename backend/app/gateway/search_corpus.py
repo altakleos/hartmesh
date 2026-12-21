@@ -12,18 +12,19 @@ from fastapi import HTTPException
 from app.gateway.conversation_access import _visible_text
 from app.gateway.conversation_reader import default_history_hidden_run_ids, read_visible_message_page
 from app.gateway.hidden_context import administrator_session
+from app.gateway.model_lines import captions, row_caption
 from deerflow.models.call_failures import person_view_of_messages
 from deerflow.runtime.events.message_identity import message_identity
 from deerflow.runtime.user_context import DEFAULT_USER_ID
 from deerflow.utils.time import coerce_iso
 
 
-def visible_search_text(row: dict, *, thread_id: str):
+def visible_search_text(row: dict, *, thread_id: str, allow_empty_assistant: bool = False):
     """Use the transcript reader and the chat UI's display-only exclusions."""
     content = row.get("content")
     if isinstance(content, dict) and content.get("name") in {"summary", "loop_warning", "todo_reminder", "todo_completion_reminder"}:
         return None
-    visible = _visible_text(row, thread_id=thread_id)
+    visible = _visible_text(row, thread_id=thread_id, allow_empty_assistant=allow_empty_assistant)
     if visible and visible[0] == "user":
         text = re.sub(r"<(current_uploads|uploaded_files|slash_skill_activation)>[\s\S]*?</\1>", "", visible[1]).strip()
         return ("user", text) if text else None
@@ -199,7 +200,7 @@ class GatewaySearchCorpus:
         items = tuple(message for row in rows if (message := self.project(thread, row)) is not None)
         return SearchMessagePage(items, rows[0]["seq"] if more else None)
 
-    async def _page(self, thread_id: str, *, limit: int, before_seq=None, after_seq=None):
+    async def _page(self, thread_id: str, *, limit: int, before_seq=None, after_seq=None, allow_empty_assistant=False):
         try:
             user_id = await self._evidence_user(thread_id)
         except HTTPException as exc:
@@ -214,7 +215,7 @@ class GatewaySearchCorpus:
             limit=limit,
             before_seq=before_seq,
             after_seq=after_seq,
-            message_filter=lambda row: visible_search_text(row, thread_id=thread_id) is not None and message_identity(row.get("content", {})) is not None,
+            message_filter=lambda row: visible_search_text(row, thread_id=thread_id, allow_empty_assistant=allow_empty_assistant) is not None and message_identity(row.get("content", {})) is not None,
         )
 
     async def around(self, thread_id: str, message_id: str, *, limit: int = 20, seq: int | None = None) -> dict | None:
@@ -239,12 +240,28 @@ class GatewaySearchCorpus:
         return {"incarnation": thread.incarnation, "data": older + [target] + newer, "target_seq": seq, "has_before": has_before, "has_after": has_after}
 
     async def latest_rows(self, thread_id: str) -> list[dict]:
+        # In reverse order a tool call can label the next answer in its run,
+        # including across a storage page. Only text takes a window position.
+        matches = await captions(self.event_store, thread_id, ())
+        next_answer = {}
         latest = {}
         before = None
         while True:
-            rows, more = await self._page(thread_id, limit=200, before_seq=before)
+            rows, more = await self._page(thread_id, limit=200, before_seq=before, allow_empty_assistant=True)
             for row in reversed(rows):
-                latest.setdefault(message_identity(row["content"]), row)
+                identity = message_identity(row["content"])
+                if identity in latest:
+                    continue
+                run = row["run_id"]
+                visible = visible_search_text(row, thread_id=thread_id)
+                if visible:
+                    latest[identity] = row.copy()
+                    if visible[0] == "assistant":
+                        next_answer[run] = latest[identity]
+                    else:
+                        next_answer.pop(run, None)
+                if run in next_answer and (line := row_caption(row, matches)):
+                    next_answer.pop(run)["model_line"] = line.model_dump()
             if not more:
                 break
             before = rows[0]["seq"]

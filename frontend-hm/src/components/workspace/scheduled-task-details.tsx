@@ -216,7 +216,7 @@ export function ScheduledTaskDetails({
         ? task.latest_scheduled_run?.error
         : task.last_error,
     copy,
-    t.pages.appName,
+    t,
     provider,
     locale,
   );
@@ -537,7 +537,7 @@ export function ScheduledTaskDetails({
               const reason = explainFailure(
                 run.error,
                 copy,
-                t.pages.appName,
+                t,
                 provider,
                 locale,
               );

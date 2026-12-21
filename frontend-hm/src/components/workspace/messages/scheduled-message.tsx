@@ -6,6 +6,7 @@ import { useId } from "react";
 import { taskTimeFormat } from "@/components/workspace/scheduled-task-list";
 import { useI18n } from "@/core/i18n/hooks";
 import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
+import type { ModelFailure } from "@/core/messages/model-failure";
 import { fetchScheduledTaskRuns } from "@/core/scheduled-tasks/api";
 import { explainFailure } from "@/core/scheduled-tasks/failure";
 import {
@@ -13,7 +14,13 @@ import {
   type ScheduledOrigin,
 } from "@/core/scheduled-tasks/origin";
 
-export function ScheduledMessage({ origin }: { origin: ScheduledOrigin }) {
+export function ScheduledMessage({
+  origin,
+  failure,
+}: {
+  origin: ScheduledOrigin;
+  failure?: ModelFailure;
+}) {
   const { t, locale } = useI18n();
   const label = useId();
   const copy = t.chatHeader;
@@ -30,10 +37,12 @@ export function ScheduledMessage({ origin }: { origin: ScheduledOrigin }) {
   const run = history.data
     ?.slice(0, 20)
     .find((row) => row.id === origin.task_run_id);
-  const why =
-    run && ["failed", "interrupted", "skipped"].includes(run.status)
-      ? explainFailure(run.error, overview, t.pages.appName, undefined, locale)
-          .sentence
+  const why = failure
+    ? failure.kind === "not_accepted"
+      ? t.chatModels.notAccepted(failure.model)
+      : t.chatModels.scheduledFailure
+    : run && ["failed", "interrupted", "skipped"].includes(run.status)
+      ? explainFailure(run.error, overview, t, undefined, locale).sentence
       : "";
   return (
     <div

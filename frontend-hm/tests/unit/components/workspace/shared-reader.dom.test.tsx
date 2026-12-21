@@ -94,6 +94,37 @@ beforeEach(() => {
   state.retry.mockClear();
 });
 afterEach(cleanup);
+test("shared messages localize typed errors and name an alternate", () => {
+  state.detail = {
+    data: {
+      ...copy,
+      messages: [
+        {
+          type: "ai",
+          content: "Four.",
+          line: { kind: "other_model", asked: "Copper", answered: "Bronze" },
+        },
+        {
+          type: "ai",
+          content: "hidden failure",
+          failure: { kind: "not_accepted", model: "Copper" },
+        },
+      ],
+    },
+  };
+  view();
+  expect(
+    screen.getByText("Copper could not answer, so Bronze did."),
+  ).toBeTruthy();
+  expect(
+    screen.getByText(
+      "Copper did not accept this message. Change it and send it again.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText("hidden failure")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+});
+
 test("a published answer shows no service card even with extra metadata", () => {
   state.detail = {
     data: {

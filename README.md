@@ -490,7 +490,9 @@ touch screens and at least 36 px on other screens. Checkboxes and radio
 buttons show an outline during keyboard navigation. The chat composer offers
 answer settings for models that support thinking. For other models, **Options**
 still lets you improve the wording of your message and switch models when more
-than one is available.
+than one is available. If another model takes over a reply, chat identifies
+both models above the response. The same detail appears in shared copies
+and downloads.
 
 When the workspace cannot check your session, **Log out** in the outage notice
 clears this browser's session and opens sign-in.

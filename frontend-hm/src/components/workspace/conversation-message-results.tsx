@@ -32,6 +32,7 @@ import { closeWorkspaceDialogThen } from "@/components/ui/dialog-history";
 import { VirtualThreadList } from "@/components/workspace/thread-list-virtualizer";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
+import { caption } from "@/core/messages/model-line";
 import {
   messagePage,
   readMessageWindow,
@@ -125,6 +126,11 @@ function MessageWindow({ hit, close }: { hit: MessageHit; close: () => void }) {
                 className="aria-current:border-primary border-l-2 border-transparent px-3 py-1"
               >
                 <SpeakerTime role={m.role} at={m.created_at} />
+                {m.model_line && (
+                  <p className="text-muted-foreground text-sm wrap-anywhere">
+                    {caption(m.model_line, t.chatModels)}
+                  </p>
+                )}
                 <p className="wrap-anywhere whitespace-pre-wrap">{m.text}</p>
               </li>
             ))}

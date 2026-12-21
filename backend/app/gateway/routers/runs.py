@@ -158,6 +158,9 @@ async def run_messages(
         **everyone,
     )
     data, has_more = trim_run_message_page(rows, limit=limit, after_seq=after_seq)
+    from app.gateway.model_lines import decorate_run
+
+    data = await decorate_run(event_store, get_run_manager(request), run["thread_id"], data, None if everyone else run.get("user_id"))
     return {"data": hide_context(request, run["thread_id"], data), "has_more": has_more}
 
 

@@ -2063,7 +2063,9 @@ async def list_thread_messages(
 
     stamp_turn_duration_on_last_ai(messages, run_durations, run_outcomes=compute_turn_outcomes(runs), thread_id=thread_id)
 
-    return hide_context(request, thread_id, messages)
+    from app.gateway.model_lines import decorate
+
+    return hide_context(request, thread_id, await decorate(get_run_event_store(request), thread_id, messages, hidden_run_ids))
 
 
 async def _scan_thread_message_page(
@@ -2131,7 +2133,9 @@ async def _enrich_thread_message_page(
     # endpoint was inlining the equivalent loop but stamping every AI row,
     # which #4163 fixed for the other paths and missed here.
     stamp_turn_duration_on_last_ai(data, run_durations, run_outcomes=compute_turn_outcomes(records.values()), thread_id=thread_id)
-    return data
+    from app.gateway.model_lines import decorate
+
+    return await decorate(event_store, thread_id, data)
 
 
 @router.get("/{thread_id}/messages/page", response_model=ThreadMessagesPageResponse)
@@ -2176,6 +2180,8 @@ async def list_run_messages(
 
     Response: { data: [...], has_more: bool }
     """
+    from app.gateway.model_lines import decorate_run
+
     if strict_channel_read(request):
         async with channel_read_scope(request, thread_id) as owner:
             try:
@@ -2188,6 +2194,7 @@ async def list_run_messages(
                 rows = await await_drained(get_run_event_store(request).list_messages_by_run(thread_id, run_id, limit=limit + 1, before_seq=before_seq, after_seq=after_seq))
                 validate_channel_messages(rows, owner=owner, thread_id=thread_id, run_id=run_id, limit=limit + 1, before_seq=before_seq, after_seq=after_seq)
                 data, has_more = trim_run_message_page(rows, limit=limit, after_seq=after_seq)
+                data = await await_drained(decorate_run(get_run_event_store(request), get_run_manager(request), thread_id, data, owner))
                 return JSONResponse({"data": data, "has_more": has_more}, headers=channel_read_headers())
             except (ChannelReadDenied, ChannelReadMissing):
                 raise
@@ -2210,6 +2217,7 @@ async def list_run_messages(
         run_mgr = get_run_manager(request)
         record = await run_mgr.get(run_id)
         records = [record] if record else []
+        data = await decorate_run(event_store, run_mgr, thread_id, data, user_id)
         stamp_turn_duration_on_last_ai(data, compute_run_durations(records), run_outcomes=compute_turn_outcomes(records), thread_id=thread_id)
 
     return {"data": hide_context(request, thread_id, data), "has_more": has_more}

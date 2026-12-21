@@ -64,7 +64,12 @@ import {
   type HumanInputResponse,
 } from "@/core/messages/human-input";
 import { importedFileReceipt } from "@/core/messages/imported-file";
-import { modelFailureText } from "@/core/messages/model-failure";
+import {
+  modelFailureText,
+  readModelFailure,
+  type ModelFailure,
+} from "@/core/messages/model-failure";
+import { caption, readLine } from "@/core/messages/model-line";
 import {
   getMessageRunId,
   getRunTurnResultsByGroupIndex,
@@ -467,7 +472,32 @@ export function MessageList({
     id: string;
     number: number;
   } | null>(null);
-  const groupedMessages = useStableMessageGroups(messages, thread.isLoading);
+  // A task card owns its failure. Use the saved notice even if this run
+  // has aged out of the short task history, without a second chat warning.
+  const { display, taskFailures } = useMemo(() => {
+    const taskFailures = new Map<string, ModelFailure>();
+    if (
+      showPackageOrigins ||
+      synthReader !== undefined ||
+      !messages.some(scheduledOrigin)
+    )
+      return { display: messages, taskFailures };
+    let task: string | undefined;
+    const display = messages.filter((message) => {
+      if (message.type === "human")
+        task = scheduledOrigin(message)?.task_run_id;
+      if (task && message.type === "ai") {
+        const failure = readModelFailure(message.additional_kwargs);
+        if (failure) {
+          taskFailures.set(task, failure);
+          return false;
+        }
+      }
+      return true;
+    });
+    return { display, taskFailures };
+  }, [messages, showPackageOrigins, synthReader]);
+  const groupedMessages = useStableMessageGroups(display, thread.isLoading);
   // What the activity row says while the turn runs: the stage this thread's
   // run reported (preparing, starting a workspace, thinking) until the model
   // has shown a tool card or answer text, then "Working…" beside the clock.
@@ -1506,8 +1536,10 @@ export function MessageList({
       groupIndex === groupedMessages.length - 1 &&
       group.type === "human" &&
       stoppedBeforeReply.messageId === group.messages.at(-1)?.id;
+    const line = group.messages.map(readLine).find(Boolean);
     if (
       !content &&
+      !line &&
       !links &&
       (showReplyDetails || displays.length === 0) &&
       !additions &&
@@ -1525,6 +1557,11 @@ export function MessageList({
         className="flex w-full flex-col gap-2"
       >
         {additions && <ConversationNotices notices={additions} />}
+        {line && (
+          <p className="border-primary/30 text-muted-foreground border-s-[3px] ps-2.5 text-sm wrap-anywhere">
+            {caption(line, t.chatModels)}
+          </p>
+        )}
         {content}
         {deferredFileGroups.placements.get(groupIndex)?.map((index) => (
           <div key={groupedMessages[index]?.id ?? index}>
@@ -1639,6 +1676,9 @@ export function MessageList({
                         <>
                           <MessageListItem
                             message={msg}
+                            taskFailure={taskFailures.get(
+                              scheduledOrigin(msg)?.task_run_id ?? "",
+                            )}
                             replyTables={showReplyDetails}
                             employeeConversation={showPackageOrigins}
                             synthReader={synthReader}
@@ -1763,6 +1803,8 @@ export function MessageList({
                       )}
                   </div>,
                 );
+              } else if (group.type === "assistant:caption") {
+                return withRunDuration(group, groupIndex, null);
               } else if (group.type === "assistant:assignment-card") {
                 const message = group.messages[0];
                 const draft = message ? extractAssignmentCard(message) : null;

@@ -35,6 +35,22 @@ for (const [locale, translations] of [
   ["en-US", enUS],
   ["zh-CN", zhCN],
 ] as const) {
+  test("localized model errors", () => {
+    expect(
+      scheduledTaskError("task message rejected by: Gold", translations),
+    ).toEqual({
+      sentence: translations.chatModels.notAccepted("Gold"),
+      detail: undefined,
+    });
+    expect(
+      scheduledTaskError("model unavailable during task", translations)
+        .sentence,
+    ).toBe(
+      locale === "en-US"
+        ? "No AI model could answer when this task ran. Ask an administrator, then run it again."
+        : "此任务运行时没有 AI 模型可以回答。请联系管理员，然后重新运行。",
+    );
+  });
   test.each(errors)(
     `${locale} gives a specific explanation for %s`,
     (error) => {

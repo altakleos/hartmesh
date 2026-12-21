@@ -10,7 +10,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.gateway.transcript import is_visible, transcript_stem, visible_text
+from app.gateway.model_lines import Label, ModelLine
+from app.gateway.transcript import transcript_rows, transcript_stem
 
 MIB = 1024 * 1024
 FILE_LIMIT = 20 * MIB
@@ -36,9 +37,37 @@ class SnapshotMember(SnapshotModel):
     also_named: list[str] = Field(default_factory=list, max_length=64)
 
 
+class ReplyFailure(SnapshotModel):
+    kind: Literal["not_accepted", "too_long", "unanswered"]
+    model: Label | None = None
+
+
 class SnapshotMessage(SnapshotModel):
     type: Literal["human", "ai"]
     content: str
+    line: ModelLine | None = None
+    failure: ReplyFailure | None = None
+
+    @model_validator(mode="after")
+    def check_response(self):
+        if self.line or self.failure:
+            if self.type != "ai" or (self.line and self.failure):
+                raise ValueError("Invalid assistant fields")
+            if self.failure and (self.failure.kind == "unanswered") != (self.failure.model is None):
+                raise ValueError("Invalid model label")
+        return self
+
+    @classmethod
+    def freeze(cls, message, text, line):
+        fields = message.get("additional_kwargs") or {}
+        if message["type"] == "ai":
+            if fields.get("error_type") == "model_failure":
+                name = fields.get("error_model")
+                rejected = fields.get("error_reason") == "rejected_request" and isinstance(name, str) and name
+                failure = ReplyFailure(kind="not_accepted", model=name[:255]) if rejected else ReplyFailure(kind="unanswered")
+                return cls(type="ai", content=text, failure=failure)
+            return cls(type="ai", content=text, line=line)
+        return cls(type="human", content=text)
 
 
 class SnapshotAgent(SnapshotModel):
@@ -103,15 +132,15 @@ def parse_manifest(data: bytes) -> SnapshotManifest:
 
 def freeze_manifest(title: str, messages: Iterable[dict], files: Iterable[SnapshotMember]) -> FrozenManifest:
     rows = []
-    for message in messages:
-        if message.get("type") in {"human", "ai"} and is_visible(message) and (text := visible_text(message)):
-            rows.append(SnapshotMessage(type=message["type"], content=text))
+    for message, text, line in transcript_rows(messages):
+        if message.get("type") in {"human", "ai"}:
+            rows.append(SnapshotMessage.freeze(message, text, line))
             if len(rows) > 10000:
                 raise SnapshotLimit("snapshot-message-count")
     lines = [f"# {title}", ""]
     for row in rows:
         heading = "## 🧑 User" if row.type == "human" else "## 🤖 Assistant"
-        lines.extend([heading, "", row.content, "", "---", ""])
+        lines.extend([heading, "", row.line.prefix(row.content) if row.line else row.content, "", "---", ""])
     transcript = ("\n".join(lines).rstrip() + "\n").encode()
     if len(transcript) > MANIFEST_LIMIT:
         raise SnapshotLimit("snapshot-transcript-limit")

@@ -824,6 +824,10 @@ class RunJournal(BaseCallbackHandler):
         self._llm_start_times[str(run_id)] = time.monotonic()
 
     def on_llm_new_token(self, token, *, run_id, chunk=None, **kwargs):
+        from deerflow.models.answer_caption import streamed
+
+        if (ids := streamed.get()) is not None and (msg_id := getattr(getattr(chunk, "message", None), "id", None)):
+            ids.add(msg_id)
         if self._closed or self._owned_producers_closed() or self._output_capture is None:
             return
         self._output_capture.preview_token(run_id=run_id, chunk=chunk)
@@ -910,6 +914,8 @@ class RunJournal(BaseCallbackHandler):
                 call_index = self._llm_call_index
                 self._seen_llm_starts.add(rid)
 
+            if is_canonical_callback and caller == "lead_agent" and isinstance(message, AIMessage) and not message.id:
+                message.id = "lc_run--" + str(uuid4())
             content = message.model_dump()
             if is_canonical_callback and caller == "lead_agent" and isinstance(message, AIMessage) and not message.tool_calls:
                 with self._skill_usage_lock:
@@ -1029,6 +1035,20 @@ class RunJournal(BaseCallbackHandler):
                 return current.told_class, current.failure.status
             current = current.__cause__ or current.__context__
         return None
+
+    def record_failure_notice(self, message: AIMessage, graph_input: Any) -> None:
+        """A handler-generated response can bypass both model callbacks."""
+        identity = self._message_identity(message)
+        if self._closed or not identity or identity in self._persisted_ai_message_identities:
+            return
+        if not self._first_human_message_captured and isinstance(graph_input, dict):
+            for item in reversed(graph_input.get("messages") or []):
+                human = _coerce_seed_message(item)
+                if isinstance(human, HumanMessage) and _should_persist_human_input_message(human) and not human.additional_kwargs.get("run_input_id"):
+                    self._put(event_type=LLM_HUMAN_INPUT_EVENT.event_type, category="message", content=restore_original_human_message(human).model_dump(), metadata={"caller": "lead_agent"})
+                    break
+        self._put(event_type=LLM_AI_RESPONSE_EVENT.event_type, category="message", content=message.model_dump(), metadata={"caller": "lead_agent"})
+        self._persisted_ai_message_identities.add(identity)
 
     def record_model_failure(self, cls: str, model: str | None) -> None:
         """Record the run's end on the model handler's message as ``run.error``: its class, never its text.

@@ -298,6 +298,14 @@
           "default": {"type": "string", "description": "Display label of the effective default for this response when not_offered is true."},
           "default_row": {"type": "string", "description": "With not_offered: that row's name."},
           "default_reason": {"enum": ["did_not_answer", "limit_reached", "key_refused", "no_longer_offered", "rejected_request"], "description": "With not_offered, when another row answered: the class that row failed with."},
+          "line": {
+            "type": "object", "required": ["kind", "asked", "answered"], "additionalProperties": false,
+            "properties": {
+              "kind": {"enum": ["other_model_without_pictures", "other_model", "no_longer_offered"]},
+              "asked": {"type": "string", "maxLength": 255},
+              "answered": {"type": "string", "maxLength": 255}
+            }
+          },
           "pictures_left_out": {"const": true, "description": "Present when images were replaced for a model without vision support."}
         },
         "additionalProperties": false

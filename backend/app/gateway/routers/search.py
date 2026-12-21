@@ -216,5 +216,11 @@ async def message_context(thread_id: ThreadId, request: Request, message_id: str
     thread = await corpus.thread(thread_id)
     if thread is None or thread.incarnation != window.pop("incarnation"):
         raise HTTPException(404, "Message is unavailable")
-    messages = [asdict(message) for row in window.pop("data") if (message := corpus.project(thread, row)) is not None]
+    messages = []
+    for row in window.pop("data"):
+        if message := corpus.project(thread, row):
+            item = asdict(message)
+            if line := row.get("model_line"):
+                item["model_line"] = line
+            messages.append(item)
     return {**window, "messages": messages}

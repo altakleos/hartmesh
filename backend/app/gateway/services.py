@@ -3327,10 +3327,24 @@ async def _start_run(
         # Only a retired name needs a lookup. Carry the matched pair outside
         # the request dictionary so a caller cannot supply a misleading label.
         requested = scope_runtime_config.get("model_name") or scope_runtime_config.get("model") or getattr(agent_config, "model", None)
-        if isinstance(requested, str) and requested and app_config.get_row_config(requested) is None and not any(row.name == requested for row in app_config.row_infos()):
-            previous = await run_mgr.last_model_label(requested)
-            if previous:
-                run_ctx = replace(run_ctx, previous_model=(requested, previous))
+        if isinstance(requested, str) and requested and app_config.get_row_config(requested) is None:
+            from app.gateway.conversation_reader import default_history_hidden_run_ids
+            from app.gateway.model_lines import choice_seen
+
+            labels = {row.name: row.display_name or row.name for row in app_config.row_infos()}
+            shown = labels.get(requested)
+            if not shown:
+                shown = await run_mgr.last_model_label(requested)
+                if shown:
+                    run_ctx = replace(run_ctx, previous_model=(requested, shown))
+            if shown and run_ctx.event_store is not None:
+                hidden = await default_history_hidden_run_ids(run_mgr, thread_id, user_id=owner_user_id)
+                if isinstance(source := run_metadata.get("regenerate_from_run_id"), str):
+                    hidden.add(source)
+                # A shared copy can attest to a display label only. If two
+                # rows could match, explain the choice again.
+                unique = not any(value == shown and name != requested for name, value in labels.items())
+                run_ctx = replace(run_ctx, choice_announced=await choice_seen(run_ctx.event_store, thread_id, requested, shown, hidden, unique_label=unique))
 
         execution_receipt = None
         if publication is not None:

@@ -193,6 +193,30 @@ async def test_admission_resolves_the_past_label_once_for_a_retired_name(lists, 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("replacing", [True, False])
+async def test_admission_counts_only_visible_disclosures(lists, monkeypatch, replacing):
+    from test_gateway_services import _make_start_run_request
+
+    from app.gateway import services
+    from app.gateway.run_models import RunCreateRequest
+
+    monkeypatch.setattr(MemoryRunStore, "last_model_label", AsyncMock(return_value="Previous"))
+    monkeypatch.setattr(services, "resolve_agent_factory", lambda *a, **kw: object())
+    start = AsyncMock()
+    monkeypatch.setattr(services, "run_agent", start)
+    request = _make_start_run_request(RunManager(store=MemoryRunStore()), auth_source="session")
+    events = request.app.state.run_event_store
+    line = dict(asked="Previous", answered="Current", kind="no_longer_offered")
+    await events.put(thread_id="thread-1", run_id="old", event_type="llm.stand_in", category="trace", content={"asked_row": "retired", "message_id": "message-1", "line": line})
+    metadata = {"regenerate_from_run_id": "old"} if replacing else {}
+    body = RunCreateRequest(input={"messages": [{"role": "user", "content": "hello"}]}, context={"model_name": "retired"}, metadata=metadata)
+    record = await services.start_run(body, "thread-1", request)
+    if record.task:
+        await record.task
+    assert start.call_args.kwargs["ctx"].choice_announced is (not replacing)
+
+
+@pytest.mark.asyncio
 async def test_download_and_public_copy_only_contain_conversation_words(tmp_path, monkeypatch):
     from test_account_export import A_ID, PERSON_A, _anywhere, _archive, _Deployment
 
@@ -237,6 +261,8 @@ def test_worker_failure_has_no_synthetic_answer(places):
     assert ran.record.status.value == "error"
     assert ran.record.model_record["asked"]["name"] == "asked"
     assert ran.record.model_record["rows"] == {}
+    (notice,) = stored(ran, "llm.ai.response")
+    assert notice["content"]["id"] == ran.last["id"] and notice["content"]["additional_kwargs"]["error_type"] == "model_failure"
 
 
 @pytest.mark.asyncio
