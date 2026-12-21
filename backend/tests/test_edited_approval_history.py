@@ -232,3 +232,24 @@ def test_cancel_after_a_decision_preserves_the_successful_edit(pending_edit, mon
     assert [row["run_id"] for row in _get(e.client, e.thread + "/runs")] == runs
     followup = _post(e.client, e.thread + "/runs/wait", _run_body(FOLLOWUP))
     assert _matches(followup["messages"][-1], FOLLOWUP_REPLY)
+
+
+@pytest.mark.parametrize("action", ["regenerate", "edit-regenerate"])
+def test_replay_omits_prior_conversation_references_from_prepared_and_persisted_input(source_turn, action):
+    source = source_turn
+    message = _run_body("Read the new itinerary.")
+    references = [{"thread_id": "source-thread", "title": "Earlier conversation"}]
+    message["input"]["messages"][0]["additional_kwargs"] = {"conversation_references": references}
+    state = _post(source.client, source.thread + "/runs/wait", message)
+    human, answer = state["messages"][-2:]
+    assert human["additional_kwargs"]["conversation_references"] == references
+    body = {"message_id": answer["id"]} if action == "regenerate" else {"human_message_id": human["id"], "replacement_text": "Read the revised itinerary."}
+    prepared = _post(source.client, source.thread + "/runs/" + action + "/prepare", body)
+    assert "conversation_references" not in prepared["input"]["messages"][0]["additional_kwargs"]
+    replay = {**_run_body(""), **{key: prepared[key] for key in ("input", "metadata", "checkpoint")}}
+    _post(source.client, source.thread + "/runs/wait", replay)
+    persisted = _messages(source.client, source.thread)[-2]
+    assert persisted["type"] == "human" and persisted["id"] == prepared["input"]["messages"][0]["id"]
+    assert "conversation_references" not in persisted["additional_kwargs"]
+    run = _get(source.client, source.thread + "/runs")[0]
+    assert run["status"] == "success" and "conversation_references" not in run["kwargs"]

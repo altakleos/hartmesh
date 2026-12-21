@@ -4262,7 +4262,9 @@ While a response streams, reasoning-only messages stay in the processing panel, 
 
 Literal `<think>` tags in fenced, indented, or inline code remain part of the answer and its copied text, rather than being moved into the reasoning disclosure. This includes fences opened on list-item lines: real reasoning after the code is still extracted. Unfinished inline code spans are preserved while streaming within a paragraph, but end at a blank line or an interrupting heading, list, thematic break or fence. Indented paragraph continuations do not start a code block.
 
-In the Web UI, the latest completed user turn can also be edited and rerun from the message toolbar. DeerFlow restores the conversation checkpoint before that user message, submits the edited text as a new user message, and hides the superseded turn once the replay is in progress or succeeds. This is a conversation-state replay only: files, memory updates, and external tool side effects are not undone.
+Use the message toolbar to change your latest question and rerun it after a successful answer. Editing requires a single run that HartMesh can replace. After you answer a clarification card, use **Ask again** on the new answer or send a new question. Editing and asking again both drop references to other conversations. Attach them again in a new message if needed.
+
+Editing restores the checkpoint before your question and submits the changed text as a new message. The earlier turn stays hidden while the edit runs and after it succeeds. Files, memory updates and external actions remain in place.
 
 If the edited turn asks for sandbox network access, you can refresh the chat and answer the card on the replacement message. Approving or denying the request records your choice. A later message dismisses an unanswered card.
 When the continued turn presents a file, its file card appears with the assistant's reply.
