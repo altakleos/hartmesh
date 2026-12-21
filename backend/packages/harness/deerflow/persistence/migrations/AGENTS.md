@@ -1,3 +1,5 @@
+`0076_search_keys` defaults to model keys. Search keys or history block downgrade.
+
 `0067_batch_item_retry_generation` follows `0066_brief_changed_at`. A nullable
 BIGINT tracks explicit item retries. Drain old writers before upgrading.
 Downgrade refuses paused dependency failures, then drops the column natively

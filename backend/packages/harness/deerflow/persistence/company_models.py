@@ -8,8 +8,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 from deerflow.persistence.base import Base
 
 
-class CompanyModelKey(Base):
+class CompanyKey(Base):
     __tablename__ = "company_model_keys"
+    purpose: Mapped[str] = mapped_column(sa.String(10), server_default="model")
+    __mapper_args__ = {"polymorphic_on": purpose, "polymorphic_abstract": True}
     sequence: Mapped[int] = mapped_column(primary_key=True)
     id: Mapped[str] = mapped_column(sa.String(36), unique=True)
     provider: Mapped[str | None] = mapped_column(sa.String(100))
@@ -36,7 +38,29 @@ class CompanyModelKey(Base):
     own_first: Mapped[bool | None] = mapped_column(sa.Boolean)
 
     def __repr__(self):
-        return f"CompanyModelKey(id={self.id!r})"
+        return f"{type(self).__name__}(id={self.id!r})"
+
+
+class CompanyModelKey(CompanyKey):
+    __mapper_args__ = {"polymorphic_identity": "model"}
+
+
+class CompanySearchKey(CompanyKey):
+    __mapper_args__ = {"polymorphic_identity": "search"}
+
+
+class SearchChange(Base):
+    """Each change records the resulting explicit selection, if any."""
+
+    __tablename__ = "web_search_changes"
+    sequence: Mapped[int] = mapped_column(primary_key=True)
+    action: Mapped[str] = mapped_column(sa.String(24))
+    key_id: Mapped[str | None] = mapped_column(sa.String(36))
+    actor_id: Mapped[str] = mapped_column(sa.String(64))
+    actor: Mapped[str] = mapped_column(sa.String(320))
+    occurred_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    provider: Mapped[str | None] = mapped_column(sa.String(100))
+    source: Mapped[str | None] = mapped_column(sa.String(16))
 
 
 class CompanyMovedModel(Base):

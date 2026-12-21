@@ -21,6 +21,7 @@ from langchain.tools import tool
 
 from deerflow.community.provider_credentials import resolve_api_key
 from deerflow.community.search_guard import SearchUnavailable, kind_for_status, request_timeout
+from deerflow.community.search_signs import inspect_error
 from deerflow.community.search_time_range import BRAVE_FRESHNESS_BY_TIME_RANGE, SearchTimeRange
 from deerflow.community.url_safety import safe_public_result_url as _safe_public_url
 from deerflow.config import get_app_config
@@ -102,6 +103,7 @@ async def _brave_get(endpoint: str, api_key: str, params: dict[str, object]) -> 
         response.raise_for_status()
         data = response.json()
     except httpx.HTTPStatusError as e:
+        inspect_error(e.response)
         raise SearchUnavailable(kind_for_status(e.response.status_code), e.response.status_code) from None
     except httpx.RequestError:
         raise SearchUnavailable("no_answer") from None

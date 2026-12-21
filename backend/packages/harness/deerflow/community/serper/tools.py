@@ -25,6 +25,7 @@ from deerflow.community.provider_credentials import resolve_api_key
 from deerflow.community.search_filters import domain_list, matches_domain_scope
 from deerflow.community.search_guard import SearchUnavailable, call_remaining, kind_for_status, request_timeout
 from deerflow.community.search_max_results import coerce_max_results
+from deerflow.community.search_signs import inspect_error
 from deerflow.community.search_time_range import SearchTimeRange
 from deerflow.community.url_safety import safe_public_result_url as _safe_public_url
 from deerflow.config import get_app_config
@@ -260,6 +261,7 @@ async def _serper_post(
                         raise
         data = response.json()
     except httpx.HTTPStatusError as e:
+        inspect_error(e.response)
         raise SearchUnavailable(kind_for_status(e.response.status_code), e.response.status_code) from None
     except httpx.RequestError:
         raise SearchUnavailable("no_answer") from None

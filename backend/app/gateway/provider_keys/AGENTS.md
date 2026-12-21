@@ -1,5 +1,10 @@
 # Provider key changes
 
+Company keys use single-table inheritance. Use the purpose-specific class
+for each operation and the common base only for rotation. Search changes
+serialize on the same lock. Their event sequence versions both the chosen
+source and its keys. Probe and validate the destination before writing.
+
 `ProviderKeyService` applies runtime configuration before persisting a provider
 key change. Under its mutation lock, drain installation, database commit, and
 failure rollback as one operation with `await_drained`. Cancellation of the

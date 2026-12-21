@@ -24,7 +24,7 @@ import functools
 import importlib
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextvars import ContextVar
 from typing import Any, Literal
 
@@ -214,7 +214,7 @@ def _is_fetch_reply(reply: object) -> bool:
     return isinstance(reply, Command) or (isinstance(reply, str) and bool(reply.strip()))
 
 
-def guard_search_tool(tool: BaseTool, use: str, extra: dict[str, Any] | None) -> BaseTool:
+def guard_search_tool(tool: BaseTool, use: str, extra: dict[str, Any] | None, *, on_failure: Callable[[str, int | str | None], None] | None = None) -> BaseTool:
     """Return a copy of ``tool`` held to the rules above. The original is left as it is."""
     from deerflow.tools.sync import make_sync_tool_wrapper
 
@@ -239,6 +239,12 @@ def guard_search_tool(tool: BaseTool, use: str, extra: dict[str, Any] | None) ->
         def recognised(reply: object) -> bool:
             return isinstance(reply, tuple) and len(reply) == 2 and recognised_content(reply[0])
 
+    def failed(kind: str, status: int | str | None = None, sources: Sequence[tuple[str, str]] = ()) -> ToolException:
+        _log_failure(label, kind, status, sources)
+        if on_failure is not None:
+            on_failure(kind, status)
+        return ToolException(unavailable)
+
     # ``wraps`` keeps the inner function's module, name and signature: callers
     # that go by them (which tools a synth may use, which arguments LangChain
     # passes) see the search, not this wrapper.
@@ -261,19 +267,15 @@ def guard_search_tool(tool: BaseTool, use: str, extra: dict[str, Any] | None) ->
                     waiting_for_slot.reset(queue_token)
                     _CALL.reset(token)
         except SearchUnavailable as e:
-            _log_failure(label, e.kind, e.status, e.sources)
-            raise ToolException(unavailable) from None
+            raise failed(e.kind, e.status, e.sources) from None
         except TimeoutError:
-            _log_failure(label, "busy" if queued else "no_answer")
-            raise ToolException(unavailable) from None
+            raise failed("busy" if queued else "no_answer") from None
         except GraphBubbleUp:
             raise
         except Exception as e:
-            _log_failure(label, "error", type(e).__name__)
-            raise ToolException(unavailable) from None
+            raise failed("error", type(e).__name__) from None
         if not recognised(reply):
-            _log_failure(label, "unreadable")
-            raise ToolException(unavailable) from None
+            raise failed("unreadable")
         return reply
 
     return tool.model_copy(update={"handle_tool_error": unavailable, "coroutine": guarded, "func": make_sync_tool_wrapper(guarded, name, logged_errors=(ToolException,))})
