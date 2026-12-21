@@ -1,4 +1,4 @@
-"""Where each catalog provider's key comes from, from inside the deployment.
+"""Where each search provider's key comes from, from inside the deployment.
 
 The deployment-side reading of what ``GET /api/provider-keys`` shows an
 administrator, for a deployer with a shell in the container and no browser
@@ -9,7 +9,7 @@ Usage:
     python -m app.gateway.provider_keys.status
 
 Prints one JSON document on stdout. ``0``: the document carries
-``providers``, one entry per provider in the release's catalog, each with
+``providers``, one entry per search or fetch provider, each with
 ``source`` -- ``product`` (a key an administrator set in the product is in
 use), ``environment`` (the deployment's own key is in use) or ``none`` --
 plus ``product_key`` (``absent``, ``set`` or ``unreadable``: stored, but not
@@ -60,8 +60,6 @@ async def _run() -> dict[str, Any]:
         session_factory = get_session_factory()
         if session_factory is None:
             raise CommandError("failed", "persistence engine not available (check config.database)")
-        # As the Gateway reads it: a model provider's key that has moved is
-        # read in the company's store.
         service = ProviderKeyService.from_environ(ProviderKeyRepository(session_factory), company=session_factory)
         if service is None:
             raise CommandError("not_available", "this deployment does not manage provider keys in the product (HARTMESH_PROFILE_DIR is not set)")
@@ -84,7 +82,7 @@ def _refusal(code: str, message: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = _Parser(prog="python -m app.gateway.provider_keys.status", add_help=False, description="Where each catalog provider's key comes from: product, environment or none.")
+    parser = _Parser(prog="python -m app.gateway.provider_keys.status", add_help=False, description="Where each search provider's key comes from: product, environment or none.")
     try:
         parser.parse_args(argv)
         document = asyncio.run(_run())

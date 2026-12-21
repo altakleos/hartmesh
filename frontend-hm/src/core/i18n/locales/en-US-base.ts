@@ -3686,11 +3686,10 @@ export function createEnUS(product: string): Translations {
       providerKeys: {
         title: "Provider keys",
         description:
-          "The keys your AI models and web search use. A key you set here replaces the workspace key from the next message. Saved keys are never shown again. Testing is optional; saving does not test the key.",
+          "The keys web search uses. A key you set here replaces the workspace key from the next message. Saved keys are never shown again.",
         loading: "Checking provider keys…",
         loadError: "Provider keys could not be checked. Try again.",
         retry: "Retry",
-        groupModels: "AI models",
         groupTools: "Web search and fetch",
         sourceProduct: "Your key",
         sourceEnvironment: "Set up for you",
@@ -3708,10 +3707,8 @@ export function createEnUS(product: string): Translations {
           "Keys can't be saved here right now: this workspace's key encryption setting isn't valid. Whoever hosts your workspace needs to fix it.",
         refusalOperatorModelFile:
           "Whoever hosts your workspace chooses its AI models, so provider keys are managed there, not here.",
-        refusalDuplicate:
-          "This key is already saved for another provider in this list that uses the same AI service, so it can't be saved here too. Nothing was changed.",
         refusalUnknownProvider:
-          "This provider's key can't be set or replaced here right now. A key already saved for it can still be removed.",
+          "This provider is unavailable. Reload the page to see the current list.",
         renderRefused:
           "This key couldn't be saved: your workspace's setup doesn't accept it. Nothing was changed.",
         removeConfirm:
@@ -3726,23 +3723,8 @@ export function createEnUS(product: string): Translations {
         cancel: "Cancel",
         keyLabel: "{provider} key",
         keyPlaceholder: "Paste the key",
-        test: "Test key",
-        testing: "Testing…",
-        testHint:
-          "Optional: sends a short request to the provider without saving the key. Provider charges may apply.",
-        testAccepted: "The provider accepted this key. It has not been saved.",
-        testRejected:
-          "The provider rejected this key. You can edit it or save it anyway.",
-        testInconclusive:
-          "The provider could not confirm this key. You can retry or save it anyway.",
-        testTimeout:
-          "The provider did not answer in time. Try again or save the key anyway.",
-        testRateLimited:
-          "The provider is limiting requests. Wait a little, then retry, or save the key anyway.",
         testNotTestable:
           "This provider cannot test keys here. You can still save the key.",
-        testError:
-          "The key test could not be completed. You can retry or save it anyway.",
         saved: "Saved. Your next message uses your {provider} key.",
         removedToEnvironment:
           "Removed. {provider} is back on the key your workspace was set up with.",

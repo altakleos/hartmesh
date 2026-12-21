@@ -14,8 +14,8 @@ from test_company_keys import ANSWER, agent, ask
 from test_company_model_keys import ADD, CANDIDATE, IDS, KEY, ROOT, last
 from test_company_model_keys import remote as remote
 from test_move_saved_keys import provider as provider
-from test_provider_key_routes_after_the_move import OTHER, SAVED, keys
-from test_provider_keys_routes import _person, _put
+from test_provider_key_routes_after_the_move import SAVED, _legacy, keys, started
+from test_provider_keys_routes import _person
 from test_provider_keys_routes import gateway as gateway
 
 from app.gateway.provider_keys import company
@@ -83,27 +83,12 @@ def test_visibility_controls_only_fresh_enrollment(admin, remote):
     assert admin.delete(path).is_success
 
 
-def test_legacy_enrollment_restriction(admin, provider):
-    pack = get_app_config().product_pack
-    pack.model_verification = False
-    assert _put(admin, "deepseek", {"key": SAVED}).status_code == 409
-    assert not keys()
-    pack.model_verification = True
-    assert _put(admin, "deepseek", {"key": SAVED}).is_success
+def test_migrated_key_still_answers_with_enrollment_disabled(gateway, monkeypatch, provider):
+    _legacy()
+    started(gateway, monkeypatch)
     get_app_config().product_pack.model_verification = False
     assert ask(agent("deepseek-v4")) == ANSWER
     assert [request.key for request in provider.seen] == [SAVED]
-    assert _put(admin, "deepseek", {"key": OTHER}).is_success
-
-
-def test_legacy_update_cannot_split_off_a_second_untested_key(admin):
-    assert _put(admin, "deepseek", {"key": SAVED}).is_success
-    (row,) = keys()
-    asyncio.run(company.change(get_session_factory(), row, company.Actor("one", "One"), "selection", models=[*row.models, {"id": "deepseek-v4-flash"}]))
-    get_app_config().product_pack.model_verification = False
-    refusal = _put(admin, "deepseek", {"key": OTHER})
-    assert refusal.status_code == 409 and refusal.json()["detail"]["code"] == "unknown_provider"
-    assert len(keys()) == 1
 
 
 def test_inventory_diff_records_the_full_listing(admin, remote, monkeypatch):

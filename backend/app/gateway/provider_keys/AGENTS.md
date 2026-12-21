@@ -80,8 +80,7 @@ Refusals are `Conflict` codes: `absent`, `off`, `default` (switching off the
 default), `only_model`, `changed`. Routes: `routers/ai_models.py`
 (`PUT /api/ai-models/switch`, `PUT /api/ai-models/default`).
 
-`keep_default` runs on every company key change, from `company.change`,
-`_remove_company` and `_put_company`. It previews the change with the stored
+`company.change` calls `keep_default` to preview the change with the stored
 choices. The change goes on while the default's row is still offered, under
 its name or the one a setting joining or leaving a key gives it
 (`held.carried`); otherwise it refuses `default` while any row is offered
@@ -91,8 +90,7 @@ answer alone; `_merged` (for `switch` and `choose_default`) answers such a
 merge with `_lists_with_choices`. Switches and the default store the row's
 name, its model and `listed`; `switch` replaces a switch followed from a name
 gone, and the other rows it reached keep a copy under their own names. `last_model` can be acknowledged from `routers/company_model_keys.py` alone
-(DELETE `?last_model=1`, PUT models `"last_model": true`); "Provider keys"
-answers 409 with its own message and logs the key id. An acknowledged change
+(DELETE `?last_model=1`, PUT models `"last_model": true`). An acknowledged change
 logs a warning naming the administrator.
 
 At start, `convert_moved_marks` (before `company.load`, needs the wrapping
@@ -143,22 +141,17 @@ saved under Provider keys and saved models (`catalog.enc`) to
   key (`test_moved_saved_model_requests.py`); `company.join` keeps one copy.
 - Without `HARTMESH_PROVIDER_KEYS_SECRET` nothing moves or is added.
 
-A key or model whose provider the catalogue lacks stays (a key is removable; a
-write is `409 unknown_provider`), as does a model `runtime_config()` refuses.
+When a provider is missing, credentials and saved models stay in their
+original stores. Models rejected by `runtime_config()` also stay there.
 
-`ProviderKeyService` routes each key (`_in_company`): a model provider's key is
-kept in `company_model_keys` under its `setting`, unless its
-`provider_keys` row is still there. Search keys use its own store.
-Company writes take `company._lock`, write `added`/`replaced`/`removed` events
-with the setting, and hand the holder what they read under that lock, as `change`
-does. A new value or a removal moves only the setting's rows (`company.brought`:
-named, no `place`); others keep the old value (`detach`, `release`, which
-puts back `own_first`). A value equal to a key no setting holds joins it, as
-in the move and reopen; it keeps `added_by`, and `first` covers it whole.
-Remove clears both stores. A customer file refuses
-these writes only where it leaves the keys to the provider (earlier form, or
-`company_keys.allowed: false`). The `/api/managed-models` write routes
-answer `409 saved_models_moved`.
+`ProviderKeyService` lists search and fetch settings. Its history reads
+`provider_key_events`, including older model changes. Return 409 `moved`
+for model settings on PUT and test. DELETE can clear an unmigrated
+`provider_keys` row under the mutation lock. If absent, return the same
+conflict. Never delete company credentials from this endpoint. Continue
+to enforce the operator policy on remaining writes. The catalogue and
+picture endpoints require an administrator session. Writes to
+`/api/managed-models` answer `409 saved_models_moved`.
 
 Rollback is the pre-upgrade backup. `cn models`
 reports the move and what is left, with why (`unmoved`); its rows and `reach` read a setting's key.

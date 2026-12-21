@@ -70,8 +70,7 @@ type GatewayError = { status: number; code: string; message: string };
 
 function installGateway(
   status: object,
-  putError?: GatewayError,
-  probe?: () => Promise<Response>,
+  changeError?: GatewayError,
   putResponse?: Promise<Response>,
   statusRead?: (current: object, init?: RequestInit) => Promise<Response>,
   historyRead?: () => Promise<Response>,
@@ -87,22 +86,17 @@ function installGateway(
             ? input.toString()
             : input.url;
       calls.push({ url, init });
-      if (url.endsWith("/test"))
-        return (
-          probe?.() ?? Promise.resolve(Response.json({ result: "accepted" }))
-        );
       if (url.endsWith("/api/models")) {
-        const providers = (current as { providers: Provider[] }).providers;
         return Promise.resolve(
           Response.json({
-            models: providers
-              .filter((p) => p.kind === "models" && p.source !== "none")
-              .map((p) => ({
-                name: p.provider,
-                display_name: p.provider,
-                model: p.provider,
-                id: p.provider,
-              })),
+            models: [
+              {
+                name: "sample",
+                display_name: "Sample",
+                model: "sample",
+                id: "sample",
+              },
+            ],
             token_usage: { enabled: false },
           }),
         );
@@ -119,7 +113,7 @@ function installGateway(
             events: [
               {
                 event_id: "e-1",
-                variable: "ANTHROPIC_API_KEY",
+                variable: "SERPER_API_KEY",
                 action: "added",
                 actor_id: "u-1",
                 actor_email: "owner@example.com",
@@ -130,28 +124,24 @@ function installGateway(
         );
       }
       if (
-        url.endsWith("/api/provider-keys/anthropic") &&
-        init?.method === "PUT"
+        changeError &&
+        (init?.method === "PUT" || init?.method === "DELETE")
       ) {
-        if (putError) {
-          return Promise.resolve(
-            Response.json(
-              { detail: { code: putError.code, message: putError.message } },
-              { status: putError.status },
-            ),
-          );
-        }
+        return Promise.resolve(
+          Response.json(
+            {
+              detail: { code: changeError.code, message: changeError.message },
+            },
+            { status: changeError.status },
+          ),
+        );
+      }
+      if (url.endsWith("/api/provider-keys/serper") && init?.method === "PUT") {
         current = {
           ...(current as { providers: Provider[] }),
           providers: [
-            provider("openai", "OPENAI_API_KEY", "models", "environment"),
-            provider(
-              "anthropic",
-              "ANTHROPIC_API_KEY",
-              "models",
-              "product",
-              "set",
-            ),
+            provider("brave", "BRAVE_SEARCH_API_KEY", "tools", "environment"),
+            provider("serper", "SERPER_API_KEY", "tools", "product", "set"),
             provider("tavily", "TAVILY_API_KEY", "tools", "none"),
           ],
         };
@@ -161,14 +151,14 @@ function installGateway(
         );
       }
       if (
-        url.endsWith("/api/provider-keys/openai") &&
+        url.endsWith("/api/provider-keys/brave") &&
         init?.method === "DELETE"
       ) {
         current = {
           ...(current as { providers: Provider[] }),
           providers: (current as { providers: Provider[] }).providers.map(
             (p) =>
-              p.provider === "openai"
+              p.provider === "brave"
                 ? { ...p, source: "none", product_key: "absent" }
                 : p,
           ),
@@ -176,7 +166,12 @@ function installGateway(
         return Promise.resolve(
           Response.json({
             action: "removed",
-            provider: provider("openai", "OPENAI_API_KEY", "models", "none"),
+            provider: provider(
+              "brave",
+              "BRAVE_SEARCH_API_KEY",
+              "tools",
+              "none",
+            ),
           }),
         );
       }
@@ -196,8 +191,8 @@ const MANAGED = {
   refusal: null,
   wrapping_key: "set",
   providers: [
-    provider("openai", "OPENAI_API_KEY", "models", "environment"),
-    provider("anthropic", "ANTHROPIC_API_KEY", "models", "none"),
+    provider("brave", "BRAVE_SEARCH_API_KEY", "tools", "environment"),
+    provider("serper", "SERPER_API_KEY", "tools", "none"),
     provider("tavily", "TAVILY_API_KEY", "tools", "none"),
   ],
 };
@@ -211,11 +206,7 @@ function ModelObserver() {
     </output>
   );
 }
-function renderPage(
-  observeModels = false,
-  strict = false,
-  kind?: "models" | "tools",
-) {
+function renderPage(observeModels = false, strict = false) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -226,7 +217,7 @@ function renderPage(
         <I18nContext.Provider
           value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
         >
-          {showSettings && <ProviderKeysSection kind={kind} />}
+          {showSettings && <ProviderKeysSection />}
           {observeModels && <ModelObserver />}
         </I18nContext.Provider>
       </FileActionLifetimeProvider>
@@ -249,16 +240,18 @@ afterEach(() => {
 });
 
 describe("the Provider keys section", () => {
-  it("narrows to one kind of key when asked", async () => {
-    installGateway(MANAGED);
-    renderPage(false, false, "tools");
+  it("ignores model entries from an older Gateway", async () => {
+    installGateway({
+      ...MANAGED,
+      providers: [
+        ...MANAGED.providers,
+        provider("archive", "ARCHIVE_API_KEY", "models", "environment"),
+      ],
+    });
+    renderPage();
     expect(await screen.findByTestId("provider-key-tavily")).toBeTruthy();
-    expect(screen.queryByTestId("provider-key-openai")).toBeNull();
-    expect(screen.queryByText(copy.groupModels)).toBeNull();
-    cleanup();
-    renderPage(false, false, "models");
-    expect(await screen.findByTestId("provider-key-openai")).toBeTruthy();
-    expect(screen.queryByTestId("provider-key-tavily")).toBeNull();
+    expect(screen.queryByTestId("provider-key-archive")).toBeNull();
+    expect(screen.queryByText("AI models")).toBeNull();
   });
 
   it("shows an administrator where each key comes from and sends a new one without keeping it", async () => {
@@ -266,40 +259,40 @@ describe("the Provider keys section", () => {
     const { container } = renderPage();
 
     expect(await screen.findByText(copy.title)).toBeTruthy();
-    const openai = await screen.findByTestId("provider-key-openai");
-    expect(openai.textContent).toContain(copy.sourceEnvironment);
-    expect(screen.getByTestId("provider-key-anthropic").textContent).toContain(
+    const brave = await screen.findByTestId("provider-key-brave");
+    expect(brave.textContent).toContain(copy.sourceEnvironment);
+    expect(screen.getByTestId("provider-key-serper").textContent).toContain(
       copy.sourceNone,
     );
     expect(
-      await screen.findByText(/owner@example.com added the Anthropic key/),
+      await screen.findByText(/owner@example.com added the Serper key/),
     ).toBeTruthy();
 
-    const anthropic = screen.getByTestId("provider-key-anthropic");
+    const serper = screen.getByTestId("provider-key-serper");
     fireEvent.click(
-      Array.from(anthropic.querySelectorAll("button")).find(
+      Array.from(serper.querySelectorAll("button")).find(
         (button) => button.textContent === copy.set,
       )!,
     );
     const input = screen.getByLabelText<HTMLInputElement>(
-      copy.keyLabel.replace("{provider}", "Anthropic"),
+      copy.keyLabel.replace("{provider}", "Serper"),
     );
     expect(input.type).toBe("password");
     fireEvent.change(input, { target: { value: KEY } });
     fireEvent.click(screen.getByRole("button", { name: copy.save }));
 
     await waitFor(() =>
-      expect(
-        screen.getByTestId("provider-key-anthropic").textContent,
-      ).toContain(copy.sourceProduct),
+      expect(screen.getByTestId("provider-key-serper").textContent).toContain(
+        copy.sourceProduct,
+      ),
     );
     const put = calls.find((call) => call.init?.method === "PUT");
-    expect(put?.url).toContain("/api/provider-keys/anthropic");
+    expect(put?.url).toContain("/api/provider-keys/serper");
     expect(JSON.parse(put?.init?.body as string)).toEqual({ key: KEY });
-    expect(screen.getByRole("status").textContent).toContain("Anthropic");
+    expect(screen.getByRole("status").textContent).toContain("Serper");
     // The form closes once the key is sent.
     expect(
-      screen.queryByLabelText(copy.keyLabel.replace("{provider}", "Anthropic")),
+      screen.queryByLabelText(copy.keyLabel.replace("{provider}", "Serper")),
     ).toBeNull();
     // Once sent, the key is nowhere on the page, not even in an input's value.
     expect(container.innerHTML).not.toContain(KEY);
@@ -310,15 +303,15 @@ describe("the Provider keys section", () => {
     ).toBe(false);
   });
 
-  async function submitAnthropicKey() {
-    const anthropic = await screen.findByTestId("provider-key-anthropic");
+  async function submitSerperKey() {
+    const serper = await screen.findByTestId("provider-key-serper");
     fireEvent.click(
-      Array.from(anthropic.querySelectorAll("button")).find(
+      Array.from(serper.querySelectorAll("button")).find(
         (button) => button.textContent === copy.set,
       )!,
     );
     fireEvent.change(
-      screen.getByLabelText(copy.keyLabel.replace("{provider}", "Anthropic")),
+      screen.getByLabelText(copy.keyLabel.replace("{provider}", "Serper")),
       { target: { value: KEY } },
     );
     fireEvent.click(screen.getByRole("button", { name: copy.save }));
@@ -331,63 +324,80 @@ describe("the Provider keys section", () => {
       message: "not one token",
     });
     const { container } = renderPage();
-    await submitAnthropicKey();
+    await submitSerperKey();
     expect(await screen.findByText("not one token")).toBeTruthy();
     expect(container.textContent).not.toContain(KEY);
   });
+
+  it.each(["save", "remove"])(
+    "announces a stale provider when attempting to %s a key",
+    async (action) => {
+      installGateway(
+        {
+          ...MANAGED,
+          providers: [
+            provider(
+              "brave",
+              "BRAVE_SEARCH_API_KEY",
+              "tools",
+              "product",
+              "set",
+            ),
+            provider("serper", "SERPER_API_KEY", "tools", "none"),
+          ],
+        },
+        { status: 404, code: "unknown_provider", message: "raw refusal" },
+      );
+      rs.spyOn(window, "confirm").mockReturnValue(true);
+      renderPage();
+      if (action === "save") await submitSerperKey();
+      else
+        fireEvent.click(
+          await screen.findByRole("button", { name: copy.remove }),
+        );
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        copy.refusalUnknownProvider,
+      );
+      expect(screen.queryByText("raw refusal")).toBeNull();
+    },
+  );
 
   it("says in the administrator's words when the workspace's setup would not take the key", async () => {
     installGateway(MANAGED, {
       status: 422,
       code: "render_refused",
       message:
-        "the deployment's configuration would not render: OPENAI_API_KEY",
+        "the deployment's configuration would not render: BRAVE_SEARCH_API_KEY",
     });
     renderPage();
-    await submitAnthropicKey();
+    await submitSerperKey();
     expect(await screen.findByText(copy.renderRefused)).toBeTruthy();
-    expect(screen.queryByText(/OPENAI_API_KEY would not render/)).toBeNull();
+    expect(
+      screen.queryByText(/BRAVE_SEARCH_API_KEY would not render/),
+    ).toBeNull();
   });
-
-  it.each([
-    {
-      code: "duplicate",
-      message: "another setting already uses this key for that model provider",
-      text: () => copy.refusalDuplicate,
-    },
-    {
-      code: "unknown_provider",
-      message:
-        "this key was not moved to the company's keys; it can be removed here, not changed",
-      text: () => copy.refusalUnknownProvider,
-    },
-  ])(
-    "says in the administrator's words why a $code key was refused",
-    async ({ code, message, text }) => {
-      installGateway(MANAGED, { status: 409, code, message });
-      const { container } = renderPage();
-      await submitAnthropicKey();
-      expect(await screen.findByText(text())).toBeTruthy();
-      expect(screen.queryByText(message)).toBeNull();
-      expect(container.textContent).not.toContain(KEY);
-    },
-  );
 
   it("gives only the day a key was changed when nobody is recorded as changing it", async () => {
     installGateway({
       ...MANAGED,
       providers: [
         {
-          ...provider("openai", "OPENAI_API_KEY", "models", "product", "set"),
+          ...provider(
+            "brave",
+            "BRAVE_SEARCH_API_KEY",
+            "tools",
+            "product",
+            "set",
+          ),
           changed_by: "",
         },
         provider("tavily", "TAVILY_API_KEY", "tools", "none"),
       ],
     });
     renderPage();
-    const openai = await screen.findByTestId("provider-key-openai");
+    const brave = await screen.findByTestId("provider-key-brave");
     const day = new Date("2026-09-23T10:00:00+00:00").toLocaleString();
-    expect(within(openai).getByText(/^Changed /).textContent).toBe(
+    expect(within(brave).getByText(/^Changed /).textContent).toBe(
       `Changed ${day}`,
     );
   });
@@ -401,7 +411,13 @@ describe("the Provider keys section", () => {
       },
       wrapping_key: "absent",
       providers: [
-        provider("openai", "OPENAI_API_KEY", "models", "none", "unreadable"),
+        provider(
+          "brave",
+          "BRAVE_SEARCH_API_KEY",
+          "tools",
+          "none",
+          "unreadable",
+        ),
         provider("tavily", "TAVILY_API_KEY", "tools", "none"),
       ],
     });
@@ -411,16 +427,16 @@ describe("the Provider keys section", () => {
     expect(container.textContent).not.toContain(
       "HARTMESH_PROVIDER_KEYS_SECRET",
     );
-    const openai = await screen.findByTestId("provider-key-openai");
-    const labels = Array.from(openai.querySelectorAll("button")).map(
+    const brave = await screen.findByTestId("provider-key-brave");
+    const labels = Array.from(brave.querySelectorAll("button")).map(
       (button) => button.textContent,
     );
     expect(labels).toEqual([copy.remove]);
-    expect(openai.textContent).toContain(copy.unreadable);
+    expect(brave.textContent).toContain(copy.unreadable);
     // Setting it again is not on offer here; the key is still stored and
     // comes back once the host restores the setting.
-    expect(openai.textContent).toContain(copy.unreadableHintHostSetting);
-    expect(openai.textContent).not.toContain(copy.unreadableHint);
+    expect(brave.textContent).toContain(copy.unreadableHintHostSetting);
+    expect(brave.textContent).not.toContain(copy.unreadableHint);
     expect(screen.queryByRole("button", { name: copy.set })).toBeNull();
   });
 
@@ -431,19 +447,19 @@ describe("the Provider keys section", () => {
       wrapping_key: "set",
       providers: [
         provider(
-          "openai",
-          "OPENAI_API_KEY",
-          "models",
+          "brave",
+          "BRAVE_SEARCH_API_KEY",
+          "tools",
           "environment",
           "unreadable",
         ),
       ],
     });
     renderPage();
-    const openai = await screen.findByTestId("provider-key-openai");
-    expect(openai.textContent).toContain(copy.unreadable);
-    expect(openai.textContent).not.toContain(copy.unreadableHint);
-    expect(openai.textContent).toContain(copy.unreadableHintEnvironment);
+    const brave = await screen.findByTestId("provider-key-brave");
+    expect(brave.textContent).toContain(copy.unreadable);
+    expect(brave.textContent).not.toContain(copy.unreadableHint);
+    expect(brave.textContent).toContain(copy.unreadableHintEnvironment);
   });
 
   it("offers nothing to change where the host chooses the models", async () => {
@@ -455,33 +471,39 @@ describe("the Provider keys section", () => {
       },
       wrapping_key: "set",
       providers: [
-        provider("openai", "OPENAI_API_KEY", "models", "environment", "set"),
+        provider(
+          "brave",
+          "BRAVE_SEARCH_API_KEY",
+          "tools",
+          "environment",
+          "set",
+        ),
       ],
     });
     renderPage();
     expect(await screen.findByText(copy.refusalOperatorModelFile)).toBeTruthy();
-    const openai = await screen.findByTestId("provider-key-openai");
+    const brave = await screen.findByTestId("provider-key-brave");
     // The Gateway refuses a removal here too; the page does not offer one.
-    expect(openai.querySelectorAll("button").length).toBe(0);
+    expect(brave.querySelectorAll("button").length).toBe(0);
   });
 
   it("asks before removing a key, and removes nothing when the administrator declines", async () => {
     const calls = installGateway({
       ...MANAGED,
       providers: [
-        provider("openai", "OPENAI_API_KEY", "models", "product", "set"),
+        provider("brave", "BRAVE_SEARCH_API_KEY", "tools", "product", "set"),
       ],
     });
     const confirm = rs.spyOn(window, "confirm").mockReturnValue(false);
     renderPage();
-    const openai = await screen.findByTestId("provider-key-openai");
+    const brave = await screen.findByTestId("provider-key-brave");
     const removeButton = () =>
-      Array.from(openai.querySelectorAll("button")).find(
+      Array.from(brave.querySelectorAll("button")).find(
         (button) => button.textContent === copy.remove,
       )!;
     fireEvent.click(removeButton());
     expect(confirm).toHaveBeenCalledWith(
-      copy.removeConfirm.replace("{provider}", "OpenAI"),
+      copy.removeConfirm.replace("{provider}", "Brave Search"),
     );
     expect(calls.some((call) => call.init?.method === "DELETE")).toBe(false);
 
@@ -491,7 +513,7 @@ describe("the Provider keys section", () => {
       expect(calls.some((call) => call.init?.method === "DELETE")).toBe(true),
     );
     expect((await screen.findByRole("status")).textContent).toBe(
-      copy.removedToNone.replace("{provider}", "OpenAI"),
+      copy.removedToNone.replace("{provider}", "Brave Search"),
     );
   });
 
@@ -534,7 +556,7 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
-async function editKey(id = "anthropic", name = "Anthropic") {
+async function editKey(id = "serper", name = "Serper") {
   const row = await screen.findByTestId(`provider-key-${id}`);
   fireEvent.click(
     Array.from(row.querySelectorAll("button")).find(
@@ -550,38 +572,39 @@ async function editKey(id = "anthropic", name = "Anthropic") {
 }
 
 describe("provider key feedback and catalog freshness", () => {
-  it("refreshes a mounted, indefinitely cached model catalog after saving without a test", async () => {
+  it("keeps the model catalog cached after a search key save", async () => {
     const calls = installGateway(MANAGED);
     renderPage(true);
     await waitFor(() =>
-      expect(screen.getByTestId("models").textContent).toBe("openai"),
+      expect(screen.getByTestId("models").textContent).toBe("sample"),
     );
     await editKey();
     fireEvent.click(screen.getByRole("button", { name: copy.save }));
-    await waitFor(() =>
-      expect(screen.getByTestId("models").textContent).toBe("openai,anthropic"),
-    );
+    await screen.findByText(copy.saved.replace("{provider}", "Serper"));
     expect(
       calls.filter((call) => call.url.endsWith("/api/models")),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
     expect(calls.some((call) => call.url.endsWith("/test"))).toBe(false);
   });
-  it("refreshes the model catalog to empty after removing the final key", async () => {
-    installGateway({
+  it("keeps the model catalog cached when removing a search key", async () => {
+    const calls = installGateway({
       ...MANAGED,
       providers: [
-        provider("openai", "OPENAI_API_KEY", "models", "product", "set"),
+        provider("brave", "BRAVE_SEARCH_API_KEY", "tools", "product", "set"),
       ],
     });
     rs.spyOn(window, "confirm").mockReturnValue(true);
     renderPage(true);
     await waitFor(() =>
-      expect(screen.getByTestId("models").textContent).toBe("openai"),
+      expect(screen.getByTestId("models").textContent).toBe("sample"),
     );
     fireEvent.click(screen.getByRole("button", { name: copy.remove }));
-    await waitFor(() =>
-      expect(screen.getByTestId("models").textContent).toBe(""),
+    await screen.findByText(
+      copy.removedToNone.replace("{provider}", "Brave Search"),
     );
+    expect(
+      calls.filter((call) => call.url.endsWith("/api/models")),
+    ).toHaveLength(1);
   });
   it("does not invalidate models when a save is refused", async () => {
     const calls = installGateway(MANAGED, {
@@ -591,7 +614,7 @@ describe("provider key feedback and catalog freshness", () => {
     });
     renderPage(true);
     await waitFor(() =>
-      expect(screen.getByTestId("models").textContent).toBe("openai"),
+      expect(screen.getByTestId("models").textContent).toBe("sample"),
     );
     await editKey();
     fireEvent.click(screen.getByRole("button", { name: copy.save }));
@@ -600,88 +623,12 @@ describe("provider key feedback and catalog freshness", () => {
       calls.filter((call) => call.url.endsWith("/api/models")),
     ).toHaveLength(1);
   });
-  it.each([
-    ["accepted", "The provider accepted this key. It has not been saved."],
-    [
-      "rejected",
-      "The provider rejected this key. You can edit it or save it anyway.",
-    ],
-    [
-      "inconclusive",
-      "The provider could not confirm this key. You can retry or save it anyway.",
-    ],
-    [
-      "not_testable",
-      "This provider cannot test keys here. You can still save the key.",
-    ],
-  ])(
-    "reports %s only after an explicit test and never saves",
-    async (result, message) => {
-      const calls = installGateway(MANAGED, undefined, async () =>
-        Response.json({ result, reason: KEY, model: KEY }),
-      );
-      const { queryClient } = renderPage();
-      const input = await editKey();
-      expect(calls.some((call) => call.url.endsWith("/test"))).toBe(false);
-      fireEvent.click(screen.getByRole("button", { name: "Test key" }));
-      await screen.findByText(message);
-      expect(input.value).toBe(KEY);
-      expect(calls.filter((call) => call.url.endsWith("/test"))).toHaveLength(
-        1,
-      );
-      expect(calls.some((call) => call.init?.method === "PUT")).toBe(false);
-      expect(
-        JSON.stringify(queryClient.getQueryCache().getAll()),
-      ).not.toContain(KEY);
-      expect(
-        screen
-          .getByRole("button", { name: copy.save })
-          .hasAttribute("disabled"),
-      ).toBe(false);
-      expect(document.body.textContent).not.toContain(KEY);
-    },
-  );
-  it.each(["edit", "provider", "cancel", "save"])(
-    "retires a pending probe on %s",
-    async (action) => {
-      const response = deferred<Response>();
-      const calls = installGateway(MANAGED, undefined, () => response.promise);
-      renderPage();
-      const input = await editKey();
-      fireEvent.click(screen.getByRole("button", { name: "Test key" }));
-      if (action === "edit")
-        fireEvent.change(input, { target: { value: "another-key" } });
-      if (action === "provider") await editKey("openai", "OpenAI");
-      if (action === "cancel")
-        fireEvent.click(screen.getByRole("button", { name: copy.cancel }));
-      if (action === "save") {
-        fireEvent.click(screen.getByRole("button", { name: copy.save }));
-        await screen.findByText(copy.saved.replace("{provider}", "Anthropic"));
-      }
-      expect(
-        calls.find((call) => call.url.endsWith("/test"))?.init?.signal?.aborted,
-      ).toBe(true);
-      await act(async () =>
-        response.resolve(Response.json({ result: "accepted" })),
-      );
-      expect(
-        screen.queryByText(
-          "The provider accepted this key. It has not been saved.",
-        ),
-      ).toBeNull();
-    },
-  );
   it("does not follow a retired account's save with catalog or history requests", async () => {
     const response = deferred<Response>();
-    const calls = installGateway(
-      MANAGED,
-      undefined,
-      undefined,
-      response.promise,
-    );
+    const calls = installGateway(MANAGED, undefined, response.promise);
     const { unmount, queryClient } = renderPage(true);
     await waitFor(() =>
-      expect(screen.getByTestId("models").textContent).toBe("openai"),
+      expect(screen.getByTestId("models").textContent).toBe("sample"),
     );
     await editKey();
     fireEvent.click(screen.getByRole("button", { name: copy.save }));
@@ -695,12 +642,12 @@ describe("provider key feedback and catalog freshness", () => {
   });
 });
 
-it("refreshes models when a save succeeds after closing settings in the same account", async () => {
+it("keeps the catalog cached when a save finishes after closing settings", async () => {
   const response = deferred<Response>();
-  const calls = installGateway(MANAGED, undefined, undefined, response.promise);
+  const calls = installGateway(MANAGED, undefined, response.promise);
   const { closeSettings } = renderPage(true);
   await waitFor(() =>
-    expect(screen.getByTestId("models").textContent).toBe("openai"),
+    expect(screen.getByTestId("models").textContent).toBe("sample"),
   );
   await editKey();
   fireEvent.click(screen.getByRole("button", { name: copy.save }));
@@ -709,29 +656,12 @@ it("refreshes models when a save succeeds after closing settings in the same acc
     call.url.endsWith("/api/provider-keys"),
   ).length;
   await act(async () => response.resolve(Response.json({ provider: {} })));
-  await waitFor(() =>
-    expect(screen.getByTestId("models").textContent).toBe("openai,anthropic"),
+  expect(calls.filter((call) => call.url.endsWith("/api/models"))).toHaveLength(
+    1,
   );
   expect(
     calls.filter((call) => call.url.endsWith("/api/provider-keys")),
   ).toHaveLength(statusReads);
-});
-
-it("retires a probe while its JSON body is still arriving", async () => {
-  const body = deferred<{ result: string }>();
-  const json = rs.fn(() => body.promise);
-  installGateway(
-    MANAGED,
-    undefined,
-    async () => ({ ok: true, json }) as unknown as Response,
-  );
-  renderPage();
-  const input = await editKey();
-  fireEvent.click(screen.getByRole("button", { name: copy.test }));
-  await waitFor(() => expect(json).toHaveBeenCalledTimes(1));
-  fireEvent.change(input, { target: { value: "replacement" } });
-  await act(async () => body.resolve({ result: "accepted" }));
-  expect(screen.queryByText(copy.testAccepted)).toBeNull();
 });
 
 it("aborts an in-flight models query when its owning cache is cleared", async () => {
@@ -739,7 +669,7 @@ it("aborts an in-flight models query when its owning cache is cleared", async ()
   const calls = installGateway(MANAGED);
   const { queryClient } = renderPage(true);
   await waitFor(() =>
-    expect(screen.getByTestId("models").textContent).toBe("openai"),
+    expect(screen.getByTestId("models").textContent).toBe("sample"),
   );
   rs.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
     calls.push({ url: "pending-models", init });
@@ -771,19 +701,13 @@ const recoveryCopy = {
 describe("recoverable provider status", () => {
   it("shows loading until the status arrives, including StrictMode replay", async () => {
     const response = deferred<Response>();
-    installGateway(
-      MANAGED,
-      undefined,
-      undefined,
-      undefined,
-      () => response.promise,
-    );
+    installGateway(MANAGED, undefined, undefined, () => response.promise);
     renderPage(false, true);
     expect(screen.getByText(copy.title)).toBeTruthy();
     expect(screen.getByText(recoveryCopy.loading)).toBeTruthy();
-    expect(screen.queryByTestId("provider-key-openai")).toBeNull();
+    expect(screen.queryByTestId("provider-key-brave")).toBeNull();
     await act(async () => response.resolve(Response.json(MANAGED)));
-    expect(await screen.findByTestId("provider-key-openai")).toBeTruthy();
+    expect(await screen.findByTestId("provider-key-brave")).toBeTruthy();
     expect(screen.queryByText(recoveryCopy.loading)).toBeNull();
   });
 
@@ -791,25 +715,19 @@ describe("recoverable provider status", () => {
     "offers Retry after %s without displaying response details",
     async (failure) => {
       let reads = 0;
-      installGateway(
-        MANAGED,
-        undefined,
-        undefined,
-        undefined,
-        async (current) => {
-          if (++reads > 1) return Response.json(current);
-          if (failure === "network") throw new Error(KEY);
-          if (failure === "invalid JSON") return new Response(KEY);
-          if (failure === "invalid status")
-            return Response.json({ available: true, providers: KEY });
-          return new Response(KEY, { status: 503 });
-        },
-      );
+      installGateway(MANAGED, undefined, undefined, async (current) => {
+        if (++reads > 1) return Response.json(current);
+        if (failure === "network") throw new Error(KEY);
+        if (failure === "invalid JSON") return new Response(KEY);
+        if (failure === "invalid status")
+          return Response.json({ available: true, providers: KEY });
+        return new Response(KEY, { status: 503 });
+      });
       renderPage();
       expect(await screen.findByText(recoveryCopy.failed)).toBeTruthy();
       expect(document.body.textContent).not.toContain(KEY);
       fireEvent.click(screen.getByRole("button", { name: recoveryCopy.retry }));
-      expect(await screen.findByTestId("provider-key-openai")).toBeTruthy();
+      expect(await screen.findByTestId("provider-key-brave")).toBeTruthy();
       expect(screen.queryByText(recoveryCopy.failed)).toBeNull();
       expect(reads).toBe(2);
     },
@@ -819,7 +737,6 @@ describe("recoverable provider status", () => {
     let reads = 0;
     const calls = installGateway(
       MANAGED,
-      undefined,
       undefined,
       undefined,
       async (current) => {
@@ -832,15 +749,15 @@ describe("recoverable provider status", () => {
     await editKey();
     fireEvent.click(screen.getByRole("button", { name: copy.save }));
     await screen.findByText(recoveryCopy.failed);
-    expect(screen.getByTestId("provider-key-openai")).toBeTruthy();
-    expect(screen.getByTestId("provider-key-anthropic").textContent).toContain(
+    expect(screen.getByTestId("provider-key-brave")).toBeTruthy();
+    expect(screen.getByTestId("provider-key-serper").textContent).toContain(
       copy.sourceNone,
     );
     expect(
-      screen.getByText(copy.saved.replace("{provider}", "Anthropic")),
+      screen.getByText(copy.saved.replace("{provider}", "Serper")),
     ).toBeTruthy();
     expect(
-      screen.queryByLabelText(copy.keyLabel.replace("{provider}", "Anthropic")),
+      screen.queryByLabelText(copy.keyLabel.replace("{provider}", "Serper")),
     ).toBeNull();
     expect(
       screen
@@ -849,27 +766,20 @@ describe("recoverable provider status", () => {
     ).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: recoveryCopy.retry }));
     await waitFor(() =>
-      expect(
-        screen.getByTestId("provider-key-anthropic").textContent,
-      ).toContain(copy.sourceProduct),
+      expect(screen.getByTestId("provider-key-serper").textContent).toContain(
+        copy.sourceProduct,
+      ),
     );
     expect(calls.filter((call) => call.init?.method === "PUT")).toHaveLength(1);
     expect(screen.queryByText(recoveryCopy.failed)).toBeNull();
   });
 
   it("keeps status usable when optional change-history cannot be read", async () => {
-    installGateway(
-      MANAGED,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      async () => {
-        throw new Error(KEY);
-      },
-    );
+    installGateway(MANAGED, undefined, undefined, undefined, async () => {
+      throw new Error(KEY);
+    });
     renderPage();
-    expect(await screen.findByTestId("provider-key-openai")).toBeTruthy();
+    expect(await screen.findByTestId("provider-key-brave")).toBeTruthy();
     await editKey();
     expect(
       screen.getByRole<HTMLButtonElement>("button", { name: copy.save })
@@ -885,11 +795,10 @@ describe("recoverable provider status", () => {
       {
         ...MANAGED,
         providers: [
-          provider("openai", "OPENAI_API_KEY", "models", "product", "set"),
-          provider("anthropic", "ANTHROPIC_API_KEY", "models", "none"),
+          provider("brave", "BRAVE_SEARCH_API_KEY", "tools", "product", "set"),
+          provider("serper", "SERPER_API_KEY", "tools", "none"),
         ],
       },
-      undefined,
       undefined,
       undefined,
       async (current) =>
@@ -911,7 +820,7 @@ describe("recoverable provider status", () => {
 
   it("hides a deployment that explicitly answers unmanaged after a retry", async () => {
     let reads = 0;
-    installGateway(MANAGED, undefined, undefined, undefined, async () =>
+    installGateway(MANAGED, undefined, undefined, async () =>
       ++reads === 1
         ? new Response(null, { status: 503 })
         : Response.json({
@@ -927,18 +836,23 @@ describe("recoverable provider status", () => {
   });
 
   it.each(["operator_model_file", "no_wrapping_key"])(
-    "preserves a draft but refuses stale Save/Test when Retry reports %s",
+    "preserves a draft but refuses stale Save when Retry reports %s",
     async (code) => {
       let reads = 0;
       const calls = installGateway(
         {
           ...MANAGED,
           providers: [
-            provider("openai", "OPENAI_API_KEY", "models", "product", "set"),
-            provider("anthropic", "ANTHROPIC_API_KEY", "models", "none"),
+            provider(
+              "brave",
+              "BRAVE_SEARCH_API_KEY",
+              "tools",
+              "product",
+              "set",
+            ),
+            provider("serper", "SERPER_API_KEY", "tools", "none"),
           ],
         },
-        undefined,
         undefined,
         undefined,
         async (current) => {
@@ -966,10 +880,6 @@ describe("recoverable provider status", () => {
           .disabled,
       ).toBe(true);
       expect(
-        screen.getByRole<HTMLButtonElement>("button", { name: copy.test })
-          .disabled,
-      ).toBe(true);
-      expect(
         screen.getByRole<HTMLButtonElement>("button", { name: copy.cancel })
           .disabled,
       ).toBe(false);
@@ -986,18 +896,12 @@ describe("recoverable provider status", () => {
       const response = deferred<Response>();
       const body = deferred<object>();
       let reads = 0;
-      const calls = installGateway(
-        MANAGED,
-        undefined,
-        undefined,
-        undefined,
-        async () => {
-          if (++reads > 1) return Response.json({ ...MANAGED, providers: [] });
-          return stall === "transport"
-            ? response.promise
-            : ({ ok: true, json: () => body.promise } as unknown as Response);
-        },
-      );
+      const calls = installGateway(MANAGED, undefined, undefined, async () => {
+        if (++reads > 1) return Response.json({ ...MANAGED, providers: [] });
+        return stall === "transport"
+          ? response.promise
+          : ({ ok: true, json: () => body.promise } as unknown as Response);
+      });
       renderPage();
       await act(async () => {
         await rs.advanceTimersByTimeAsync(10_000);
@@ -1015,7 +919,7 @@ describe("recoverable provider status", () => {
         body.resolve(MANAGED);
       });
       expect(calls).toHaveLength(before);
-      expect(screen.queryByTestId("provider-key-openai")).toBeNull();
+      expect(screen.queryByTestId("provider-key-brave")).toBeNull();
     },
   );
 
@@ -1027,7 +931,6 @@ describe("recoverable provider status", () => {
       undefined,
       undefined,
       undefined,
-      undefined,
       async () =>
         ({ ok: true, json: () => body.promise }) as unknown as Response,
     );
@@ -1035,13 +938,13 @@ describe("recoverable provider status", () => {
     await act(async () => {
       await rs.advanceTimersByTimeAsync(0);
     });
-    expect(screen.getByTestId("provider-key-openai")).toBeTruthy();
+    expect(screen.getByTestId("provider-key-brave")).toBeTruthy();
     expect(screen.queryByText(recoveryCopy.loading)).toBeNull();
     fireEvent.click(
-      screen.getByTestId("provider-key-anthropic").querySelector("button")!,
+      screen.getByTestId("provider-key-serper").querySelector("button")!,
     );
     fireEvent.change(
-      screen.getByLabelText(copy.keyLabel.replace("{provider}", "Anthropic")),
+      screen.getByLabelText(copy.keyLabel.replace("{provider}", "Serper")),
       { target: { value: KEY } },
     );
     await act(async () => {
@@ -1057,7 +960,7 @@ describe("recoverable provider status", () => {
         events: [
           {
             event_id: "late",
-            variable: "ANTHROPIC_API_KEY",
+            variable: "SERPER_API_KEY",
             action: "added",
             actor_email: KEY,
             actor_id: "u-1",
@@ -1074,7 +977,6 @@ describe("recoverable provider status", () => {
     let reads = 0;
     const calls = installGateway(
       MANAGED,
-      undefined,
       undefined,
       undefined,
       async (current) => {
@@ -1103,7 +1005,7 @@ describe("recoverable provider status", () => {
     );
     expect(calls).toHaveLength(before);
     expect(window.location.href).toBe(previousLocation);
-    expect(screen.queryByTestId("provider-key-openai")).toBeNull();
+    expect(screen.queryByTestId("provider-key-brave")).toBeNull();
   });
 
   it("retires a response body before it can install rows or request history", async () => {
@@ -1111,7 +1013,6 @@ describe("recoverable provider status", () => {
     const json = rs.fn(() => body.promise);
     const calls = installGateway(
       MANAGED,
-      undefined,
       undefined,
       undefined,
       async () => ({ ok: true, json }) as unknown as Response,
@@ -1130,7 +1031,6 @@ describe("recoverable provider status", () => {
     let reads = 0;
     const calls = installGateway(
       MANAGED,
-      undefined,
       undefined,
       undefined,
       (current, init) => {
@@ -1156,7 +1056,7 @@ describe("recoverable provider status", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: recoveryCopy.retry }));
     });
-    expect(screen.getByTestId("provider-key-openai")).toBeTruthy();
+    expect(screen.getByTestId("provider-key-brave")).toBeTruthy();
     expect(screen.queryByText(recoveryCopy.failed)).toBeNull();
   });
 });
@@ -1167,30 +1067,9 @@ it("explains unsupported tool tests before editing and still allows saving witho
   const tavily = await screen.findByTestId("provider-key-tavily");
   expect(tavily.textContent).toContain(copy.testNotTestable);
   await editKey("tavily", "Tavily");
-  expect(screen.queryByRole("button", { name: copy.test })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Test key" })).toBeNull();
   expect(
     screen.getByRole<HTMLButtonElement>("button", { name: copy.save }).disabled,
   ).toBe(false);
   expect(calls.some((call) => call.url.endsWith("/test"))).toBe(false);
-});
-
-it.each([
-  [
-    "timeout",
-    "The provider did not answer in time. Try again or save the key anyway.",
-  ],
-  [
-    "http_429",
-    "The provider is limiting requests. Wait a little, then retry, or save the key anyway.",
-  ],
-  [KEY, copy.testInconclusive],
-])("uses only fixed probe reason hints: %s", async (reason, message) => {
-  installGateway(MANAGED, undefined, async () =>
-    Response.json({ result: "inconclusive", reason, model: KEY }),
-  );
-  renderPage();
-  await editKey();
-  fireEvent.click(screen.getByRole("button", { name: copy.test }));
-  expect(await screen.findByText(message)).toBeTruthy();
-  expect(document.body.textContent).not.toContain(KEY);
 });

@@ -1,10 +1,9 @@
 """``move.py``: the ``provider_keys`` rows and the saved-models file, written into ``company_model_keys``.
 
 Each case builds the state the earlier release leaves behind: the compose
-profile's own renderer and catalogue, a database, and the runtime home, filled
-by that release's own writers (``ProviderKeyService.put`` for a key saved under
-"Provider keys", ``ManagedModelStore.save`` for what the ``/api/managed-models``
-routes stored). ``Install.today()`` is what that release's start
+profile's own renderer and catalogue, an encrypted repository row for each
+old provider key, and saved models written with ManagedModelStore.
+``Install.today()`` is what that release's start
 gives; ``Install.start()`` is this release's start, the path the Gateway runs
 (``start_key_stores``, then the configuration read again when it says so).
 Requests go to the ``provider`` fixture's HTTP transport, which records each key
@@ -89,10 +88,14 @@ class Install:
         assert service is not None
         return service
 
-    def save_key(self, provider: str, key: str) -> None:
-        """What an administrator's "Provider keys" PUT stored in the earlier release."""
+    def save_key(self, provider: str, key: str, **actor) -> None:
+        """Populate a pre-upgrade row without using the current API."""
+        from app.gateway.provider_keys.cipher import ProviderKeyCipher
+
         self.stop()
-        asyncio.run(self.earlier().put(provider, key, **ADMIN))
+        variable = self.earlier()._providers[provider].variable
+        sealed = ProviderKeyCipher.from_environ(os.environ).wrap(variable, key)
+        asyncio.run(ProviderKeyRepository(get_session_factory()).put(variable, sealed, **(actor or ADMIN)))
         self.stop()
 
     def save_model(self, **fields) -> ManagedModel:
@@ -324,7 +327,7 @@ def test_earlier_form_models_file_refuses_add_and_replace(install):
     for provider_id, key in (("openai", REPLACED), ("moonshot", OTHER)):
         with pytest.raises(ProviderKeysRefused) as refused:
             asyncio.run(install.service.put(provider_id, key, **ADMIN))
-        assert (refused.value.code, refused.value.status) == ("operator_model_file", 409)
+        assert (refused.value.code, refused.value.status) == ("moved", 409)
     assert _holders(install) == moved == [("OPENAI_API_KEY", False, [], SAVED)]
 
 
@@ -472,11 +475,6 @@ def _two_settings_at_deepseek(monkeypatch) -> None:
     monkeypatch.setattr(service_module, "setting_rows", rows)
 
 
-def _status(install: Install, variable: str) -> tuple[str, str]:
-    entry = next(entry for entry in asyncio.run(install.service.status())["providers"] if entry["variable"] == variable)
-    return entry["product_key"], entry["source"]
-
-
 def test_value_another_setting_holds_leaves_the_setting_in_provider_keys(install):
     from app.gateway.provider_keys.model_choices import choose_default
     from app.gateway.provider_keys.service import ProviderKeysRefused
@@ -488,20 +486,18 @@ def test_value_another_setting_holds_leaves_the_setting_in_provider_keys(install
 
     assert [key.setting for key in install.company()] == ["DEEPSEEK_API_KEY"]
     assert install.earlier_rows() == {"MOONSHOT_API_KEY"}
-    assert _status(install, "MOONSHOT_API_KEY") == ("set", "product")
-    # A new value for it is refused, saying where to read why.
+    assert os.environ["MOONSHOT_API_KEY"] == SAVED
     with pytest.raises(ProviderKeysRefused) as refused:
         asyncio.run(install.service.put("moonshot", OTHER, **ADMIN))
-    assert (refused.value.code, refused.value.status) == ("unknown_provider", 409)
-    assert "`cn models` gives the reason" in refused.value.message and "has not completed" not in refused.value.message
+    assert (refused.value.code, refused.value.status) == ("moved", 409)
     # Removing the first setting's key leaves the second's where it is; the default it alone
     # serves is another model first.
     config = get_app_config()
     other = next(row.name for row in config.rows() if row.name != config.default_row())
     asyncio.run(choose_default(get_session_factory(), other, company.Actor("admin-1", "admin")))
-    asyncio.run(install.service.remove("deepseek", **ADMIN))
+    asyncio.run(company.change(get_session_factory(), install.company()[0], company.Actor("admin-1", "admin"), "removed"))
     assert install.company() == [] and install.earlier_rows() == {"MOONSHOT_API_KEY"}
-    assert _status(install, "MOONSHOT_API_KEY") == ("set", "product")
+    assert os.environ["MOONSHOT_API_KEY"] == SAVED
 
 
 def test_reopened_value_another_setting_holds_goes_back_to_provider_keys(install):
@@ -516,7 +512,7 @@ def test_reopened_value_another_setting_holds_goes_back_to_provider_keys(install
     install.start()
     assert [(key.setting, key.unreadable) for key in install.company()] == [("DEEPSEEK_API_KEY", False)]
     assert install.earlier_rows() == {"MOONSHOT_API_KEY"}
-    assert _status(install, "MOONSHOT_API_KEY") == ("set", "product")
+    assert os.environ["MOONSHOT_API_KEY"] == SAVED
 
 
 def test_company_key_request_matches_the_env_key_request(install, provider):
@@ -572,7 +568,6 @@ def test_moved_key_names_the_administrator_who_saved_it_and_a_saved_model_names_
     shown = {key.setting or key.address: company.describe(key, wrapper, {}) for key in install.company()}
     assert (shown["DEEPSEEK_API_KEY"]["added_by_id"], shown["DEEPSEEK_API_KEY"]["added_by"]) == ("admin-1", "admin@example.com")
     assert (shown[OWN_ADDRESS]["added_by_id"], shown[OWN_ADDRESS]["added_by"]) == ("", "")
-    assert _status_entry(install, "DEEPSEEK_API_KEY")["changed_by"] == "admin@example.com"
     # The move itself is named only in the keys' history.
     assert {(event["actor_id"], event["actor"]) for event in asyncio.run(company.events(get_session_factory()))} == {("gateway-move", "Moved from an earlier release")}
 
@@ -581,8 +576,7 @@ def test_value_saved_again_after_the_move_names_who_saved_it(install):
     install.save_key("deepseek", SAVED)
     install.start()
     # A Gateway still on the earlier release, where another administrator saves a new value.
-    install.stop()
-    asyncio.run(install.earlier().put("deepseek", REPLACED, actor_id="admin-2", actor_email="second@example.com"))
+    install.save_key("deepseek", REPLACED, actor_id="admin-2", actor_email="second@example.com")
     install.start()
 
     (key,) = install.company()
@@ -593,16 +587,11 @@ def test_value_saved_again_after_the_move_names_who_saved_it(install):
 def test_setting_joining_a_saved_models_moved_key_keeps_nobody_as_its_adder(install):
     install.save_model(name="alpha", provider="deepseek", model="deepseek-v4-flash", api_key=SAVED)
     install.start()
-    asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
+    install.save_key("deepseek", SAVED)
+    install.start()
 
     (key,) = install.company()
     assert (key.setting, key.added_by_id, key.added_by) == ("DEEPSEEK_API_KEY", "", "")
-    # So the Provider keys page gives the day alone.
-    assert _status_entry(install, "DEEPSEEK_API_KEY")["changed_by"] == ""
-
-
-def _status_entry(install: Install, variable: str) -> dict:
-    return next(entry for entry in asyncio.run(install.service.status())["providers"] if entry["variable"] == variable)
 
 
 def test_keyless_saved_model_shows_no_characters(install, command):
@@ -1020,18 +1009,12 @@ def test_unmoved_provider_key_row_accepts_delete_and_refuses_put(install):
     service = install.service
     assert install.earlier_rows() == {"MOONSHOT_API_KEY"}
 
-    status = {entry["provider"]: entry for entry in asyncio.run(service.status())["providers"]}
-    assert (status["deepseek"]["source"], status["deepseek"]["product_key"]) == ("product", "set")
-    assert (status["moonshot"]["source"], status["moonshot"]["product_key"]) == ("product", "set")
-    # A change to the moved key is the company's.
-    assert asyncio.run(service.put("deepseek", REPLACED, **ADMIN))["action"] == "replaced"
-    (key,) = install.company()
-    assert company.read_key(key, company.cipher()).key == REPLACED
+    status = {entry["provider"] for entry in asyncio.run(service.status())["providers"]}
+    assert "deepseek" not in status and "moonshot" not in status
     # The key that stayed is not written to again: it can only be removed.
     with pytest.raises(ProviderKeysRefused) as refused:
         asyncio.run(service.put("moonshot", STAYED, **ADMIN))
-    assert (refused.value.code, refused.value.status) == ("unknown_provider", 409)
-    assert "`cn models` gives the reason" in refused.value.message
+    assert (refused.value.code, refused.value.status) == ("moved", 409)
     assert install.earlier_rows() == {"MOONSHOT_API_KEY"} and len(install.company()) == 1
     assert os.environ["MOONSHOT_API_KEY"] == OTHER
     assert asyncio.run(service.remove("moonshot", **ADMIN))["action"] == "removed"
@@ -1061,184 +1044,10 @@ def test_unknown_provider_saved_model_stays_alone_in_the_file(install, provider)
     assert config.get_model_config("beta") is None and config.get_model_config("gamma") is not None
 
 
-# ── Provider keys after the move ──────────────────────────────────────────────
-
-
-def test_put_for_a_two_provider_setting_writes_a_row_at_each(install, provider):
-    install.start()
-    assert asyncio.run(install.service.put("volcengine", SAVED, **ADMIN))["action"] == "added"
-
-    by_provider = {key.provider: key for key in install.company()}
-    assert set(by_provider) == {"doubao", "doubao-coding"}
-    assert all(key.setting == "VOLCENGINE_API_KEY" and key.first for key in by_provider.values())
-    # No key in the environment: the rows come with the company's key, under their names.
-    config = get_app_config()
-    for name in ("doubao-seed-2.0-lite", "glm-5.3-cp", "deepseek-v4-pro-cp"):
-        assert ask(agent(name, config)) == ANSWER
-    assert {(request.key, request.path) for request in provider.seen} == {(SAVED, "/api/v3/chat/completions"), (SAVED, "/api/coding/v3/chat/completions")}
-    assert install.earlier_rows() == set()
-
-
-def test_put_with_no_target_provider_is_refused(install, monkeypatch):
-    from app.gateway.provider_keys import service as service_module
-    from app.gateway.provider_keys.service import ProviderKeysRefused
-
-    install.start()
-    monkeypatch.setattr(service_module, "setting_rows", lambda renderer, environ, variables, applying=True: {variable: {} for variable in variables})
-    with pytest.raises(ProviderKeysRefused) as refused:
-        asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
-    assert refused.value.code == "unknown_provider"
-    assert install.company() == [] and install.earlier_rows() == set()
-
-
-def test_unreadable_moved_key_status_and_its_put_and_delete(install):
-    seeded(install, OPENAI_API_KEY=SEED)
-    install.save_key("openai", SAVED)
-    install.monkeypatch.setenv(WRAPPING_KEY_ENV, "b" * 44)
-    install.start()
-    service = install.service
-
-    def openai() -> tuple[str, str]:
-        entry = next(entry for entry in asyncio.run(service.status())["providers"] if entry["provider"] == "openai")
-        return entry["product_key"], entry["source"]
-
-    assert openai() == ("unreadable", "environment")
-    assert asyncio.run(service.put("openai", REPLACED, **ADMIN))["action"] == "replaced"
-    (key,) = install.company()
-    assert company.read_key(key, company.cipher()).key == REPLACED and not key.unreadable
-    assert openai() == ("set", "product")
-    assert asyncio.run(service.remove("openai", **ADMIN))["action"] == "removed"
-    assert openai() == ("absent", "environment")
-    assert install.company() == []
-
-
-def test_put_replaces_the_held_keys_without_forgetting_them(install):
-    install.save_key("deepseek", SAVED)
-    install.start()
-    before = company_keys.held()
-    assert [key.key for key in before.keys] == [SAVED]
-
-    with pytest.MonkeyPatch.context() as change:
-        change.setattr(company_keys, "forget", lambda: pytest.fail("the keys runs are built from were emptied"))
-        asyncio.run(install.service.put("deepseek", REPLACED, **ADMIN))
-    after = company_keys.held()
-    assert [key.key for key in after.keys] == [REPLACED]
-    assert after.version > before.version
-
-
-def _shared(install: Install) -> None:
-    """A Provider-keys key and a saved model with the same value, merged into one company key by the move."""
-    seeded(install, DEEPSEEK_API_KEY=SEED)
-    install.save_key("deepseek", SAVED)
-    install.save_model(name="beta", provider="deepseek", model="deepseek-v4-flash", api_key=SAVED)
-    install.start()
-    assert _holders(install) == [("DEEPSEEK_API_KEY", True, ["deepseek-v4", "beta"], SAVED)]
-
-
 def _holders(install: Install) -> list[tuple]:
     wrapper = company.cipher()
     found = [(key.setting, key.first, [model.get("name", model["id"]) for model in key.models], company.read_key(key, wrapper).key) for key in install.company()]
     return sorted(found, key=repr)
-
-
-def test_delete_keeps_saved_models_on_the_old_value(install, provider):
-    _shared(install)
-    assert asyncio.run(install.service.remove("deepseek", **ADMIN))["action"] == "removed"
-
-    # The setting and its row go; the saved model keeps its key.
-    assert _holders(install) == [(None, False, ["beta"], SAVED)]
-    config = get_app_config()
-    assert ask(agent("beta", config)) == ANSWER
-    assert ask(agent("deepseek-v4", config)) == ANSWER
-    assert keys_asked(provider) == [SAVED, SEED]
-    status = next(entry for entry in asyncio.run(install.service.status())["providers"] if entry["provider"] == "deepseek")
-    assert (status["product_key"], status["source"]) == ("absent", "environment")
-
-
-def test_put_of_a_new_value_detaches_saved_models_and_their_value_joins_them_again(install, provider):
-    _shared(install)
-    # The same value again changes nothing.
-    assert asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))["action"] == "replaced"
-    assert _holders(install) == [("DEEPSEEK_API_KEY", True, ["deepseek-v4", "beta"], SAVED)]
-
-    assert asyncio.run(install.service.put("deepseek", REPLACED, **ADMIN))["action"] == "replaced"
-    assert _holders(install) == sorted([("DEEPSEEK_API_KEY", True, ["deepseek-v4"], REPLACED), (None, False, ["beta"], SAVED)], key=repr)
-    config = get_app_config()
-    assert ask(agent("beta", config)) == ANSWER
-    assert ask(agent("deepseek-v4", config)) == ANSWER
-    assert keys_asked(provider) == [SAVED, REPLACED]
-    # Setting the saved model's value again puts the setting on that key: one key for both.
-    assert asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))["action"] == "replaced"
-    assert _holders(install) == [("DEEPSEEK_API_KEY", True, ["beta", "deepseek-v4"], SAVED)]
-    config = get_app_config()
-    assert ask(agent("beta", config)) == ANSWER
-    assert ask(agent("deepseek-v4", config)) == ANSWER
-    assert keys_asked(provider) == [SAVED, REPLACED, SAVED, SAVED]
-
-
-def test_put_after_delete_joins_the_row_with_that_value(install, provider):
-    _shared(install)
-    asyncio.run(install.service.remove("deepseek", **ADMIN))
-
-    assert asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))["action"] == "added"
-    assert _holders(install) == [("DEEPSEEK_API_KEY", True, ["beta", "deepseek-v4"], SAVED)]
-    assert asyncio.run(install.service.events())[0]["action"] == "added"
-    config = get_app_config()
-    assert ask(agent("beta", config)) == ANSWER
-    assert ask(agent("deepseek-v4", config)) == ANSWER
-    assert keys_asked(provider) == [SAVED, SAVED]
-    status = next(entry for entry in asyncio.run(install.service.status())["providers"] if entry["provider"] == "deepseek")
-    assert (status["product_key"], status["source"]) == ("set", "product")
-
-
-def test_put_joining_another_row_leaves_the_old_rows_other_models_on_the_old_value(install, provider):
-    _shared(install)
-    actor = company.Actor("admin-1", "admin")
-    (shared,) = install.company()
-    asyncio.run(company.change(get_session_factory(), shared, actor, "selection", models=[*shared.models, {"id": "deepseek-v4-pro"}]))
-    added = company.new_key("deepseek", "https://api.deepseek.com", actor, False)
-    asyncio.run(company.change(get_session_factory(), added, actor, "added", key=OTHER, models=[]))
-
-    assert asyncio.run(install.service.put("deepseek", OTHER, **ADMIN))["action"] == "replaced"
-    # Only the setting's row goes to the row holding OTHER; the model added by id stays with beta.
-    assert _holders(install) == sorted([("DEEPSEEK_API_KEY", True, ["deepseek-v4"], OTHER), (None, False, ["beta", "deepseek-v4-pro"], SAVED)], key=repr)
-    assert [key.id for key in install.company() if key.setting] == [added.id]
-    config = get_app_config()
-    assert ask(agent("beta", config)) == ANSWER
-    assert ask(agent("deepseek-v4", config)) == ANSWER
-    assert keys_asked(provider) == [SAVED, OTHER]
-
-
-def test_put_of_a_value_on_another_settings_row_is_refused(install, monkeypatch):
-    from app.gateway.provider_keys import service as service_module
-    from app.gateway.provider_keys.service import ProviderKeysRefused
-
-    _shared(install)
-    # A second setting whose rows name the same model provider.
-    monkeypatch.setattr(service_module, "setting_rows", lambda renderer, environ, variables, applying=True: {variable: {"deepseek": []} for variable in variables})
-    with pytest.raises(ProviderKeysRefused) as refused:
-        asyncio.run(install.service.put("moonshot", SAVED, **ADMIN))
-    assert refused.value.code == "duplicate"
-    assert _holders(install) == [("DEEPSEEK_API_KEY", True, ["deepseek-v4", "beta"], SAVED)]
-
-
-def _latest_events() -> dict[str, str]:
-    """The last action ``company_model_events`` records for each key id."""
-    return {event["id"]: event["action"] for event in reversed(asyncio.run(company.events(get_session_factory())))}
-
-
-def test_split_and_join_record_an_event_for_the_row_they_leave(install):
-    _shared(install)
-    asyncio.run(install.service.put("deepseek", REPLACED, **ADMIN))
-    (kept,) = [key for key in install.company() if key.setting is None]
-    (detached,) = [key for key in install.company() if key.setting is not None]
-    # The row beta stays on lost the setting's model.
-    assert _latest_events()[kept.id] == "selection"
-
-    asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
-    # The row with REPLACED went when the setting left it for beta's row.
-    assert _latest_events()[detached.id] == "removed"
-    assert [event["action"] for event in asyncio.run(install.service.events())] == ["replaced", "replaced", "added"]
 
 
 # ── a setting on a row an administrator added ─────────────────────────────────
@@ -1253,12 +1062,8 @@ def _admin_key(models=("deepseek-v4-pro",), first=False) -> str:
 
 
 def _joined(install: Install, path: str, first: bool = False) -> str:
-    """DEEPSEEK_API_KEY with SAVED put on the administrator's row: by a PUT, by the move, or by reopening an unreadable moved key."""
-    if path == "put":
-        install.start()
-        added = _admin_key(first=first)
-        asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
-    elif path == "move":
+    """Join a prior setting to an administrator's key during upgrade or recovery."""
+    if path == "move":
         install.save_key("deepseek", SAVED)
         added = _admin_key(first=first)
         install.start()
@@ -1275,96 +1080,40 @@ def _joined(install: Install, path: str, first: bool = False) -> str:
     return added
 
 
-def _served_by_id(config) -> str:
-    """The row that the administrator's model id serves."""
-    return next(row.name for row in config.rows() if row.model == "deepseek-v4-pro")
-
-
-@pytest.mark.parametrize("path", ["put", "move", "reopen"])
-def test_delete_leaves_models_the_setting_did_not_bring_on_their_row(install, provider, path):
+@pytest.mark.parametrize("path", ["move", "reopen"])
+def test_migrating_a_second_value_preserves_models_added_by_id(install, provider, path):
+    seeded(install, DEEPSEEK_API_KEY=SEED)
     added = _joined(install, path)
-    assert asyncio.run(install.service.remove("deepseek", **ADMIN))["action"] == "removed"
-
-    assert _holders(install) == [(None, False, ["deepseek-v4-pro"], SAVED)]
-    assert [key.id for key in install.company()] == [added]
-    config = get_app_config()
-    assert ask(agent(_served_by_id(config), config)) == ANSWER
-    assert keys_asked(provider) == [SAVED]
-
-
-@pytest.mark.parametrize("path", ["put", "move", "reopen"])
-def test_put_of_a_new_value_leaves_models_the_setting_did_not_bring_on_the_old_value(install, provider, path):
-    added = _joined(install, path)
-    assert asyncio.run(install.service.put("deepseek", REPLACED, **ADMIN))["action"] == "replaced"
+    install.save_key("deepseek", REPLACED)
+    install.start()
 
     assert _holders(install) == sorted([("DEEPSEEK_API_KEY", True, ["deepseek-v4"], REPLACED), (None, False, ["deepseek-v4-pro"], SAVED)], key=repr)
     assert [key.id for key in install.company() if key.setting is None] == [added]
     provider.refused = {REPLACED}
     config = get_app_config()
     assert ask(agent("deepseek-v4", config)) == ANSWER
-    assert keys_asked(provider) == [REPLACED, SAVED]
+    assert keys_asked(provider) == [REPLACED, SEED]
 
 
-def test_put_join_keeps_the_rows_added_by(install):
-    install.start()
-    added = _admin_key()
-    (before,) = install.company()
-    # The join, then the same value again.
-    for _ in range(2):
-        asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
-        (key,) = install.company()
-        assert (key.id, key.setting, key.first, key.added_at, key.added_by_id, key.added_by) == (added, "DEEPSEEK_API_KEY", True, before.added_at, "admin-1", "admin")
-
-
-@pytest.mark.parametrize("path", ["put", "move", "reopen"])
-@pytest.mark.parametrize("change", ["remove", "replace"])
-def test_release_puts_back_the_rows_own_first(install, path, change):
+@pytest.mark.parametrize("path", ["move", "reopen"])
+def test_release_puts_back_the_rows_own_first(install, path):
     added = _joined(install, path, first=True)
-    if change == "remove":
-        asyncio.run(install.service.remove("deepseek", **ADMIN))
-    else:
-        asyncio.run(install.service.put("deepseek", REPLACED, **ADMIN))
+    install.save_key("deepseek", REPLACED)
+    install.start()
 
     (own,) = [key for key in install.company() if key.id == added]
     assert (own.setting, own.first, [model["id"] for model in own.models]) == (None, True, ["deepseek-v4-pro"])
 
 
 def test_first_changed_on_a_joined_row_is_what_release_puts_back(install):
-    added = _joined(install, "put", first=False)
+    added = _joined(install, "move", first=False)
     (row,) = install.company()
     # The administrator marks the joined key used first on the company keys screen.
     asyncio.run(company.change(get_session_factory(), row, company.Actor("admin-1", "admin"), "first", first=True))
-    asyncio.run(install.service.remove("deepseek", **ADMIN))
-
-    (own,) = install.company()
+    install.save_key("deepseek", REPLACED)
+    install.start()
+    (own,) = [key for key in install.company() if key.id == added]
     assert (own.id, own.setting, own.first) == (added, None, True)
-
-
-def test_delete_after_an_older_gateway_write_clears_both_stores(install):
-    install.save_key("deepseek", SAVED)
-    install.start()
-    # A Gateway still on the earlier release saves another value after this one started.
-    asyncio.run(install.earlier().put("deepseek", REPLACED, **ADMIN))
-    assert install.earlier_rows() == {"DEEPSEEK_API_KEY"} and len(install.company()) == 1
-
-    assert asyncio.run(install.service.remove("deepseek", **ADMIN))["action"] == "removed"
-    assert install.earlier_rows() == set() and install.company() == []
-    assert _status(install, "DEEPSEEK_API_KEY") == ("absent", "none")
-    # One removal, one history line, though each store records its own.
-    events = [(event["variable"], event["action"]) for event in asyncio.run(install.service.events())]
-    assert events[:2] == [("DEEPSEEK_API_KEY", "removed"), ("DEEPSEEK_API_KEY", "added")]
-
-
-def test_history_shows_one_line_per_change_of_a_two_provider_setting(install):
-    # Another model stays on, and is the default, so Provider keys may remove this one.
-    seeded(install, DEEPSEEK_API_KEY=SEED)
-    install.start()
-    asyncio.run(install.service.put("volcengine", SAVED, **ADMIN))
-    asyncio.run(install.service.put("volcengine", REPLACED, **ADMIN))
-    asyncio.run(install.service.remove("volcengine", **ADMIN))
-
-    events = asyncio.run(install.service.events())
-    assert [(event["variable"], event["action"]) for event in events] == [("VOLCENGINE_API_KEY", "removed"), ("VOLCENGINE_API_KEY", "replaced"), ("VOLCENGINE_API_KEY", "added")]
 
 
 # ── without HARTMESH_PROVIDER_KEYS_SECRET ─────────────────────────────────────
@@ -1382,10 +1131,9 @@ def test_no_secret_keeps_saved_models_file(install, provider):
     assert names(config) == ["alpha"]
     assert ask(agent("alpha", config)) == ANSWER
     assert keys_asked(provider) == [SAVED]
-    # Adding is refused: under "Provider keys" as on the company's own routes.
     with pytest.raises(ProviderKeysRefused) as refused:
         asyncio.run(install.service.put("deepseek", OTHER, **ADMIN))
-    assert refused.value.code == "no_wrapping_key"
+    assert refused.value.code == "moved"
     with pytest.raises(company.Conflict, match="secret"):
         asyncio.run(company.change(get_session_factory(), company.new_key("deepseek", "https://api.deepseek.com", company.Actor("admin-1", "admin"), False), company.Actor("admin-1", "admin"), "added", key=OTHER, models=[]))
     assert install.company() == []
@@ -1431,12 +1179,11 @@ def test_cn_models_without_secret_reports_the_unmoved_stores(install, command):
     assert f"Not moved: saved model alpha: {WRAPPING_KEY_ENV} is not set, and the Gateway start after it is set moves it." in lines
     assert "Until then the saved-models file still serves its models." in lines
     assert SAVED not in report and OTHER not in report
-    # Saving a new value for the key that stayed says the secret is missing.
     from app.gateway.provider_keys.service import ProviderKeysRefused
 
     with pytest.raises(ProviderKeysRefused) as refused:
         asyncio.run(install.service.put("deepseek", REPLACED, **ADMIN))
-    assert refused.value.code == "no_wrapping_key"
+    assert refused.value.code == "moved"
 
 
 def test_cn_models_reports_pre_move_backups(install, command):
@@ -1616,14 +1363,8 @@ def test_cn_models_reports_a_row_the_moved_key_lacks(install, command, capsys):
     states = {line.split(" (", 1)[0]: line.rsplit(") ", 1)[1] for line in running if line.startswith(("deepseek-v4 (", "deepseek-added ("))}
     assert states == {
         "deepseek-v4": "DEEPSEEK_API_KEY is one of the company's keys",
-        "deepseek-added": "not served: the company's key for DEEPSEEK_API_KEY does not include this row; set that key again under Provider keys to include it",
+        "deepseek-added": "not served: the company's key for DEEPSEEK_API_KEY does not include this row; review the selected models in AI models",
     }
-
-    # Set again under Provider keys, the key carries this release's rows.
-    install.start()
-    assert asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))["action"] == "replaced"
-    (key,) = install.company()
-    assert [model["name"] for model in key.models] == ["deepseek-v4", "deepseek-added"]
 
 
 def test_cn_models_reach_uses_the_moved_key(install, command, capsys, monkeypatch):

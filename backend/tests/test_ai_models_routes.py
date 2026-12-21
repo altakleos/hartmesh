@@ -20,9 +20,8 @@ from test_company_model_keys import remote as remote
 from test_migration_0059_synths import template as template
 from test_move_saved_keys import command as command
 from test_move_saved_keys import install as install
-from test_move_saved_keys import provider  # noqa: F401 - fixture
-from test_provider_key_routes_after_the_move import SAVED, keys, started
-from test_provider_keys_routes import SEED, _admin, _csrf, _person, _put, gateway  # noqa: F401 - fixture
+from test_provider_key_routes_after_the_move import keys, started
+from test_provider_keys_routes import SEED, _admin, _csrf, _person, gateway  # noqa: F401 - fixture
 
 from app.gateway.provider_keys import company, model_checks
 from app.gateway.provider_keys import key_states as store
@@ -427,18 +426,13 @@ def test_company_key_check_says_which_models_are_switched_off(admin, remote):  #
 # ── "Provider keys" ───────────────────────────────────────────────────────────
 
 
-def test_provider_keys_route_refuses_the_defaults_only_key_as_409(admin, provider):  # noqa: F811
-    assert _put(admin, "deepseek", {"key": SAVED}).status_code == 200
-    # ``_put`` sets a fresh CSRF cookie.
-    admin.headers.update(_csrf(admin))
-    assert admin.put(ROOT + "/default", json={"name": "deepseek-v4", "company_pays": True}).status_code == 200
-    removal = admin.delete("/api/provider-keys/deepseek")
-    assert (removal.status_code, removal.json()["detail"]["code"]) == (409, "default")
+def test_legacy_deletion_cannot_remove_the_only_key(admin, monkeypatch):
+    key_id = _only_key(admin, monkeypatch)
     for name in rows(admin)[1:]:
-        assert admin.put(ROOT + "/switch", json={"name": name, "on": False}).status_code == 200
-    removal = admin.delete("/api/provider-keys/deepseek")
-    assert (removal.status_code, removal.json()["detail"]["code"]) == (409, "last_model")
-    assert SAVED not in removal.text and len(keys()) == 1
+        assert admin.put(ROOT + "/switch", json={"name": name, "on": False}).is_success
+    removal = admin.delete("/api/provider-keys/openai")
+    assert (removal.status_code, removal.json()["detail"]["code"]) == (409, "moved")
+    assert [key.id for key in keys()] == [key_id]
 
 
 def test_limit_reports_the_key_covering_the_same_model(admin, remote):

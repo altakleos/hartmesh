@@ -2837,7 +2837,6 @@ export interface Translations {
       loading: string;
       loadError: string;
       retry: string;
-      groupModels: string;
       groupTools: string;
       sourceProduct: string;
       sourceEnvironment: string;
@@ -2849,7 +2848,6 @@ export interface Translations {
       refusalNoWrappingKey: string;
       refusalWrappingKeyInvalid: string;
       refusalOperatorModelFile: string;
-      refusalDuplicate: string;
       refusalUnknownProvider: string;
       renderRefused: string;
       removeConfirm: string;
@@ -2863,16 +2861,7 @@ export interface Translations {
       cancel: string;
       keyLabel: string;
       keyPlaceholder: string;
-      test: string;
-      testing: string;
-      testHint: string;
-      testAccepted: string;
-      testRejected: string;
-      testInconclusive: string;
-      testTimeout: string;
-      testRateLimited: string;
       testNotTestable: string;
-      testError: string;
       saved: string;
       removedToEnvironment: string;
       removedToNone: string;

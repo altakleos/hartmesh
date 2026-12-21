@@ -558,61 +558,6 @@ def test_describe_carries_the_row_version(install):  # noqa: F811
     assert company.describe(key_row(install, one), company.cipher(), {})["version"] == 2
 
 
-# ── the routes of "Provider keys" ─────────────────────────────────────────────
-
-
-def test_provider_keys_refuse_emptying_the_list(install, caplog):  # noqa: F811
-    from app.gateway.provider_keys.service import ProviderKeysRefused
-
-    install.start()
-    asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
-    assert names() == ["deepseek-v4"]
-    with caplog.at_level(logging.WARNING, logger="app.gateway.provider_keys.service"), pytest.raises(ProviderKeysRefused) as caught:
-        asyncio.run(install.service.remove("deepseek", **ADMIN))
-    assert (caught.value.code, caught.value.status) == ("last_model", 409)
-    assert "confirm" not in caught.value.message.lower()
-    assert "AI models" in caught.value.message
-    (key,) = install.company()
-    assert names() == ["deepseek-v4"]
-    (line,) = [record.getMessage() for record in caplog.records if record.name == "app.gateway.provider_keys.service" and "refused" in record.getMessage()]
-    assert key.id in line and "last_model" in line and SAVED not in caplog.text
-
-
-def test_provider_keys_removal_of_the_defaults_only_key_is_refused_as_default(install):  # noqa: F811
-    from app.gateway.provider_keys.service import ProviderKeysRefused
-
-    install.start()
-    asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
-    add_key("deepseek-v4-flash")
-    assert get_app_config().default_row() == "deepseek-v4"
-    with pytest.raises(ProviderKeysRefused) as caught:
-        asyncio.run(install.service.remove("deepseek", **ADMIN))
-    assert (caught.value.code, caught.value.status) == ("default", 409)
-    choose(FLASH)
-    assert asyncio.run(install.service.remove("deepseek", **ADMIN))["action"] == "removed"
-
-
-def test_provider_keys_setting_a_key_maps_the_guards_refusal(install, monkeypatch, caplog):  # noqa: F811
-    from app.gateway.provider_keys import model_choices
-    from app.gateway.provider_keys.service import ProviderKeysRefused
-
-    install.start()
-    asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
-    (before,) = install.company()
-
-    async def refuse(*args, **kwargs):
-        raise company.Conflict("default")
-
-    monkeypatch.setattr(model_choices, "keep_default", refuse)
-    with caplog.at_level(logging.WARNING, logger="app.gateway.provider_keys.service"), pytest.raises(ProviderKeysRefused) as caught:
-        asyncio.run(install.service.put("deepseek", SECOND, **ADMIN))
-    assert (caught.value.code, caught.value.status) == ("default", 409)
-    (after,) = install.company()
-    assert (after.ciphertext, after.version) == (before.ciphertext, before.version)
-    assert "change" in caught.value.message.lower() and "default" in caught.value.message.lower()
-    assert before.id in caplog.text and SECOND not in caplog.text and SAVED not in caplog.text
-
-
 # ── no wrapping secret ────────────────────────────────────────────────────────
 
 
@@ -645,19 +590,24 @@ def test_without_the_secret_nothing_is_converted_and_choices_still_work(install,
     assert f"deepseek-v4: off, switched off by admin on {day}" in report["choices"]
 
 
-def test_without_the_secret_a_provider_keys_removal_is_not_refused(install):  # noqa: F811
+def test_without_the_secret_delete_still_removes_unmigrated_keys(install):  # noqa: F811
     install.save_key("deepseek", SAVED)
-    install.start()
-    (key,) = install.company()
-    assert key.setting == "DEEPSEEK_API_KEY" and names() == ["deepseek-v4"]
     install.monkeypatch.delenv(WRAPPING_KEY_ENV)
     install.start()
-    # Nothing is held without the secret, so the removal takes nothing from the list.
+    assert install.earlier_rows() == {"DEEPSEEK_API_KEY"}
     assert asyncio.run(install.service.remove("deepseek", **ADMIN))["action"] == "removed"
-    assert install.company() == []
+    assert not install.company() and not install.earlier_rows()
 
 
 # ── a setting joining or leaving a key renames the rows it serves ────────────
+
+
+def _restart_with_setting(install, value):  # noqa: F811
+    if value is None:
+        install.seed.pop("DEEPSEEK_API_KEY")
+    else:
+        seeded(install, DEEPSEEK_API_KEY=value)
+    install.start()
 
 
 def test_a_setting_joining_the_only_key_renames_its_row_and_is_not_refused(install):  # noqa: F811
@@ -665,10 +615,10 @@ def test_a_setting_joining_the_only_key_renames_its_row_and_is_not_refused(insta
     add_key("deepseek-v4-pro", key=SAVED)
     assert names() == [PRO] and get_app_config().default_row() == PRO
     # The setting's row serves the same model under the setting's own name: nothing could be chosen before.
-    asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
+    _restart_with_setting(install, SAVED)
     assert names() == ["deepseek-v4"] and get_app_config().default_row() == "deepseek-v4"
     # Leaving gives the row its earlier name back.
-    asyncio.run(install.service.remove("deepseek", **ADMIN))
+    _restart_with_setting(install, None)
     assert names() == [PRO] and get_app_config().default_row() == PRO
 
 
@@ -682,26 +632,26 @@ def test_a_chosen_default_follows_its_model_when_a_setting_renames_its_row(insta
     add_key("deepseek-v4-pro", key=SAVED)
     choose(PRO)
     # The setting's row is the same model under the lists' name: the default is still the one chosen.
-    asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
+    _restart_with_setting(install, SAVED)
     facts = get_app_config().default_facts()
     assert (facts.name, facts.source, facts.by) == ("deepseek-v4", "administrator", "admin")
-    asyncio.run(install.service.remove("deepseek", **ADMIN))
+    _restart_with_setting(install, None)
     facts = get_app_config().default_facts()
     assert (facts.name, facts.source) == (PRO, "administrator")
 
 
-@pytest.mark.parametrize("rename", ["same value", "another value", "restart with the provider's key"])
+@pytest.mark.parametrize("rename", ["same value", "another value", "migrated"])
 def test_a_switched_off_model_stays_off_under_the_name_its_row_takes(install, rename):  # noqa: F811
     seeded(install, MOONSHOT_API_KEY=SEED)
     install.start()
     add_key("deepseek-v4-pro", key=SAVED)
     switch(PRO, False)
     if rename == "same value":
-        asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
+        _restart_with_setting(install, SAVED)
     elif rename == "another value":
-        asyncio.run(install.service.put("deepseek", SECOND, **ADMIN))
+        _restart_with_setting(install, SECOND)
     else:
-        seeded(install, MOONSHOT_API_KEY=SEED, DEEPSEEK_API_KEY=SEED)
+        install.save_key("deepseek", SAVED)
         install.start()
     assert names() == ["kimi-k3.1-pro"] and off_rows() == ["deepseek-v4"]
     # The switch keeps the name it was made under, and its maker.
@@ -713,9 +663,9 @@ def test_a_row_switched_off_under_a_settings_name_stays_off_when_the_setting_lea
     seeded(install, MOONSHOT_API_KEY=SEED)
     install.start()
     add_key("deepseek-v4-pro", key=SAVED)
-    asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
+    _restart_with_setting(install, SAVED)
     switch("deepseek-v4", False)
-    asyncio.run(install.service.remove("deepseek", **ADMIN))
+    _restart_with_setting(install, None)
     assert names() == ["kimi-k3.1-pro"] and off_rows() == [PRO]
 
 
@@ -724,11 +674,11 @@ def test_switching_a_renamed_row_on_takes_over_its_switch(install):  # noqa: F81
     install.start()
     add_key("deepseek-v4-pro", key=SAVED)
     switch(PRO, False)
-    asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
+    _restart_with_setting(install, SAVED)
     assert switch("deepseek-v4", True, COLLEAGUE)["on"] is True
     assert off_rows() == [] and [(row.name, row.off) for row in stored(install, tables()[0])] == [("deepseek-v4", False)]
     # Back under its earlier name, the model is still on.
-    asyncio.run(install.service.remove("deepseek", **ADMIN))
+    _restart_with_setting(install, None)
     assert names() == ["kimi-k3.1-pro", PRO] and off_rows() == []
 
 
@@ -802,25 +752,6 @@ def test_a_company_key_removed_while_the_merge_fails_is_removed(install, failing
     failing_merge()
     remove(install, one)
     assert install.company() == [] and logged_class_only(caplog)
-
-
-@pytest.mark.parametrize("act", ["put", "remove"])
-def test_a_provider_key_changed_while_the_merge_fails_is_changed(install, failing_merge, caplog, act):  # noqa: F811
-    seeded(install, MOONSHOT_API_KEY=SEED)
-    install.start()
-    add_key("deepseek-v4-pro", key=SAVED)
-    if act == "remove":
-        asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
-    failing_merge()
-    if act == "put":
-        asyncio.run(install.service.put("deepseek", SECOND, **ADMIN))
-    else:
-        asyncio.run(install.service.remove("deepseek", **ADMIN))
-    assert logged_class_only(caplog)
-    # The change is stored: the setting's key is the new value, or gone.
-    wrapper = company.cipher()
-    setting_keys = [company.read_key(key, wrapper).key for key in install.company() if key.setting == "DEEPSEEK_API_KEY"]
-    assert setting_keys == ([SECOND] if act == "put" else [])
 
 
 # ── racing writers ────────────────────────────────────────────────────────────

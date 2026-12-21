@@ -147,22 +147,8 @@ async def repository(tmp_path: Path):
         await close_engine()
 
 
-class _RecordingProbe:
-    def __init__(self, outcome: ProbeOutcome = ProbeOutcome("accepted")) -> None:
-        self.outcome = outcome
-        self.entries: list[dict[str, Any]] = []
-        self.keys: list[str] = []
-
-    async def __call__(self, entry, key: str) -> ProbeOutcome:
-        self.entries.append(dict(entry))
-        self.keys.append(key)
-        return self.outcome
-
-
-def _service(repository, environ, probe) -> ProviderKeyService:
-    from app.gateway.provider_keys.profile import ProfileRenderer
-
-    return ProviderKeyService(renderer=ProfileRenderer.from_environ(environ), repository=repository, environ=environ, probe=probe)
+def _service(repository, environ) -> ProviderKeyService:
+    return ProviderKeyService.from_environ(repository, environ=environ)
 
 
 # ── the probe: the client a run would build, asked one question ──────────────
@@ -279,108 +265,82 @@ def test_only_the_providers_own_reference_is_replaced() -> None:
     assert with_key(entry, "ACME_API_KEY", GOOD) == {"api_key": GOOD, "base_url": "https://api.acme.invalid/$ACME_API_KEY", "other": "$OTHER_API_KEY", "nested": {"token": GOOD}, "list": [GOOD, 3]}
 
 
-# ── the service: which client, and what a test leaves behind ─────────────────
+# ── the service: unsupported checks and refusals ─────────────────
 
 
 @pytest.mark.asyncio
-async def test_a_model_provider_is_asked_with_the_catalogs_first_model_and_the_candidate_key(environ, repository) -> None:
-    probe = _RecordingProbe()
-    service = _service(repository, environ, probe)
-    catalog_entry = yaml.safe_load((PROFILE / "providers" / "models" / "20-anthropic.yaml").read_text(encoding="utf-8"))["models"][0]
+async def test_a_search_provider_is_reported_as_not_testable_without_being_called(environ, repository) -> None:
+    service = _service(repository, environ)
 
-    answer = await service.check("anthropic", GOOD)
+    answer = await service.check("tavily", GOOD)
 
-    assert answer == {"provider": "anthropic", "kind": "models", "result": "accepted", "reason": None, "model": catalog_entry["name"]}
-    assert probe.entries == [{**catalog_entry, "api_key": GOOD}]
-    assert probe.keys == [GOOD]
+    assert answer == {"provider": "tavily", "kind": "tools", "result": "not_testable", "reason": None, "model": None}
 
 
 @pytest.mark.asyncio
 async def test_a_test_stores_nothing_applies_nothing_and_does_not_answer_with_the_key(environ, repository, caplog: pytest.LogCaptureFixture) -> None:
     from deerflow.config.app_config import get_app_config
 
-    service = _service(repository, environ, _RecordingProbe(ProbeOutcome("rejected")))
+    service = _service(repository, environ)
     base = Path(environ["DEER_FLOW_CONFIG_PATH"])
     before = (base.read_bytes(), dict(environ), [model.name for model in get_app_config().models])
 
     with caplog.at_level(logging.DEBUG):
-        answer = await service.check("anthropic", BAD)
+        answer = await service.check("tavily", BAD)
+        with pytest.raises(ProviderKeysRefused) as refusal:
+            await service.check("anthropic", BAD)
 
-    assert answer["result"] == "rejected"
+    assert answer["result"] == "not_testable"
+    assert refusal.value.code == "moved" and BAD not in str(refusal.value)
     assert BAD not in str(answer) and BAD not in caplog.text
     assert await repository.stored() == {} and await repository.events() == []
     assert (base.read_bytes(), dict(environ), [model.name for model in get_app_config().models]) == before
     assert not base.with_name("config.effective.yaml").exists()
-    assert "ANTHROPIC_API_KEY" not in environ
+    assert "TAVILY_API_KEY" not in environ and "ANTHROPIC_API_KEY" not in environ
 
 
 @pytest.mark.asyncio
-async def test_an_inconclusive_test_says_why_in_fixed_words(environ, repository) -> None:
-    service = _service(repository, environ, _RecordingProbe(ProbeOutcome("inconclusive", "http_429")))
-
-    answer = await service.check("openai", GOOD)
-
-    assert (answer["result"], answer["reason"]) == ("inconclusive", "http_429")
-
-
-@pytest.mark.asyncio
-async def test_a_search_provider_is_reported_as_not_testable_without_being_called(environ, repository) -> None:
-    probe = _RecordingProbe()
-    service = _service(repository, environ, probe)
-
-    answer = await service.check("tavily", GOOD)
-
-    assert answer == {"provider": "tavily", "kind": "tools", "result": "not_testable", "reason": None, "model": None}
-    assert probe.entries == []
-
-
-@pytest.mark.asyncio
-async def test_every_model_provider_in_the_catalog_has_a_model_to_ask(environ, repository) -> None:
-    probe = _RecordingProbe()
-    service = _service(repository, environ, probe)
-    model_providers = [provider["provider"] for provider in (await service.status())["providers"] if provider["kind"] == "models"]
-
-    for provider in model_providers:
-        assert (await service.check(provider, GOOD))["result"] == "accepted", provider
-
-    assert len(probe.entries) == len(model_providers) > 0
-    # No entry reaches a client still carrying a reference in place of the key.
-    for entry in probe.entries:
-        assert GOOD in entry.values(), entry["name"]
+async def test_each_profile_model_setting_refuses_check_and_save(environ, repository) -> None:
+    service = _service(repository, environ)
+    models = [item.id for item in service._renderer.providers if item.kind == "models"]
+    assert models
+    for provider in models:
+        with pytest.raises(ProviderKeysRefused, match="AI models"):
+            await service.check(provider, GOOD)
+        with pytest.raises(ProviderKeysRefused, match="AI models"):
+            await service.put(provider, GOOD, actor_id="one", actor_email=None)
+    assert not await repository.stored()
+    assert not await repository.events()
 
 
 @pytest.mark.asyncio
 async def test_a_test_is_refused_for_an_unknown_provider_and_a_key_that_is_not_one_token(environ, repository) -> None:
-    probe = _RecordingProbe()
-    service = _service(repository, environ, probe)
+    service = _service(repository, environ)
 
     with pytest.raises(ProviderKeysRefused) as unknown:
         await service.check("acme", GOOD)
     with pytest.raises(ProviderKeysRefused) as invalid:
-        await service.check("openai", "two words")
+        await service.check("tavily", "two words")
 
     assert (unknown.value.code, unknown.value.status) == ("unknown_provider", 404)
     assert (invalid.value.code, invalid.value.status) == ("key_invalid", 422)
-    assert probe.entries == []
 
 
 @pytest.mark.asyncio
 async def test_a_test_is_refused_where_the_deployer_curates_the_models(environ, repository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    probe = _RecordingProbe()
-    service = _service(repository, environ, probe)
+    service = _service(repository, environ)
     monkeypatch.setenv("HARTMESH_MODELS_FILE", str(tmp_path / "models.yaml"))
 
     with pytest.raises(ProviderKeysRefused) as refused:
-        await service.check("openai", GOOD)
+        await service.check("tavily", GOOD)
 
     assert refused.value.code == "operator_model_file"
-    assert probe.entries == []
 
 
 @pytest.mark.asyncio
-async def test_a_key_can_be_tested_where_none_can_be_stored(environ, repository, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_search_check_does_not_require_a_wrapping_key(environ, repository, monkeypatch: pytest.MonkeyPatch) -> None:
     """No wrapping key refuses a write, because a write stores; a test stores nothing."""
     monkeypatch.delenv(WRAPPING_KEY_ENV)
-    service = _service(repository, environ, _RecordingProbe())
+    service = _service(repository, environ)
 
-    assert (await service.check("openai", GOOD))["result"] == "accepted"
+    assert (await service.check("tavily", GOOD))["result"] == "not_testable"

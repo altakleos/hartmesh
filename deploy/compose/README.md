@@ -4320,8 +4320,8 @@ While Telegram is off, bots say nothing, not even that they are off, because a b
 Bot tokens are rewrapped with provider keys, in one rotation (§ "Provider keys in the product", "Rotating the secret").
 
 1. Start the stack with the new value in `HARTMESH_PROVIDER_KEYS_SECRET` and the old one in `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS`. At start the Gateway opens each token under either and stores it again under the new one.
-2. `tb status` must print `"tokens": {"current": 12, "previous": 0, "unreadable": 0}` and the provider-keys command `wrapped_with: current` for every stored key.
-3. Only then start again without the previous value.
+2. Check that `tb status` counts every token as current and shows zero previous and unreadable tokens.
+3. Complete the other rotation checks under § "Provider keys in the product" before starting again without the previous value.
 
 A start with the new value and without the previous one leaves every token unreadable (`"unreadable": 12`) and nothing lost: start again with both. Bot tokens are rewrapped only by a start whose line reads `telegram: on`. While Telegram is off or paused, `tokens.previous` stays above 0: keep `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS` until a start with Telegram on has brought it to 0. Rotating this secret does not replace any bot's token at Telegram; only a bot's owner can do that.
 
@@ -5774,8 +5774,7 @@ can be taken out. Removing a company key, or unticking its models, is
 refused while it is the only way to the default and other models stay
 in the list: make another model the default first. When it would leave
 every model off, the company keys request must carry the acknowledgement
-(`DELETE ...?last_model=1`, or `"last_model": true` with the models), and
-"Provider keys" refuses it.
+(`DELETE ...?last_model=1`, or `"last_model": true` with the models).
 
 A saved model an earlier release left disabled moves as a model taken out
 of the list, unless the model lists name it; `cn models` credits that to the
@@ -5818,13 +5817,14 @@ from the configuration, the Gateway moves into the company model key store:
   saved-models file, so their keys are not sealed under a secret that may be
   the wrong one, and `cn models` says so. If the upgrade started with the
   wrong secret, start again with the one the keys were sealed under as
-  `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS` (or remove that key: under Provider
-  keys for a setting's key, under the company keys otherwise); the next start
-  moves them.
+  `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS` to let the next start finish the
+  move. To deliberately discard an obsolete company key, open **AI models**.
+  For a search key, open **Web search**. Only a model key still
+  in the old store needs the DELETE endpoint described below.
 
 A key or saved model whose provider this installation's catalogue no longer
 describes is not moved: the key stays under Provider keys, where it can be
-removed but not replaced (`409 unknown_provider`), and the model stays in the
+removed by API but not replaced (`409 moved`), and the model stays in the
 saved-models file. So does a saved model this release cannot build; the
 Gateway log names it. A setting whose value is already another setting's
 company key at one of its providers stays under Provider keys too, as a
@@ -5847,29 +5847,21 @@ Provider keys row it changes or removes while the move writes rolls the whole
 transaction back, and the next start moves what is stored then.
 
 **Without the secret nothing moves.** The saved-models file keeps serving its
-models, and no model key can be added, under Provider keys or the company keys,
+models, and no model key can be added
 until the secret is set. The saved-models routes answer `409
 saved_models_moved` to every save and import in that state too. The next start
 with the secret moves what the list above moves.
 
-**After the move,** Settings → Provider keys still sets, replaces and removes
-a model provider's key: it is then one of the company's keys, used first, and
-the page's history shows those changes and the ones made before the move.
-That key can carry more than the setting's own models: a saved model of the
-same value, or a model an administrator added to it under the company keys.
-Replacing or removing it changes only the setting's models; every other model
-keeps its value, on a key no setting stands for, deleted only when nothing is
-left on it. A value that is already a company key at that provider joins that
-key: it keeps who added it, takes the setting and its models, and is used
-first as a whole, its other models included; when the setting leaves, the key
-gets back its own used-first mark, or the one an administrator gave it since.
-The move, and a later start that reads an unreadable key again, also join
-equal keys and keep who added the key; there the key becomes used first only
-if the moved key was. Removing a key under Provider keys also removes one a
-Gateway still on the earlier release saved there after the move. Where `HARTMESH_MODELS_FILE` leaves
-model keys to the provider (a file in the earlier form, or one with
-`company_keys: {allowed: false}`), it refuses as before. `PUT
-/api/managed-models` and `POST /api/managed-models/import` refuse every
+**After upgrading**, open **Settings → AI models** to manage company
+credentials. For a model setting, the previous PUT and test endpoints
+return `409 moved`. DELETE on `/api/provider-keys/{provider}` returns
+that conflict too, unless a row remains in `provider_keys`. In that case,
+an administrator can remove the leftover value without changing any
+company key. The original audit log remains available through
+`/api/provider-keys/events`. Changes to company keys appear separately
+at `/api/company-model-keys/events`.
+
+`PUT /api/managed-models` and `POST /api/managed-models/import` refuse every
 save, edit and import with `409 saved_models_moved`; listing saved models,
 testing a connection and discovering models still answer.
 
@@ -5896,7 +5888,7 @@ installation no longer keeps what the move took in the form the earlier
 release stored it in, and the copy taken before the upgrade does. A row that the company's key for its setting carries says so,
 and `cn models reach SETTING` lists what that key reaches. A row a later
 release adds for that setting is not served by the moved key: `cn models` says
-so, and setting the key again under Provider keys includes it.
+so. Review the selected models in **AI models**.
 
 `cn models` also lists, under `states`, each key or model the Gateway holds in
 a state (at its limit, refused, not answering, no longer offered) with the time
@@ -6413,19 +6405,12 @@ that answer comes from the provider, on the first message.
 
 ### Provider keys in the product
 
-**Model keys after the move.** After the move, a model provider's key set
-here is one of the company's keys
-(§ "Keys and models an earlier release saved"): it is kept in
-`company_model_keys`, recorded in `company_model_events`, and applied
-without re-rendering the configuration. What follows still describes search
-keys, and model keys until the move has run.
+Administrators manage search and fetch credentials from
+**Settings → AI models → Web search**. These are the tools under
+`providers/tools/`. See “Keys and models an earlier release saved”
+for model credentials.
 
-The key in `.env` is where a tenant starts. An administrator can add,
-replace or remove the key of any provider in the catalog above -- the eleven
-model providers under `providers/models/` and the nine search and fetch
-providers under `providers/tools/` -- from **Settings → Account → Provider keys**, so
-the company rotates its own key or changes provider without anyone editing
-`.env`. **With no key set in the product, nothing changes**: the Gateway
+**With no key set in the product, nothing changes**: the Gateway
 serves the `config.yaml` `gateway/run.sh` rendered, writes no second file,
 and `.env` is the only source of keys, exactly as before.
 
@@ -6444,11 +6429,10 @@ built from the configuration. So it keeps winning:
 
 **How a change takes effect, without a restart.** The config loader and the
 search tools read keys from the Gateway's process environment
-(`api_key: $OPENAI_API_KEY`). On every change, and at start, the Gateway
+(`api_key: $TAVILY_API_KEY`). On every change, and at start, the Gateway
 puts the product's keys into that environment, over the `.env` values, and
 renders the configuration again with this profile's own
-`gateway/render_config.py` -- so a provider that had no key gains its
-models and one whose key is gone loses them, by the same rules as `.env`.
+`gateway/render_config.py` -- so tool selection follows the same rules as `.env`.
 The result goes to `home/config.effective.yaml` beside `home/config.yaml`,
 and the Gateway points its own `DEER_FLOW_CONFIG_PATH` at it and reloads.
 `home/config.yaml` stays what `.env` alone renders, so every command run
@@ -6459,7 +6443,7 @@ key, and so does a search tool's next call, since the search tools read their
 variable when they are called.
 
 **Nothing reads a key back.** The key is write-only: the page, every route
-(`GET /api/provider-keys` shows each provider's source, whether a key is
+(`GET /api/provider-keys` shows each search provider's source, whether a key is
 set and when and by whom it last changed), every error and every log line
 leave it out. A write is refused unless it comes from an administrator's
 interactive session; a personal access token is refused even for reading.
@@ -6472,7 +6456,7 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   sh -c 'cd /app/backend && PYTHONPATH=. uv run --no-sync python -m app.gateway.provider_keys.status'
 ```
 
-prints one JSON document: every catalog provider with `source` --
+reports search and fetch settings in JSON with `source` --
 `product`, `environment` or `none` -- plus `product_key` (`absent`, `set`,
 or `unreadable`), `wrapped_with` (`current` or `previous`), `changed_at`
 and `changed_by`, and `refusal`, the reason an administrator cannot set
@@ -6483,11 +6467,12 @@ not carry it) or `invalid` (one shorter than 32 characters). `absent` or
 is what is missing; `set` beside one means the secret is not the one it was
 stored under. It never prints a key. It exits `1` with
 `error` and `message` when it cannot answer; the document is the answer
-either way. `environment` means the `.env` key is in use; once a provider
-says `product`, the `.env` copy of its key is no longer used and can be
-deleted. The `render_config: wrote ... provider keys found: ...` start line
-is still the `.env` view alone; the line after it, `provider keys: set in
-the product for ...`, and this command give what the Gateway actually uses.
+either way. For a version 2 `HARTMESH_MODELS_FILE`, read `source` from
+the running Gateway's `GET /api/provider-keys`. The command can report
+the environment even when that Gateway is applying a saved key. Its
+`product_key` and `wrapped_with` still describe the stored row. The
+`render_config: wrote ... provider keys found: ...` start line is the
+`.env` view alone.
 
 **At rest.** A key set in the product is stored in PostgreSQL
 (`provider_keys`), Fernet-encrypted (AES-128-CBC with HMAC-SHA256) under a
@@ -6515,16 +6500,29 @@ every stored key, and the only remedy is setting each key again.
 
 **Rotating the secret.** Start the stack with the new value in
 `HARTMESH_PROVIDER_KEYS_SECRET` and the old one in
-`HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS`. The Gateway reads under either and
-rewraps every stored key under the new one at start; when the command shows
-`wrapped_with: current` for every stored key, drop the previous value. A
-start with the new value and without the previous one leaves every stored
-key `unreadable` with `wrapping_key: "set"`; start again with both. Bot
-tokens are rewrapped at the same start, when its line reads `telegram: on`;
-`python -m app.telegram_bots.cli status` shows `tokens.previous` 0 when they
-are. A start with Telegram off or paused rewraps none: keep
-`HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS` until a start with Telegram on has
-brought `tokens.previous` to 0. Connection credentials are rewrapped at Gateway startup. Check that `cn status` shows zero previous and unreadable values before retiring the old secret.
+`HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS`. Keep both values in place while
+checking each store after a successful Gateway start.
+
+- For search and fetch, the command above must show `wrapping_key: set`
+  and `wrapped_with: current` for every stored key.
+- For models, check `company_keys` in `cn models`. Startup rewraps readable
+  company keys. Resolve any secret warning, unreadable key or entry marked
+  `Not moved` before retiring the old value. This report can read with
+  either secret and does not identify which one opened a key.
+- Check the old store as well. Compare the variable names from
+  `SELECT variable FROM provider_keys` with the search and fetch keys
+  reported as current. Account for every row. A model key left here
+  is missing from the search report. Startup only rewraps keys in this
+  table when their settings belong to the active profile and it applies
+  stored keys. Keep the previous value until any remaining keys have
+  moved or you have verified their recovery under the new secret.
+- Check that `cn status` reports zero previous and unreadable connection
+  credentials. For Telegram, check the same counts in `tb status`.
+  Bot tokens are rewrapped only on a start that logs `telegram: on`.
+
+Once all checks pass, start again without the previous value and repeat
+the checks. If a key is unreadable, restore both values and start again.
+Keep a secure copy of the old secret for backups made under it.
 
 **The record.** Every add, replace and remove is kept in
 `provider_key_events` -- which provider, which action, the administrator's
@@ -6535,15 +6533,9 @@ id and address, when -- and shown under the list (`GET
 unknown_provider`); a body that is anything but `{"key": "..."}`, so there
 is no way to supply a base URL or a model entry here (those belong in
 `HARTMESH_MODELS_FILE`); a key that is not one printable token. With
-`HARTMESH_MODELS_FILE` set the deployer curates the models, so every write
-is refused; after the move, only where that file leaves model keys to the
-provider (the earlier form, or `company_keys: {allowed: false}`). After the
-move, a value that is already a company key at that provider joins it: that
-key takes the setting and its models. It is refused with `409 duplicate` only
-when that key stands for another setting, and with `409
-unknown_provider` when the release's catalog has no model provider for the
-setting, or the key was not moved and can only be removed (the `404
-unknown_provider` above is a provider id outside the catalog). An earlier file resolves its settings against the environment
+`HARTMESH_MODELS_FILE` set, the Gateway refuses search changes for a legacy
+file or a disabled `company_keys.allowed` flag. Model settings report
+`409 moved` as described above. An earlier file resolves its settings against the environment
 alone. Version 2 resolves saved model settings first for both lists.
 
 **Rolling back, and a stored key that stops rendering.** A release earlier
@@ -6703,10 +6695,11 @@ the move when the tenant is idle: any turn in flight dies with the stack.
 
 ## Applying a `.env` re-render
 
-Rotating a provider key is a re-render of `.env` followed by the same `up -d`
--- unless an administrator has set that provider's key in the product, which
-outranks the `.env` one until they remove it (§ "Provider keys in the
-product"; `python -m app.gateway.provider_keys.status` says which applies).
+To rotate a key in `.env`, re-render it and run the same `up -d`. For
+search and fetch, check the source in **Web search** or follow the
+deployer instructions in § "Provider keys in the product".
+For models, review the settings and company keys in `cn models` to see
+which rows use the setting and which have a company key.
 Where any key is stored in the product, that `up -d` carries
 `HARTMESH_PROVIDER_KEYS_SECRET` in its environment like every other `up`;
 without it Compose sees the value change to empty, recreates the Gateway,
