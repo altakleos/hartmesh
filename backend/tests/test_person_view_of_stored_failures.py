@@ -140,7 +140,8 @@ def thread_app(role: str):
 
 
 def checkpoint_snapshot():
-    messages = [HumanMessage(content="hi", id="h-1"), stored_fallback("auth").model_copy(update={"id": "ai-auth"}), stored_fallback("generic").model_copy(update={"id": "ai-generic"}), current_fallback().model_copy(update={"id": "ai-current"})]
+    failures = [("ai-auth", stored_fallback("auth")), ("ai-generic", stored_fallback("generic")), ("ai-current", current_fallback())]
+    messages = [HumanMessage(content="hi", id="h-1"), *(message.model_copy(update={"id": message_id}) for message_id, message in failures)]
     return SimpleNamespace(
         config={"configurable": {"checkpoint_id": "cp-1"}},
         parent_config={},
