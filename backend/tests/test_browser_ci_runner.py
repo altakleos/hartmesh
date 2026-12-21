@@ -29,8 +29,11 @@ def test_each_browser_project_has_its_own_time_limit():
     job = _browser_job("e2e-tests.yml", "browser-project")
     assert job["timeout-minutes"] == "${{ matrix.minutes }}"
     limits = {entry["name"]: entry["minutes"] for entry in job["strategy"]["matrix"]["include"]}
-    # The slowest measured part took 14.4 minutes, so a slow runner does not cut a suite off before its last tests.
-    assert limits == dict.fromkeys(["chromium-phone-1", "chromium-phone-2", "webkit-phone-1", "webkit-phone-2", "webkit-phone-3", "webkit-desktop"], 25)
+    # The slowest measured part took 14.4 minutes, and on 2026-12-21 a runner's Ubuntu mirror
+    # took 16 minutes to install the browser's system packages. A slow runner must not cut a
+    # suite off before its last tests.
+    assert limits == dict.fromkeys(["chromium-phone-1", "chromium-phone-2", "webkit-phone-1", "webkit-phone-2", "webkit-phone-3", "webkit-desktop"], 40)
+    assert _browser_job("e2e-tests.yml", "e2e-tests")["timeout-minutes"] == 40
 
 
 def test_the_parts_of_each_browser_project_cover_it_once_and_report_apart():
