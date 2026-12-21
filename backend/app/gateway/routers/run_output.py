@@ -131,13 +131,25 @@ async def _read_owned(thread_id: str, run_id: str, request: Request, *, require_
                     }
                 else:
                     inventory_projection = {"state": "unavailable", "evidence": inventory, "document": None, "reason": inventory.reason}
+                result = RunOutputProjectionV2(version=2, output=result, inventory=inventory_projection)
+                if result.accepts_model_line():
+                    from app.gateway.model_lines import run_caption
+
+                    async def read(params):
+                        rows = await await_drained(events.list_events(thread_id, run_id, event_types=["llm.stand_in"], user_id=owner, **params))
+                        if any(row.get("thread_id") != thread_id or row.get("run_id") != run_id or row.get("user_id", owner) != owner for row in rows):
+                            raise OutputEvidenceScopeError()
+                        return rows
+
+                    line = await run_caption(read)
+                    if line is not None:
+                        result = RunOutputProjectionV2(version=2, output=result.output, inventory=result.inventory, model_line=line)
                 # Includes pending and pure unavailable: both immutable proofs,
                 # status and admission are re-read AFTER all source work.
                 current = await manager.get_output_snapshot(run_id, user_id=owner, **inventory_options)
                 if current is None or (current.status, current.kwargs, current.assistant_id) != (snapshot.status, snapshot.kwargs, snapshot.assistant_id):
                     raise OutputEvidenceError()
                 _admission(current, owner=owner, thread_id=thread_id, run_id=run_id)
-                result = RunOutputProjectionV2(version=2, output=result, inventory=inventory_projection)
                 headers[OUTPUT_INVENTORY_VERSION_HEADER] = inventory_version
             await _refresh_scope(request, thread_id, owner)
             return JSONResponse(result.model_dump(mode="json"), headers=headers)

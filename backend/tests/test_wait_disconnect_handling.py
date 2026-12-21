@@ -28,6 +28,7 @@ from unittest.mock import AsyncMock, patch
 import anyio
 import pytest
 from _router_auth_helpers import call_unwrapped
+from fastapi import Response
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 from support.run_start import reporting_reuse
@@ -892,7 +893,7 @@ async def _call_wait_route(route_name: str, wait_for_run_completion: AsyncMock, 
             patch.object(thread_runs, "start_run_reporting_reuse", start),
             patch.object(thread_runs, "wait_for_run_completion", wait_for_run_completion),
         ):
-            await call_unwrapped(thread_runs.wait_run, THREAD_ID, body, request)
+            await call_unwrapped(thread_runs.wait_run, THREAD_ID, body, request, Response())
         return
 
     record.task = None

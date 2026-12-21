@@ -111,7 +111,9 @@ def prepare_file_reply(record, output, *, files, capacity, max_bytes, display=No
         raise ValueError("publication-source-conflict")
     validate_export_scope(record.scope.agent_kind, files)
     result = output.output
-    frozen = freeze_reply_presentation(result.source.text, text_sha256=result.output_evidence.text_sha256) if result.state == "complete" else None
+    from app.telegram_bots.model_source import answer_limit
+
+    frozen = freeze_reply_presentation(result.source.text, text_sha256=result.output_evidence.text_sha256, limit=answer_limit(output)) if result.state == "complete" else None
     answer = "".join(chunk.visible_text for chunk in frozen.chunks) if frozen is not None else ""
     if display is not None and frozen is not None:
         prepare_display_reply(record, output, display=display, _file_output=True)
@@ -126,9 +128,11 @@ def prepare_file_reply(record, output, *, files, capacity, max_bytes, display=No
         if not parsed.path.endswith(route) or parsed.query or parsed.fragment:
             raise ValueError("publication-source-conflict")
     # A page offer needs a text part: Telegram refuses an upload for one bad button.
-    plan = plan_output_files(files, answer_visible=answer, capacity=capacity, max_bytes=max_bytes, caption_allowed=not offered_pages(output.inventory.document))
+    plan = plan_output_files(files, answer_visible=answer, capacity=capacity, max_bytes=max_bytes, caption_allowed=not output.model_line and not offered_pages(output.inventory.document))
     parts = []
     anchor = record.origins[0].message_id
+    if frozen is None and output.model_line:
+        parts.append({"kind": "text", "source_ref": {"key": "model.attribution", "values": {}}, "reply_to_message_id": anchor})
     if frozen is not None and not plan.caption:
         if display is not None:
             _, parts = prepare_display_reply(record, output, display=display, _file_output=True)

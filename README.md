@@ -3146,6 +3146,12 @@ Use `/agent use lead_agent` to return to the default agent in a new conversation
 
 Model selection is conversation-scoped too: `/model <name>` pins a model to the *current* conversation — validated against the caller-visible model list, persisted in the thread metadata so it survives a Gateway restart, and applied from the next message without starting a new conversation. `/model` shows the effective model and its source, `/model default` clears the pin, and `/models` reports the pinned model.
 
+Chat apps identify a model change above the answer. Managed Telegram
+also sends that line before a reply containing only files. When no model can
+respond, administrators get directions to AI models on the web. Others
+are asked to contact an administrator. In Telegram, **Try again** lets
+you retry an outage. If the model rejected the message, edit it first.
+
 #### Request Trace Correlation
 
 Every Gateway HTTP response carries an `X-Trace-Id` header. The id is inherited

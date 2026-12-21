@@ -442,9 +442,16 @@ answered. Existing document-1 questions retain their original behavior.
 
 ## Failed model calls
 
-A run that ended on a failed model call gets the sentence the web shows for it,
-with Try again, and for now the same sentence for an administrator. `classify_run`
-takes it from the run's recorded facts, never from its text:
+The model caption precedes the first answer part. Leave room for either
+translation when splitting text and render it using the current language.
+On `llm.withdrawn`, clear the corresponding draft or remove every acknowledged
+edit of that attempt. Serialize cleanup with preview writes.
+
+Keep Try again for a temporary outage. Omit it for rejected input and for a
+`no_model` start refusal. The latter seals the marked publication without a
+run or a capacity retry. At send time, the binding owner's role determines
+whether unavailable models point to web settings or to an administrator.
+`classify_run` selects the reply from structured evidence.
 
 - `stop_reason` `model_refused` (limits and refused keys) is `error.model_unanswered`.
 - An error run that would be `error.generic` is read once more by

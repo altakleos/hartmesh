@@ -30,7 +30,8 @@ from deerflow.runtime.runs.preview import PreviewSpan, text_digest
 
 
 @pytest.mark.asyncio
-async def test_edit_split_acknowledges_exact_raw_slices_and_never_resends_prefix(coordinator_environment):
+@pytest.mark.parametrize("withdraw", [False, True])
+async def test_edit_split_acknowledges_exact_raw_slices_and_never_resends_prefix(coordinator_environment, withdraw):
     e = coordinator_environment
     ui = await build(e.db, link=e.link, connected=False)
     ui.services.config = e.db.config.model_copy(update={"streaming": "edit"})
@@ -58,7 +59,10 @@ async def test_edit_split_acknowledges_exact_raw_slices_and_never_resends_prefix
 
     async def respond(request):
         if request.url.path.endswith("/join"):
-            return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=("id: 1-0\nevent: messages\ndata: " + json.dumps(payload) + "\n\n").encode())
+            body = "id: 1-0\nevent: messages\ndata: " + json.dumps(payload) + "\n\n"
+            if withdraw:
+                body += 'id: 2-0\nevent: custom\ndata: {"type":"llm.withdrawn","withdrawn":["message","foreign"]}\n\n'
+            return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=body.encode())
         return httpx.Response(200, headers=ACK, json=exact)
 
     e.responder = respond
@@ -73,6 +77,11 @@ async def test_edit_split_acknowledges_exact_raw_slices_and_never_resends_prefix
         await sender.drain()
 
     async def preview(value):
+        if getattr(value, "withdrawn", None):
+            ui.request.enqueue("deleteMessage", result=True)
+            ui.request.enqueue("deleteMessage", result=True)
+            await view.preview(value)
+            return
         await view.preview(value)
         ui.clock.advance(1)
         ui.request.enqueue("editMessageText", result=sent(ui, identity=7011))
@@ -98,7 +107,11 @@ async def test_edit_split_acknowledges_exact_raw_slices_and_never_resends_prefix
         from app.telegram_bots.inbox import publication_identity
 
         shown = take_shown_preview(observer.freeze_shown(record, e.link), publication_identity=publication_identity(record), run_id="coordinator-run")
-        assert [(part.source_start, part.source_end, part.anchor_message_id) for part in shown.segments] == [(0, 3500, 7011), (3500, 3504, 7012)]
+        if withdraw:
+            assert [call.parameters["message_id"] for call in ui.request.calls if call.endpoint == "deleteMessage"] == [7011, 7012]
+            assert not shown.segments
+        else:
+            assert [(part.source_start, part.source_end, part.anchor_message_id) for part in shown.segments] == [(0, 3500, 7011), (3500, 3504, 7012)]
     finally:
         await view.close()
         await observer.drain()

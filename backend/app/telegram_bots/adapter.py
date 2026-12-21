@@ -1720,6 +1720,11 @@ class TelegramBotChannel(TelegramChannel):
         if settings is None:
             raise PermanentDeliveryError("missing-settings")
         key = source["key"]
+        if key in {"error.no_model", "error.model_unanswered"}:
+            from app.channels.model_sentences import reader_key
+
+            key = await reader_key(key, link.owner_user_id)
+            source = {"key": key, "values": {}}
         if uses_provider_copy(link, key) or (link.agent_kind == "instance" and key in PRESS_REPLIES | {"file.out_busy"}):
             from app.telegram_bots.publication import fixed_source
 

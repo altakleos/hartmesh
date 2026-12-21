@@ -32,6 +32,10 @@ class ChannelUploadRefused(RuntimeError):
         self.status = status
 
 
+class ChannelExecutionNoModelError(RuntimeError):
+    """The host did not start a run because no model was available."""
+
+
 class ChannelExecutionBusyError(RuntimeError):
     def __init__(self) -> None:
         super().__init__("Channel execution thread busy")

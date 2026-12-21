@@ -14,6 +14,37 @@ from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 
 
 @pytest.mark.asyncio
+async def test_withdrawn_preview_clears_only_its_draft(db, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.telegram_bots.progress import _PREVIEW_ISSUER, ObservedPreview, WithdrawnPreview
+    from app.telegram_bots.streaming import LivePresentation
+
+    e = await ingress(db, monkeypatch=monkeypatch, lead=True)
+    observer = SimpleNamespace(record_shown=lambda *args, **kwargs: None)
+    state = SimpleNamespace(shown={})
+    view = LivePresentation(channel=e.channel, link=e.channel.link, draft_id=1101, topic=None, is_current=lambda: True, observer=observer)
+    try:
+        e.request.enqueue("sendMessageDraft")
+        await view.start()
+        for key, text in [("one", "partial"), ("two", "replacement")]:
+            e.clock.advance(1)
+            e.request.enqueue("sendMessageDraft")
+            await view.preview(ObservedPreview(_PREVIEW_ISSUER, state, SimpleNamespace(message_id=key), text))
+            await view.flush()
+            if key == "one":
+                e.request.enqueue("sendMessageDraft")
+                await view.preview(WithdrawnPreview(frozenset({"one"}), state))
+            else:
+                await view.preview(WithdrawnPreview(frozenset({"one"}), state))
+        drafts = [call.parameters for call in e.request.calls if call.endpoint == "sendMessageDraft"]
+        assert [(v["draft_id"], v["text"]) for v in drafts] == [(1101, ""), (1101, "partial"), (1101, ""), (1101, "replacement")]
+    finally:
+        await view.close()
+        await e.channel.stop()
+
+
+@pytest.mark.asyncio
 async def test_draft_coalesces_activity_and_reappears_after_a_chat_send(db, monkeypatch):
     e = await ingress(db, monkeypatch=monkeypatch, lead=True)
     module = importlib.import_module("app.telegram_bots.streaming")

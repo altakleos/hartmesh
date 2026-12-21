@@ -73,6 +73,7 @@ def model_failure(scope, cls, model=None):
         ("no_longer_offered", None, "error.model_unanswered", {}),
         ("limit_reached", None, "error.model_unanswered", {}),
         ("rejected_request", "Signed Model", "error.model_rejected", {"model": "Signed Model"}),
+        ("rejected_request", "Z" * 255, "error.model_rejected", {"model": "Z" * 255}),
     ],
 )
 def test_a_run_that_ended_on_a_failed_model_call_is_told_the_products_own_sentence(custom, cls, model, key, values):
@@ -228,6 +229,22 @@ def test_a_noncanonical_or_uncorrelated_run_never_selects_a_failure(change):
         run = ValidatedRun(MappingProxyType(row), proof)
     with pytest.raises(ChannelExecutionProtocolError):
         errors().classify_run(run, scope)
+
+
+def test_no_model_reply_for_a_refused_host_start():
+    from app.channels.execution import ChannelExecutionNoModelError
+    from app.channels.execution_client import ChannelExecutionFacade
+
+    scope, _run = scoped_run()
+    context = ChannelExecutionContext(scope, SimpleNamespace(), SimpleNamespace(current=lambda operation: True))
+    response = SimpleNamespace(status_code=409, body={"detail": {"code": "no_model", "message": "internal"}})
+    with pytest.raises(ChannelExecutionNoModelError) as caught:
+        ChannelExecutionFacade._creating_status(response)
+    proof = capture_creation_refusal(context, caught.value)
+    result = errors().classify_creation_refusal(proof, scope)
+    assert (result.text_key, result.retry_later) == ("error.no_model", False)
+    with pytest.raises(ChannelExecutionProtocolError):
+        errors().classify_creation_refusal(proof, replace(scope, publication_id="b" * 32))
 
 
 def test_only_the_original_opaque_creating_refusal_selects_thread_waiting():

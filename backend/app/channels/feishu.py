@@ -1281,6 +1281,8 @@ class FeishuChannel(Channel):
         """
         delivered = [] if delivered is None else delivered
         source_message_id = msg.thread_ts
+        if not source_message_id and not msg.is_final:
+            return  # No running card to replace on this path.
         # Option clarifications render as an interactive button card on the
         # final outbound; everything else keeps the plain markdown card.
         card_request = ClarificationCardRequest.from_metadata(msg.metadata) if (self._card_interaction_enabled and msg.is_final) else None

@@ -97,12 +97,43 @@ class LivePresentation:
         self._dirty = True
 
     async def preview(self, value):
-        from app.telegram_bots.progress import ObservedPreview
+        from app.telegram_bots.progress import ObservedPreview, WithdrawnPreview
 
+        if type(value) is WithdrawnPreview:
+            async with self._lock:
+                if self._current(include_paused=True):
+                    await self._withdraw(value)
+            return
         if type(value) is not ObservedPreview or not self._current():
             return
         self._preview, self._dirty = value, True
         self._revision += 1
+
+    async def _withdraw(self, value):
+        # Flush owns this same lock until the platform has acknowledged an
+        # edit. Only our own successful sends can supply a deletion target.
+        if self._preview and self._preview.span.message_id in value.withdrawn:
+            self._preview, self._last_html = None, None
+            self._revision += 1
+            if self.mode == "draft":
+                await self._call("send_message_draft", _cleanup=True, draft_id=self.draft_id, text="", message_thread_id=self.topic, api_kwargs={"can_stop": True, "keep_on_stop": True})
+        replace = False
+        for segment in tuple(value.state.shown.values()):
+            if segment.mode != "edit" or segment.message_id not in value.withdrawn or segment.part_id != f"{self._identity}:{segment.part_index}":
+                continue
+            target = segment.anchor_message_id
+            if not await self._call("delete_message", _cleanup=True, message_id=target):
+                text = await self.channel._render_source(self.link, {"key": "answer.thinking", "values": {}})
+                await self._call("edit_message_text", _cleanup=True, message_id=target, text=text, parse_mode=ParseMode.HTML, reply_markup={"inline_keyboard": []})
+            if target == self._anchor:
+                replace = True
+        if self._model_span and self._model_span[1] in value.withdrawn:
+            self._model_span, self._source_start, self._last_html, self._shown_anchor = None, 0, None, None
+        if replace:
+            self._parts.append((0, 0, self._anchor))
+            self._anchor_outbox = self._anchor = None
+            if self._current():
+                await self._plan_anchor()
 
     def message_sent(self, *, chat_id, topic):
         if self.mode == "draft" and self.started and self._current() and chat_id == self.link.chat_id and (None if topic == 1 else topic) == self.topic:

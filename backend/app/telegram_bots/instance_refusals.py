@@ -95,7 +95,8 @@ async def recheck_creation_refusal(host, link, record, original):
     from deerflow.spaces.contract import PrincipalRef
 
     scope = channel_execution_scope(record)
-    validate_creation_refusal(original, scope)
+    if validate_creation_refusal(original, scope) != "thread_busy":
+        return None
     fields = ("link_id", "owner_user_id", "agent_kind", "agent_ref", "connection_id", "chat_id", "binding_generation")
     expected = (link.id, link.owner_user_id, link.agent_kind, link.agent_ref, link.connection_id, link.chat_id, link.binding_generation)
     if scope.instance_id is None or tuple(getattr(record.scope, field) for field in fields) != expected:

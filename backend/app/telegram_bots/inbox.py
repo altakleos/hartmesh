@@ -1791,7 +1791,7 @@ class InboxRepository:
             # A 404 for the thread says nothing about a run. Its run went with it, and the row may still name one.
             or proof.kind != "conversation_deleted"
             and proof.run_id != fresh.run_id
-            or proof.kind not in {"run", "undeliverable", "creation_refusal", "instance_creation_refusal", "no_run", "conversation_deleted", "cancelled_stop"}
+            or proof.kind not in {"run", "undeliverable", "creation_refusal", "instance_creation_refusal", "no_run", "no_model", "conversation_deleted", "cancelled_stop"}
             or proof.kind in {"run", "undeliverable", "cancelled_stop"}
             and fresh.run_id is None
         ):
@@ -2210,7 +2210,8 @@ class InboxRepository:
                 raise ValueError("publication-retry-conflict") from None
             run_id = terminal.row["run_id"]
         else:
-            validate_creation_refusal(creation_refusal, channel_execution_scope(previous))
+            if validate_creation_refusal(creation_refusal, channel_execution_scope(previous)) != "thread_busy":
+                raise ValueError("publication-retry-conflict") from None
             run_id = None
 
         async def perform():

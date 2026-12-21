@@ -209,6 +209,10 @@ def _plain_origins(link, origins, *, thread_id, endpoint_id):
     return tuple(sorted(origins, key=lambda row: (row.accepted_at.astimezone(UTC), row.update_id, row.message_id)))
 
 
+def retries_message(key):
+    return key not in {"answer.on_web", "net.blocked_ask", "error.model_rejected", "error.model_too_long", "error.no_model"}
+
+
 def _try_again(record):
     return [[{"label": "label.try_again", "kind": "retry_message", "target_kind": "attempt", "target_id": record.publication_id}]]
 
@@ -664,7 +668,8 @@ class PublicationCoordinator:
     async def retry_refused(self, previous: PublicationRecord, current_link: BotLink, refusal, *, on_reserved: Callable[[PublicationRecord], None] | None = None, saved_files: dict[str, dict] | None = None) -> PublicationRecord:
         from app.channels.outcomes import validate_creation_refusal
 
-        validate_creation_refusal(refusal, channel_execution_scope(previous))
+        if validate_creation_refusal(refusal, channel_execution_scope(previous)) != "thread_busy":
+            _refuse()
         return await self._retry(previous, current_link, refusal=refusal, on_reserved=on_reserved, saved_files=saved_files)
 
     async def _retry(self, previous, current_link, *, refusal, on_reserved, saved_files):
@@ -848,7 +853,7 @@ class PublicationCoordinator:
             record,
             run=run,
             source_ref=source,
-            keyboard=() if on_web or key == "net.blocked_ask" else _try_again(record),
+            keyboard=_try_again(record) if retries_message(key) else (),
             callbacks=self.host.callbacks,
             guard=guard,
             undeliverable=failure is None,

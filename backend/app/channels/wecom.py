@@ -783,6 +783,8 @@ class WeComChannel(Channel):
             )
             return
 
+        if not msg.is_final:
+            return  # A proactive send cannot replace a preview.
         # No replyable frame (e.g. a scheduled-task push): a stream reply is one
         # stream per reply and cannot split mid-way, but this path can, so the
         # full text goes out as sequential markdown messages. Each send awaits,

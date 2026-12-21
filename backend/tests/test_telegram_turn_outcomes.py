@@ -50,6 +50,31 @@ async def test_terminal_outcome_is_one_exact_current_primary_with_no_fake_receip
 
 
 @pytest.mark.asyncio
+async def test_start_without_a_model_seals_a_scoped_no_run_reply(publication_environment):
+    from types import SimpleNamespace
+
+    from app.channels.execution import ChannelExecutionContext, ChannelExecutionNoModelError
+    from app.channels.outcomes import capture_creation_refusal
+    from app.telegram_bots.publication import channel_execution_scope
+
+    e = publication_environment
+    original = await e.reserve()
+    assert await e.inbox.mark_dispatch_started(original, guard=e.guard_factory())
+    record = replace(original, dispatch_started=True)
+    box, callbacks = Outbox(e.sessions), CallbackRepository(e.sessions)
+    context = ChannelExecutionContext(channel_execution_scope(record), SimpleNamespace(), SimpleNamespace(current=lambda operation: True))
+    proof = capture_creation_refusal(context, ChannelExecutionNoModelError())
+    source = {"key": "error.no_model", "values": {}}
+    identity = await box.plan_publication_outcome(record, creation_refusal=proof, source_ref=source, keyboard=[], callbacks=callbacks, guard=e.guard_factory())
+    item = _item(await _primary(e.db, identity))
+    validated = validate_publication_outcome(item)
+    assert validated.kind == "no_model" and validated.run_id is None and validated.source_ref == source
+    item.payload["turn_outcome_basis"]["proof"]["scope"]["owner_user_id"] = "other"
+    with pytest.raises(ValueError):
+        validate_publication_outcome(item)
+
+
+@pytest.mark.asyncio
 async def test_a_reply_queued_with_the_former_model_sentence_still_reads(publication_environment):
     """A reply saved before an upgrade keeps its key; a new reply takes the sentence of the run's class."""
     e = publication_environment

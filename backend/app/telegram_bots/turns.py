@@ -1092,7 +1092,7 @@ class ChatTurns:
         return now - turn.quiet_since >= (self.services.config.queue.max_wait_seconds if limit is None else limit)
 
     async def _publication_outcome(self, turn, key, *, run=None, refusal=None, undeliverable=False):
-        from app.telegram_bots.publication import conversation_button, failure_button
+        from app.telegram_bots.publication import conversation_button, failure_button, retries_message
 
         source = await self._source(turn, key)
         from app.telegram_bots.instance_refusals import RecheckedCreationRefusal, validate_rechecked_refusal
@@ -1113,7 +1113,7 @@ class ChatTurns:
             creation_refusal=refusal,
             source_ref=source,
             # The answer exists, so the way to it is the web. Running it again would end the same way.
-            keyboard=() if on_web or key == "net.blocked_ask" else self._button("retry_message", turn.record.publication_id),
+            keyboard=self._button("retry_message", turn.record.publication_id) if retries_message(key) else (),
             callbacks=self.services.callbacks,
             guard=self._guard(turn),
             undeliverable=undeliverable,

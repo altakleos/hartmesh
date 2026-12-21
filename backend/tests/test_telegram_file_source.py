@@ -109,7 +109,7 @@ async def test_file_primary_seals_actual_source_and_caption_failure_preserves_an
     assert item.payload["reply_basis"]["inputs"]["inputs"]
 
 
-async def claimed_primary(e, *, paths=("/mnt/user-data/outputs/report.txt",), display=None, conversation=False):
+async def claimed_primary(e, *, paths=("/mnt/user-data/outputs/report.txt",), display=None, conversation=False, files_only=False, label=None):
     from datetime import UTC, datetime
 
     from telegram import Chat, Message, Update, User
@@ -127,7 +127,9 @@ async def claimed_primary(e, *, paths=("/mnt/user-data/outputs/report.txt",), di
     saved = await e.reserve((origin,))
     assert await e.inbox.mark_dispatch_started(saved, guard=e.guard_factory())
     saved = await e.inbox.bind_publication_run(saved, run_id="managed-primary-run", guard=e.guard_factory())
-    output = file_output(saved, paths=paths)
+    output = file_output(saved, paths=paths, reason="unsupported_output" if files_only else None)
+    if label:
+        output = RunOutputProjectionV2.model_validate({**output.model_dump(mode="python"), "model_line": label})
     box = Outbox(e.sessions)
     files = [{"path": path, "filename": path.rsplit("/", 1)[-1], "size": 4, "mime_type": "image/png" if path.endswith("png") else "text/plain", "state": "ready"} for path in paths]
     basis, parts = prepare_file_reply(
@@ -153,10 +155,47 @@ async def claimed_primary(e, *, paths=("/mnt/user-data/outputs/report.txt",), di
         # The text answer is already ACKed before this media delivery.
         for value in values:
             value.update(state="sent", message_ids=[1001])
-        values[-1].update(state="sending", message_ids=[])
+        index = 0 if files_only else -1
+        values[index].update(state="sending", message_ids=[])
+        if files_only:
+            for value in values[1:]:
+                value.update(state="pending", message_ids=[])
         row.parts = values
-    capture = dict(link_id=e.link.id, outbox_id=identity, part_id=(await box.get(e.link, identity)).parts[-1]["part_id"], claim_owner="worker", claim_id="claim", token_revision=e.link.token_revision)
+    capture = dict(link_id=e.link.id, outbox_id=identity, part_id=(await box.get(e.link, identity)).parts[index]["part_id"], claim_owner="worker", claim_id="claim", token_revision=e.link.token_revision)
     return box, saved, output, await box.capture_sending_part(**capture), capture
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("label", [None, {"kind": "other_model", "asked": "A&B", "answered": "C"}])
+async def test_document_first_part_rereads_label(publication_environment, label):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.telegram_bots.model_source import ModelSource
+    from app.telegram_bots.producer import SourceGone
+
+    _, saved, output, captured, _ = await claimed_primary(publication_environment, files_only=True, label=label)
+    assert [part["kind"] for part in captured.item.parts] == (["text", "document"] if label else ["document"])
+    if not label:
+        assert "model_line" not in output.model_dump(mode="json")
+        return
+    settings = SimpleNamespace(get=AsyncMock(side_effect=[SimpleNamespace(locale="en"), SimpleNamespace(locale="zh-CN")]))
+    read = AsyncMock(return_value=output)
+    source = ModelSource(read_output=read, settings=settings)
+    first = await source.read_part(captured)
+    assert first.plain_text == "A&B could not answer, so C did."
+    assert first.html == "A&amp;B could not answer, so C did."
+    assert (await source.read_part(captured)).plain_text == "A&B 未能回答，因此由 C 回答。"
+    read.return_value = file_output(saved, reason="unsupported_output")
+    with pytest.raises(SourceGone):
+        await source.read_part(captured)
+
+
+@pytest.mark.parametrize("reason,paths", [("unsupported_output", ()), ("unsupported_input", ("/mnt/user-data/outputs/a",))])
+def test_label_cannot_supply_a_missing_result(reason, paths):
+    output = file_output(record(), reason=reason, paths=paths)
+    with pytest.raises(ValueError, match="Caption"):
+        RunOutputProjectionV2.model_validate({**output.model_dump(mode="python"), "model_line": {"kind": "other_model", "asked": "A", "answered": "B"}})
 
 
 @pytest.mark.asyncio

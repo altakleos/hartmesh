@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.gateway.model_lines import ModelLine
 from deerflow.runtime.runs.output import OutputEvidenceError, OutputReceipt, OutputUnavailableReason, TextOutputReceipt, canonical_text_digest, validate_receipt_status
 from deerflow.runtime.runs.output_inventory import (
     EventInventoryEvidence,
@@ -141,6 +142,7 @@ class RunOutputProjectionV2(BaseModel):
     version: Literal[2]
     output: RunOutputProjection
     inventory: InventoryProjection
+    model_line: ModelLine | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("version", mode="before")
     @classmethod
@@ -154,9 +156,26 @@ class RunOutputProjectionV2(BaseModel):
     def revalidate_nested(cls, value):
         return value.model_dump(mode="python") if isinstance(value, BaseModel) else value
 
+    def accepts_model_line(self) -> bool:
+        from deerflow.runtime.runs.output_inventory import delivery_items
+
+        if self.output.run_status != "success":
+            return False
+        if self.output.state == "complete":
+            return True
+        if self.output.state != "unavailable" or self.output.reason != "unsupported_output" or self.inventory.state != "matched":
+            return False
+        document = self.inventory.document
+        if document is None or document.version != 2 or document.coverage != "complete":
+            return False
+        items = delivery_items(document)
+        return bool(items) and all(item.kind == "file" for item in items)
+
     @model_validator(mode="after")
     def joined_pair(self):
         output, inventory = self.output, self.inventory
+        if self.model_line is not None and not self.accepts_model_line():
+            raise ValueError("Caption requires a successful answer")
         if output.state == "pending":
             if inventory.state != "pending":
                 raise ValueError("Pending inventory differs")

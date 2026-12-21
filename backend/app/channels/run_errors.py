@@ -25,7 +25,26 @@ def error_facts(value):
 
 # ``name`` of the facts read from a run's recorded failed model call; ``reason`` is the call's class.
 MODEL_FAILURE = "ModelFailure"
-_MODEL_NAME_LIMIT = 200
+_MODEL_NAME_LIMIT = 255
+
+
+def classify_model_failure(events):
+    """Only a consistent set of structured failure events proves a class."""
+    from deerflow.models.call_failures import CLASSES, RUN_ERROR_TYPE
+
+    if type(events) is not list or len(events) > 64:
+        raise ChannelExecutionProtocolError()
+    told, previous = set(), 0
+    for event in events:
+        if type(event) is not dict or event.get("event_type") != "run.error" or type(event.get("seq")) is not int or event["seq"] <= previous or type(event.get("content")) is not str or type(event.get("metadata")) is not dict:
+            raise ChannelExecutionProtocolError()
+        previous = event["seq"]
+        failed = event["metadata"].get("error_type") == RUN_ERROR_TYPE and event["content"] in CLASSES
+        told.add((event["content"], model_name(event["metadata"].get("model"))) if failed else None)
+    if len(told) != 1 or None in told:
+        return None
+    ((cls, model),) = told
+    return None if cls == "rejected_request" and model is None else (cls, model)
 
 
 def model_name(value):

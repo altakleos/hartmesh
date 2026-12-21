@@ -197,6 +197,7 @@ _TURN_OUTCOME_KEYS = frozenset(
         "error.model_refused",
         "error.model_unanswered",
         "error.model_rejected",
+        "error.no_model",
         "answer.on_web",
         "busy.cancelled",
         "stop.answer",
@@ -270,6 +271,8 @@ def _prepare_publication_outcome(record, *, run, creation_refusal, source_ref, u
     if classified is None or source_ref["key"] != classified.text_key and not (classified.retry_later and source_ref["key"] in {"busy.gave_up", "busy.cancelled"}) or source_ref["key"] in CAPACITY_KEYS:
         raise ValueError("publication-outcome-conflict") from None
     proof = {"kind": "run", "row": dict(run.row)} if run is not None else {"kind": "creation_refusal", "scope": asdict(execution)}
+    if classified.text_key == "error.no_model":
+        proof["kind"] = "no_model"
     if run is not None and run.error_evidence is not None:
         from app.channels.run_errors import saved_run_error
 
@@ -337,6 +340,9 @@ def validate_publication_outcome(item: OutboxItem) -> PublicationOutcomeBasis:
             if source["values"].get("code") != proof["code"]:
                 raise ValueError
             if source["key"] != classified.text_key and not (classified.retry_later and source["key"] in {"busy.gave_up", "busy.cancelled"}):
+                raise ValueError
+        elif proof.get("kind") == "no_model" and set(proof) == {"kind", "scope"}:
+            if record.run_id is not None or source != {"key": "error.no_model", "values": {}} or _canonical_primary(proof["scope"]) != _canonical_primary(asdict(execution)):
                 raise ValueError
         elif proof.get("kind") == "creation_refusal" and set(proof) == {"kind", "scope"}:
             saved_scope = proof["scope"]
@@ -676,7 +682,7 @@ class FrozenReplyPresentation:
             raise ValueError("invalid-publication-presentation") from None
 
 
-def freeze_reply_presentation(text: str, *, text_sha256: str) -> FrozenReplyPresentation:
+def freeze_reply_presentation(text: str, *, text_sha256: str, limit: int = 4096) -> FrozenReplyPresentation:
     """Freeze the existing renderer's visible basis, retaining the original digest."""
     from app.telegram_bots.markdown import to_html
     from app.telegram_bots.split import split_html, visible_text
@@ -687,7 +693,7 @@ def freeze_reply_presentation(text: str, *, text_sha256: str) -> FrozenReplyPres
         rendered = to_html(text)
         chunks = []
         cursor = 0
-        for html in split_html(rendered.html):
+        for html in split_html(rendered.html, limit=limit):
             visible = visible_text(html)
             chunks.append(FrozenReplyChunk(html, visible, _presentation_digest(visible), cursor, cursor + len(visible)))
             cursor += len(visible)
