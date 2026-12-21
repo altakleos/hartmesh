@@ -228,8 +228,11 @@ def _stored_choices(session):
     return read_now(session), latest_now(session)
 
 
-def _choices_lines(merged, events):
-    """The ``choices`` lines: the default in force and where it comes from, each row on or off, the latest choices."""
+def _choices_lines(merged, events, waits=None):
+    """The ``choices`` lines: the default in force and where it comes from, each row on or off, the latest choices.
+
+    *waits* says why the upgrade's default is not kept yet; None once it is.
+    """
     from app.gateway.provider_keys.model_choices import MOVED_BY
 
     facts = merged.default_facts()
@@ -238,6 +241,8 @@ def _choices_lines(merged, events):
     else:
         words = DEFAULT_WORDS[facts.source].format(by=facts.by or "nobody", day=_day(facts.at) if facts.at else "")
         lines = [f"default in force: {facts.name}, {words}"]
+    if waits:
+        lines.append(f"the upgrade's default is not kept yet: {waits}")
     for info in merged.row_infos():
         if info.off is None:
             lines.append(f"{info.name}: on")
@@ -261,6 +266,7 @@ def _states_report(running, policy):
     """
     from app.connections.cli import _load_service
     from app.gateway.provider_keys.key_states import COMPANY, NOTE_WORDS, read_notes, read_states
+    from app.gateway.provider_keys.model_choices import upgrade_waits_now
     from deerflow.config.app_config import AppConfig
     from deerflow.config.company_keys import Held, merge
     from deerflow.config.key_states import NO_STATES
@@ -284,6 +290,7 @@ def _states_report(running, policy):
             if tables.has_table(CompanyMovedModel.__tablename__):
                 moved = {tuple(record) for record in session.execute(select(CompanyMovedModel.name, CompanyMovedModel.revision))}
             choices, events = _stored_choices(session)
+            waits = upgrade_waits_now(session, providers)
     finally:
         service.close()
 
@@ -351,7 +358,7 @@ def _states_report(running, policy):
     if merged is None:
         failing.append(f"the models could not be checked ({type(error).__name__})")
         return lines, failing, {"choices": [], "choice_events": []}
-    chosen, latest = _choices_lines(merged, events)
+    chosen, latest = _choices_lines(merged, events, waits)
     answering = any(merged.answers(row.name) for row in merged.rows())
     if not answering:
         # A saved model a previous release kept in its file, not moved yet, answers with its own key.
@@ -576,6 +583,6 @@ def _candidate_warnings(running, candidate):
     from deerflow.config.model_choices import chosen_row
 
     chosen = choices.default
-    if chosen is not None and not chosen.kept and chosen_row(chosen, [(info.name, info.identity) for info in merged.row_infos()]) is None:
+    if chosen is not None and not chosen.kept and chosen_row(chosen, [info.row() for info in merged.row_infos()]) is None:
         warnings.append(f"this file leaves out {chosen.name}, the default {chosen.by} chose; another model would be the default")
     return warnings

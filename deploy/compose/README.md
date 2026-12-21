@@ -5683,17 +5683,22 @@ since, the request is refused. Changes take effect from the next message,
 need no restart, and record the administrator and the time. Taking a model
 out keeps its keys, and adding another company key for it later leaves it
 out.
-Switches and the default follow the model, not its name. When a key saved
-under **Provider keys** joins or leaves a company key, their shared models
-take the setting's names (or get their own back); a model taken out stays
-out under its new name, and a default picked stays the default.
+A model taken out, and the default picked, stay with the name in the list,
+also when the lists move that name to another model. When a key saved under
+**Provider keys** joins or leaves a company key, their shared models take
+the setting's names (or get their own back); a model taken out stays out
+under its new name, and a default picked stays the default. A model taken
+out never takes out another model of the lists.
 Run one Gateway per database while you use these choices: a second Gateway
 process keeps offering a model taken out until it restarts.
 
 The default model, in order of precedence: one an administrator
 picked, while it is in the list; the default the model lists name; after
 an upgrade, the one that was the default at this release's first start;
-the first model in the list. Neither the default nor the only model left
+the first model in the list. While model keys are stored and the wrapping
+secret is missing, that start cannot serve the earlier default, so it keeps
+nothing: the first start with the secret does, and until then `cn models`
+says so. Neither the default nor the only model left
 can be taken out. Removing a company key, or unticking its models, is
 refused while it is the only way to the default and other models stay
 in the list: make another model the default first. When it would leave

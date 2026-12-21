@@ -49,7 +49,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from deerflow.config import key_states, model_choices
 from deerflow.config.key_states import NO_STATES, States
-from deerflow.config.model_choices import NO_CHOICES, Choices, RowInfo, Source
+from deerflow.config.model_choices import NO_CHOICES, Choices, Row, RowInfo, Source
 from deerflow.config.model_config import ModelConfig
 from deerflow.config.model_provider_catalog import canonical
 
@@ -248,13 +248,12 @@ def _lists_with_choices(base: AppConfig, choices: Choices, providers: Mapping[st
     answer as they are.
     """
     try:
-        pairs = [(row.name, _row_identity(row, providers or {})) for row in base.models]
-        switches = model_choices.switches_of(pairs, choices)
+        rows = [Row(row.name, _row_identity(row, providers or {}), True) for row in base.models]
+        switches = model_choices.switches_of(rows, choices)
         off = {name for name, switch in switches.items() if switch.off}
-        identities = dict(pairs)
-        infos = [_info(row, row.name, row.model, (Source("provider"),), switches.get(row.name) if row.name in off else None, identities[row.name]) for row in base.models]
+        infos = [_info(row, row.model, (Source("provider"),), switches.get(row.name) if row.name in off else None, choice_row) for row, choice_row in zip(base.models, rows, strict=True)]
         kept = [row.model_copy(update={"fallbacks": [name for name in row.fallbacks if name not in off]}) for row in base.models if row.name not in off]
-        choice = model_choices.following(choices.default, pairs)
+        choice = model_choices.following(choices.default, rows, [row.name for row in kept])
         found = model_choices.effective_default([row.name for row in kept], [row.name for row in kept], choice, _requested_default(base))
         if found is not None:
             kept.sort(key=lambda row: row.name != found[0])
@@ -279,9 +278,9 @@ def _requested_default(config: AppConfig) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _info(row: ModelConfig, name: str, model_id: str, sources: tuple[Source, ...], off: Any, identity: tuple[str | None, str] | None) -> RowInfo:
+def _info(row: ModelConfig, model_id: str, sources: tuple[Source, ...], off: Any, choice_row: Row) -> RowInfo:
     provider = (row.model_extra or {}).get("model_provider")
-    return RowInfo(name, row.display_name, provider if isinstance(provider, str) else None, model_id, sources, off, identity)
+    return RowInfo(choice_row.name, row.display_name, provider if isinstance(provider, str) else None, model_id, sources, off, choice_row.identity, choice_row.listed)
 
 
 def _may_stand_in(config: AppConfig, entry: str) -> bool:
@@ -578,11 +577,13 @@ def _merge(base: AppConfig, snapshot: Held, states: States = NO_STATES, choices:
     result._key_entries = key_rows
     result._entry_keys = entry_keys
     result._row_models = row_models
-    # The model each row is, as rows are joined: what a choice follows when a row's name changes.
-    row_identities = {listed[index].name: identities[index] for index in reversed(range(len(listed)))}
-    row_identities.update(named_identities)
-    row_identities.update({row.name: group if len(group) == 2 else None for group, row in new_rows.items()})
-    result._row_identities = row_identities
+    # The model each row is, as rows are joined, and whether the lists give
+    # the row: what a choice follows once its row's name is gone.
+    choice_rows = {listed[index].name: Row(listed[index].name, identities[index], True) for index in reversed(range(len(listed)))}
+    # A moved model under a name the lists give, while they leave that row out, counts as theirs.
+    choice_rows.update({name: Row(name, identity, name in places) for name, identity in named_identities.items()})
+    choice_rows.update({row.name: Row(row.name, group if len(group) == 2 else None, False) for group, row in new_rows.items()})
+    result._choice_rows = choice_rows
     result._company_base = base
     # The copy carried the base's cache, which holds the result before this
     # one: dropped, so a removed key's secret is not kept alive by its successor.
@@ -600,11 +601,13 @@ def _apply_choices(config: AppConfig, choices: Choices, sources: Mapping[str, tu
     (``AppConfig.row_infos``). The default is derived here, from what is
     offered once the switches apply (``model_choices.effective_default``).
     """
-    pairs = [(row.name, config._row_identities.get(row.name)) for row in config.rows()]
-    switches = model_choices.switches_of(pairs, choices)
+    every = config.rows()
+    choice_rows = [config._choice_rows.get(row.name) or Row(row.name, None, True) for row in every]
+    switches = model_choices.switches_of(choice_rows, choices)
     off = {name for name, switch in switches.items() if switch.off}
-    identities = dict(pairs)
-    config._row_infos = [_info(row, row.name, config.row_model_id(row.name) or row.model, sources.get(row.name, (Source("provider"),)), switches.get(row.name) if row.name in off else None, identities[row.name]) for row in config.rows()]
+    config._row_infos = [
+        _info(row, config.row_model_id(row.name) or row.model, sources.get(row.name, (Source("provider"),)), switches.get(row.name) if row.name in off else None, choice_row) for row, choice_row in zip(every, choice_rows, strict=True)
+    ]
     if off:
         dropped = {model.name for model in config.models if model.name in off or config._key_entries.get(model.name) in off}
         config.models = [model for model in config.models if model.name not in dropped]
@@ -612,7 +615,7 @@ def _apply_choices(config: AppConfig, choices: Choices, sources: Mapping[str, tu
         config._entry_keys = {name: key for name, key in config._entry_keys.items() if name not in dropped}
         config._row_models = {name: model for name, model in config._row_models.items() if name not in dropped}
     rows = [model.name for model in config.rows()]
-    choice = model_choices.following(choices.default, pairs)
+    choice = model_choices.following(choices.default, choice_rows, rows)
     found = model_choices.effective_default(rows, rows, choice, _requested_default(config))
     config._default_facts = model_choices.facts_of(found, choice)
     if found is not None and rows[0] != found[0]:

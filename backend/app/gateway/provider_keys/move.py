@@ -685,7 +685,7 @@ async def start_key_stores(sessions, config, *, environ: MutableMapping[str, str
     # The states last: a provider's key is read from the environment as the service left it.
     await load_states(sessions, config, environ=environ)
     # The choices once every key is held: the default kept at the upgrade is the one in force with them.
-    await load_choices(sessions, config, environ=environ)
+    await load_choices(sessions, config)
     choices = held_choices()
     chosen = bool(choices.off()) or (choices.default is not None and choices.default.name != config.default_row())
     return service, applied or bool(company_keys.held().keys) or bool(company_keys.moved()) or bool(held_states().by_subject) or chosen

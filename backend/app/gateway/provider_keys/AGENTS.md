@@ -47,15 +47,15 @@ default), `only_model`, `changed`. Routes: `routers/ai_models.py`
 
 `keep_default` runs on every company key change, from `company.change`,
 `_remove_company` and `_put_company`. It previews the change with the stored
-choices. The change goes on while the default's model (`RowInfo.identity`)
-is still offered, under its name or the one a setting joining or leaving a
-key gives it; otherwise it refuses `default` while any row is offered
+choices. The change goes on while the default's row is still offered, under
+its name or the one a setting joining or leaving a key gives it
+(`held.carried`); otherwise it refuses `default` while any row is offered
 afterwards, and `last_model` if `rows()` would be empty. When either merge
 fails, the guard stands aside with the error's class logged, as the lists then
 answer alone; `_merged` (for `switch` and `choose_default`) answers such a
 merge with `_lists_with_choices`. Switches and the default store the row's
-name and its model; `switch` takes over the switches its model left under
-names no row has now. `last_model` can be acknowledged from `routers/company_model_keys.py` alone
+name, its model and `listed`; `switch` replaces a switch followed from a name
+gone, and the other rows it reached keep a copy under their own names. `last_model` can be acknowledged from `routers/company_model_keys.py` alone
 (DELETE `?last_model=1`, PUT models `"last_model": true`); "Provider keys"
 answers 409 with its own message and logs the key id. An acknowledged change
 logs a warning naming the administrator.
@@ -65,9 +65,12 @@ secret) turns an earlier release's `off` mark on a moved saved model the lists
 do not name into a row switched off by `gateway-move`. `load_choices` (after
 the states) holds the choices and, once (`upgraded` event), keeps the default in
 force when the lists name none; a kept default is released as soon as they name
-one. A start that cannot open a stored key (in the company's store, or under Provider keys)
-or whose merge fails writes neither `kept` nor `upgraded`: the first start that
-can does it. That default comes from the configuration the start was handed, merged
+one. While the wrapping secret is missing and model keys are stored (a company
+key, or a model provider's setting under Provider keys; search keys do not
+count), a start writes neither `kept` nor `upgraded`, and the first start with
+the secret does it; `cn models` says why (`upgrade_waits_now`). A key unreadable
+under a present secret does not hold it back. A start whose merge fails writes
+nothing either. That default comes from the configuration the start was handed, merged
 with what is held, never from the file read again: after the move the file would
 put a moved model after its own, and a Gateway may have been handed no file. `describe()` now carries the key row's `version` column.
 

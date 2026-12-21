@@ -500,8 +500,8 @@ class AppConfig(BaseModel):
     _key_entries: dict[str, str] = PrivateAttr(default_factory=dict)
     _entry_keys: dict[str, str] = PrivateAttr(default_factory=dict)
     _row_models: dict[str, str] = PrivateAttr(default_factory=dict)
-    # Each row's model as the merge joins rows (``model_choices.Identity``).
-    _row_identities: dict[str, Any] = PrivateAttr(default_factory=dict)
+    # Each row as the administrators' choices are matched to it (``model_choices.Row``).
+    _choice_rows: dict[str, Any] = PrivateAttr(default_factory=dict)
     _company_base: "AppConfig | None" = PrivateAttr(default=None)
     # Also set by the merge, for every entry: the key it calls through, where
     # its calls go, and the model identifier it sends.

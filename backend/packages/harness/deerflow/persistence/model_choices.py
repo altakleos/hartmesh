@@ -2,10 +2,11 @@
 
 The Gateway writes all three (``app.gateway.provider_keys.model_choices``) and
 holds what they say in ``deerflow.config.model_choices``. Each switch and the
-default keep the row's name as people knew it then, and the model the row was
+default keep the row's name as people knew it then, the model the row was
 (its model provider and canonical identifier; both empty for a model known by
-its address alone): a choice follows its model when a change renames the row.
-Nothing here holds key material.
+its address alone), and whether the lists gave the row (``listed``). A choice
+stays with the row of its name; once that name is gone, it follows its model
+across the renames the merge makes. Nothing here holds key material.
 """
 
 from datetime import datetime
@@ -28,6 +29,7 @@ class ModelRowSwitch(Base):
     name: Mapped[str] = mapped_column(sa.String(255), primary_key=True)
     model_provider: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
     model_id: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
+    listed: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.true())
     off: Mapped[bool] = mapped_column(sa.Boolean)
     by_id: Mapped[str] = mapped_column(sa.String(64))
     # The actor's label; "" where no person acted.
@@ -44,6 +46,7 @@ class ModelDefaultChoice(Base):
     name: Mapped[str] = mapped_column(sa.String(255))
     model_provider: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
     model_id: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
+    listed: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.true())
     kept: Mapped[bool] = mapped_column(sa.Boolean)
     by_id: Mapped[str] = mapped_column(sa.String(64))
     by: Mapped[str] = mapped_column(sa.String(320))

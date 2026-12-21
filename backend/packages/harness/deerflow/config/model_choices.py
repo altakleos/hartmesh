@@ -20,7 +20,7 @@ import threading
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Literal
+from typing import Literal, NamedTuple
 
 # The model a row is: the pair the merge joins keys' models to rows by, the
 # provider id first, then the canonical model id at that provider. None for a
@@ -28,15 +28,24 @@ from typing import Literal
 Identity = tuple[str | None, str]
 
 
+class Row(NamedTuple):
+    """What a choice is matched against: a row's name, its model, and whether it is one of the lists' own rows."""
+
+    name: str
+    identity: Identity | None
+    listed: bool
+
+
 @dataclass(frozen=True)
 class RowSwitch:
-    """One model's most recent on or off act; absent for a model nobody has touched.
+    """One row's most recent on or off act; absent for a row nobody has touched.
 
-    Kept under the row name it was made under, for display and the record.
-    It applies to the row of that name while that row is still its model,
-    and otherwise to the rows that are (``switches_of``): a row's name changes
-    when a setting's row of the lists takes over a model only keys brought,
-    and back when the setting leaves.
+    Kept under the row name it was made under, with the model that row was
+    and whether it was one of the lists' own rows. It applies to the row of
+    that name while that row exists; once the name is gone, it follows its
+    model across the merge's renames (``switches_of``): a setting's row of
+    the lists takes over a model only keys brought, and gives it back when
+    the setting leaves.
     """
 
     name: str
@@ -46,13 +55,14 @@ class RowSwitch:
     by: str
     at: datetime
     identity: Identity | None = None
+    listed: bool = True
 
 
 @dataclass(frozen=True)
 class DefaultChoice:
     """The default an administrator chose, or (``kept``) the one written down when the installation was upgraded.
 
-    Like a switch, it follows its model to whichever row is that model (``chosen_row``).
+    Matched to a row as a switch is (``chosen_row``).
     """
 
     name: str
@@ -61,6 +71,7 @@ class DefaultChoice:
     by: str
     at: datetime
     identity: Identity | None = None
+    listed: bool = True
 
 
 @dataclass(frozen=True)
@@ -73,7 +84,7 @@ class Choices:
     version: int = -1
 
     def off(self) -> frozenset[str]:
-        """The names the switches that are off were made under; ``switches_of`` says which rows they reach now."""
+        """The names the switches that are off were made under; ``switches_of`` says which rows they apply to now."""
         return frozenset(name for name, switch in self.switches.items() if switch.off)
 
 
@@ -105,6 +116,11 @@ class RowInfo:
     # The switch that took the row out of ``models``; None while it is offered.
     off: RowSwitch | None = None
     identity: Identity | None = None
+    # One of the lists' own rows, not a row only company keys bring.
+    listed: bool = True
+
+    def row(self) -> Row:
+        return Row(self.name, self.identity, self.listed)
 
 
 @dataclass(frozen=True)
@@ -146,48 +162,76 @@ def forget_choices() -> None:
         _held = NO_CHOICES
 
 
-def _reaches(name: str, identity: Identity | None, rows: Mapping[str, Identity | None]) -> bool:
-    """Whether a choice made under *name* for the model *identity* stays with the row of that name."""
-    return name in rows and (identity is None or rows[name] == identity)
+def _follows(choice: RowSwitch | DefaultChoice | Row, row: Row) -> bool:
+    """Whether a choice whose row name is gone reaches *row*, which is the same model.
+
+    Only across the renames the merge makes: a row only keys brought becomes
+    the lists' row for its model once that row is offered, and back. A
+    choice made on one of the lists' rows never reaches another of them.
+    """
+    return choice.identity is not None and row.identity == choice.identity and not (choice.listed and row.listed)
 
 
-def switches_of(rows: Sequence[tuple[str, Identity | None]], choices: Choices) -> dict[str, RowSwitch]:
+def carried(row: Row, rows: Sequence[Row]) -> bool:
+    """Whether a choice made on *row* still applies to one of *rows*: under its name, or through a rename the merge makes."""
+    if any(other.name == row.name for other in rows):
+        return True
+    return any(_follows(row, other) for other in rows)
+
+
+def switches_of(rows: Sequence[Row], choices: Choices) -> dict[str, RowSwitch]:
     """The switch that applies to each row, by row name; a row nobody switched has none.
 
-    *rows* give each row's name and model, top to bottom. A switch
-    applies to the row of its own name while that row is its model; otherwise
-    to every row that is its model, the latest switch first.
+    A switch applies to the row of its own name while that row exists,
+    whatever model it is now. Only once no row has that name does it follow
+    its model (``_follows``), the latest such switch first.
     """
-    by_name = dict(rows)
-    found: dict[str, RowSwitch] = {}
-    by_model: dict[Identity, RowSwitch] = {}
-    for switch in choices.switches.values():
-        if _reaches(switch.name, switch.identity, by_name):
-            found[switch.name] = switch
-        elif switch.identity is not None:
-            latest = by_model.get(switch.identity)
-            if latest is None or switch.at > latest.at:
-                by_model[switch.identity] = switch
-    for name, identity in rows:
-        if name not in found and identity is not None and identity in by_model:
-            found[name] = by_model[identity]
+    names = {row.name for row in rows}
+    found = {switch.name: switch for switch in choices.switches.values() if switch.name in names}
+    gone = sorted((switch for switch in choices.switches.values() if switch.name not in names), key=lambda switch: switch.at, reverse=True)
+    for row in rows:
+        if row.name not in found:
+            switch = next((switch for switch in gone if _follows(switch, row)), None)
+            if switch is not None:
+                found[row.name] = switch
     return found
 
 
-def chosen_row(choice: DefaultChoice | None, rows: Sequence[tuple[str, Identity | None]]) -> str | None:
-    """The row a default choice is now, among *rows* (name and model, in order); None when no row is its model."""
+def inherited(rows: Sequence[Row], choices: Choices, name: str) -> tuple[dict[str, RowSwitch], list[str]]:
+    """What a switch of row *name* replaces: the switches it follows from a name gone, and what the other rows they reach keep.
+
+    Returns each other row's inherited switch, to be kept under that row's own
+    name, and the names of the switches that are replaced.
+    """
+    target = next((row for row in rows if row.name == name), None)
+    names = {row.name for row in rows}
+    if target is None or name in choices.switches:
+        return {}, []
+    stale = [switch for switch in choices.switches.values() if switch.name not in names and _follows(switch, target)]
+    if not stale:
+        return {}, []
+    applying = switches_of(rows, choices)
+    kept = {row.name: replace(applying[row.name], name=row.name, listed=row.listed) for row in rows if row.name != name and row.name in applying and applying[row.name] in stale}
+    return kept, [switch.name for switch in stale]
+
+
+def chosen_row(choice: DefaultChoice | None, rows: Sequence[Row], offered: Iterable[str] | None = None) -> str | None:
+    """The row a default choice is now: the row of its name while it exists, else the first row its model follows to.
+
+    Among rows it follows to, one in *offered* comes first. None when no row is reached.
+    """
     if choice is None:
         return None
-    if _reaches(choice.name, choice.identity, dict(rows)):
+    if any(row.name == choice.name for row in rows):
         return choice.name
-    if choice.identity is None:
-        return None
-    return next((name for name, identity in rows if identity == choice.identity), None)
+    reached = [row.name for row in rows if _follows(choice, row)]
+    live = set(offered) if offered is not None else set(reached)
+    return next((name for name in reached if name in live), reached[0] if reached else None)
 
 
-def following(choice: DefaultChoice | None, rows: Sequence[tuple[str, Identity | None]]) -> DefaultChoice | None:
-    """*choice* under the name of the row it is now among *rows*; None when it is none of them."""
-    name = chosen_row(choice, rows)
+def following(choice: DefaultChoice | None, rows: Sequence[Row], offered: Iterable[str] | None = None) -> DefaultChoice | None:
+    """*choice* under the name of the row it is now among *rows*; None when it reaches none of them."""
+    name = chosen_row(choice, rows, offered)
     return None if name is None or choice is None else replace(choice, name=name)
 
 

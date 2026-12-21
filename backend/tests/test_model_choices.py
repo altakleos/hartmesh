@@ -136,30 +136,82 @@ def test_another_key_leaves_an_off_row_off(lists):  # noqa: F811
     assert info.off is not None and info.sources[0].key == "one"
 
 
-def test_a_switch_keeps_to_its_rows_name_while_that_row_is_its_model_else_follows_the_model(lists):  # noqa: F811
+def held_choice(switches=(), default=None, version=900):
     from deerflow.config import model_choices
 
-    # large and large-precise are both gpt-4.1 at openai.
-    model = ("openai", "gpt-4.1")
-    by_name = model_choices.RowSwitch("large", True, "admin-id", "admin", AT, identity=model)
-    assert model_choices.hold_choices(model_choices.Choices({"large": by_name}, None, 900), version=900)
-    assert names(get_app_config()) == ["large-precise", "small"]
-    # Made under a name no row has now: every row that is that model.
-    gone = model_choices.RowSwitch("openai:gpt-4.1", True, "admin-id", "admin", AT, identity=model)
-    assert model_choices.hold_choices(model_choices.Choices({"openai:gpt-4.1": gone}, None, 901), version=901)
-    config = get_app_config()
-    assert names(config) == ["small"]
-    assert [(info.name, info.off) for info in config.row_infos() if info.off is not None] == [("large", gone), ("large-precise", gone)]
+    assert model_choices.hold_choices(model_choices.Choices({switch.name: switch for switch in switches}, default, version), version=version)
+    return get_app_config()
 
 
-def test_a_chosen_default_follows_its_model_to_the_row_that_carries_it(lists):  # noqa: F811
+def test_a_switch_stays_on_the_row_of_its_name_whatever_model_that_row_is_now(lists):  # noqa: F811
     from deerflow.config import model_choices
 
-    chosen = model_choices.DefaultChoice("openai:gpt-4.1-mini", False, "admin-id", "admin", AT, identity=("openai", "gpt-4.1-mini"))
-    assert model_choices.hold_choices(model_choices.Choices({}, chosen, 902), version=902)
-    facts = get_app_config().default_facts()
-    assert (facts.name, facts.source, facts.by) == ("small", "administrator", "admin")
-    assert names(get_app_config())[0] == "small"
+    # Switched off while large was another model: the lists moved the row to gpt-4.1 since.
+    before = model_choices.RowSwitch("large", True, "admin-id", "admin", AT, identity=("openai", "gpt-4o"))
+    config = held_choice([before])
+    assert names(config) == ["large-precise", "small"]
+    assert [(info.name, info.off) for info in config.row_infos() if info.off is not None] == [("large", before)]
+
+
+def test_a_chosen_or_kept_default_stays_on_the_row_of_its_name_whatever_model_that_row_is_now(lists):  # noqa: F811
+    from deerflow.config import model_choices
+
+    for kept, source in ((False, "administrator"), (True, "upgrade")):
+        chosen = model_choices.DefaultChoice("small", kept, "admin-id", "admin", AT, identity=("openai", "gpt-4o"))
+        facts = held_choice(default=chosen, version=901 + kept).default_facts()
+        assert (facts.name, facts.source) == ("small", source)
+
+
+def test_a_lists_rows_switch_never_reaches_another_row_of_the_lists_once_its_name_is_gone(lists):  # noqa: F811
+    from deerflow.config import model_choices
+
+    # large-precise was another row of gpt-4.1 (a row the lists call the same model, through same_as too), and left the lists.
+    gone = model_choices.RowSwitch("large-gone", True, "admin-id", "admin", AT, identity=("openai", "gpt-4.1"), listed=True)
+    config = held_choice([gone], version=903)
+    assert names(config) == ROWS and all(info.off is None for info in config.row_infos())
+    chosen = model_choices.DefaultChoice("large-gone", False, "admin-id", "admin", AT, identity=("openai", "gpt-4.1"), listed=True)
+    assert held_choice(default=chosen, version=904).default_facts().source == "first"
+
+
+def test_a_choice_made_on_a_row_only_keys_brought_follows_its_model_to_the_lists_row(lists):  # noqa: F811
+    from deerflow.config import model_choices
+
+    # The key-only row of gpt-4.1-mini, renamed small once the lists' row is offered.
+    gone = model_choices.RowSwitch("openai:gpt-4.1-mini", True, "admin-id", "admin", AT, identity=("openai", "gpt-4.1-mini"), listed=False)
+    config = held_choice([gone], version=905)
+    assert [(info.name, info.off) for info in config.row_infos() if info.off is not None] == [("small", gone)]
+    for kept, source in ((False, "administrator"), (True, "upgrade")):
+        chosen = model_choices.DefaultChoice("openai:gpt-4.1-mini", kept, "admin-id", "admin", AT, identity=("openai", "gpt-4.1-mini"), listed=False)
+        facts = held_choice(default=chosen, version=906 + kept).default_facts()
+        assert (facts.name, facts.source, facts.by) == ("small", source, "admin")
+
+
+def test_a_lists_rows_choice_follows_its_model_to_the_row_only_keys_bring_once_the_lists_row_is_gone():
+    from deerflow.config.model_choices import Choices, DefaultChoice, Row, RowSwitch, carried, following, switches_of
+
+    model = ("deepseek", "deepseek-v4-pro")
+    off = RowSwitch("deepseek-v4", True, "admin-id", "admin", AT, identity=model, listed=True)
+    rows = [Row("kimi", ("moonshot", "kimi"), True), Row("deepseek:deepseek-v4-pro", model, False)]
+    assert switches_of(rows, Choices({off.name: off})) == {"deepseek:deepseek-v4-pro": off}
+    chosen = DefaultChoice("deepseek-v4", True, "gateway-upgrade", "", AT, identity=model, listed=True)
+    assert following(chosen, rows).name == "deepseek:deepseek-v4-pro"
+    assert carried(Row("deepseek-v4", model, True), rows)
+    # Another row of the lists that is the same model (same_as) is never reached.
+    sibling = [Row("deepseek-direct", model, True)]
+    assert switches_of(sibling, Choices({off.name: off})) == {} and following(chosen, sibling) is None
+    assert not carried(Row("deepseek-v4", model, True), sibling)
+
+
+def test_switching_a_row_on_leaves_the_other_rows_its_inherited_switch_reached_off():
+    from deerflow.config.model_choices import Choices, Row, RowSwitch, inherited, switches_of
+
+    model = ("deepseek", "deepseek-v4-pro")
+    gone = RowSwitch("deepseek:deepseek-v4-pro", True, "admin-id", "admin", AT, identity=model, listed=False)
+    rows = [Row("deepseek-v4", model, True), Row("deepseek-v4-fast", model, True)]
+    assert set(switches_of(rows, Choices({gone.name: gone}))) == {"deepseek-v4", "deepseek-v4-fast"}
+    kept, stale = inherited(rows, Choices({gone.name: gone}), "deepseek-v4")
+    assert stale == [gone.name]
+    assert kept == {"deepseek-v4-fast": RowSwitch("deepseek-v4-fast", True, "admin-id", "admin", AT, identity=model, listed=True)}
 
 
 def test_switches_and_default_apply_to_the_lists_alone(lists):  # noqa: F811

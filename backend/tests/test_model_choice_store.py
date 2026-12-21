@@ -185,8 +185,8 @@ def test_first_start_keeps_the_earlier_releases_default_when_its_saved_model_mov
     assert [model.name for model in served.rows()] == ["beta", "gamma"] and served.default_facts().source == "upgrade"
 
 
-def test_a_start_that_cannot_open_a_stored_key_leaves_the_upgrade_to_one_that_can(install):  # noqa: F811
-    from app.gateway.provider_keys.cipher import WRAPPING_KEY_ENV
+def test_a_start_without_the_secret_over_stored_model_keys_leaves_the_upgrade_to_the_start_with_it(install, cn):  # noqa: F811
+    from app.gateway.provider_keys.model_choices import NO_SECRET
 
     _, default_row, _ = tables()
     # The earlier release's own key gave its default; without the secret it is not moved, and not served.
@@ -198,23 +198,45 @@ def test_a_start_that_cannot_open_a_stored_key_leaves_the_upgrade_to_one_that_ca
     served = install.start()
     assert install.company() == [] and served.default_row() == "kimi-k3.1-pro"
     assert stored(install, default_row) == [] and events(install) == []
+    # The operator is told what holds it back and what to do.
+    _, report = cn()
+    assert f"the upgrade's default is not kept yet: {NO_SECRET}" in report["choices"]
     # With the secret back the key moves, and the default it gave is the one kept.
     install.monkeypatch.setenv(WRAPPING_KEY_ENV, secret)
     served = install.start()
     (kept,) = stored(install, default_row)
-    assert (kept.name, kept.kept, kept.model_provider, kept.model_id) == ("deepseek-v4", True, "deepseek", "deepseek-v4-pro")
+    assert (kept.name, kept.kept, kept.model_provider, kept.model_id, kept.listed) == ("deepseek-v4", True, "deepseek", "deepseek-v4-pro", True)
     assert served.default_facts().source == "upgrade" and [event[0] for event in events(install)] == ["kept", "upgraded"]
+    _, report = cn()
+    assert not [line for line in report["choices"] if "not kept yet" in line]
 
 
-def test_a_start_that_holds_no_key_and_no_secret_still_keeps_the_default(install):  # noqa: F811
-    from app.gateway.provider_keys.cipher import WRAPPING_KEY_ENV
+@pytest.mark.parametrize("stored_key", ["none", "a search key only"])
+def test_a_start_without_the_secret_and_no_stored_model_key_keeps_the_default_at_once(install, stored_key):  # noqa: F811
+    from test_move_saved_keys import SEARCH
 
     _, default_row, _ = tables()
     seeded(install, MOONSHOT_API_KEY=SEED)
+    if stored_key != "none":
+        install.save_key("tavily", SEARCH)
     install.monkeypatch.delenv(WRAPPING_KEY_ENV)
     install.start()
     (kept,) = stored(install, default_row)
     assert (kept.name, kept.kept) == ("kimi-k3.1-pro", True)
+    assert [event[0] for event in events(install)] == ["kept", "upgraded"]
+
+
+def test_a_key_unreadable_under_a_present_secret_does_not_hold_the_upgrade_back(install):  # noqa: F811
+    _, default_row, _ = tables()
+    seeded(install, MOONSHOT_API_KEY=SEED)
+    install.save_key("deepseek", SAVED)
+    # A secret that does not open what the earlier release saved: the key moves sealed, marked unreadable.
+    install.monkeypatch.setenv(WRAPPING_KEY_ENV, "b" * 44)
+    install.start()
+    assert [key.unreadable for key in install.company()] == [True]
+    (kept,) = stored(install, default_row)
+    assert (kept.name, kept.kept) == ("kimi-k3.1-pro", True)
+    assert [event[0] for event in events(install)] == ["kept", "upgraded"]
 
 
 def test_first_start_of_an_empty_installation_records_the_upgrade_with_nothing_to_keep(install):  # noqa: F811
@@ -631,8 +653,9 @@ def failing_merge(monkeypatch, caplog):
 
 
 def logged_class_only(caplog) -> bool:
-    text = caplog.text
-    return "RuntimeError" in text and "text-of-the-failure" not in text
+    """The choices' own line names the error's class, and no line quotes its text."""
+    own = [record.getMessage() for record in caplog.records if record.name == "app.gateway.provider_keys.model_choices"]
+    return any("RuntimeError" in line for line in own) and "text-of-the-failure" not in caplog.text
 
 
 def test_a_first_start_whose_merge_fails_starts_and_writes_nothing(install, failing_merge, caplog, monkeypatch):  # noqa: F811
@@ -689,6 +712,10 @@ def test_a_provider_key_changed_while_the_merge_fails_is_changed(install, failin
     else:
         asyncio.run(install.service.remove("deepseek", **ADMIN))
     assert logged_class_only(caplog)
+    # The change is stored: the setting's key is the new value, or gone.
+    wrapper = company.cipher()
+    setting_keys = [company.read_key(key, wrapper).key for key in install.company() if key.setting == "DEEPSEEK_API_KEY"]
+    assert setting_keys == ([SECOND] if act == "put" else [])
 
 
 # ── racing writers ────────────────────────────────────────────────────────────
