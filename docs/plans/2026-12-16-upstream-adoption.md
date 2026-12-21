@@ -138,8 +138,10 @@ checkpoint nor the inventory. The Compose renderer additionally checks
 cross-references. Preserve endpoint restrictions, key selection and session
 checks. Profiles without a chain kept their policy fingerprints through this
 port; the product's model handler below has since changed every profile's
-fingerprint once. Keep credentials out of diagnostics and nested policy settings, and release
-a half-open probe if cancellation interrupts the switch event.
+fingerprint once. Keep credentials out of diagnostics and nested policy settings.
+DeerFlow's loops still release a half-open probe around the switch event, but
+the product's handler sends no switch event (see 13 below), so no switch
+event is ever interrupted.
 
 When `d127ddb79` arrives, reconcile the context guard with the switch in
 both call paths. Apply the backup window at rebinding and on subsequent
@@ -237,7 +239,9 @@ pin (`ST` is `tests/test_model_stand_ins.py`, `KSR`
    the product writes every row's line (its own keys first, then the default,
    then the other rows, cut at DeerFlow's bound) over the list
    (`config/company_keys.py`, `_place_lines`), and a list's own `fallbacks`
-   give way. `config/app_config.py` gains the accessors the line reads by.
+   give way. `config/app_config.py` gains the accessors the line reads by,
+   and `config/model_config.py` describes `fallbacks` as written by the
+   Gateway, a list's own value accepted and not used.
    `tests/test_model_line.py`:
    `test_each_entry_knows_its_key_its_address_and_its_model`,
    `test_a_field_replaced_on_the_loaded_configuration_reaches_the_next_merge`.
@@ -266,6 +270,13 @@ pin (`ST` is `tests/test_model_stand_ins.py`, `KSR`
     (`models/request_admission.py`, `slot_taken`) is not silence. `ST`:
     `test_silence_gives_one_attempt_and_later_places_the_first_piece_limit`,
     `test_a_wait_for_a_pacing_slot_is_not_counted_as_silence`.
+    `Retry-After` too: DeerFlow waits what the provider asks within its own
+    budget; the handler's `_max_attempts_for` gives one attempt when the wait
+    asked is over 10 seconds (`LONG_WAIT_MS`) and another place is left, and
+    `_build_retry_delay_ms` waits 30 seconds at most (`LAST_WAIT_MS`) when
+    none is. `ST`:
+    `test_retry_after_over_long_wait_ms_ends_attempts_with_a_place_left`,
+    `test_a_lone_row_waits_no_longer_than_last_wait_ms`.
 12. Fingerprints. The descriptor names the line's identity
     (`ModelFallbacks.identity`, `row_identity_config`) in the lead agent,
     the subagent executor and `model_content_compatibility_middleware`, so
@@ -279,8 +290,16 @@ pin (`ST` is `tests/test_model_stand_ins.py`, `KSR`
     `RunJournal.on_custom_event` and, for a subagent, by the task tool's
     `_report_stand_ins` and the token collector. `RunJournal.on_llm_error`
     marks `administrators_only` a failure the call moved on from to another
-    of that model's keys (`same_model_next`), and the run-events route lists
-    a person's events through `call_failures.person_view_of_run_events`.
+    of that model's keys (`same_model_next`), and the run-events route
+    (`app/gateway/routers/thread_runs.py`, `list_run_events`) lists a
+    person's events through `call_failures.person_view_of_run_events`.
+    DeerFlow's switch event is not sent: the handler's
+    `_emit_fallback_event` and `_aemit_fallback_event` return `None`, and
+    the worker withholds `llm_model_fallback` (`_WITHHELD_CUSTOM_EVENTS`),
+    so a switch is told only by `llm.stand_in`.
+    `tests/test_worker_withholds_model_fallback.py`:
+    `test_a_person_is_not_told_another_key_answered`,
+    `test_the_notice_is_dropped_for_a_subagent_too`;
     `tests/test_run_event_stream_contract.py`:
     `test_contract_and_runtime_catalog_have_the_same_fixed_events`; `ST`:
     `test_another_model_answers_and_the_run_says_which`,
@@ -322,8 +341,8 @@ pin (`ST` is `tests/test_model_stand_ins.py`, `KSR`
     `tests/test_model_key_check_commands.py`:
     `test_check_again_refuses_members_and_runs_out_of_budget`.
 
-DeerFlow's per-model circuits, retry events and switch events stay as the
-port left them. The line, the states and the probes are the product's own;
+DeerFlow's per-model circuits and retry events stay as the port left them;
+its switch event is withheld (13). The line, the states and the probes are the product's own;
 a sync that brings DeerFlow a line of its own must decide which one writes
 `fallbacks`.
 
