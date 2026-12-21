@@ -125,7 +125,11 @@ export async function configureChannelProvider(
       signal,
     },
   );
-  if (response.status === 400 || response.status === 503) {
+  if (
+    response.status === 400 ||
+    response.status === 424 ||
+    response.status === 503
+  ) {
     throw new GatewayApiError(
       "Could not save channel settings",
       response.status === 400

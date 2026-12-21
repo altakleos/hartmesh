@@ -1,5 +1,11 @@
 ### IM Channels System (`app/channels/`)
 
+For catalog apps, readiness belongs to ChannelService. HTTP handlers report current
+state without opening sockets. A single process monitors each transport independently.
+With leader leases, only the holder starts it. Stop and removal drain background work.
+Slack validates both credentials within a single ten-second deadline before replacing
+the live socket. Refusal suspends automatic starts until reconfiguration or restart.
+
 Slack snapshots outbound file bytes off the event loop and reuses them after a
 confirmed HTTP 429. Text and upload retries honor the bounded Retry-After
 budget. An ambiguous file completion goes through attachment failure feedback

@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "id": "exa",
+  "name": "Exa",
+  "picture": null,
+  "verified": null,
+  "key": {
+    "settings": [
+      "EXA_API_KEY"
+    ],
+    "starts_with": [],
+    "found": {
+      "en": "Get an API key from your Exa account.",
+      "zh": "请从您的 Exa 账户获取 API 密钥。"
+    },
+    "page": null
+  },
+  "check": {
+    "address": "https://api.exa.ai/search",
+    "key_in": "x-api-key"
+  },
+  "tools": [
+    {
+      "name": "web_search",
+      "use": "deerflow.community.exa.tools:web_search_tool",
+      "max_results": 5,
+      "search_type": "auto",
+      "contents_max_characters": 1000
+    },
+    {
+      "name": "web_fetch",
+      "use": "deerflow.community.exa.tools:web_fetch_tool"
+    }
+  ],
+  "signs": {}
+}

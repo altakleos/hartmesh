@@ -132,6 +132,7 @@ WORKDIR /app
 
 # Copy backend with pre-built virtualenv from builder
 COPY --from=builder /app/backend ./backend
+COPY deploy/compose/gateway/render_config.py ./deploy/compose/gateway/render_config.py
 
 # Public skill library, last so a skill edit rebuilds only this layer. Stacks
 # that bind-mount ../skills at /app/skills (docker/docker-compose*.yaml, the

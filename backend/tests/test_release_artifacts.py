@@ -212,6 +212,7 @@ def test_pin_and_release_notes_commit_can_adopt_an_earlier_verified_candidate(ch
     ("component", "path"),
     [
         ("backend", "backend/app.py"),
+        ("backend", "deploy/compose/gateway/render_config.py"),
         ("backend", "skills/public/example/SKILL.md"),
         ("backend", ".dockerignore"),
         ("backend", "backend/Dockerfile.dockerignore"),

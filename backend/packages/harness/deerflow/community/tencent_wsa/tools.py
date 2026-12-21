@@ -13,6 +13,7 @@ from langchain.tools import tool
 
 from deerflow.community.provider_credentials import resolve_api_key
 from deerflow.community.search_guard import Kind, SearchUnavailable, kind_for_status, request_timeout
+from deerflow.community.search_signs import current_check, inspect_error
 from deerflow.community.url_safety import safe_public_result_url
 from deerflow.config import get_app_config
 
@@ -169,6 +170,7 @@ async def _search(api_key: str, payload: dict[str, object]) -> dict[str, Any]:
             response.raise_for_status()
         data = response.json()
     except httpx.HTTPStatusError as exc:
+        inspect_error(exc.response)
         raise SearchUnavailable(kind_for_status(exc.response.status_code), exc.response.status_code) from None
     except httpx.RequestError:
         raise SearchUnavailable("no_answer") from None
@@ -193,6 +195,8 @@ def _get_response(data: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
 
     api_error = response.get("Error")
     if isinstance(api_error, dict):
+        if check := current_check.get():
+            check.match(200, data)
         code = _error_code(api_error)
         raise SearchUnavailable(_kind_for_code(code), code)
     return response, _request_id(response)

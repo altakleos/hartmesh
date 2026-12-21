@@ -4955,13 +4955,33 @@ fictional services on `example.com`.
 
 | File | Contents |
 | --- | --- |
-| `pack.json` | Format number, revision label and ordered categories |
-| `services/<id>.json` | One service's connection settings, optional display information and optional `omitted` rule |
-| `clients/<key>.json` | Optional vendor label, setup guide, disconnect notes, `blocked` rule and `approvals_address` for a client registration |
-| `pictures/<name>.png` or `.jpg` | Optional picture used by a service |
+| `pack.json` | Format 2 and optional revision label |
+| `connections/connections.json` | Ordered categories in the format 1 index |
+| `connections/services/<id>.json` | One service's connection settings, optional display information and optional `omitted` rule |
+| `connections/clients/<key>.json` | Optional vendor label, setup guide, disconnect notes, `blocked` rule and `approvals_address` for a client registration |
+| `connections/pictures/<name>.png` or `.jpg` | Optional picture used by a service |
 | `themes/themes.json` | Optional ordered categories and default theme |
 | `themes/<id>/theme.json` | English and Chinese names, drawing settings, dark palette and optional light palette |
 | `themes/<id>/*.svg` and `*.woff2` | Background artwork and typefaces referenced by that theme |
+
+**Upgrade and rollback.** Save the old pack. Move its three catalogue
+directories under `connections/` and put the categories in
+`connections/connections.json`. Set the label to format 2. Replace the pack
+and application in the same maintenance window. Restore both to roll back.
+The previous version reports this layout as unreadable, and this version
+ignores legacy directories. During a mismatch the list is empty, existing
+entries are unavailable and the saved setup stays on disk. Restart with
+the matching files to recover it. Other pack areas load independently.
+
+Omit `connections/` entirely to provide no services. A malformed label
+leaves the revision blank. The catalogue hash excludes the label.
+An unreadable index causes `cn pack` to report attention even on a fresh
+installation. The offline check skips service comparison when the older
+pack still uses top-level service folders. Review the transition manually.
+On subsequent upgrades use `--notes <file>` to acknowledge each removed
+service ID or change of host, client key, token endpoint, credential field
+name, header or prefix. Check the shared model list too. A list rejected
+at startup also fails the offline check.
 
 The pack holds connection definitions. Store client IDs and secrets through
 the existing Connections setup or `cn set-client`. Use stable service IDs,
@@ -5337,6 +5357,41 @@ The Gateway runs exactly one worker. `DEER_FLOW_INTERNAL_AUTH_TOKEN` is
 generated per process when unset, so a single worker is what keeps it coherent
 without a second configuration key. The login lockout no longer depends on
 that: its counters are in Redis (§ "Login lockout").
+
+## Search catalogue
+
+The bundled descriptions in `backend/packages/harness/deerflow/config/searches/`
+follow the same order as the YAML fragments in `providers/tools/`. The catalogue
+reader accepts additional descriptions in `models/search/` inside a pack.
+It validates them locally. Loading the catalogue alone does not select a search
+or change how the deployment renderer reads YAML.
+
+Use one JSON object per file, with the ID as its filename stem. For a file
+named `delta.json`, its `id` is `delta` and its optional `picture` is
+`delta.png` in the same directory. Supply a PNG of at most 1 MiB with each
+dimension between 64 and 4096 pixels. Keep the JSON within 64 KiB.
+
+* Set `format` to 1 and supply a display `name`. Reserve `builtin` for the
+  keyless service. Use `verified: null` until a test justifies an ISO date.
+  `HARTMESH_MODEL_VERIFY=on` includes undated entries for testing.
+* Use `key.settings` for environment variable names and `key.starts_with`
+  for optional prefix suggestions. Use `key.found` with `en` and `zh` for
+  instructions, and `key.page` for an HTTPS link. Keep credentials out of JSON.
+* `check.address` uses HTTPS. Match `check.key_in` to the installed adapter:
+  `bearer`, `x-api-key`, or `x-subscription-token`. This describes the
+  service and does not change the tool's own destination.
+* Start `tools` with the native `web_search` implementation. Copy its
+  `name`, `use` and supported options from the bundled description. Extra
+  tools must belong to that adapter. Each tool name can appear once.
+  Leave out `group` and `api_key`. The renderer supplies them.
+* Use an empty object for `signs` until failure conditions are known.
+  The lists `limit_reached` and `key_refused` support a numeric HTTP
+  `status`, a JSON field path `where` with accepted values `is`, and
+  message fragments in `message_has`. A bare HTTP error has no implicit
+  meaning for the search key.
+
+An invalid file has no effect on its neighbours or on a bundled entry
+with the same ID. The reader identifies the file and failure location.
 
 ## Model provider catalogue
 

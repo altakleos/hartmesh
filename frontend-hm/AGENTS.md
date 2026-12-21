@@ -183,6 +183,9 @@ through `python3 scripts/docker_acceptance.py`; see [release validation](../RELE
 
 ## Architecture
 
+Channels keeps account reads independent. Directory errors mean unknown availability
+and company counts, never withdrawal.
+
 ```
 Frontend (Next.js) ──▶ LangGraph SDK ──▶ LangGraph Backend (lead_agent)
                                               ├── Sub-Agents
@@ -299,14 +302,12 @@ counts use the loaded array, and no matches is distinct from empty storage.
 Mobile name cells also show the folder. Keep original file objects and paths for
 downloads, Share, Delete and publication-ID Remove; never mutate query data.
 
-Web search in AI models uses the provider key API for search and fetch
-credentials. Filter out unrelated rows from older Gateways. Failed reads
-retain rows and drafts with Retry. Only allow edits after a successful read.
-Keep the ten-second timeout and account, component and generation checks.
-History is optional. Saving and removing search credentials leave the model
-cache alone. Keep company key mutations and their model refreshes separate.
-The standalone search chooser reads versioned snapshots. Keep input out of
-query caches and load its dictionary inside the model settings module.
+Web search in AI models uses the provider key API. Filter out unrelated rows
+from older Gateways. Failed reads retain rows and drafts with Retry. Only allow
+edits after a successful read. Keep the ten-second timeout and account,
+component and generation checks. History is optional. Only company key changes
+refresh the model cache. The search chooser reads versioned snapshots. Keep its
+input out of query caches and its dictionary in the model settings module.
 
 Remove and Undo pass the displayed file's `publication_id` to DELETE as
 `expected_publication_id`; a 409 requires refreshing and choosing the current

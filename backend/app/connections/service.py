@@ -631,7 +631,7 @@ class ConnectionService:
             "problems": list(report.problems),
             "pictures": {
                 "usable": len(report.pictures),
-                "problems": [line for line in report.problems if line.startswith("product pack: pictures/") or ": display.picture:" in line],
+                "problems": [line for line in report.problems if line.startswith("product pack: connections/pictures/") or ": display.picture:" in line],
             },
             "orphans": orphans,
             "moved": moved,
@@ -641,7 +641,7 @@ class ConnectionService:
             "identity_lines": identity,
             "model_providers": list(providers.lines()),
             "verdict": "attention"
-            if attention or providers.problems or channels["verdict"] == "attention" or themes["verdict"] == "attention" or report.left_out or moved or any(sum(row["connections"].values()) for row in orphans)
+            if report.state == "unreadable" or attention or providers.problems or channels["verdict"] == "attention" or themes["verdict"] == "attention" or report.left_out or moved or any(sum(row["connections"].values()) for row in orphans)
             else "clean",
         }
 

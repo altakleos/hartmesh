@@ -62,7 +62,7 @@ def test_the_example_pack_carries_all_three_fields_without_a_problem(pack):
 
 
 def test_reason_sentences_take_a_plain_or_a_singular_form(pack):
-    _write(pack, "services/sample-mail.json", lambda doc: doc.update(omitted=OMITTED))
+    _write(pack, "connections/services/sample-mail.json", lambda doc: doc.update(omitted=OMITTED))
     omitted = _read(pack).entry("sample-mail").omitted
     assert omitted.reasons["POLICY"].for_count(1).en == "{vendor} kept back 1 item."
     assert omitted.reasons["POLICY"].for_count(2).en == "{vendor} kept back {n} items."
@@ -88,19 +88,19 @@ def test_reason_sentences_take_a_plain_or_a_singular_form(pack):
 def test_a_bad_omitted_rule_is_dropped_and_the_service_stays(pack, change, field, rule):
     omitted = json.loads(json.dumps(OMITTED))
     change(omitted)
-    _write(pack, "services/sample-mail.json", lambda doc: doc.update(omitted=omitted))
+    _write(pack, "connections/services/sample-mail.json", lambda doc: doc.update(omitted=omitted))
     catalogue = _read(pack)
     entry = catalogue.entry("sample-mail")
     assert entry is not None and entry.omitted is None
-    assert f"product pack: services/sample-mail.json: {field}: {rule}; nothing is said about what it leaves out" in catalogue.report.problems
-    assert ("services/sample-mail.json", "entry") not in catalogue.report.left_out
+    assert f"product pack: connections/services/sample-mail.json: {field}: {rule}; nothing is said about what it leaves out" in catalogue.report.problems
+    assert ("connections/services/sample-mail.json", "entry") not in catalogue.report.left_out
 
 
 def test_an_unrecognised_entry_key_keeps_the_service_excluded(pack):
-    _write(pack, "services/sample-mail.json", lambda doc: doc.update(omitted=OMITTED, future_field=1))
+    _write(pack, "connections/services/sample-mail.json", lambda doc: doc.update(omitted=OMITTED, future_field=1))
     catalogue = _read(pack)
     assert catalogue.entry("sample-mail") is None
-    assert ("services/sample-mail.json", "entry") in catalogue.report.left_out
+    assert ("connections/services/sample-mail.json", "entry") in catalogue.report.left_out
 
 
 def test_a_release_without_the_field_leaves_a_service_with_omitted_out(pack, monkeypatch):
@@ -108,7 +108,7 @@ def test_a_release_without_the_field_leaves_a_service_with_omitted_out(pack, mon
     monkeypatch.setattr(service_pack, "_KNOWN_SERVICE_FIELDS", ServiceEntry.model_fields.keys() - {"omitted"})
     catalogue = _read(pack)
     assert catalogue.entry("sample-mail") is None
-    assert "product pack: services/sample-mail.json: a field this release does not know; service left out (the pack may be written for a newer release)" in catalogue.report.problems
+    assert "product pack: connections/services/sample-mail.json: a field this release does not know; service left out (the pack may be written for a newer release)" in catalogue.report.problems
 
 
 @pytest.mark.parametrize(
@@ -126,29 +126,29 @@ def test_a_release_without_the_field_leaves_a_service_with_omitted_out(pack, mon
     ids=["empty-match", "short-prefix", "long-prefix", "five-prefixes", "code-text", "code-bool", "no-admin", "admin-product"],
 )
 def test_a_bad_block_rule_is_dropped_with_a_problem_line(pack, blocked, field, rule):
-    _write(pack, "clients/sample-suite.json", lambda doc: doc.update(blocked=blocked))
+    _write(pack, "connections/clients/sample-suite.json", lambda doc: doc.update(blocked=blocked))
     catalogue = _read(pack)
     assert catalogue.client_display("sample-suite").blocked is None
     assert catalogue.entry("sample-mail") is not None
-    assert f"product pack: clients/sample-suite.json: {field}: {rule}; the service's own text is passed on as it is" in catalogue.report.problems
+    assert f"product pack: connections/clients/sample-suite.json: {field}: {rule}; the service's own text is passed on as it is" in catalogue.report.problems
 
 
 @pytest.mark.parametrize("address", ["https://x.example.com", "a.b://c.d", "x@y.example.com", "x.example.com/y?z", "localhost", "10.0.0.8", "/settings", "x.example.com/{a}", ""])
 def test_an_approvals_address_must_be_a_host_and_path(pack, address):
-    _write(pack, "clients/sample-suite.json", lambda doc: doc.update(approvals_address=address))
+    _write(pack, "connections/clients/sample-suite.json", lambda doc: doc.update(approvals_address=address))
     catalogue = _read(pack)
     assert catalogue.client_display("sample-suite").approvals_address is None
-    assert "product pack: clients/sample-suite.json: approvals_address: not a host and path this release accepts; its sentences are not shown" in catalogue.report.problems
+    assert "product pack: connections/clients/sample-suite.json: approvals_address: not a host and path this release accepts; its sentences are not shown" in catalogue.report.problems
 
 
 def test_unrecognised_keys_in_the_answer_fields_get_a_diagnostic(pack):
-    _write(pack, "services/sample-mail.json", lambda doc: doc.update(omitted={**OMITTED, "later": 1}))
-    _write(pack, "clients/sample-suite.json", lambda doc: doc.update(blocked={**BLOCKED, "later": 1}))
+    _write(pack, "connections/services/sample-mail.json", lambda doc: doc.update(omitted={**OMITTED, "later": 1}))
+    _write(pack, "connections/clients/sample-suite.json", lambda doc: doc.update(blocked={**BLOCKED, "later": 1}))
     catalogue = _read(pack)
     assert catalogue.entry("sample-mail").omitted is not None
     assert catalogue.client_display("sample-suite").blocked is not None
-    assert "product pack: services/sample-mail.json: omitted: 1 field this release does not know was ignored" in catalogue.report.problems
-    assert "product pack: clients/sample-suite.json: blocked: 1 field this release does not know was ignored" in catalogue.report.problems
+    assert "product pack: connections/services/sample-mail.json: omitted: 1 field this release does not know was ignored" in catalogue.report.problems
+    assert "product pack: connections/clients/sample-suite.json: blocked: 1 field this release does not know was ignored" in catalogue.report.problems
 
 
 def test_renderer_check_and_summary_list_answer_field_problems(render_config, pack, tmp_path, capsys, monkeypatch):
@@ -156,13 +156,13 @@ def test_renderer_check_and_summary_list_answer_field_problems(render_config, pa
     monkeypatch.setenv("DEER_FLOW_STREAM_BRIDGE_REDIS_URL", "redis://:x@redis:6379/0")
     monkeypatch.setenv("HARTMESH_LOCAL_PASSWORDS", "allowed")
     monkeypatch.setenv("HARTMESH_LOCAL_REGISTRATION", "closed")
-    _write(pack, "clients/sample-suite.json", lambda doc: doc.update(approvals_address="localhost"))
+    _write(pack, "connections/clients/sample-suite.json", lambda doc: doc.update(approvals_address="localhost"))
     template = tmp_path / "config.yaml"
     document = yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))
     document["product_pack"] = {"path": str(pack)}
     template.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
     assert render_config.main(["--template", str(template), "--catalog", str(CATALOG), "--check"]) == 0
     output = capsys.readouterr()
-    line = "product pack: clients/sample-suite.json: approvals_address: not a host and path this release accepts; its sentences are not shown"
+    line = "product pack: connections/clients/sample-suite.json: approvals_address: not a host and path this release accepts; its sentences are not shown"
     assert f"render_config: warning: {line}" in output.err.splitlines()
     assert pack_summary(_read(pack)).endswith("; 3 problems")

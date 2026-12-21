@@ -1,8 +1,16 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+} from "@testing-library/react";
 
 const state = rs.hoisted(() => ({
   known: true,
+  installed: false,
+  directoryError: null as Error | null,
   enabled: true,
   error: null as Error | null,
   unlink: rs.fn(),
@@ -28,12 +36,15 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 rs.mock("@/core/features/hooks", () => ({
   useTelegram: () => ({ known: state.known }),
 }));
+rs.mock("@/core/product/context", () => ({
+  useProductIdentity: () => ({ mode: state.installed ? "pack" : "default" }),
+}));
 rs.mock("@/core/channels/hooks", () => ({
   useChannelProviders: () => ({
     enabled: state.enabled,
     providers: state.providers,
     isLoading: false,
-    error: null,
+    error: state.directoryError,
   }),
   useChannelConnections: () => ({
     connections: state.connections,
@@ -81,6 +92,8 @@ afterEach(() => {
   cleanup();
   state.unlink.mockClear();
   state.known = true;
+  state.installed = false;
+  state.directoryError = null;
   state.enabled = true;
   state.error = null;
   state.providers = [];
@@ -88,6 +101,25 @@ afterEach(() => {
 });
 
 describe("ChannelsSettingsPage", () => {
+  it("keeps a failed directory on the installed app page even with Telegram known", () => {
+    state.installed = true;
+    state.enabled = false;
+    state.directoryError = new Error("Unavailable");
+    state.connections = [
+      {
+        id: "saved",
+        provider: "slack",
+        status: "connected",
+        workspace_name: "Central",
+      },
+    ];
+    const { result } = renderHook(() => useSettingsChannels(true));
+    expect(result.current.shared).toBe(true);
+    expect(result.current.telegramOnly).toBe(false);
+    expect(result.current.groups.get("slack")?.provider?.withdrawn).toBe(false);
+    expect(result.current.count).toBe(1);
+  });
+
   it("marks the channel group as one card even with multiple accounts", () => {
     state.providers = [{ provider: "example", enabled: true }];
     state.connections = ["West", "East"].map((name) => ({

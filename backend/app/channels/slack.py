@@ -7,6 +7,7 @@ import html
 import logging
 import math
 import re
+import threading
 from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -15,7 +16,7 @@ import httpx
 from markdown_to_mrkdwn import SlackMarkdownConverter
 
 from app.channels.allowed_users import parse_allowed_users, parse_string_or_int_user_id
-from app.channels.base import Channel, ChannelStopTimeout
+from app.channels.base import Channel, ChannelRefused, ChannelStopTimeout, ChannelUnavailable
 from app.channels.commands import is_known_channel_command
 from app.channels.connection_identity import attach_connection_identity
 from app.channels.message_bus import (
@@ -125,6 +126,27 @@ def _unescape_slack_text(text: str) -> str:
     return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
 
+async def check_sign_in(config: dict[str, Any]) -> tuple[str, str | None, str]:
+    """Check both tokens before replacing a working socket. Never log the response."""
+    from slack_sdk.errors import SlackApiError
+    from slack_sdk.web.async_client import AsyncWebClient
+
+    try:
+        async with asyncio.timeout(10):
+            client = AsyncWebClient(token=config["bot_token"], timeout=10, retry_handlers=[])
+            auth = await client.auth_test()
+            endpoint = await client.apps_connections_open(app_token=config["app_token"])
+            if not auth.get("user_id") or not endpoint.get("url"):
+                raise ChannelUnavailable
+            return auth["user_id"], auth.get("user"), endpoint["url"]
+    except SlackApiError as exc:
+        if exc.response.get("error") in {"invalid_auth", "token_revoked", "not_authed", "token_expired", "account_inactive", "not_allowed_token_type", "missing_scope", "invalid_app_token"}:
+            raise ChannelRefused from None
+        raise ChannelUnavailable from None
+    except Exception:
+        raise ChannelUnavailable from None
+
+
 class SlackChannel(Channel):
     """Slack IM channel using Socket Mode (WebSocket, no public IP).
 
@@ -139,6 +161,7 @@ class SlackChannel(Channel):
     def __init__(self, bus: MessageBus, config: dict[str, Any]) -> None:
         super().__init__(name="slack", bus=bus, config=config)
         self._socket_client = None
+        self._socket_lost = threading.Event()
         self._socket_connect_future: asyncio.Future[None] | None = None
         self._socket_close_task: asyncio.Task[None] | None = None
         self._web_client = None
@@ -154,7 +177,7 @@ class SlackChannel(Channel):
     @property
     def is_running(self) -> bool:
         client = self._socket_client
-        return bool(self._running and client and client.is_connected())
+        return bool(self._running and client and not self._socket_lost.is_set() and client.is_connected())
 
     async def wait_for_start(self):
         if self._socket_connect_future is not None:
@@ -191,12 +214,31 @@ class SlackChannel(Channel):
             logger.error("Slack channel requires bot_token and app_token")
             return
 
-        if not await self._initialize_operator_web_client(str(bot_token)):
+        endpoint = None
+        if self.config.get("catalog_login"):
+            try:
+                self._bot_user_id, self.bot_name, endpoint = self.config.pop("checked_login", None) or await check_sign_in(self.config)
+            except ChannelRefused:
+                self.credentials_refused = True
+                return
+            except ChannelUnavailable:
+                return
+            self._web_client = self._web_client_factory(token=bot_token)
+        elif not await self._initialize_operator_web_client(str(bot_token)):
             return
+        lost = self._socket_lost = threading.Event()
         self._socket_client = SocketModeClient(
             app_token=app_token,
             web_client=self._web_client,
+            **({"auto_reconnect_enabled": False} if endpoint else {}),
         )
+        if endpoint:
+            self._socket_client.wss_uri = endpoint
+            # The SDK forces a new endpoint on a disconnect envelope even
+            # with auto-reconnect off. Only the service may dial again.
+            # Signal this attempt only, including callbacks after shutdown.
+            self._socket_client.on_close_listeners.append(lambda code, reason=None: lost.set())
+            self._socket_client.connect_to_new_endpoint = lambda force=False: lost.set()
         self._loop = asyncio.get_event_loop()
 
         self._socket_client.socket_mode_request_listeners.append(self._on_socket_event)

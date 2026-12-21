@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type Route } from "@playwright/test";
 
 import { mockLangGraphAPI } from "./utils/mock-api";
 import { pressControl, expectPressableTarget } from "./utils/pressable-target";
@@ -15,7 +15,12 @@ function account(id = "first", name = "Morgan Lee") {
     connected_at: "2026-12-03T12:00:00Z",
   };
 }
-async function prepare(page: Page, admin: boolean, zh: boolean) {
+async function prepare(
+  page: Page,
+  admin: boolean,
+  zh: boolean,
+  telegram = true,
+) {
   const p = {
     provider: "slack",
     display_name: "Slack",
@@ -45,7 +50,7 @@ async function prepare(page: Page, admin: boolean, zh: boolean) {
     reads: 0,
   };
   mockLangGraphAPI(page, {
-    features: { telegram: { enabled: true, bots: "ready" } },
+    features: telegram ? { telegram: { enabled: true, bots: "ready" } } : {},
   });
   await page.addInitScript(
     (value) => {
@@ -93,6 +98,69 @@ async function prepare(page: Page, admin: boolean, zh: boolean) {
   );
   return state;
 }
+for (const [admin, linked] of [
+  [true, true],
+  [false, true],
+  [false, false],
+  [true, false],
+] as const) {
+  test(`@workspace-smoke directory error retains known accounts ${admin} ${linked}`, async ({
+    page,
+  }) => {
+    const state = await prepare(page, admin, false, false);
+    if (linked) state.rows.push(account());
+    let failed = true;
+    await page.route("**/api/channels/providers", (route) =>
+      failed ? route.fulfill({ status: 500, json: {} }) : route.fallback(),
+    );
+    await page.goto(url);
+    const panel = page.getByRole("dialog").first();
+    await expect(panel.getByText(/The apps could not be loaded/)).toBeVisible();
+    if (admin)
+      await expect(panel.getByText("Apps for the company")).toBeVisible();
+    if (linked) {
+      const slack = panel.getByRole("button", {
+        name: /Slack.*1 account connected/,
+      });
+      await expect(slack).toBeVisible();
+      await pressControl(page, slack);
+      await expect(panel.getByText("Your accounts")).toBeVisible();
+      await expect(
+        panel.getByRole("button", { name: "Disconnect" }),
+      ).toBeVisible();
+    }
+    await expect(panel).not.toContainText(
+      /No longer offered|Your account stays connected|None switched on|None set up|Connect IM accounts|Channel connections are unavailable/,
+    );
+    failed = false;
+    await pressControl(page, panel.getByRole("button", { name: "Try again" }));
+    await expect(panel.getByText(/The apps could not be loaded/)).toHaveCount(
+      0,
+    );
+    await expect(
+      panel.getByText("Slack", { exact: true }).first(),
+    ).toBeVisible();
+  });
+}
+for (const admin of [true, false])
+  for (const zh of [true, false]) {
+    test(`@workspace-smoke empty directory ${admin} ${zh}`, async ({
+      page,
+    }) => {
+      await prepare(page, admin, zh, false);
+      await page.route("**/api/channels/providers", (r) =>
+        r.fulfill({ json: { enabled: false, providers: [] } }),
+      );
+      await page.goto(url);
+      await expect(
+        page.getByText(
+          zh
+            ? "这里暂无可用的聊天应用。"
+            : "No chat apps are available here yet.",
+        ),
+      ).toBeVisible();
+    });
+  }
 for (const zh of [false, true]) {
   test(`@workspace-smoke shared apps personal binding, return, refusal and disconnect ${zh}`, async ({
     page,
@@ -146,6 +214,10 @@ for (const zh of [false, true]) {
     const remove = button(disconnect);
     await pressControl(page, remove);
     const question = page.getByRole("dialog").last();
+    await expect(question.getByText(/Birch Studio ·/).first()).toHaveCSS(
+      "display",
+      "block",
+    );
     await pressControl(
       page,
       question.getByRole("button", { name: zh ? "取消" : "Cancel" }),
@@ -181,10 +253,17 @@ for (const zh of [false, true]) {
   });
   test(`@workspace-smoke company keys and shutdown ${zh}`, async ({ page }) => {
     const s = await prepare(page, true, zh);
+    Object.assign(s.p, { unverified: true });
     await page.goto(url);
     const button = (name: string | RegExp) =>
       page.getByRole("dialog").last().getByRole("button", { name });
+    await expect(button(/Apps for the company|公司的应用/)).toContainText(
+      zh ? "已开启 2 项，共 2 项" : "2 of 2 switched on",
+    );
     await pressControl(page, button(/Apps for the company|公司的应用/));
+    await expect(
+      page.getByText(zh ? "尚未测试" : "Not tested yet", { exact: true }),
+    ).toBeVisible();
     await pressControl(page, button(/^Slack/));
     await pressControl(page, button(zh ? "更改密钥" : "Change keys"));
     const input = page.getByLabel(zh ? "机器人令牌" : "Bot token");
@@ -211,7 +290,37 @@ for (const zh of [false, true]) {
     hold();
     await expect(page.getByRole("alert")).toBeVisible();
     await expect(input).toHaveValue("sample-value");
+    await expect(page.getByRole("alert")).toContainText(
+      zh ? "未能使用" : "did not start",
+    );
+    const listUnavailable = (route: Route) =>
+      route.fulfill({ status: 500, json: {} });
+    await page.route("**/api/channels/providers", listUnavailable);
+    await page.route(
+      "**/api/channels/slack/runtime-config",
+      (r) => r.fulfill({ status: 424, json: {} }),
+      { times: 1 },
+    );
+    await pressControl(page, button(zh ? "保存并启动" : "Save and start"));
+    await expect(page.getByRole("alert")).toContainText(
+      zh
+        ? "无法连接 Slack，密钥未保存。请重试。"
+        : "Slack could not be reached, so the keys were not saved. Try again.",
+    );
+    await expect(input).toHaveValue("sample-value");
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("offline"));
+      window.dispatchEvent(new Event("online"));
+    });
+    const unavailable = page.getByText(
+      zh ? "无法加载应用。" : "The apps could not be loaded.",
+    );
+    await expect(unavailable).toBeAttached();
+    await expect(input).toHaveValue("sample-value");
+    await page.unroute("**/api/channels/providers", listUnavailable);
     await pressControl(page, button(zh ? "取消" : "Cancel"));
+    await pressControl(page, button(zh ? "重试" : "Try again"));
+    await expect(unavailable).not.toBeAttached();
     const off = zh ? "为所有人关闭" : "Turn off for everyone";
     await pressControl(page, button(off));
     await expect(

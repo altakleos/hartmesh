@@ -343,6 +343,31 @@ async def test_a_slow_start_never_delays_another_providers_renewal(engine, tmp_p
         await a.stop()
 
 
+async def test_catalog_transport_uses_one_holder_and_short_retry_intervals(engine, tmp_path):
+    clock = Clock()
+    a, b = [_service(engine, owner, tmp_path, clock=clock, channels={"slack": {"enabled": True}}) for owner in ("one", "two")]
+    for instance in (a, b):
+        instance.catalog_apps = frozenset({"slack"})
+    try:
+        await a.start()
+        await asyncio.gather(*a._lease_actions.values())
+        await b.start()
+        await asyncio.gather(*b._lease_actions.values())
+        await _round(a)
+        await _round(b)
+        assert _running(a) == {"slack"} and not _running(b)
+        assert len(FakeTransport.started) == 1
+        for _ in range(10):
+            a._record_lease_start("slack", ok=False)
+            assert a._lease_start_backoff["slack"][1] - clock.now + a._leadership.renew_interval <= 60
+        a._refused_apps.add("slack")
+        clock.now += 600
+        assert not a._lease_start_due("slack")
+    finally:
+        await a.stop()
+        await b.stop()
+
+
 async def test_a_holder_that_cannot_start_backs_off(engine, tmp_path):
     clock = Clock()
     a = _service(engine, "A", tmp_path, clock=clock, channels={"telegram": {"enabled": True}})

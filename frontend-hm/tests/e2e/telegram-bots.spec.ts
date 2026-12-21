@@ -1852,6 +1852,9 @@ test.describe("channel labels @phone", () => {
     await pressControl(page, channels);
     const error = page.getByText(enUS.channels.unavailable, { exact: true });
     await expect(error).toBeVisible({ timeout: 20000 });
+    await expect(page.getByText("The apps could not be loaded.")).toHaveCount(
+      0,
+    );
     const again = error
       .locator("..")
       .getByRole("button", { name: "Try again", exact: true });

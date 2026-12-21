@@ -1029,6 +1029,28 @@ def model_inputs(template, environ):
         raise RenderError(str(exc)) from None
 
 
+def validate_model_entry(entry):
+    """Check one model for both startup and the offline catalogue report."""
+    from deerflow.config.model_lists import ListFault
+
+    # The same field and rule a file of the earlier form is told.
+    problems = _model_schema_problems(entry)
+    if problems:
+        raise ListFault("; ".join(problems))
+    issues = []
+    # A row's own keys are typed by the operator: only the schema's fields
+    # and the key fields a row may give are named, anything else is (key).
+    from deerflow.config.model_config import ModelConfig
+    from deerflow.config.model_lists import PASS_THROUGH
+
+    vocabulary = frozenset(ModelConfig.model_fields) | PASS_THROUGH
+    _credential_problems(entry, (), issues, lambda path: _schema_location(path, vocabulary))
+    if issues:
+        raise ListFault(f"{', '.join(sorted(set(issues)))}: a credential is given only as the row's api_key")
+    if _client_problem(entry["use"]):
+        raise ListFault("use: not an installed client class")
+
+
 def render(
     template: Mapping[str, Any],
     fragments: tuple[Fragment, ...],
@@ -1059,26 +1081,8 @@ def render(
 
     from deerflow.config.model_lists import ListFault, resolve_lists
 
-    def validate(entry):
-        # The same field and rule a file of the earlier form is told.
-        problems = _model_schema_problems(entry)
-        if problems:
-            raise ListFault("; ".join(problems))
-        issues = []
-        # A row's own keys are typed by the operator: only the schema's fields
-        # and the key fields a row may give are named, anything else is (key).
-        from deerflow.config.model_config import ModelConfig
-        from deerflow.config.model_lists import PASS_THROUGH
-
-        vocabulary = frozenset(ModelConfig.model_fields) | PASS_THROUGH
-        _credential_problems(entry, (), issues, lambda path: _schema_location(path, vocabulary))
-        if issues:
-            raise ListFault(f"{', '.join(sorted(set(issues)))}: a credential is given only as the row's api_key")
-        if _client_problem(entry["use"]):
-            raise ListFault("use: not an installed client class")
-
     try:
-        active, policy = resolve_lists(inputs or model_inputs(document, environ), fragments, environ, validate)
+        active, policy = resolve_lists(inputs or model_inputs(document, environ), fragments, environ, validate_model_entry)
     except ListFault as exc:
         raise RenderError(str(exc)) from None
     document["model_policy"] = policy

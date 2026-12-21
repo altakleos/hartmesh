@@ -15,7 +15,7 @@ from app.gateway.provider_keys.discovery import ProbeError, address
 from deerflow.config import company_keys
 from deerflow.config.app_config import get_app_config
 from deerflow.config.model_provider_catalog import load_providers
-from deerflow.persistence.company_models import CompanyModelCheck, CompanyModelEvent, CompanyModelKey, CompanyMovedModel
+from deerflow.persistence.company_models import CompanyKey, CompanyModelCheck, CompanyModelEvent, CompanyModelKey, CompanyMovedModel, CompanySearchKey
 from deerflow.persistence.readers import reader_session
 
 logger = logging.getLogger(__name__)
@@ -45,6 +45,8 @@ def cipher():
 
 
 def binding(row):
+    if isinstance(row, CompanySearchKey):
+        return f"search:{row.id}:{row.provider}:{row.address}"
     return f"{row.id}:{row.provider or ''}:{row.address}"
 
 
@@ -161,7 +163,7 @@ async def rewrap(sessions):
         return
     async with sessions.begin() as db:
         await _lock(db)
-        for row in await db.scalars(select(CompanyModelKey)):
+        for row in await db.scalars(select(CompanyKey)):
             opened = read_key(row, wrapper)
             if opened and opened.under_previous:
                 row.ciphertext = wrapper.wrap(binding(row), opened.key)

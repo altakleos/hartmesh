@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "id": "tencent-wsa",
+  "name": "Tencent WSA",
+  "picture": null,
+  "verified": null,
+  "key": {
+    "settings": [
+      "TENCENTCLOUD_WSA_APIKEY"
+    ],
+    "starts_with": [],
+    "found": {
+      "en": "Get an API key from your Tencent WSA account.",
+      "zh": "请从您的 Tencent WSA 账户获取 API 密钥。"
+    },
+    "page": null
+  },
+  "check": {
+    "address": "https://api.wsa.cloud.tencent.com/SearchPro",
+    "key_in": "bearer"
+  },
+  "tools": [
+    {
+      "name": "web_search",
+      "use": "deerflow.community.tencent_wsa.tools:web_search_tool",
+      "max_results": 5,
+      "max_item_bytes": 16384,
+      "max_total_bytes": 65536
+    }
+  ],
+  "signs": {}
+}

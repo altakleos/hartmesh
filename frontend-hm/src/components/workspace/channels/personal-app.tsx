@@ -25,6 +25,7 @@ type Props = {
   p: ChannelProvider;
   rows: ChannelConnection[];
   connecting: boolean;
+  pendingList?: boolean;
   ticket?: Ticket;
   update: (ticket?: Ticket) => void;
   focusTitle?: () => void;
@@ -36,6 +37,7 @@ export function PersonalApp({
   p,
   rows,
   connecting,
+  pendingList,
   ticket,
   update,
   focusTitle,
@@ -406,7 +408,7 @@ export function PersonalApp({
           </Button>
         </p>
       )}
-      {stopped ? (
+      {pendingList ? null : stopped ? (
         <div className="bg-warn-bg rounded-xl p-3">
           {p.withdrawn
             ? gone
@@ -517,7 +519,10 @@ export function PersonalApp({
                     focusTitle={focusTitle}
                   >
                     <strong className="[overflow-wrap:anywhere]">
-                      {title} {detail}
+                      {title}
+                      <span className="block text-sm font-normal">
+                        {detail}
+                      </span>
                     </strong>
                   </RemoveLink>
                 </div>

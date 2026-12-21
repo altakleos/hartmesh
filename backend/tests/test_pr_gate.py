@@ -93,10 +93,13 @@ def test_the_queued_compose_lanes_never_read_the_product_ui_source():
     tests = ROOT / "backend/tests"
     for path in [*(tests / name for name in sorted(modules)), *sorted(tests.glob("_compose*.py")), *(ROOT / "docker/acceptance" / name for name in sorted(scripts))]:
         assert not re.search(r"frontend[-_]hm", path.read_text(encoding="utf-8")), path.name
-    # The backend image they build takes named directories, not the whole checkout, and the bundle names the UI by digest.
+    # The offline catalogue check shares the Compose renderer. Both inputs
+    # must stay independent of UI sources, and the bundle pins the UI by digest.
     dockerfile = (ROOT / "backend/Dockerfile").read_text(encoding="utf-8")
     assert not re.search(r"frontend[-_]hm", dockerfile)
-    assert re.findall(r"^COPY (?!--from=)(\S+)", dockerfile, re.MULTILINE) == ["backend", "skills/public"]
+    renderer = "deploy/compose/gateway/render_config.py"
+    assert re.findall(r"^COPY (?!--from=)(\S+)", dockerfile, re.MULTILINE) == ["backend", renderer, "skills/public"]
+    assert not re.search(r"frontend[-_]hm", (ROOT / renderer).read_text(encoding="utf-8"))
     bundle = (ROOT / "deploy/compose/compose.yaml").read_text(encoding="utf-8")
     assert len(re.findall(r"image: ghcr\.io/[\w./-]+/hartmesh-frontend@sha256:[0-9a-f]{64}\n", bundle)) == 1
     assert not re.search(r"^\s+build:", bundle, re.MULTILINE)

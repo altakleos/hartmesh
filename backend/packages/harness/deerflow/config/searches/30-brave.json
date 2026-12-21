@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "id": "brave",
+  "name": "Brave",
+  "picture": null,
+  "verified": null,
+  "key": {
+    "settings": [
+      "BRAVE_SEARCH_API_KEY"
+    ],
+    "starts_with": [],
+    "found": {
+      "en": "Get an API key from your Brave account.",
+      "zh": "请从您的 Brave 账户获取 API 密钥。"
+    },
+    "page": null
+  },
+  "check": {
+    "address": "https://api.search.brave.com/res/v1/web/search",
+    "key_in": "x-subscription-token"
+  },
+  "tools": [
+    {
+      "name": "web_search",
+      "use": "deerflow.community.brave.tools:web_search_tool",
+      "max_results": 5
+    },
+    {
+      "name": "image_search",
+      "use": "deerflow.community.brave.tools:image_search_tool",
+      "max_results": 5
+    }
+  ],
+  "signs": {}
+}
