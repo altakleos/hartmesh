@@ -21,6 +21,19 @@ const tool = (notice: unknown, id = Math.random().toString()) => ({
 });
 
 describe("service notices", () => {
+  it("ignores control messages when finding the visible answer", () => {
+    const hidden = { hide_from_ui: true };
+    const notice = leftOut("Three omitted.");
+    const byAnswer = leftOutByAnswer([
+      tool(notice),
+      { type: "human", id: "control", additional_kwargs: hidden },
+      { type: "ai", id: "reply" },
+      { type: "ai", id: "internal", name: "summary" },
+      tool(leftOut("Not yet answered.")),
+    ]);
+    expect([...byAnswer]).toEqual([["reply", [notice]]]);
+  });
+
   it("reads only a well-formed notice", () => {
     expect(readServiceNotice(tool(leftOut("One.")))?.lines).toEqual([
       { en: "One.", zh: "zh One." },

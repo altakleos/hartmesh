@@ -14,6 +14,7 @@ import pytest_asyncio
 from _storage_spaces_test_support import ALICE, operation
 from langchain_core.messages import AIMessage
 from sqlalchemy import event
+from support.run_config import run_model
 from test_agent_instances import create
 from test_agent_instances import instances as instances
 from test_agent_work_records import work as work
@@ -65,7 +66,7 @@ async def turns(execution, fixture, monkeypatch):
     monkeypatch.setattr(module, "hold_present", lambda: False)
     monkeypatch.setattr(runtime, "qualified_attachments", AsyncMock(return_value=(host.provider, mounts)))
     monkeypatch.setattr(agents.files, "quota", AsyncMock(return_value={"available_bytes": 2 << 30, "available_inodes": 50000}))
-    config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+    config = AppConfig.model_validate({"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
 
     async def open_client(_execution, _provider, attached, _skills, app_config, **_kwargs):
         sandbox = SimpleNamespace(id=attached.id, requires_container_recycle=False, execution_outcome_uncertain=False)

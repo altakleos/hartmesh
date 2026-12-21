@@ -344,6 +344,7 @@ class RunRecord:
     lead_agent_tokens: int = 0
     subagent_tokens: int = 0
     middleware_tokens: int = 0
+    model_record: dict[str, Any] | None = None
     # Per-model token breakdown
     token_usage_by_model: dict[str, dict[str, int]] = field(default_factory=dict)
     message_count: int = 0
@@ -1127,6 +1128,7 @@ class RunManager:
             subagent_tokens=row.get("subagent_tokens") or 0,
             middleware_tokens=row.get("middleware_tokens") or 0,
             token_usage_by_model=row.get("token_usage_by_model") or {},
+            model_record=row.get("model_record"),
             message_count=row.get("message_count") or 0,
             last_ai_message=row.get("last_ai_message"),
             first_human_message=row.get("first_human_message"),
@@ -1143,6 +1145,10 @@ class RunManager:
             idempotency_key=row.get("idempotency_key"),
             idempotency_request=row.get("idempotency_request"),
         )
+
+    async def last_model_label(self, row: str) -> str | None:
+        lookup = getattr(self._store, "last_model_label", None)
+        return await lookup(row) if lookup is not None else None
 
     async def update_run_completion(self, run_id: str, **kwargs) -> None:
         """Persist token usage and completion data to the backing store."""
@@ -1740,6 +1746,7 @@ class RunManager:
                 record
                 for record in self._thread_records_locked(thread_id)
                 if record.operation_kind == ThreadOperationKind.run
+                and (user_id is None or record.user_id == user_id)
                 and not record.evicted
                 and run_is_before_cursor(
                     record.created_at,
@@ -2931,8 +2938,13 @@ class RunManager:
         run_id: str | None = None,
         execution_fence=None,
         scheduled_launch_claim: ScheduledLaunchClaim | None = None,
+        service_question_claim=None,
     ) -> RunRecord:
-        """Atomically admit a normal agent run for a thread."""
+        """Atomically admit a normal agent run for a thread.
+
+        ``service_question_claim`` moves an answered question to ``sending`` in
+        the run insert's own transaction; a question no longer open refuses.
+        """
         captured = self.supports_output_receipts and capture_from_kwargs(kwargs or {}) is not None
         lifetime = self._new_capture_lifetime() if captured else None
         registration = None
@@ -2961,6 +2973,7 @@ class RunManager:
                 run_id=run_id,
                 execution_fence=execution_fence,
                 **({"scheduled_launch_claim": scheduled_launch_claim} if scheduled_launch_claim is not None else {}),
+                **({"service_question_claim": service_question_claim} if service_question_claim is not None else {}),
                 **({"_registration": witnessed} if captured else {}),
             )
 
@@ -3141,6 +3154,7 @@ class RunManager:
         run_id: str | None = None,
         execution_fence=None,
         scheduled_launch_claim: ScheduledLaunchClaim | None = None,
+        service_question_claim=None,
     ) -> RunRecord:
         """Atomically check for inflight runs and create a new one.
 
@@ -3175,6 +3189,8 @@ class RunManager:
 
         if scheduled_launch_claim is not None and (self._store is None or "scheduled_launch_claim" not in inspect.signature(self._store.create_thread_operation_atomic).parameters or multitask_strategy != "reject"):
             raise RunIdempotencyUnsupported("The configured RunStore cannot validate a scheduled launch claim")
+        if service_question_claim is not None and (self._store is None or "service_question_claim" not in inspect.signature(self._store.create_thread_operation_atomic).parameters or multitask_strategy != "reject"):
+            raise ConflictError("This question can only be answered while nothing else runs in the conversation")
         if execution_fence is not None and (self._store is None or not _store_accepts_idempotency_parameter(self._store, "execution_fence") or multitask_strategy != "reject"):
             raise RunIdempotencyUnsupported("The configured RunStore does not support execution fencing")
 
@@ -3326,6 +3342,8 @@ class RunManager:
                     }
                     if scheduled_launch_claim is not None:
                         create_kwargs["scheduled_launch_claim"] = scheduled_launch_claim
+                    if service_question_claim is not None:
+                        create_kwargs["service_question_claim"] = service_question_claim
                     if execution_fence is not None:
                         create_kwargs["execution_fence"] = execution_fence
                     if idempotency_key is not None:

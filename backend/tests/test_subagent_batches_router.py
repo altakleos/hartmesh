@@ -244,6 +244,34 @@ async def test_jsonl_export_streams_item_results(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["user", "admin"])
+async def test_a_person_reads_a_failed_items_error_by_fixed_words(monkeypatch, role) -> None:
+    """A failed item keeps its subagent's error: an earlier release's failed call left the provider's words
+    there, and any other error of a subagent leaves its own. A person reads the product's sentence as written."""
+    from deerflow.models.call_failures import UNANSWERED
+
+    words = "LLM request failed: Error code: 401 - Incorrect API key provided: sk-proj-****abcd."
+    repo = Repository()
+    repo.items[1]["error"] = words
+    repo.items.append({"id": "item-3", "batch_id": "batch-1", "item_key": "three", "status": "failed", "error": UNANSWERED})
+    service = SimpleNamespace(read_browser_batch_item=AsyncMock(return_value=dict(repo.items[1])))
+    request = _request(repo, service=service)
+    request.state = SimpleNamespace(auth_source=AUTH_SOURCE_SESSION, user=SimpleNamespace(system_role=role))
+    monkeypatch.setattr(subagent_batches, "get_current_user", AsyncMock(return_value="user-1"))
+
+    listed = await subagent_batches.list_batch_items.__wrapped__(thread_id="thread-1", batch_id="batch-1", request=request, offset=0, limit=100, status=None)
+    one = await subagent_batches.get_batch_item.__wrapped__(thread_id="thread-1", batch_id="batch-1", position=1, request=request)
+    response = await subagent_batches.export_batch_results.__wrapped__(thread_id="thread-1", batch_id="batch-1", request=request)
+    exported = [json.loads(line) for line in b"".join([chunk async for chunk in response.body_iterator]).decode().splitlines()]
+
+    expected = [None, words, UNANSWERED] if role == "admin" else [None, "Task failed.", UNANSWERED]
+    assert [item.get("error") for item in listed] == expected
+    assert [item.get("error") for item in exported] == expected
+    assert one["error"] == expected[1]
+    assert repo.items[1]["error"] == words
+
+
+@pytest.mark.asyncio
 async def test_jsonl_export_reads_full_results_in_small_pages(monkeypatch) -> None:
     # A full row can hold max_result_chars of report plus as much evidence
     # JSON, up to 2M characters at the config ceiling; 500-row pages

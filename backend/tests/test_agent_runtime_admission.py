@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 from _storage_spaces_test_support import BOB, operation
 from langchain_core.messages import AIMessage
+from support.run_config import run_model
 from test_agent_conversations import conversations
 from test_agent_instances import create
 from test_agent_instances import instances as instances
@@ -46,7 +47,7 @@ async def test_resident_limit_refuses_before_checkpoint_or_durable_run(instances
         workers.append(record.task)
     seed = AsyncMock(side_effect=AssertionError("Capacity must precede checkpoint writes"))
     monkeypatch.setattr(services, "ensure_checkpoint_history_seeded", seed)
-    config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+    config = AppConfig.model_validate({"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
     set_app_config(config)
     token = set_current_user(request.state.user)
     try:
@@ -90,7 +91,7 @@ async def test_real_admission_and_worker_keep_requester_attribution_and_instance
     request.state.auth = AuthContext(user, ["runs:create", "runs:read"])
     request.state.auth_source = "session"
     request.url = "http://test/api/threads/" + chat["thread_id"] + "/runs"
-    config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+    config = AppConfig.model_validate({"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
     provider = SimpleNamespace(app_config=config, skill_revision="e" * 64, close=lambda: None)
     captured = []
     private_scans = []

@@ -670,6 +670,17 @@ def _convert_call_tool_result(
         else:
             lc_content.append(create_text_block(text=str(item)))
 
+    artifact = None
+    if call_tool_result.structuredContent is not None:
+        structured_content = call_tool_result.structuredContent
+        artifact = {"structured_content": structured_content}
+        # Compare the original values before translating local paths. This
+        # applies to error details as well as successful results.
+        texts = [item.text for item in call_tool_result.content if isinstance(item, TextContent)]
+        if whole_answer_json(texts, structured_content) is not None:
+            projected = _resolve_structured_paths(structured_content) if thread_id is not None and user_id is not None else structured_content
+            lc_content.append(create_text_block(text=json.dumps(projected, ensure_ascii=False)))
+
     if call_tool_result.isError:
         error_parts = [item["text"] for item in lc_content if isinstance(item, dict) and item.get("type") == "text"]
         if error_parts:
@@ -685,17 +696,6 @@ def _convert_call_tool_result(
             message += f" ({described}); the payload is not shown"
         raise ToolException(message + ".")
 
-    artifact = None
-    if call_tool_result.structuredContent is not None:
-        structured_content = call_tool_result.structuredContent
-        artifact = {"structured_content": structured_content}
-        # Nothing is withheld from the model: structured content is appended
-        # after the text unless a text block repeats it. Compared before any
-        # path rewriting, on the server's own text.
-        texts = [item.text for item in call_tool_result.content if isinstance(item, TextContent)]
-        if whole_answer_json(texts, structured_content) is not None:
-            projected = _resolve_structured_paths(structured_content) if thread_id is not None and user_id is not None else structured_content
-            lc_content.append(create_text_block(text=json.dumps(projected, ensure_ascii=False)))
     if resource_links:
         if artifact is None:
             artifact = {}
@@ -1226,7 +1226,7 @@ def _prepare_server_client(
         prepare_service_client(server_cfg, connection)
     # A remote server's tools end their interceptor chain here, so headers
     # added further out are already in place; the product sends the call.
-    remote_send = remote_call_interceptor(connection, server=server_kind, init_timeout=session_init_timeout, omitted=omitted) if transport in REMOTE_TRANSPORTS else None
+    remote_send = remote_call_interceptor(connection, server=server_kind, init_timeout=session_init_timeout, omitted=omitted, server_name=server_name, connection_scope=connection_scope) if transport in REMOTE_TRANSPORTS else None
 
     client = client_cls(
         {server_name: connection},
@@ -1252,17 +1252,27 @@ async def _list_remote_server_tools(prepared_client: _PreparedServerClient) -> l
     send = prepared_client.remote_send
     listed = await list_remote_tools(prepared_client.connection, server=prepared_client.server_kind)
     return [
-        convert_mcp_tool_to_langchain_tool(
-            None,
-            tool,
-            connection=prepared_client.connection,
-            callbacks=getattr(prepared_client.client, "callbacks", None),
-            tool_interceptors=[*prepared_client.tool_interceptors, functools.partial(send, output_schema=tool.outputSchema)],
-            server_name=prepared_client.server_name,
-            tool_name_prefix=prepared_client.tool_name_prefix,
+        _with_target(
+            convert_mcp_tool_to_langchain_tool(
+                None,
+                tool,
+                connection=prepared_client.connection,
+                callbacks=getattr(prepared_client.client, "callbacks", None),
+                tool_interceptors=[*prepared_client.tool_interceptors, functools.partial(send, output_schema=tool.outputSchema)],
+                server_name=prepared_client.server_name,
+                tool_name_prefix=prepared_client.tool_name_prefix,
+            ),
+            prepared_client.server_name,
+            tool.name,
         )
         for tool in listed
     ]
+
+
+def _with_target(tool: BaseTool, server: str, remote_name: str) -> BaseTool:
+    """Name the server and original tool, so a refusal can cover every connection of a service."""
+    tool.metadata = {**(tool.metadata or {}), "service_question_target": {"server": server, "tool": remote_name}}
+    return tool
 
 
 async def _discover_server_tools(

@@ -23,9 +23,9 @@ _URL = "/api/threads/thread-1/subagent-batches/batch-1"
 
 
 @pytest_asyncio.fixture
-async def api(tmp_path):
+async def api(tmp_path, role):
     # Synthetic session identity; routing, owner checks, SQL and claiming are real.
-    user = SimpleNamespace(id="user-1", system_role="user")
+    user = SimpleNamespace(id="user-1", system_role=role)
     app = make_authed_test_app(user_factory=lambda: user, bind_current_user=True)
     app.include_router(subagent_batches.router)
 
@@ -56,7 +56,8 @@ async def api(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_retry_in_cancelled_batch_is_rejected_and_never_dispatched(api):
+@pytest.mark.parametrize("role", ["user", "admin"])
+async def test_retry_in_cancelled_batch_is_rejected_and_never_dispatched(api, role):
     app, client = api
     repo = app.state.subagent_batch_repo
     service = app.state.subagent_batch_service
@@ -102,8 +103,8 @@ async def test_retry_in_cancelled_batch_is_rejected_and_never_dispatched(api):
     assert batch["status"] == "cancelled"
     assert batch["completed_at"] is not None
     items = (await client.get(f"{_URL}/items")).json()
-    assert [(item["status"], item["error"]) for item in items] == [
-        ("failed", "permanent"),
-        ("cancelled", "Cancelled by user"),
-        ("cancelled", "Cancelled by user"),
-    ]
+    outcomes = [(item["status"], item["error"]) for item in items]
+    if role == "admin":
+        assert outcomes == [("failed", "permanent"), ("cancelled", "Cancelled by user"), ("cancelled", "Cancelled by user")]
+    else:
+        assert outcomes == [("failed", "Task failed."), ("cancelled", "Task cancelled by user."), ("cancelled", "Task cancelled by user.")]

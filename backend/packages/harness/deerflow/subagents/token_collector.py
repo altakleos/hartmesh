@@ -12,6 +12,8 @@ from typing import Any
 
 from langchain_core.callbacks import BaseCallbackHandler
 
+from deerflow.models.call_failures import CALLED_ROW
+
 
 class SubagentTokenCollector(BaseCallbackHandler):
     """Lightweight callback handler that collects LLM token usage within a subagent."""
@@ -28,7 +30,9 @@ class SubagentTokenCollector(BaseCallbackHandler):
         from deerflow.runtime.events.catalog import LLM_STAND_IN_EVENT
 
         if name == LLM_STAND_IN_EVENT.event_type and isinstance(data, Mapping):
-            self.stand_ins.append({field: data.get(field) for field in ("asked", "answered", "reason", "message_id")})
+            from deerflow.runtime.events.catalog import LLM_STAND_IN_FIELDS, LLM_STAND_IN_OPTIONAL_FIELDS
+
+            self.stand_ins.append({field: data[field] for field in (*LLM_STAND_IN_FIELDS, *LLM_STAND_IN_OPTIONAL_FIELDS) if field in data})
 
     def on_llm_end(
         self,
@@ -81,6 +85,8 @@ class SubagentTokenCollector(BaseCallbackHandler):
                 }
                 # Sparse, matching the journal's per-model buckets: the key is
                 # only present when the provider actually reported cache hits.
+                if choice := CALLED_ROW.get():
+                    record["row"], record["row_display_name"] = choice
                 if cache_read_tk > 0:
                     record["cache_read_tokens"] = cache_read_tk
                 self._records.append(record)

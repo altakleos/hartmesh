@@ -10,9 +10,10 @@ from app.gateway.authz import (
     _AuthorizationUnavailable,
     _is_internal_caller,
     authorize_model_use,
+    reader_default_model,
     resolve_model_authorization,
 )
-from app.gateway.deps import get_config, get_optional_user_from_request
+from app.gateway.deps import get_config, get_optional_user_from_request, is_admin_user
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 from deerflow.config.app_config import AppConfig
 from deerflow.config.model_config import ModelConfig
@@ -67,22 +68,42 @@ class ModelResponse(BaseModel):
     description: str | None = Field(None, description="Model description")
     supports_thinking: bool = Field(default=False, description="Whether model supports thinking mode (deprecated: derived from `reasoning`)")
     supports_reasoning_effort: bool = Field(default=False, description="Whether model supports reasoning effort (deprecated: derived from `reasoning`)")
-    provider: str | None = Field(default=None, description="Managed provider display label; no endpoint or credentials")
+    provider: str | None = Field(default=None, description="Managed provider display label; no endpoint or credentials. Sent to administrators alone: absent for anybody else")
     reasoning: ReasoningCapabilitiesResponse = Field(..., description="Normalized reasoning capability contract")
+    default: bool = Field(default=False, description="Effective default for this user, taking model permissions into account")
+    answering: bool = Field(default=False, description="Whether a key of this row can be asked now")
 
 
-def _model_response(model: ModelConfig, config: AppConfig) -> ModelResponse:
+def _model_response(model: ModelConfig, config: AppConfig, *, admin: bool, default: str | None) -> ModelResponse:
+    # ``provider`` is set for an administrator alone; the routes leave out fields never set.
+    shown = {"provider": model._managed_provider} if admin else {}
     return ModelResponse(
         name=model.name,
         # The row's own identifier, whichever of its keys is asked first.
         model=config.row_model_id(model.name) or model.model,
         display_name=model.display_name,
         description=model.description,
-        provider=model._managed_provider,
         supports_thinking=model.supports_thinking,
         supports_reasoning_effort=model.supports_reasoning_effort,
         reasoning=ReasoningCapabilitiesResponse(**reasoning_capabilities_payload(resolve_reasoning_contract(model))),
+        default=model.name == default,
+        answering=config.answers(model.name),
+        **shown,
     )
+
+
+async def _reader(request: Request, config: AppConfig) -> tuple[bool, str | None]:
+    """Return admin status and the effective default for this request."""
+    user = await get_optional_user_from_request(request)
+    if user is None:
+        return False, config.default_row()
+    owner = await _resolve_bound_owner_for_model_list(request)
+    try:
+        admin = await is_admin_user(request)
+    except HTTPException:
+        admin = False
+    default = await asyncio.to_thread(reader_default_model, owner or user, is_internal=_is_internal_caller(request, user), app_config=config)
+    return admin, default
 
 
 class TokenUsageResponse(BaseModel):
@@ -139,6 +160,8 @@ async def resolve_model_selection(body: ModelControlRequest, request: Request, c
 @router.get(
     "/models",
     response_model=ModelsListResponse,
+    # ``provider`` goes out only where it was set: for an administrator.
+    response_model_exclude_unset=True,
     summary="List All Models",
     description="Retrieve a list of all available AI models configured in the system.",
 )
@@ -217,7 +240,9 @@ async def list_models(
                     logger.warning("Authorization provider failed while filtering models", exc_info=True)
                     visible_models = [] if fail_closed else rows
 
-    models = [_model_response(model, config) for model in visible_models]
+    admin, default = await _reader(request, config)
+    visible_models = sorted(visible_models, key=lambda row: row.name != default)
+    models = [_model_response(model, config, admin=admin, default=default) for model in visible_models]
     return ModelsListResponse(
         models=models,
         token_usage=TokenUsageResponse(enabled=config.token_usage.enabled),
@@ -234,6 +259,7 @@ async def list_models_with_slash(request: Request) -> RedirectResponse:
     # A path: a model's name may hold "/", as a relayed model's identifier does.
     "/models/{model_name:path}",
     response_model=ModelResponse,
+    response_model_exclude_unset=True,
     summary="Get Model Details",
     description="Retrieve detailed information about a specific AI model by its name.",
 )
@@ -276,4 +302,5 @@ async def get_model(
     if user is not None:
         await asyncio.to_thread(authorize_model_use, user, model_name, is_internal=_is_internal_caller(request, user), app_config=config)
 
-    return _model_response(model, config)
+    admin, default = await _reader(request, config)
+    return _model_response(model, config, admin=admin, default=default)

@@ -34,7 +34,7 @@ from deerflow.config.app_config import get_app_config
 from deerflow.config.summarization_config import DEFAULT_KEEP
 from deerflow.config.task_continuity_config import TaskContinuityConfig
 from deerflow.extensions.notify import notify_context_compacted
-from deerflow.models import create_chat_model
+from deerflow.models import create_chat_model, offered_or_default
 from deerflow.models.call_failures import log_failed_call
 from deerflow.models.reasoning import resolve_reasoning_contract
 from deerflow.models.vllm_provider import VllmChatModel, count_tokens_with_replayed_reasoning
@@ -1418,6 +1418,8 @@ def create_summarization_middleware(
 
     if not config.enabled:
         return None
+    # Ignore unavailable overrides so summarization can use the run model.
+    configured_name = offered_or_default(resolved_app_config, config.model_name)
 
     trigger = None
     if config.trigger is not None:
@@ -1448,9 +1450,9 @@ def create_summarization_middleware(
     # at first compaction, so a transient constructor failure during agent build does
     # not recover until a new middleware instance is built.
     prebuilt_models: dict[str | None, Any | None] = {}
-    if config.model_name is not None and config.model_name != anchor_name:
-        summary_model, _ = _build_summary_model([config.model_name], resolved_app_config)
-        prebuilt_models[config.model_name] = summary_model
+    if configured_name is not None and configured_name != anchor_name:
+        summary_model, _ = _build_summary_model([configured_name], resolved_app_config)
+        prebuilt_models[configured_name] = summary_model
 
     # LangChain's SummarizationMiddleware raises ValueError at construction when a
     # fraction clause is configured but the active run model exposes no usable profile
@@ -1493,7 +1495,7 @@ def create_summarization_middleware(
         before_summarization=hooks,
         task_continuity_config=(resolved_app_config.task_continuity if archive_task_history and getattr(getattr(resolved_app_config, "task_continuity", None), "enabled", False) is True else None),
         app_config=resolved_app_config,
-        configured_model_name=config.model_name,
+        configured_model_name=configured_name,
         run_model_name=run_model_name,
         anchor_model_name=anchor_name,
         prebuilt_models=prebuilt_models,

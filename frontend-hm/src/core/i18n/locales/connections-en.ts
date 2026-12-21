@@ -1,5 +1,8 @@
 import { connectionRefusalsEn } from "./connection-refusals";
 
+const companyActs =
+  "Every synth whose owner switches it on acts as this account, also when nobody is watching.";
+
 export const connectionsEn = {
   synth: {
     heading: "Your connections",
@@ -201,8 +204,7 @@ export const connectionsEn = {
     warnTitle: "Connect {service} for the company?",
     warnEveryone:
       "Everyone in your company can then use this {service} account in their chats.",
-    warnAgents:
-      "Every synth whose owner switches it on acts as this account, also when nobody is watching. Nothing asks anyone before it acts.",
+    warnAgents: `${companyActs} Nothing asks anyone before it acts.`,
     warnAccount:
       "Sign in with an account that belongs to the company, not your personal one. The connection stays when you leave the company.",
     continue: "Continue to {service}",
@@ -337,9 +339,28 @@ export const connectionsEn = {
       "What you chose to always allow at {vendor} is kept there for 90 days. To see it or take it back, open {address} and choose Permissions.",
     approvalsDisconnect:
       "What you chose to always allow stays at {vendor} until you remove it at {address}, or for 90 days.",
-    companyActs:
-      "Every synth whose owner switches it on acts as this account, also when nobody is watching.",
+    companyActs,
     approvalsCompany:
       "{vendor} may ask whoever asked to approve an action first, such as sending mail, each time. When nobody is watching, such an action is not done.",
+  },
+  question: {
+    loadFailed: "Could not load the service update.",
+    waiting: "Waiting for {name} to answer {vendor}'s question.",
+    title: "{vendor} asks you first",
+    attribution:
+      "{vendor} wrote what follows, and your answer goes to {vendor}.",
+    more: "More choices",
+    sending: "One moment…",
+    allowedOnce: "You allowed it this once.",
+    allowedAlways:
+      "You allowed it, and chose “{choice}”. {vendor} will not ask you again for it.",
+    declined: "You did not allow it, so nothing was done.",
+    chose: "You chose “{choice}”.",
+    expired:
+      "{vendor}'s question expired, so nothing was done. Ask again if you still want it.",
+    companyMember:
+      "This is the company's {service}, which everyone's chats use. Only an administrator can allow it always.",
+    companyAdmin:
+      "This is the company's {service}, which everyone's chats use. If you always allow it, {vendor} stops asking anyone whose chat uses it.",
   },
 };

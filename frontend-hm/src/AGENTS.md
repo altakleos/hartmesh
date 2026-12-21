@@ -296,7 +296,7 @@ Agent defaults can replace mode presets. A thread effort selection is explicit. 
   folders from missing routes. Shared conversations reuse the loaded list for
   title search and resolve names by publisher ID. Cards and panels share `useSaveToMyFiles`:
   cards use rendered paths; panels check whether the open file can be saved.
-- `src/components/workspace/messages/message-list.tsx` owns human-input card answered/latest/pending gating; entry pages only translate a submitted card response into `sendMessage` calls.
+- `message-list.tsx` gates answered/latest/pending human-input cards. Pages only forward responses to `sendMessage`. For `service_question`, the route alone controls access and closure. Use `ServiceMarkdown` for inert HTML, image descriptions and visible link URLs.
 - `src/components/workspace/browser-view/browser-view-panel.tsx` forwards each physical pointer click as one `click` input; do not also emit `down`/`up` for the same gesture because the remote Playwright click would run twice.
 - `src/components/workspace/browser-view/use-browser-stream.ts` requests binary JPEG
   frames with `frame_format=binary`; status, URL, tabs, and navigation rejection
@@ -316,9 +316,8 @@ Artifact quotations carry selected file and line provenance. Rewrites require an
 exact canonical range and a writable personal output. Review updates only the
 matching local draft; Save compares the captured SHA with the server version.
 
-Assignment proposal artifacts render as `assistant:assignment-card` groups only in
-conversations with a synth. Validate version, tool identity and bounded draft
-fields; keep the result among steps and the card terminal. In a web conversation the
-card opens the assignment form with the draft; in a Telegram one its plain-text details
-and the Assignments link offer no mutation or Telegram-draft state. Full adapter contract:
-[Work guide](../../backend/docs/TELEGRAM_WORK.md).
+Synth chats only: validate assignment proposal version, tool identity and
+bounded draft fields. Keep the result in steps and end with an
+`assistant:assignment-card` group. Web opens the form with the draft.
+Telegram shows plain text and an Assignments link without mutation or
+draft state. See the [Work guide](../../backend/docs/TELEGRAM_WORK.md).

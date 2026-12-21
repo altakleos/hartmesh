@@ -315,8 +315,8 @@ LOOP_CALLS = (
     "_build_error_fallback_message",
     "_build_circuit_breaker_message",
 )
-# The class's own public methods: ``ask`` is called by the product's lead agent after DeerFlow's builder.
-OWN: frozenset[str] = frozenset({"ask"})
+# The agent records the requested row and whether that selection was unavailable.
+OWN: frozenset[str] = frozenset({"ask", "not_offered"})
 
 
 @pytest.mark.parametrize("name", sorted({**OVERRIDDEN, **CALLED}))

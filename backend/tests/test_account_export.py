@@ -792,6 +792,29 @@ async def test_a_conversation_that_cannot_be_read_is_named_and_the_rest_exports(
 
 
 @pytest.mark.anyio
+async def test_each_transcript_reads_failed_calls_as_a_person_reads_them(tmp_path, monkeypatch) -> None:
+    """An export travels to whoever the person gives it, so it never reads as an administrator's session."""
+    import inspect
+
+    deployment = _Deployment(tmp_path, monkeypatch)
+    await _two_people(deployment)
+    real_read = transcript.read_conversation
+    default = inspect.signature(real_read).parameters["administrator"].default
+    asked = []
+
+    async def _recording(scope, thread_id, record, **kwargs):
+        asked.append(kwargs.get("administrator", default))
+        return await real_read(scope, thread_id, record, **kwargs)
+
+    monkeypatch.setattr(transcript, "read_conversation", _recording)
+
+    job = await deployment.export(PERSON_A)
+
+    assert job.state == "ready"
+    assert asked and not any(asked)
+
+
+@pytest.mark.anyio
 async def test_the_read_scope_builds_a_run_context_beside_the_agent_runs_host(tmp_path, monkeypatch) -> None:
     """The reader builds the Gateway run context, whose agent-run host binds from ``request.state``.
 
@@ -1414,6 +1437,7 @@ def test_a_prepared_export_rechecks_synth_access_before_disclosing_it(tmp_path, 
 
         monkeypatch.setattr("deerflow.persistence.engine.get_session_factory", lambda: session)
         monkeypatch.setattr(account_export, "preferences_export_document", AsyncMock(return_value=None))
+        monkeypatch.setattr(account_export, "service_questions_export_document", AsyncMock(return_value=None))
         monkeypatch.setattr("app.gateway.storage_spaces.human_lookup", lambda _store: AsyncMock(return_value=object()))
         monkeypatch.setattr(account_export, "_telegram_synths", AsyncMock(side_effect=lambda _session, _user_id, refs: set() if revoked else set(refs)))
 
@@ -1763,6 +1787,22 @@ async def test_account_export_carries_telegram_json_without_tokens_or_bodies(tmp
     assert job.state == "ready" and asked == [A_ID]
     assert json.loads(entries["telegram.json"]) == document
     assert b"`telegram.json`: your Telegram settings" in entries["README.md"]
+
+
+@pytest.mark.anyio
+async def test_account_export_carries_the_questions_services_asked_the_person(tmp_path, monkeypatch) -> None:
+    deployment = _Deployment(tmp_path, monkeypatch)
+    rows = [{"id": "q", "thread_id": "t", "vendor": "records", "state": "answered", "choice": "ALLOW_THIS_TIME", "form": None}]
+    asked: list[str] = []
+
+    async def questions(user_id: str) -> list:
+        asked.append(user_id)
+        return rows
+
+    monkeypatch.setattr(account_export, "service_questions_export_document", questions)
+    entries = _archive(await deployment.export(PERSON_A))
+    assert asked == [A_ID] and json.loads(entries["service-questions.json"]) == rows
+    assert b"`service-questions.json`" in entries["README.md"]
 
 
 @pytest.mark.anyio

@@ -41,7 +41,7 @@ rs.mock("@/core/people/hooks", () => ({
 }));
 rs.mock("@/components/ui/sidebar", () => ({ SidebarTrigger: () => null }));
 rs.mock("@/components/workspace/messages/markdown-content", () => ({
-  MarkdownContent: () => null,
+  MarkdownContent: ({ content }: { content: string }) => <p>{content}</p>,
 }));
 rs.mock("@/components/workspace/file-browser/workspace-file-detail", () => ({
   WorkspaceFileDetail: () => null,
@@ -94,6 +94,35 @@ beforeEach(() => {
   state.retry.mockClear();
 });
 afterEach(cleanup);
+test("a published answer shows no service card even with extra metadata", () => {
+  state.detail = {
+    data: {
+      ...copy,
+      messages: [
+        copy.messages[0],
+        {
+          type: "tool",
+          content: "",
+          artifact: {
+            service_notice: {
+              kind: "blocked",
+              service_id: "sample-mail",
+              vendor: "Example Post",
+              lines: [],
+              admin: null,
+            },
+          },
+        },
+        copy.messages[1],
+      ],
+    },
+  };
+  const { container } = view();
+  expect(container.querySelector("[data-service-notice]")).toBeNull();
+  expect(container.textContent).not.toContain("Example Post");
+  expect(container.textContent).toContain("Totals?");
+});
+
 const more = { name: "More for this shared conversation" };
 for (const [id, name, author] of [
   ["alex", "you", "You"],

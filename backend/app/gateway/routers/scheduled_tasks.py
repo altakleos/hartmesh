@@ -23,6 +23,7 @@ from app.gateway.deps import (
     get_thread_store,
     is_scheduler_running,
 )
+from app.gateway.person_view_of_errors import person_view_of_runs, person_view_of_task
 from app.gateway.scheduled_task_errors import active_occurrence_error, active_occurrence_message, repository_error, scheduler_error
 from app.gateway.scheduled_task_validation import expected_schedule_for_update, prepare_resume_updates, validate_scheduled_task_create, validate_scheduled_task_update
 from app.scheduler.service import TASK_CHANGED_ERROR
@@ -98,18 +99,18 @@ async def _ensure_task_mutable(task: dict[str, Any], repo) -> None:
         raise active_occurrence_error(active_status)
 
 
-async def _with_run_state(repo, tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Add the same counts, activity and scheduled outcomes to both task lists."""
+async def _with_run_state(request: Request, repo, tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Add the same counts, activity and scheduled outcomes to both task lists, errors as the session reads them."""
     ids = [task["id"] for task in tasks]
     used = await repo.automatic_runs_used_for(ids)
     active = await repo.active_run_status_for(ids)
     latest = await repo.latest_scheduled_run_for(ids)
-    return [{**task, "automatic_runs_used": used.get(task["id"], 0), "active_run_status": active.get(task["id"]), "latest_scheduled_run": latest.get(task["id"])} for task in tasks]
+    return [person_view_of_task(request, {**task, "automatic_runs_used": used.get(task["id"], 0), "active_run_status": active.get(task["id"]), "latest_scheduled_run": latest.get(task["id"])}) for task in tasks]
 
 
-async def _task_response(repo, task: dict[str, Any]) -> dict[str, Any]:
+async def _task_response(request: Request, repo, task: dict[str, Any]) -> dict[str, Any]:
     used = await repo.automatic_runs_used_for([task["id"]])
-    return {**task, "automatic_runs_used": used.get(task["id"], 0), "active_run_status": await repo.get_active_run_status(task["id"])}
+    return person_view_of_task(request, {**task, "automatic_runs_used": used.get(task["id"], 0), "active_run_status": await repo.get_active_run_status(task["id"])})
 
 
 async def _validate_notification_group(request: Request, connection_id: str | None, *, user_id: str) -> str | None:
@@ -254,7 +255,7 @@ async def list_scheduled_tasks(request: Request):
     user = await get_optional_user_from_request(request)
     if user is None:
         return []
-    return await _with_run_state(repo, await repo.list_by_user(str(user.id)))
+    return await _with_run_state(request, repo, await repo.list_by_user(str(user.id)))
 
 
 @router.get("/scheduled-tasks/notices")
@@ -317,7 +318,7 @@ async def create_scheduled_task(request: Request, body: ScheduledTaskCreateReque
         )
     except ValueError as exc:
         raise repository_error(exc) from exc
-    return await _task_response(repo, created)
+    return await _task_response(request, repo, created)
 
 
 @router.get("/scheduled-tasks/{task_id}")
@@ -330,7 +331,7 @@ async def get_scheduled_task(task_id: str, request: Request):
     task = await repo.get(task_id, user_id=str(user.id))
     if task is None:
         raise _task_not_found()
-    return await _task_response(repo, task)
+    return await _task_response(request, repo, task)
 
 
 @router.patch("/scheduled-tasks/{task_id}")
@@ -387,7 +388,7 @@ async def update_scheduled_task(task_id: str, request: Request, body: ScheduledT
         raise repository_error(exc) from exc
     if updated is None:
         raise _task_not_found()
-    return await _task_response(repo, updated)
+    return await _task_response(request, repo, updated)
 
 
 @router.post("/scheduled-tasks/{task_id}/pause")
@@ -420,7 +421,7 @@ async def pause_scheduled_task(task_id: str, request: Request):
     paused = await repo.get(task_id, user_id=str(user.id))
     if paused is None:
         raise _task_not_found()
-    return await _task_response(repo, paused)
+    return await _task_response(request, repo, paused)
 
 
 @router.post("/scheduled-tasks/{task_id}/resume")
@@ -442,7 +443,7 @@ async def resume_scheduled_task(task_id: str, request: Request, body: ScheduledT
         raise _task_not_found()
     await _ensure_task_mutable(existing, repo)
     if existing.get("status") == "enabled":
-        return await _task_response(repo, existing)
+        return await _task_response(request, repo, existing)
     used = (await repo.automatic_runs_used_for([task_id])).get(task_id, 0)
     renewal = body.model_dump(exclude_unset=True) if body is not None else {}
     updates = await asyncio.to_thread(prepare_resume_updates, existing, renewal, used=used, now=datetime.now(UTC))
@@ -458,7 +459,7 @@ async def resume_scheduled_task(task_id: str, request: Request, body: ScheduledT
         raise repository_error(exc) from exc
     if updated is None:
         raise _task_not_found()
-    return await _task_response(repo, updated)
+    return await _task_response(request, repo, updated)
 
 
 @router.post("/scheduled-tasks/{task_id}/trigger")
@@ -524,7 +525,7 @@ async def list_scheduled_task_runs(
     task = await task_repo.get(task_id, user_id=str(user.id))
     if task is None:
         raise _task_not_found()
-    return await run_repo.list_by_task(task_id, limit=limit, offset=offset, status=status)
+    return person_view_of_runs(request, await run_repo.list_by_task(task_id, limit=limit, offset=offset, status=status))
 
 
 @router.get("/threads/{thread_id}/scheduled-tasks")
@@ -535,7 +536,7 @@ async def list_thread_scheduled_tasks(thread_id: ThreadId, request: Request):
     user = await get_optional_user_from_request(request)
     if user is None:
         raise _authentication_required()
-    return await _with_run_state(repo, await repo.list_by_user_and_thread(str(user.id), thread_id))
+    return await _with_run_state(request, repo, await repo.list_by_user_and_thread(str(user.id), thread_id))
 
 
 @router.get("/threads/{thread_id}/scheduled-task-events")

@@ -106,6 +106,13 @@ def test_web_outcome_errors_match_the_terminal_run_notes():
     from deerflow.scheduler.schedules import UNSCHEDULABLE_ERROR_PREFIX
 
     assert _CONTRACT["web_outcome_errors"] == {"stopped_early": finalization.STOPPED_EARLY_ERROR, **finalization.STOPPED_EARLY_ERRORS}
+    from deerflow.mcp.service_questions import NOBODY_THERE, unattended_error, unattended_stop_reason
+
+    assert _CONTRACT["web_outcome_error_templates"] == {"service_asked_nobody": NOBODY_THERE}
+    assert unattended_error(unattended_stop_reason("Sample Mail")) == NOBODY_THERE.replace("{vendor}", "Sample Mail")
+    # The run's reason column holds 50 characters: a long vendor name is cut, never refused.
+    assert len(unattended_stop_reason("V" * 80)) == 50 and unattended_error(unattended_stop_reason("V" * 80)).startswith("V" * 37 + " asks")
+    assert unattended_error("loop_capped") is None and unattended_error(None) is None
     prefixes = _CONTRACT["web_outcome_error_prefixes"]
     assert prefixes["schedule_invalid"] == UNSCHEDULABLE_ERROR_PREFIX
     assert f'f"{prefixes["time_limit"]}' in Path(run_time_bound.__file__).read_text(encoding="utf-8")

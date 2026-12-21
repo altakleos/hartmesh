@@ -72,14 +72,17 @@ def test_a_subagent_and_its_route(held):
         assert resolve_subagent_model_name(inheriting, entry, app_config=held.config) == "large"
 
 
-def test_the_update_agent_tool(held):
-    from test_update_agent_tool import _runtime
+def test_the_update_agent_tool(held, tmp_path):
+    from test_update_agent_tool import _make_paths_mock, _runtime, _seed_agent
 
     from deerflow.tools.builtins.update_agent_tool import update_agent
 
-    for entry in held.entries:
-        result = update_agent.func(runtime=_runtime(), model=entry)
-        assert "Unknown model" in result.update["messages"][0].content
+    _seed_agent(tmp_path)
+    paths = _make_paths_mock(tmp_path)
+    with patch("deerflow.tools.builtins.update_agent_tool.get_paths", return_value=paths), patch("deerflow.config.agents_config.get_paths", return_value=paths):
+        for entry in held.entries:
+            result = update_agent.func(runtime=_runtime(), model=entry)
+            assert "Unknown model" in result.update["messages"][0].content
 
 
 @pytest.mark.asyncio

@@ -122,12 +122,11 @@ and declares no capability. A result without `content` converts. The library's
 schema check of structured results and its progress callback are gone. Tests
 faking the library client for a remote server use `support/mcp_fake_client.py`.
 
-The model reads text blocks first; structured content follows serialised,
-unless a text block decodes to the same value (`whole_answer_json`).
-`structured_content` stays in the artifact. Each answer logs a single INFO
-line on `deerflow.mcp.answer_shape` with types, counts and the key names the
-tool's `outputSchema` declares (no schema, no names; 2,000 characters):
-never a value, text, error message, address or data-chosen key.
+JSON follows text once, even on error (`whole_answer_json`). Success retains
+`structured_content` in the artifact. Log one `deerflow.mcp.answer_shape`
+INFO line (2,000 chars): types, counts, `outputSchema` keys only, or exception
+class and HTTP status on session failure. No values, text or addresses.
+ToolErrorHandling logs only mode and exception class for tagged MCP tools.
 
 `service_answers.py` applies the pack's optional `omitted` (counted sentences
 per reason, English to the model, `service_notice` in the artifact) and client
@@ -137,6 +136,22 @@ the pack's `admin` sentence. Coverage: `test_mcp_remote_meta.py`,
 `test_mcp_whole_answer.py`, `test_mcp_answer_shape_log.py`,
 `test_service_left_out_lines.py`, `test_service_block.py`,
 `test_service_pack_answer_fields.py`.
+
+## A service's question (form elicitation)
+
+Remote listings and calls declare form elicitation in request metadata.
+Stdio and durable tasks do not. An `input_required` result raises `ServiceAsksFirst`
+(`service_questions.py`); its `str`/`repr` hold no service text or state, and
+`read_form` accepts one single-choice string field only. Inside
+`ToolErrorHandlingMiddleware`, `ServiceQuestionMiddleware` stores the question
+for a Gateway-stamped requester, or refuses the tool for the run;
+`app/gateway/routers/service_questions.py` admits the reply. Lasting choices
+need an administrator unless the credential is personal. Replays compare
+the current account (row id and connection time) or URL endpoint and scope
+before sending. `InstanceConnectionTool` preserves the remote target and
+records `asked` when an approval is needed. The reply is a separate call with
+fresh authority and its own journal entries. Coverage includes
+`tests/test_service_question_*.py` and the personal connection runtime tests.
 
 ## Catalogue service connections
 

@@ -25,6 +25,8 @@ from deerflow.mcp.tools import get_mcp_tools_by_server
 
 VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
 CLIENT_KEY = "io.modelcontextprotocol/clientInfo"
+CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities"
+QUESTIONS = {"elicitation": {"form": {}}}
 NEGOTIATED = "2025-06-18"
 
 
@@ -39,7 +41,7 @@ def _metas(stub, method):
 
 
 def _assert_every_listing_and_call_carries(stub, product):
-    expected = {VERSION_KEY: NEGOTIATED, CLIENT_KEY: product}
+    expected = {VERSION_KEY: NEGOTIATED, CLIENT_KEY: product, CAPABILITIES_KEY: QUESTIONS}
     lists, calls = _metas(stub, "tools/list"), _metas(stub, "tools/call")
     assert lists and calls
     assert all(meta == expected for meta in lists + calls), (lists, calls)
@@ -101,7 +103,7 @@ async def test_key_probe_carries_meta(product, service_installation):  # noqa: F
     values = {field.name: (env.stub.key if field.secret else env.stub.location) for field in env.entry.key_fields}
     assert await runtime.probe_service_key("sample-reach", values)
     lists = _metas(env.stub, "tools/list")
-    assert lists and all(meta == {VERSION_KEY: NEGOTIATED, CLIENT_KEY: product} for meta in lists)
+    assert lists and all(meta == {VERSION_KEY: NEGOTIATED, CLIENT_KEY: product, CAPABILITIES_KEY: QUESTIONS} for meta in lists)
 
 
 @pytest.mark.asyncio
@@ -134,14 +136,22 @@ async def test_complete_results_the_library_would_refuse_convert(product, answer
 
 
 @pytest.mark.asyncio
-async def test_an_error_result_with_only_structure_is_an_error_without_payload(product):
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [(None, '{"code": "LIMIT"}'), ("Try later", 'Try later\n{"code": "LIMIT"}'), ('{"code":"LIMIT"}', '{"code":"LIMIT"}')],
+)
+async def test_remote_error_includes_structured_detail_once(product, text, expected):
     from langchain_core.tools import ToolException
 
     with EndpointStub() as stub:
-        stub.tool_answers["echo"] = {"result": {"isError": True, "structuredContent": {"code": "LIMIT"}}}
+        result = {"isError": True, "structuredContent": {"code": "LIMIT"}}
+        if text is not None:
+            result["content"] = [{"type": "text", "text": text}]
+        stub.tool_answers["echo"] = {"result": result}
         tools = await _tools("records", {"type": "http", "url": stub.url("/mcp")})
-        with pytest.raises(ToolException):
+        with pytest.raises(ToolException) as caught:
             await tools[0].ainvoke({"text": "x"})
+        assert str(caught.value) == expected
 
 
 _RECORDING_STDIO_SERVER = textwrap.dedent(

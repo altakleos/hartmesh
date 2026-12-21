@@ -224,7 +224,7 @@ def _gateway_sync_pool(url: str, server_thread: threading.Thread) -> Iterator[No
 
 
 @contextlib.contextmanager
-def serve_gateway(home: Path, *, config_yaml: str = _MINIMAL_CONFIG_YAML) -> Iterator[_Gateway]:
+def serve_gateway(home: Path, *, config_yaml: str = _MINIMAL_CONFIG_YAML, extensions_json: str = '{"mcpServers": {}, "skills": {}}') -> Iterator[_Gateway]:
     """Serve the real Gateway over ``home`` on a loopback socket.
 
     ``home/skills`` is the skill library the Gateway sees (a caller seeds
@@ -234,7 +234,7 @@ def serve_gateway(home: Path, *, config_yaml: str = _MINIMAL_CONFIG_YAML) -> Ite
     monkeypatch = pytest.MonkeyPatch()
     (home / "skills").mkdir(exist_ok=True)
     (home / "config.yaml").write_text(config_yaml, encoding="utf-8")
-    (home / "extensions_config.json").write_text('{"mcpServers": {}, "skills": {}}', encoding="utf-8")
+    (home / "extensions_config.json").write_text(extensions_json, encoding="utf-8")
     monkeypatch.setenv("DEER_FLOW_HOME", str(home / "deer-flow-home"))
     monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", str(home / "config.yaml"))
     monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(home / "extensions_config.json"))

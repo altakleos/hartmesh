@@ -166,7 +166,7 @@
         "properties": {"error_type": {"type": "string"}, "model": {"type": "string"}},
         "additionalProperties": true
       },
-      "notes": "With error_type ModelCallFailed the content is the class of the run's failed model call, the class its failure message carries, and model is the display name a rejected_request's sentence names. record_model_failure() records it when the run ends on the model handler's failure message; on_chain_error() records it once per chain an escaping model error passed through. A chat app's strict channel read of the run's events returns these events alone."
+      "notes": "With error_type ModelCallFailed the content is the class of the run's failed model call, the class its failure message carries, and model is the display name a rejected_request's sentence names. record_model_failure() records it when the run ends on the model handler's failure message; on_chain_error() records it once per chain an escaping model error passed through. Any other run.error holds str(error) and the error's class (an earlier release wrote an escaping model error so too); a session other than an administrator's reads it with content run_failed and metadata {error_type: run_failure} alone. A chat app's strict channel read of the run's events returns these events alone."
     },
     {
       "event_type": "llm.human.input",
@@ -284,15 +284,21 @@
       "event_type": "llm.stand_in",
       "category": "trace",
       "producer": "RunJournal.on_custom_event()",
-      "content_description": "Another model answered for the one asked: both by the names people know them, the class of the asked model's last failure, and the id of the answer's message. No entry, key, model provider or address is named.",
+      "content_description": "Another model answered for the one asked: both by the names people know them, the class of the asked model's last failure, and the id of the answer's message. When the run's choice is not offered, every answer has the event, also one by the row answering when nothing is chosen. No entry, key, model provider or address is named.",
       "content_schema": {
         "type": "object",
         "required": ["asked", "answered", "reason", "message_id"],
         "properties": {
-          "asked": {"type": "string"},
+          "asked": {"type": ["string", "null"], "description": "Null if the saved selection no longer has a display name in the catalogue."},
           "answered": {"type": "string"},
           "reason": {"enum": ["did_not_answer", "limit_reached", "key_refused", "no_longer_offered", "rejected_request"]},
-          "message_id": {"type": "string"}
+          "message_id": {"type": "string"},
+          "asked_row": {"type": "string", "maxLength": 255, "description": "With not_offered: the name the run chose."},
+          "not_offered": {"const": true, "description": "The run's choice is not offered: switched off, or in no list. Absent otherwise."},
+          "default": {"type": "string", "description": "Display label of the effective default for this response when not_offered is true."},
+          "default_row": {"type": "string", "description": "With not_offered: that row's name."},
+          "default_reason": {"enum": ["did_not_answer", "limit_reached", "key_refused", "no_longer_offered", "rejected_request"], "description": "With not_offered, when another row answered: the class that row failed with."},
+          "pictures_left_out": {"const": true, "description": "Present when images were replaced for a model without vision support."}
         },
         "additionalProperties": false
       },

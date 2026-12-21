@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
+from support.run_config import run_model
 
 from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL
 from app.gateway.routers.thread_runs import RunCreateRequest
@@ -19,7 +20,7 @@ from deerflow.runtime.runs.store.memory import MemoryRunStore
 
 @pytest.fixture(autouse=True)
 def app_config():
-    set_app_config(AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
+    set_app_config(AppConfig.model_validate({"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
     yield
     reset_app_config()
 

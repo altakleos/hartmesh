@@ -13,6 +13,7 @@ from _run_output_capture_test_support import capture_environment as capture_envi
 from _run_output_capture_test_support import output_store as output_store
 from fastapi import FastAPI
 from sqlalchemy import text
+from support.run_config import run_model
 
 from app.gateway import channel_execution_reads, deps, services
 from app.gateway.auth.models import User
@@ -43,7 +44,7 @@ async def test_prestart_abort_shutdown_retains_executed_metadata_query(capture_e
         await connection.execute(text("BEGIN"))
         await connection.run_sync(lambda sync: TABLES[0].metadata.create_all(sync, tables=TABLES))
 
-    config = app_config.AppConfig.model_validate({"database": {"backend": "memory"}, "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+    config = app_config.AppConfig.model_validate({"database": {"backend": "memory"}, "models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
     for name in ("_app_config", "_app_config_path", "_app_config_mtime", "_app_config_signature", "_app_config_is_custom"):
         monkeypatch.setattr(app_config, name, getattr(app_config, name))
     app_config.set_app_config(config)

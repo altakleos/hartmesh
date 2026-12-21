@@ -522,6 +522,59 @@ def authorize_model_use(user: User, model_name: str | None, *, is_internal: bool
         raise HTTPException(status_code=403, detail=detail)
 
 
+def reader_default_model(user: User | None, *, is_internal: bool, app_config: AppConfig) -> str | None:
+    """Prefer the configured default, then search in list order for a permitted model.
+
+    None when no row is offered, or the reader may use none.
+    """
+    default = app_config.default_row()
+    if user is None or not default:
+        return default
+    try:
+        authorize_model_use(user, default, is_internal=is_internal, app_config=app_config)
+        return default
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+
+    # Match lead-agent fallback: the provider orders the candidates, and
+    # permission to list one does not automatically grant permission to use it.
+    rows = [model.name for model in app_config.rows()]
+    try:
+        provider, principal = resolve_model_authorization(user, is_internal=is_internal)
+        if provider is None or principal is None:
+            return None
+        candidates = provider.filter_resources(principal, "model", rows)
+        if not isinstance(candidates, list) or any(not isinstance(n, str) for n in candidates):
+            raise TypeError("Expected a list of model names")
+    except Exception:
+        logger.warning("Cannot determine which models are visible", exc_info=True)
+        return None
+    for name in candidates:
+        if name == default or name not in rows:
+            continue
+        try:
+            authorize_model_use(user, name, is_internal=is_internal, app_config=app_config)
+        except HTTPException as exc:
+            if exc.status_code != 403:
+                raise
+            continue
+        return name
+    return None
+
+
+def offered_or_reader_default(user: User | None, model_name: str | None, *, is_internal: bool, app_config: AppConfig) -> str | None:
+    """Resolve a saved selection using ``reader_default_model`` if the selection has expired.
+
+    A key's own entry is kept as it is, for the permission check to refuse as before.
+    """
+    if model_name:
+        row = app_config.get_row_config(model_name)
+        if row is not None or app_config.row_of(model_name) not in (None, model_name):
+            return model_name
+    return reader_default_model(user, is_internal=is_internal, app_config=app_config)
+
+
 def resolve_skill_authorization(user: User, *, is_internal: bool) -> tuple[AuthorizationProvider | None, Principal | None]:
     """Return ``(provider, principal)`` for skill-route authorization.
 

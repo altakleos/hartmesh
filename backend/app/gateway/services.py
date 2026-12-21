@@ -55,6 +55,7 @@ from deerflow.agents.middlewares.dynamic_context_middleware import _DYNAMIC_CONT
 from deerflow.agents.middlewares.input_sanitization_middleware import frame_untrusted_text
 from deerflow.agents.middlewares.loop_detection_middleware import LOOP_CAP_STATE_KEY
 from deerflow.agents.middlewares.message_utils import _SUMMARY_MESSAGE_NAME, is_genuine_user_message, latest_genuine_user_message
+from deerflow.agents.middlewares.service_question_middleware import SERVER_OWNED_CONTEXT_KEYS as SERVICE_QUESTION_CONTEXT_KEYS
 from deerflow.agents.middlewares.skill_usage import SKILL_USAGE_KEY, SKILL_USAGES_KEY
 from deerflow.agents.middlewares.tool_output_budget_middleware import TOOL_OUTPUT_BLOB_KEY
 from deerflow.agents.middlewares.tool_receipt import TOOL_RECEIPT_KEY, TOOL_RECEIPT_LEDGER_KEY
@@ -1286,6 +1287,7 @@ _SERVER_OWNED_RUNTIME_CONTEXT_KEYS: frozenset[str] = (
         }
     )
     | SANDBOX_SERVER_OWNED_CONTEXT_KEYS
+    | SERVICE_QUESTION_CONTEXT_KEYS
 )
 
 # Keys forwarded from ``body.context`` into ``config['context']`` ONLY (the
@@ -2899,6 +2901,36 @@ async def start_run_reporting_reuse(
     return await (runtime.own_operation(operation) if runtime is not None else operation)
 
 
+# Refusals read by their code: the web client and the chat apps show the message.
+NO_MODEL_DETAIL = {"message": "No AI model is set up here yet. Ask an administrator.", "code": "no_model"}
+NOT_OFFERED_DETAIL = {"message": "The model you chose is not available here. Choose another one.", "code": "not_offered"}
+# Bound the saved selection before it can appear in run events.
+MAX_MODEL_NAME = 255
+
+
+def _admit_model_choice(app_config: AppConfig, model_name: str | None, express: Any) -> None:
+    """Refuse a run before it is created when no model is offered, or for a choice no run may carry.
+
+    Runs can resolve stale model names. Only explicit selections must
+    currently be available. Reject internal key entries and bound the
+    names passed to the event stream.
+    """
+    if not app_config.rows():
+        raise HTTPException(status_code=409, detail=dict(NO_MODEL_DETAIL))
+    if isinstance(express, str) and app_config.get_row_config(express) is None:
+        raise HTTPException(status_code=400, detail=dict(NOT_OFFERED_DETAIL))
+    if model_name is not None and not isinstance(model_name, str):
+        raise HTTPException(status_code=400, detail="model_name must be a string or null.")
+    if not model_name:
+        return
+    row = app_config.get_row_config(model_name)
+    if row is not None:
+        return
+    entry = app_config.row_of(model_name) not in (None, model_name)
+    if entry or len(model_name) > MAX_MODEL_NAME or any(ord(char) < 32 or 127 <= ord(char) < 160 for char in model_name):
+        raise HTTPException(status_code=400, detail=f"Model {model_name[:MAX_MODEL_NAME]!r} is not in the configured model allowlist")
+
+
 async def _start_run(
     body: RunCreateRequest,
     thread_id: str,
@@ -3001,18 +3033,7 @@ async def _start_run(
 
     body_context = getattr(body, "context", None) or {}
     model_name = body_context.get("model_name")
-    # Coerce non-string model_name values to str before truncation.
-    if model_name is not None and not isinstance(model_name, str):
-        model_name = str(model_name)
-
-    # Validate model against the allowlist when a model_name is provided.
-    if model_name:
-        resolved = app_config.get_row_config(model_name)
-        if resolved is None:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Model {model_name!r} is not in the configured model allowlist",
-            )
+    _admit_model_choice(app_config, model_name, body_context.get("model_selection_requested"))
 
     owner_user_id = get_trusted_internal_owner_user_id(request)
     # Stateless run endpoints carry thread_id in the request *body*, so the
@@ -3198,6 +3219,14 @@ async def _start_run(
         # that carries agent configuration (model_name, thinking_enabled, etc.).
         # Only agent-relevant keys are forwarded; unknown keys (e.g. thread_id) are ignored.
         merge_run_context_overrides(config, getattr(body, "context", None), internal=is_internal_caller)
+        # The lead agent also reads legacy run config. Resolve it with the
+        # same context precedence before creating the run.
+        options = {**(config.get("configurable") or {}), **(config.get("context") or {})}
+        selected = options.get("model_name")
+        if selected != model_name:
+            _admit_model_choice(app_config, selected, None)
+        if not selected and "model" in options:
+            _admit_model_choice(app_config, options["model"], None)
         stamp_reply_destination(config, request, getattr(body, "context", None), origin)
         if not is_internal_caller:
             # ``body.config`` is free-form and copied verbatim by
@@ -3223,6 +3252,8 @@ async def _start_run(
                 }
             )
 
+        from app.gateway.routers.service_questions import admit_answer, close_when_written_past, stamp_asker
+
         async def own_changes():
             if instance_execution is None or is_internal_caller or work_attempt is not None:
                 return False
@@ -3246,6 +3277,9 @@ async def _start_run(
                 raise HTTPException(422, "Choose an option on the network access request.")
             verify_network_reply = partial(_require_current_network_card, request, thread_id, card_reply, config["configurable"].get("checkpoint_id"), run_metadata, instance_execution)
             run_ctx = replace(run_ctx, verify_network_reply=verify_network_reply)
+        question_claim = None
+        if isinstance(raw_reply, Mapping) and raw_reply.get("source") == "service_question":
+            question_claim = await admit_answer(request, thread_id, current_human_message, metadata=run_metadata, instance_execution=instance_execution)
         current_message_has_scope = current_human_message is not None and KNOWLEDGE_SCOPE_KEY in current_human_message.additional_kwargs
         replay_requires_scope_recovery = graph_input is None or isinstance(graph_input, Command) or (isinstance(target_message_id, str) and bool(target_message_id) and (replay_kind != "edit" or not current_message_has_scope))
         is_human_input_response = current_human_message is not None and "human_input_response" in current_human_message.additional_kwargs
@@ -3290,6 +3324,14 @@ async def _start_run(
             if not scope_runtime_config.get("is_bootstrap")
             else None
         )
+        # Only a retired name needs a lookup. Carry the matched pair outside
+        # the request dictionary so a caller cannot supply a misleading label.
+        requested = scope_runtime_config.get("model_name") or scope_runtime_config.get("model") or getattr(agent_config, "model", None)
+        if isinstance(requested, str) and requested and app_config.get_row_config(requested) is None and not any(row.name == requested for row in app_config.row_infos()):
+            previous = await run_mgr.last_model_label(requested)
+            if previous:
+                run_ctx = replace(run_ctx, previous_model=(requested, previous))
+
         execution_receipt = None
         if publication is not None:
             # The v1 receipt's agent slot describes custom-agent selection.
@@ -3373,6 +3415,15 @@ async def _start_run(
             request,
             internal_owner_user=internal_owner_user,
             request_context=getattr(body, "context", None),
+        )
+        # After the server-owned keys are cleared: who a service may ask in this run.
+        stamp_asker(
+            request,
+            config,
+            user_id=(instance_execution.requester.subject_id if instance_execution is not None else owner_user_id if publication is not None else str(user.id) if getattr(user, "id", None) is not None else None),
+            publication=publication,
+            scheduled=scheduled_task_runtime is not None,
+            work=work_attempt is not None,
         )
 
         if agent_config is not None and getattr(run_ctx.app_config, "mcp_agent_auth", None):
@@ -3843,6 +3894,7 @@ async def _start_run(
                             evidence_agent_id=(None if scope_runtime_config.get("is_bootstrap") else (_DEFAULT_ASSISTANT_ID if scope_assistant_id == _DEFAULT_ASSISTANT_ID else getattr(agent_config, "name", None))),
                             run_id=admission_run_id,
                             **({"scheduled_launch_claim": scheduled_launch_claim} if scheduled_launch_claim is not None else {}),
+                            **({"service_question_claim": question_claim} if question_claim is not None else {}),
                             **({"execution_fence": request.state.extension_execution_fence} if getattr(request.state, "extension_execution_fence", None) is not None else {}),
                         )
                     except RunIdempotencyUnsupported as exc:
@@ -3858,6 +3910,8 @@ async def _start_run(
                         # a different request for the run already admitted.
                         raise HTTPException(status_code=409, detail="Idempotency-Key already used with a different request") from exc
 
+                if question_claim is None and not is_internal_caller:
+                    await close_when_written_past(request, thread_id, current_human_message)
                 if record.idempotency_reused:
                     stored = record.kwargs or {}
                     if stored.get("queued_input_stage") != (queued_attachments.stage["id"] if queued_attachments is not None else None):
@@ -4230,6 +4284,10 @@ async def sse_consumer(
     request's reuse. Joins with a valid cursor also require durable-state
     recovery when the terminal stream is gone.
     """
+    from app.gateway.hidden_context import administrator_session
+    from deerflow.models.call_failures import person_view_of_messages
+
+    administrator = administrator_session(request)
     last_event_id = request.headers.get("Last-Event-ID")
     # The creator's POST starts a new run. Any cursor carried over from a
     # previous run is meaningless here. A same-key retry is an observer.
@@ -4294,7 +4352,9 @@ async def sse_consumer(
 
             stream_entry_seen = True
             mark_first_stream_text(record.run_id, entry.event, entry.data)
-            yield format_sse(entry.event, entry.data, event_id=entry.id or None)
+            # A run's state frames carry the thread's earlier messages, which an earlier release's failures are among.
+            data = entry.data if administrator else person_view_of_messages(entry.data, custom_event=entry.event.split("|", 1)[0] == "custom")
+            yield format_sse(entry.event, data, event_id=entry.id or None)
 
         if not disconnect_observed:
             raise RuntimeError("stream bridge subscription ended before a terminal event")
@@ -4315,15 +4375,21 @@ async def sse_consumer(
                 await await_drained(run_mgr.cancel(record.run_id))
 
 
-def serialize_wait_run_status(record: RunRecord) -> dict[str, Any]:
-    """Return durable status and the error envelope recognized by the SDK."""
-    result: dict[str, Any] = {"status": record.status.value, "error": record.error}
+def serialize_wait_run_status(record: RunRecord, *, administrator: bool = False) -> dict[str, Any]:
+    """Return durable status and the error envelope recognized by the SDK.
+
+    The error reads as the session reads it (``person_view_of_run_error``).
+    """
+    from app.gateway.person_view_of_errors import person_view_of_run_error
+
+    error = person_view_of_run_error(record.error, administrator=administrator)
+    result: dict[str, Any] = {"status": record.status.value, "error": error}
     if record.status == RunStatus.error:
         # A run stopped at its step limit keeps the error name of its stream
         # error frame, so callers such as IM channels can show its message
         # instead of a generic failure.
         name = "GraphRecursionError" if getattr(record, "stop_reason", None) == "recursion_capped" else "RunError"
-        result["__error__"] = {"error": name, "message": record.error or "Run failed."}
+        result["__error__"] = {"error": name, "message": error or "Run failed."}
     return result
 
 

@@ -93,11 +93,12 @@ async def test_run_start_reads_the_config_off_the_loop(runs) -> None:
 async def test_run_start_with_a_model_reads_the_allowlist_off_the_loop(runs) -> None:
     agent_runs, built, _ = runs
     await _start(agent_runs, "config-read-model", context={"model_name": "allowed"})
+    await _start(agent_runs, "config-read-saved", context={"model_name": "missing"})
     assert {config["recursion_limit"] for config in built} == {37}
 
     thread = await agent_runs.create_thread(thread_id="config-read-unknown-model")
     with pytest.raises(AgentRunError) as rejected:
-        await agent_runs.start(thread_id=thread, input={"messages": [{"role": "user", "content": "hi"}]}, context={"model_name": "missing"})
+        await agent_runs.start(thread_id=thread, input={"messages": [{"role": "user", "content": "hi"}]}, context={"model_name": "missing", "model_selection_requested": "missing"})
     assert rejected.value.status_code == 400
 
 

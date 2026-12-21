@@ -8,6 +8,7 @@ import deerflow.utils.llm_text as llm_text
 from app.gateway.authz import _is_internal_caller, authorize_model_use, require_permission
 from app.gateway.deps import get_config, get_current_user_from_request
 from deerflow.config.app_config import AppConfig
+from deerflow.models import offered_or_default
 from deerflow.models.call_failures import log_failed_call
 from deerflow.utils.oneshot_llm import run_oneshot_llm
 
@@ -83,7 +84,8 @@ async def polish_input(
     if len(text) > max_chars:
         raise HTTPException(status_code=400, detail=f"Input text exceeds {max_chars} characters")
 
-    model_name = config.input_polish.model_name
+    # A configured polish model not offered gives way to the default, which is checked in its place.
+    model_name = offered_or_default(config, config.input_polish.model_name)
     user = await get_current_user_from_request(request)
     await asyncio.to_thread(
         authorize_model_use,

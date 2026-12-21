@@ -529,8 +529,13 @@ The events route gives `llm.error`'s `provider` and the provider's model id only
 administrator's own session (`is_admin_user`); for any other session
 `call_failures.person_view_of_run_events` drops `provider` and turns `model` into the
 row's name (`AppConfig.row_of` over every entry, each key's included, by model id; left
-out when no single row has it), after `redact_metadata_secrets`. Add further
-person-view rules there.
+out when no single row has it), after `redact_metadata_secrets`. A `run.error` other than
+the handler's own (`ModelCallFailed` with a class) reads `run_failed` with `error_type`
+`run_failure`. Add further person-view rules there. Every route that returns a thread's
+messages, and `sse_consumer`'s frames, pass them through `hide_context`'s
+`call_failures.person_view_of_messages` for any session but an administrator's: a failed
+call's message loses `error_detail` and `error_type`, and DeerFlow's unclassified
+"LLM request failed: ..." text reads as the did-not-answer sentence.
 
 **Who reads a failed call, and the stand-in event** (`runtime/journal.py` and the
 Gateway's run events route): around each attempt the model handler also sets

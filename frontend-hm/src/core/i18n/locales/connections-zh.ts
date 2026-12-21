@@ -1,5 +1,8 @@
 import { connectionRefusalsZh } from "./connection-refusals";
 
+const companyActs =
+  "所有者为其开启此连接的每个 Synth 都会以此账号行事，即使无人在场也是如此。";
+
 export const connectionsZh = {
   synth: {
     heading: "你的连接",
@@ -187,8 +190,7 @@ export const connectionsZh = {
     warnTitle: "为公司连接 {service}？",
     warnEveryone:
       "连接后，公司里的每个人都可以在自己的对话中使用此 {service} 账号。",
-    warnAgents:
-      "所有者为其开启此连接的每个 Synth 都会以此账号行事，即使无人在场也是如此。行动前不会征求任何人的同意。",
+    warnAgents: `${companyActs}行动前不会征求任何人的同意。`,
     warnAccount:
       "请使用属于公司的账号登录，不要使用你的个人账号。即使你离开公司，此连接也会保留。",
     continue: "前往 {service}",
@@ -321,9 +323,26 @@ export const connectionsZh = {
       "你在 {vendor} 选择的“始终允许”会在那里保留 90 天。如需查看或撤销，请打开 {address} 并选择 Permissions。",
     approvalsDisconnect:
       "你选择的“始终允许”会保留在 {vendor}，直到你在 {address} 将其删除，或保留 90 天。",
-    companyActs:
-      "所有者为其开启此连接的每个 Synth 都会以此账号行事，即使无人在场也是如此。",
+    companyActs,
     approvalsCompany:
       "{vendor} 可能会要求提出请求的人先批准某项操作，例如发送邮件，每次都会询问。无人在场时，此类操作不会执行。",
+  },
+  question: {
+    loadFailed: "无法加载服务的最新状态。",
+    waiting: "正在等待 {name} 回答 {vendor} 的问题。",
+    title: "{vendor} 请你先确认",
+    attribution: "以下内容由 {vendor} 提供，你的回答将发送给 {vendor}。",
+    more: "更多选项",
+    sending: "请稍候…",
+    allowedOnce: "你仅允许了这一次。",
+    allowedAlways: "你已允许，并选择了“{choice}”。{vendor} 不会再为此询问你。",
+    declined: "你没有允许，因此没有执行任何操作。",
+    chose: "你选择了“{choice}”。",
+    expired:
+      "{vendor} 的问题已过期，因此没有执行任何操作。如仍需要，请重新提出。",
+    companyMember:
+      "这是公司的 {service}，所有人的聊天都会使用它。只有管理员可以始终允许。",
+    companyAdmin:
+      "这是公司的 {service}，所有人的聊天都会使用它。如果你选择始终允许，{vendor} 将不再询问任何使用它的人。",
   },
 };

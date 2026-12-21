@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
 
-from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunRow
+from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunModelAnswerRow, RunRow
 from deerflow.runtime.run_origin import origin_kind_of
 from deerflow.runtime.runs.store.base import (
     LeaseRenewal,
@@ -838,6 +838,8 @@ class RunRepository(RunStore):
             if resolved_user_id is not None and row.user_id != resolved_user_id:
                 return
             await session.execute(delete(CompletedRunSnapshotRow).where(CompletedRunSnapshotRow.run_id == run_id))
+            if row.model_record is not None:
+                await session.execute(delete(RunModelAnswerRow).where(RunModelAnswerRow.run_id == run_id))
             await session.delete(row)
             await session.commit()
 
@@ -881,7 +883,10 @@ class RunRepository(RunStore):
             # fresh snapshot after waiting for an in-flight snapshot creator.
             await session.execute(select(RunRow.run_id).where(*conditions).with_for_update())
             await session.execute(delete(CompletedRunSnapshotRow).where(CompletedRunSnapshotRow.run_id.in_(select(RunRow.run_id).where(*conditions))))
-            count = await session.scalar(select(func.count()).select_from(RunRow).where(*conditions)) or 0
+            # An answer and its parent model_record are committed together.
+            count, histories = (await session.execute(select(func.count(), func.count(RunRow.model_record)).select_from(RunRow).where(*conditions))).one()
+            if histories:
+                await session.execute(delete(RunModelAnswerRow).where(RunModelAnswerRow.run_id.in_(select(RunRow.run_id).where(*conditions))))
             if count:
                 await session.execute(delete(RunRow).where(*conditions))
             await session.commit()
@@ -978,6 +983,23 @@ class RunRepository(RunStore):
         # A peer's future-dated creation time cannot hide its active lease.
         return [self._row_to_dict(row) for row in rows]
 
+    async def last_model_label(self, row: str) -> str | None:
+        item = RunModelAnswerRow
+        async with self._sf() as session:
+            # Use the prefix index, then compare the original name for ties.
+            prefix = func.substr(item.row, text("1"), text("255"))
+            return await session.scalar(select(item.display_name).where(prefix == row[:255], item.row == row).order_by(item.at.desc(), item.id.desc()).limit(1))
+
+    async def answer_history(self, run_ids: list[str]) -> dict[str, list[dict]]:
+        item = RunModelAnswerRow
+        rows = {}
+        async with self._sf() as session:
+            query = select(item.run_id, item.message_id, item.row, item.model_provider, item.key_kind).where(item.run_id.in_(run_ids)).order_by(item.at, item.id)
+            for row in (await session.execute(query)).mappings():
+                answer = dict(row)
+                rows.setdefault(answer.pop("run_id"), []).append(answer)
+        return rows
+
     async def update_run_completion(
         self,
         run_id: str,
@@ -993,6 +1015,8 @@ class RunRepository(RunStore):
         subagent_tokens: int = 0,
         middleware_tokens: int = 0,
         token_usage_by_model: dict[str, dict[str, int]] | None = None,
+        model_record: dict | None = None,
+        model_answers: list[dict] | None = None,
         message_count: int = 0,
         last_ai_message: str | None = None,
         first_human_message: str | None = None,
@@ -1025,6 +1049,8 @@ class RunRepository(RunStore):
             values["last_ai_message"] = last_ai_message[:2000]
         if first_human_message is not None:
             values["first_human_message"] = first_human_message[:2000]
+        if model_record is not None:
+            values["model_record"] = self._safe_json(model_record)
         if not require_terminal and error is not None:
             values["error"] = error
         if not require_terminal and goal_verdict is not None:
@@ -1053,6 +1079,13 @@ class RunRepository(RunStore):
                 )
                 .values(**values)
             )
+            if result.rowcount and model_record is not None:
+                # The guarded update holds the run lock through commit. Replaying
+                # a completion after an ambiguous commit must not double-count it.
+                await session.execute(delete(RunModelAnswerRow).where(RunModelAnswerRow.run_id == run_id))
+                owner = await session.scalar(select(RunRow.user_id).where(RunRow.run_id == run_id))
+                for answer in model_answers or ():
+                    session.add(RunModelAnswerRow(run_id=run_id, user_id=owner, **answer))
             await session.commit()
             return result.rowcount != 0
 
@@ -1530,6 +1563,7 @@ class RunRepository(RunStore):
         idempotency_request: dict[str, Any] | None = None,
         execution_fence=None,
         scheduled_launch_claim: ScheduledLaunchClaim | None = None,
+        service_question_claim=None,
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """Atomically admit a thread operation and settle eligible predecessors.
 
@@ -1563,6 +1597,7 @@ class RunRepository(RunStore):
                 idempotency_request=idempotency_request,
                 execution_fence=execution_fence,
                 scheduled_launch_claim=scheduled_launch_claim,
+                service_question_claim=service_question_claim,
             )
         )
 
@@ -1588,6 +1623,7 @@ class RunRepository(RunStore):
         idempotency_request=None,
         execution_fence=None,
         scheduled_launch_claim=None,
+        service_question_claim=None,
     ):
         """Atomically create a run with cross-process thread-uniqueness.
 
@@ -1680,6 +1716,11 @@ class RunRepository(RunStore):
                 )
                 if current is None:
                     raise ConflictError("Scheduled launch claim is no longer current")
+            if service_question_claim is not None:
+                from deerflow.persistence.service_questions.sql import claim_in_admission
+
+                # Committed with the run, or not at all: the row alone sends an answer once.
+                await claim_in_admission(session, service_question_claim, run_id)
 
             if self._on_thread_admission is not None:
                 await self._on_thread_admission(session, thread_id=thread_id, admitted_batch=execution_fence.resource_id if isinstance(execution_fence, BoundBatchExecutionFence) else None)

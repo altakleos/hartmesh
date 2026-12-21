@@ -95,7 +95,7 @@ class _SummaryModel:
 
 def _gateway_request():
     state = SimpleNamespace(checkpointer=InMemorySaver(), checkpoint_channel_mode="full", store=None, run_manager=RunManager())
-    return SimpleNamespace(app=SimpleNamespace(state=state))
+    return SimpleNamespace(app=SimpleNamespace(state=state), cookies={})
 
 
 async def _seeded_thread():

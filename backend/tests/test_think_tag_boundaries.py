@@ -91,7 +91,7 @@ def test_generate_suggestions_keeps_questions_with_unrelated_tags(monkeypatch: p
             "thread-tags",
             suggestions.SuggestionsRequest(messages=[suggestions.SuggestionMessage(role="user", content="Explain custom HTML tags")], n=2),
             request=None,
-            config=SimpleNamespace(suggestions=SimpleNamespace(enabled=True, max_suggestions=2)),
+            config=SimpleNamespace(suggestions=SimpleNamespace(enabled=True, max_suggestions=2), default_row=lambda: "plain-model"),
         )
     )
     assert result.suggestions == ["How does <think-tank> work?", "What next?"]

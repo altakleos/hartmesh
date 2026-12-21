@@ -85,6 +85,7 @@ const full = {
 function start(
   agentInstanceId: string | undefined = "a".repeat(32),
   locale: "en-US" | "zh-CN" = "en-US",
+  context = DEFAULT_LOCAL_SETTINGS.context,
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -108,7 +109,7 @@ function start(
     ...renderHook(
       ({ id, agentInstanceId }) =>
         useThreadStream({
-          context: DEFAULT_LOCAL_SETTINGS.context,
+          context,
           displayThreadId: id,
           threadId: id,
           agentInstanceId,
@@ -166,6 +167,56 @@ test.each(["en-US", "zh-CN"] as const)(
       expect(toasts.error).toHaveBeenCalledExactlyOnceWith(
         (locale === "en-US" ? enUS : zhCN).reply.againFailed,
       );
+    } finally {
+      fetchResult.mockRestore();
+    }
+  },
+);
+
+test.each(["edit", "regenerate"])(
+  "%s drops stale conversation references from the submitted context",
+  async (action) => {
+    const context = {
+      ...DEFAULT_LOCAL_SETTINGS.context,
+      conversation_references: ["source-thread"],
+      model_name: "chosen-model",
+    };
+    const input = {
+      messages: [{ type: "human", id: "replacement", content: "Next shift" }],
+    };
+    const fetchResult = rs.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json({
+        input,
+        checkpoint: { checkpoint_id: "before-question" },
+        metadata: {},
+        target_run_id: "earlier-run",
+        source_message_ids: ["original", "last-answer"],
+        replacement_human_message_id: "replacement",
+      }),
+    );
+    try {
+      const { result } = start(undefined, "en-US", context);
+      await act(async () => {
+        if (action === "edit") {
+          await result.current.editAndRegenerateMessage(
+            "thread",
+            "original",
+            "Next shift",
+          );
+        } else {
+          await result.current.regenerateMessage("thread", "last-answer");
+        }
+      });
+      expect(sdk.submit).toHaveBeenCalledExactlyOnceWith(
+        input,
+        expect.objectContaining({
+          context: expect.objectContaining({ model_name: "chosen-model" }),
+        }),
+      );
+      expect(sdk.submit.mock.calls[0]?.[1]).not.toHaveProperty(
+        "context.conversation_references",
+      );
+      expect(context.conversation_references).toEqual(["source-thread"]);
     } finally {
       fetchResult.mockRestore();
     }

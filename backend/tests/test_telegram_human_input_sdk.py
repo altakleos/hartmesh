@@ -85,6 +85,48 @@ async def ui(db, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("locale,base", [("en-US", "https://chat.example.test"), ("zh-CN", "https://chat.example.test"), ("en-US", None)])
+async def test_service_approval_links_to_the_originating_conversation_without_choices(ui, monkeypatch, locale, base):
+    from app.telegram_bots.split import visible_text
+
+    monkeypatch.setattr("app.telegram_bots.pages._base_url", lambda: base)
+    await ui.services.settings.update(ui.link.owner_user_id, locale=locale)
+    await ui.offer(
+        {
+            "version": 1,
+            "kind": "human_input_request",
+            "request_id": "b" * 32,
+            "source": "service_question",
+            "tool_call_id": "call",
+            "service_id": "records",
+            "scope": "personal",
+            "vendor": "Paper & Ink",
+            "requester_id": ui.link.owner_user_id,
+            "round": 1,
+        }
+    )
+    ui.request.enqueue("sendMessage", result=sent(ui, identity=701))
+    await drain(ui)
+    call = ui.request.calls[-1]
+    assert call.endpoint == "sendMessage"
+    product = ui.services.product_name
+    if locale == "zh-CN":
+        text = f"Paper & Ink 要求你先批准此操作。Telegram 无法显示 Paper & Ink 的问题，请在 {product} 的对话中回答。"
+        label = f"在 {product} 中打开"
+    else:
+        text = f"Paper & Ink asks you to approve this first. Telegram can't show Paper & Ink's question: answer it in the conversation in {product}."
+        label = f"Open in {product}"
+    assert visible_text(call.parameters["text"]) == text
+    assert call.parameters["reply_parameters"]["message_id"] == 1401
+    if base:
+        assert call.parameters["reply_markup"] == {"inline_keyboard": [[{"text": label, "url": base + "/workspace/chats/request-thread"}]]}
+    else:
+        assert "reply_markup" not in call.parameters
+    async with ui.services.outbox.sessions() as session:
+        assert not list(await session.scalars(select(TelegramCallbackRow)))
+
+
+@pytest.mark.asyncio
 async def test_free_text_question_uses_actual_sdk_force_reply_without_a_prompt_row(ui):
     e = ui
     await e.offer(request(input_mode="free_text", options=[]))

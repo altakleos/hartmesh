@@ -54,6 +54,49 @@ holds the reservation, it removes the child checkpoints before removing the
 ownership row. If cleanup stops early, the owner can delete the incomplete
 branch through the regular thread deletion endpoint.
 
+### Replay sources
+
+Regenerate and edit preparation count the latest 200 visible journal messages in
+the caller’s thread scope. Superseded sources and failed edits stay hidden, so a
+long failed edit cannot displace the restored answer. A visible assistant event
+takes precedence over a human message’s earlier run stamp, including after a
+resume. A hidden answer or stamp cannot be replaced by guessing from text.
+An interrupted stream without a checkpointed answer still requires a visible,
+interrupted run in this thread.
+
+Only a lookup scoped to one user can recover a legacy turn by text alone. The
+newest visible run must have succeeded and its stored summary must match the
+answer in full up to the journal’s 2,000-character cap. Both historical raw
+summaries and current summaries without leading reasoning are supported.
+A second matching success makes the source ambiguous. The lookup checks up to
+ten visible runs in a page of at most 50 records.
+
+Edit preparation requires changed text and a completed answer from a successful
+run. An open input card blocks editing even if an older worker appended text
+after the card. A confirmed reply starts another run. Editing cannot replace
+a turn split across visible runs because it would leave the original
+question or card in the feed. If more visible messages precede the lookup
+window, check back to the earliest recorded position of any message being
+replaced. A resumed run can record the same prompt again after an earlier
+answer. A visible copy in another run blocks editing, even if the resumed
+run stamped its own copy.
+
+Regenerate can still replay the reply’s own answer. A reply’s stamp must
+agree with its recorded input. A missing reply entry alone does not block
+regeneration. Check the earlier journal for conflicts. Without a visible
+journal event for that answer, including after
+an interruption, it requires the reply’s own distinct run stamp.
+
+The product client also drops saved conversation references when submitting
+a prepared edit or regeneration. Other settings, such as model choice, stay
+in effect.
+
+A synth rechecks the replay source and sender at run admission. A retry with
+the original idempotency key can still recover its existing run.
+
+Both prepare routes omit the previous send’s conversation references. A new
+request must attach its own references to read other conversations.
+
 ### Chat archive
 
 `POST /api/threads/search` accepts an optional strict boolean `archived`: omitted

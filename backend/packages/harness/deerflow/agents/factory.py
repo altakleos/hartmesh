@@ -271,6 +271,9 @@ def _assemble_from_features(
 
     # --- [5] ToolErrorHandling (always) ---
     chain.append(ToolErrorHandlingMiddleware())
+    from deerflow.agents.middlewares.service_question_middleware import ServiceQuestionMiddleware
+
+    chain.append(ServiceQuestionMiddleware())
 
     # --- [5a] DurableContext (always) ---
     # Summarization moves compacted history into ``summary_text``, and

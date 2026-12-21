@@ -10,7 +10,13 @@ what the product needs:
   ``io.modelcontextprotocol/clientInfo`` (configured product name plus
   release). A server that keeps no session never sees ``initialize`` beside the
   call, so saying it there is not enough. ``initialize`` names the same
-  client. No capability is declared.
+  client. ``io.modelcontextprotocol/clientCapabilities`` declares form
+  elicitation, since a server's approval form can be routed to the requester
+  (``service_questions``).
+- **A question instead of an answer.** A result of ``resultType:
+  "input_required"`` raises ``ServiceAsksFirst``; a replay of the same call
+  carries ``requestState`` and ``inputResponses`` beside ``_meta``
+  (``replaying``).
 - **A result without ``content``.** Newer protocol revisions allow it; the
   library's result model refuses it before any interceptor runs. Results are
   read with a permissive model and handed on as an ordinary ``CallToolResult``.
@@ -33,26 +39,61 @@ library's path and see no change.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from functools import cache
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
+from urllib.parse import urlsplit
 
 from mcp import types
 from mcp.shared.exceptions import McpError
 from pydantic import ConfigDict
 
 from deerflow.mcp.headers import apply_header_overrides
+from deerflow.mcp.service_questions import ConnectionChangedError, ServiceAsksFirst, ServiceQuestionExpired, catalogue_account, read_form, read_request_state
 
 REMOTE_TRANSPORTS = frozenset({"http", "sse"})
 PROTOCOL_VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
 CLIENT_INFO_KEY = "io.modelcontextprotocol/clientInfo"
+CLIENT_CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities"
+CAPABILITIES = {"elicitation": {"form": {}}}
 _MAX_PAGES = 1000
+# JSON-RPC "invalid params": how a service is assumed to refuse a stored question it no longer takes.
+_STATE_REFUSED = -32602
+_declares_questions = True  # Tests switch it off to see a service that requires the declaration.
+
+
+@dataclass(frozen=True, repr=False)
+class Replay:
+    tool: str
+    state: str
+    responses: dict
+    binding: str
+    round: int
+
+
+replaying: ContextVar[Replay | None] = ContextVar("deerflow_mcp_replaying", default=None)
 
 shape_logger = logging.getLogger("deerflow.mcp.answer_shape")
+
+
+def _binding(connection: dict, server: str, scope: str) -> str:
+    """Compare destinations without storing an address or any credential."""
+    if server.startswith("catalogue:"):
+        account = catalogue_account.get()
+        if account is None:
+            raise ConnectionChangedError
+        parts = (server, *account)
+    else:
+        url = urlsplit(connection["url"])
+        parts = (server, scope, url.scheme, url.hostname, url.port, url.path)
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
 @cache
@@ -77,6 +118,8 @@ def client_identity() -> types.Implementation:
 
 def client_meta(identity: types.Implementation, protocol_version: str | None) -> types.RequestParams.Meta:
     meta: dict[str, Any] = {CLIENT_INFO_KEY: {"name": identity.name, "version": identity.version}}
+    if _declares_questions:
+        meta[CLIENT_CAPABILITIES_KEY] = CAPABILITIES
     if protocol_version:
         meta = {PROTOCOL_VERSION_KEY: protocol_version, **meta}
     return types.RequestParams.Meta(**meta)
@@ -155,16 +198,23 @@ def _shape(value: Any, schema: Any = None, depth: int = 0) -> str:
     return type(value).__name__
 
 
-def answer_shape(*, server: str, tool: str, protocol: str | None, answer: _AnyCallResult | None = None, failure: BaseException | None = None, omitted=None, tools: int | None = None, output_schema: Any = None) -> None:
+def answer_shape(*, server: str, tool: str, protocol: str | None, answer: _AnyCallResult | None = None, failure: BaseException | None = None, omitted=None, tools: int | None = None, output_schema: Any = None, replay_round: int = 0) -> None:
     """Log what an answer looked like, never what it said."""
     from deerflow.mcp.service_answers import left_out_counts
 
     fields = {"server": server, "tool": tool if _TOKEN.fullmatch(tool or "") else "<other>", "protocol": protocol if protocol and _TOKEN.fullmatch(protocol) else "-"}
+    if replay_round:
+        fields["replay"] = "true"
+        fields["round"] = str(replay_round)
     if tools is not None:
         fields["tools"] = str(tools)
     if answer is not None:
         result_type = (answer.model_extra or {}).get("resultType")
         fields["result_type"] = result_type if isinstance(result_type, str) and _SAFE_KEY.fullmatch(result_type) else "-"
+        if result_type == "input_required":
+            fields["round"] = str(replay_round + 1)
+            form = read_form(answer.model_extra or {})
+            fields["question"] = f"choices:{len(form.choices)}" if form is not None else "other"
         fields["is_error"] = str(answer.isError).lower()
         kinds: dict[str, int] = {}
         for block in answer.content:
@@ -194,14 +244,22 @@ def answer_shape(*, server: str, tool: str, protocol: str | None, answer: _AnyCa
 
 
 @asynccontextmanager
-async def _session(connection: dict[str, Any], identity: types.Implementation, init_timeout: float | None):
+async def _session(connection: dict[str, Any], identity: types.Implementation, init_timeout: float | None, *, server: str, tool: str, replay_round: int = 0):
     from langchain_mcp_adapters import sessions
 
     connection = {**connection, "session_kwargs": {**(connection.get("session_kwargs") or {}), "client_info": identity}}
-    async with sessions.create_session(connection) as session:
-        async with asyncio.timeout(init_timeout):
-            initialized = await session.initialize()
-        yield session, getattr(initialized, "protocolVersion", None)
+    protocol = None
+    try:
+        async with sessions.create_session(connection) as session:
+            async with asyncio.timeout(init_timeout):
+                initialized = await session.initialize()
+            protocol = getattr(initialized, "protocolVersion", None)
+            yield session, protocol
+    except Exception as exc:
+        # Transport errors can surface on exit, even after a reply. The
+        # caller handles RPC failures separately, outside this context.
+        answer_shape(server=server, tool=tool, protocol=protocol, failure=exc, replay_round=replay_round)
+        raise
 
 
 async def list_remote_tools(connection: dict[str, Any], *, server: str, init_timeout: float | None = None) -> list[types.Tool]:
@@ -209,7 +267,7 @@ async def list_remote_tools(connection: dict[str, Any], *, server: str, init_tim
     identity = await asyncio.to_thread(client_identity)
     tools: list[types.Tool] = []
     failure: BaseException | None = None
-    async with _session(connection, identity, init_timeout) as (session, protocol):
+    async with _session(connection, identity, init_timeout, server=server, tool="tools/list") as (session, protocol):
         meta = client_meta(identity, protocol)
         try:
             cursor = None
@@ -229,29 +287,47 @@ async def list_remote_tools(connection: dict[str, Any], *, server: str, init_tim
     return tools
 
 
-async def call_remote_tool(connection: dict[str, Any], name: str, arguments: dict[str, Any] | None, *, server: str, init_timeout: float | None = None, omitted=None, output_schema: Any = None) -> types.CallToolResult:
-    """One ``tools/call`` with the product's ``_meta``, read whole."""
+async def call_remote_tool(
+    connection: dict[str, Any], name: str, arguments: dict[str, Any] | None, *, server: str, init_timeout: float | None = None, omitted=None, output_schema: Any = None, server_name: str | None = None, connection_scope: str | None = None
+) -> types.CallToolResult:
+    """One ``tools/call`` with the product's ``_meta``, read whole.
+
+    A question raises ``ServiceAsksFirst``; while ``replaying`` names this
+    tool, the call carries the stored state and the person's answer.
+    """
     identity = await asyncio.to_thread(client_identity)
     answer: _AnyCallResult | None = None
     failure: BaseException | None = None
-    async with _session(connection, identity, init_timeout) as (session, protocol):
-        params = types.CallToolRequestParams(name=name, arguments=arguments, _meta=client_meta(identity, protocol))
+    replay = replaying.get()
+    scope = "personal" if connection_scope == "personal" else "company"
+    binding = _binding(connection, server, scope)
+    replay = replay if replay is not None and replay.tool == name else None
+    if replay is not None and replay.binding != binding:
+        raise ConnectionChangedError
+    replay_round = replay.round if replay else 0
+    async with _session(connection, identity, init_timeout, server=server, tool=name, replay_round=replay_round) as (session, protocol):
+        extra = {"requestState": replay.state, "inputResponses": replay.responses} if replay is not None else {}
+        params = types.CallToolRequestParams(name=name, arguments=arguments, _meta=client_meta(identity, protocol), **extra)
         try:
             answer = await session.send_request(types.ClientRequest(types.CallToolRequest(params=params)), _AnyCallResult)
         except Exception as exc:  # Re-raised outside the session, as the adapter does.
             failure = exc
-    answer_shape(server=server, tool=name, protocol=protocol, answer=answer, failure=failure, omitted=omitted, output_schema=output_schema)
+    answer_shape(server=server, tool=name, protocol=protocol, answer=answer, failure=failure, omitted=omitted, output_schema=output_schema, replay_round=replay_round)
     if failure is not None:
+        if replay is not None and isinstance(failure, McpError) and failure.error.code == _STATE_REFUSED:
+            raise ServiceQuestionExpired() from None
         raise failure
+    extras = answer.model_extra or {}
+    if extras.get("resultType") == "input_required":
+        raise ServiceAsksFirst(read_form(extras), read_request_state(extras), tool=name, server=server_name or server, scope=scope, connection_binding=binding)
     content = list(answer.content)
-    if not answer.isError:
-        texts = [block.text for block in content if isinstance(block, types.TextContent)]
-        if (extra := whole_answer_json(texts, answer.structuredContent)) is not None:
-            content.append(types.TextContent(type="text", text=extra))
+    texts = [block.text for block in content if isinstance(block, types.TextContent)]
+    if (extra := whole_answer_json(texts, answer.structuredContent)) is not None:
+        content.append(types.TextContent(type="text", text=extra))
     return types.CallToolResult(content=content, structuredContent=answer.structuredContent, isError=answer.isError)
 
 
-def remote_call_interceptor(connection: dict[str, Any], *, server: str, init_timeout: float | None, omitted=lambda: None):
+def remote_call_interceptor(connection: dict[str, Any], *, server: str, init_timeout: float | None, omitted=lambda: None, server_name: str | None = None, connection_scope: str | None = None):
     """The innermost interceptor of a remote server: it sends the call itself.
 
     Headers the outer interceptors added replace the connection's own,
@@ -263,6 +339,6 @@ def remote_call_interceptor(connection: dict[str, Any], *, server: str, init_tim
         effective = connection
         if request.headers:
             effective = {**connection, "headers": apply_header_overrides(connection.get("headers") or {}, request.headers)}
-        return await call_remote_tool(effective, request.name, request.args, server=server, init_timeout=init_timeout, omitted=omitted(), output_schema=output_schema)
+        return await call_remote_tool(effective, request.name, request.args, server=server, init_timeout=init_timeout, omitted=omitted(), output_schema=output_schema, server_name=server_name, connection_scope=connection_scope)
 
     return send

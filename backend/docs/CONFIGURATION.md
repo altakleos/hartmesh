@@ -631,6 +631,23 @@ message; a run already under way finishes with the keys it started with. The
 Gateway holds them in its own process, so with more than one Gateway process
 another process sees a change only at its next start.
 
+Adding a key, replacing it and choosing its models test each model with one
+short message, up to five at a time, each within 20 seconds and all within
+five minutes. The answer is `application/x-ndjson`: one JSON line per model
+as its test ends (`id`, `ok`, and for a failure `code` and `message`), then a
+last line with the whole answer and the results in the order chosen. A test
+says `refused` (the key was not accepted), `limit` (the key is at its limit),
+`model` (this key cannot use this model: HTTP 403, 404 or another 4xx but
+429), `not_now` (HTTP 429 with no known quota error), `no_answer` or
+`timeout`. Provider rules take precedence. The Gateway commits the
+successful models in a single transaction even if the
+administrator has left; a Gateway that stops first saves nothing. A refusal
+before the tests begin keeps its HTTP status; a save that fails at the end is
+told in the last line's `code` and `message`. A key saved at an address its
+provider description no longer gives is marked `address_changed: true` in
+the list, and looking again or choosing its models answers `409
+address_changed`. Chats keep sending it to the address it was saved with.
+
 The entries of `models:` and the saved models stay what people choose from. A
 company key's model is added to every entry with the same `model_provider` and
 `model`, and to every entry the provider description's `same_as` maps it to.
@@ -688,6 +705,22 @@ with `409 default` while any model stays on, and with `409 last_model` when
 it would leave none; the company keys routes accept the latter with
 `last_model`. With no model on, a message has no model to go to and
 `cn models` exits 1.
+
+A disabled or removed model can still be named by a conversation, a chat
+app pin, a custom agent or a scheduled task. The default at the start of
+that run handles the message. Each response emits `llm.stand_in` with
+`not_offered: true` and `reason: no_longer_offered`
+(`asked` is null once the model is gone from the lists). A custom agent's chat
+uses the agent’s model when available. If permissions exclude the default,
+the first permitted model takes its place. A run cannot start
+without an enabled model (`no_model`, HTTP 409). An explicit request
+for a disabled or missing model returns HTTP 400 with `detail.code` set to
+`not_offered`. A model set for titles, summaries, input polish, the goal
+evaluator or the skill scanner that is not offered gives way to the default.
+`GET /api/models` marks each model's `default` (for that reader) and
+`answering` (a key is available now). Only administrators receive the
+`provider` field. Saving an agent with its stored model unchanged keeps
+that model. Choosing an unavailable model instead returns `422`.
 
 #### Keys and models saved by an earlier release
 

@@ -54,7 +54,9 @@ disconnect it. Administrators open service switches and company connections
 from the same section. Installation operators can supply the
 [service catalogue](deploy/compose/README.md#connections-by-sign-in) from disk.
 Services use the pictures, setup instructions and help supplied by the installation’s service catalogue.
-When a company's service leaves something out of an answer or its administrator blocks an action, the conversation says so under the answer; see [what a service leaves out and blocks](deploy/compose/README.md#what-a-service-leaves-out-and-blocks).
+If a service administrator blocks an action, a card appears beside that step. A note below the reply lists anything the service withheld. See [what a service leaves out and blocks](deploy/compose/README.md#what-a-service-leaves-out-and-blocks).
+If a connected service needs your approval to do something you asked for, answer its question in your chat. Other readers cannot see the question or your choices. Telegram directs you to the web chat and includes a link when the server has a public URL.
+If the chat cannot load the question, **Try again** checks its status without submitting an answer.
 
 The operator can install a common product name, browser icon and logos for light and dark backgrounds. See [installation identities](docs/RUNTIME_PRODUCT_IDENTITY.md).
 
@@ -565,6 +567,10 @@ key changes pause until the check succeeds. Search and page-reading rows explain
 their unsupported test before editing. If the selected model disappears, chat
 selects the agent's available default or the first available model; an empty list
 keeps the draft and prevents sending until a model is available.
+
+Run details now identify the models used and their token counts. Administrators
+can also see which provider handled each response and whether it used a company
+or provider key. The key itself stays private.
 
 Deleting a conversation from its sidebar menu asks for confirmation before
 removing its messages and workspace files. A failed deletion keeps the dialog
@@ -2297,7 +2303,7 @@ While signed in, you can leave a synth’s Files tab during an upload and return
 
 A connected service supplies separate tools for your own account and the company's account. Custom agents can select a specific connection. A synth can use a company connection only when its owner has switched it on for that synth. Reconnecting the account keeps that switch. Disconnecting it ends the synth's grant. Where two services share one sign-in at the company that runs them, disconnecting one here leaves the other in place. The note on **Disconnect** says what removing access there ends. If an administrator loses access while the service is checking a replacement company key or completing sign-in, the company keeps its existing connection.
 
-Personal chats, custom agents and schedules use their configured MCP connections. When company connections are enabled, a synth’s owner can switch selected company connections on under **Settings**. Everyone with access sees the connection names and hosts. The synth can use a company connection without asking first, using the service account configured for it. A person who uses the synth can ask it to send information it can read to the connected service. Each person can also switch their own services on under **Settings → Your connections**. A synth uses those accounts only when replying to that person’s message. Helpers, packages and assignments have no personal connections. Open the conversation on the web to see whose account each action used.
+Personal chats, custom agents and schedules use their configured MCP connections. When company connections are enabled, a synth’s owner can switch selected company connections on under **Settings**. Everyone with access sees the connection names and hosts. A synth uses the configured company account. If the service requires confirmation, only that message’s sender can respond. Other participants see a short status until the question closes. A person who uses the synth can ask it to send information it can read to the connected service. Each person can also switch their own services on under **Settings → Your connections**. A synth uses those accounts only when replying to that person’s message. Helpers, packages and assignments have no personal connections. Open the conversation on the web to see whose account each action used.
 
 Inline MCP audio results are not supported. Stdio tools report an explicit error, matching HTTP/SSE tools, rather than treating base64 audio as a successful text result.
 When durable MCP background tasks are enabled, agents can use `list_background_tasks(status="failed")` or `status="input_required"` to find failed tasks or tasks awaiting input in the current chat. Other supported statuses are `submitted`, `working`, `completed`, and `cancelled`; omitting the status preserves existing behavior. The database applies the filter before limiting results to the 20 most recent matching tasks. When combined with `active_only=true`, both filters apply: active statuses are `submitted`, `working`, and `input_required`, so terminal statuses return an empty list. `GET /api/threads/{thread_id}/mcp-tasks` supports the same `status` and `active_only` filters before its `limit` (default 50, range 1–100); for example, `?status=failed&limit=20`. Unknown statuses return 422, and omitting the filters preserves the existing response.
@@ -2363,6 +2369,7 @@ chosen from it: a model already in the list is still listed once and is asked
 through its keys in turn, and any other model is added after the list.
 Administrators can [switch a model off and choose the default](deploy/compose/README.md#switching-models-off-and-choosing-the-default)
 without a restart.
+When a saved model is unavailable, conversations use an allowed fallback. Run events identify the substitute for each reply.
 At the first start with the wrapping secret, the model keys saved under
 Provider keys and the saved models (`/api/managed-models`)
 [move into the store](deploy/compose/README.md#keys-and-models-an-earlier-release-saved);
@@ -4262,7 +4269,9 @@ While a response streams, reasoning-only messages stay in the processing panel, 
 
 Literal `<think>` tags in fenced, indented, or inline code remain part of the answer and its copied text, rather than being moved into the reasoning disclosure. This includes fences opened on list-item lines: real reasoning after the code is still extracted. Unfinished inline code spans are preserved while streaming within a paragraph, but end at a blank line or an interrupting heading, list, thematic break or fence. Indented paragraph continuations do not start a code block.
 
-In the Web UI, the latest completed user turn can also be edited and rerun from the message toolbar. DeerFlow restores the conversation checkpoint before that user message, submits the edited text as a new user message, and hides the superseded turn once the replay is in progress or succeeds. This is a conversation-state replay only: files, memory updates, and external tool side effects are not undone.
+Use the message toolbar to change your latest question and rerun it after a successful answer. Editing requires a single run that HartMesh can replace. After you answer a clarification card, use **Ask again** on the new answer or send a new question. Editing and asking again both drop references to other conversations. Attach them again in a new message if needed.
+
+Editing restores the checkpoint before your question and submits the changed text as a new message. The earlier turn stays hidden while the edit runs and after it succeeds. Files, memory updates and external actions remain in place.
 
 If the edited turn asks for sandbox network access, you can refresh the chat and answer the card on the replacement message. Approving or denying the request records your choice. A later message dismisses an unanswered card.
 When the continued turn presents a file, its file card appears with the assistant's reply.

@@ -161,7 +161,8 @@ def test_provider_projection_is_metadata_not_an_sdk_argument():
     profile = ManagedModel(provider="openai", model="gpt-6.1-sol", api_key="secret")
     config = profile.runtime_config()
     app = AppConfig.model_validate({"models": [config], "sandbox": {"use": "test"}})
-    assert _model_response(config, app).provider == "OpenAI"
+    assert _model_response(config, app, admin=True, default=None).provider == "OpenAI"
+    assert "provider" not in _model_response(config, app, admin=False, default=None).model_dump(exclude_unset=True)
     assert "_managed_provider" not in config.model_dump()
     client = create_chat_model(config.name, app_config=app, attach_tracing=False)
     assert "_managed_provider" not in client.model_kwargs

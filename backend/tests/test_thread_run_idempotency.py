@@ -11,6 +11,7 @@ import pytest
 from _router_auth_helpers import call_unwrapped, make_authed_test_app
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from support.run_config import run_model
 from support.run_start import reporting_reuse
 
 from app.gateway import services
@@ -676,7 +677,7 @@ def _make_start_run_request(run_manager):
 
 @pytest.fixture
 def _stub_app_config():
-    set_app_config(AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
+    set_app_config(AppConfig.model_validate({"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
     yield
     reset_app_config()
 

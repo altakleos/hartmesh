@@ -399,6 +399,10 @@ async def _persist_delivery_receipt(
 _DELIVERY_INCOMPLETE_ERROR = "Artifact delivery incomplete: no produced output artifact was presented"
 _DELIVERY_RECEIPT_FAILED_ERROR = "Artifact delivery verification failed: terminal delivery receipt could not be persisted"
 _SCHEDULED_GOAL_CLEANUP_FAILED_ERROR = "Scheduled goal cleanup failed"
+# The run's error when it used up its step budget begins with these words.
+STEP_LIMIT_ERROR_PREFIX = "The run stopped at its step limit"
+# The run's own fixed errors: they say nothing of what an error held.
+FIXED_RUN_ERRORS = frozenset({_DELIVERY_RECEIPT_FAILED_ERROR, _SCHEDULED_GOAL_CLEANUP_FAILED_ERROR, "LLM provider failed after retries", "Rolled back by user", "Capture I/O profile is unsupported"})
 _RECURSION_CAPPED_STOP_REASON = "recursion_capped"
 # Stream error frames and the /wait error envelope share one name for a run that
 # ends in error without an exception; the Gateway spells it the same way.
@@ -448,7 +452,7 @@ def _recursion_capped_message(recursion_limit: object, delivery_content: dict[st
     see it as an unexplained failure and assume the files they waited for are lost.
     """
     limit = f" (recursion_limit={recursion_limit})" if isinstance(recursion_limit, int) and not isinstance(recursion_limit, bool) else ""
-    message = f"The run stopped at its step limit{limit} before finishing."
+    message = f"{STEP_LIMIT_ERROR_PREFIX}{limit} before finishing."
     content = delivery_content or {}
     presented = set(content.get("matched_paths") or [])
     unpresented = [path for path in content.get("produced_paths") or [] if path not in presented]
@@ -919,6 +923,7 @@ class RunContext:
     agent_runs: Any | None = field(default=None)
     scheduler_capability: SchedulerRunCapability | None = field(default=None)
     agent_mcp_authority: Any | None = field(default=None)
+    previous_model: tuple[str, str] | None = None
     # Server-selected occurrence identity. Metadata alone never activates a goal.
     scheduled_task_runtime: Mapping[str, Any] | None = field(default=None)
     # Host-only preflight under durable run ownership; failures reject execution.
@@ -2202,6 +2207,10 @@ async def _run_agent(
             scheduler_capability=ctx.scheduler_capability,
             agent_mcp_authority=ctx.agent_mcp_authority,
         )
+        if getattr(ctx, "previous_model", None):
+            from deerflow.models.run_findings import findings_for
+
+            findings_for(run_id).previous_model = ctx.previous_model
         register_sandbox_prewarm_cleanup(runtime_ctx)
         # Bind every checkpoint produced by this run to the effective agent
         # identity that produced its state. Manual compaction uses only this
@@ -2763,6 +2772,14 @@ async def _run_agent(
                 from deerflow.sandbox.lease import cancel_sandbox_execution_lease_async
 
                 await cancel_sandbox_execution_lease_async(runtime_ctx)
+            if stop_reason is None and runtime_context is not None:
+                # A service wanted a person's approval and none was attending:
+                # the call had no effect. Imported here: deerflow.mcp's package
+                # import reaches back into the config modules.
+                from deerflow.mcp.service_questions import VENDOR_CONTEXT_KEY, unattended_stop_reason
+
+                if runtime_context.get(VENDOR_CONTEXT_KEY):
+                    stop_reason = unattended_stop_reason(runtime_context[VENDOR_CONTEXT_KEY])
             if stop_reason is None and runtime_context is not None and runtime_context.get("sandbox_id") is None:
                 # A refused sandbox call the run survived, and no later call got
                 # the sandbox: the turn's sandboxed work never ran. A guard's stop
@@ -3119,7 +3136,9 @@ async def _run_agent(
                         try:
                             # Persist token usage + convenience fields to RunStore
                             completion_data = completion_data or journal.get_completion_data()
-                            await run_manager.update_run_completion(run_id, status=record.status.value, **completion_data)
+                            from deerflow.models.run_findings import model_completion
+
+                            await run_manager.update_run_completion(run_id, status=record.status.value, **completion_data, **model_completion(run_id, journal, ctx.app_config))
                         except Exception:
                             logger.warning("Failed to persist run completion for %s (non-fatal)", run_id, exc_info=True)
 

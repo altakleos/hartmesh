@@ -648,18 +648,17 @@ def _mock_gateway_models(monkeypatch, model_names):
     monkeypatch.setattr("app.channels.manager.httpx.AsyncClient", MockAsyncClient)
 
 
-def _make_allowlist_exc(model: str):
-    """Build the 400 admission error a stale model selection produces."""
+NO_MODEL_TEXT = "No AI model is set up here yet. Ask an administrator."
+
+
+def _make_no_model_exc(text: str = "Conflict"):
+    """The 409 the Gateway answers a run start with when no model is offered; *text* is the error's own text."""
     import httpx
-    from langgraph_sdk.errors import BadRequestError
+    from langgraph_sdk.errors import ConflictError
 
     request = httpx.Request("POST", "http://gateway/api/runs")
-    response = httpx.Response(400, request=request)
-    return BadRequestError(
-        f"Model {model!r} is not in the configured model allowlist",
-        response=response,
-        body={"detail": f"Model {model!r} is not in the configured model allowlist"},
-    )
+    response = httpx.Response(409, request=request)
+    return ConflictError(text, response=response, body={"detail": {"message": NO_MODEL_TEXT, "code": "no_model"}})
 
 
 async def _make_channel_connection_repo(tmp_path: Path):
@@ -1692,13 +1691,13 @@ class TestChannelManager:
         return InboundMessage(channel_name=channel_name, chat_id="wx_user_1", user_id="wx_user_1", text="hi", metadata={"message_id": "m-1"})
 
     _HANDLED_RUN_ERRORS = {
-        # case id: (client method, exception factory, stale /model pin recovery, reply text)
-        "wait-generic-error": ("wait", lambda: RuntimeError("boom"), False, "An internal error occurred. Please try again."),
-        "wait-thread-busy": ("wait", "busy", False, None),
-        "wait-stale-pin": ("wait", lambda: RuntimeError("model gone"), True, "pin reset"),
-        "wait-step-limit": ("wait", lambda: Exception("GraphRecursionError: The run stopped at its step limit."), False, "The run stopped at its step limit."),
-        "fire-and-forget-thread-busy": ("create", "busy", False, None),
-        "fire-and-forget-stale-pin": ("create", lambda: RuntimeError("model gone"), True, "pin reset"),
+        # case id: (client method, exception factory, reply text)
+        "wait-generic-error": ("wait", lambda: RuntimeError("boom"), "An internal error occurred. Please try again."),
+        "wait-thread-busy": ("wait", "busy", None),
+        "wait-no-model": ("wait", _make_no_model_exc, NO_MODEL_TEXT),
+        "wait-step-limit": ("wait", lambda: Exception("GraphRecursionError: The run stopped at its step limit."), "The run stopped at its step limit."),
+        "fire-and-forget-thread-busy": ("create", "busy", None),
+        "fire-and-forget-no-model": ("create", _make_no_model_exc, NO_MODEL_TEXT),
     }
 
     @pytest.mark.parametrize("case", list(_HANDLED_RUN_ERRORS))
@@ -1713,7 +1712,7 @@ class TestChannelManager:
         from app.channels.manager import THREAD_BUSY_MESSAGE, ChannelManager
         from app.channels.run_policy import CHANNEL_RUN_POLICY, ChannelRunPolicy
 
-        method, make_exc, stale_pin, reply = self._HANDLED_RUN_ERRORS[case]
+        method, make_exc, reply = self._HANDLED_RUN_ERRORS[case]
         if make_exc == "busy":
             make_exc, reply = self._thread_busy_conflict, THREAD_BUSY_MESSAGE
         channel_name = "wechat"
@@ -1741,8 +1740,6 @@ class TestChannelManager:
             manager._client = _make_mock_langgraph_client()
             run_call = AsyncMock(side_effect=make_exc())
             setattr(manager._client.runs, method, run_call)
-            if stale_pin:
-                monkeypatch.setattr(manager, "_stale_pin_recovery", AsyncMock(return_value=SimpleNamespace(text="pin reset")))
             await manager.start()
             try:
                 await bus.publish_inbound(_inbound())
@@ -1774,13 +1771,13 @@ class TestChannelManager:
 
         request = httpx.Request("POST", "http://127.0.0.1:2024/threads/t/runs/wait")
         transport_errors = {
-            "wait-connect-error": ("wait", lambda: httpx.ConnectError("refused", request=request), False),
-            "wait-read-timeout": ("wait", lambda: httpx.ReadTimeout("timed out", request=request), False),
+            "wait-connect-error": ("wait", lambda: httpx.ConnectError("refused", request=request)),
+            "wait-read-timeout": ("wait", lambda: httpx.ReadTimeout("timed out", request=request)),
         }
         if case in transport_errors:
-            method, make_exc, stale_pin = transport_errors[case]
+            method, make_exc = transport_errors[case]
         else:
-            method, make_exc, stale_pin, _ = self._HANDLED_RUN_ERRORS[case]
+            method, make_exc, _ = self._HANDLED_RUN_ERRORS[case]
         if make_exc == "busy":
             make_exc = self._thread_busy_conflict
         channel_name = "wechat"
@@ -1807,8 +1804,6 @@ class TestChannelManager:
             bus.subscribe_outbound(block_outbound)
             manager._client = _make_mock_langgraph_client()
             setattr(manager._client.runs, method, AsyncMock(side_effect=make_exc()))
-            if stale_pin:
-                monkeypatch.setattr(manager, "_stale_pin_recovery", AsyncMock(return_value=SimpleNamespace(text="pin reset")))
             await manager.start()
             try:
                 await bus.publish_inbound(msg)
@@ -4637,10 +4632,8 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_stale_model_pin_admission_failure_resets_pin(self, monkeypatch):
-        """A run rejected because the pinned model left the allowlist must not
-        leave the conversation bricked: the rejected selection is cleared
-        (durable write plus cache) and the reply names the recovery."""
+    def test_channel_preserves_disabled_preference_across_replies(self, monkeypatch):
+        """Forward an unavailable pin on successive runs so it can take effect on return."""
         from app.channels.manager import ChannelManager
 
         _mock_gateway_models(monkeypatch, ["model-a"])
@@ -4653,146 +4646,37 @@ class TestChannelManager:
             mock_client = _make_mock_langgraph_client(thread_id="thread-1")
             mock_client.threads.update = AsyncMock(return_value={"thread_id": "thread-1"})
             manager._client = mock_client
-            msg = InboundMessage(
-                channel_name="test",
-                chat_id="chat1",
-                user_id="platform-user",
-                text="hello",
-            )
+            msg = InboundMessage(channel_name="test", chat_id="chat1", user_id="platform-user", text="hello")
 
-            recovery = await manager._stale_pin_recovery(msg, _make_allowlist_exc("gone-model"), expected_pin="gone-model", thread_id="thread-1")
-
-            assert recovery is not None and recovery.resolved is True
-            text = recovery.text
-            assert "gone-model" in text and "/model" in text
-            assert "not processed" in text
-            assert manager._thread_model_names["thread-1"] is None
-            mock_client.threads.update.assert_awaited_once()
-            assert mock_client.threads.update.await_args.kwargs["metadata"] == {"channel_model_name": None}
-
-        _run(go())
-
-    def test_stale_pin_recovery_does_not_erase_replacement_pin(self, monkeypatch):
-        """A delayed rejection for an old pin must not clear a newer selection
-        committed while the rejected run was in flight."""
-        from app.channels.manager import ChannelManager
-
-        _mock_gateway_models(monkeypatch, ["model-a"])
-
-        async def go():
-            store = JsonChannelStore(path=Path(tempfile.mkdtemp()) / "store.json")
-            await store.set_thread_id("test", "chat1", "thread-1")
-            manager = ChannelManager(bus=MessageBus(), store=store)
-            # The replacement selection is current; the failed run used gone-model.
-            manager._remember_thread_model("thread-1", "model-b")
-            mock_client = _make_mock_langgraph_client(thread_id="thread-1")
-            mock_client.threads.update = AsyncMock(return_value={"thread_id": "thread-1"})
-            manager._client = mock_client
-            msg = InboundMessage(
-                channel_name="test",
-                chat_id="chat1",
-                user_id="platform-user",
-                text="hello",
-            )
-
-            recovery = await manager._stale_pin_recovery(msg, _make_allowlist_exc("gone-model"), expected_pin="gone-model", thread_id="thread-1")
-
-            assert recovery is not None and recovery.resolved is True
-            text = recovery.text
-            assert "gone-model" in text and "model-b" in text and "unchanged" in text
-            assert manager._thread_model_names["thread-1"] == "model-b"
+            for _ in range(2):
+                _, _, run_context = manager._resolve_run_params(msg, "thread-1")
+                assert run_context["model_name"] == "gone-model"
+            assert manager._thread_model_names["thread-1"] == "gone-model"
             mock_client.threads.update.assert_not_awaited()
 
         _run(go())
 
-    def test_stale_pin_recovery_rechecks_pin_under_the_lock(self, monkeypatch):
-        """The under-lock re-check is the last line of defense: a /model write
-        that commits while recovery waits on _model_pin_lock must win over the
-        stale rejection. Without it, recovery persists a clear that silently
-        erases the user's fresh selection from durable metadata. (The sibling
-        test covers replacement visible at read time; this one covers the
-        replacement landing in the lock-wait window — the only window the
-        re-check exists for, and the one the background drain task is most
-        exposed to since it holds no serialized-run lock.)"""
-        from app.channels.manager import ChannelManager
+    def test_admission_error_matching_ignores_display_message(self):
+        from app.channels.manager import _is_thread_busy_error, _start_refusal_text
 
-        _mock_gateway_models(monkeypatch, ["model-a"])
+        assert _start_refusal_text(_make_no_model_exc("anything at all")) == NO_MODEL_TEXT
+        # The same words without the code are not the refusal; a busy thread is not either.
+        import httpx
+        from langgraph_sdk.errors import ConflictError
 
-        async def go():
-            store = JsonChannelStore(path=Path(tempfile.mkdtemp()) / "store.json")
-            await store.set_thread_id("test", "chat1", "thread-1")
-            manager = ChannelManager(bus=MessageBus(), store=store)
-            manager._remember_thread_model("thread-1", "gone-model")
-            mock_client = _make_mock_langgraph_client(thread_id="thread-1")
-            mock_client.threads.update = AsyncMock(return_value={"thread_id": "thread-1"})
-            manager._client = mock_client
-            msg = InboundMessage(
-                channel_name="test",
-                chat_id="chat1",
-                user_id="platform-user",
-                text="hello",
-            )
+        request = httpx.Request("POST", "http://gateway/api/runs")
+        worded = ConflictError(NO_MODEL_TEXT, response=httpx.Response(409, request=request), body={"detail": NO_MODEL_TEXT})
+        assert _start_refusal_text(worded) is None
+        malformed = ConflictError(NO_MODEL_TEXT, response=httpx.Response(409, request=request), body={"detail": {"message": NO_MODEL_TEXT, "code": ["no_model"]}})
+        assert _start_refusal_text(malformed) is None
+        assert _start_refusal_text(self._thread_busy_conflict()) is None
+        assert _start_refusal_text(RuntimeError(NO_MODEL_TEXT)) is None
+        # It is a 409, as a busy thread is: only the order of the checks tells them apart.
+        assert _is_thread_busy_error(_make_no_model_exc())
 
-            # Hold the lock like an in-flight /model write does; recovery
-            # reads the stale cache value, then parks on the lock.
-            await manager._model_pin_lock.acquire()
-            recovery_task = asyncio.create_task(manager._stale_pin_recovery(msg, _make_allowlist_exc("gone-model"), expected_pin="gone-model", thread_id="thread-1"))
-            # Everything before the lock is synchronous, so one yield parks
-            # recovery on the acquire; the simulated write then publishes its
-            # value under the lock exactly like the real /model path.
-            await asyncio.sleep(0)
-            manager._remember_thread_model("thread-1", "new-model")
-            manager._model_pin_lock.release()
-
-            recovery = await recovery_task
-
-            # The re-check saw the newer pin: recovery persisted nothing, and
-            # the user's fresh selection survives — cache and durable alike.
-            assert recovery is not None and recovery.resolved is True
-            mock_client.threads.update.assert_not_awaited()
-            assert manager._thread_model_names["thread-1"] == "new-model"
-            assert "new-model" in recovery.text and "unchanged" in recovery.text
-
-        _run(go())
-
-    def test_stale_pin_recovery_ignores_other_failures(self, monkeypatch):
-        """Only the allowlist rejection for the run's own selection is handled:
-        other errors, unknown selections, and config-caused rejections are not."""
-        from app.channels.manager import ChannelManager
-
-        _mock_gateway_models(monkeypatch, ["model-a"])
-
-        async def go():
-            store = JsonChannelStore(path=Path(tempfile.mkdtemp()) / "store.json")
-            await store.set_thread_id("test", "chat1", "thread-1")
-            manager = ChannelManager(bus=MessageBus(), store=store)
-            manager._client = _make_mock_langgraph_client(thread_id="thread-1")
-            msg = InboundMessage(
-                channel_name="test",
-                chat_id="chat1",
-                user_id="platform-user",
-                text="hello",
-            )
-
-            # Unrelated error.
-            assert await manager._stale_pin_recovery(msg, RuntimeError("boom"), expected_pin="gone-model", thread_id="thread-1") is None
-            # Allowlist rejection, but the caller cannot name the run's selection.
-            assert await manager._stale_pin_recovery(msg, _make_allowlist_exc("gone-model"), expected_pin=None, thread_id="thread-1") is None
-            # Allowlist rejection for a selection this thread does not hold
-            # (session-config-caused): nothing to clear, and the reply names
-            # the configuration source instead of claiming a default takeover.
-            recovery = await manager._stale_pin_recovery(msg, _make_allowlist_exc("cfg-model"), expected_pin="cfg-model", thread_id="thread-1")
-            assert recovery is not None and recovery.resolved is False
-            text = recovery.text
-            assert "cfg-model" in text and "session configuration" in text
-            assert "configured default" not in text
-
-        _run(go())
-
-    def test_streaming_chat_recovers_stale_model_pin(self, monkeypatch):
-        """Streaming channels never reach _handle_message's generic handler:
-        start_run's 400 surfaces inside _handle_streaming_chat, which must clear
-        the stale pin and deliver the recovery as its single final outbound."""
+    @pytest.mark.parametrize("replacement", [None, "new-model"])
+    def test_streaming_chat_replies_with_the_no_model_message(self, monkeypatch, replacement):
+        """A start refused for no model offered surfaces inside _handle_streaming_chat: its message is the single final outbound."""
         from app.channels.manager import ChannelManager
 
         _mock_gateway_models(monkeypatch, ["model-a"])
@@ -4810,7 +4694,10 @@ class TestChannelManager:
 
             def failing_stream(*args, **kwargs):
                 async def gen():
-                    raise _make_allowlist_exc("gone-model")
+                    if replacement:
+                        async with manager._model_pin_lock:
+                            manager._remember_thread_model("thread-1", replacement)
+                    raise _make_no_model_exc()
                     yield  # pragma: no cover
 
                 return gen()
@@ -4835,12 +4722,10 @@ class TestChannelManager:
             )
 
             finals = [o for o in outbounds if o.is_final]
-            assert len(finals) == 1
-            assert "gone-model" in finals[0].text and "/model" in finals[0].text
-            assert "An error occurred while processing your request" not in finals[0].text
-            assert manager._thread_model_names["thread-1"] is None
-            mock_client.threads.update.assert_awaited_once()
-            assert mock_client.threads.update.await_args.kwargs["metadata"] == {"channel_model_name": None}
+            assert [final.text for final in finals] == [NO_MODEL_TEXT]
+            # A change while the response was in flight survives too.
+            assert manager._thread_model_names["thread-1"] == (replacement or "gone-model")
+            mock_client.threads.update.assert_not_awaited()
 
         _run(go())
 
@@ -5941,12 +5826,10 @@ class TestGithubFireAndForget:
         _run(go())
 
 
-async def _stale_pin_drain_setup(thread_id, *, model, pin=None, session_model=None):
-    """Assemble the shared drain-recovery fixture: a manager with one buffered
-    follow-up whose ``runs.create`` rejects *model* with an allowlist 400.
+async def _no_model_drain_setup(thread_id, *, pin=None):
+    """A manager with one buffered follow-up whose ``runs.create`` is refused for no model offered.
 
-    Returns ``(manager, carrier_msg, mock_client, bus)``; each test customizes
-    the durable-thread mocks it asserts on.
+    Returns ``(manager, carrier_msg, mock_client, bus)``.
     """
     from app.channels.manager import ChannelManager
 
@@ -5956,8 +5839,6 @@ async def _stale_pin_drain_setup(thread_id, *, model, pin=None, session_model=No
     manager = ChannelManager(bus=bus, store=store)
     if pin is not None:
         manager._remember_thread_model(thread_id, pin)
-    if session_model is not None:
-        manager._default_session = {"context": {"model_name": session_model}}
 
     carrier_msg = InboundMessage(
         channel_name="github",
@@ -5969,7 +5850,7 @@ async def _stale_pin_drain_setup(thread_id, *, model, pin=None, session_model=No
     manager._buffer_followup(thread_id, carrier_msg)
 
     mock_client = MagicMock()
-    mock_client.runs.create = AsyncMock(side_effect=_make_allowlist_exc(model))
+    mock_client.runs.create = AsyncMock(side_effect=_make_no_model_exc())
     manager._client = mock_client
     return manager, carrier_msg, mock_client, bus
 
@@ -6560,19 +6441,28 @@ class TestGithubFollowupBuffer:
 
         _run(go())
 
-    def test_drain_clears_stale_model_pin_and_requeues(self, monkeypatch, caplog):
-        """A drained run rejected for a stale /model pin must clear the pin —
-        the drain is a run-creation path like _handle_chat, so the self-clear
-        invariant covers it too. The batch is still requeued: with the pin
-        gone, the next drain cycle succeeds instead of looping on the same
-        admission failure."""
+    @pytest.mark.parametrize("scenario", ["pin", "replacement", "lookup-down", "store-down", "session"])
+    def test_drain_refused_for_no_model_requeues_keeps_pin_and_is_not_busy(self, monkeypatch, caplog, scenario):
+        """A drained run refused for no model offered keeps its batch and its pin, and is not logged as a busy thread."""
         _mock_gateway_models(monkeypatch, ["model-a"])
 
         async def go():
-            thread_id = "gh-thread-stale-pin"
-            manager, carrier_msg, mock_client, bus = await _stale_pin_drain_setup(thread_id, model="gone-model", pin="gone-model")
-            mock_client.threads.update = AsyncMock(return_value={"thread_id": thread_id})
+            thread_id = "gh-thread-no-model"
+            session = scenario == "session"
+            manager, carrier_msg, mock_client, bus = await _no_model_drain_setup(thread_id, pin=None if session else "gone-model")
+            mock_client.threads.update = AsyncMock(side_effect=RuntimeError("store down") if scenario == "store-down" else None)
+            if session:
+                manager._default_session = {"context": {"model_name": "cfg-model"}}
+                mock_client.threads.get = AsyncMock(return_value={"thread_id": thread_id, "metadata": {}})
+            elif scenario == "lookup-down":
+                monkeypatch.setattr(manager, "_lookup_thread_id", AsyncMock(side_effect=RuntimeError("lookup down")))
+            elif scenario == "replacement":
 
+                async def reject_after_replacement(*args, **kwargs):
+                    manager._remember_thread_model(thread_id, "new-model")
+                    raise _make_no_model_exc()
+
+                mock_client.runs.create = AsyncMock(side_effect=reject_after_replacement)
             outbounds = []
 
             async def capture_outbound(message):
@@ -6583,127 +6473,17 @@ class TestGithubFollowupBuffer:
             with caplog.at_level(logging.INFO):
                 await manager._drain_followups_for_thread(mock_client, thread_id, carrier_msg)
 
-            # Pin self-cleared, batch requeued for the next cycle. The recovery
-            # is logged, NOT sent: the buffered messages are retried
-            # automatically, so a "please resend" reply would double-process
-            # them (and the only buffering channel, GitHub, is log-only anyway).
-            assert manager._thread_model_names[thread_id] is None
+            assert mock_client.runs.create.await_args.args[0] == thread_id
+            assert mock_client.runs.create.await_args.kwargs["context"]["model_name"] == ("cfg-model" if session else "gone-model")
+            if session:
+                assert manager._thread_model_names.get(thread_id) is None
+            else:
+                assert manager._thread_model_names[thread_id] == ("new-model" if scenario == "replacement" else "gone-model")
+            mock_client.threads.update.assert_not_awaited()
             assert len(manager._followup_buffers[thread_id]) == 1
-            mock_client.threads.update.assert_awaited_once()
-            assert mock_client.threads.update.await_args.kwargs["metadata"] == {"channel_model_name": None}
             assert outbounds == []
-            # Anchored to the resolved branch: the WARNING branch prints the
-            # rejected model too, so the model name alone would not prove
-            # which path ran.
-            assert "recovered from stale model" in caplog.text
-            assert "could not self-recover" not in caplog.text
-
-        _run(go())
-
-    def test_drain_after_concurrent_model_replacement_persists_nothing(self, monkeypatch, caplog):
-        """A /model committed while the drained run was in flight makes the
-        rejected selection stale-but-already-replaced: recovery must NOT clear
-        anything (the newer choice wins) and the log verb must stay neutral —
-        "recovered", not "cleared" — because no reset ever happened."""
-        _mock_gateway_models(monkeypatch, ["model-a"])
-
-        async def go():
-            thread_id = "gh-thread-replaced"
-            manager, carrier_msg, mock_client, _bus = await _stale_pin_drain_setup(thread_id, model="gone-model", pin="gone-model")
-            mock_client.threads.update = AsyncMock()
-
-            async def reject_after_replacement(*args, **kwargs):
-                # The user pins a working model while the run rejection is in flight.
-                manager._remember_thread_model(thread_id, "new-model")
-                raise _make_allowlist_exc("gone-model")
-
-            mock_client.runs.create = AsyncMock(side_effect=reject_after_replacement)
-
-            with caplog.at_level(logging.INFO):
-                await manager._drain_followups_for_thread(mock_client, thread_id, carrier_msg)
-
-            # The replacement selection is untouched and no durable write ran…
-            assert manager._thread_model_names[thread_id] == "new-model"
-            mock_client.threads.update.assert_not_awaited()
-            # …but the batch is still requeued and the log does not claim a clear.
-            assert len(manager._followup_buffers[thread_id]) == 1
-            assert "recovered from stale model" in caplog.text
-            assert "cleared" not in caplog.text
-            assert "could not self-recover" not in caplog.text
-
-        _run(go())
-
-    def test_drain_recovery_uses_caller_thread_id_despite_lookup_failure(self, monkeypatch):
-        """Recovery takes the caller's authoritative thread_id and never
-        re-derives it from the message: even with the store lookup raising,
-        the stale pin is still cleared for the right conversation. (Before the
-        caller-thread_id contract, this same hiccup silently meant "no
-        recovery" — the failure mode no longer exists.)"""
-        from app.channels.manager import ChannelManager
-
-        _mock_gateway_models(monkeypatch, ["model-a"])
-
-        async def go():
-            thread_id = "gh-thread-lookup-boom"
-            manager, carrier_msg, mock_client, _bus = await _stale_pin_drain_setup(thread_id, model="gone-model", pin="gone-model")
-            mock_client.threads.update = AsyncMock(return_value={"thread_id": thread_id})
-
-            async def _boom(self, msg):
-                raise RuntimeError("connection repo down")
-
-            monkeypatch.setattr(ChannelManager, "_lookup_thread_id", _boom)
-
-            await manager._drain_followups_for_thread(mock_client, thread_id, carrier_msg)
-
-            # Recovery never consults the store: the pin is cleared for the
-            # caller's thread, the batch is requeued, the durable reset ran.
-            assert manager._thread_model_names[thread_id] is None
-            assert len(manager._followup_buffers[thread_id]) == 1
-            mock_client.threads.update.assert_awaited_once()
-
-        _run(go())
-
-    def test_drain_logs_warning_when_stale_pin_persist_fails(self, monkeypatch, caplog):
-        """When the durable pin reset fails, recovery returns without clearing,
-        so the next drain cycle rejects identically: the drain must keep an
-        operator-visible WARNING instead of a per-cycle INFO "recovered" line."""
-        _mock_gateway_models(monkeypatch, ["model-a"])
-
-        async def go():
-            thread_id = "gh-thread-persist-fails"
-            manager, carrier_msg, mock_client, _bus = await _stale_pin_drain_setup(thread_id, model="gone-model", pin="gone-model")
-            mock_client.threads.update = AsyncMock(side_effect=RuntimeError("store down"))
-
-            with caplog.at_level(logging.INFO):
-                await manager._drain_followups_for_thread(mock_client, thread_id, carrier_msg)
-
-            # Nothing cleared: pin and batch both intact, WARNING emitted.
-            assert manager._thread_model_names[thread_id] == "gone-model"
-            assert len(manager._followup_buffers[thread_id]) == 1
-            assert "could not self-recover from stale model" in caplog.text
-
-        _run(go())
-
-    def test_drain_logs_warning_when_rejection_comes_from_session_config(self, monkeypatch, caplog):
-        """When the drained run's stale model came from session configuration
-        (no /model pin held), recovery has nothing to clear and the next cycle
-        rejects identically — the drain must surface that as WARNING, not as a
-        per-cycle INFO "recovered" line, while still requeueing the batch."""
-        _mock_gateway_models(monkeypatch, ["model-a"])
-
-        async def go():
-            thread_id = "gh-thread-session-cfg"
-            manager, carrier_msg, mock_client, _bus = await _stale_pin_drain_setup(thread_id, model="cfg-model", session_model="cfg-model")
-            mock_client.threads.get = AsyncMock(return_value={"thread_id": thread_id, "metadata": {}})
-            mock_client.threads.update = AsyncMock()
-
-            with caplog.at_level(logging.INFO):
-                await manager._drain_followups_for_thread(mock_client, thread_id, carrier_msg)
-
-            # Nothing to clear (no pin): batch requeued, WARNING emitted, no durable write.
-            assert len(manager._followup_buffers[thread_id]) == 1
-            mock_client.threads.update.assert_not_awaited()
-            assert "could not self-recover from stale model" in caplog.text
+            assert "refused (no_model)" in caplog.text and "busy" not in caplog.text and "cleared" not in caplog.text
+            assert any(record.levelno == logging.WARNING and "refused (no_model)" in record.message for record in caplog.records)
 
         _run(go())
 

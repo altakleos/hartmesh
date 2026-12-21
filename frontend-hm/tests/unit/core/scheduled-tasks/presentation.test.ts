@@ -16,6 +16,7 @@ const contract = JSON.parse(
   host_run_errors: Record<string, string>;
   web_outcome_errors: Record<string, string>;
   web_outcome_error_prefixes: Record<string, string>;
+  web_outcome_error_templates: { service_asked_nobody: string };
   auto_pause_last_error: string;
   agent_stop_last_error_prefix: string;
 };
@@ -46,6 +47,21 @@ for (const [locale, translations] of [
       expect(copy.detail).toBeUndefined();
     },
   );
+
+  test(`${locale} names the vendor whose question nobody answered`, () => {
+    const template = contract.web_outcome_error_templates.service_asked_nobody;
+    const copy = scheduledTaskError(
+      template.replace("{vendor}", "Sample Suite"),
+      translations,
+    );
+    expect(copy).toEqual({
+      sentence:
+        locale === "en-US"
+          ? "Sample Suite asks a person to approve this, and nobody was there to answer, so it was not done."
+          : "Sample Suite 要求由人来批准此操作，但当时无人回答，因此未执行。",
+      detail: undefined,
+    });
+  });
 
   test(`${locale} keeps other errors as details with a plain explanation`, () => {
     const failure = "Synthetic error from the run";

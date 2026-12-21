@@ -48,9 +48,12 @@ def test_hosted_timings_distinguish_queue_runtime_and_wall_clock():
         {"name": f"backend-blocking-io ({index})", "created_at": "2026-01-01T00:00:10Z", "started_at": start, "completed_at": end, "conclusion": "success"}
         for index, start, end in ((1, "2026-01-01T00:00:13Z", "2026-01-01T00:00:43Z"), (2, "2026-01-01T00:00:30Z", "2026-01-01T00:01:00Z"))
     ]
-    assert evidence.timing(jobs, 2) == {"shards": 2, "max_queue_s": 20, "max_runtime_s": 30, "runner_seconds": 60, "shard_wall_s": 50}
-    with pytest.raises(ValueError, match="successful shards"):
-        evidence.timing(jobs[:1], 2)
+    assert evidence.timing(jobs, 6, 2) == {"shards": 6, "jobs": 2, "max_queue_s": 20, "max_runtime_s": 30, "runner_seconds": 60, "shard_wall_s": 50}
+    with pytest.raises(ValueError, match="expected 2 successful jobs running 6 shards"):
+        evidence.timing(jobs[:1], 6, 2)
+    # Six jobs are no longer a six-shard run: the shards run three per job.
+    with pytest.raises(ValueError, match="successful jobs"):
+        evidence.timing(jobs, 6, 6)
 
 
 def test_outcome_digest_ignores_shard_order_but_detects_an_exchanged_skip(tmp_path):
@@ -89,7 +92,7 @@ def test_comparison_requires_successful_non_overlapping_dispatches_of_the_same_r
             return json.dumps(runs[count]).encode()
         run = runs[count]
         times = {"created_at": run["created_at"], "started_at": run["created_at"], "completed_at": run["updated_at"]}
-        jobs = [times | {"name": f"backend-blocking-io ({n})", "conclusion": "success"} for n in range(1, count + 1)]
+        jobs = [times | {"name": f"backend-blocking-io ({n})", "conclusion": "success"} for n in range(1, {6: 2, 28: 28}[count] + 1)]
         return json.dumps([{"jobs": jobs}]).encode()
 
     monkeypatch.setattr(evidence.subprocess, "check_output", response)
@@ -99,6 +102,7 @@ def test_comparison_requires_successful_non_overlapping_dispatches_of_the_same_r
     assert comparison["sha"] == "a" * 40
     assert comparison["outcomes"] == summaries[6]
     assert comparison["runs"]["six"]["shards"] == 6 and comparison["runs"]["baseline"]["shards"] == 28
+    assert comparison["runs"]["six"]["jobs"] == 2 and comparison["runs"]["baseline"]["jobs"] == 28
     refusals = [
         ("head_sha", "b" * 40, "revisions differ"),
         ("created_at", "2026-01-01T02:00:00Z", "non-overlapping"),

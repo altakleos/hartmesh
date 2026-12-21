@@ -207,7 +207,7 @@ def test_a_run_another_model_answered_keeps_the_providers_words_private(rows, ca
 
     assert ran.record.status == RunStatus.success
     (event,) = [event for event in ran.events._events[THREAD] if event["event_type"] == "llm.stand_in"]
-    assert event["content"] == {"asked": "Signed Model", "answered": "Plain Model", "reason": "limit_reached", "message_id": ran.last["id"]}
+    assert event["content"] == {"asked": "Signed Model", "asked_row": "signed-model", "answered": "Plain Model", "reason": "limit_reached", "message_id": ran.last["id"]}
     assert [payload for kind, payload in ran.published if kind == "custom" and payload.get("type") == "llm.stand_in"]
     assert_absent("the stream", ran.published)
     assert_absent("the run's events", ran.events._events)
@@ -656,7 +656,8 @@ def test_failing_follow_up_suggestions_leave_nothing_of_the_providers_words(rows
     caplog.set_level(logging.DEBUG)
     request = suggestions.SuggestionsRequest(messages=[suggestions.SuggestionMessage(role="user", content="Plan the spring trip")], n=2, model_name=None)
 
-    result = asyncio.run(suggestions.generate_suggestions.__wrapped__("t1", request, request=None, config=SimpleNamespace(suggestions=SimpleNamespace(enabled=True))))
+    config = SimpleNamespace(suggestions=SimpleNamespace(enabled=True), default_row=lambda: "plain-model")
+    result = asyncio.run(suggestions.generate_suggestions.__wrapped__("t1", request, request=None, config=config))
 
     assert result.suggestions == []
     assert rows.stand_in.keys_asked() == [PLAIN_KEY]

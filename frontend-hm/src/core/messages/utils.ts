@@ -3,6 +3,10 @@ import type { AIMessage, Message } from "@langchain/langgraph-sdk";
 import { extractAssignmentCard } from "./chat-tools";
 import { extractHumanInputRequest } from "./human-input";
 import { importedFileReceipt } from "./imported-file";
+import {
+  readServiceQuestionCard,
+  unsentAnswerMessages,
+} from "./service-question";
 import { isErrorToolMessage } from "./tool-error";
 
 interface GenericMessageGroup<T = string> {
@@ -33,6 +37,7 @@ export type MessageGroup =
   | AssistantPresentFilesGroup
   | AssistantClarificationGroup
   | AssistantAssignmentGroup
+  | GenericMessageGroup<"assistant:service-question">
   | AssistantSubagentGroup;
 
 const HIDDEN_CONTROL_MESSAGE_NAMES = new Set([
@@ -100,7 +105,8 @@ export function getMessageGroups(
         group.type !== "human" &&
         group.type !== "assistant" &&
         group.type !== "assistant:clarification" &&
-        group.type !== "assistant:assignment-card"
+        group.type !== "assistant:assignment-card" &&
+        group.type !== "assistant:service-question"
       ) {
         return group;
       }
@@ -109,8 +115,9 @@ export function getMessageGroups(
     return null;
   }
 
+  const unsent = unsentAnswerMessages(messages);
   for (const [messageIndex, message] of messages.entries()) {
-    if (isHiddenFromUIMessage(message)) {
+    if (isHiddenFromUIMessage(message) || unsent.has(message)) {
       continue;
     }
 
@@ -141,6 +148,14 @@ export function getMessageGroups(
         groups.push({
           id: message.id,
           type: "assistant:assignment-card",
+          messages: [message],
+        });
+      } else if (readServiceQuestionCard(message)) {
+        // Its step stays among the steps; the card is its own terminal group.
+        lastOpenGroup()?.messages.push(message);
+        groups.push({
+          id: message.id,
+          type: "assistant:service-question",
           messages: [message],
         });
       } else if (hasPresentFiles(message)) {
@@ -176,7 +191,11 @@ export function getMessageGroups(
           // result from the UI. Attach to the most recent group instead so the
           // user can still see what the agent did.
           const lastGroup = groups[groups.length - 1];
-          if (lastGroup && lastGroup.type !== "assistant:assignment-card") {
+          if (
+            lastGroup &&
+            lastGroup.type !== "assistant:assignment-card" &&
+            lastGroup.type !== "assistant:service-question"
+          ) {
             lastGroup.messages.push(message);
           } else {
             // Leading orphan: `groups` is empty when this tool message

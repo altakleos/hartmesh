@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
+from support.run_config import run_model
 
 from app.gateway import services
 from deerflow.agents.thread_state import get_thread_state_schema
@@ -38,6 +39,7 @@ def _config(database_dir: Path, skills_dir: Path) -> AppConfig:
         {
             "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
             "database": {"backend": "sqlite", "sqlite_dir": str(database_dir)},
+            "models": [run_model()],
             "scheduler": {"enabled": True, "tool_enabled": True, "poll_interval_seconds": 300},
             "memory": {"enabled": False, "token_counting": "char"},
             "run_events": {"backend": "db"},

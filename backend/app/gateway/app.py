@@ -68,6 +68,7 @@ from app.gateway.routers import (
     scheduled_tasks,
     scheduler_state,
     search,
+    service_questions,
     shared,
     skill_mutations,
     skills,
@@ -1238,6 +1239,10 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 async with queued_upload_cleanup_lifetime(app):
                     yield
             finally:
+                # Before the database closes: a company key's tests not yet saved are not saved.
+                from app.gateway.routers import company_model_keys
+
+                await company_model_keys.stop()
                 if app.state.account_export is not None:
                     await app.state.account_export.close()
 
@@ -1645,6 +1650,9 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
 
     # A conversation's sandbox built ahead of its first turn at /api/threads/{thread_id}/workspace/prewarm
     app.include_router(thread_workspace.router)
+
+    # A connected service's question, for the person asked, at /api/threads/{thread_id}/service-questions/{request_id}
+    app.include_router(service_questions.router)
 
     # One run's delivery verdict at /api/threads/{thread_id}/runs/{run_id}/delivery
     app.include_router(run_delivery.router)

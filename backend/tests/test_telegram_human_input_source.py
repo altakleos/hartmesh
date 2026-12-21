@@ -11,6 +11,25 @@ def api():
     return importlib.import_module("app.telegram_bots.human_input_source")
 
 
+@pytest.mark.parametrize("changes", [{"requester_id": "another"}, {"vendor": ""}, {"round": True}, {"version": 2}])
+def test_service_card_requires_a_matching_requester_and_valid_metadata(changes):
+    card = {
+        "kind": "human_input_request",
+        "version": 1,
+        "request_id": "b" * 32,
+        "source": "service_question",
+        "tool_call_id": "call",
+        "service_id": None,
+        "scope": "address",
+        "vendor": "Records",
+        "requester_id": "owner",
+        "round": 1,
+    }
+    assert api().validate_request_basis(record(), source_basis(payload=card)) == card
+    with pytest.raises(ValueError):
+        api().validate_request_basis(record(), source_basis(payload={**card, **changes}))
+
+
 def test_actual_root_snapshot_witness_shape_can_qualify_a_current_request():
     assert api().validate_request_basis(record(), source_basis()) == request()
 

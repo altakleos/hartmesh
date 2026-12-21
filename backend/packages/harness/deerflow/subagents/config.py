@@ -83,26 +83,34 @@ def resolve_subagent_model_name(config: SubagentConfig, parent_model: str | None
     replaced here. Every subagent's model, a batch's included, is chosen here.
     A company key's own entry is not configured for this: only a model's row is.
     """
+    return subagent_model_choice(config, parent_model, app_config=app_config)[0]
+
+
+def subagent_model_choice(config: SubagentConfig, parent_model: str | None, *, app_config: "AppConfig | None" = None) -> tuple[str, str | None]:
+    """``resolve_subagent_model_name``'s model, and the model not offered it answers for, if any."""
     look_up = getattr(app_config, "get_row_config", None) or getattr(app_config, "get_model_config", None)
 
     def configured(name: str) -> bool:
         return not callable(look_up) or look_up(name) is not None
 
+    stood_in_for = None
     if config.model != "inherit":
         if configured(config.model):
-            return config.model
-        logger.warning("Subagent '%s': model '%s' is not configured; running it as a subagent that names no model", config.name, config.model)
+            return config.model, None
+        stood_in_for = config.model
+        logger.warning("Subagent '%s': model '%s' is not offered; running it as a subagent that names no model", config.name, config.model)
 
     if parent_model is not None:
         if configured(parent_model):
-            return parent_model
-        logger.warning("Subagent '%s': its conversation's model '%s' is not configured; running it on the default model", config.name, parent_model)
+            return parent_model, stood_in_for
+        stood_in_for = stood_in_for or parent_model
+        logger.warning("Subagent '%s': its conversation's model '%s' is not offered; running it on the default model", config.name, parent_model)
 
     if app_config is None:
         from deerflow.config import get_app_config
 
         app_config = get_app_config()
-    return _default_model_name(app_config)
+    return _default_model_name(app_config), stood_in_for
 
 
 def resolve_subagent_skills(

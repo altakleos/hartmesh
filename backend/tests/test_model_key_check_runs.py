@@ -497,6 +497,7 @@ def test_every_row_behind_one_used_up_key(seven_rows, checks, at, monkeypatch):
     places = seven_rows  # noqa: F811
     with models_route(monkeypatch) as gateway:
         listed_before = gateway.get("/api/models").json()["models"]
+    assert [model["answering"] for model in listed_before] == [True] * len(ROWS)
     places.stand_in.fail(SHARED, **LIMIT_SIGN)
 
     # The message calls once and one probe follows, not seven of each.
@@ -516,7 +517,7 @@ def test_every_row_behind_one_used_up_key(seven_rows, checks, at, monkeypatch):
     assert title is not None
     assert places.stand_in.calls == []
     with models_route(monkeypatch) as gateway:
-        assert gateway.get("/api/models").json()["models"] == listed_before
+        assert gateway.get("/api/models").json()["models"] == [{**model, "answering": False} for model in listed_before]
 
     # Quota back, pause over: the next message holds for a single probe, then gets its reply.
     # The probe's answer starts a second late: a message that did not wait would be told it cannot be answered.
@@ -526,6 +527,8 @@ def test_every_row_behind_one_used_up_key(seven_rows, checks, at, monkeypatch):
     assert content(ran.last) == ANSWER
     assert checked(places) == [SHARED] and sent(places) == [SHARED]
     assert held(KeyRef("provider", "SHARED_KEY")) is None
+    with models_route(monkeypatch) as gateway:
+        assert gateway.get("/api/models").json()["models"] == listed_before
 
 
 def _at_limit_again(places, checks, at, moment):  # noqa: F811

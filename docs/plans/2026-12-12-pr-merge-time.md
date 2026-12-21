@@ -66,7 +66,7 @@ verifies GitHub metadata with read-only access. Require one merged PR and
 a successful first attempt from this repository. Compare both parents in
 order and the Git tree with the temporary merge revision. Recompute scope,
 verify the called revisions and check every applicable job being reused,
-including collection, all 24 unit shards and six strict I/O shards when
+including collection, all 24 unit shards and both strict I/O jobs when
 backend is selected, or collection and the nine unit shards of the
 [reduced backend run](#telegram-test-selection). A queue admission cannot
 prove integration. Logs and artifacts cannot supply this proof. A unit job

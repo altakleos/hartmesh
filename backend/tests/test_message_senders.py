@@ -11,11 +11,12 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.checkpoint.base import uuid6
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
+from support.run_config import run_config
 from test_agent_instances import instances as instances
 from test_threads_router import _write_checkpoint
 
 from app.gateway.message_senders import message_sender, stamp_senders
-from deerflow.config.app_config import AppConfig, reset_app_config, set_app_config
+from deerflow.config.app_config import reset_app_config, set_app_config
 from deerflow.runtime.checkpoint_state import build_state_mutation_graph
 from deerflow.runtime.runs.inputs import RunInputs
 from deerflow.runtime.runs.schemas import RunStatus
@@ -51,7 +52,9 @@ async def case(one, monkeypatch):
     graph = build_state_mutation_graph("test", "full")
     monkeypatch.setattr(services, "run_agent", run_agent)
     monkeypatch.setattr(services, "resolve_agent_factory", lambda *_: lambda **_options: graph)
-    set_app_config(AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
+    config = run_config()
+    monkeypatch.setattr("app.gateway.deps.get_config", lambda: config)
+    set_app_config(config)
     yield case
     reset_app_config()
 
@@ -319,6 +322,33 @@ async def test_only_the_person_who_sent_a_message_prepares_its_edit_or_another_a
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stamped_run", [False, True])
+async def test_shared_turn_needs_more_than_another_participants_matching_summary(case, stamped_run):
+    chat = await case.conversation(BOB)
+    await case.add(BOB, chat, CAROL)
+    state = case.app.state
+    await state.run_store.put("carol-run", thread_id=chat, user_id=CAROL.subject_id, status="running")
+    await state.run_store.update_run_progress("carol-run", last_ai_message="OK")
+    await state.run_store.update_status("carol-run", "success")
+    sender = stamp(BOB)
+    if stamped_run:
+        await state.run_store.put("bob-run", thread_id=chat, user_id=BOB.subject_id, status="success")
+        sender["run_id"] = "bob-run"
+    human = HumanMessage(id="human", content="Check this", additional_kwargs=sender)
+    answer = AIMessage(id="answer", content="OK")
+    root = await _write_checkpoint(state.checkpointer, chat, str(uuid6()), [], step=1)
+    await _write_checkpoint(state.checkpointer, chat, str(uuid6()), [human, answer], step=2, parent_config=root)
+    async with case.client(BOB) as client:
+        for suffix, body in (("edit-regenerate", {"human_message_id": human.id, "replacement_text": "Recheck this"}), ("regenerate", {"message_id": answer.id})):
+            prepared = await client.post(f"/api/threads/{chat}/runs/{suffix}/prepare", json=body)
+            if stamped_run:
+                assert prepared.status_code == 200, prepared.text
+                assert prepared.json()["target_run_id"] == "bob-run"
+            else:
+                assert prepared.status_code == 409, prepared.text
+
+
+@pytest.mark.asyncio
 async def test_a_message_without_a_sender_is_edited_and_answered_again_by_nobody(case):
     chat = await case.conversation(BOB)
     root = await _write_checkpoint(case.app.state.checkpointer, chat, str(uuid6()), [], step=1)
@@ -343,6 +373,10 @@ async def test_the_sender_replays_their_last_message_and_its_run_says_who_sent_i
         answer = await client.post(f"/api/threads/{chat}/runs", json=run, headers={"Idempotency-Key": "replay"})
         assert answer.status_code == 200, answer.text
         await (await case.app.state.run_manager.get(answer.json()["run_id"])).task
+        # This worker leaves the old checkpoint intact. Once superseded,
+        # the same turn cannot be replaced by a second independent run.
+        stale = await client.post(f"/api/threads/{chat}/runs", json=run, headers={"Idempotency-Key": "another-replay"})
+        assert stale.status_code == 409, stale.text
         # The turn it replaced is gone from the head by now, and a retry is the same run.
         await _write_checkpoint(case.app.state.checkpointer, chat, str(uuid6()), [HumanMessage(id="later", content="x", additional_kwargs=stamp(BOB)), AIMessage(id="z", content="z")], step=9)
         again = await client.post(f"/api/threads/{chat}/runs", json=run, headers={"Idempotency-Key": "replay"})

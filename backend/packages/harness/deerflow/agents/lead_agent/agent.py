@@ -508,6 +508,7 @@ def build_middlewares(
     subagent_execution_capacity: int | None = None,
     assignment_proposals: bool = False,
     external_middlewares: list | None = None,
+    not_offered_model: str | None = None,
 ):
     """Build the lead-agent middleware chain based on runtime configuration.
 
@@ -596,6 +597,9 @@ def build_middlewares(
         for middleware in middlewares:
             if isinstance(middleware, ModelSwitchMiddleware):
                 middleware.ask(model_name)
+                if not_offered_model:
+                    # The run's choice is not offered: every answer says that this row answered for it.
+                    middleware.not_offered(not_offered_model)
 
     # Always inject current date (and optionally memory) as <system-reminder> into the
     # first HumanMessage to keep the system prompt fully static for prefix-cache reuse.
@@ -1065,6 +1069,7 @@ def _qualify_inventory_profile(graph, *, state_schema, middlewares, tools, mode,
     from deerflow.agents.middlewares.read_before_write_middleware import ReadBeforeWriteMiddleware
     from deerflow.agents.middlewares.runtime_delivery_middleware import RuntimeDeliveryMiddleware
     from deerflow.agents.middlewares.sandbox_audit_middleware import SandboxAuditMiddleware
+    from deerflow.agents.middlewares.service_question_middleware import ServiceQuestionMiddleware
     from deerflow.agents.middlewares.skill_activation_middleware import SkillActivationMiddleware
     from deerflow.agents.middlewares.skill_load_order_middleware import SkillLoadOrderMiddleware
     from deerflow.agents.middlewares.system_message_coalescing_middleware import SystemMessageCoalescingMiddleware
@@ -1115,6 +1120,8 @@ def _qualify_inventory_profile(graph, *, state_schema, middlewares, tools, mode,
         SafetyFinishReasonMiddleware,
         SandboxAuditMiddleware,
         SandboxMiddleware,
+        # Its results are ordinary ToolMessages; a held question ends the run before the next model step.
+        ServiceQuestionMiddleware,
         SkillActivationMiddleware,
         SkillLoadOrderMiddleware,
         SubagentLimitMiddleware,
@@ -1406,8 +1413,13 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
     agent_model_settings = getattr(agent_config, "model_settings", None) if agent_config else None
     agent_model_overrides = agent_model_settings.model_dump(exclude_none=True) if agent_model_settings else None
 
-    # Final model name resolution: request → agent config → global default, with fallback for unknown names
-    model_name = _resolve_model_name(requested_model_name or agent_model_name, app_config=resolved_app_config)
+    # Final model name resolution: request → agent config → global default, with fallback for unknown names.
+    # A choice not offered is answered by what the chat answers with no choice: the agent's own model, else the default.
+    chosen_model_name = requested_model_name or agent_model_name
+    not_offered_model = chosen_model_name if chosen_model_name and resolved_app_config.get_row_config(chosen_model_name) is None else None
+    if not_offered_model and requested_model_name and agent_model_name:
+        chosen_model_name = agent_model_name
+    model_name = _resolve_model_name(chosen_model_name, app_config=resolved_app_config)
 
     # Phase 3: enforce model:use authorization. On deny, fall back to the first
     # allowed model (graceful) rather than crashing the run (RFC §9).
@@ -1593,6 +1605,7 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
             skill_authorization=skill_authorization,
             subagent_execution_capacity=subagent_execution_capacity,
             model_fallbacks=model_fallbacks,
+            not_offered_model=not_offered_model,
         )
         middlewares, declared_authorized = narrow_declared_tools(
             middlewares,
@@ -1815,6 +1828,7 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
             model_fallbacks=model_fallbacks,
             assignment_proposals=any(tool.name == "propose_assignment" for tool in authorized_tools),
             external_middlewares=external_middlewares,
+            not_offered_model=not_offered_model,
         )
         if instance_execution:
             from deerflow.agent_instances.middleware import InstanceAuthorityMiddleware

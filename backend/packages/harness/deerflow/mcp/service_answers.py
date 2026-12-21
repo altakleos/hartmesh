@@ -30,6 +30,7 @@ from langchain_core.tools import ToolException
 from mcp.shared.exceptions import McpError
 
 from deerflow.mcp.service_catalog import LocalizedText, ServiceOmitted
+from deerflow.mcp.service_questions import ServiceAsksFirst
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +188,11 @@ def answer_rules_tool(tool, definition):
         rules = await asyncio.to_thread(_rules, definition)
         try:
             result = await call(*args, **kwargs)
+        except ServiceAsksFirst as question:
+            question.service_id = definition.service_connection["service_id"]
+            question.scope = definition.service_connection["scope"]
+            question.vendor = rules[3] if rules is not None else None
+            raise
         except (ToolException, McpError) as exc:
             if rules is None or rules[2] is None or rules[2].blocked is None or (said := blocked_text(rules[2].blocked, exc)) is None:
                 raise
@@ -216,4 +222,7 @@ def answer_rules_tool(tool, definition):
         return content, {**(artifact or {}), "service_notice": notice}
 
     tool.coroutine = coroutine
+    target = (tool.metadata or {}).get("service_question_target")
+    if isinstance(target, dict):
+        target["service_id"] = definition.service_connection["service_id"]
     return tool

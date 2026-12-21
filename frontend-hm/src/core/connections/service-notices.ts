@@ -1,3 +1,7 @@
+import type { Message } from "@langchain/langgraph-sdk";
+
+import { isHiddenFromUIMessage } from "@/core/messages/utils";
+
 import type { Localized } from "./types";
 
 /**
@@ -77,21 +81,24 @@ export function leftOutByAnswer(
 ): ReadonlyMap<string, ServiceNotice[]> {
   let found: Map<string, ServiceNotice[]> | null = null;
   let pending: ServiceNotice[] = [];
-  let last: { id: string; notices: ServiceNotice[] } | null = null;
+  let last: { id: string; count: number } | null = null;
   const close = () => {
-    if (last?.notices.length) (found ??= new Map()).set(last.id, last.notices);
+    if (last) (found ??= new Map()).set(last.id, pending.slice(0, last.count));
     pending = [];
     last = null;
   };
   for (const message of messages) {
     const type = object(message)?.type;
-    if (type === "human") close();
-    else if (type === "ai") {
-      const id = object(message)?.id;
-      last = typeof id === "string" ? { id, notices: [...pending] } : null;
-    } else if (type === "tool") {
+    if (type === "tool") {
       const notice = readServiceNotice(message);
       if (notice?.kind === "left_out") pending.push(notice);
+    } else if (pending.length && (type === "human" || type === "ai")) {
+      if (isHiddenFromUIMessage(message as Message)) continue;
+      if (type === "human") close();
+      else {
+        const id = object(message)?.id;
+        last = typeof id === "string" ? { id, count: pending.length } : null;
+      }
     }
   }
   close();
