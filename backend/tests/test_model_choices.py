@@ -153,7 +153,7 @@ def test_a_switch_stays_on_the_row_of_its_name_whatever_model_that_row_is_now(li
     assert [(info.name, info.off) for info in config.row_infos() if info.off is not None] == [("large", before)]
 
 
-def test_a_chosen_or_kept_default_stays_on_the_row_of_its_name_whatever_model_that_row_is_now(lists):  # noqa: F811
+def test_default_selection_survives_identity_change_at_same_name(lists):  # noqa: F811
     from deerflow.config import model_choices
 
     for kept, source in ((False, "administrator"), (True, "upgrade")):
