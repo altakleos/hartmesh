@@ -96,6 +96,28 @@ def test_partial_recovery_starts_a_new_incident_when_silence_returns(lists, shar
     assert original["id"] != renewed["id"]
 
 
+@pytest.mark.parametrize("offset", [5, -5])
+def test_default_notice_recurs_with_a_separately_reported_limit(lists, offset):  # noqa: F811
+    lists.configure(row("option-0", SLOT), row("option-1", SLOT))
+    lists.hold(key(OWN.ref, 1, "model-option-0"))
+    silent = silence(0, OWN)
+
+    def blocked(minutes):
+        limit = replace(state(MAIN), began_at=NOW + timedelta(minutes=minutes))
+        view = snapshot(seed(silent, limit))
+        alerts = {item["kind"]: item for item in view.summary()["notices"]}
+        assert alerts.keys() == {"default_unanswered", "provider_key_limit"}
+        default = alerts["default_unanswered"]
+        assert default["asks"] and default["since"] == NOW
+        incident = next(item for item in view.incidents() if item.kind == "default_unanswered")
+        assert [target.key for target in view.targets(incident)] == [OWN]
+        return default["id"]
+
+    original = blocked(offset)
+    assert notices(seed(silent)) == []
+    assert blocked(30) != original
+
+
 def test_offline_key_uses_the_name_of_the_matching_public_row(lists):  # noqa: F811
     lists.configure(row("option-1", SLOT))
     own = key(OWN.ref, 1, "model-option-1", "unmatched")

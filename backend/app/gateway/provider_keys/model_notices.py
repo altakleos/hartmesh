@@ -140,14 +140,17 @@ class Overview:
             yield Incident(_id(kind, subject, start), kind, names, first.began_at, first.key, first.provider, tuple(entries))
 
         if self.default and not self.config.answers(self.default):
-            uncovered = []
+            blocked = []
             for key, models in self.served.items():
-                if self.default in models and (stop := blocking(self.states, key, models[self.default])) and stop not in covered:
-                    uncovered.append(stop)
+                if self.default in models and (stop := blocking(self.states, key, models[self.default])):
+                    blocked.append(stop)
+            uncovered = [item for item in blocked if item not in covered]
             if uncovered:
                 began = min(item.began_at for item in uncovered)
                 kind = "default_unanswered"
-                start = max(item.began_at for item in uncovered)
+                # A route reported separately can restore the default
+                # and then fail again while our own probe targets persist.
+                start = max(item.began_at for item in blocked)
                 yield Incident(_id(kind, self.default, start), kind, (self.default,), began, states=tuple(uncovered))
 
     def incidents(self) -> Iterable[Incident]:
