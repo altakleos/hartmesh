@@ -284,15 +284,21 @@
       "event_type": "llm.stand_in",
       "category": "trace",
       "producer": "RunJournal.on_custom_event()",
-      "content_description": "Another model answered for the one asked: both by the names people know them, the class of the asked model's last failure, and the id of the answer's message. No entry, key, model provider or address is named.",
+      "content_description": "Another model answered for the one asked: both by the names people know them, the class of the asked model's last failure, and the id of the answer's message. When the run's choice is not offered, every answer has the event, also one by the row answering when nothing is chosen. No entry, key, model provider or address is named.",
       "content_schema": {
         "type": "object",
         "required": ["asked", "answered", "reason", "message_id"],
         "properties": {
-          "asked": {"type": "string"},
+          "asked": {"type": ["string", "null"], "description": "Null if the saved selection no longer has a display name in the catalogue."},
           "answered": {"type": "string"},
           "reason": {"enum": ["did_not_answer", "limit_reached", "key_refused", "no_longer_offered", "rejected_request"]},
-          "message_id": {"type": "string"}
+          "message_id": {"type": "string"},
+          "asked_row": {"type": "string", "maxLength": 255, "description": "With not_offered: the name the run chose."},
+          "not_offered": {"const": true, "description": "The run's choice is not offered: switched off, or in no list. Absent otherwise."},
+          "default": {"type": "string", "description": "Display label of the effective default for this response when not_offered is true."},
+          "default_row": {"type": "string", "description": "With not_offered: that row's name."},
+          "default_reason": {"enum": ["did_not_answer", "limit_reached", "key_refused", "no_longer_offered", "rejected_request"], "description": "With not_offered, when another row answered: the class that row failed with."},
+          "pictures_left_out": {"const": true, "description": "Present when images were replaced for a model without vision support."}
         },
         "additionalProperties": false
       },

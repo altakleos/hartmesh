@@ -10,6 +10,7 @@ import pytest
 import pytest_asyncio
 from langchain_core.messages import AIMessage
 from langgraph.graph import MessagesState, StateGraph
+from support.run_config import run_model
 from test_batch_dependencies import create, finish
 from test_batch_dependencies import repo as _repo_fixture
 from test_extension_agent_runs import host as _host_fixture
@@ -317,6 +318,7 @@ async def test_resumed_native_batch_preserves_admitted_scope_in_followup(batch_h
         AppConfig.model_validate(
             {
                 "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
+                "models": [run_model()],
                 "knowledge_base": {"enabled": True},
                 "tools": [{"name": "knowledge_search", "group": "knowledge", "use": "deerflow.community.ragflow.tools:knowledge_search_tool"}],
             }

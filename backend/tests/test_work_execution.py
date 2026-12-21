@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import ALICE, BOB, operation
+from support.run_config import run_model
 from test_agent_instances import instances as instances
 from test_agent_instances import set_access
 from test_agent_work_records import command, delegate
@@ -235,7 +236,7 @@ async def test_a_work_attempt_run_carries_the_autonomous_interaction_mode(execut
     monkeypatch.setattr(services, "run_agent", runner)
     monkeypatch.setattr(services, "resolve_trusted_internal_owner_for_attribution", AsyncMock(return_value=user))
     monkeypatch.setattr(services, "resolve_agent_factory", lambda *_args: lambda **_kwargs: None)
-    config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+    config = AppConfig.model_validate({"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
     set_app_config(config)
     token = set_current_user(user)
     try:

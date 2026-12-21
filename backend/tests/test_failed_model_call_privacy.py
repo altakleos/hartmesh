@@ -656,7 +656,8 @@ def test_failing_follow_up_suggestions_leave_nothing_of_the_providers_words(rows
     caplog.set_level(logging.DEBUG)
     request = suggestions.SuggestionsRequest(messages=[suggestions.SuggestionMessage(role="user", content="Plan the spring trip")], n=2, model_name=None)
 
-    result = asyncio.run(suggestions.generate_suggestions.__wrapped__("t1", request, request=None, config=SimpleNamespace(suggestions=SimpleNamespace(enabled=True))))
+    config = SimpleNamespace(suggestions=SimpleNamespace(enabled=True), default_row=lambda: "plain-model")
+    result = asyncio.run(suggestions.generate_suggestions.__wrapped__("t1", request, request=None, config=config))
 
     assert result.suggestions == []
     assert rows.stand_in.keys_asked() == [PLAIN_KEY]

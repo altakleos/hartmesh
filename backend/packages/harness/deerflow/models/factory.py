@@ -695,6 +695,21 @@ def build_refusal(entry: dict) -> str | None:
     return None
 
 
+def offered_or_default(config: AppConfig | None, name: str | None) -> str | None:
+    """A model named in configuration when it is offered; else None, which ``create_chat_model`` reads as the default.
+
+    Keep generating titles and summaries if the system model is disabled
+    or removed from the configuration.
+    """
+    if not name:
+        return None
+    get_row_config = getattr(config, "get_row_config", None)
+    if not callable(get_row_config) or get_row_config(name) is not None:
+        return name
+    logger.info("The configured model %r is not offered; the default model is used in its place.", name)
+    return None
+
+
 def create_chat_model(
     name: str | None = None,
     thinking_enabled: bool = False,

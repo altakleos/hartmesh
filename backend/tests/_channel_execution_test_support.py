@@ -12,6 +12,7 @@ from langgraph.store.memory import InMemoryStore
 from sqlalchemy import event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from support.run_config import run_model
 from test_gateway_services import _make_start_run_request
 
 from app.gateway import channel_execution_reads, deps, services
@@ -78,7 +79,7 @@ async def gateway_environment(request, tmp_path, monkeypatch):
                 await connection.execute(text("BEGIN"))
             await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=TABLES))
         sf = async_sessionmaker(engine, expire_on_commit=False)
-        config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+        config = AppConfig.model_validate({"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
         # set_app_config changes only these cache fields; preserve ambient
         # state rather than resetting a prior suite's owned configuration.
         for name in ("_app_config", "_app_config_path", "_app_config_mtime", "_app_config_signature", "_app_config_is_custom"):

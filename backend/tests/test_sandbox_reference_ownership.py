@@ -11,6 +11,7 @@ from _router_auth_helpers import make_authed_test_app
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from langgraph.types import Overwrite
+from support.run_config import run_config
 
 from app.gateway.routers import runs, thread_runs, threads
 from app.gateway.services import normalize_input, strip_server_owned_state_metadata
@@ -145,7 +146,7 @@ def test_all_external_run_entrypoints_reject_sandbox_before_worker(monkeypatch, 
     app.include_router(thread_runs.router)
     app.state.stream_bridge = SimpleNamespace()
     app.state.run_manager = SimpleNamespace(create_or_reject=AsyncMock())
-    monkeypatch.setattr(services, "get_run_context", lambda _request: SimpleNamespace(thread_store=app.state.thread_store, app_config=None))
+    monkeypatch.setattr(services, "get_run_context", lambda _request: SimpleNamespace(thread_store=app.state.thread_store, app_config=run_config()))
     monkeypatch.setattr(services, "resolve_agent_factory", lambda _assistant: object())
     worker = AsyncMock()
     monkeypatch.setattr(services, "run_agent", worker)

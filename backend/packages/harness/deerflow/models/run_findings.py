@@ -15,6 +15,7 @@ last one model call.
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections import Counter, OrderedDict
 from collections.abc import Iterator, MutableMapping
@@ -28,7 +29,11 @@ from typing import Any
 MAX_TRACKED_RUNS = 64
 # How many ended runs are remembered as ended, so a late call does not track them again.
 MAX_RELEASED_RUNS = 1024
+# How many times one run keeps that another model answered for the one asked.
+MAX_STAND_INS = 256
 CONTEXT_KEY = "__deerflow_run_findings"
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -45,7 +50,10 @@ class RunFindings:
     # And its last failure other than a rejection through a key at its own provider (``_switch_is_asked``):
     # the class a later call's message tells, as a call's own line would.
     asked_left: dict[str, str] = field(default_factory=dict)
+    # Each time another model answered for the one asked, in order, at most ``MAX_STAND_INS``.
+    stand_ins: list[dict[str, Any]] = field(default_factory=list)
     _given_up: set[tuple[str, str]] = field(default_factory=set, repr=False)
+    _stand_ins_full: bool = field(default=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def found_key(self, key: Any, cls: str) -> None:
@@ -88,6 +96,16 @@ class RunFindings:
     def asked_class(self, row: str | None) -> str | None:
         with self._lock:
             return self.asked_left.get(row) if row is not None else None
+
+    def stood_in(self, asked: str, answered: str, reason: str, *, not_offered: bool, subagent: bool) -> None:
+        """Another model, *answered*, answered for *asked*, for *reason*; past the bound, nothing more is kept."""
+        with self._lock:
+            if len(self.stand_ins) >= MAX_STAND_INS:
+                if not self._stand_ins_full:
+                    self._stand_ins_full = True
+                    logger.warning("A run kept %d models answering for another; later ones are not kept.", MAX_STAND_INS)
+                return
+            self.stand_ins.append({"asked": asked, "answered": answered, "reason": reason, "not_offered": not_offered, "subagent": subagent})
 
     def ruled_out(self, key: Any, model: str) -> str | None:
         """The class that keeps a call through *key* to *model* from being made, if any."""

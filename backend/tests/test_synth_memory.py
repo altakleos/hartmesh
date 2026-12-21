@@ -9,6 +9,7 @@ import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
 from langchain_core.messages import AIMessage, HumanMessage
 from sqlalchemy import select
+from support.run_config import run_config
 from test_agent_conversation_http import app_for
 from test_agent_conversations import join
 from test_agent_instance_memory import backend
@@ -419,7 +420,8 @@ async def test_a_run_streamed_without_a_thread_in_its_address_never_streams_the_
     app.state.stream_bridge = MemoryStreamBridge()
     app.state.checkpointer, app.state.store = InMemorySaver(), InMemoryStore()
     app.state.run_events_config, app.state.scheduled_task_service, app.state.checkpoint_channel_mode = None, None, "full"
-    config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+    config = run_config()
+    monkeypatch.setattr("app.gateway.deps.get_config", lambda: config)
     provider = SimpleNamespace(app_config=config, skill_revision="e" * 64, close=lambda: None)
 
     async def prepare(execution, **kwargs):

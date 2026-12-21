@@ -22,7 +22,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from deerflow.config.app_config import AppConfig
-from deerflow.models import create_chat_model
+from deerflow.models import create_chat_model, offered_or_default
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.tracing import inject_langfuse_metadata
 from deerflow.utils.assembly_io import run_assembly
@@ -72,7 +72,7 @@ async def run_oneshot_llm_detailed(
         The extracted plain text plus the raw :class:`AIMessage`.
     """
     model_kwargs: dict[str, Any] = {"model_overrides": model_overrides} if model_overrides is not None else {}
-    model = await run_assembly(create_chat_model, name=model_name, thinking_enabled=False, app_config=app_config, **model_kwargs)
+    model = await run_assembly(create_chat_model, name=offered_or_default(app_config, model_name), thinking_enabled=False, app_config=app_config, **model_kwargs)
     invoke_config: dict = {"run_name": run_name}
     inject_langfuse_metadata(
         invoke_config,

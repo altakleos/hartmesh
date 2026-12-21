@@ -696,6 +696,22 @@ it would leave none; the company keys routes accept the latter with
 `last_model`. With no model on, a message has no model to go to and
 `cn models` exits 1.
 
+A disabled or removed model can still be named by a conversation, a chat
+app pin, a custom agent or a scheduled task. The default at the start of
+that run handles the message. Each response emits `llm.stand_in` with
+`not_offered: true` and `reason: no_longer_offered`
+(`asked` is null once the model is gone from the lists). A custom agent's chat
+uses the agent’s model when available. If permissions exclude the default,
+the first permitted model takes its place. A run cannot start
+without an enabled model (`no_model`, HTTP 409). An explicit request
+for a disabled or missing model returns HTTP 400 with `detail.code` set to
+`not_offered`. A model set for titles, summaries, input polish, the goal
+evaluator or the skill scanner that is not offered gives way to the default.
+`GET /api/models` marks each model's `default` (for that reader) and
+`answering` (a key is available now). Only administrators receive the
+`provider` field. Saving an agent with its stored model unchanged keeps
+that model. Choosing an unavailable model instead returns `422`.
+
 #### Keys and models saved by an earlier release
 
 **Take a backup of the data disk before upgrading, and keep it.** At start,

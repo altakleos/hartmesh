@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
+from support.run_config import run_model
 from test_compose_chat_storage import pinned_chat_volume
 from test_gateway_services import _make_start_run_persistence_context, _run_create_request
 
@@ -19,7 +20,7 @@ from deerflow.spaces.chat_paths import ChatFilesFull, ChatStoragePaths
 
 @pytest.fixture(autouse=True)
 def configured_model():
-    set_app_config(AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
+    set_app_config(AppConfig.model_validate({"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
     yield
     reset_app_config()
 

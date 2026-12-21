@@ -10,6 +10,7 @@ import pytest
 from _router_auth_helpers import _make_stub_user
 from fastapi import Request
 from langchain_core.messages import ToolMessage
+from support.run_config import run_model
 from test_conversation_file_import import OUTPUT, site  # noqa: F401
 
 from deerflow.config.tool_output_config import ToolOutputConfig
@@ -248,7 +249,9 @@ async def test_start_run_binds_the_explicit_files_to_the_ordinary_lead_only(monk
     request.state.auth = AuthContext(user, permissions)
     request.state.auth_source = "session"
     await threads.create("source", user_id=user_id)
-    app_config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "tools": [{"name": "read_conversation", "group": "conversation", "use": "deerflow.tools.conversation:read_conversation"}]})
+    app_config = AppConfig.model_validate(
+        {"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "tools": [{"name": "read_conversation", "group": "conversation", "use": "deerflow.tools.conversation:read_conversation"}]}
+    )
     set_app_config(app_config)
     monkeypatch.setattr(conversation_file_tools, "get_local_provider", lambda: SimpleNamespace(get_user=AsyncMock(return_value=user)))
     monkeypatch.setattr(conversation_file_tools, "resolve_route_permissions", AsyncMock(return_value=permissions))

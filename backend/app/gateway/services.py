@@ -2901,6 +2901,36 @@ async def start_run_reporting_reuse(
     return await (runtime.own_operation(operation) if runtime is not None else operation)
 
 
+# Refusals read by their code: the web client and the chat apps show the message.
+NO_MODEL_DETAIL = {"message": "No AI model is set up here yet. Ask an administrator.", "code": "no_model"}
+NOT_OFFERED_DETAIL = {"message": "The model you chose is not available here. Choose another one.", "code": "not_offered"}
+# Bound the saved selection before it can appear in run events.
+MAX_MODEL_NAME = 255
+
+
+def _admit_model_choice(app_config: AppConfig, model_name: str | None, express: Any) -> None:
+    """Refuse a run before it is created when no model is offered, or for a choice no run may carry.
+
+    Runs can resolve stale model names. Only explicit selections must
+    currently be available. Reject internal key entries and bound the
+    names passed to the event stream.
+    """
+    if not app_config.rows():
+        raise HTTPException(status_code=409, detail=dict(NO_MODEL_DETAIL))
+    if isinstance(express, str) and app_config.get_row_config(express) is None:
+        raise HTTPException(status_code=400, detail=dict(NOT_OFFERED_DETAIL))
+    if model_name is not None and not isinstance(model_name, str):
+        raise HTTPException(status_code=400, detail="model_name must be a string or null.")
+    if not model_name:
+        return
+    row = app_config.get_row_config(model_name)
+    if row is not None:
+        return
+    entry = app_config.row_of(model_name) not in (None, model_name)
+    if entry or len(model_name) > MAX_MODEL_NAME or any(ord(char) < 32 or 127 <= ord(char) < 160 for char in model_name):
+        raise HTTPException(status_code=400, detail=f"Model {model_name[:MAX_MODEL_NAME]!r} is not in the configured model allowlist")
+
+
 async def _start_run(
     body: RunCreateRequest,
     thread_id: str,
@@ -3003,18 +3033,7 @@ async def _start_run(
 
     body_context = getattr(body, "context", None) or {}
     model_name = body_context.get("model_name")
-    # Coerce non-string model_name values to str before truncation.
-    if model_name is not None and not isinstance(model_name, str):
-        model_name = str(model_name)
-
-    # Validate model against the allowlist when a model_name is provided.
-    if model_name:
-        resolved = app_config.get_row_config(model_name)
-        if resolved is None:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Model {model_name!r} is not in the configured model allowlist",
-            )
+    _admit_model_choice(app_config, model_name, body_context.get("model_selection_requested"))
 
     owner_user_id = get_trusted_internal_owner_user_id(request)
     # Stateless run endpoints carry thread_id in the request *body*, so the
@@ -3200,6 +3219,14 @@ async def _start_run(
         # that carries agent configuration (model_name, thinking_enabled, etc.).
         # Only agent-relevant keys are forwarded; unknown keys (e.g. thread_id) are ignored.
         merge_run_context_overrides(config, getattr(body, "context", None), internal=is_internal_caller)
+        # The lead agent also reads legacy run config. Resolve it with the
+        # same context precedence before creating the run.
+        options = {**(config.get("configurable") or {}), **(config.get("context") or {})}
+        selected = options.get("model_name")
+        if selected != model_name:
+            _admit_model_choice(app_config, selected, None)
+        if not selected and "model" in options:
+            _admit_model_choice(app_config, options["model"], None)
         stamp_reply_destination(config, request, getattr(body, "context", None), origin)
         if not is_internal_caller:
             # ``body.config`` is free-form and copied verbatim by

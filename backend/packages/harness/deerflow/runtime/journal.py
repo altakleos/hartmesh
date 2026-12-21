@@ -47,6 +47,8 @@ from deerflow.runtime.events.catalog import (
     LLM_ERROR_EVENT,
     LLM_HUMAN_INPUT_EVENT,
     LLM_STAND_IN_EVENT,
+    LLM_STAND_IN_FIELDS,
+    LLM_STAND_IN_OPTIONAL_FIELDS,
     LLM_TOOL_RESULT_EVENT,
     MEMORY_CONTEXT_EVENT,
     MIDDLEWARE_EVENT_PATTERN,
@@ -168,6 +170,13 @@ def _llm_caller_category(caller: str, *, error_fallback: bool) -> str:
     if caller == "lead_agent":
         return "lead_agent"
     return "other"
+
+
+def _stand_in_content(data: Mapping[str, Any]) -> dict[str, Any]:
+    """The fields an ``llm.stand_in`` event names, and nothing else its payload may carry."""
+    content = {field: data.get(field) for field in LLM_STAND_IN_FIELDS}
+    content.update({field: data[field] for field in LLM_STAND_IN_OPTIONAL_FIELDS if field in data})
+    return content
 
 
 def _first_str(mapping: Any, *keys: str) -> str | None:
@@ -1097,9 +1106,7 @@ class RunJournal(BaseCallbackHandler):
         """Record that another model answered for the one asked; other custom events are the stream's alone."""
         if name != LLM_STAND_IN_EVENT.event_type or not isinstance(data, Mapping) or self._owned_producers_closed():
             return
-        # The fields the event names, and nothing else the payload may carry.
-        content = {field: data.get(field) for field in ("asked", "answered", "reason", "message_id")}
-        self._put(event_type=LLM_STAND_IN_EVENT.event_type, category=LLM_STAND_IN_EVENT.category, content=content)
+        self._put(event_type=LLM_STAND_IN_EVENT.event_type, category=LLM_STAND_IN_EVENT.category, content=_stand_in_content(data))
 
     def record_subagent_stand_ins(self, events: list[Mapping[str, Any]], *, task_id: str | None) -> None:
         """Record that another model answered inside a subagent, once per message, with the subagent's ``task_id``.
@@ -1113,7 +1120,7 @@ class RunJournal(BaseCallbackHandler):
         for data in events:
             if not isinstance(data, Mapping):
                 continue
-            content = {field: data.get(field) for field in ("asked", "answered", "reason", "message_id")}
+            content = _stand_in_content(data)
             mark = (task_id, content["message_id"])
             if mark in self._stored_subagent_stand_ins:
                 continue

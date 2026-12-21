@@ -156,12 +156,6 @@ def update_agent(
     # (issue #2782 / #2862 class of bugs).
     user_id = resolve_runtime_user_id(runtime)
 
-    # Reject an unknown ``model`` *before* touching the filesystem. Otherwise
-    # ``_resolve_model_name`` silently falls back to the default at runtime
-    # and the user sees confusing repeated warnings on every later turn.
-    if model is not None and get_app_config().get_row_config(model) is None:
-        return _err(f"Unknown model '{model}'. Pass a model name that exists in config.yaml's models section.")
-
     # SQL definitions are already owner-scoped; the importer leaves their
     # file-backed sources in place for rollback (#6743).
     if isinstance(get_agent_store(), FileAgentStore):
@@ -182,6 +176,12 @@ def update_agent(
 
     if existing_cfg is None:
         return _err(f"Agent '{agent_name}' could not be loaded.")
+
+    # Validate a changed selection before writing any files. The
+    # agent's stored model sent back is kept even once it is not offered: the
+    # default answers for it at run time.
+    if model is not None and model != existing_cfg.model and get_app_config().get_row_config(model) is None:
+        return _err(f"Unknown model '{model}'. Pass a model that is offered here.")
 
     updated_fields: list[str] = []
 

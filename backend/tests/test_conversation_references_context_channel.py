@@ -18,6 +18,7 @@ from fastapi import HTTPException
 from langchain_core.messages import HumanMessage
 from pydantic import ValidationError
 from starlette.datastructures import URL
+from support.run_config import run_model
 
 from app.gateway.authz import AuthContext
 from app.gateway.run_models import MAX_CONVERSATION_REFERENCES, RunCreateRequest
@@ -222,7 +223,11 @@ def test_start_run_grants_through_context_without_forwarding_the_key(monkeypatch
             await services.start_run(changed, "idempotent", request, idempotency_key="ctx-key")
         assert conflict.value.status_code == 409
 
-    set_app_config(AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "tools": [{"name": "read_conversation", "group": "conversation", "use": "deerflow.tools.conversation:read_conversation"}]}))
+    set_app_config(
+        AppConfig.model_validate(
+            {"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "tools": [{"name": "read_conversation", "group": "conversation", "use": "deerflow.tools.conversation:read_conversation"}]}
+        )
+    )
     user_token = set_current_user(SimpleNamespace(id="alice"))
     try:
         asyncio.run(exercise())

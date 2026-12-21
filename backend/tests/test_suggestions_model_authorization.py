@@ -63,13 +63,23 @@ def _suggest(env, **body):
     )
 
 
-@pytest.mark.parametrize("body", [{"model_name": "restricted"}, {}, {"model_name": None}])
-def test_denied_explicit_and_default_models_are_not_invoked(route_env, body):
+def test_denied_explicit_model_is_not_invoked(route_env):
     assert route_env.client.get("/api/models/restricted").status_code == 403
-    response = _suggest(route_env, **body)
+    response = _suggest(route_env, model_name="restricted")
     assert response.status_code == 403
     assert route_env.invoked == []
     route_env.model.ainvoke.assert_not_awaited()
+
+
+@pytest.mark.parametrize("body", [{}, {"model_name": None}])
+def test_no_model_named_uses_the_readers_own_default_not_a_denied_one(route_env, body):
+    """The deployment's default denied to the reader, the first row they may use answers instead."""
+    assert route_env.client.get("/api/models/restricted").status_code == 403
+    response = _suggest(route_env, **body)
+    assert response.status_code == 200
+    assert response.json() == {"suggestions": ["What next?"]}
+    assert route_env.invoked == ["allowed"]
+    route_env.model.ainvoke.assert_awaited_once()
 
 
 @pytest.mark.parametrize("use_default", [False, True])

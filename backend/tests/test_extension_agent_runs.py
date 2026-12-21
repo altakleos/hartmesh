@@ -8,6 +8,7 @@ import pytest
 import pytest_asyncio
 from deerflow_extension_api.agent_runs import AgentRunError, require_agent_runs, resolve_agent_runs
 from fastapi import FastAPI, Request
+from support.run_config import run_model
 from test_agent_instances import instances as instances
 
 from app.gateway.auth.models import User
@@ -138,7 +139,7 @@ async def runtime(host, monkeypatch, tmp_path):
     state.run_event_store = MemoryRunEventStore()
     state.stream_bridge = MemoryStreamBridge()
     monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path))
-    set_app_config(AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
+    set_app_config(AppConfig.model_validate({"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
     entered = asyncio.Event()
     handles = []
 

@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import StateGraph
 from langgraph.types import Overwrite
+from support.run_config import run_config
 
 from app.gateway import services
 from app.gateway.auth.models import User
@@ -260,7 +261,7 @@ def test_run_routes_reject_invalid_goal_before_admission(monkeypatch, path, inva
     app.include_router(thread_runs.router)
     app.state.stream_bridge = SimpleNamespace()
     app.state.run_manager = SimpleNamespace(create_or_reject=AsyncMock())
-    monkeypatch.setattr(services, "get_run_context", lambda _request: SimpleNamespace(thread_store=app.state.thread_store, app_config=None))
+    monkeypatch.setattr(services, "get_run_context", lambda _request: SimpleNamespace(thread_store=app.state.thread_store, app_config=run_config()))
     factory = Mock(side_effect=AssertionError("invalid goal reached graph assembly"))
     monkeypatch.setattr(services, "resolve_agent_factory", factory)
     worker = AsyncMock()
