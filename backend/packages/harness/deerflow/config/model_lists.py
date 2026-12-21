@@ -242,6 +242,11 @@ def _entry(raw, providers):
     return row, ref[1:]
 
 
+def unread_fallbacks(name):
+    """The one line an operator reads for a list row that still names ``fallbacks``: a note, not a fault."""
+    return f"{name}: its fallbacks are ignored; the Gateway picks who stands in for it (keys it has besides the first, the default model, the rest in list order)"
+
+
 def read_lists(root, customer):
     legacy = customer is not None and "format" not in customer
     shared = None if legacy else _pack(root)
@@ -366,6 +371,9 @@ def resolve_lists(inputs, fragments, environ, validate):
             matched = _infer(row, providers)
             provider_id = matched.id if matched else None
         policy["rows"].append(dict(name=row["name"], provider=provider_id, setting=setting, available=present, source=source, action=action))
+        if "fallbacks" in row and source != "bundle":
+            # The Gateway builds every row's line; a list's own field changes nothing, and the operator is told.
+            policy.setdefault("unread_fallbacks", []).append(row["name"])
     if policy["mode"] == "layered":
         enabled = {row["name"] for row in active}
         for row, _, level, _ in records.values():

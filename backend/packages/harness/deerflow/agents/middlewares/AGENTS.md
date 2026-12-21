@@ -163,7 +163,7 @@ No match: skip inspection, log ID. Tests: `test_read_mark_tool_call_correlation.
      are the client's error's, for DeerFlow's retry and 429 waits;
      `failure` holds the handler's reading.
    - The called entry is known by its model (`request.model is
-     fallback.model`). A sign moves straight to the row's next entry and
+     fallback.model`). A sign moves straight to the line's next entry and
      skips DeerFlow's retries. A rejection (400, 413, 422) ends the call
      only through an asked row's key at the row's listed provider
      (`call_failures.row_provider`: the one its model-list entry names,
@@ -171,7 +171,7 @@ No match: skip inspection, log ID. Tests: `test_read_mark_tool_call_correlation.
      very model. Other entries' rejections, a different company's key
      joined by `same_as` included, even asked first, ask the next. An
      unsigned refusal ends the call, a stand-in's too. DeerFlow's retry
-     reasons keep its attempts and waits. Switches emit nothing.
+     reasons keep its attempts and waits. Switches emit nothing but `llm.stand_in`.
    - Every failed message carries `error_reason` (one of `did_not_answer`,
      `limit_reached`, `key_refused`, `no_longer_offered`, `rejected_request`),
      `error_type` `model_failure`, and one sentence as content and

@@ -346,6 +346,31 @@ def test_the_gateway_holds_the_store_at_start_and_after_each_change(admin, remot
     assert asked() == SEED
 
 
+def test_each_key_change_through_the_routes_builds_the_next_messages_line(admin, remote):
+    """Adding a key, asking it first, asking it as a backup and removing it each change the line the next run reads."""
+    from app.gateway.deps import get_config
+    from deerflow.models.fallbacks import resolve_model_fallbacks
+
+    def line():
+        # What a run's context is given, and the line the lead agent resolves from it.
+        config = get_config()
+        places = [config.key_ref_of(place.name).kind for place in resolve_model_fallbacks("gpt-6.1-terra", app_config=config)]
+        return config.key_ref_of("gpt-6.1-terra").kind, places
+
+    own, places = line()
+    assert own == "provider" and places and "company" not in places
+    added = admin.post(ROOT, json=ADD).json()["id"]
+    # The company's key stands first in the row's line, behind the list's key; it also brings
+    # gpt-4.1, which no list row offers, at the end.
+    assert line() == ("provider", ["company", *places, "company"])
+    assert admin.put(f"{ROOT}/{added}/first", json={"first": True}).status_code == 200
+    assert line() == ("company", ["provider", *places, "company"])
+    assert admin.put(f"{ROOT}/{added}/first", json={"first": False}).status_code == 200
+    assert line() == ("provider", ["company", *places, "company"])
+    assert admin.delete(f"{ROOT}/{added}").status_code == 200
+    assert line() == ("provider", places)
+
+
 def test_a_key_the_secret_cannot_open_is_named_in_the_log(caplog):
     """A key used first that the secret cannot open gives way to the lists' key, and the log says so without the key."""
     import logging

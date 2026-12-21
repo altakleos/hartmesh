@@ -69,6 +69,16 @@ class ModelFallback:
     policy: Mapping[str, Any] = field(default_factory=dict, hash=False)
 
 
+def client_retries_for(stand_ins: Sequence[Any]) -> dict[str, Any]:
+    """The ``create_chat_model`` arguments for the asked model, given its line *stand_ins*.
+
+    A non-empty line: ``client_retries=False``, so DeerFlow's handler retries
+    and sees every failure in time to move on. An empty line: nothing, and the
+    client retries as configured.
+    """
+    return {"client_retries": False} if stand_ins else {}
+
+
 def _authorized_fallback_names(
     names: Sequence[str],
     *,
@@ -213,6 +223,7 @@ def resolve_model_fallbacks(
         # An entry of the primary's own row is the primary's model, so the caller's settings hold for it.
         overrides = dict(model_overrides) if model_overrides and app_config.row_of(name) == app_config.row_of(model_name) else None
         try:
+            # Each place is built with its client's own retries off: DeerFlow's handler decides.
             model = create_chat_model(
                 name=name,
                 thinking_enabled=thinking_enabled,
@@ -220,6 +231,7 @@ def resolve_model_fallbacks(
                 app_config=app_config,
                 attach_tracing=False,
                 stand_in_for=model_name,
+                client_retries=False,
                 **({"model_overrides": overrides} if overrides else {}),
             )
         except Exception:

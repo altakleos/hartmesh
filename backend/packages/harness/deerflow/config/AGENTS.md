@@ -290,8 +290,8 @@ revision; `merge_managed_models` leaves those out of a saved-models file that
 stays, with the set in its cache key. `forget()` drops both.
 
 `get_app_config()` and `reload_app_config()` end with `apply_company_keys`, after
-managed models. It returns the configuration beneath when no readable key has a
-model, and otherwise a new snapshot, cached on that configuration per held
+managed models. It always returns a new snapshot, with or without a readable
+key, cached on that configuration per held
 tuple, so a run keeps the one it started with; a merge that raises is logged and
 yields the lists unchanged. The entries it was given are the rows. A key's model
 joins every row whose `model_provider` and `model` match it after
@@ -304,8 +304,7 @@ listed rows by key sequence. Each key a row has is an entry, ordered:
 keys marked `first` by sequence, the row's own key (none when the row's key is
 empty), the remaining keys by sequence. The first carries the row's name, display name, description and
 aliases; the others are `{row}~{key id}` and `{row}~provider`, with no aliases or
-fallbacks, after every row, so `models[0]` stays the default. The row entry's
-`fallbacks` are the others (at most 8) and replace what the lists gave it. An
+fallbacks, after every row, so `models[0]` stays the default. An
 unreadable key reaches nothing. Entries of a key with no catalogue provider, or
 not at its provider's own address, carry `endpoint_policy: public`.
 
@@ -317,6 +316,20 @@ key, placed where the policy's rows put that name, else by its `place`. Where th
 lists already have a row of that name it joins that row only when both name one
 model id, and is otherwise skipped with a warning. A model switched off is not held.
 The key's unnamed models then join listed and named rows alike.
+Then `_place_lines` records, per entry, a `KeyRef(kind, ref)` (`AppConfig.key_ref_of`):
+`("company", id)` when the entry calls through a company key; otherwise
+`("provider", ...)` holding `model_policy.rows[*].setting` when the rendered
+lists name one, or `"row:{row}"` when they do not. It records the host too (`address_of`, see
+`_address`) and the model id (`model_id_of`). Every row's `fallbacks` are then
+rewritten, whatever the lists gave: its remaining entries first, then the
+default for any other row, then the rest top to bottom, filtered by
+`_may_stand_in` (the row is in `rows()`) and cut at `MAX_FALLBACKS` (8).
+`_fill` then seats each key the cut dropped, ordered by its first offered row:
+an empty slot, or else the rearmost slot of a key seen twice, the chosen
+row's key counting as present; replaced slots go back to list order, and an
+unseated key is logged once at INFO. A key of another row is seated
+as that row's entry for it. `create_chat_model(stand_in_for=R)` builds another row's entry only when
+R's `fallbacks` list it (`_may_build`). Tests: `tests/test_model_line.py`.
 
 Code that lists models or accepts a model's name uses `rows()` and
 `get_row_config()`; `get_model_config()` still finds key entries, which the
@@ -325,7 +338,7 @@ company key (None for the row's own key): pacing is keyed by both, stand-ins are
 authorised by the row, and run metadata names rows. `listed_models()` is the rows
 as the lists gave them: the skill check hashes only those, and voice notes and
 the saved-models catalogue read them. `create_chat_model` builds a key entry only
-with `stand_in_for` its row (the stand-in chain). `resolve_model_fallbacks` gives
+with `stand_in_for` its row, or a row whose line lists it (the stand-in chain). `resolve_model_fallbacks` gives
 a custom agent's `model_overrides` to entries of the asked row only. `_buildable`
 drops, and logs, each company key whose entry `factory.build_refusal` names (no
 constructor, no I/O); a row it would empty keeps its keys. The check may import a
@@ -344,6 +357,8 @@ Keep `model_provider` out of SDK constructor settings and assembly parameters.
 The profile renderer pins the source documents when stored keys are applied.
 Only the operator check reads a candidate. The CLI reads `model_policy` from
 the effective or base render and never prints environment values.
+`model_policy.unread_fallbacks` names non-bundle rows that still set `fallbacks`;
+`describe` and `render_config.py --check` print `unread_fallbacks(name)` for each.
 A row's thinking fields (`model_lists.THINKING`) replace the provider entry's
 as one group; other fields fill in field by field. Every provider entry's
 `key_field` is `api_key`; a Google row's `gemini_api_key` or `google_api_key`

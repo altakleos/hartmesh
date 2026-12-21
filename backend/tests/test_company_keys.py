@@ -164,6 +164,12 @@ def stand_in(monkeypatch):
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle_async)
+    # The OpenAI client shares one HTTP client per address and time limit across the process, and a test
+    # that ran earlier may have closed it: a row without a `timeout` setting would then send nothing.
+    from langchain_openai.chat_models import _client_utils
+
+    _client_utils._cached_sync_httpx_client.cache_clear()
+    _client_utils._cached_async_httpx_client.cache_clear()
     return provider
 
 
@@ -290,21 +296,16 @@ def test_the_order_keys_are_tried_in(lists, stand_in):
     assert all(request.body == stand_in.seen[0].body for request in stand_in.seen)
 
 
-def test_only_the_models_own_keys_answer(lists, stand_in):
-    # Before any company key: the provider's key refused, a row with no stand-ins ends with this message.
-    stand_in.refused = {PROVIDER_KEY}
-    before = ask(agent("large-precise"))
-    assert before != ANSWER
-    stand_in.seen.clear()
-
+def test_the_rows_own_keys_answer_first_then_the_other_models(lists, stand_in):
     lists.hold(key("one", 1, "gpt-4.1"), key("relay", 2, "vendor/large", provider="relay", address=RELAY, first=True))
     stand_in.refused = {PROVIDER_KEY, "one-stand-in", "relay-stand-in"}
 
-    # The row's own keys only: not the stand-in the lists gave it, nor any other row.
-    assert get_app_config().get_model_config("large").fallbacks == ["large~provider", "large~one"]
-    assert ask(agent("large")) == before
-    assert keys_asked(stand_in) == ["relay-stand-in", PROVIDER_KEY, "one-stand-in"]
-    assert {r.model for r in stand_in.seen} == {"vendor/large", "gpt-4.1"}
+    # The row's own keys, then the remaining rows as listed, in place of the stand-in the lists gave it.
+    # The provider's key of large-precise reaches no row through its name, so it takes a free place at the end.
+    assert get_app_config().get_model_config("large").fallbacks == ["large~provider", "large~one", "large-precise", "small", "large-precise~provider"]
+    assert ask(agent("large")) != ANSWER
+    assert keys_asked(stand_in) == ["relay-stand-in", PROVIDER_KEY, "one-stand-in", "relay-stand-in", PROVIDER_KEY, PROVIDER_KEY]
+    assert [r.model for r in stand_in.seen] == ["vendor/large", "gpt-4.1", "gpt-4.1", "vendor/large", "gpt-4.1-mini", "gpt-4.1"]
 
 
 def test_a_removed_key_stops_at_the_next_message(lists, stand_in):
@@ -380,8 +381,8 @@ def test_a_merge_that_fails_leaves_the_lists(lists, monkeypatch, caplog):
 
 def test_at_most_eight_keys_stand_in_for_a_model(lists, caplog):
     lists.hold(*(key(f"k{n}", n, "gpt-4.1", first=True) for n in range(1, 11)))
-    with caplog.at_level("WARNING", logger="deerflow.config.company_keys"):
+    with caplog.at_level("INFO", logger="deerflow.config.company_keys"):
         row = get_app_config().get_model_config("large")
     assert row.model_extra["api_key"] == "k1-stand-in"
     assert row.fallbacks == [f"large~k{n}" for n in range(2, 10)]
-    assert "the last 2 are not used" in caplog.text
+    assert "large: a key that reaches large finds no place" in caplog.text

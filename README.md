@@ -1039,8 +1039,9 @@ fences, including unclosed fences, in complete and streamed replies.
    DeepSeek model ID (default: `deepseek-flash`). The same tests can be run on
    unfixed and fixed revisions; success is always the expected result.
 
-   A model in an [operator model file](deploy/compose/README.md#operator-managed-models)
-   can list backup models in `fallbacks` for temporary provider outages.
+   If the chosen model gives no answer, the rest of the
+   [model list](deploy/compose/README.md#operator-managed-models) replies for it,
+   in an order the Gateway sets; a `fallbacks` list in the file is no longer used.
    A new run starts with the selected model again.
 
    YAML models remain read-only in this page and take precedence on name conflicts.

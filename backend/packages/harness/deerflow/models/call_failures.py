@@ -60,6 +60,11 @@ RETRIED_4XX = frozenset({408, 409, 425, 429})
 # run's journal reads a failed call by that entry's signs. Kept in the process: model metadata
 # would ride the messages stream and tell a person which key's provider answered.
 CALLED_PROVIDER: ContextVar[str | None] = ContextVar("deerflow_called_model_provider", default=None)
+# Set beside it: the next place in line after the called one is another of that model's keys, for
+# any model of the line. Its failure is marked for administrators alone (the journal's
+# ``administrators_only``): when that next key answers, the reply is that model's own and the person
+# reads nothing of the key before it.
+SAME_MODEL_NEXT: ContextVar[bool] = ContextVar("deerflow_same_model_next", default=False)
 
 _SIGN_CLASSES = {"limit_reached": "limit_reached", "key_refused": "key_refused", "model_gone": "no_longer_offered"}
 _REMOVED = "[key removed]"
@@ -299,7 +304,8 @@ def person_view_of_run_events(events: Iterable[Any], app_config: Any) -> list[An
     A failed call's ``llm.error`` drops ``provider``, which says where the call was sent, and its
     ``model`` becomes the name of the row whose entries (its own and each key's, in *app_config*'s
     ``models``) call the model under that id, in place of the id itself; dropped too when no
-    single row does. Other events pass as they are.
+    single row does. One marked ``administrators_only`` (another of that model's keys was next in
+    line) is left out: when that key answers, the reply is the model's own. Other events pass as they are.
     """
     names: dict[str, set[str]] = {}
     for entry in getattr(app_config, "models", None) or ():
@@ -311,6 +317,8 @@ def person_view_of_run_events(events: Iterable[Any], app_config: Any) -> list[An
     for event in events:
         if isinstance(event, dict) and event.get("event_type") == "llm.error" and isinstance(event.get("metadata"), dict):
             stored = event["metadata"]
+            if stored.get("administrators_only") is True:
+                continue
             metadata = {key: value for key, value in stored.items() if key not in {"provider", "model"}}
             offered = names.get(stored.get("model")) if isinstance(stored.get("model"), str) else None
             if offered is not None and len(offered) == 1:

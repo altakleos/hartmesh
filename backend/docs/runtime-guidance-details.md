@@ -532,6 +532,35 @@ row's name (`AppConfig.row_of` over every entry, each key's included, by model i
 out when no single row has it), after `redact_metadata_secrets`. Add further
 person-view rules there.
 
+**Who reads a failed call, and the stand-in event** (`runtime/journal.py` and the
+Gateway's run events route): around each attempt the model handler also sets
+`call_failures.SAME_MODEL_NEXT` when the next place its findings leave after the
+called one is another of the called entry's row's keys, whichever row that is. `on_chat_model_start`
+keeps it; `on_llm_error` then writes `administrators_only: true` in the event's
+metadata. It is decided when written, so it holds whatever the next key does: when
+that key fails too, the person still reads the row's last key's failure, not the
+earlier one. `person_view_of_run_events` leaves marked rows out of any session but an
+administrator's, after the store read (a page can hold fewer than `limit` rows;
+`after_seq` paging still works). Unmarked `llm.error` rows reach everyone in that view. The
+store keeps every row for the journal. Exports and transcripts read message events only.
+DeerFlow's live `llm_retry` frames still show retry counts and waits, with no key or
+model. `RunJournal.on_custom_event` stores only `llm.stand_in`, copying its four fields
+(`asked`, `answered`, `reason`, `message_id`); every other custom event stays on the
+stream. A subagent's callbacks lose the parent journal (`deerflow_loop_bound`), so
+`SubagentTokenCollector.on_custom_event` keeps its stand-ins on `SubagentResult.stand_ins`,
+and `task_tool._report_stand_ins`, called with each usage report on the parent's loop,
+hands them to `RunJournal.record_subagent_stand_ins`: one row per task and message, with
+`task_id` metadata.
+
+**A cut sync call keeps running** (`model_switch_middleware._first_piece_sync`): a
+synchronous call cannot be cancelled, so one cut at the first piece limit keeps running
+on a thread of its own till its next chunk raises in `_FirstPiece` or its client's time
+limit ends it.
+DeerFlow's process limiter slot is released when the handler gives the call up, so such
+threads run outside `max_concurrent_llm_calls`. `_cut_sync_calls` counts them; at
+`MAX_CUT_SYNC_CALLS` (4) further sync calls keep their own time limit. Only the embedded
+client's `stream()` runs this path; the Gateway's runs are async and cancel the call.
+
 **LLM response callback coalescing** (`runtime/journal.py`): a provider may fire
 `on_llm_end` twice for one LangChain run id, first without usage (or with all token
 counts zero) and immediately again with usage populated. The first callback's generation

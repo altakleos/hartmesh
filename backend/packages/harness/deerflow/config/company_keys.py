@@ -14,10 +14,13 @@ becomes a new row, ``{model provider}:{identifier}`` (for an address key, see
 ``address_row_name``), placed after every listed row by key sequence.
 
 Every key of a row gets its own entry. The row's name goes to the key asked
-first, and that entry's ``fallbacks`` list the remaining keys, at most 8, so
-no other model stands in for a row that has company keys. The
-order: company keys marked to be used first, oldest first; the row's own key
-from the lists; the remaining company keys, oldest first.
+first. The order: company keys marked to be used first, oldest first; the
+row's own key from the lists; the remaining company keys, oldest first.
+
+The merge runs whether or not a company key is held. Each entry learns the
+key it calls through (``KeyRef``), its address and the model identifier it
+sends, and each row gets its line, written into its ``fallbacks`` in place of
+any the lists gave (see ``_place_lines``).
 """
 
 from __future__ import annotations
@@ -25,9 +28,10 @@ from __future__ import annotations
 import hashlib
 import logging
 import threading
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from deerflow.config.model_config import ModelConfig
 from deerflow.config.model_provider_catalog import canonical
@@ -57,6 +61,18 @@ class NamedModel:
     name: str
     entry: Mapping[str, Any] = field(repr=False)
     place: int | None = None
+
+
+@dataclass(frozen=True)
+class KeyRef:
+    """Which key an entry calls through: a company key by its id, or the provider's key by its setting.
+
+    A row whose setting is not known (a configuration written by hand) is its
+    own key, ``("provider", "row:{row name}")``.
+    """
+
+    kind: Literal["company", "provider"]
+    ref: str
 
 
 @dataclass(frozen=True)
@@ -140,12 +156,13 @@ def apply_company_keys(config: AppConfig) -> AppConfig:
     """Return *config* with the held keys laid over the rows its lists gave.
 
     Given a configuration this built, it builds again from the one beneath with
-    what is held now. With no key that reaches a model it returns that
-    configuration itself. A new snapshot is returned for every change, so a run
+    what is held now, also when nothing is held, so each row's stand-ins are written. A
+    new snapshot is returned for every change, so a run
     keeps the one it started with. Each configuration keeps the last result
     built from it, so configurations in use side by side never undo each
-    other's. A merge that fails leaves the lists as they are, with an error
-    in the log, until what is held changes.
+    other's, and builds again once one of its fields is replaced. A merge
+    that fails leaves the lists as they are, with an error in the log, until
+    what is held or the configuration changes.
     """
     from deerflow.config.app_config import AppConfig
 
@@ -153,12 +170,12 @@ def apply_company_keys(config: AppConfig) -> AppConfig:
         return config
     base = config._company_base or config
     snapshot = _held
-    if not any(key.key is not None and (key.models or key.named) for key in snapshot.keys):
-        return base
+    fields = _fields(base)
     cached = base._company_merged
     # A copy of a configuration carries its private fields: the result is
-    # this one's only when it was built from this very configuration.
-    if cached is not None and cached[0] is snapshot and cached[1] is base:
+    # this one's only when it was built from this very configuration, and
+    # only while that configuration still holds the objects it was built from.
+    if cached is not None and cached[0] is snapshot and cached[1] is base and _same(cached[3], fields):
         return cached[2]
     try:
         result = _merge(base, snapshot)
@@ -166,8 +183,28 @@ def apply_company_keys(config: AppConfig) -> AppConfig:
         # The error's type only: its text can quote an entry, key included.
         logger.error("The company's keys could not be added to the models of the lists (%s); the lists answer alone.", type(error).__name__)
         result = base
-    base._company_merged = (snapshot, base, result)
+    base._company_merged = (snapshot, base, result, fields)
     return result
+
+
+def _fields(config: AppConfig) -> tuple[tuple[str, Any], ...]:
+    """Every field of *config*, its extra ones included, with the object it holds now."""
+    return (*config.__dict__.items(), *(config.__pydantic_extra__ or {}).items())
+
+
+def _same(before: tuple[tuple[str, Any], ...], now: tuple[tuple[str, Any], ...]) -> bool:
+    """Whether each field still holds the very object it held: a field replaced in place is a change."""
+    return len(before) == len(now) and all(name == other and value is current for (name, value), (other, current) in zip(before, now, strict=True))
+
+
+def _may_stand_in(config: AppConfig, entry: str) -> bool:
+    """Whether *entry* may take a place in a line: its row is offered, a row of ``config.rows()``.
+
+    The one place that decides it: whatever else keeps an entry out of every
+    line is added here.
+    """
+    row = config.row_of(entry)
+    return row is not None and config.get_row_config(row) is not None
 
 
 def _key_fields(use: str) -> frozenset[str]:
@@ -361,9 +398,6 @@ def _merge(base: AppConfig, snapshot: Held) -> AppConfig:
                 display = entry.keys[0][1]["display_name"]
             entry.add(key, {**values, "display_name": display})
 
-    if not rows and not named_rows and not new_rows:
-        return base
-
     models: list[ModelConfig] = []
     key_entries: list[ModelConfig] = []
     key_rows: dict[str, str] = {}
@@ -386,13 +420,10 @@ def _merge(base: AppConfig, snapshot: Held) -> AppConfig:
                 continue
             taken.add(name)
             named.append((name, suffix, key, values))
-        if len(named) > MAX_FALLBACKS + 1:
-            logger.warning("%s has more keys than can stand in for it; the last %d are not used.", row.name, len(named) - MAX_FALLBACKS - 1)
-            named = named[: MAX_FALLBACKS + 1]
-        fallbacks = [name for name, *_ in named[1:]]
         built = []
         for position, (name, _, key, values) in enumerate(named):
-            data = {**values, "name": name, "fallbacks": [] if position else fallbacks, "aliases": []}
+            # The line is placed once every entry exists (``_place_lines``).
+            data = {**values, "name": name, "fallbacks": [], "aliases": []}
             if row.template is not None:
                 # People know the row by these, whichever key is asked first.
                 data["display_name"] = row.template.display_name
@@ -441,7 +472,116 @@ def _merge(base: AppConfig, snapshot: Held) -> AppConfig:
     # The copy carried the base's cache, which holds the result before this
     # one: dropped, so a removed key's secret is not kept alive by its successor.
     result._company_merged = None
+    _place_lines(result, providers)
     return result
+
+
+def _place_lines(config: AppConfig, providers: Mapping[str, Provider]) -> None:
+    """Record what each entry calls through (key, address, model id) and write each row's stand-ins.
+
+    Candidates for a row come in this order: the row's remaining entries, as
+    they are tried; the first row of the list (the default) when the row is
+    another; the rest of the rows, top to bottom. ``_may_stand_in`` filters
+    them and ``MAX_FALLBACKS`` cuts them. ``_fill`` then gives every key a
+    place that the cut left out but that some offered row would use, keys
+    taken by their first such row's position: an empty slot while one is
+    free, otherwise the rearmost slot held by a key that appears twice. The
+    chosen row's key is in its line already, through the row itself. Slots
+    replaced this way are put back in list order. A key's place is the entry of its
+    first row: the row's own name if the key is the one the row carries,
+    otherwise ``{row}~{key}``.
+    """
+    from deerflow.models.call_failures import catalogue
+
+    known = providers or catalogue()
+    settings = _settings(config)
+    refs: dict[str, KeyRef] = {}
+    for model in config.models:
+        row = config.row_of(model.name) or model.name
+        company = config.key_of(model.name)
+        setting = settings.get(row)
+        refs[model.name] = KeyRef("company", company) if company is not None else KeyRef("provider", setting or f"row:{row}")
+    config._key_refs = refs
+    config._addresses = {model.name: _address(model, known) for model in config.models}
+    config._model_ids = {model.name: model.model for model in config.models}
+
+    rows = [model.name for model in config.rows()]
+    entries: dict[str, list[str]] = {name: [name] for name in rows}
+    for model in config.models:
+        row = config._key_entries.get(model.name)
+        if row in entries:
+            entries[row].append(model.name)
+    # For each key, walking the rows top to bottom: the first row that may stand in with it, and that row's entry for it.
+    first_place: dict[KeyRef, tuple[str, str]] = {}
+    for row in rows:
+        for entry in entries[row]:
+            if _may_stand_in(config, entry):
+                first_place.setdefault(refs[entry], (row, entry))
+    default = rows[0] if rows else None
+    lines: dict[str, list[str]] = {}
+    for row in rows:
+        candidates = [*entries[row][1:], *([default] if default != row else []), *(other for other in rows if other not in (row, default))]
+        places = [entry for entry in candidates if _may_stand_in(config, entry)][:MAX_FALLBACKS]
+        lines[row] = _fill(row, places, first_place, refs)
+
+    config.models = [model.model_copy(update={"fallbacks": lines[model.name]}) if model.name in lines else model for model in config.models]
+    by_name: dict[str, ModelConfig] = {}
+    for model in config.models:
+        by_name.setdefault(model.name, model)
+    config._models_by_name = by_name
+
+
+def _fill(row: str, places: list[str], first_place: Mapping[KeyRef, tuple[str, str]], refs: Mapping[str, KeyRef]) -> list[str]:
+    """*places* with a place for each key that has none, taken from the back (see ``_place_lines``)."""
+    own = refs[row]
+    line = list(places)
+    counts = Counter(refs[entry] for entry in line)
+    taken: list[int] = []
+    for key, (reached, entry) in first_place.items():
+        if key == own or counts[key]:
+            continue
+        if len(line) < MAX_FALLBACKS:
+            line.append(entry)
+            counts[key] += 1
+            continue
+        at = next((i for i in reversed(range(len(line))) if i not in taken and (refs[line[i]] == own or counts[refs[line[i]]] > 1)), None)
+        if at is None:
+            logger.info("%s: a key that reaches %s finds no place among its stand-ins.", row, reached)
+            continue
+        counts[refs[line[at]]] -= 1
+        counts[key] += 1
+        line[at] = entry
+        taken.append(at)
+    # Taken from the back one by one, they are put back in the list's order.
+    for at, entry in zip(sorted(taken), [line[at] for at in taken]):
+        line[at] = entry
+    return line
+
+
+def _settings(config: AppConfig) -> dict[str, str]:
+    """Each row's setting, the environment variable its key is read from, as the rendered lists give it."""
+    policy = getattr(config, "model_policy", None)
+    rows = policy.get("rows") if isinstance(policy, Mapping) else None
+    found: dict[str, str] = {}
+    for row in rows if isinstance(rows, list) else ():
+        name = row.get("name") if isinstance(row, Mapping) else None
+        setting = row.get("setting") if isinstance(row, Mapping) else None
+        if isinstance(name, str) and isinstance(setting, str) and setting:
+            found.setdefault(name, setting)
+    return found
+
+
+def _address(model: ModelConfig, providers: Mapping[str, Provider]) -> str:
+    """The host an entry's requests reach: the value of the provider's ``address_field`` on the entry, the catalogue address when that is empty, or the entry name when no provider is known."""
+    provider_id = (model.model_extra or {}).get("model_provider")
+    provider = providers.get(provider_id) if isinstance(provider_id, str) else None
+    if provider is None:
+        return model.name
+    field = provider.address_field
+    value = getattr(model, field, None) if field else None
+    if isinstance(value, str) and value.strip():
+        return value.strip().rstrip("/")
+    return provider.address.rstrip("/")
 
 
 def _display_name(providers: Mapping[str, Provider], identity: tuple[str | None, str] | None, provider_id: str | None, model_id: str) -> str:

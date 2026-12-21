@@ -205,6 +205,7 @@ not gate SSE recovery.
 | `llm.ai.response` | `message` | `on_llm_end()` |
 | `llm.tool.result` | `message` | `on_tool_end()` |
 | `llm.error` | `trace` | `on_llm_error()` |
+| `llm.stand_in` | `trace` | `on_custom_event()`, from the model handler when another model of the line answered |
 | `context:memory` | `context` | `record_memory_context()` |
 | `middleware:{tag}` | `middleware` | `record_middleware()` |
 
