@@ -342,4 +342,22 @@ export const connectionsEn = {
     approvalsCompany:
       "{vendor} may ask whoever asked to approve an action first, such as sending mail, each time. When nobody is watching, such an action is not done.",
   },
+  question: {
+    title: "{vendor} asks you first",
+    attribution:
+      "{vendor} wrote what follows, and your answer goes to {vendor}.",
+    more: "More choices",
+    sending: "One moment…",
+    allowedOnce: "You allowed it this once.",
+    allowedAlways:
+      "You allowed it, and chose “{choice}”. {vendor} will not ask you again for it.",
+    declined: "You did not allow it, so nothing was done.",
+    chose: "You chose “{choice}”.",
+    expired:
+      "{vendor}'s question expired, so nothing was done. Ask again if you still want it.",
+    companyMember:
+      "This is the company's {service}, which everyone's chats use. Only an administrator can allow it always.",
+    companyAdmin:
+      "This is the company's {service}, which everyone's chats use. If you always allow it, {vendor} stops asking anyone whose chat uses it.",
+  },
 };

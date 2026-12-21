@@ -326,4 +326,20 @@ export const connectionsZh = {
     approvalsCompany:
       "{vendor} 可能会要求提出请求的人先批准某项操作，例如发送邮件，每次都会询问。无人在场时，此类操作不会执行。",
   },
+  question: {
+    title: "{vendor} 请你先确认",
+    attribution: "以下内容由 {vendor} 提供，你的回答将发送给 {vendor}。",
+    more: "更多选项",
+    sending: "请稍候…",
+    allowedOnce: "你仅允许了这一次。",
+    allowedAlways: "你已允许，并选择了“{choice}”。{vendor} 不会再为此询问你。",
+    declined: "你没有允许，因此没有执行任何操作。",
+    chose: "你选择了“{choice}”。",
+    expired:
+      "{vendor} 的问题已过期，因此没有执行任何操作。如仍需要，请重新提出。",
+    companyMember:
+      "这是公司的 {service}，所有人的聊天都会使用它。只有管理员可以始终允许。",
+    companyAdmin:
+      "这是公司的 {service}，所有人的聊天都会使用它。如果你选择始终允许，{vendor} 将不再询问任何使用它的人。",
+  },
 };

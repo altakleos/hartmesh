@@ -602,5 +602,9 @@ export function buildHumanInputResponseText(
   request: HumanInputRequest,
   response: HumanInputResponse,
 ) {
+  // A service's question: the pressed value travels in the payload alone.
+  if (request.source === "service_question") {
+    return "I answered the service's question.";
+  }
   return `For your clarification "${request.question}", my answer is: ${response.value}`;
 }

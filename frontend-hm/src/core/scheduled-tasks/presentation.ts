@@ -59,8 +59,25 @@ export function scheduledTaskErrorReason(error: string) {
   );
 }
 
+// Errors that carry a value: the contract's `web_outcome_error_templates`.
+const errorTemplates = [
+  [
+    /^(.+) asks a person to approve this, and nobody was there to answer, so it was not done\.$/,
+    "service_asked_nobody",
+  ],
+] as const;
+
 export function scheduledTaskError(error: string, t: Translations) {
   const copy = t.scheduledTasks.outcome;
+  for (const [pattern, key] of errorTemplates) {
+    const vendor = pattern.exec(error)?.[1];
+    const template = copy.errors[key];
+    if (vendor && template)
+      return {
+        sentence: template.replace("{vendor}", vendor),
+        detail: undefined,
+      };
+  }
   const reason = scheduledTaskErrorReason(error);
   const sentence = reason ? copy.errors[reason] : undefined;
   return sentence

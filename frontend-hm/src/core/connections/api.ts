@@ -1,10 +1,22 @@
 import { request, write } from "@/core/agent-instances/api";
 import { getBackendBaseURL } from "@/core/config";
+import type { ServiceQuestionView } from "@/core/messages/service-question";
 
 import { signInReturnPath } from "./presentation";
 import type { Connections, Scope } from "./types";
 const base = () => getBackendBaseURL() + "/api/connections";
 const service = (id: string) => base() + "/" + encodeURIComponent(id);
+/** A service's question in a conversation, as the route lets this reader see it. */
+export function loadServiceQuestion(
+  threadId: string,
+  requestId: string,
+  signal?: AbortSignal,
+) {
+  return request<ServiceQuestionView>(
+    `${getBackendBaseURL()}/api/threads/${encodeURIComponent(threadId)}/service-questions/${encodeURIComponent(requestId)}`,
+    { signal },
+  );
+}
 export function loadConnections(signal?: AbortSignal, returned = false) {
   return request<Connections>(base() + (returned ? "?returned=1" : ""), {
     signal,
