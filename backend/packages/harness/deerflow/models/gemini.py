@@ -6,7 +6,7 @@ from google.genai.types import Content
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 
-from deerflow.models.sampling import without_sampling
+from deerflow.models.sampling import wire_options
 
 
 def _restore_tool_call_ids(messages: list[BaseMessage], contents: list[Content]) -> None:
@@ -36,10 +36,10 @@ def _restore_tool_call_ids(messages: list[BaseMessage], contents: list[Content])
 
 class FilteredGemini(ChatGoogleGenerativeAI):
     def _prepare_request(self, messages: list[BaseMessage], **kwargs: Any) -> dict[str, Any]:
-        omitted = getattr(self, "_omitted_sampling", None)
-        if not omitted:
-            return super()._prepare_request(messages, **kwargs)
-        request = super()._prepare_request(messages, **without_sampling(kwargs, omitted))
+        omitted = getattr(self, "_omitted_options", frozenset())
+        request = super()._prepare_request(messages, **wire_options(kwargs, omitted))
+        if "thinking_level" in omitted and request["config"].thinking_config is not None:
+            request["config"].thinking_config.thinking_level = None
         for key in omitted:
             if hasattr(request["config"], key):
                 setattr(request["config"], key, None)

@@ -145,6 +145,26 @@ def test_installed_model_defaults(wire):
         assert not body.keys() & {"temperature", "top_p", "top_logprobs"}
 
 
+@pytest.mark.parametrize("options", [{"effort": "max"}, {"call": {"output_config": {"effort": "max"}}}, {"model_overrides": {"model_kwargs": {"effort": "max"}}}])
+def test_disabled_effort_cannot_be_restored_by_an_override(wire, options):
+    body = wire(entry("anthropic", "claude-haiku-5-5"), thinking_enabled=False, **options)
+    assert body["thinking"]["type"] == "disabled"
+    assert "effort" not in body.get("output_config", {})
+
+
+@pytest.mark.parametrize("options", [{"thinking_level": "high"}, {"call": {"thinking_level": "high"}}, {"model_overrides": {"thinking_level": "high"}}])
+def test_off_request_does_not_supply_a_native_level(wire, options):
+    body = wire(entry("gemini", "gemini-3.8-flash"), thinking_enabled=False, **options)
+    assert "thinking_level" not in body.get("generationConfig", {}).get("thinkingConfig", {})
+
+
+@pytest.mark.parametrize("pid,model", [("openai", "gpt-6.1-terra"), ("anthropic", "generic"), ("gemini", "generic")])
+@pytest.mark.parametrize("source", ["model_overrides", "call", "direct"])
+def test_injected_profile_options_are_never_sdk_arguments(wire, source, pid, model):
+    settings = {"leaves_out": ["temperature"], "tool_call_ids": True}
+    wire(entry(pid, model), **(settings if source == "direct" else {source: settings}))
+
+
 def test_validate_sixty_models(tmp_path):
     write_pack(tmp_path, "test", models=[{"id": str(i), "name": "Test", "entry": {"reasoning": level("reasoning_effort", ["low", "high"])}} for i in range(60)])
     start = time.monotonic()

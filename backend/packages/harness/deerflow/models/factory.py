@@ -315,7 +315,7 @@ def _apply_contract_thinking_settings(
         # Drop a generic key supplied by model_overrides as well as stale
         # settings on a ModelConfig mutated after load-time validation.
         settings.pop("reasoning_effort", None)
-    if not thinking_enabled and contract.effort is not None and contract.effort.path in {"thinking_level", "effort"} and not getattr(model_config, "_managed_provider", None):
+    if not thinking_enabled and contract.effort is not None and contract.effort.path in {"thinking_level", "effort"} and not _saved_profile(model_config):
         settings.pop(contract.effort.path, None)
         return
     if contract.effort is not None and requested_reasoning_effort is not None and not codex_handles_generic_effort:
@@ -627,7 +627,11 @@ def _apply_openai_responses_api_default(model_class: type, model_settings_from_c
     )
 
 
-def _model_class(use: str) -> type[BaseChatModel]:
+def _saved_profile(model_config) -> bool:
+    return bool(getattr(model_config, "_managed_provider", None) or getattr(model_config, "_moved_profile", False))
+
+
+def _model_class(use: str, *, saved: bool = False) -> type[BaseChatModel]:
     """The class a profile's ``use`` names, with DeerFlow's guarded client in place of the plain one."""
     model_class = resolve_class(use, BaseChatModel)
     if model_class is ChatOpenAI:
@@ -639,6 +643,20 @@ def _model_class(use: str) -> type[BaseChatModel]:
 
         if model_class is ChatDeepSeek:
             model_class = GuardedChatDeepSeek
+    if not saved and use == "langchain_anthropic:ChatAnthropic":
+        from langchain_anthropic import ChatAnthropic
+
+        from deerflow.models.anthropic import FilteredChatAnthropic
+
+        if model_class is ChatAnthropic:
+            model_class = FilteredChatAnthropic
+    if not saved and use == "langchain_google_genai:ChatGoogleGenerativeAI":
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
+        from deerflow.models.gemini import FilteredGemini
+
+        if model_class is ChatGoogleGenerativeAI:
+            model_class = FilteredGemini
     return model_class
 
 
@@ -804,7 +822,7 @@ def create_chat_model(
 
         window = model_config.context_window
         return UnansweredChatModel(cls=held.cls, entry=name, profile={"max_input_tokens": window} if window else None)
-    model_class = _model_class(model_config.use)
+    model_class = _model_class(model_config.use, saved=_saved_profile(model_config))
     model_settings_from_config = _profile_settings(model_config)
     # Layer per-caller sampling overrides (e.g. a custom agent's temperature /
     # max_tokens) on top of the profile. Ignore None so an unset override never
@@ -836,6 +854,9 @@ def create_chat_model(
     # all land here, so required thinking, unsupported thinking and restricted
     # effort vocabularies are enforced in exactly one place.
     contract = resolve_reasoning_contract(model_config)
+    # A model can require thinking while a caller asks for no effort.
+    # Keep that request separate from the effective thinking policy.
+    requested_thinking = thinking_enabled
     # Codex's legacy/default-path adapter writes the generic constructor key.
     # A declared custom path takes precedence even for a Codex subclass.
     codex_handles_generic_effort = is_codex_model and (contract.source == "legacy" or contract.effort is None or contract.effort.path == "reasoning_effort")
@@ -953,20 +974,12 @@ def create_chat_model(
         from deerflow.models.gemini import GeminiToolIdsChatModel
 
         model_class = GeminiToolIdsChatModel
+    from deerflow.models.sampling import wire_options
+
     omitted = frozenset((model_config.model_extra or {}).get("leaves_out", ()))
-    if omitted:
-        from deerflow.models.sampling import without_sampling
-
-        effective_model_settings = without_sampling(effective_model_settings, omitted)
-        if model_config.use == "langchain_anthropic:ChatAnthropic":
-            from deerflow.models.anthropic import FilteredChatAnthropic
-
-            model_class = FilteredChatAnthropic
-        elif _is_google(model_class):
-            from deerflow.models.gemini import FilteredGemini
-
-            if not issubclass(model_class, FilteredGemini):
-                model_class = FilteredGemini
+    if not requested_thinking and contract.effort and contract.effort.path in {"effort", "thinking_level"} and not _saved_profile(model_config):
+        omitted = omitted.union({contract.effort.path})
+    effective_model_settings = wire_options(effective_model_settings, omitted)
     # LangChain promotes recognized model_kwargs by popping them. Do not
     # mutate mappings that callers may reuse when binding a different route.
     nested = effective_model_settings.get("model_kwargs")
@@ -1000,7 +1013,7 @@ def create_chat_model(
         raise ValueError("This model could not be built") from None
 
     if omitted:
-        model_instance._omitted_sampling = omitted
+        model_instance._omitted_options = omitted
     if sampling_defaults and isinstance(model_instance, GuardedChatOpenAI):
         model_instance.defer_sampling_defaults(sampling_defaults)
 

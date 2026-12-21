@@ -154,6 +154,7 @@ class ModelConfig(BaseModel):
     """Config section for a model"""
 
     _managed_provider: str | None = PrivateAttr(default=None)
+    _moved_profile: bool = PrivateAttr(default=False)
 
     name: str = Field(..., description="Unique name for the model")
     request_admission: RequestAdmissionConfig | None = Field(default=None, description="Opt-in process-local RPM pacing. Changing an active group's policy requires a process restart.")

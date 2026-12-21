@@ -543,6 +543,10 @@ def _merge(base: AppConfig, snapshot: Held, states: States = NO_STATES, choices:
                     data["aliases"] = list(row.template.aliases)
             built.append(ModelConfig.model_validate(data))
             if key is not None:
+                # Preserve the original adapter only for the saved entry,
+                # never for a relay or a replacement from the lists.
+                if row.name in named_rows and any(item.name == row.name for item in key.named):
+                    built[-1]._moved_profile = True
                 entry_keys[name] = key.id
             if position:
                 key_rows[name] = row.name
