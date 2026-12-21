@@ -106,9 +106,7 @@ async def test_a_settings_value_is_compared_under_the_states_lock_before_a_state
 async def test_a_settings_value_is_compared_under_the_states_lock_before_a_note_is_written(sessions, monkeypatch):
     live(monkeypatch, "value-one")
 
-    noted = await while_states_locked(
-        sessions, lambda: live(monkeypatch, "value-two"), state_store.note(sessions, configured("value-one"), SETTING, model="model-one", provider="openai", status=403, code="forbidden")
-    )
+    noted = await while_states_locked(sessions, lambda: live(monkeypatch, "value-two"), state_store.note(sessions, configured("value-one"), SETTING, model="model-one", provider="openai", status=403, code="forbidden"))
 
     assert noted is False
     assert await rows(sessions, ModelKeyNote) == []
