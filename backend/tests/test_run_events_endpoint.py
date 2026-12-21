@@ -198,6 +198,51 @@ async def test_a_person_reads_no_client_class_and_no_stored_words_of_a_failed_ca
     assert (older["content"], current["metadata"]["error_type"]) == (words, "ChatExampleCorpError")
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("role", ["user", "admin"])
+async def test_a_person_reads_a_runs_error_by_fixed_words_alone(monkeypatch, role):
+    """``run.error`` holds ``str(error)`` and the error's class for any error but the model handler's.
+
+    An earlier release wrote a model error that escaped the run so, the provider's words with it; any
+    other error is written so still. A person reads fixed words; the handler's own row, a class and
+    the model its sentence names, reads as it is; an administrator's session reads every row as stored.
+    """
+    from app.gateway.routers import thread_runs
+
+    words = "Error code: 401 - Incorrect API key provided: sk-proj-stand-in-4417."
+    escaped = {"seq": 1, "event_type": "run.error", "category": "error", "content": words, "metadata": {"error_type": "ExampleCorpAuthenticationError"}}
+    other = {"seq": 2, "event_type": "run.error", "category": "error", "content": "could not read /srv/example/settings.yaml", "metadata": {"error_type": "FileNotFoundError"}}
+    handled = {"seq": 3, "event_type": "run.error", "category": "error", "content": "rejected_request", "metadata": {"error_type": "ModelCallFailed", "model": "large"}}
+    bare = {"seq": 4, "event_type": "run.error", "category": "error", "content": words, "metadata": None}
+
+    class FakeStore:
+        async def list_events(self, thread_id, run_id, *, event_types=None, task_id=None, limit=500, after_seq=None, user_id=None):
+            return [escaped, other, handled, bare]
+
+    class FakeRequest:
+        app = SimpleNamespace(state=SimpleNamespace(run_event_store=FakeStore()))
+        state = SimpleNamespace(auth_source=None, user=SimpleNamespace(id="owner-1", system_role=role))
+        _deerflow_test_bypass_auth = True
+        cookies: dict = {}
+        headers: dict = {}
+
+    monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: SimpleNamespace(models=[], row_of=lambda name: name))
+
+    events = await thread_runs.list_run_events(thread_id="t1", run_id="r1", request=FakeRequest(), event_types=None, task_id=None, limit=500, after_seq=None)
+
+    if role == "admin":
+        assert events == [escaped, other, handled, bare]
+        return
+    assert [(event["content"], event["metadata"]) for event in events] == [
+        ("run_failed", {"error_type": "run_failure"}),
+        ("run_failed", {"error_type": "run_failure"}),
+        ("rejected_request", {"error_type": "ModelCallFailed", "model": "large"}),
+        ("run_failed", {"error_type": "run_failure"}),
+    ]
+    assert "sk-proj" not in repr(events) and "ExampleCorp" not in repr(events) and "/srv/" not in repr(events)
+    assert escaped["content"] == words
+
+
 def test_a_model_id_two_rows_call_names_no_row_to_a_person():
     """Two rows whose entries send the same model id: which one failed cannot be told, so ``model`` is left out."""
     from deerflow.models.call_failures import person_view_of_run_events

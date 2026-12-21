@@ -333,6 +333,8 @@ def person_view_of_run_events(events: Iterable[Any], app_config: Any) -> list[An
             names.setdefault(model, set()).add(row)
     viewed = []
     for event in events:
+        if isinstance(event, dict) and event.get("event_type") == "run.error":
+            event = _person_view_of_run_error(event)
         if isinstance(event, dict) and event.get("event_type") == "llm.error":
             content = event.get("content") if isinstance(event.get("content"), str) and event.get("content") in CLASSES else "did_not_answer"
             event = {**event, "content": content}
@@ -349,6 +351,24 @@ def person_view_of_run_events(events: Iterable[Any], app_config: Any) -> list[An
                 event["metadata"] = metadata
         viewed.append(event)
     return viewed
+
+
+# What a person reads of a run's error that the model handler did not write.
+RUN_FAILED = "run_failed"
+RUN_FAILURE_TYPE = "run_failure"
+
+
+def _person_view_of_run_error(event: dict) -> dict:
+    """A ``run.error`` as a person reads it: the model handler's own row as written, any other by fixed words.
+
+    The handler's row holds a class and the model its sentence names (``RUN_ERROR_TYPE``). Any
+    other holds ``str(error)`` and the error's class: a model error an earlier release let escape
+    the run kept the provider's words there, and an error of the code around a run still does.
+    """
+    stored = event.get("metadata")
+    if isinstance(stored, dict) and stored.get("error_type") == RUN_ERROR_TYPE and event.get("content") in CLASSES:
+        return event
+    return {**event, "content": RUN_FAILED, "metadata": {"error_type": RUN_FAILURE_TYPE}}
 
 
 # DeerFlow's own handler wrote a failure it could not classify as this, then the error's text.

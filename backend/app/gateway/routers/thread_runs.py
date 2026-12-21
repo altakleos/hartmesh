@@ -2260,8 +2260,8 @@ async def list_run_events(
         else event
         for event in events
     ]
-    if any(isinstance(event, dict) and event.get("event_type") == "llm.error" for event in events) and not await is_admin_user(request):
-        # Only an administrator's own session reads which model provider a failed call went to.
+    if any(isinstance(event, dict) and event.get("event_type") in {"llm.error", "run.error"} for event in events) and not await is_admin_user(request):
+        # Only an administrator's own session reads which model provider a failed call went to, or an error's own words.
         from deerflow.config.app_config import get_app_config
         from deerflow.models.call_failures import person_view_of_run_events
 
