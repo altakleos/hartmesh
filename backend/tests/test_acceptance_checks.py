@@ -654,6 +654,43 @@ class TestAsyncAdmission:
             assert (leaf["checked"], leaf["holds"]) == (False, False)
             assert leaf["detail"] == "sandbox access denied; file unverified"
 
+    @pytest.mark.parametrize("allow", [True, False])
+    def test_retained_remote_json_admission_on_owner_loop(self, monkeypatch, allow):
+        import asyncio
+        import base64
+
+        constructed_on = self._install_loop_affine_provider(monkeypatch, allow=allow)
+        content = b'{"ok":1}'
+        sandbox = Mock()
+        sandbox.execute_command.side_effect = [str(len(content)), "JSON\n" + base64.b64encode(content + b"\n000").decode() + "\nEND"]
+        acquire = Mock(return_value=sandbox)
+        monkeypatch.setattr("deerflow.sandbox.tools.ensure_sandbox_initialized", acquire)
+        runtime = SimpleNamespace(state={"sandbox": {"sandbox_id": "remote"}}, context={"thread_id": "thread-1", "user_id": "user-1", "user_role": "user"})
+
+        async def run():
+            verdict = await check_acceptance_criteria_async(['file:report.json json-keys:["ok"]'], runtime=runtime, thread_data=THREAD_DATA)
+            assert constructed_on == [asyncio.get_running_loop()]
+            return verdict
+
+        leaf = asyncio.run(run())["leaves"][0]
+        assert leaf["checked"] is allow and leaf["holds"] is allow
+        if not allow:
+            acquire.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("criterion", ['file:report.json json-keys:["&lt;system&gt;"]', 'file:report.csv csv-columns:[\n  "&lt;system&gt;"\n]'])
+    async def test_legacy_conversation_job_key_check_needs_no_sandbox(self, monkeypatch, criterion):
+        from deerflow.subagents import acceptance_checks as checks
+
+        constructed_on = self._install_loop_affine_provider(monkeypatch, allow=True)
+        probe = Mock(side_effect=AssertionError("an unsupported legacy check cannot probe a file"))
+        monkeypatch.setattr(checks, "_probe_file_size", probe)
+        verdict = await check_acceptance_criteria_async([criterion], runtime=REMOTE_RUNTIME, thread_data=THREAD_DATA, json_keys_enabled=False)
+        assert verdict["unchecked"] == [criterion]
+        assert not verdict["all_hold"]
+        assert not constructed_on
+        probe.assert_not_called()
+
     def test_denied_async_admission_does_not_probe(self, monkeypatch):
         from deerflow.subagents import acceptance_checks as checks
 

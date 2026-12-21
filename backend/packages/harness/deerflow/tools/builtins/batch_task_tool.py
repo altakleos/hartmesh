@@ -187,6 +187,8 @@ async def batch_task(
     JSON deliverables can opt into ``file:<path> json-valid``: validate complete UTF-8
     JSON syntax up to 50,000 bytes, rejecting NaN/Infinity. Oversize files or incomplete
     reads return UNVERIFIED. No schema or business validation is performed.
+    Use ``file:<path> json-keys:["summary","expectations"]`` for exact top-level
+    names under the same limits. Extra keys and any values are allowed.
 
     Args:
         title: Short batch name shown to the user.

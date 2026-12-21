@@ -336,15 +336,37 @@ Reads are capped at 50,001 bytes to detect oversize content. Remote results are 
 for a completion marker, the read exit code, and the probed size. Remote providers lacking
 the required probe tools leave the result unverified rather than falling back to full-content
 reads. Concurrent writes of the same size do not yield an atomic snapshot.
-Local checks recheck sandbox authorization before reading content; revoked permissions return
-`UNVERIFIED` without revealing existence.
+Ordinary asynchronous tasks and batches authorize sandbox access once per checklist,
+including when a remote sandbox is already attached. Denial prevents file probes.
+An ordinary task reports the file as `UNVERIFIED`. A batch denied before acquiring
+a sandbox records no acceptance verdict. Direct synchronous local checks also
+recheck permission before opening the file.
 Remote probes report missing files only with a searchable ancestor and in-scope canonical path;
 inaccessible directories remain `UNVERIFIED`. UTF-8 BOMs are rejected. Top-level scalars,
 duplicate keys, and syntactically valid large numbers can pass, without validating schemas,
-fields, or business semantics. Other file criteria keep their syntax and scope, and `.json` files are not
+fields, or business semantics. Files ending in `.json` are not
 checked automatically. This criterion standardizes verdicts, path boundaries, and read limits
 instead of requiring ad hoc bash/Python checks, and makes insufficient evidence explicit.
 Execution completion status and automatic retry policy are unchanged.
+
+To require specific fields, use
+`file:../outputs/grading.json json-keys:["summary","expectations"]` with
+`task` or `batch_task`. Names must match top-level keys exactly, including
+case and whitespace. A dot is part of the name. Extra keys and any values,
+including `null`, are allowed. Missing keys and non-object roots return
+`does not hold`. Supply a nonempty JSON array of unique, nonempty strings
+that can be encoded as UTF-8. An invalid list returns `UNVERIFIED`.
+Names containing control tags or input boundaries use JSON escapes in
+the stored list so they still match literally. Keep the criterion within
+500 characters after escaping. A longer file criterion or a path changed
+by control-tag filtering stays unverified. The parser reserves whitespace
+followed by `json-keys:` or `csv-columns:` inside file criteria, so avoid
+these sequences in filenames. A JSON key list can span lines. Keep the
+CSV column list on one line as before. The same read limits apply.
+
+Batches queued before this feature keep JSON key requirements unverified.
+Older records may have lost the original spelling. Other checks on those
+items still run. New batches record the name format at submission.
 
 Content-less sub-agent final messages report `No response generated` instead of the literal text `None`. A content-less provider-error fallback reports its structured error detail when available.
 
