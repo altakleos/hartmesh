@@ -64,7 +64,8 @@ jobs:
 
     services:
       postgres:
-        image: postgres:17-alpine
+        # postgres:17-alpine, copied from Docker Hub; see .github/ci-image-copies.txt.
+        image: ghcr.io/altakleos/hartmesh-ci-images@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

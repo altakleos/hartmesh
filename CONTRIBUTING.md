@@ -514,6 +514,15 @@ apt's locks and finishes any package setup apt was interrupted in. Only the
 install is tried again, never a test, and an install that keeps failing still
 fails the job.
 
+CI's service containers and the images its workflows pull by name use copies
+of Docker Hub images in `ghcr.io/altakleos/hartmesh-ci-images`, pinned by the
+digests in `.github/ci-image-copies.txt`. Docker builds, the Compose bundle
+and the Docker acceptance Compose files still pull from Docker Hub. The daily
+**CI image copies** workflow fails when a Docker Hub tag moves, after copying
+the new image, and says which line and pins to change in a PR. To give CI
+another official Docker Hub image, add its line in a PR and run that workflow
+on the PR's branch, which copies it.
+
 ### Test and diagnostics notes
 
 Offline benchmark script tests run with `cd backend && make test-benchmark`. The PR gate runs this suite for changes to the benchmark inputs, shared test infrastructure or backend implementation.
