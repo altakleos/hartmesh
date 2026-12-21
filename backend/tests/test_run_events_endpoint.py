@@ -157,6 +157,63 @@ async def test_a_failed_calls_provider_is_read_by_an_administrators_session_alon
     assert stored["metadata"] == {"caller": "lead_agent", "provider": "openai", "model": "model-a", "status_code": 429}
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("role", ["user", "admin"])
+async def test_a_person_reads_no_client_class_and_no_stored_words_of_a_failed_call(monkeypatch, role):
+    """``error_type`` is the client's exception class, which can name a company; an older row's content is the error's own text.
+
+    A person reads a fixed word for each; an administrator's session and the stored events keep them.
+    """
+    from app.gateway.routers import thread_runs
+
+    words = "Incorrect API key provided: sk-proj-stand-in-4417. You can find your API key at the company's page."
+    # Written before failed calls were stored by their class: the error's text, and no metadata at all.
+    older = {"seq": 1, "event_type": "llm.error", "content": words, "metadata": None}
+    current = {"seq": 2, "event_type": "llm.error", "content": "key_refused", "metadata": {"caller": "lead_agent", "error_type": "ChatExampleCorpError", "status_code": 401}}
+    older_with_metadata = {"seq": 3, "event_type": "llm.error", "content": words, "metadata": {"error_type": "ExampleCorpAPIError"}}
+
+    class FakeStore:
+        async def list_events(self, thread_id, run_id, *, event_types=None, task_id=None, limit=500, after_seq=None, user_id=None):
+            return [older, current, older_with_metadata]
+
+    class FakeRequest:
+        app = SimpleNamespace(state=SimpleNamespace(run_event_store=FakeStore()))
+        state = SimpleNamespace(auth_source=None, user=SimpleNamespace(id="owner-1", system_role=role))
+        _deerflow_test_bypass_auth = True
+        cookies: dict = {}
+        headers: dict = {}
+
+    monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: SimpleNamespace(models=[], row_of=lambda name: name))
+
+    events = await thread_runs.list_run_events(thread_id="t1", run_id="r1", request=FakeRequest(), event_types=None, task_id=None, limit=500, after_seq=None)
+
+    if role == "admin":
+        assert [(event["content"], event["metadata"]) for event in events] == [(words, None), ("key_refused", current["metadata"]), (words, {"error_type": "ExampleCorpAPIError"})]
+        return
+    # The word the journal itself writes for a failure it cannot read.
+    assert [event["content"] for event in events] == ["did_not_answer", "key_refused", "did_not_answer"]
+    assert [event["metadata"] for event in events] == [None, {"caller": "lead_agent", "error_type": "model_failure", "status_code": 401}, {"error_type": "model_failure"}]
+    assert "sk-proj" not in repr(events) and "ExampleCorp" not in repr(events)
+    # The stored events are unchanged.
+    assert (older["content"], current["metadata"]["error_type"]) == (words, "ChatExampleCorpError")
+
+
+def test_a_model_id_two_rows_call_names_no_row_to_a_person():
+    """Two rows whose entries send the same model id: which one failed cannot be told, so ``model`` is left out."""
+    from deerflow.models.call_failures import person_view_of_run_events
+
+    entries = [SimpleNamespace(name="first", model="shared-id"), SimpleNamespace(name="first~key", model="shared-id"), SimpleNamespace(name="second", model="shared-id"), SimpleNamespace(name="own", model="own-id")]
+    config = SimpleNamespace(models=entries, row_of=lambda name: name.split("~")[0])
+    stored = [
+        {"event_type": "llm.error", "content": "limit_reached", "metadata": {"provider": "signed", "model": "shared-id"}},
+        {"event_type": "llm.error", "content": "limit_reached", "metadata": {"provider": "signed", "model": "own-id"}},
+    ]
+
+    viewed = person_view_of_run_events(stored, config)
+
+    assert [event["metadata"] for event in viewed] == [{}, {"model": "own"}]
+
+
 @pytest.mark.parametrize("run_id", ["run.1", "a%20b", "%2e%2e"])
 @pytest.mark.parametrize("route", ["events", "messages", "workspace-changes"])
 def test_run_scoped_reads_of_a_noncanonical_run_id_on_jsonl_match_the_memory_store(tmp_path, route, run_id):

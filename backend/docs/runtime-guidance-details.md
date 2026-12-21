@@ -535,11 +535,16 @@ person-view rules there.
 **Who reads a failed call, and the stand-in event** (`runtime/journal.py` and the
 Gateway's run events route): around each attempt the model handler also sets
 `call_failures.SAME_MODEL_NEXT` when the next place its findings leave after the
-called one is another of the called entry's row's keys, whichever row that is. `on_chat_model_start`
-keeps it; `on_llm_error` then writes `administrators_only: true` in the event's
-metadata. It is decided when written, so it holds whatever the next key does: when
+called one is another of the called entry's row's keys, whichever row that is: a
+reading that tells, from a failure, whether DeerFlow's loop moves on past it. `on_chat_model_start`
+keeps it; `on_llm_error` reads the failure with it and writes `administrators_only: true`
+in the event's metadata only when the call moves on. A failure that ends the call there
+(the asked model's own rejection, a refusal no sign explains) is the message's own and
+stays unmarked. It is decided when written, so it holds whatever the next key does: when
 that key fails too, the person still reads the row's last key's failure, not the
-earlier one. `person_view_of_run_events` leaves marked rows out of any session but an
+earlier one. `person_view_of_run_events` also gives `error_type` as `model_failure`
+(it holds the client's exception class) and a content that is not one of the five
+classes (an older row's error text) as `did_not_answer`. It leaves marked rows out of any session but an
 administrator's, after the store read (a page can hold fewer than `limit` rows;
 `after_seq` paging still works). Unmarked `llm.error` rows reach everyone in that view. The
 store keeps every row for the journal. Exports and transcripts read message events only.

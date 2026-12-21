@@ -800,10 +800,14 @@ chosen and which one replied, by the names people know, why, and the id of
 the reply's message; entries, keys, model providers and addresses stay out of
 it. A subagent's stand-in is recorded in its parent run's events too, with the
 subagent's `task_id`. The run's `llm.error` events hold one failed call each.
-A failure through one of a model's keys while another of its keys is next in
-line, chosen model or stand-in, carries `administrators_only`, and the run's event list gives it
+A failure through one of a model's keys that moves the call on to another of its
+keys, chosen model or stand-in, carries `administrators_only`, and the run's event list gives it
 to administrators alone: a model answered through its next key shows a person
-nothing of the key before. Other failures are listed to everyone. The Gateway
+nothing of the key before. A failure that ends the message there, such as the
+chosen model's own rejection or a refusal no sign explains, is listed to everyone,
+as are other failures. A session other than an administrator's reads `error_type`
+as `model_failure`, never the client's class name, and an event stored by an
+earlier release with the error's own text reads `did_not_answer`. The Gateway
 log and the stored journal keep every failure.
 
 What a run finds lasts until it ends, and its subagents read it too. A key
