@@ -58,7 +58,7 @@ ANSWER = "**Durable answer**"
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", ["text", "custom_text", "produced_file", "custom_file", "produced_album", "phase_one", "no_user_text", "no_user_custom_text", "no_user_uncertain"])
-async def test_actual_managed_turn_creates_once_and_delivers_only_verified_output(capture_environment, monkeypatch, tmp_path, case, *, managed_ingress=False, dialogue=None, inbound_file=False, mixed_file=False):
+async def test_actual_managed_turn_creates_once_and_delivers_only_verified_output(capture_environment, monkeypatch, tmp_path, case, *, managed_ingress=False, dialogue=None, inbound_file=False, mixed_file=False, service=None):
     e = capture_environment
     async with e.engine.begin() as connection:
         if e.dialect == "sqlite":
@@ -91,6 +91,8 @@ async def test_actual_managed_turn_creates_once_and_delivers_only_verified_outpu
             assert confined
             await asyncio.to_thread(FileAgentStore().create, target, {"name": target, "memory_enabled": False}, "Synthetic custom configuration", user_id=OWNER)
         tools = []
+        if service is not None:
+            tools = [service.tool]
         if dialogue is not None:
             from deerflow.tools.builtins.clarification_tool import ask_clarification_tool
 
@@ -98,6 +100,8 @@ async def test_actual_managed_turn_creates_once_and_delivers_only_verified_outpu
         assembly, _built, model = await asyncio.to_thread(assemble_offline, monkeypatch, custom=custom, tools=tools)
         assert assembly.inventory_profile is not None and services.run_agent is run_agent
         model.responses = [AIMessage(ANSWER)]
+        if service is not None:
+            model.responses = service.responses
         if dialogue is not None:
             args = {"question": "Choose a value", "options": ["First", "Second"]}
             if dialogue == "form":
@@ -139,6 +143,10 @@ async def test_actual_managed_turn_creates_once_and_delivers_only_verified_outpu
         app.include_router(threads.router)
         app.include_router(thread_runs.router)
         app.include_router(run_output.router, prefix="/api/threads")
+        if service is not None:
+            from app.gateway.routers import service_questions
+
+            app.include_router(service_questions.router)
         if produced_file:
             from app.gateway.routers import artifacts
 
@@ -248,7 +256,7 @@ async def test_actual_managed_turn_creates_once_and_delivers_only_verified_outpu
                 return await actual_ingest(service, chunks, **kwargs)
 
             monkeypatch.setattr(ThreadUploadIngestionService, "ingest_chunks", ingest_under_its_charge)
-        if dialogue is not None or produced_file:
+        if dialogue is not None or produced_file or service is not None:
             supervisor.outbox.clock = boot.clock.now
         supervisor.app, supervisor.authority, supervisor._app_config = app, live.authority, configured
         supervisor.thread_client = owner
@@ -279,7 +287,10 @@ async def test_actual_managed_turn_creates_once_and_delivers_only_verified_outpu
             nonlocal thread_id
             messages = args[0] if args else kwargs["messages"]
             model_inputs.extend(message for message in messages if message.type == "human" and "channel_turn_id" in message.additional_kwargs)
-            if managed_ingress:
+            if service is not None:
+                # Includes the web run, which has no active bot turn.
+                service.history.append(list(messages))
+            elif managed_ingress:
                 # The actual controller has reserved the original publication
                 # before its bus handoff can enter this real model callback.
                 active_turn = next(iter(supervisor.turns._turns.values()))
@@ -386,6 +397,9 @@ async def test_actual_managed_turn_creates_once_and_delivers_only_verified_outpu
                 assert not owner.closed and supervisor._subscribed
                 model_release.set()
             await asyncio.wait_for(final.wait(), 15)
+            if service is not None:
+                await service.finish(SimpleNamespace(e=e, boot=boot, supervisor=supervisor, channel=channel, link=link, record=record, first=active_turn))
+                return
             if dialogue is not None:
                 await _complete_actual_human_input_dialogue(
                     SimpleNamespace(
