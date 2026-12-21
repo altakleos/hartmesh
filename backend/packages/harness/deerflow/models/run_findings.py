@@ -31,6 +31,7 @@ MAX_TRACKED_RUNS = 64
 MAX_RELEASED_RUNS = 1024
 # How many times one run keeps that another model answered for the one asked.
 MAX_STAND_INS = 256
+MAX_ANSWERS = 256
 CONTEXT_KEY = "__deerflow_run_findings"
 
 logger = logging.getLogger(__name__)
@@ -54,6 +55,11 @@ class RunFindings:
     stand_ins: list[dict[str, Any]] = field(default_factory=list)
     _given_up: set[tuple[str, str]] = field(default_factory=set, repr=False)
     _stand_ins_full: bool = field(default=False, repr=False)
+    _answers_full: bool = field(default=False, repr=False)
+    answers: list[dict[str, Any]] = field(default_factory=list, repr=False)
+    previous_model: tuple[str, str] | None = None
+    _asked: str | None = None
+    _labels: dict[str, str | None] = field(default_factory=dict, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def found_key(self, key: Any, cls: str) -> None:
@@ -97,7 +103,50 @@ class RunFindings:
         with self._lock:
             return self.asked_left.get(row) if row is not None else None
 
-    def stood_in(self, asked: str, answered: str, reason: str, *, not_offered: bool, subagent: bool) -> None:
+    def requested(self, name: str, label: str | None) -> None:
+        with self._lock:
+            if self._asked is None:
+                self._asked = name
+                self._labels[name] = label
+
+    def answered_by(self, message_id: str, row: str, display_name: str, model_provider: str | None, key_kind: str, *, subagent: bool) -> None:
+        from datetime import UTC, datetime
+
+        with self._lock:
+            if len(self.answers) >= MAX_ANSWERS:
+                if not self._answers_full:
+                    self._answers_full = True
+                    logger.warning("Run answer limit reached (%d)", MAX_ANSWERS)
+                return
+            self._labels[row] = display_name
+            self.answers.append(dict(message_id=message_id, row=row, display_name=display_name, subagent=subagent, model_provider=model_provider, at=datetime.now(UTC), key_kind=key_kind))
+
+    def completion(self, rows: dict, config: Any) -> dict:
+        """Freeze both projections under one lock before the worker releases this run."""
+        with self._lock:
+            labels = dict(self._labels)
+            stand_ins = [dict(item) for item in self.stand_ins]
+            answers = [dict(item) for item in self.answers]
+            asked = self._asked
+
+        if asked is None and not (rows or answers or stand_ins):
+            return {}
+        if stand_ins and callable(getattr(config, "row_infos", None)):
+            for info in config.row_infos():
+                labels.setdefault(info.name, info.display_name or info.name)
+
+        def describe(name):
+            return {"name": name, "display_name": labels.get(name)}
+
+        for entry in stand_ins:
+            for field_name in ("asked", "answered", "default"):
+                if field_name in entry:
+                    entry[field_name] = describe(entry[field_name])
+        for answer in answers:
+            rows.setdefault(answer["row"], dict(display_name=answer["display_name"], input_tokens=0, output_tokens=0, total_tokens=0))
+        return {"model_record": {"asked": describe(asked), "stand_ins": stand_ins, "rows": rows}, "model_answers": answers}
+
+    def stood_in(self, asked: str, answered: str, reason: str, *, not_offered: bool, subagent: bool, default: str | None = None, default_label: str | None = None, pictures_left_out: bool = False) -> None:
         """Another model, *answered*, answered for *asked*, for *reason*; past the bound, nothing more is kept."""
         with self._lock:
             if len(self.stand_ins) >= MAX_STAND_INS:
@@ -105,7 +154,14 @@ class RunFindings:
                     self._stand_ins_full = True
                     logger.warning("A run kept %d models answering for another; later ones are not kept.", MAX_STAND_INS)
                 return
-            self.stand_ins.append({"asked": asked, "answered": answered, "reason": reason, "not_offered": not_offered, "subagent": subagent})
+            entry = {"asked": asked, "answered": answered, "reason": reason, "not_offered": not_offered, "subagent": subagent}
+            if default:
+                entry["default"] = default
+                if default_label:
+                    self._labels[default] = default_label
+            if pictures_left_out:
+                entry["pictures_left_out"] = True
+            self.stand_ins.append(entry)
 
     def ruled_out(self, key: Any, model: str) -> str | None:
         """The class that keeps a call through *key* to *model* from being made, if any."""
@@ -172,6 +228,18 @@ def reading(run_id: str | None) -> Iterator[None]:
             _reading[run_id] -= 1
             if _reading[run_id] <= 0:
                 del _reading[run_id]
+
+
+def model_completion(run_id: str, journal: Any, config: Any) -> dict:
+    with _registry_lock:
+        findings = _registry.get(run_id)
+    read_usage = getattr(journal, "row_usage", None)
+    rows = read_usage() if read_usage else {}
+    if not isinstance(rows, dict):
+        rows = {}
+    if findings is None and not rows:
+        return {}
+    return (findings or RunFindings()).completion(rows, config)
 
 
 def release_findings(run_id: str | None) -> None:

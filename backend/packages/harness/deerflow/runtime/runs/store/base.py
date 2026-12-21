@@ -130,6 +130,14 @@ class RunStore(abc.ABC):
     supports_output_receipts: bool = False
     supports_output_inventory: bool = False
 
+    async def last_model_label(self, row: str) -> str | None:
+        """Look up a historical display label without consulting today's configuration."""
+        return None
+
+    async def answer_history(self, run_ids: list[str]) -> dict[str, list[dict]]:
+        """Restricted answer details for already-authorized runs."""
+        return {}
+
     async def finalize_owned(
         self,
         run_id: str,
@@ -364,6 +372,8 @@ class RunStore(abc.ABC):
         subagent_tokens: int = 0,
         middleware_tokens: int = 0,
         token_usage_by_model: dict[str, dict[str, int]] | None = None,
+        model_record: dict | None = None,
+        model_answers: list[dict] | None = None,
         message_count: int = 0,
         last_ai_message: str | None = None,
         first_human_message: str | None = None,

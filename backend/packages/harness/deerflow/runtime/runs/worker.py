@@ -923,6 +923,7 @@ class RunContext:
     agent_runs: Any | None = field(default=None)
     scheduler_capability: SchedulerRunCapability | None = field(default=None)
     agent_mcp_authority: Any | None = field(default=None)
+    previous_model: tuple[str, str] | None = None
     # Server-selected occurrence identity. Metadata alone never activates a goal.
     scheduled_task_runtime: Mapping[str, Any] | None = field(default=None)
     # Host-only preflight under durable run ownership; failures reject execution.
@@ -2206,6 +2207,10 @@ async def _run_agent(
             scheduler_capability=ctx.scheduler_capability,
             agent_mcp_authority=ctx.agent_mcp_authority,
         )
+        if getattr(ctx, "previous_model", None):
+            from deerflow.models.run_findings import findings_for
+
+            findings_for(run_id).previous_model = ctx.previous_model
         register_sandbox_prewarm_cleanup(runtime_ctx)
         # Bind every checkpoint produced by this run to the effective agent
         # identity that produced its state. Manual compaction uses only this
@@ -3131,7 +3136,9 @@ async def _run_agent(
                         try:
                             # Persist token usage + convenience fields to RunStore
                             completion_data = completion_data or journal.get_completion_data()
-                            await run_manager.update_run_completion(run_id, status=record.status.value, **completion_data)
+                            from deerflow.models.run_findings import model_completion
+
+                            await run_manager.update_run_completion(run_id, status=record.status.value, **completion_data, **model_completion(run_id, journal, ctx.app_config))
                         except Exception:
                             logger.warning("Failed to persist run completion for %s (non-fatal)", run_id, exc_info=True)
 

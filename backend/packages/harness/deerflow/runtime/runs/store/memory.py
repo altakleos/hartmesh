@@ -67,6 +67,7 @@ class MemoryRunStore(RunStore):
 
     def __init__(self) -> None:
         self._runs: dict[str, dict[str, Any]] = {}
+        self._answer_details: dict[str, list[dict]] = {}
         self._change_seq = 0
         # Secondary index: thread_id -> insertion-ordered run_id set (a dict is
         # used as an ordered set), maintained in lockstep with ``_runs`` so
@@ -80,6 +81,7 @@ class MemoryRunStore(RunStore):
 
     def _unindex_run(self, run_id: str, thread_id: str) -> None:
         """Drop *run_id* from the *thread_id* bucket, removing the bucket when empty."""
+        self._answer_details.pop(run_id, None)
         bucket = self._runs_by_thread.get(thread_id)
         if bucket is not None:
             bucket.pop(run_id, None)
@@ -146,6 +148,7 @@ class MemoryRunStore(RunStore):
             "cancel_action": existing.get("cancel_action") if existing else None,
             "cancel_requested_at": existing.get("cancel_requested_at") if existing else None,
             "run_inputs": copy.deepcopy(existing.get("run_inputs")) if existing else None,
+            **({"model_record": existing["model_record"]} if existing and "model_record" in existing and existing["thread_id"] == thread_id else {}),
         }
         # Move membership only after the replacement snapshot was built; a
         # failed copy must leave the prior row and its index intact.
@@ -321,6 +324,15 @@ class MemoryRunStore(RunStore):
             removed += 1
         return removed
 
+    async def last_model_label(self, row: str) -> str | None:
+        matches = (item for items in self._answer_details.values() for item in items if item["row"] == row)
+        latest = max(matches, key=lambda item: item.get("at") or datetime.min.replace(tzinfo=UTC), default=None)
+        return latest["display_name"] if latest else None
+
+    async def answer_history(self, run_ids: list[str]) -> dict[str, list[dict]]:
+        fields = ("message_id", "row", "key_kind", "model_provider")
+        return {rid: [{k: answer[k] for k in fields} for answer in self._answer_details[rid]] for rid in run_ids if rid in self._answer_details}
+
     async def update_run_completion(self, run_id, *, status, require_terminal=False, owner_worker_id=None, **kwargs):
         run = self._runs.get(run_id)
         if run is None:
@@ -334,6 +346,9 @@ class MemoryRunStore(RunStore):
         if current_status not in allowed_sources:
             return False
         run["status"] = status
+        answers = kwargs.pop("model_answers", None)
+        if kwargs.get("model_record") is not None:
+            self._answer_details[run_id] = copy.deepcopy(answers or [])
         for key, value in kwargs.items():
             if require_terminal and key in ("error", "stop_reason", "goal_verdict"):
                 continue

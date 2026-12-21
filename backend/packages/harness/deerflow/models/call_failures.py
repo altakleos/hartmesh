@@ -59,6 +59,7 @@ RETRIED_4XX = frozenset({408, 409, 425, 429})
 # The model provider of the entry the product's handler is calling, set around each attempt, so the
 # run's journal reads a failed call by that entry's signs. Kept in the process: model metadata
 # would ride the messages stream and tell a person which key's provider answered.
+CALLED_ROW: ContextVar[tuple[str, str] | None] = ContextVar("deerflow_called_row", default=None)
 CALLED_PROVIDER: ContextVar[str | None] = ContextVar("deerflow_called_model_provider", default=None)
 # Set beside it while the next place in line after the called one is another of that model's keys,
 # for any model of the line: given the call's failure, whether the call moves on (to that key) rather

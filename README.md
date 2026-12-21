@@ -568,6 +568,10 @@ their unsupported test before editing. If the selected model disappears, chat
 selects the agent's available default or the first available model; an empty list
 keeps the draft and prevents sending until a model is available.
 
+Run details now identify the models used and their token counts. Administrators
+can also see which provider handled each response and whether it used a company
+or provider key. The key itself stays private.
+
 Deleting a conversation from its sidebar menu asks for confirmation before
 removing its messages and workspace files. A failed deletion keeps the dialog
 open for retry. Copies already kept in My Files or Shared are independent of

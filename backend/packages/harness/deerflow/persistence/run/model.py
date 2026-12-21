@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Index, Integer, String, Text, UniqueConstraint, false, text
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Index, Integer, String, Text, UniqueConstraint, false, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from deerflow.persistence.base import Base
@@ -25,6 +25,7 @@ class RunRow(Base):
     idempotency_request_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     model_name: Mapped[str | None] = mapped_column(String(128))
+    model_record: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     multitask_strategy: Mapped[str] = mapped_column(String(20), default="reject")
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
     kwargs_json: Mapped[dict] = mapped_column(JSON, default=dict)
@@ -103,6 +104,24 @@ class RunRow(Base):
             postgresql_where=text("status IN ('pending', 'running')"),
         ),
     )
+
+
+class RunModelAnswerRow(Base):
+    """Restricted call details. Lifecycle and locking follow the parent run."""
+
+    __tablename__ = "run_model_answers"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    run_id: Mapped[str] = mapped_column(String(64), index=True)
+    user_id: Mapped[str | None] = mapped_column(String(64))
+    row: Mapped[str] = mapped_column(Text)
+    display_name: Mapped[str] = mapped_column(Text)
+    message_id: Mapped[str] = mapped_column(Text)
+    model_provider: Mapped[str | None] = mapped_column(Text)
+    key_kind: Mapped[str] = mapped_column(String(16))
+    subagent: Mapped[bool] = mapped_column(Boolean)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    # Bound the PostgreSQL index entry without truncating the stored name.
+    __table_args__ = (Index("ix_run_model_answers_row_at", func.substr(row, 1, 255), "at"),)
 
 
 class RunProducerPolicyRow(Base):

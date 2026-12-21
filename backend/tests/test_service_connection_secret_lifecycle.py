@@ -25,7 +25,8 @@ from app.connections.service import _raw_extensions
 from app.gateway.auth.accounts import AccountsCommand
 from deerflow.agent_instances import connection_tools, connections
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, ConnectionOrigin
-from deerflow.config.extensions_config import atomic_write_extensions_config
+from deerflow.config.app_config import reset_app_config
+from deerflow.config.extensions_config import atomic_write_extensions_config, reset_extensions_config
 from deerflow.mcp import service_connections as runtime
 from deerflow.mcp.user_config import user_mcp_config_path
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
@@ -113,7 +114,18 @@ async def synth_receipts(world, monkeypatch):
     return json.dumps(events, default=str).encode()
 
 
+@pytest.fixture
+def temporary_gateway_config():
+    # Both loaders cache the rendered files beyond the environment overrides.
+    reset_app_config()
+    reset_extensions_config()
+    yield
+    reset_app_config()
+    reset_extensions_config()
+
+
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("temporary_gateway_config")
 async def test_debug_lifecycle_keeps_credentials_out_of_storage_and_output(world, connected, render_config, tmp_path, monkeypatch, caplog):
     canaries = defaultdict(set)
     surfaces = {}

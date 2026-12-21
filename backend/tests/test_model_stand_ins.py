@@ -312,8 +312,8 @@ def test_another_model_answers_and_the_run_says_which(places):
     (event,) = streamed(ran, "llm.stand_in")
     (record,) = stored(ran, "llm.stand_in")
     assert record["category"] == "trace"
-    assert record["content"] == {key: event[key] for key in ("asked", "answered", "reason", "message_id")}
-    assert record["content"] == {"asked": "Asked Model", "answered": "Default Model", "reason": "limit_reached", "message_id": ran.last["id"]}
+    assert record["content"] == {key: event[key] for key in ("asked", "asked_row", "answered", "reason", "message_id")}
+    assert record["content"] == {"asked": "Asked Model", "asked_row": "asked", "answered": "Default Model", "reason": "limit_reached", "message_id": ran.last["id"]}
     assert ran.last["id"]
     assert_names_nothing_inside(record, places)
     assert_names_nothing_inside(event, places)
@@ -1063,6 +1063,14 @@ def test_a_subagent_reads_its_parents_findings_by_run_id(places, executor_module
     # It kept the event that another model answered, for its parent's run events.
     assert [{field: event[field] for field in ("asked", "answered", "reason")} for event in result.stand_ins] == [{"asked": "S2 Model", "answered": "Other Model", "reason": "limit_reached"}]
     assert result.stand_ins[0]["message_id"] == result.ai_messages[-1]["id"]
+    assert result.stand_ins[0]["asked_row"] == "s2"
+    from deerflow.models.run_findings import findings_for
+
+    findings = findings_for("run-with-subagent")
+    assert [item["subagent"] for item in findings.answers] == [False, True]
+    assert findings.answers[-1]["message_id"] == result.ai_messages[-1]["id"]
+    assert findings.answers[-1]["row"] == "other"
+    assert findings.stand_ins[-1]["subagent"] is True
 
 
 def test_a_subagents_model_is_built_without_its_clients_retries_when_a_stand_in_may_answer(places, executor_module):

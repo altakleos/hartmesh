@@ -75,7 +75,7 @@ from app.gateway.conversation_reader import (
 from app.gateway.conversation_reader import (
     scan_visible_thread_messages as _scan_visible_thread_messages,
 )
-from app.gateway.deps import get_current_user, get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge
+from app.gateway.deps import get_current_user, get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge, is_admin_user
 from app.gateway.hidden_context import administrator_session, hide_context
 from app.gateway.internal_auth import INTERNAL_SYSTEM_ROLE, get_trusted_internal_owner_user_id
 from app.gateway.message_senders import require_own_turn
@@ -388,7 +388,16 @@ class ThreadMessagesPageResponse(BaseModel):
     next_before_seq: int | None = None
 
 
+class AnswerRoute(BaseModel):
+    message_id: str
+    row: str
+    key_kind: str
+    model_provider: str | None
+
+
 class RunResponse(BaseModel):
+    model_record: dict[str, Any] | None = None
+    answers: list[AnswerRoute] | None = Field(default=None, exclude_if=lambda value: value is None)
     run_id: str
     thread_id: str
     assistant_id: str | None = None
@@ -542,6 +551,7 @@ def _record_to_response(record: RunRecord) -> RunResponse:
         kwargs["config"] = redact_config_secrets(kwargs["config"])
 
     return RunResponse(
+        model_record=record.model_record,
         run_id=record.run_id,
         thread_id=record.thread_id,
         assistant_id=record.assistant_id,
@@ -561,6 +571,18 @@ def _record_to_response(record: RunRecord) -> RunResponse:
         message_count=record.message_count,
         stop_reason=record.stop_reason,
     )
+
+
+async def _run_responses(request: Request, records: list[RunRecord]) -> list[RunResponse]:
+    """Batch the additional lookup only for readers allowed to see routing details."""
+    responses = [_record_to_response(record) for record in records]
+    ids = [item.run_id for item in responses if item.model_record is not None]
+    if ids and await is_admin_user(request):
+        details = await get_run_store(request).answer_history(ids)
+        for item in responses:
+            if item.model_record is not None:
+                item.answers = [AnswerRoute(**row) for row in details.get(item.run_id, ())]
+    return responses
 
 
 def _message_id(message: Any) -> str | None:
@@ -1622,7 +1644,7 @@ async def list_runs(thread_id: ThreadId, request: Request) -> list[RunResponse]:
     run_mgr = get_run_manager(request)
     user_id = await _run_scope_user_id(request, thread_id)
     records = await run_mgr.list_by_thread(thread_id, user_id=user_id)
-    return [_record_to_response(r) for r in records]
+    return await _run_responses(request, records)
 
 
 @router.get("/{thread_id}/runs/page", response_model=ThreadRunsPageResponse)
@@ -1681,7 +1703,7 @@ async def list_runs_page(
     page = records[:limit]
     last = page[-1] if page and has_more else None
     return ThreadRunsPageResponse(
-        data=[_record_to_response(record) for record in page],
+        data=await _run_responses(request, page),
         has_more=has_more,
         next_before_created_at=format_run_cursor_created_at(last.created_at) if last else None,
         next_before_run_id=last.run_id if last else None,
@@ -1751,10 +1773,11 @@ async def get_run(thread_id: ThreadId, run_id: str, request: Request) -> RunResp
             except Exception:
                 raise channel_lookup_unavailable() from None
     record = await _scoped_run_record(request, get_run_manager(request), thread_id, run_id)
+    (response,) = await _run_responses(request, [record])
     # Shared access can be revoked while the run store is reading.
     if getattr(request.state, "agent_conversation_thread_id", None) == thread_id and not await require_conversation(request, thread_id):
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
-    return _record_to_response(record)
+    return response
 
 
 @router.post("/{thread_id}/runs/{run_id}/cancel")

@@ -41,7 +41,7 @@ from deerflow.agents.human_input import read_human_input_response
 from deerflow.agents.middlewares.skill_usage import MAX_SKILL_SNAPSHOT_CHARS, SKILL_USAGES_KEY
 from deerflow.agents.middlewares.tool_receipt import TOOL_RECEIPT_KEY
 from deerflow.agents.middlewares.tool_result_meta import TOOL_META_KEY, restore_tool_results_for_journal
-from deerflow.models.call_failures import CALLED_PROVIDER, SAME_MODEL_NEXT
+from deerflow.models.call_failures import CALLED_PROVIDER, CALLED_ROW, SAME_MODEL_NEXT
 from deerflow.runtime.events.catalog import (
     LLM_AI_RESPONSE_EVENT,
     LLM_ERROR_EVENT,
@@ -481,6 +481,7 @@ class RunJournal(BaseCallbackHandler):
 
         # Per-model token accumulator
         self._tokens_by_model: dict[str, dict[str, int]] = {}
+        self._tokens_by_row: dict[str, dict[str, Any]] = {}
 
         # Dedup: LangChain may fire on_llm_end multiple times for the same run_id
         self._counted_llm_run_ids: set[str] = set()
@@ -959,13 +960,18 @@ class RunJournal(BaseCallbackHandler):
                     if isinstance(response_metadata, Mapping):
                         per_call_model = response_metadata.get("model_name") or response_metadata.get("model")
                     self._record_model_usage(per_call_model, input_tk, output_tk, total_tk, self._extract_cache_read(usage_dict))
+                    self._record_row_usage(self._llm_start_telemetry.get(rid, {}), input_tk, output_tk, total_tk)
 
                     should_schedule_progress = True
 
         if self._output_capture is not None and is_canonical_callback:
             self._output_capture.response(run_id=run_id, events=response_events)
 
-        self._llm_start_telemetry.pop(rid, None)
+        start = self._llm_start_telemetry.pop(rid, None)
+        if start and "row" in start and rid not in self._counted_llm_run_ids:
+            # Usage can arrive on a later callback, even after a flush. Retain
+            # only the original attribution until this call has been counted.
+            self._llm_start_telemetry[rid] = {key: start[key] for key in ("row", "row_display_name")}
 
         if messages:
             self._queue_llm_response_events(
@@ -1051,6 +1057,8 @@ class RunJournal(BaseCallbackHandler):
             # The provider of the entry the product's handler is calling, kept for on_llm_error's
             # reading of signs; never written to an event (only request_* keys are).
             telemetry["model_provider"] = CALLED_PROVIDER.get()
+            if choice := CALLED_ROW.get():
+                telemetry["row"], telemetry["row_display_name"] = choice
             telemetry["same_model_next"] = SAME_MODEL_NEXT.get()
             if telemetry["provider"] is None and isinstance(serialized, Mapping):
                 serialized_id = serialized.get("id")
@@ -1074,6 +1082,7 @@ class RunJournal(BaseCallbackHandler):
                 "model": _first_str(response_metadata, "model_name", "model") or start.get("requested_model"),
                 "stop_reason": _first_str(response_metadata, "stop_reason", "finish_reason", "finishReason"),
                 "status": "fallback" if error_fallback else "ok",
+                **{key: start[key] for key in ("row", "row_display_name") if key in start and not error_fallback},
                 "input_tokens": usage.get("input_tokens"),
                 "output_tokens": usage.get("output_tokens"),
                 "total_tokens": usage.get("total_tokens"),
@@ -1934,6 +1943,18 @@ class RunJournal(BaseCallbackHandler):
         # themselves.
         return "lead_agent"
 
+    def _record_row_usage(self, call: Mapping[str, Any], inputs: int, outputs: int, total: int) -> None:
+        name = call.get("row")
+        if not name:
+            return
+        usage = self._tokens_by_row.setdefault(name, {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "display_name": call.get("row_display_name")})
+        usage["input_tokens"] += inputs
+        usage["output_tokens"] += outputs
+        usage["total_tokens"] += total
+
+    def row_usage(self) -> dict[str, dict]:
+        return {name: dict(usage) for name, usage in self._tokens_by_row.items()}
+
     def _record_model_usage(
         self,
         model_name: str | None,
@@ -2039,6 +2060,7 @@ class RunJournal(BaseCallbackHandler):
 
             cache_read_tk = record.get("cache_read_tokens", 0) or 0
             self._record_model_usage(record.get("model_name"), input_tk, output_tk, total_tk, int(cache_read_tk))
+            self._record_row_usage(record, input_tk, output_tk, total_tk)
 
             self._schedule_progress_flush()
 

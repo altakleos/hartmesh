@@ -70,6 +70,7 @@ from deerflow.config.company_keys import KeyRef
 from deerflow.config.key_states import STATE_OF_CLASS, CheckTarget
 from deerflow.models.call_failures import (
     CALLED_PROVIDER,
+    CALLED_ROW,
     CLASSES,
     ERROR_MODEL_KEY,
     ERROR_TYPE,
@@ -219,7 +220,8 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
     def not_offered(self, name: str) -> None:
         """The run chose *name*, which is not offered: the asked row (``ask``) answers for it, and every answer says so.
 
-        A row switched off is told by its display name; any other name by none.
+        Prefer the configuration label. A retired choice can recover its
+        label from an earlier successful call at admission.
         """
         name = name[:MAX_ASKED]
         shown = next((info.display_name or info.name for info in self._switch_app_config.row_infos() if info.name == name), None)
@@ -273,6 +275,10 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
         )
         try:
             with reading(self._switch_run_id(request)):
+                if not self._switch_subagent(request):
+                    name, label = self._switch_requested(request)
+                    if name:
+                        self._switch_findings(request).requested(name, label)
                 yield
         finally:
             for var, token in reversed(tokens):
@@ -286,7 +292,9 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             # The clock starts inside DeerFlow's admission and after the pacing slot: neither wait is silence.
             handler = _first_piece_sync(handler, FIRST_PIECE_SECONDS)
         # The run's journal reads a failed attempt by the called entry's signs, and whom to show it.
-        token = CALLED_PROVIDER.set(self._switch_row(self._switch_called(request)[1])[0])
+        provider, display, row = self._switch_row(self._switch_called(request)[1])
+        token = CALLED_PROVIDER.set(provider)
+        choice = CALLED_ROW.set((row, display) if row and display else None)
         same = SAME_MODEL_NEXT.set(self._switch_same_model_next(request))
         try:
             response = super()._bounded_model_call_sync(request, handler)
@@ -299,6 +307,7 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             return response
         finally:
             SAME_MODEL_NEXT.reset(same)
+            CALLED_ROW.reset(choice)
             CALLED_PROVIDER.reset(token)
         # Raised outside the except block, so the client's error is neither its cause nor its context;
         # from None, so no error a caller is handling (another provider's answer, say) prints with it.
@@ -310,7 +319,9 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             raise passed from None
         if self._switch_watched(request, async_api=True):
             handler = _first_piece_async(handler, FIRST_PIECE_SECONDS)
-        token = CALLED_PROVIDER.set(self._switch_row(self._switch_called(request)[1])[0])
+        provider, display, row = self._switch_row(self._switch_called(request)[1])
+        token = CALLED_PROVIDER.set(provider)
+        choice = CALLED_ROW.set((row, display) if row and display else None)
         same = SAME_MODEL_NEXT.set(self._switch_same_model_next(request))
         try:
             response = await super()._bounded_model_call(request, handler)
@@ -323,6 +334,7 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             return response
         finally:
             SAME_MODEL_NEXT.reset(same)
+            CALLED_ROW.reset(choice)
             CALLED_PROVIDER.reset(token)
         raise failed from None
 
@@ -737,6 +749,21 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             return _CALL_FINDINGS.get() or RunFindings()
         return findings_for(run_id, kept)
 
+    @staticmethod
+    def _switch_subagent(request: ModelRequest) -> bool:
+        context = getattr(getattr(request, "runtime", None), "context", None)
+        return isinstance(context, dict) and context.get("is_subagent") is True
+
+    def _switch_requested(self, request: ModelRequest) -> tuple[str | None, str | None]:
+        if self._switch_not_offered is not None:
+            name, shown = self._switch_not_offered
+            previous = self._switch_findings(request).previous_model
+            if not shown and previous and previous[0] == name:
+                shown = previous[1]
+            return name, shown
+        _, label, row = self._switch_row(self.asked_model or self.primary_model_name)
+        return row, label
+
     def _switch_display_name(self, entry: str | None) -> str | None:
         """The display name of the row an entry belongs to, or the row's name."""
         return self._switch_row(entry)[1]
@@ -753,25 +780,36 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             return None
         position, entry = answered
         own = self._switch_same_row(position, entry)
-        if entry is None or (own and self._switch_not_offered is None):
+        if entry is None:
             return None
         message = last_ai_message(result)
         if message is None or (message.additional_kwargs or {}).get("deerflow_error_fallback"):
             return None
         if not message.id:
             message.id = f"lc_run--{uuid.uuid4()}"
+        findings = self._switch_findings(request)
+        provider, display, row = self._switch_row(entry)
+        subagent = self._switch_subagent(request)
+        place = self._switch_places.get(entry)
+        kind = place.key.kind if place and isinstance(place.key, KeyRef) else "provider"
+        findings.answered_by(message_id=message.id, row=row, display_name=display, model_provider=provider, key_kind=kind, subagent=subagent)
+        if own and self._switch_not_offered is None:
+            return None
         asked = self.asked_model or self.primary_model_name
-        left = self._switch_findings(request).reason_left(self._switch_row(asked)[2]) or "did_not_answer"
+        left = findings.reason_left(self._switch_row(asked)[2]) or "did_not_answer"
         event: dict[str, Any] = {"type": LLM_STAND_IN_EVENT.event_type, "answered": self._switch_display_name(entry), "message_id": message.id}
         if self._switch_not_offered is None:
-            event.update(asked=self._switch_display_name(asked), reason=left)
+            event.update(asked=self._switch_display_name(asked), asked_row=self._switch_row(asked)[2], reason=left)
         else:
-            chosen, shown = self._switch_not_offered
+            chosen, shown = self._switch_requested(request)
             event.update(asked=shown, asked_row=chosen, not_offered=True, reason="no_longer_offered", default=self._switch_display_name(asked), default_row=self._switch_row(asked)[2])
             if not own:
                 event["default_reason"] = left
         if pictures_left_out:
             event["pictures_left_out"] = True
+        findings.stood_in(
+            event["asked_row"], row, event["reason"], not_offered=self._switch_not_offered is not None, subagent=subagent, default=event.get("default_row"), default_label=event.get("default"), pictures_left_out=pictures_left_out
+        )
         return event
 
 
