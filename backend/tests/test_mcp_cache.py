@@ -29,6 +29,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from support.mcp_fake_client import remote_discovery_through_fake_client  # noqa: F401 - fixture
 
 import deerflow.mcp.cache as cache_module
 from deerflow.config.extensions_config import ExtensionsConfig, atomic_write_extensions_config
@@ -76,7 +77,7 @@ def _server(command: str = "npx") -> dict:
 
 
 @pytest.fixture()
-def cache_globals():
+def cache_globals(remote_discovery_through_fake_client):  # noqa: F811
     """Snapshot/restore ``deerflow.mcp.cache`` module globals and reset the lock."""
     saved = {name: getattr(cache_module, name, _MISSING) for name in _TRACKED_GLOBALS}
 

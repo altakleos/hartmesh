@@ -270,6 +270,7 @@ class ConnectionService:
             "glyph": display.glyph if display else None,
             "note": display.note.model_dump() if display and display.note else None,
             "shared": {"vendor": vendor, "services": names},
+            "approvals_address": client_display.approvals_address if client_display else None,
             "limit_notes": {kind: _localized_dict(display.limit_notes.get(kind)) if display else None for kind in ("personal", "company", "shared_synth")},
             "disconnect_note": {
                 "personal": _localized_dict(client_display.disconnect_note.get("personal")) if client_display else None,

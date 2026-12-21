@@ -101,6 +101,7 @@ def test_startup_list_and_operator_share_one_pack(pack, sessions, browser, capsy
         "glyph",
         "note",
         "shared",
+        "approvals_address",
         "limit_notes",
         "disconnect_note",
         "name",

@@ -71,6 +71,7 @@ import { cn } from "@/lib/utils";
 
 import { WorkspaceChangeBadge } from "../changes";
 import { CitationSourcesPanel } from "../citations/citation-sources-panel";
+import { ServiceLeftOutNotice } from "../connections/service-notices";
 import { CopyButton } from "../copy-button";
 import { UndeliveredFilesNotice } from "../delivery";
 import { ReferenceAttachmentSummary } from "../sidecar/reference-attachments";
@@ -682,6 +683,7 @@ function MessageContent_({
         components={components}
       />
       <CitationSourcesPanel sources={citationSources} />
+      {message.type === "ai" && <ServiceLeftOutNotice answerId={message.id} />}
       {message.type === "ai" && showWorkspaceChanges && (
         <UndeliveredFilesNotice
           threadId={threadId}

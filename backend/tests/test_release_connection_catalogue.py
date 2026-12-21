@@ -48,6 +48,7 @@ def test_report_accepts_an_explicit_earlier_format(tmp_path, capsys):
     legacy = tmp_path / "catalogue.json"
     value = json.loads((EXAMPLE / "services/sample-mail.json").read_text(encoding="utf-8"))
     value.pop("display")
+    value.pop("omitted")  # The earlier format predates this field too.
     value["icon"] = "mail"
     legacy.write_text(json.dumps({"version": 1, "services": [value]}), encoding="utf-8")
     assert main([str(EXAMPLE), "--name-today", "Example Assist", "--previous", str(legacy)]) == 0

@@ -140,7 +140,8 @@ asyncio.run(main())
         assert ("Read completed" in texts) is with_text
         assert any("empty resource" in text.lower() for text in texts) is with_resource
         projected_json = [json.loads(text) for text in texts if text.startswith("{")]
-        assert projected_json == ([structured] if structured is not None and not with_text else [])
+        # The whole answer: the structured part follows any text.
+        assert projected_json == ([structured] if structured is not None else [])
     if structured is not None:
         assert result.artifact["structured_content"] == structured
     assert state["messages"][-1].content == "done"

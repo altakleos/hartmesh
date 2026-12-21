@@ -18,13 +18,17 @@ from pydantic import ValidationError
 from deerflow.mcp.service_catalog import (
     _ID,
     _REGISTRATION_FIELDS,
+    BlockedMatch,
+    CountedText,
     LocalizedText,
     PackReport,
+    ServiceBlockRule,
     ServiceCatalog,
     ServiceCategory,
     ServiceClientDisplay,
     ServiceDisplay,
     ServiceEntry,
+    ServiceOmitted,
     ServicePicture,
     SetupGuide,
     SetupStep,
@@ -45,6 +49,32 @@ _GUIDE_HIDDEN = "the guide is not shown"
 _NOTE_HIDDEN = "the note is not shown"
 _GENERIC_LIMIT = "a general sentence is shown"
 _TOP_LEVEL = {"pack.json", "services", "clients", "pictures", "identity", "channels", "models"}
+_PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}(?:\.[A-Za-z_][A-Za-z0-9_]{0,63}){0,7}")
+_REASON = re.compile(r"[A-Z0-9_]{1,64}")
+_COUNT_VALUES = frozenset({"n", "vendor"})
+_VENDOR_VALUE = frozenset({"vendor"})
+_CLIENT_FIELDS = {"client_key", "vendor", "guide", "disconnect_note", "blocked", "approvals_address"}
+
+
+def _sentence(value, field, allowed):
+    """A pack sentence the product shows as plain text: one line, known placeholders, no markup."""
+    text, ignored = _localized(value, 300, field, allowed=allowed)
+    if any(mark in getattr(text, lang) for lang in ("en", "zh") for mark in "<>"):
+        raise _Problem("markup is not shown", field)
+    return text, ignored
+
+
+def _counted(value, field):
+    """``{en, zh}``, or ``{one: {en, zh}, other: {en, zh}}`` when one thing reads differently."""
+    if isinstance(value, dict) and ("one" in value or "other" in value):
+        other, ignored = _sentence(value.get("other"), f"{field}.other", _COUNT_VALUES)
+        one = None
+        if "one" in value:
+            one, extra = _sentence(value["one"], f"{field}.one", _COUNT_VALUES)
+            ignored += extra
+        return CountedText(one=one, other=other), ignored + len(value.keys() - {"one", "other"})
+    text, ignored = _sentence(value, field, _COUNT_VALUES)
+    return CountedText(other=text), ignored
 
 
 class _Problem(ValueError):
@@ -291,7 +321,7 @@ class _PackReader:
             raise _Problem("does not match the file's name", "id")
         if stem in {"callback", "services", "clients"}:
             raise _Problem("a name the routes use", "id")
-        body = {key: value for key, value in raw.items() if key != "display"}
+        body = {key: value for key, value in raw.items() if key not in ("display", "omitted")}
         body["name"] = _text(body.get("name"), 60, "name")
         description, ignored = _localized(body.get("description"), 160, "description")
         body["description"] = description.model_dump()
@@ -345,7 +375,7 @@ class _PackReader:
                 self.problem(file, exc.field, exc.rule, effect)
                 self.left_out.append((file, exc.field or "entry"))
                 continue
-            entries[stem] = entry, raw.get("display", {}), ignored
+            entries[stem] = entry, raw.get("display", {}), ignored, raw.get("omitted")
             siblings[entry.client_key].append(entry)
         for group in siblings.values():
             for field in _REGISTRATION_FIELDS:
@@ -356,7 +386,42 @@ class _PackReader:
                         self.left_out.append((file, field))
                         del entries[entry.id]
                     break
-        return [self.read_display(entry, raw, ignored) for entry, raw, ignored in entries.values()]
+        return [self.read_display(entry, raw, ignored).model_copy(update={"omitted": self.read_omitted(entry, omitted)}) for entry, raw, ignored, omitted in entries.values()]
+
+    def read_omitted(self, entry, raw):
+        """Lenient like ``display``: a mistake drops the rule with a problem line, never the service."""
+        if raw is None:
+            return None
+        file = f"services/{entry.id}.json"
+        try:
+            if not isinstance(raw, dict):
+                raise _Problem("not a JSON object", "omitted")
+            for key in ("field", "reason", "count"):
+                if not isinstance(raw.get(key), str) or not _PATH.fullmatch(raw[key]):
+                    raise _Problem("not a path of plain names", f"omitted.{key}")
+            reasons = raw.get("reasons", {})
+            if not isinstance(reasons, dict):
+                raise _Problem("not a JSON object", "omitted.reasons")
+            if len(reasons) > 32:
+                raise _Problem("more than 32 reasons", "omitted.reasons")
+            sentences, ignored = {}, 0
+            for name, value in reasons.items():
+                if not _REASON.fullmatch(name):
+                    raise _Problem("a reason name is not capital letters, digits and _", "omitted.reasons")
+                sentences[name], extra = _counted(value, f"omitted.reasons.{name}")
+                ignored += extra
+            if "other" not in raw:
+                raise _Problem("missing", "omitted.other")
+            other, extra = _counted(raw["other"], "omitted.other")
+            admin = None
+            if "admin" in raw:
+                admin, more = _sentence(raw["admin"], "omitted.admin", _VENDOR_VALUE)
+                extra += more
+        except _Problem as exc:
+            self.problem(file, exc.field, exc.rule, "nothing is said about what it leaves out")
+            return None
+        self.unknown(file, "omitted", ignored + extra + len(raw.keys() - {"field", "reason", "count", "reasons", "other", "admin"}))
+        return ServiceOmitted(field=raw["field"], reason=raw["reason"], count=raw["count"], reasons=sentences, other=other, admin=admin)
 
     def read_display(self, entry, raw, ignored):
         file = f"services/{entry.id}.json"
@@ -452,7 +517,7 @@ class _PackReader:
             if key not in clients:
                 self.problem(file, "", "names no service of the pack")
                 continue
-            self.unknown(file, "", len(raw.keys() - {"client_key", "vendor", "guide", "disconnect_note"}))
+            self.unknown(file, "", len(raw.keys() - _CLIENT_FIELDS))
             vendor = self.optional_text(file, "vendor", raw["vendor"], 60, "the service name is used") if "vendor" in raw else None
             guide = None
             if "guide" in raw:
@@ -463,10 +528,46 @@ class _PackReader:
             elif clients[key] == "provided":
                 self.problem(file, "guide", "missing for a client set up by hand")
             disconnect = self.disconnect_notes(file, raw.get("disconnect_note", {}))
-            self.clients[key] = ServiceClientDisplay(vendor=vendor, guide=guide, disconnect_note=disconnect)
+            blocked = self.read_blocked(file, raw["blocked"]) if "blocked" in raw else None
+            approvals = self.read_approvals_address(file, raw["approvals_address"]) if "approvals_address" in raw else None
+            self.clients[key] = ServiceClientDisplay(vendor=vendor, guide=guide, disconnect_note=disconnect, blocked=blocked, approvals_address=approvals)
         for key, kind in clients.items():
             if kind == "provided" and key not in files:
                 self.problem(f"clients/{key}.json", "guide", "missing for a client set up by hand")
+
+    def read_blocked(self, file, raw):
+        try:
+            match = raw.get("match") if isinstance(raw, dict) else None
+            if not isinstance(match, dict):
+                raise _Problem("not a JSON object", "blocked.match")
+            starts = match.get("text_starts", [])
+            if not isinstance(starts, list) or len(starts) > 4:
+                raise _Problem("not a list of at most 4 texts", "blocked.match.text_starts")
+            texts = tuple(_text(start, 200, f"blocked.match.text_starts.{position}") for position, start in enumerate(starts, 1))
+            if any(len(text) < 8 for text in texts):
+                raise _Problem("shorter than 8 characters", "blocked.match.text_starts")
+            codes = match.get("codes", [])
+            if not isinstance(codes, list) or len(codes) > 8 or any(type(code) is not int or abs(code) >= 2**31 for code in codes):
+                raise _Problem("not a list of at most 8 whole numbers", "blocked.match.codes")
+            if not texts and not codes:
+                raise _Problem("needs text_starts or codes", "blocked.match")
+            admin, ignored = _sentence(raw.get("admin"), "blocked.admin", _VENDOR_VALUE)
+        except _Problem as exc:
+            self.problem(file, exc.field, exc.rule, "the service's own text is passed on as it is")
+            return None
+        self.unknown(file, "blocked", ignored + len(raw.keys() - {"match", "admin"}) + len(match.keys() - {"text_starts", "codes"}))
+        return ServiceBlockRule(match=BlockedMatch(text_starts=texts, codes=tuple(codes)), admin=admin)
+
+    def read_approvals_address(self, file, value):
+        """A host and an optional path; displayed verbatim, linked with an ``https://`` prefix."""
+        try:
+            if not isinstance(value, str) or not 1 <= len(value) <= 200 or "://" in value or value.startswith("/") or any(mark in value for mark in "?#@\\{}"):
+                raise ValueError
+            ServiceEntry.fixed_https_address("https://" + value, _LinkField())
+        except ValueError:
+            self.problem(file, "approvals_address", "not a host and path this release accepts", "its sentences are not shown")
+            return None
+        return value
 
     def disconnect_notes(self, file, raw):
         if not isinstance(raw, dict):

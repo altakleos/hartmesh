@@ -361,6 +361,71 @@ test("check feedback and disconnect move the service back to the available list 
   ).toBeFocused();
 });
 
+test("where a vendor keeps what a person always allows, the own window, its disconnect and the company question say so @phone", async ({
+  page,
+}) => {
+  const rows = services().map((row) => ({
+    ...row,
+    shared: { vendor: "Sample Suite", services: [row.name] },
+    approvals_address:
+      row.service_id === "sample-mail" || row.service_id === "sample-board"
+        ? "console.example.com/approvals"
+        : null,
+  }));
+  await start(page, { admin: true, services: rows });
+  await page.goto(settingsPath);
+  await group(page, "Your connections")
+    .getByRole("button", { name: "Sample Mail" })
+    .click();
+  const sheet = page.getByRole("dialog", { name: "Sample Mail", exact: true });
+  await sheet.getByRole("button", { name: "Check", exact: true }).click();
+  await expect(sheet.getByRole("status")).toHaveText("It works.");
+  const link = sheet.getByRole("link", {
+    name: "console.example.com/approvals",
+  });
+  await expect(link).toHaveAttribute(
+    "href",
+    "https://console.example.com/approvals",
+  );
+  await expect(link.locator("xpath=..")).toHaveText(
+    "What you chose to always allow at Sample Suite is kept there for 90 days. To see it or take it back, open console.example.com/approvals and choose Permissions.",
+  );
+  await sheet.getByRole("button", { name: "Disconnect", exact: true }).click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Disconnect Sample Mail?" })
+      .getByText(
+        "What you chose to always allow stays at Sample Suite until you remove it at console.example.com/approvals, or for 90 days.",
+      ),
+  ).toBeVisible();
+  await page.goBack();
+  await page.goBack();
+  await page
+    .getByRole("button", { name: "Company connections", exact: true })
+    .click();
+  for (const [service, asks] of [
+    ["Sample Board", true],
+    ["Sample Desk", false],
+  ] as const) {
+    await page
+      .getByRole("dialog", { name: "Company connections", exact: true })
+      .getByRole("listitem")
+      .filter({ has: page.getByText(service, { exact: true }) })
+      .getByRole("button", { name: "Connect for the company", exact: true })
+      .click();
+    const question = page.getByRole("dialog", {
+      name: `Connect ${service} for the company?`,
+    });
+    await expect(
+      question.getByText(/Sample Suite may ask whoever asked/),
+    ).toHaveCount(asks ? 1 : 0);
+    await expect(question.getByText(/Nothing asks anyone/)).toHaveCount(
+      asks ? 0 : 1,
+    );
+    await page.goBack();
+  }
+});
+
 test("a moved account has a warning and separate reconnect and disconnect actions @phone", async ({
   page,
 }) => {

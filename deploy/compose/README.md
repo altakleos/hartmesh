@@ -4955,8 +4955,8 @@ fictional services on `example.com`.
 | File | Contents |
 | --- | --- |
 | `pack.json` | Format number, revision label and ordered categories |
-| `services/<id>.json` | One service's connection settings and optional display information |
-| `clients/<key>.json` | Optional vendor label, setup guide and disconnect notes for a client registration |
+| `services/<id>.json` | One service's connection settings, optional display information and optional `omitted` rule |
+| `clients/<key>.json` | Optional vendor label, setup guide, disconnect notes, `blocked` rule and `approvals_address` for a client registration |
 | `pictures/<name>.png` or `.jpg` | Optional picture used by a service |
 | `themes/themes.json` | Optional ordered categories and default theme |
 | `themes/<id>/theme.json` | English and Chinese names, drawing settings, dark palette and optional light palette |
@@ -4965,6 +4965,36 @@ fictional services on `example.com`.
 The pack holds connection definitions. Store client IDs and secrets through
 the existing Connections setup or `cn set-client`. Use stable service IDs,
 client keys and key-field names when editing the catalogue.
+
+#### What a service leaves out and blocks
+
+Three optional fields let the pack say what a company's service does with an
+answer. The example pack shows each with fictional values.
+
+- **`omitted`** (service entry) points at the list in an answer that counts
+  held-back items: `field` is the dot-path of the list, `reason` and `count`
+  the dot-paths inside each item. `reasons` maps up to 32 reason codes
+  (capital letters, digits and `_`) to a sentence; `other` covers every other
+  code. A sentence is `{en, zh}`, or `{one: {en, zh}, other: {en, zh}}` when
+  one item reads differently, and may use `{n}` and `{vendor}`. The optional
+  `admin` sentence, with `{vendor}` only, replaces the closing request to ask
+  an administrator when an administrator reads it. People see one line per
+  reason under the answer; the assistant reads those sentences in English.
+- **`blocked`** (client entry) recognises a refusal by the company's own
+  administrator: `match.text_starts` lists 1 to 4 texts of 8 to 200 characters
+  that start an error result, and `match.codes` lists JSON-RPC error codes. At
+  least one is needed. `admin` is the sentence an administrator reads, with
+  `{vendor}` only. The conversation then shows "Blocked at {vendor}".
+- **`approvals_address`** (client entry) is the host and optional path,
+  without `https://`, of the vendor page that lists actions a person set to be
+  allowed every time. With it, a person's own connection window, the disconnect
+  confirmation and the company connect dialog mention that page.
+
+A mistake in one of these fields drops that field with a diagnostic and keeps
+the service. A release older than the one that reads `omitted` leaves a
+service with the field out of the catalogue: add it only after the upgrade.
+An older release keeps the client, and drops its `blocked` and
+`approvals_address` fields with a warning in the Gateway log at start.
 
 The Gateway runs as user 1000. Give that user read access to every file and
 search and read access to each directory. Before upgrading, use the backend

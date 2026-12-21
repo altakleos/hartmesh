@@ -6,6 +6,7 @@ import json
 import httpx
 import pytest
 from langchain_core.tools import StructuredTool
+from support.mcp_fake_client import remote_discovery_through_fake_client  # noqa: F401 - fixture
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.mcp import cache, tools
@@ -28,7 +29,7 @@ def connections(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def adapter(monkeypatch):
+def adapter(monkeypatch, remote_discovery_through_fake_client):  # noqa: F811
     calls = []
 
     async def result(name):

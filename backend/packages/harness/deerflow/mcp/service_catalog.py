@@ -86,10 +86,45 @@ class SetupGuide(_Model):
     note: LocalizedText | None = None
 
 
+class CountedText(_Model):
+    """A sentence about ``{n}`` things, with an optional form for exactly one."""
+
+    one: LocalizedText | None = None
+    other: LocalizedText
+
+    def for_count(self, n: int) -> LocalizedText:
+        return self.one if n == 1 and self.one is not None else self.other
+
+
+class ServiceOmitted(_Model):
+    """The list in an answer that counts held-back items, and the sentences for it."""
+
+    field: str
+    reason: str
+    count: str
+    reasons: dict[str, CountedText] = Field(default_factory=dict)
+    other: CountedText
+    admin: LocalizedText | None = None
+
+
+class BlockedMatch(_Model):
+    text_starts: tuple[str, ...] = ()
+    codes: tuple[int, ...] = ()
+
+
+class ServiceBlockRule(_Model):
+    """How the service marks an action its administrator blocked."""
+
+    match: BlockedMatch
+    admin: LocalizedText
+
+
 class ServiceClientDisplay(_Model):
     vendor: str | None = None
     guide: SetupGuide | None = None
     disconnect_note: dict[str, LocalizedText] = Field(default_factory=dict)
+    blocked: ServiceBlockRule | None = None
+    approvals_address: str | None = None
 
 
 class ServiceCategory(_Model):
@@ -146,6 +181,7 @@ class ServiceEntry(_Model):
     key_fields: tuple[KeyField, ...] | None = None
     tools: ConnectionTools
     verified: str | None = None
+    omitted: ServiceOmitted | None = None
 
     @field_validator("mcp_url", "authorization_endpoint", "token_endpoint", "registration_endpoint", "revocation_endpoint", "resource", "issuer")
     @classmethod

@@ -14,6 +14,7 @@ import anyio
 import pytest
 from mcp.shared.exceptions import McpError
 from mcp.types import CONNECTION_CLOSED, CallToolResult, ErrorData, TextContent
+from support.mcp_fake_client import remote_discovery_through_fake_client  # noqa: F401 - fixture
 
 from deerflow.mcp.session_pool import MCPSessionPool, call_pooled_session_tool, current_session_pool, get_session_pool, reset_session_pool
 from deerflow.mcp_scope import (
@@ -1777,6 +1778,7 @@ def test_session_pool_tool_sync_wrapper_path_is_safe():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("remote_discovery_through_fake_client")
 async def test_http_transport_tools_not_pooled():
     """HTTP/SSE transport tools should NOT be wrapped with the session pool."""
     from langchain_core.tools import StructuredTool
@@ -1860,6 +1862,7 @@ async def test_http_transport_tools_not_pooled():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("remote_discovery_through_fake_client")
 async def test_non_stdio_tool_call_timeout_warns_that_it_is_ignored(caplog):
     """HTTP/SSE servers should not silently ignore stdio-only tool_call_timeout."""
     from langchain_core.tools import StructuredTool

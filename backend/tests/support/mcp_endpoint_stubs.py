@@ -14,6 +14,11 @@ authorization document, ``sse_post_endpoint_once`` makes the next SSE session
 announce that address as the place to post messages, ``redirect_to`` answers
 every request with a 307 to that address, and ``redirects`` does so for single
 paths.
+
+Scripted answers: ``protocol_version`` is the version ``initialize`` answers
+(otherwise the client's own), and ``tool_answers`` maps a tool name to the
+JSON-RPC members its call answers with, ``{"result": ...}`` or ``{"error": ...}``,
+so a test can send structured parts, error results and JSON-RPC errors.
 """
 
 from __future__ import annotations
@@ -47,6 +52,9 @@ class EndpointStub:
         self.sse_post_endpoint_once: str | None = None
         self.redirect_to: str | None = None
         self.redirects: dict[str, str] = {}
+        self.protocol_version: str | None = None
+        self.tool_answers: dict[str, dict[str, Any]] = {}
+        self.output_schema: dict[str, Any] | None = None  # The listed tool's ``outputSchema``.
         self._lock = threading.Lock()
         self._sessions: dict[str, queue.Queue[dict[str, Any]]] = {}
         self._closing = threading.Event()
@@ -116,6 +124,31 @@ class EndpointStub:
             return {"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32601, "message": "Method not found"}}
         return {"jsonrpc": "2.0", "id": message["id"], "result": result}
 
+    def _respond(self, message: Any) -> dict[str, Any] | None:
+        """``_answer``, with this stub's scripted version and tool answers."""
+        answer = self._answer(message)
+        if answer is None:
+            return None
+        method = message.get("method")
+        if method == "initialize" and self.protocol_version is not None:
+            answer["result"]["protocolVersion"] = self.protocol_version
+        if method == "tools/list" and self.output_schema is not None:
+            answer["result"]["tools"] = [{**tool, "outputSchema": self.output_schema} for tool in answer["result"]["tools"]]
+        if method == "tools/call" and (scripted := self.tool_answers.get((message.get("params") or {}).get("name"))) is not None:
+            answer = {"jsonrpc": "2.0", "id": message["id"], **scripted}
+        return answer
+
+    def requests_of(self, method: str) -> list[dict[str, Any]]:
+        """Every JSON-RPC request of this method received so far, parsed, in arrival order."""
+        found = []
+        with self._lock:
+            bodies = [request.body for request in self.requests if request.method == "POST" and request.body]
+        for body in bodies:
+            message = json.loads(body)
+            if isinstance(message, dict) and message.get("method") == method:
+                found.append(message)
+        return found
+
     def _handler(self) -> type[BaseHTTPRequestHandler]:
         stub = self
 
@@ -164,14 +197,14 @@ class EndpointStub:
                 if target.path == "/token":
                     self._send(200, {"access_token": ACCESS_TOKEN, "token_type": "Bearer", "expires_in": 3600})
                 elif target.path in {"/mcp", "/mcp/"}:
-                    answer = stub._answer(json.loads(body or b"null"))
+                    answer = stub._respond(json.loads(body or b"null"))
                     self._send(202) if answer is None else self._send(200, answer)
                 elif target.path == "/messages":
                     session = stub._sessions.get(parse_qs(target.query).get("session_id", [""])[0])
                     if session is None:
                         self._send(404)
                         return
-                    answer = stub._answer(json.loads(body or b"null"))
+                    answer = stub._respond(json.loads(body or b"null"))
                     if answer is not None:
                         session.put(answer)
                     self._send(202)

@@ -311,4 +311,19 @@ export const connectionsZh = {
   agent: {
     account: "公司账号：{account}",
   },
+  answers: {
+    leftOutAskAdmin: "如需查看，请联系管理员。",
+    blockedTitle: "已被 {vendor} 阻止",
+    blockedBody:
+      "贵公司的 {vendor} 管理员不允许 {product} 执行此操作，因此未执行任何操作。",
+    blockedAskAdmin: "如需此操作，请联系管理员。",
+    approvalsWindow:
+      "你在 {vendor} 选择的“始终允许”会在那里保留 90 天。如需查看或撤销，请打开 {address} 并选择 Permissions。",
+    approvalsDisconnect:
+      "你选择的“始终允许”会保留在 {vendor}，直到你在 {address} 将其删除，或保留 90 天。",
+    companyActs:
+      "所有者为其开启此连接的每个 Synth 都会以此账号行事，即使无人在场也是如此。",
+    approvalsCompany:
+      "{vendor} 可能会要求提出请求的人先批准某项操作，例如发送邮件，每次都会询问。无人在场时，此类操作不会执行。",
+  },
 };

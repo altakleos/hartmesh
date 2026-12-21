@@ -101,6 +101,15 @@ from the catalogue response. Split setup emphasis before filling placeholders.
 Use the shared service tile and example pack for tests. Add by address uses
 the MCP config API.
 
+A tool message's `artifact.service_notice`
+(`frontend-hm/src/core/connections/service-notices.ts`) shows a block card
+beside the reconnect cards, and a line about held-back items beneath the
+turn's final answer (`components/workspace/connections/service-notices.tsx`).
+An administrator's sentence renders only after the connections view confirms
+the role. `approvals_address` adds the always-allow sentences to a person's own
+connection window, the disconnect confirmation and the dialog for connecting
+on the company's behalf, never to the chat's reconnect card.
+
 Shared workspace chrome uses the theme tokens in `frontend-hm/src/styles/globals.css`. Use the
 semantic surface, text and status colors and the shared control target. Use Dialog
 for modal forms and confirmations and keep the footer in view as content scrolls.

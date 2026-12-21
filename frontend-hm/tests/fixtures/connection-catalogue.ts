@@ -45,6 +45,7 @@ type ExampleClient = {
     note?: Localized;
   };
   disconnect_note?: ServiceView["disconnect_note"];
+  approvals_address?: string;
 };
 
 const clients = new Set(readdirSync(resolve(packPath, "clients")));
@@ -84,6 +85,7 @@ export function exampleService(id: string): ServiceView {
     company: null,
     limit_notes: display?.limit_notes,
     disconnect_note: client?.disconnect_note,
+    approvals_address: client?.approvals_address ?? null,
     shared:
       siblings.length > 1
         ? { vendor: client?.vendor ?? entry.name, services: siblings }
