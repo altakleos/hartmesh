@@ -269,6 +269,7 @@ def test_one_used_up_key_under_seven_rows(places, store, spies, monkeypatch):  #
     places.configure(*(places.row(name, api_key=SHARED) for name in ROWS), settings={name: "SHARED_KEY" for name in ROWS})
     with models_route(monkeypatch) as gateway:
         listed_before = gateway.get("/api/models").json()["models"]
+    assert [model["answering"] for model in listed_before] == [True] * len(ROWS)
     begin(store, KeyRef("provider", "SHARED_KEY"))
 
     ran = run(places, "r1")
@@ -279,7 +280,8 @@ def test_one_used_up_key_under_seven_rows(places, store, spies, monkeypatch):  #
     # All seven are still listed, as they were; the first, the default, still first.
     with models_route(monkeypatch) as gateway:
         listed = gateway.get("/api/models").json()["models"]
-    assert listed == listed_before and [model["name"] for model in listed] == ROWS
+    assert listed == [{**model, "answering": False} for model in listed_before]
+    assert [model["name"] for model in listed] == ROWS
     assert get_app_config().rows()[0].name == "r1"
 
 
