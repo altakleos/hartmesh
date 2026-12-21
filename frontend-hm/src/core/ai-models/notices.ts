@@ -1,4 +1,5 @@
 import { fillEntry, valueIn } from "@/core/connections/presentation";
+import type { Translations } from "@/core/i18n/locales/types";
 
 import { keyFacts, type SourceContext } from "./source-line";
 import type { AIModels, ModelNotice } from "./types";
@@ -12,7 +13,9 @@ export function byStart(items: ModelNotice[]) {
 export function noticeText(
   notice: ModelNotice,
   rows: AIModels["rows"],
-  context: SourceContext,
+  context: Omit<SourceContext, "copy"> & {
+    copy: Translations["aiModels"];
+  },
   locale: string,
 ) {
   const { copy } = context;

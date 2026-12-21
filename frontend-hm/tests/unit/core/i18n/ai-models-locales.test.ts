@@ -21,8 +21,10 @@ const zh = new Map(leaves(aiModelsZh));
 
 describe("AI models locale entries", () => {
   it("are joined to both languages", () => {
-    expect(enUS.aiModels).toBe(aiModelsEn);
-    expect(zhCN.aiModels).toBe(aiModelsZh);
+    expect(aiModelsEn).toMatchObject(enUS.aiModels);
+    expect(enUS.aiModels).not.toHaveProperty("source");
+    expect(aiModelsZh).toMatchObject(zhCN.aiModels);
+    expect(zhCN.aiModels.company).not.toHaveProperty("failure");
   });
 
   it("matches keys and placeholders across locales", () => {
