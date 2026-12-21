@@ -349,6 +349,7 @@ export function ChannelsSettingsPage(props: PageProps) {
 }
 function LocalChannels({
   telegramKnown,
+  telegramEnabled,
   telegramOnly,
   groups,
   loading,
@@ -373,7 +374,11 @@ function LocalChannels({
       )}
       {/* Personal Telegram accounts have their own controls even when no
           other service is known. Keep them mounted as other groups arrive. */}
-      {telegramOnly && !groups.size ? null : (
+      {telegramOnly && !groups.size ? (
+        telegramEnabled === false &&
+        !loading &&
+        !error && <p>{t.settings.channels.disabled}</p>
+      ) : (
         <SettingsSection
           className={telegramOnly && !showAccounts ? "hidden" : undefined}
           title={

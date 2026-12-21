@@ -41,10 +41,12 @@ const names: Record<string, string> = {
 };
 export function CompanyApp({
   p,
+  pendingList,
   focusTitle,
   clearTicket,
 }: {
   p: ChannelProvider;
+  pendingList: boolean;
   focusTitle?: () => void;
   clearTicket: () => void;
 }) {
@@ -74,8 +76,10 @@ export function CompanyApp({
       setForm(false);
       setDisabled(false);
     } catch (error) {
-      await reconcileChannels(client);
       if (!(error instanceof GatewayApiError)) {
+        // An unknown outcome needs a read. A definite refusal keeps the form
+        // intact even when fetching the app list would also fail.
+        await reconcileChannels(client);
         const state = client.getQueryState<ChannelProvidersResponse>(
           channelProviderQueryKey,
         );
@@ -99,34 +103,43 @@ export function CompanyApp({
         return;
       }
       setFailure(
-        error instanceof GatewayApiError && error.status === 503
+        error.status === 424
           ? say(
-              `The keys cannot be stored on this installation. Ask ${support}.`,
-              `此安装无法保存密钥。请咨询${support}。`,
+              `${name} could not be reached, so the keys were not saved. Try again.`,
+              `无法连接 ${name}，密钥未保存。请重试。`,
             )
-          : say(
-              `${name} did not start with these keys. Check them and save again.`,
-              `${name} 未能使用这些密钥启动。请检查后重新保存。`,
-            ),
+          : error.status === 503
+            ? say(
+                `The keys cannot be stored on this installation. Ask ${support}.`,
+                `此安装无法保存密钥。请咨询${support}。`,
+              )
+            : say(
+                `${name} did not start with these keys. Check them and save again.`,
+                `${name} 未能使用这些密钥启动。请检查后重新保存。`,
+              ),
       );
     } finally {
       setBusy(false);
     }
   }
+  // A failed background refresh must not discard an open key form.
+  if (pendingList && !form) return null;
   return (
     <>
-      <p role="status">
-        {disabled &&
-          !p.configured &&
-          say(
-            `${name} is turned off for everyone. `,
-            `已为所有人关闭 ${name}。`,
-          )}
-        {companyStatus(p)}
-      </p>
+      {!pendingList && (
+        <p role="status">
+          {disabled &&
+            !p.configured &&
+            say(
+              `${name} is turned off for everyone. `,
+              `已为所有人关闭 ${name}。`,
+            )}
+          {companyStatus(p)}
+        </p>
+      )}
       {!p.withdrawn && (
         <>
-          {p.configured && !p.running && (
+          {!pendingList && p.configured && !p.running && (
             <p>
               {say(
                 `${name} is set up, but it is not running. Check the keys. If they are right, ask ${support}.`,
@@ -144,7 +157,7 @@ export function CompanyApp({
           >
             {title}
           </Button>
-          {p.provider === "wechat" && <Pair />}
+          {!pendingList && p.provider === "wechat" && <Pair />}
           <Dialog
             open={form}
             lockBack={busy}
@@ -212,16 +225,18 @@ export function CompanyApp({
           </Dialog>
         </>
       )}
-      {(p.configured || p.withdrawn) && p.connected_count !== undefined && (
-        <RemoveLink
-          p={p}
-          done={() => {
-            clearTicket();
-            setDisabled(true);
-          }}
-          focusTitle={focusTitle}
-        />
-      )}
+      {!pendingList &&
+        (p.configured || p.withdrawn) &&
+        p.connected_count !== undefined && (
+          <RemoveLink
+            p={p}
+            done={() => {
+              clearTicket();
+              setDisabled(true);
+            }}
+            focusTitle={focusTitle}
+          />
+        )}
     </>
   );
 }

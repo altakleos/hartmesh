@@ -3365,8 +3365,7 @@ export function createEnUS(product: string): Translations {
       channels: {
         title: "Channels",
         description: `Connect IM accounts that can send messages to ${product} from outside the browser.`,
-        disabled:
-          "Channel connections are not enabled on this server. Ask an administrator to enable channel_connections.",
+        disabled: "No chat apps are available here yet.",
       },
       skills: {
         provided: "Provided",

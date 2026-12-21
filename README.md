@@ -2493,6 +2493,11 @@ cleanup when migrating from legacy metadata credentials.
 
 #### IM Channels
 
+Settings keeps linked accounts available for disconnection during an app list outage.
+Configured shared apps connect in the background and recover automatically after network
+interruptions. If Slack rejects a token, check the keys before saving again. An unreachable
+Slack service leaves the previously saved credentials in place.
+
 Open **Settings → Channels** and choose an app to link or disconnect your
 own accounts. Copy the message into a direct chat with the bot. Keep the
 browser tab so you can return to the same code. Use only a code you made

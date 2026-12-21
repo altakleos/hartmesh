@@ -55,6 +55,10 @@ def attachment_delivery_text(msg: OutboundMessage, failed: list[ResolvedAttachme
     return f"{status}\n{filenames}\nThe files remain available in the {product} conversation."
 
 
+class ChannelRefused(Exception):
+    """The remote application rejected its credentials."""
+
+
 class ChannelUnavailable(Exception):
     """Local connectivity failure: the channel cannot accept traffic right now.
 

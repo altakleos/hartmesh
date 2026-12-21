@@ -83,6 +83,8 @@ function Apps({
   loading,
   error,
   telegramKnown,
+  telegramEnabled,
+  pendingList,
   telegram,
   telegramSummary,
   focusTitle,
@@ -111,18 +113,32 @@ function Apps({
   const entries = [...groups.values()].flatMap((g) =>
     g.provider && g.provider.provider !== "telegram" ? [g.provider] : [],
   );
-  const on = entries.filter((p) => p.running).length,
-    attention = entries.filter((p) => p.configured && !p.running).length;
-  const summary =
-    on || attention
-      ? say(
-          `${on} on` +
-            (attention
-              ? `, ${attention} need${attention === 1 ? "s" : ""} attention`
-              : ""),
-          `已开启 ${on} 个` + (attention ? `，${attention} 个需要处理` : ""),
-        )
-      : say("None set up", "尚未设置");
+  const offered = entries.filter((p) => !p.withdrawn);
+  const configured = offered.filter((p) => p.configured);
+  const telegramCount = Number(
+    telegramEnabled || !!groups.get("telegram")?.provider?.enabled,
+  );
+  const on = configured.length + telegramCount;
+  const total = offered.length + telegramCount;
+  const attention = configured.filter((p) => !p.running).length;
+  const summary = pendingList
+    ? undefined
+    : !on
+      ? say("None switched on", "尚未开启任何应用")
+      : !attention
+        ? say(
+            `${on} of ${total} switched on`,
+            `已开启 ${on} 项，共 ${total} 项`,
+          )
+        : attention === 1
+          ? say(
+              `${on} of ${total} switched on, 1 needs attention`,
+              `已开启 ${on} 项，共 ${total} 项，1 项需要处理`,
+            )
+          : say(
+              `${on} of ${total} switched on, ${attention} need attention`,
+              `已开启 ${on} 项，共 ${total} 项，${attention} 项需要处理`,
+            );
   const panel =
     "bg-card divide-border divide-y overflow-hidden rounded-xl border";
   const alive = useRef(false);
@@ -150,7 +166,10 @@ function Apps({
           {failed}{" "}
           <Button
             variant="outline"
-            onClick={() => void reconcileChannels(client)}
+            onClick={() => {
+              focusTitle?.();
+              void reconcileChannels(client);
+            }}
           >
             {retry}
           </Button>
@@ -170,6 +189,7 @@ function Apps({
           {business ? (
             <CompanyApp
               clearTicket={() => change()}
+              pendingList={pendingList}
               key={key}
               p={provider}
               focusTitle={focusTitle}
@@ -177,7 +197,8 @@ function Apps({
           ) : (
             <PersonalApp
               key={key}
-              p={provider}
+              p={pendingList ? { ...provider, running: false } : provider}
+              pendingList={pendingList}
               rows={group.connections}
               connecting={id === "connect"}
               ticket={tickets[key]}
@@ -186,7 +207,7 @@ function Apps({
             />
           )}
         </>
-      ) : business ? (
+      ) : pendingList && business ? null : business ? (
         <>
           <p>
             {say(
@@ -203,9 +224,7 @@ function Apps({
                 name={p.display_name}
                 summary={companyStatus(p)}
                 mark={
-                  p.unverified
-                    ? say("Not tested yet.", "尚未测试。")
-                    : undefined
+                  p.unverified ? say("Not tested yet", "尚未测试") : undefined
                 }
               />
             ))}
@@ -252,13 +271,15 @@ function Apps({
                   provider={p}
                   path={p.provider}
                   summary={
-                    p.withdrawn
-                      ? gone
-                      : !p.running
-                        ? stopped
-                        : (tickets[p.provider]?.until ?? 0) > Date.now()
-                          ? waiting
-                          : count(n)
+                    pendingList
+                      ? count(n)
+                      : p.withdrawn
+                        ? gone
+                        : !p.running
+                          ? stopped
+                          : (tickets[p.provider]?.until ?? 0) > Date.now()
+                            ? waiting
+                            : count(n)
                   }
                 />
               );

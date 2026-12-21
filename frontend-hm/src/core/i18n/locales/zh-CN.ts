@@ -3092,8 +3092,7 @@ export function createZhCN(product: string): Translations {
       channels: {
         title: "渠道",
         description: `连接可在浏览器外向 ${product} 发送消息的即时通讯账号。`,
-        disabled:
-          "当前服务器未启用渠道连接。请联系管理员开启 channel_connections。",
+        disabled: "这里暂无可用的聊天应用。",
       },
       skills: {
         provided: "已提供",

@@ -183,6 +183,9 @@ through `python3 scripts/docker_acceptance.py`; see [release validation](../RELE
 
 ## Architecture
 
+Channels keeps account reads independent. Directory errors mean unknown availability
+and company counts, never withdrawal.
+
 ```
 Frontend (Next.js) ──▶ LangGraph SDK ──▶ LangGraph Backend (lead_agent)
                                               ├── Sub-Agents
