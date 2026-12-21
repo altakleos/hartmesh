@@ -241,6 +241,7 @@ async def list_models(
                     visible_models = [] if fail_closed else rows
 
     admin, default = await _reader(request, config)
+    visible_models = sorted(visible_models, key=lambda row: row.name != default)
     models = [_model_response(model, config, admin=admin, default=default) for model in visible_models]
     return ModelsListResponse(
         models=models,

@@ -21,7 +21,7 @@ from deerflow.config.app_config import get_app_config
 NO_MODEL = {"code": "no_model", "message": "No AI model is set up here yet. Ask an administrator."}
 
 
-async def _start(context: dict):
+async def _start(context: dict, *, config=None):
     """Start a run with *context* as a person's session does; the run's id, or the refusal."""
     from test_gateway_services import _make_start_run_request
 
@@ -32,7 +32,7 @@ async def _start(context: dict):
 
     manager = RunManager(store=MemoryRunStore())
     request = _make_start_run_request(manager, auth_source="session")
-    body = RunCreateRequest(input={"messages": [{"role": "user", "content": "hello"}]}, context=context)
+    body = RunCreateRequest(input={"messages": [{"role": "user", "content": "hello"}]}, context=context, config=config)
     with patch("app.gateway.services.resolve_agent_factory", return_value=object()), patch("app.gateway.services.run_agent", new_callable=AsyncMock):
         try:
             record = await start_run(body, "thread-1", request)
@@ -43,6 +43,15 @@ async def _start(context: dict):
 
 
 # ── admission ─────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", [1, True, ["small"], {"name": "small"}, [], {}])
+async def test_invalid_model_name_refused_before_run(lists, name):  # noqa: F811
+    hold()
+    refused = await _start({"model_name": name})
+    assert isinstance(refused, HTTPException)
+    assert refused.status_code == 400
 
 
 @pytest.mark.asyncio
@@ -65,6 +74,19 @@ async def test_express_selection_not_offered_refused_before_run_with_code(lists)
     assert answers[0] == answers[1]
     assert answers[0][0] == 400 and answers[0][1]["code"] == "not_offered" and answers[0][1]["message"]
     assert "large" not in answers[0][1]["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("section", ["context", "configurable"])
+@pytest.mark.parametrize("field", ["model_name", "model"])
+async def test_config_model_uses_the_same_admission_rules(lists, section, field):  # noqa: F811
+    lists.hold(key("one", 1, "gpt-4.1", first=True))
+    entry = next(model.name for model in get_app_config().models if model.name not in ROWS)
+    for value in (entry, "x" * 256, "invalid\nmodel", ["small"]):
+        refused = await _start({}, config={section: {field: value}})
+        assert isinstance(refused, HTTPException) and refused.status_code == 400
+    started = await _start({}, config={section: {field: "retired-model"}})
+    assert not isinstance(started, HTTPException), started.detail
 
 
 @pytest.mark.asyncio
@@ -230,7 +252,9 @@ def test_denied_default_uses_the_same_order_as_a_run(reader, monkeypatch):
     hold(default="large-precise")
     reader.deny = ["large-precise"]
     monkeypatch.setattr(RbacAuthorizationProvider, "filter_resources", lambda *args: ["small", "large"])
-    assert [row["name"] for row in _listed(reader) if row["default"]] == ["small"]
+    listed = _listed(reader)
+    assert [row["name"] for row in listed if row["default"]] == ["small"]
+    assert [row["name"] for row in listed] == ["small", "large"]
     assert _suggest(reader).status_code == 200
     assert reader.built == ["small"]
 

@@ -2917,6 +2917,8 @@ def _admit_model_choice(app_config: AppConfig, model_name: str | None, express: 
         raise HTTPException(status_code=409, detail=dict(NO_MODEL_DETAIL))
     if isinstance(express, str) and app_config.get_row_config(express) is None:
         raise HTTPException(status_code=400, detail=dict(NOT_OFFERED_DETAIL))
+    if model_name is not None and not isinstance(model_name, str):
+        raise HTTPException(status_code=400, detail="model_name must be a string or null.")
     if not model_name or app_config.get_row_config(model_name) is not None:
         return
     entry = app_config.row_of(model_name) not in (None, model_name)
@@ -3026,10 +3028,6 @@ async def _start_run(
 
     body_context = getattr(body, "context", None) or {}
     model_name = body_context.get("model_name")
-    # Coerce non-string model_name values to str before truncation.
-    if model_name is not None and not isinstance(model_name, str):
-        model_name = str(model_name)
-
     _admit_model_choice(app_config, model_name, body_context.get("model_selection_requested"))
 
     owner_user_id = get_trusted_internal_owner_user_id(request)
@@ -3216,6 +3214,14 @@ async def _start_run(
         # that carries agent configuration (model_name, thinking_enabled, etc.).
         # Only agent-relevant keys are forwarded; unknown keys (e.g. thread_id) are ignored.
         merge_run_context_overrides(config, getattr(body, "context", None), internal=is_internal_caller)
+        # The lead agent also reads legacy run config. Resolve it with the
+        # same context precedence before creating the run.
+        options = {**(config.get("configurable") or {}), **(config.get("context") or {})}
+        selected = options.get("model_name")
+        if selected != model_name:
+            _admit_model_choice(app_config, selected, None)
+        if not selected and "model" in options:
+            _admit_model_choice(app_config, options["model"], None)
         stamp_reply_destination(config, request, getattr(body, "context", None), origin)
         if not is_internal_caller:
             # ``body.config`` is free-form and copied verbatim by

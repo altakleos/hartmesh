@@ -15,11 +15,13 @@ from deerflow.config.app_config import AppConfig, reset_app_config, set_app_conf
 from deerflow.runtime.events.store.memory import MemoryRunEventStore
 from deerflow.trace_context import DEERFLOW_TRACE_METADATA_KEY
 
+_RUN_MODEL = {"name": "test-chat", "use": "test:Chat", "model": "test-chat"}
+
 
 @pytest.fixture
 def _stub_app_config():
     """Keep run-context tests independent from a developer-local config.yaml."""
-    set_app_config(AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
+    set_app_config(AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "models": [_RUN_MODEL]}))
     yield
     reset_app_config()
 
@@ -3465,6 +3467,7 @@ async def test_static_resume_preserves_input_and_recovers_source_scope(_stub_app
         AppConfig.model_validate(
             {
                 "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
+                "models": [_RUN_MODEL],
                 "knowledge_base": {"enabled": True, "scope_selection_enabled": True},
                 "tools": [{"name": "knowledge_search", "group": "knowledge", "use": "deerflow.community.ragflow.tools:knowledge_search_tool"}],
             }
@@ -3558,6 +3561,7 @@ async def test_clarification_reply_scope_uses_current_selection_or_recovers_when
         AppConfig.model_validate(
             {
                 "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
+                "models": [_RUN_MODEL],
                 "knowledge_base": {"enabled": True, "scope_selection_enabled": True},
                 "tools": [
                     {
@@ -3668,6 +3672,7 @@ async def test_edit_replay_scope_uses_current_selection_or_recovers_when_omitted
         AppConfig.model_validate(
             {
                 "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
+                "models": [_RUN_MODEL],
                 "knowledge_base": {"enabled": True, "scope_selection_enabled": True},
                 "tools": [
                     {
@@ -4702,6 +4707,7 @@ async def test_self_update_removing_knowledge_allows_next_gateway_run(_stub_app_
         AppConfig.model_validate(
             {
                 "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
+                "models": [_RUN_MODEL],
                 "knowledge_base": {"enabled": True},
                 "tools": [{"name": "knowledge_search", "group": "knowledge", "use": "deerflow.community.ragflow.tools:knowledge_search_tool"}],
             }
@@ -6467,6 +6473,7 @@ async def test_agent_knowledge_default_reaches_run_and_idempotent_retry_keeps_or
         AppConfig.model_validate(
             {
                 "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
+                "models": [_RUN_MODEL],
                 "knowledge_base": {"enabled": True},
                 "tools": [{"name": "knowledge_search", "group": "knowledge", "use": "deerflow.community.ragflow.tools:knowledge_search_tool"}],
             }
@@ -6522,6 +6529,7 @@ async def test_initially_unbound_agent_retry_preserves_original_run(_stub_app_co
         AppConfig.model_validate(
             {
                 "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
+                "models": [_RUN_MODEL],
                 "knowledge_base": {"enabled": True},
                 "tools": [{"name": "knowledge_search", "group": "knowledge", "use": "deerflow.community.ragflow.tools:knowledge_search_tool"}],
             }
