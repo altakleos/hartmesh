@@ -335,7 +335,7 @@ def test_unopenable_key_moves_sealed_and_marked_unreadable(install):
 
     (key,) = install.company()
     assert (key.provider, key.unreadable, key.setting, key.last_four) == ("openai", True, "OPENAI_API_KEY", None)
-    assert company.describe(key, company.cipher())["readable"] is False
+    assert company.describe(key, company.cipher(), {})["readable"] is False
     assert install.earlier_rows() == set()
     (held,) = company_keys.held().keys
     assert held.key is None
@@ -568,7 +568,7 @@ def test_moved_key_names_the_administrator_who_saved_it_and_a_saved_model_names_
     install.start()
 
     wrapper = company.cipher()
-    shown = {key.setting or key.address: company.describe(key, wrapper) for key in install.company()}
+    shown = {key.setting or key.address: company.describe(key, wrapper, {}) for key in install.company()}
     assert (shown["DEEPSEEK_API_KEY"]["added_by_id"], shown["DEEPSEEK_API_KEY"]["added_by"]) == ("admin-1", "admin@example.com")
     assert (shown[OWN_ADDRESS]["added_by_id"], shown[OWN_ADDRESS]["added_by"]) == ("", "")
     assert _status_entry(install, "DEEPSEEK_API_KEY")["changed_by"] == "admin@example.com"
@@ -612,7 +612,7 @@ def test_keyless_saved_model_shows_no_characters(install, command):
     (key,) = install.company()
     assert company.read_key(key, wrapper).key == "not-required"
     # Not on the company keys route, nor on the Provider keys page, nor in `cn models`, which says there is none.
-    assert key.last_four is None and company.describe(key, wrapper)["last_four"] is None
+    assert key.last_four is None and company.describe(key, wrapper, {})["last_four"] is None
     assert "ired" not in json.dumps(asyncio.run(install.service.status()))
     report = command().splitlines()
     assert f"{OWN_ADDRESS}: no key" in report

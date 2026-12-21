@@ -59,7 +59,7 @@ def read_key(row, wrapper):
     return None
 
 
-def describe(row, wrapper):
+def describe(row, wrapper, providers):
     return dict(
         id=row.id,
         provider=row.provider,
@@ -72,6 +72,7 @@ def describe(row, wrapper):
         models=[v["id"] for v in row.models],
         readable=read_key(row, wrapper) is not None,
         version=row.version,
+        address_changed=address_changed(row, providers),
     )
 
 
@@ -228,8 +229,8 @@ def pack_providers(path):
     return load_providers(path).providers
 
 
-def _providers(config=None):
-    """The model providers of the installed pack, as the key routes read them."""
+def catalogue(config=None):
+    """The model providers of the installed pack: what the store holds and what the key routes read."""
     return pack_providers((config or get_app_config()).product_pack.path)
 
 
@@ -241,6 +242,17 @@ def _own_address(row, providers):
         return row.address == address(provider.address)
     except ProbeError:
         return False
+
+
+def address_changed(row, providers):
+    """Whether *row* is a key saved at an address its model provider's entry in *providers* no longer gives.
+
+    The one check for this: what the keys' list marks and what the routes
+    refuse. A changed endpoint cannot receive the saved key. Chat uses
+    the address it was saved with, as before. A typed-in address is never
+    changed, and a key whose model provider *providers* lacks is not this.
+    """
+    return row.provider is not None and row.provider in providers and not _own_address(row, providers)
 
 
 def _named(model):
@@ -293,7 +305,7 @@ async def load(sessions, config):
     company_keys.forget()
     async with reader_session(sessions) as db:
         company_keys.hold_moved(tuple(record) for record in await db.execute(select(CompanyMovedModel.name, CompanyMovedModel.revision)))
-    providers = await asyncio.to_thread(_providers, config)
+    providers = await asyncio.to_thread(catalogue, config)
     if not wrapper:
         company_keys.hold((), providers, version=-1)
         return
@@ -317,7 +329,7 @@ async def change(sessions, original, actor, action, *, key=None, models=None, fi
 
     wrapper = cipher()
     config = await asyncio.to_thread(get_app_config)
-    providers = await asyncio.to_thread(_providers, config)
+    providers = await asyncio.to_thread(catalogue, config)
     async with sessions.begin() as db:
         await _lock(db)
         current = _held(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)), wrapper, providers, warn=False)

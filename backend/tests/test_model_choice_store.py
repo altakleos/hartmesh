@@ -450,9 +450,9 @@ def test_a_change_that_keeps_the_default_needs_no_acknowledgement(install):  # n
 def test_describe_carries_the_row_version(install):  # noqa: F811
     install.start()
     one = add_key("deepseek-v4-pro", "deepseek-v4-flash")
-    assert company.describe(key_row(install, one), company.cipher())["version"] == 1
+    assert company.describe(key_row(install, one), company.cipher(), {})["version"] == 1
     select_models(install, one, "deepseek-v4-pro")
-    assert company.describe(key_row(install, one), company.cipher())["version"] == 2
+    assert company.describe(key_row(install, one), company.cipher(), {})["version"] == 2
 
 
 # ── the routes of "Provider keys" ─────────────────────────────────────────────
