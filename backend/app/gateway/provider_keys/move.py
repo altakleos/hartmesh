@@ -675,7 +675,7 @@ async def start_key_stores(sessions, config, *, environ: MutableMapping[str, str
     await rewrap(sessions)
     await reopen_moved_keys(sessions, environ=environ)
     await move_saved_keys(sessions, config, environ=environ)
-    # Before the keys are read: a mark taken off leaves no company event, so nothing after would read them again.
+    # Load the keys once each disabled model has its own switch.
     await convert_moved_marks(sessions, config)
     await load(sessions, config)
     # Each model provider's key is the company's from here, unless the move

@@ -759,6 +759,8 @@ def create_chat_model(
     """
     config = app_config or get_app_config()
     if name is None:
+        if not config.models:
+            raise ValueError("Cannot select a default from an empty model list.")
         name = config.models[0].name
     model_config = config.get_model_config(name)
     if model_config is not None and isinstance(config, AppConfig) and not _may_build(config, name, stand_in_for):

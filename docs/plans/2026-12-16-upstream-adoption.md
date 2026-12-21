@@ -398,6 +398,26 @@ its switch event is withheld (13). The line, the states and the probes are the p
 a sync that brings DeerFlow a line of its own must decide which one writes
 `fallbacks`.
 
+### Model selection and answer metadata
+
+Keep the runtime boundary between model preferences and resolved routes.
+The Gateway snapshots the available rows for a run. A preference can
+outlive its entry in the catalogue. Preserve that preference when choosing
+a substitute and keep disabled rows out of automatic retries too.
+
+When adapting the model factory, run worker or journal, check these paths.
+
+- `test_model_choice_store.py` covers concurrent changes to the default and
+  the availability of the last route. Revision 0072 stores the choices.
+- `test_model_not_offered.py` exercises admission with stale settings.
+  `test_model_switch_sync_pins.py` checks the middleware's upstream surface.
+- `test_answer_history.py` covers revision 0074 and the link from usage to
+  the original answer. Do not reconstruct a completed call from the current
+  catalogue.
+- `test_ai_models_routes.py` and `test_model_notices.py` check the
+  administrator view and when an outage is resolved. Keep restricted
+  metadata out of member responses.
+
 ## Integration order and regression cases
 
 - **Row 1 and early ports.** A person can connect two workspaces and unlink

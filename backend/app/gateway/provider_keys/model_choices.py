@@ -22,12 +22,12 @@ from typing import Any
 from sqlalchemy import delete, func, inspect, select
 
 from app.gateway.provider_keys import company
-from deerflow.config import company_keys, key_states
+from deerflow.config import key_states
 from deerflow.config import model_choices as held
 from deerflow.config.app_config import get_app_config
 from deerflow.config.company_keys import Held, _list_places, _lists_with_choices, _requested_default, preview
 from deerflow.config.model_provider_catalog import canonical
-from deerflow.persistence.company_models import CompanyModelKey
+from deerflow.persistence.company_models import CompanyModelEvent, CompanyModelKey
 from deerflow.persistence.model_choices import ModelChoiceEvent, ModelDefaultChoice, ModelRowSwitch
 from deerflow.persistence.provider_keys import ProviderKeyRow
 
@@ -150,38 +150,55 @@ async def convert_moved_marks(sessions, config) -> int:
 
     A named model of a company key marked ``off``, under a name the lists do
     not give, becomes a stored switch (``gateway-move``, no person, dated when
-    its key was added) and loses its mark. Under a name the lists give, the
+    its key first moved) and loses its mark. Under a name the lists give, the
     mark stays: the earlier release never offered that model, and turning the
     lists' own model off would take it from everyone. Without the wrapping
     secret nothing is converted, as nothing is moved.
     """
     if company.cipher() is None:
         return 0
+    from app.gateway.provider_keys.move import MOVED, MOVER
+
     listed = await asyncio.to_thread(_listed, config)
     providers = await asyncio.to_thread(company.catalogue, config)
     converted: set[str] = set()
     async with sessions.begin() as db:
         await company._lock(db)
         for row in list(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence))):
-            models, changed = [], False
+            names = {model["name"] for model in row.models if "name" in model and model.get("off")} - listed
+            if not names:
+                continue
+            # A key can predate the move. Later moves can add more models to that same key.
+            moved = await db.scalar(select(CompanyModelEvent.occurred_at).where(CompanyModelEvent.key_id == row.id, CompanyModelEvent.action == MOVED).order_by(CompanyModelEvent.sequence).limit(1))
+            if moved is None:
+                logger.warning("models: no move record for a disabled model's key, leaving its mark in place")
+                continue
+            at = _utc(moved)
+            models = []
             for model in row.models:
-                if "name" in model and model.get("off") and model["name"] not in listed:
+                if model.get("off") and model.get("name") in names:
                     name = model["name"]
                     if name not in converted and await db.get(ModelRowSwitch, name) is None:
-                        at = _utc(row.added_at)
                         # A moved model is a row only its key brings, never one of the lists'.
                         db.add(ModelRowSwitch(name=name, off=True, by_id=MOVED_BY, by="", at=at, **_columns(held.Row(name, _named_identity(model, providers), False))))
                         db.add(ModelChoiceEvent(action="off", name=name, actor_id=MOVED_BY, actor="", at=at))
                     converted.add(name)
                     models.append({field: value for field, value in model.items() if field != "off"})
-                    changed = True
                 else:
                     models.append(model)
-            if changed:
-                row.models = models
+            row.models = models
+            row.version += 1
+            db.add(CompanyModelEvent(key_id=row.id, action="selection", actor_id=MOVER.id, actor=MOVER.label, occurred_at=datetime.now(UTC)))
     if converted:
         logger.info("models: %d models switched off in an earlier release are switched off rows now", len(converted))
     return len(converted)
+
+
+async def _stored_keys(db, providers) -> Held:
+    """The keys at the time the caller acquired the company lock."""
+    rows = await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence))
+    keys = company._held(rows, company.cipher(), providers, warn=False)
+    return Held(tuple(keys), providers)
 
 
 async def load_choices(sessions, config) -> None:
@@ -213,8 +230,8 @@ async def load_choices(sessions, config) -> None:
             kept = None
             if not requested and choices.default is None:
                 # The switches are held: the default in force is never a row switched off.
-                # From *config* with what is held, not the file: the start may have been handed it.
-                merged = await asyncio.to_thread(_merge_or_none, config, company_keys.held(), key_states.held_states(), choices)
+                # Use the supplied configuration with the keys read under the lock.
+                merged = await asyncio.to_thread(_merge_or_none, config, await _stored_keys(db, providers), key_states.held_states(), choices)
                 if merged is None:
                     return
                 kept = next((info for info in merged.row_infos() if info.name == merged.default_row()), None)
@@ -232,9 +249,9 @@ async def load_choices(sessions, config) -> None:
 
 async def _merged(db, config, providers) -> tuple[Any, held.Choices]:
     """The configuration the next message would be built with, from what is stored now, under the caller's lock."""
-    keys = company._held(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)), company.cipher(), providers, warn=False)
+    keys = await _stored_keys(db, providers)
     choices = await _read(db)
-    merged = await asyncio.to_thread(_merge_or_none, config, Held(tuple(keys), providers), key_states.held_states(), choices)
+    merged = await asyncio.to_thread(_merge_or_none, config, keys, key_states.held_states(), choices)
     if merged is None:
         # As the serving path answers a merge that fails: the lists alone, under the choices.
         merged = await asyncio.to_thread(_lists_with_choices, config._company_base or config, choices, providers)

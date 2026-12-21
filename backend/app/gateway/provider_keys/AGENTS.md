@@ -75,8 +75,13 @@ logs a warning naming the administrator.
 
 At start, `convert_moved_marks` (before `company.load`, needs the wrapping
 secret) turns an earlier release's `off` mark on a moved saved model the lists
-do not name into a row switched off by `gateway-move`. `load_choices` (after
-the states) holds the choices and, once (`upgraded` event), keeps the default in
+do not name into a row switched off by `gateway-move`. Its date comes from
+the first `moved` event for the key. Without that record the mark stays.
+Removing marks increments the key's version and records a `selection` event
+in the transaction that stores the switches.
+
+`load_choices` runs after the states. It holds the choices and, once
+(`upgraded` event), keeps the default in
 force when the lists name none; a kept default is released as soon as they name
 one. While the wrapping secret is missing and model keys are stored (a company
 key, or a model provider's setting under Provider keys; search keys do not
@@ -84,14 +89,17 @@ count), a start writes neither `kept` nor `upgraded`, and the first start with
 the secret does it; `cn models` says why (`upgrade_waits_now`). A key the present
 secret cannot open does not hold it back. A start whose merge fails writes
 nothing either. That default comes from the configuration the start was handed, merged
-with what is held, never from the file read again: after the move the file would
-put a moved model after its own, and a Gateway may have been handed no file. `describe()` now carries the key row's `version` column.
+with the keys read under the company lock. Rereading the file would put a
+moved model after its own, and a Gateway may have been handed no file.
+
+`describe()` includes the key row's `version` column.
 
 ## Moving saved keys and models (`move.py`)
 
 `start_key_stores` runs at start, before the config is used:
-`rewrap`, `reopen_moved_keys`, `move_saved_keys`, `load`, the service's
-`start`; it says whether to reread the config. The move takes model keys
+`rewrap`, `reopen_moved_keys`, `move_saved_keys`, `convert_moved_marks`, `load`,
+the service's `start`, `load_states`, then `load_choices`. The result says
+whether to reread the config. The move takes model keys
 saved under Provider keys and saved models (`catalog.enc`) to
 `company_model_keys`; search keys stay. `0069` adds the marks (`unreadable`,
 `setting`, `own_first`) and `company_moved_models`.

@@ -212,7 +212,7 @@ NONE_ON = "every model is off: people's messages have no model to go to"
 # A state or note of a key that only rows switched off are asked through.
 NOT_IN_USE = "; not in use: every model it serves is switched off"
 # Where the default in force comes from (``model_choices.DefaultSource``).
-DEFAULT_WORDS = {"administrator": "chosen by {by} on {day}", "lists": "named by the model lists", "upgrade": "kept from the upgrade on {day}", "first": "the first model switched on"}
+DEFAULT_WORDS = {"administrator": "chosen by {by} on {day}", "lists": "named by the model lists", "upgrade": "kept at startup on {day}", "first": "the first model switched on"}
 
 
 def _day(moment):
