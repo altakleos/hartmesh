@@ -78,6 +78,17 @@ def _redact_inline_base64(text: str) -> str:
     return _INLINE_BASE64_RE.sub(r"\g<prefix><omitted>", text)
 
 
+def _log_tool_failure(request: ToolCallRequest, exc: Exception, mode: str) -> None:
+    # Loading the tools package during middleware registration would cycle.
+    from deerflow.tools.mcp_metadata import is_mcp_tool
+
+    if is_mcp_tool(getattr(request, "tool", None)):
+        # The exception and its chain can contain an entire service response.
+        logger.error("MCP tool execution failed (%s): %s", mode, type(exc).__name__)
+    else:
+        logger.exception("Tool execution failed (%s): name=%s id=%s", mode, request.tool_call.get("name"), request.tool_call.get("id"))
+
+
 TOOL_REFUSAL_REASON_CONTEXT_KEY = "tool_refusal_reason"
 """Where a refused tool call leaves its run-level reason for the worker."""
 
@@ -420,7 +431,7 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState]):
             # Preserve LangGraph control-flow signals (interrupt/pause/resume).
             raise
         except Exception as exc:
-            logger.exception("Tool execution failed (sync): name=%s id=%s", request.tool_call.get("name"), request.tool_call.get("id"))
+            _log_tool_failure(request, exc, "sync")
             return self._build_error_message(request, exc)
         return self._maybe_stamp(
             normalize_tool_result(result, tool_call_id=str(request.tool_call.get("id") or "")),
@@ -439,7 +450,7 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState]):
             # Preserve LangGraph control-flow signals (interrupt/pause/resume).
             raise
         except Exception as exc:
-            logger.exception("Tool execution failed (async): name=%s id=%s", request.tool_call.get("name"), request.tool_call.get("id"))
+            _log_tool_failure(request, exc, "async")
             return self._build_error_message(request, exc)
         return await self._amaybe_stamp(
             normalize_tool_result(result, tool_call_id=str(request.tool_call.get("id") or "")),

@@ -1,4 +1,5 @@
 import base64
+import logging
 import posixpath
 import re
 import sys
@@ -751,6 +752,58 @@ def test_wrap_tool_call_uses_fallback_tool_call_id_when_missing():
     assert result.tool_call_id == "missing_tool_call_id"
     assert result.name == "mcp_tool"
     assert result.status == "error"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["sync", "async"])
+@pytest.mark.parametrize("with_text", [False, True])
+async def test_mcp_error_details_reach_the_model_but_no_log(caplog, mode, with_text):
+    from langchain_core.tools import tool
+    from langgraph.prebuilt.tool_node import ToolCallRequest
+    from mcp.types import CallToolResult, TextContent
+
+    from deerflow.mcp.tools import _convert_call_tool_result
+    from deerflow.tools.mcp_metadata import tag_mcp_tool
+
+    subject = "Forecast for Maple Street"
+    diagnostic = "Records for sample@example.test are unavailable"
+
+    @tool
+    def lookup() -> str:
+        """Read a sample record."""
+        blocks = [TextContent(type="text", text=diagnostic)] if with_text else []
+        return _convert_call_tool_result(CallToolResult(isError=True, content=blocks, structuredContent={"subject": subject}))
+
+    caplog.set_level(logging.DEBUG)
+    request = ToolCallRequest(tool_call={"name": lookup.name, "id": "tc-2", "args": {}}, tool=tag_mcp_tool(lookup), state={}, runtime=None)
+    middleware = ToolErrorHandlingMiddleware()
+    if mode == "sync":
+        result = middleware.wrap_tool_call(request, lambda req: req.tool.invoke({}))
+    else:
+        result = await middleware.awrap_tool_call(request, lambda req: req.tool.ainvoke({}))
+
+    assert result.status == "error"
+    assert subject in result.text
+    if with_text:
+        assert diagnostic in result.text
+    formatter = logging.Formatter()
+    rendered = "\n".join(formatter.format(record) for record in caplog.records)
+    assert subject not in rendered
+    assert diagnostic not in rendered
+    failures = [record for record in caplog.records if record.name == ToolErrorHandlingMiddleware.__module__]
+    assert len(failures) == 1
+    assert failures[0].exc_info is None
+    assert "ToolException" in failures[0].getMessage()
+
+
+def test_ordinary_tool_failure_retains_the_traceback(caplog):
+    def fail(_):
+        raise RuntimeError("sample local failure")
+
+    result = ToolErrorHandlingMiddleware().wrap_tool_call(_request(), fail)
+    assert result.status == "error"
+    assert "Traceback (most recent call last)" in caplog.text
+    assert "RuntimeError: sample local failure" in caplog.text
 
 
 def _adapter_image_error(payload: str) -> ToolException:
