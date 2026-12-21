@@ -621,7 +621,7 @@ async def move_saved_keys(sessions, config, *, environ: MutableMapping[str, str]
     if wrapper is None:
         logger.warning("model keys: %s is not set, so the keys saved by an earlier release are not moved; the saved-models file still serves its models, and no key can be added until it is set", company.WRAPPING_KEY_ENV)
         return False
-    catalog = await asyncio.to_thread(company._providers, config)
+    catalog = await asyncio.to_thread(company.catalogue, config)
     moved: set[str] = set()
     try:
         stored = await ProviderKeyRepository(sessions).stored()

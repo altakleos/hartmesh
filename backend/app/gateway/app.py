@@ -1238,6 +1238,10 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 async with queued_upload_cleanup_lifetime(app):
                     yield
             finally:
+                # Before the database closes: a company key's tests not yet saved are not saved.
+                from app.gateway.routers import company_model_keys
+
+                await company_model_keys.stop()
                 if app.state.account_export is not None:
                     await app.state.account_export.close()
 

@@ -187,8 +187,11 @@ def refused_without_sign(failure: Failure, reading: tuple[bool, str]) -> bool:
     return not retriable and (reason in {"auth", "quota"} or refused_by_status(failure, reason))
 
 
-def read_failure(exc: BaseException, provider: Provider | None, *, secrets: Iterable[str] = ()) -> Failure:
-    """Read *exc* once: matched against *provider*'s signs when there is an entry, else by the general rules."""
+def read_failure(exc: BaseException, provider: Provider | None, *, secrets: Iterable[str] = (), on_model: bool = True) -> Failure:
+    """Read *exc* once: matched against *provider*'s signs when there is an entry, else by the general rules.
+
+    *on_model* false: the call asked for no model (a listing), so no sign of a gone model applies.
+    """
     from deerflow.config.model_provider_catalog import classify
 
     source = _provider_error(exc)
@@ -197,7 +200,7 @@ def read_failure(exc: BaseException, provider: Provider | None, *, secrets: Iter
     message = scrub(_message(body), *secrets)
     sign = of = None
     if status is not None:
-        found = classify(provider, status, body if body is not None else {}, message)
+        found = classify(provider, status, body if body is not None else {}, message, on_model=on_model)
         if found is not None:
             sign, of = _SIGN_CLASSES.get(found[0]), found[1]
     code = _code(source, body)

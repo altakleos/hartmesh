@@ -6,13 +6,14 @@ import logging
 import re
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from urllib.parse import quote, urlsplit
 
 import httpx
 
 from app.gateway.model_discovery import MAX_BYTES, MAX_MODELS
 from app.gateway.provider_keys.probe import _REJECTED_MARKERS
-from deerflow.config.model_provider_catalog import Provider, classify
+from deerflow.config.model_provider_catalog import Provider
 from deerflow.mcp.discovery_errors import EndpointAddressRefused
 from deerflow.mcp.personal_network import personal_httpx_client_factory
 
@@ -31,16 +32,66 @@ for _name in ("httpx", "httpcore.connection", "httpcore.http11", "httpcore.http2
 
 MESSAGES = {
     "refused": "The model provider did not accept this key.",
+    "limit": "This key is at its limit.",
+    "model": "This model can't be used with this key.",
+    "not_now": "The model provider isn't taking requests with this key now. The key may be out of credit, or too many were sent.",
     "no_answer": "The model provider did not answer.",
     "timeout": "The model provider took too long to answer.",
     "address": "This address is not allowed.",
 }
+# Each call's own limit: one page of a listing, or one model's test.
+CALL_SECONDS = 20
+# What a sign says, in a listing and in a test. A gone model is read only in a test.
+_SIGNED = {"key_refused": "refused", "limit_reached": "limit", "no_longer_offered": "model"}
 
 
 class ProbeError(Exception):
     def __init__(self, code):
         self.code = code
         super().__init__(MESSAGES[code])
+
+
+class _Failed(Exception):
+    """A failed answer, in the shape the chat's reading of a failed model call takes (``read_failure``)."""
+
+    def __init__(self, status, body):
+        super().__init__(f"HTTP {status}")
+        self.status_code = status
+        self.body = body
+        self.response = SimpleNamespace(status_code=status, json=lambda: body)
+
+
+def _failure_code(provider, key, status, data, *, on_model):
+    """Apply provider rules before classifying by HTTP status.
+
+    Reuse chat's single-pass classification to keep quota errors
+    consistent. *data* is None when the body could not
+    be read; then the status alone decides. A listing keeps its own sentences:
+    an HTTP 403 there refuses the key, and so does a known phrase of a refused key.
+    """
+    from deerflow.models.call_failures import deerflow_reading, read_failure
+
+    parsed = None
+    if data is not None:
+        try:
+            parsed = json.loads(data)
+        except ValueError:
+            parsed = None
+    answer = _Failed(status, parsed if isinstance(parsed, dict) else None)
+    failure = read_failure(answer, provider, secrets=(key,), on_model=on_model)
+    if failure.sign in _SIGNED:
+        return _SIGNED[failure.sign]
+    if not on_model and data is not None and any(marker in data.decode("utf-8", "replace") for marker in _REJECTED_MARKERS):
+        return "refused"
+    if status == 401 or (status == 403 and not on_model):
+        return "refused"
+    if deerflow_reading(answer)[1] == "quota":
+        return "limit"
+    if status == 429:
+        return "not_now"
+    if on_model and 400 <= status < 500:
+        return "model"
+    return "no_answer"
 
 
 def _path(path):
@@ -57,6 +108,18 @@ def address(value):
         return str(httpx.URL(value)).removesuffix("/")
     except (ValueError, httpx.InvalidURL, UnicodeError):
         raise ProbeError("address") from None
+
+
+async def _content(response, remaining):
+    """The answer's body, or None when it is encoded or longer than *remaining*."""
+    if response.headers.get("content-encoding", "identity").lower() != "identity":
+        return None
+    data = bytearray()
+    async for chunk in response.aiter_bytes():
+        data.extend(chunk)
+        if len(data) > remaining:
+            return None
+    return bytes(data)
 
 
 def identifier(value):
@@ -91,30 +154,19 @@ class Destination:
         if self.mode == "x-api-key":
             headers["anthropic-version"] = "2023-06-01"
         try:
-            async with asyncio.timeout(20), personal_httpx_client_factory(headers=headers, timeout=15) as client:
+            async with asyncio.timeout(CALL_SECONDS), personal_httpx_client_factory(headers=headers, timeout=15) as client:
                 async with client.stream("GET" if payload is None else "POST", self.base + path, json=payload, params=params) as response:
-                    if response.status_code in (401, 403):
-                        raise ProbeError("refused")
                     if response.is_redirect:
                         raise ProbeError("address")
-                    if response.headers.get("content-encoding", "identity").lower() != "identity":
-                        raise ProbeError("no_answer")
-                    data = bytearray()
-                    async for chunk in response.aiter_bytes():
-                        data.extend(chunk)
-                        if len(data) > remaining:
-                            raise ProbeError("no_answer")
-            try:
-                result = json.loads(data)
-            except ValueError:
-                result = None
-            if response.status_code != 200 or not isinstance(result, dict) or result.get("error") is not None:
-                message = data.decode("utf-8", "replace")
-                sign = classify(self.provider, response.status_code, result, message, on_model=payload is not None)
-                if (sign and sign[0] == "key_refused") or any(marker in message for marker in _REJECTED_MARKERS):
-                    raise ProbeError("refused")
-                raise ProbeError("no_answer")
-            return result, len(data)
+                    data = await _content(response, remaining)
+            if response.status_code == 200 and data is not None:
+                try:
+                    result = json.loads(data)
+                except ValueError:
+                    result = None
+                if isinstance(result, dict) and result.get("error") is None:
+                    return result, len(data)
+            raise ProbeError(_failure_code(self.provider, key, response.status_code, data, on_model=payload is not None))
         except ProbeError:
             raise
         except EndpointAddressRefused:

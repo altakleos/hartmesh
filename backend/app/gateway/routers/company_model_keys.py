@@ -2,9 +2,11 @@
 
 import asyncio
 import json
+import logging
 from time import time as _clock
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import MutableHeaders
 
@@ -14,10 +16,20 @@ from app.gateway.provider_keys.discovery import MESSAGES, Destination, ProbeErro
 from app.gateway.provider_keys.service import KEY_MAX_LENGTH
 from app.gateway.routers.auth import require_session_source
 from deerflow.config.app_config import get_app_config
-from deerflow.config.model_provider_catalog import canonical, load_providers
+from deerflow.config.model_provider_catalog import canonical
 from deerflow.persistence.engine import get_session_factory
+from deerflow.utils.file_io import await_drained
 
-TEST_WINDOW = 90
+logger = logging.getLogger(__name__)
+
+# Leave time for the response before the proxy times out.
+TEST_WINDOW = 300
+# Concurrent probes per batch.
+AT_ONCE = 5
+# Not compressed by the bundle's proxy, which would hold the lines back.
+LINES = "application/x-ndjson"
+# The tests and saves under way, each apart from the request that started it.
+_RUNNING: set[asyncio.Task] = set()
 PREFIX = "/api/company-model-keys"
 # Every route whose answers are kept out of caches: these, "Check again" (``model_states``) and the choices of models (``ai_models``).
 PRIVATE_PREFIXES = (PREFIX, "/api/model-states", "/api/ai-models")
@@ -35,6 +47,7 @@ ERRORS = {
     # A change that would take the default model away (``model_choices.keep_default``).
     "default": "The default model answers only through this. Make another model the default first.",
     "last_model": "After this every model would be off, so it needs your confirmation.",
+    "address_changed": "The address of this model provider has changed. Enter the key again.",
 }
 
 
@@ -126,25 +139,35 @@ async def _allow_add():
     return first
 
 
-async def _destination(request, data):
+async def _catalogue():
+    """The model providers the store reads too, so the routes and the chats agree on each key's address."""
+    return await asyncio.to_thread(company.catalogue)
+
+
+async def _destination(data, providers=None):
     if ("provider" in data) == ("address" in data):
         refuse("invalid")
     if "provider" in data:
-        catalog = getattr(getattr(request.app.state, "connection_service", None), "model_providers", None)
-        if catalog is None:
-            catalog = await asyncio.to_thread(load_providers, None)
+        providers = providers if providers is not None else await _catalogue()
         name = data["provider"]
-        if not isinstance(name, str) or name not in catalog.providers:
+        if not isinstance(name, str) or name not in providers:
             refuse("invalid")
-        provider = catalog.providers[name]
-        return Destination(provider, address(provider.address), catalog.providers)
+        provider = providers[name]
+        return Destination(provider, address(provider.address), providers)
     if not isinstance(data["address"], str) or len(data["address"]) > 2048 or not data["address"].isprintable():
         refuse("address")
     return Destination(None, address(data["address"]))
 
 
-async def _existing(request, row):
-    dest = await _destination(request, {"provider": row.provider} if row.provider else {"address": row.address})
+async def _existing(row, *, replacing=False):
+    """Resolve a saved endpoint and reject a changed provider address.
+
+    Replacing such a key is refused as any other address mismatch, for now.
+    """
+    providers = await _catalogue()
+    if company.address_changed(row, providers):
+        refuse("address" if replacing else "address_changed", 422 if replacing else 409)
+    dest = await _destination({"provider": row.provider} if row.provider else {"address": row.address}, providers)
     if row.address != dest.base:
         refuse("address")
     return dest
@@ -192,25 +215,102 @@ def _choices(dest, ids):
     return {"models": result}
 
 
-async def _test(dest, key, names):
-    results = []
+def _failed(name, code):
+    return {"id": name, "ok": False, "code": code, "message": MESSAGES[code]}
+
+
+async def _test(dest, key, names, send):
+    """Test each of *names*, ``AT_ONCE`` at a time, and give *send* each result as its test ends.
+
+    Individual probes use ``discovery.CALL_SECONDS``. The batch ends
+    within ``TEST_WINDOW``, and a model still waiting then took too long.
+    Returns the results in the order of *names*.
+    """
+    gate = asyncio.Semaphore(AT_ONCE)
+    found = {}
+
+    async def one(name):
+        async with gate:
+            try:
+                await dest.test(key, name)
+                result = {"id": name, "ok": True}
+            except ProbeError as exc:
+                result = _failed(name, exc.code)
+            except Exception as exc:  # noqa: BLE001 - a fault of one test is that model's, never another's
+                logger.warning("company keys: a model's test failed (%s)", type(exc).__name__)
+                result = _failed(name, "no_answer")
+        found[name] = result
+        send(result)
+
+    tests = [asyncio.create_task(one(name)) for name in names]
     try:
-        async with asyncio.timeout(TEST_WINDOW):
-            for name in names:
-                try:
-                    await dest.test(key, name)
-                    results.append({"id": name, "ok": True})
-                except ProbeError as exc:
-                    results.append({"id": name, "ok": False, "code": exc.code, "message": str(exc)})
-    except TimeoutError:
-        results.extend({"id": name, "ok": False, "code": "timeout", "message": MESSAGES["timeout"]} for name in names[len(results) :])
-    return results
+        if tests:
+            await asyncio.wait(tests, timeout=TEST_WINDOW)
+    finally:
+        for test in tests:
+            test.cancel()
+    await asyncio.gather(*tests, return_exceptions=True)
+    for name in names:
+        if name not in found:
+            found[name] = _failed(name, "timeout")
+            send(found[name])
+    return [found[name] for name in names]
+
+
+def _lines(work):
+    """Answer with one JSON line per model tested, as each ends, and a last line with the whole answer.
+
+    *work* gets the function each model's line goes to and returns the last
+    line. The job outlives the HTTP connection so a disconnect cannot
+    interrupt testing or saving. Gateway shutdown
+    cancels it (``stop``), and nothing is saved.
+    """
+    queue = asyncio.Queue()
+    job = asyncio.create_task(_finish(work, queue.put_nowait))
+    _RUNNING.add(job)
+    job.add_done_callback(_RUNNING.discard)
+
+    async def body():
+        while (line := await queue.get()) is not None:
+            yield json.dumps(line) + "\n"
+
+    return StreamingResponse(body(), media_type=LINES)
+
+
+async def _finish(work, send):
+    try:
+        send(await work(send))
+    except Exception as exc:  # noqa: BLE001 - its text could quote a key; the answer ends without a last line
+        logger.error("company keys: the tests or the save failed (%s)", type(exc).__name__)
+    finally:
+        send(None)
+
+
+async def _stored(answer, store):
+    """*answer* with what *store* adds once it has saved, or with the refusal it met: the answer has begun already."""
+    try:
+        return {**answer, **await store()}
+    except company.Conflict as exc:
+        code = str(exc)
+    except SQLAlchemyError:
+        code = "unavailable"
+    return {**answer, "code": code, "message": ERRORS[code]}
+
+
+async def stop():
+    """Cancel the tests and saves under way, as the Gateway stops: what has not been saved is not."""
+    running = list(_RUNNING)
+    for job in running:
+        job.cancel()
+    await asyncio.gather(*running, return_exceptions=True)
 
 
 @router.get("")
 async def list_keys():
     wrapper = company.cipher()
-    return {"keys": [company.describe(row, wrapper) for row in await company.keys(_sessions())], "provider_managed": (await _policy())[0], "problem": company.secret_problem(wrapper)}
+    providers = await _catalogue()
+    keys = [company.describe(row, wrapper, providers) for row in await company.keys(_sessions())]
+    return {"keys": keys, "provider_managed": (await _policy())[0], "problem": company.secret_problem(wrapper)}
 
 
 @router.get("/events")
@@ -221,16 +321,16 @@ async def list_changes():
 @router.post("/check")
 async def check_key(request: Request):
     data = await _body(request, {"provider", "address", "key"})
-    dest = await _destination(request, data)
+    dest = await _destination(data)
     key = _key(data)
     await company.reserve_check(_sessions(), _clock())
     return await asyncio.to_thread(_choices, dest, await dest.discover(key))
 
 
 @router.post("/{key_id}/discover")
-async def discover(key_id: str, request: Request):
+async def discover(key_id: str):
     row = await _row(key_id)
-    dest = await _existing(request, row)
+    dest = await _existing(row)
     await company.reserve_check(_sessions(), _clock())
     return await asyncio.to_thread(_choices, dest, await dest.discover(_open(row)))
 
@@ -244,17 +344,24 @@ async def _candidate(dest, key):
                 refuse("duplicate", 409)
 
 
-async def _select(dest, key, names, existing):
-    # Several entries can share a model id (models an earlier release saved
-    # under their own names); selecting the id keeps every one of them.
+async def _new(dest, key, names, existing):
+    """The models of *names* to test: those *existing* does not carry, each in the key's listing.
+
+    Testing any counts as one check, however many there are.
+    """
     carried = {m["id"] for m in existing}
     new = [name for name in names if name not in carried]
     if new:
         await company.reserve_check(_sessions(), _clock())
-    available = set(await dest.discover(key)) if new else set()
-    if not set(new) <= available:
-        refuse("invalid")
-    results = await _test(dest, key, new)
+        if not set(new) <= set(await dest.discover(key)):
+            refuse("invalid")
+    return new
+
+
+def _chosen(names, existing, results):
+    # Several entries can share a model id (models an earlier release saved
+    # under their own names); selecting the id keeps every one of them.
+    carried = {m["id"] for m in existing}
     ok = {r["id"] for r in results if r["ok"]}
     models = []
     for name in names:
@@ -262,24 +369,40 @@ async def _select(dest, key, names, existing):
             models.extend(m for m in existing if m["id"] == name)
         elif name in ok:
             models.append({"id": name})
-    return models, results
+    return models
+
+
+# Adding a key, replacing it and choosing its models check everything they can before
+# the answer begins. A refusal still has an HTTP status. Later failures appear
+# in the answer's lines.
 
 
 @router.post("")
 async def add(request: Request, actor=Depends(_admin)):
     first = await _allow_add()
     data = await _body(request, {"provider", "address", "key", "models"})
-    dest = await _destination(request, data)
+    dest = await _destination(data)
     key = _key(data)
     names = _models(data)
     if not names:
         refuse("invalid")
     await _candidate(dest, key)
-    models, results = await _select(dest, key, names, [])
-    if not models:
-        return {"id": None, "results": results}
-    row = company.new_key(data.get("provider"), dest.base, actor, first)
-    return {"id": await company.change(_sessions(), row, actor, "added", key=key, models=models), "results": results}
+    await _new(dest, key, names, [])
+
+    async def work(send):
+        results = await _test(dest, key, names, send)
+        answer = {"id": None, "results": results}
+        models = _chosen(names, [], results)
+        if not models:
+            return answer
+
+        async def store():
+            row = company.new_key(data.get("provider"), dest.base, actor, first)
+            return {"id": await company.change(_sessions(), row, actor, "added", key=key, models=models)}
+
+        return await _stored(answer, store)
+
+    return _lines(work)
 
 
 @router.put("/{key_id}")
@@ -287,15 +410,24 @@ async def replace(key_id: str, request: Request, actor=Depends(_admin)):
     await _allow_add()
     key = _key(await _body(request, {"key"}))
     row = await _row(key_id)
-    dest = await _existing(request, row)
+    dest = await _existing(row, replacing=True)
     await _candidate(dest, key)
     await company.reserve_check(_sessions(), _clock())
     await dest.discover(key)
-    results = await _test(dest, key, [m["id"] for m in row.models])
-    if results and not any(r["ok"] for r in results):
-        return {"id": row.id, "replaced": False, "results": results}
-    await company.change(_sessions(), row, actor, "replaced", key=key)
-    return {"id": row.id, "replaced": True, "results": results}
+
+    async def work(send):
+        results = await _test(dest, key, [m["id"] for m in row.models], send)
+        answer = {"id": row.id, "replaced": False, "results": results}
+        if results and not any(r["ok"] for r in results):
+            return answer
+
+        async def store():
+            await company.change(_sessions(), row, actor, "replaced", key=key)
+            return {"replaced": True}
+
+        return await _stored(answer, store)
+
+    return _lines(work)
 
 
 @router.put("/{key_id}/models")
@@ -309,9 +441,26 @@ async def select_models(key_id: str, request: Request, actor=Depends(_admin)):
     row = await _row(key_id)
     if (await _policy())[0] and not set(names) <= {m["id"] for m in row.models}:
         refuse("managed", 409)
-    models, results = await _select(await _existing(request, row), _open(row), names, row.models)
-    await company.change(_sessions(), row, actor, "selection", models=models, last_model=last_model)
-    return {"id": row.id, "results": results}
+    dest = await _existing(row)
+    key = _open(row)
+    new = await _new(dest, key, names, row.models)
+
+    if not new:
+        # No probes precede this edit. A rejected removal can still return
+        # its HTTP conflict before the single success line is sent.
+        await await_drained(company.change(_sessions(), row, actor, "selection", models=_chosen(names, row.models, []), last_model=last_model))
+        return Response(json.dumps({"id": row.id, "results": []}) + "\n", media_type=LINES)
+
+    async def work(send):
+        results = await _test(dest, key, new, send)
+
+        async def store():
+            await company.change(_sessions(), row, actor, "selection", models=_chosen(names, row.models, results), last_model=last_model)
+            return {}
+
+        return await _stored({"id": row.id, "results": results}, store)
+
+    return _lines(work)
 
 
 @router.put("/{key_id}/first")

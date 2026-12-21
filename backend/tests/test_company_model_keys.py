@@ -39,6 +39,22 @@ def admin(gateway, monkeypatch):
 
 
 @pytest.fixture
+def catalogue(monkeypatch):
+    """Allow the test to replace the shared catalogue."""
+    from app.gateway.provider_keys import company
+
+    providers = load_providers(None).providers
+    monkeypatch.setattr(company, "catalogue", lambda config=None: providers)
+    return providers
+
+
+def last(response):
+    """The last line of a streamed answer: the whole answer, the results in the order chosen."""
+    assert response.status_code == 200 and response.headers["content-type"].startswith("application/x-ndjson"), response.text
+    return json.loads(response.text.splitlines()[-1])
+
+
+@pytest.fixture
 def remote(monkeypatch):
     calls = []
 
@@ -78,7 +94,7 @@ def test_store_and_inspect(admin, remote, tmp_path, caplog):
     assert checked.json()["models"][1]["name"] == "gpt-4.1"
     added = admin.post(ROOT, json=ADD)
     assert added.status_code == 200, added.text
-    assert [r["id"] for r in added.json()["results"] if r["ok"]] == IDS
+    assert [r["id"] for r in last(added)["results"] if r["ok"]] == IDS
     listed = admin.get(ROOT)
     (item,) = listed.json()["keys"]
     assert item["provider"] == "openai" and item["last_four"] == "1234"
@@ -112,13 +128,13 @@ def test_mutations_and_replacement(admin, remote, monkeypatch):
     assert admin.put(url + "/first", json={"first": True}).status_code == 200
     assert admin.post(url + "/discover").json()["models"]
     edited = admin.put(url + "/models", json={"models": ["skip", "gpt-4.1"]})
-    assert edited.json()["results"][0]["ok"] is False
-    assert edited.json()["results"][0]["message"] and NOTE not in edited.text
+    assert last(edited)["results"][0]["ok"] is False
+    assert last(edited)["results"][0]["message"] and NOTE not in edited.text
     assert admin.put(url, json={"key": "refused"}).status_code == 422
     assert admin.get(ROOT).json()["keys"][0]["last_four"] is None
     now += 61
     changed = admin.put(url, json={"key": KEY})
-    assert changed.json()["results"] == [{"id": "gpt-4.1", "ok": True}]
+    assert last(changed)["results"] == [{"id": "gpt-4.1", "ok": True}]
     first, second = admin.get(ROOT).json()["keys"]
     assert second == b and first == dict(a, first=True, last_four="1234", models=["gpt-4.1"], version=first["version"])
     assert first["version"] > a["version"]
@@ -138,7 +154,9 @@ def test_an_unchanged_selection_keeps_every_named_model_of_one_model_id(admin, r
     named = [{"id": "gpt-4.1", "name": name, "entry": {"max_tokens": tokens}, "place": place} for place, (name, tokens) in enumerate((("fast", 1000), ("long", 8000)))]
     key_id = asyncio.run(company.change(get_session_factory(), company.new_key("openai", where, actor, False), actor, "added", key=KEY, models=named))
 
-    assert admin.put(f"{ROOT}/{key_id}/models", json={"models": ["gpt-4.1"]}).status_code == 200
+    kept = admin.put(f"{ROOT}/{key_id}/models", json={"models": ["gpt-4.1"]})
+    assert kept.status_code == 200
+    assert last(kept) == {"id": key_id, "results": []}
     (row,) = asyncio.run(company.keys(get_session_factory()))
     assert [model["name"] for model in row.models] == ["fast", "long"]
 
@@ -148,10 +166,11 @@ def test_partial_and_literal(admin, remote, monkeypatch, caplog):
     monkeypatch.setenv("SAMPLE_MODEL", "not-the-model")
     result = admin.post(ROOT, json=dict(ADD, key="$SAMPLE_KEY", models=["skip", "$SAMPLE_MODEL"]))
     assert result.status_code == 200
-    assert [r["ok"] for r in result.json()["results"]] == [False, True]
+    assert [r["ok"] for r in last(result)["results"]] == [False, True]
     assert admin.get(ROOT).json()["keys"][0]["models"] == ["$SAMPLE_MODEL"]
     assert all(c.headers["authorization"] == "Bearer $SAMPLE_KEY" for c in remote)
-    assert json.loads(remote[-1].content)["model"] == "$SAMPLE_MODEL"
+    # Concurrent checks may finish in either order.
+    assert {json.loads(c.content)["model"] for c in remote if c.method == "POST"} == {"skip", "$SAMPLE_MODEL"}
     assert NOTE not in result.text + caplog.text
 
 
@@ -229,7 +248,8 @@ def test_rotation_binding_and_atomicity(admin, remote, monkeypatch, tmp_path):
 
     with sqlite3.connect(tmp_path / "gateway.db") as db:
         db.execute("CREATE TRIGGER fail_event BEFORE INSERT ON company_model_events BEGIN SELECT RAISE(ABORT, 'no event'); END")
-        assert admin.post(ROOT, json=ADD).status_code == 503
+        # The tests have answered already: the save that fails at the end is told in the last line.
+        assert last(admin.post(ROOT, json=ADD))["code"] == "unavailable"
         assert admin.get(ROOT).json()["keys"] == []
         db.execute("DROP TRIGGER fail_event")
         for key in [KEY, "second-value"]:
@@ -285,7 +305,7 @@ def test_current_run_still_uses_the_installed_setting(admin, remote, monkeypatch
         assert "OK" in str(answer.content)
 
     run()
-    assert admin.post(ROOT, json=ADD).json()["id"]
+    assert last(admin.post(ROOT, json=ADD))["id"]
     run()
     assert seen == ["Bearer " + SEED] * 2
 
@@ -336,7 +356,7 @@ def test_the_gateway_holds_the_store_at_start_and_after_each_change(admin, remot
         create_chat_model(name="gpt-6.1-terra", app_config=get_app_config(), attach_tracing=False).invoke("sample")
         return seen[-1]
 
-    added = admin.post(ROOT, json=ADD).json()["id"]
+    added = last(admin.post(ROOT, json=ADD))["id"]
     assert asked() == SEED
     # The Gateway knows the key is at its provider's own address.
     (held,) = company_keys.held().keys
@@ -384,7 +404,7 @@ def test_each_key_change_through_the_routes_builds_the_next_messages_line(admin,
 
     own, places = line()
     assert own == "provider" and places and "company" not in places
-    added = admin.post(ROOT, json=ADD).json()["id"]
+    added = last(admin.post(ROOT, json=ADD))["id"]
     # The company's key stands first in the row's line, behind the list's key; it also brings
     # gpt-4.1, which no list row offers, at the end.
     assert line() == ("provider", ["company", *places, "company"])
@@ -422,8 +442,8 @@ def test_a_key_is_at_its_providers_own_address_only_there():
     assert not _own_address(SimpleNamespace(provider="no-such-provider", address=own), providers)
 
 
-def test_alias_and_path_boundaries(admin, gateway, remote):
-    provider = gateway.state.connection_service.model_providers.providers["openai"]
+def test_alias_and_path_boundaries(admin, catalogue, remote):
+    provider = catalogue["openai"]
     provider.same_as["narrow"] = "openai:gpt-6.1-terra"
     response = admin.post(ROOT + "/check", json=CANDIDATE)
     choices = {row["id"]: row for row in response.json()["models"]}
@@ -495,9 +515,9 @@ def test_disallows_key_in_custom_address(admin, remote, caplog):
     assert KEY not in admin.get(ROOT).text + caplog.text
 
 
-def test_same_provider_different_endpoint(admin, remote, gateway):
-    assert admin.post(ROOT, json=ADD).json()["id"]
-    gateway.state.connection_service.model_providers.providers["openai"].address = "https://another.example/v1"
+def test_same_provider_different_endpoint(admin, remote, catalogue):
+    assert last(admin.post(ROOT, json=ADD))["id"]
+    catalogue["openai"].address = "https://another.example/v1"
     count = len(remote)
     assert admin.post(ROOT, json=ADD).json()["detail"]["code"] == "duplicate"
     assert len(remote) == count
@@ -515,7 +535,7 @@ def test_batch_deadline_keeps_completed_selections(admin, remote, monkeypatch):
     monkeypatch.setattr(api.Destination, "test", test_model)
     monkeypatch.setattr(api, "TEST_WINDOW", 0.05, raising=False)
     reply = admin.post(ROOT, json=dict(ADD, models=IDS + ["narrow"]))
-    assert [r.get("code") for r in reply.json()["results"]] == [None, "timeout", "timeout"]
+    assert [r.get("code") for r in last(reply)["results"]] == [None, "timeout", "timeout"]
     assert admin.get(ROOT).json()["keys"][0]["models"] == IDS[:1]
 
 
