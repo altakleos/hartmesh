@@ -99,7 +99,18 @@
       "entry": {
         "reasoning": {
           "thinking": "required",
-          "dialect": "none"
+          "dialect": "none",
+          "effort": {
+            "path": "effort",
+            "values": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "default": "high"
+          }
         },
         "when_thinking_enabled": {
           "thinking": {
@@ -109,7 +120,12 @@
         },
         "max_tokens": 16000,
         "context_window": 1000000,
-        "supports_vision": true
+        "supports_vision": true,
+        "leaves_out": [
+          "temperature",
+          "top_p",
+          "top_k"
+        ]
       }
     },
     {
@@ -118,7 +134,18 @@
       "entry": {
         "reasoning": {
           "thinking": "required",
-          "dialect": "none"
+          "dialect": "none",
+          "effort": {
+            "path": "effort",
+            "values": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "default": "high"
+          }
         },
         "when_thinking_enabled": {
           "thinking": {
@@ -128,7 +155,12 @@
         },
         "max_tokens": 16000,
         "context_window": 1000000,
-        "supports_vision": true
+        "supports_vision": true,
+        "leaves_out": [
+          "temperature",
+          "top_p",
+          "top_k"
+        ]
       }
     },
     {
@@ -137,7 +169,18 @@
       "entry": {
         "reasoning": {
           "thinking": "required",
-          "dialect": "none"
+          "dialect": "none",
+          "effort": {
+            "path": "effort",
+            "values": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "default": "high"
+          }
         },
         "when_thinking_enabled": {
           "thinking": {
@@ -147,7 +190,12 @@
         },
         "max_tokens": 16000,
         "context_window": 1000000,
-        "supports_vision": true
+        "supports_vision": true,
+        "leaves_out": [
+          "temperature",
+          "top_p",
+          "top_k"
+        ]
       }
     },
     {
@@ -156,7 +204,18 @@
       "entry": {
         "reasoning": {
           "thinking": "optional",
-          "dialect": "none"
+          "dialect": "none",
+          "effort": {
+            "path": "effort",
+            "values": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "default": "medium"
+          }
         },
         "when_thinking_enabled": {
           "thinking": {
@@ -171,7 +230,12 @@
         },
         "max_tokens": 16000,
         "context_window": 1000000,
-        "supports_vision": true
+        "supports_vision": true,
+        "leaves_out": [
+          "temperature",
+          "top_p",
+          "top_k"
+        ]
       }
     }
   ],

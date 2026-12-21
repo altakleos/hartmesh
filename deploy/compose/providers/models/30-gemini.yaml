@@ -14,5 +14,10 @@ models:
     reasoning:
       thinking: required
       dialect: none
+      effort:
+        path: thinking_level
+        values: [low, medium, high]
+        default: medium
+    tool_call_ids: true
     context_window: 1048576
     supports_vision: true

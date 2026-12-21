@@ -125,6 +125,9 @@ def preset(kind_id: str, model_id: str, key: str) -> dict[str, Any]:
         for field in known.left_out.get(model_id, ()):
             entry.pop(field)
         settings.update(entry)
+    # Saved profiles retain their original sampling and tool protocol.
+    settings.pop("leaves_out", None)
+    settings.pop("tool_call_ids", None)
     return settings
 
 

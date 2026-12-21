@@ -129,9 +129,14 @@ def _graph(model, fallbacks, name: str = "large"):
     return create_agent(model=model, tools=[], middleware=[errors], context_schema=dict)
 
 
-def test_agent_settings_reach_each_key_of_the_asked_row(lists, stand_in, monkeypatch):  # noqa: F811 - fixtures
+@pytest.mark.parametrize("omit_on", [None, "relay", "direct"])
+def test_agent_settings_reach_each_key_of_the_asked_row(lists, stand_in, monkeypatch, omit_on):  # noqa: F811 - fixtures
     """Each key of a model is that model: a custom agent's settings go with each one, and with no other model."""
     text = lists.path.read_text(encoding="utf-8")
+    if omit_on == "direct":
+        text = text.replace("    timeout: 5\n", "    leaves_out: [temperature]\n    timeout: 5\n", 1)
+    elif omit_on == "relay":
+        lists.providers["relay"].entry["leaves_out"] = ["temperature"]
     # The model's own output limit, which a key asked without the agent's settings would send.
     lists.path.write_text(text.replace("    timeout: 5\n", f"    timeout: 5\n    max_tokens: {MODEL_LIMIT}\n", 1), encoding="utf-8")
     name = _custom_agent(monkeypatch)
@@ -151,9 +156,9 @@ def test_agent_settings_reach_each_key_of_the_asked_row(lists, stand_in, monkeyp
         assert ask(_graph(model, fallbacks)) == ANSWER
         asked = [(r.key, r.host, r.body.get("temperature"), r.body.get("max_completion_tokens")) for r in stand_in.seen]
         assert asked == [
-            (PROVIDER_KEY, "api.openai.com", TEMPERATURE, OUTPUT_LIMIT),
-            ("one-stand-in", "api.openai.com", TEMPERATURE, OUTPUT_LIMIT),
-            ("relay-stand-in", "relay.example.test", TEMPERATURE, OUTPUT_LIMIT),
+            (PROVIDER_KEY, "api.openai.com", None if omit_on == "direct" else TEMPERATURE, OUTPUT_LIMIT),
+            ("one-stand-in", "api.openai.com", None if omit_on == "direct" else TEMPERATURE, OUTPUT_LIMIT),
+            ("relay-stand-in", "relay.example.test", None if omit_on == "relay" else TEMPERATURE, OUTPUT_LIMIT),
         ]
 
     # Another model that stands in gets none of them.

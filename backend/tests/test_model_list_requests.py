@@ -38,10 +38,8 @@ FILLED = {
     # The entry's own address for a class that has its own default: the path
     # differs, the host does not.
     ("deepseek-v4", "url"): ("https://api.deepseek.com/v1/chat/completions", "https://api.deepseek.com/chat/completions"),
-    # The bundle's row gives no thinking and keeps sending what it sent; the
-    # carried entry gives this model the thinking its documentation names, so
-    # a list that names the model asks for it.
-    ("claude-sonnet-5-5", "thinking"): (None, {"type": "adaptive", "display": "summarized"}),
+    # The Claude row now declares its own reasoning policy, so the full
+    # request must match when copied into a list.
 }
 
 

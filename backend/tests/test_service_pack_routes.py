@@ -321,6 +321,37 @@ def test_model_verification_banner(pack, sessions, caplog):
     assert "Orchard" in line and "Harbor" not in line and line in caplog.text
 
 
+@pytest.mark.parametrize("failure", ["disabled", "level"])
+def test_invalid_model_at_start_and_during_inspection(pack, sessions, capsys, caplog, monkeypatch, failure):
+    from app.connections import pack_report
+
+    file = pack / "models/providers/harbor.json"
+    values = json.loads(file.read_text())
+    if failure == "level":
+        values["use"] = "langchain_google_genai:ChatGoogleGenerativeAI"
+        values["address_field"] = None
+        field = "thinking_level"
+        options = {"reasoning": {"thinking": "optional", "effort": {"path": field, "values": ["high", "unknownlevel"]}}}
+    else:
+        field = "reasoning"
+        options = {"reasoning": {"thinking": "optional", "effort": {"path": "extra_body.reasoning.effort", "values": ["high"]}}, "when_thinking_disabled": {"extra_body": {"reasoning": {"effort": "unknownlevel"}}}}
+    values["models"].append({"id": "cloudy", "name": "Cloudy", "entry": options})
+    file.write_text(json.dumps(values))
+    service = build(sessions, pack)
+    service.startup()
+    line = next(line for line in caplog.messages if "harbor.json" in line and "cloudy" in line).removeprefix("connections: ")
+    assert field in line and "unknownlevel" not in line
+    assert "harbor" not in service.model_providers.providers
+    assert "orchard" in service.model_providers.providers
+    monkeypatch.setattr(cli, "_load_service", lambda: service)
+    monkeypatch.setattr(cli, "_OPERATOR_DIRECTORY", pack.parent)
+    for args in (["pack"], ["pack", "--candidate", str(pack)]):
+        assert cli.main(args) == 0
+        assert line in json.loads(capsys.readouterr().out)["pack"]["model_providers"]
+    pack_report.main([str(pack)])
+    assert line in capsys.readouterr().out.splitlines()
+
+
 def test_model_provider_candidate_and_restart(pack, sessions, capsys, monkeypatch):
     from pathlib import Path
     from shutil import copytree, rmtree

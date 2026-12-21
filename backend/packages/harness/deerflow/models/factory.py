@@ -30,6 +30,8 @@ _MODEL_METADATA_FIELDS: frozenset[str] = frozenset(
         "description",
         "supports_thinking",
         "supports_reasoning_effort",
+        "tool_call_ids",
+        "leaves_out",
         # Declarative reasoning contract (issue #5073); consumed by the
         # normalization layer, never a provider kwarg.
         "reasoning",
@@ -313,6 +315,9 @@ def _apply_contract_thinking_settings(
         # Drop a generic key supplied by model_overrides as well as stale
         # settings on a ModelConfig mutated after load-time validation.
         settings.pop("reasoning_effort", None)
+    if not thinking_enabled and contract.effort is not None and contract.effort.path in {"thinking_level", "effort"} and not _saved_profile(model_config):
+        settings.pop(contract.effort.path, None)
+        return
     if contract.effort is not None and requested_reasoning_effort is not None and not codex_handles_generic_effort:
         _set_dotted_setting(settings, contract.effort.path, requested_reasoning_effort)
 
@@ -622,7 +627,11 @@ def _apply_openai_responses_api_default(model_class: type, model_settings_from_c
     )
 
 
-def _model_class(use: str) -> type[BaseChatModel]:
+def _saved_profile(model_config) -> bool:
+    return bool(getattr(model_config, "_managed_provider", None) or getattr(model_config, "_moved_profile", False))
+
+
+def _model_class(use: str, *, saved: bool = False) -> type[BaseChatModel]:
     """The class a profile's ``use`` names, with DeerFlow's guarded client in place of the plain one."""
     model_class = resolve_class(use, BaseChatModel)
     if model_class is ChatOpenAI:
@@ -634,6 +643,20 @@ def _model_class(use: str) -> type[BaseChatModel]:
 
         if model_class is ChatDeepSeek:
             model_class = GuardedChatDeepSeek
+    if not saved and use == "langchain_anthropic:ChatAnthropic":
+        from langchain_anthropic import ChatAnthropic
+
+        from deerflow.models.anthropic import FilteredChatAnthropic
+
+        if model_class is ChatAnthropic:
+            model_class = FilteredChatAnthropic
+    if not saved and use == "langchain_google_genai:ChatGoogleGenerativeAI":
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
+        from deerflow.models.gemini import FilteredGemini
+
+        if model_class is ChatGoogleGenerativeAI:
+            model_class = FilteredGemini
     return model_class
 
 
@@ -666,7 +689,30 @@ def _constructor_fields(model_class: type) -> type[BaseModel] | None:
         return None
 
 
-def build_refusal(entry: dict) -> str | None:
+def _validate_modes(model_config, fields) -> None:
+    """Exercise the same templates as the factory, without opening an SDK client."""
+    contract = resolve_reasoning_contract(model_config)
+    template = model_config.when_thinking_enabled or {}
+    levels = contract.effort.values if contract.effort else ()
+    for enabled, level in [(False, None), (True, None), *((True, item) for item in levels)]:
+        settings = _profile_settings(model_config)
+        if contract.source == "legacy":
+            if enabled and template and not contract.supports_thinking:
+                raise ValueError("unsupported thinking")
+            _apply_legacy_thinking_settings(
+                settings, model_config, thinking_enabled=enabled, has_thinking_settings=model_config.when_thinking_enabled is not None, effective_wte=template, requested_reasoning_effort=level, is_codex_model=False
+            )
+        else:
+            try:
+                resolved = resolve_reasoning_request(contract, thinking_enabled=enabled, reasoning_effort=level)
+            except ReasoningPolicyError:
+                # A declared refusal of an off request is intentional.
+                continue
+            _apply_contract_thinking_settings(settings, contract, model_config, thinking_enabled=resolved.thinking_enabled, effective_wte=template, requested_reasoning_effort=resolved.reasoning_effort, codex_handles_generic_effort=False)
+        fields.model_validate(settings)
+
+
+def build_refusal(entry: dict, *, check_modes: bool = False) -> str | None:
     """Why ``create_chat_model`` would refuse *entry* before any call, or None; found without building it.
 
     The entry must be a valid profile whose class resolves; the pacing and
@@ -675,7 +721,7 @@ def build_refusal(entry: dict) -> str | None:
     nothing is opened, read or connected; only the first time a class is
     named is its module imported, as for any model the factory builds, so a
     caller on an event loop warms that in a worker thread. What depends on a
-    call (thinking, effort, a caller's settings) is not checked. The answer
+    call is excluded unless check_modes requests the declared modes. The answer
     is the error's kind, with the fields it names, never what they hold.
     """
     from deerflow.config.model_config import ModelConfig
@@ -690,6 +736,8 @@ def build_refusal(entry: dict) -> str | None:
         fields = _constructor_fields(model_class)
         if fields is not None:
             fields.model_validate(_profile_settings(model_config))
+            if check_modes:
+                _validate_modes(model_config, fields)
     except Exception as exc:
         return _build_error_summary(exc)
     return None
@@ -774,7 +822,7 @@ def create_chat_model(
 
         window = model_config.context_window
         return UnansweredChatModel(cls=held.cls, entry=name, profile={"max_input_tokens": window} if window else None)
-    model_class = _model_class(model_config.use)
+    model_class = _model_class(model_config.use, saved=_saved_profile(model_config))
     model_settings_from_config = _profile_settings(model_config)
     # Layer per-caller sampling overrides (e.g. a custom agent's temperature /
     # max_tokens) on top of the profile. Ignore None so an unset override never
@@ -806,6 +854,9 @@ def create_chat_model(
     # all land here, so required thinking, unsupported thinking and restricted
     # effort vocabularies are enforced in exactly one place.
     contract = resolve_reasoning_contract(model_config)
+    # A model can require thinking while a caller asks for no effort.
+    # Keep that request separate from the effective thinking policy.
+    requested_thinking = thinking_enabled
     # Codex's legacy/default-path adapter writes the generic constructor key.
     # A declared custom path takes precedence even for a Codex subclass.
     codex_handles_generic_effort = is_codex_model and (contract.source == "legacy" or contract.effort is None or contract.effort.path == "reasoning_effort")
@@ -919,6 +970,16 @@ def create_chat_model(
         from deerflow.models.gemini import Gemini38FlashChatModel
 
         model_class = Gemini38FlashChatModel
+    elif (model_config.model_extra or {}).get("tool_call_ids"):
+        from deerflow.models.gemini import GeminiToolIdsChatModel
+
+        model_class = GeminiToolIdsChatModel
+    from deerflow.models.sampling import wire_options
+
+    omitted = frozenset((model_config.model_extra or {}).get("leaves_out", ()))
+    if not requested_thinking and contract.effort and contract.effort.path in {"effort", "thinking_level"} and not _saved_profile(model_config):
+        omitted = omitted.union({contract.effort.path})
+    effective_model_settings = wire_options(effective_model_settings, omitted)
     # LangChain promotes recognized model_kwargs by popping them. Do not
     # mutate mappings that callers may reuse when binding a different route.
     nested = effective_model_settings.get("model_kwargs")
@@ -951,6 +1012,8 @@ def create_chat_model(
         logger.error("Model '%s' could not be built (%s)", name, _build_error_summary(exc))
         raise ValueError("This model could not be built") from None
 
+    if omitted:
+        model_instance._omitted_options = omitted
     if sampling_defaults and isinstance(model_instance, GuardedChatOpenAI):
         model_instance.defer_sampling_defaults(sampling_defaults)
 

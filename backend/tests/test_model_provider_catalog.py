@@ -108,7 +108,7 @@ def example():
         {"key": {**example()["key"], "settings": ["not-a-setting"]}},
         {"list": {**example()["list"], "path": "/../elsewhere"}},
         {"signs": {"key_refused": [{"status": 401, "extra": False}]}},
-        {"same_as": {"alias": "missing:identifier"}},
+        {"same_as": {"alias": "missing-delimiter"}},
         {"picture": "bad.png"},
         {"picture": "bad.jpg"},
     ],
@@ -188,7 +188,7 @@ def test_general_signs_hold_for_each_kind_not_written():
 def test_invalid_replacement_restores_alias_target(tmp_path):
     folder = tmp_path / "models/providers"
     folder.mkdir(parents=True)
-    for name, target in [("openai", "missing:wave"), ("relay", "openai:gpt-4.1")]:
+    for name, target in [("openai", "missing-format"), ("relay", "openai:gpt-4.1")]:
         data = {**example(), "id": name, "picture": None, "same_as": {"wave": target}}
         (folder / f"{name}.json").write_text(json.dumps(data))
     catalog = load_providers(tmp_path)
@@ -208,6 +208,9 @@ def test_aliases_follow_restored_targets_across_layers(tmp_path):
         data = {**example(), "id": name, "picture": None, "same_as": aliases}
         (folder / f"{name}.json").write_text(json.dumps(data))
     catalog = load_providers(tmp_path)
-    assert len(catalog.problems) == 2
-    assert "bridge" not in catalog.providers and "relay" in catalog.providers
-    assert catalog.providers["openai"].name == "OpenAI"
+    assert not catalog.problems
+    assert catalog.providers["bridge"].same_as == {}
+    assert catalog.providers["relay"].same_as == {}
+    assert catalog.providers["openai"].same_as == {"wave": "bridge:wave"}
+    assert any("anthropic:claude-opus-4-20250514" in note for note in catalog.notes)
+    assert any("openai:gpt-4.1" in note for note in catalog.notes)

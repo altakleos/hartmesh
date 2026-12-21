@@ -6,6 +6,8 @@ from google.genai.types import Content
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 
+from deerflow.models.sampling import wire_options
+
 
 def _restore_tool_call_ids(messages: list[BaseMessage], contents: list[Content]) -> None:
     # LangChain emits one model Content per AIMessage. It groups the matching
@@ -32,10 +34,28 @@ def _restore_tool_call_ids(messages: list[BaseMessage], contents: list[Content])
                 response.name = result_names[call_id]
 
 
-class Gemini38FlashChatModel(ChatGoogleGenerativeAI):
+class FilteredGemini(ChatGoogleGenerativeAI):
+    def _prepare_request(self, messages: list[BaseMessage], **kwargs: Any) -> dict[str, Any]:
+        omitted = getattr(self, "_omitted_options", frozenset())
+        request = super()._prepare_request(messages, **wire_options(kwargs, omitted))
+        if "thinking_level" in omitted and request["config"].thinking_config is not None:
+            request["config"].thinking_config.thinking_level = None
+        for key in omitted:
+            if hasattr(request["config"], key):
+                setattr(request["config"], key, None)
+        return request
+
+
+class GeminiToolIdsChatModel(FilteredGemini):
+    def _prepare_request(self, messages: list[BaseMessage], **kwargs: Any) -> dict[str, Any]:
+        request = super()._prepare_request(messages, **kwargs)
+        _restore_tool_call_ids(messages, request["contents"])
+        return request
+
+
+class Gemini38FlashChatModel(GeminiToolIdsChatModel):
     def _prepare_request(self, messages: list[BaseMessage], **kwargs: Any) -> dict[str, Any]:
         request = super()._prepare_request(messages, **kwargs)
         config = request["config"]
         config.candidate_count = config.temperature = config.top_p = config.top_k = None
-        _restore_tool_call_ids(messages, request["contents"])
         return request

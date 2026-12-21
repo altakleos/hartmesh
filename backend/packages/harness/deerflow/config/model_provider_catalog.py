@@ -12,13 +12,15 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import regex
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, model_validator
 
-from deerflow.config.model_config import ReasoningCapabilities
+from deerflow.config.model_config import ReasoningCapabilities, invalid_request_option
 from deerflow.mcp.service_catalog import Identifier, ServicePicture
 from deerflow.mcp.service_pack import _PackReader, _picture_dimensions, _Problem
 
-ENTRY_FIELDS = frozenset("supports_vision supports_thinking supports_reasoning_effort reasoning when_thinking_enabled when_thinking_disabled use_responses_api output_version context_window max_tokens temperature".split())
+ENTRY_FIELDS = frozenset(
+    "supports_vision supports_thinking supports_reasoning_effort reasoning when_thinking_enabled when_thinking_disabled use_responses_api output_version context_window max_tokens temperature leaves_out tool_call_ids".split()
+)
 _SWITCH = {"reasoning_effort", "thinking", "temperature", "extra_body"}
 _ADAPTERS = {
     "deerflow.models.patched_mimo:PatchedChatMiMo",
@@ -120,6 +122,8 @@ class _Options(_Record):
         if v.keys() - ENTRY_FIELDS:
             raise ValueError("unknown field")
         for k, val in v.items():
+            if k in {"leaves_out", "tool_call_ids"}:
+                continue
             if k.startswith("when_thinking_"):
                 if not isinstance(val, dict) or val.keys() - _SWITCH:
                     raise ValueError("invalid switch")
@@ -133,7 +137,7 @@ class _Options(_Record):
             elif k == "reasoning":
                 if isinstance(val, dict):
                     contract = ReasoningCapabilities.model_validate(val)
-                    if contract.effort and contract.effort.path not in {"reasoning_effort", "thinking.effort", "extra_body.thinking.effort", "extra_body.reasoning_effort", "extra_body.reasoning.effort"}:
+                    if contract.effort and contract.effort.path not in {"effort", "thinking_level", "reasoning_effort", "thinking.effort", "extra_body.thinking.effort", "extra_body.reasoning_effort", "extra_body.reasoning.effort"}:
                         raise ValueError("invalid effort destination")
                 elif not isinstance(val, (bool, str)):
                     raise ValueError("invalid reasoning")
@@ -374,6 +378,45 @@ def _picture(reader, p, folder):
     return ServicePicture(file, media, reader.hashes[path], stats.st_size, stats.st_mtime_ns, stats.st_dev, stats.st_ino)
 
 
+def _invalid_field(document: dict, location: tuple) -> str:
+    """Name a malformed model by its validated id and known field, never the input value."""
+    key = location[0] if location else None
+    if key == "models" and len(location) >= 3 and location[2] == "entry":
+        model = document["models"][location[1]]
+        try:
+            name = TypeAdapter(_Text).validate_python(model.get("id"), strict=True)
+        except ValidationError:
+            return "models"
+        options = model.get("entry")
+        if isinstance(options, dict):
+            for field in options.keys() & ENTRY_FIELDS:
+                try:
+                    _Options.validate_options({field: options[field]})
+                except (ValueError, RecursionError):
+                    return f"{name}: {field}"
+        return f"{name}: entry"
+    return key if key in Provider.model_fields or key == "list" else "file"
+
+
+def _validate_models(provider: Provider) -> None:
+    from deerflow.models.factory import build_refusal
+
+    for model in provider.models:
+        options = provider.settings(model.id, "catalog-check")
+        if field := invalid_request_option(options, provider.use):
+            raise _Problem("unsupported option", f"{model.id}: {field}")
+        refusal = build_refusal({**options, "name": model.id, "model": model.id}, check_modes=True)
+        if refusal:
+            # A model-level failure includes conflicts between a template
+            # and the reasoning contract. Never include the exception text.
+            fields = refusal.partition(": ")[2]
+            if not fields or fields == "(model)":
+                fields = "reasoning" if "reasoning" in options else "entry"
+            raise _Problem("incompatible settings", f"{model.id}: {fields}")
+    if field := invalid_request_option(provider.entry, provider.use):
+        raise _Problem("unsupported option", field)
+
+
 def load_providers(root, verification=False):
     defaults = _defaults()
     result = ProviderCatalog(deepcopy(defaults), verification=verification)
@@ -394,16 +437,17 @@ def load_providers(root, verification=False):
         file = f"{_FOLDER}/{name}.json"
         location = "file"
         try:
-            p = Provider.model_validate(reader.read_json(file))
+            document = reader.read_json(file)
+            p = Provider.model_validate(document)
             if p.id != name:
                 raise _Problem("must match file", "id")
+            _validate_models(p)
             if p.picture is not None:
                 location = "picture"
                 result.pictures[name] = _picture(reader, p, _FOLDER)
             result.providers[name] = p
         except ValidationError as exc:
-            key = exc.errors(include_input=False, include_context=False)[0]["loc"][0]
-            place = key if key in Provider.model_fields or key == "list" else "file"
+            place = _invalid_field(document, exc.errors(include_input=False, include_context=False)[0]["loc"])
             result.problems.append(f"{file}: {place}: invalid provider field")
         except _Problem as exc:
             result.problems.append(f"{file}: {exc.field or location}: {exc.rule}")
@@ -444,59 +488,32 @@ def _load_makers(result: ProviderCatalog, reader: _PackReader) -> None:
 
 
 def _resolve_aliases(result, defaults):
-    """Settle target providers before dependants, including bundled replacements."""
+    """Reject malformed or chained links before dropping dangling links."""
+    identifier = TypeAdapter(Identifier)
+    rejected = set()
+    for name, provider in result.providers.items():
+        for target in provider.same_as.values():
+            dest, _, model = target.partition(":")
+            try:
+                identifier.validate_python(dest)
+            except ValidationError:
+                rejected.add(name)
+                break
+            peer = result.providers.get(dest)
+            if not model.strip() or dest == name or (peer and model in peer.same_as):
+                rejected.add(name)
+                break
 
-    def direct(p):
-        return {m.id for m in p.models if m.id not in p.same_as}
-
-    bundled = {name: direct(p) for name, p in defaults.items()}
-    current = {name: direct(p) for name, p in result.providers.items()}
-    pending = {name: {tuple(value.split(":", 1)) if ":" in value else ("", "") for value in p.same_as.values()} for name, p in result.providers.items() if p.same_as}
-
-    def reject(name):
+    for name in sorted(rejected):
         result.problems.append(f"{_FOLDER}/{name}.json: same_as: invalid target")
         result.pictures.pop(name, None)
         del result.providers[name]
-        current[name] = bundled.get(name, set())
         if name in defaults:
-            result.providers[name] = defaults[name]
+            result.providers[name] = deepcopy(defaults[name])
 
-    while pending:
-        waiting = {}
-        for name, links in pending.items():
-            deps = set()
-            for dest, model in links:
-                present = model in current.get(dest, ())
-                if dest == name:
-                    reject(name)
-                    break
-                if dest in pending and present != (model in bundled.get(dest, ())):
-                    deps.add(dest)
-                elif not present:
-                    reject(name)
-                    break
-            else:
-                if deps:
-                    waiting[name] = deps
-        if len(waiting) == len(pending):
-            # Remaining providers depend on each other. Find a group
-            # with no dependencies outside itself (at most 200 files).
-            def reachable(node):
-                group = {node}
-                todo = [node]
-                while todo:
-                    for dep in waiting[todo.pop()] - group:
-                        group.add(dep)
-                        todo.append(dep)
-                return group
-
-            group = min(map(reachable, waiting), key=len)
-            # A mutual reference to direct models is valid. Where the
-            # group would require one of its overrides to be absent,
-            # discard that conflicting group together.
-            if any(model not in current.get(dest, ()) for n in group for dest, model in pending[n]):
-                for name in sorted(group):
-                    reject(name)
-            for name in group:
-                del waiting[name]
-        pending = {name: pending[name] for name in waiting}
+    available = {(name, m.id) for name, provider in result.providers.items() for m in provider.models}
+    for name, provider in result.providers.items():
+        for source, target in list(provider.same_as.items()):
+            if tuple(target.split(":", 1)) not in available:
+                result.notes.append(f"{_FOLDER}/{name}.json: same_as: missing {target}")
+                del provider.same_as[source]

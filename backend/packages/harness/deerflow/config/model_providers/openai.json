@@ -201,6 +201,11 @@
       "id": "gpt-6.1-terra",
       "name": "gpt-6.1-terra",
       "entry": {
+        "leaves_out": [
+          "temperature",
+          "top_p",
+          "top_logprobs"
+        ],
         "reasoning": {
           "thinking": "optional",
           "dialect": "none",
@@ -253,7 +258,12 @@
         "use_responses_api": true,
         "output_version": "responses/v1",
         "supports_vision": true,
-        "context_window": 922000
+        "context_window": 922000,
+        "leaves_out": [
+          "temperature",
+          "top_p",
+          "top_logprobs"
+        ]
       }
     },
     {
@@ -280,7 +290,12 @@
         "use_responses_api": true,
         "output_version": "responses/v1",
         "supports_vision": true,
-        "context_window": 922000
+        "context_window": 922000,
+        "leaves_out": [
+          "temperature",
+          "top_p",
+          "top_logprobs"
+        ]
       }
     }
   ],
