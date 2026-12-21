@@ -756,6 +756,8 @@ class ProviderKeyService:
             key_states.settle_company_change(ended, states, notes)
             if rows and wrapper is not None:
                 company_keys.hold(held, catalog, version=version)
+            if (rows and wrapper is not None) or states is not None:
+                # States that ended change the next merge too, with or without a secret to hold keys with.
                 await company.warm()
         action = "removed" if rows else "none"
         logger.info("provider keys: %s the company's key for %s (%s) by %s", action, provider.id, provider.variable, actor)
