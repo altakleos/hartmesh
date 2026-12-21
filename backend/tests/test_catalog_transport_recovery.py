@@ -122,6 +122,46 @@ async def test_no_network_wait_at_boot_or_on_page_reads(monkeypatch, service, st
         await service.stop()
 
 
+@pytest.mark.parametrize("event", ["close", "disconnect"])
+async def test_only_service_reconnects_catalog_socket(service, monkeypatch, event):
+    from slack_sdk.socket_mode.builtin import client
+
+    login = AsyncMock(return_value=("U77", "Station", "wss://example.invalid/socket"))
+    monkeypatch.setattr("app.channels.slack.check_sign_in", login)
+    issue = MagicMock(return_value="wss://example.invalid/extra")
+    monkeypatch.setattr(client.SocketModeClient, "issue_new_wss_url", issue)
+    monkeypatch.setattr(client.IntervalRunner, "start", lambda runner: runner)
+    connection = MagicMock()
+    monkeypatch.setattr(client, "Connection", connection)
+    try:
+        await service.start()
+        async with asyncio.timeout(5):
+            while not service._transport_running("slack"):
+                await asyncio.sleep(0.02)
+        channel = service.get_channel("slack")
+        socket = channel._socket_client
+        if event == "close":
+            socket.current_session.is_active.return_value = False
+            socket._on_close(1001)
+            socket._monitor_current_session()
+            connection.return_value.is_active.return_value = True
+        else:
+            socket.enqueue_message('{"type":"disconnect"}')
+            socket.process_message()
+        issue.assert_not_called()
+        assert not channel.is_running
+        async with asyncio.timeout(5):
+            while not service._transport_running("slack"):
+                await asyncio.sleep(0.02)
+        assert socket.closed
+        assert login.await_count == 2
+        assert connection.call_count == 2
+        socket.run_message_listeners({"type": "disconnect"}, "{}")
+        issue.assert_not_called()
+    finally:
+        await service.stop()
+
+
 async def test_account_reads_and_delivery_during_login_recovery(service, monkeypatch):
     from slack_sdk.web import async_client
 

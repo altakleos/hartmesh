@@ -308,8 +308,19 @@ for (const zh of [false, true]) {
         : "Slack could not be reached, so the keys were not saved. Try again.",
     );
     await expect(input).toHaveValue("sample-value");
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("offline"));
+      window.dispatchEvent(new Event("online"));
+    });
+    const unavailable = page.getByText(
+      zh ? "无法加载应用。" : "The apps could not be loaded.",
+    );
+    await expect(unavailable).toBeAttached();
+    await expect(input).toHaveValue("sample-value");
     await page.unroute("**/api/channels/providers", listUnavailable);
     await pressControl(page, button(zh ? "取消" : "Cancel"));
+    await pressControl(page, button(zh ? "重试" : "Try again"));
+    await expect(unavailable).not.toBeAttached();
     const off = zh ? "为所有人关闭" : "Turn off for everyone";
     await pressControl(page, button(off));
     await expect(

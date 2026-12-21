@@ -41,10 +41,12 @@ const names: Record<string, string> = {
 };
 export function CompanyApp({
   p,
+  pendingList,
   focusTitle,
   clearTicket,
 }: {
   p: ChannelProvider;
+  pendingList: boolean;
   focusTitle?: () => void;
   clearTicket: () => void;
 }) {
@@ -120,20 +122,24 @@ export function CompanyApp({
       setBusy(false);
     }
   }
+  // A failed background refresh must not discard an open key form.
+  if (pendingList && !form) return null;
   return (
     <>
-      <p role="status">
-        {disabled &&
-          !p.configured &&
-          say(
-            `${name} is turned off for everyone. `,
-            `已为所有人关闭 ${name}。`,
-          )}
-        {companyStatus(p)}
-      </p>
+      {!pendingList && (
+        <p role="status">
+          {disabled &&
+            !p.configured &&
+            say(
+              `${name} is turned off for everyone. `,
+              `已为所有人关闭 ${name}。`,
+            )}
+          {companyStatus(p)}
+        </p>
+      )}
       {!p.withdrawn && (
         <>
-          {p.configured && !p.running && (
+          {!pendingList && p.configured && !p.running && (
             <p>
               {say(
                 `${name} is set up, but it is not running. Check the keys. If they are right, ask ${support}.`,
@@ -151,7 +157,7 @@ export function CompanyApp({
           >
             {title}
           </Button>
-          {p.provider === "wechat" && <Pair />}
+          {!pendingList && p.provider === "wechat" && <Pair />}
           <Dialog
             open={form}
             lockBack={busy}
@@ -219,16 +225,18 @@ export function CompanyApp({
           </Dialog>
         </>
       )}
-      {(p.configured || p.withdrawn) && p.connected_count !== undefined && (
-        <RemoveLink
-          p={p}
-          done={() => {
-            clearTicket();
-            setDisabled(true);
-          }}
-          focusTitle={focusTitle}
-        />
-      )}
+      {!pendingList &&
+        (p.configured || p.withdrawn) &&
+        p.connected_count !== undefined && (
+          <RemoveLink
+            p={p}
+            done={() => {
+              clearTicket();
+              setDisabled(true);
+            }}
+            focusTitle={focusTitle}
+          />
+        )}
     </>
   );
 }

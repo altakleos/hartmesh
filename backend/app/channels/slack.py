@@ -7,6 +7,7 @@ import html
 import logging
 import math
 import re
+import threading
 from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -160,6 +161,7 @@ class SlackChannel(Channel):
     def __init__(self, bus: MessageBus, config: dict[str, Any]) -> None:
         super().__init__(name="slack", bus=bus, config=config)
         self._socket_client = None
+        self._socket_lost = threading.Event()
         self._socket_connect_future: asyncio.Future[None] | None = None
         self._socket_close_task: asyncio.Task[None] | None = None
         self._web_client = None
@@ -175,7 +177,7 @@ class SlackChannel(Channel):
     @property
     def is_running(self) -> bool:
         client = self._socket_client
-        return bool(self._running and client and client.is_connected())
+        return bool(self._running and client and not self._socket_lost.is_set() and client.is_connected())
 
     async def wait_for_start(self):
         if self._socket_connect_future is not None:
@@ -224,12 +226,19 @@ class SlackChannel(Channel):
             self._web_client = self._web_client_factory(token=bot_token)
         elif not await self._initialize_operator_web_client(str(bot_token)):
             return
+        lost = self._socket_lost = threading.Event()
         self._socket_client = SocketModeClient(
             app_token=app_token,
             web_client=self._web_client,
+            **({"auto_reconnect_enabled": False} if endpoint else {}),
         )
         if endpoint:
             self._socket_client.wss_uri = endpoint
+            # The SDK forces a new endpoint on a disconnect envelope even
+            # with auto-reconnect off. Only the service may dial again.
+            # Signal this attempt only, including callbacks after shutdown.
+            self._socket_client.on_close_listeners.append(lambda code, reason=None: lost.set())
+            self._socket_client.connect_to_new_endpoint = lambda force=False: lost.set()
         self._loop = asyncio.get_event_loop()
 
         self._socket_client.socket_mode_request_listeners.append(self._on_socket_event)

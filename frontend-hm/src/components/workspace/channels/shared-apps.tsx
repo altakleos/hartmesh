@@ -177,9 +177,7 @@ function Apps({
       )}
       {loading && !groups.size ? (
         <p role="status">{common.loading}</p>
-      ) : pendingList && business ? null : group &&
-        provider &&
-        key !== "telegram" ? (
+      ) : group && provider && key !== "telegram" ? (
         <>
           <div className="flex items-center gap-3">
             <ServiceTile
@@ -191,6 +189,7 @@ function Apps({
           {business ? (
             <CompanyApp
               clearTicket={() => change()}
+              pendingList={pendingList}
               key={key}
               p={provider}
               focusTitle={focusTitle}
@@ -208,7 +207,7 @@ function Apps({
             />
           )}
         </>
-      ) : business ? (
+      ) : pendingList && business ? null : business ? (
         <>
           <p>
             {say(
