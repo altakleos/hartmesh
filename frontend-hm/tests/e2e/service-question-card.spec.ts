@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import axe from "axe-core";
 
 import type { Connections } from "../../src/core/connections/types";
@@ -208,12 +208,51 @@ test("after reload a reopened question reports the failure without resending @wo
   expect(runs).toHaveLength(0);
 });
 
+async function expectVisibleFocus(target: Locator) {
+  await expect(target).toBeFocused();
+  // Check a side of the outline inside the scroll pane. On a phone the
+  // restored question can be taller than the available space.
+  await expect
+    .poll(() =>
+      target.evaluate(async (element) => {
+        const pane = element.closest(
+          '[role="region"][tabindex="0"]',
+        )!.parentElement!;
+        let stable = 0;
+        let previousTop = NaN;
+        for (let frame = 0; frame < 60; frame++) {
+          await new Promise(requestAnimationFrame);
+          const box = element.getBoundingClientRect();
+          stable = box.top === previousTop ? stable + 1 : 0;
+          previousTop = box.top;
+          if (stable < 15) continue;
+          const style = getComputedStyle(element);
+          const edge = box.left - parseFloat(style.outlineOffset) - 1;
+          const port = pane.getBoundingClientRect();
+          const top = Math.max(port.top, box.top, 0);
+          const bottom = Math.min(port.bottom, box.bottom, innerHeight);
+          return (
+            element.matches(":focus-visible") &&
+            style.outlineStyle !== "none" &&
+            parseFloat(style.outlineWidth) > 0 &&
+            edge >= Math.max(0, port.left) &&
+            bottom - top >= 12 &&
+            pane.contains(document.elementFromPoint(edge, (top + bottom) / 2))
+          );
+        }
+        return false;
+      }),
+    )
+    .toBe(true);
+}
+
 test("retrying a status read returns keyboard focus to the card @workspace-smoke", async ({
   page,
 }) => {
   const runs: unknown[] = [];
   const card = await open(page, { runs });
   let offline = true;
+  let sending = true;
   let release!: () => void;
   const hold = new Promise<void>((resolve) => (release = resolve));
   let retrying = false;
@@ -221,7 +260,9 @@ test("retrying a status read returns keyboard focus to the card @workspace-smoke
     if (retrying) await hold;
     return offline
       ? route.fulfill({ status: 503, json: {} })
-      : route.fulfill({ json: question });
+      : route.fulfill({
+          json: sending ? { ...question, state: "sending" } : question,
+        });
   });
   await page.reload();
   const retry = page.getByRole("button", { name: "Try again", exact: true });
@@ -238,9 +279,66 @@ test("retrying a status read returns keyboard focus to the card @workspace-smoke
   await expect(retry).toBeFocused();
   offline = false;
   await page.keyboard.press("Enter");
-  await expect(card.getByRole("heading").first()).toBeFocused();
+  await expect(
+    card.getByRole("button", { name: "Do not send" }),
+  ).toBeDisabled();
+  sending = false;
+  await expect(card.getByRole("alert")).toBeVisible();
+  await expectVisibleFocus(card);
   expect(runs).toHaveLength(0);
 });
+
+for (const response of ["waiting", "ended", 403, 404, "moved"] as const) {
+  test(`focus after retrying a service read: ${response} @workspace-smoke`, async ({
+    page,
+  }) => {
+    const runs: unknown[] = [];
+    await open(page, { runs });
+    const conversation = page.getByRole("region", { name: "Conversation" });
+    let offline = true;
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => (release = resolve));
+    let ended = response === "ended";
+    await page.route("**/service-questions/q1", async (route) => {
+      if (offline) return route.fulfill({ status: 503, json: {} });
+      await hold;
+      if (typeof response === "number") {
+        return route.fulfill({ status: response, json: {} });
+      }
+      return route.fulfill({
+        json: {
+          state: ended ? "ended" : "waiting",
+          vendor: question.vendor,
+          waiting_for: "Ana",
+        },
+      });
+    });
+    await page.reload();
+    const retry = page.getByRole("button", { name: "Try again", exact: true });
+    await expect(retry).toBeVisible();
+    await retry.evaluate((button: HTMLElement) =>
+      button.focus({ preventScroll: true }),
+    );
+    offline = false;
+    await page.keyboard.press("Enter");
+    await expect(retry).toBeDisabled();
+    if (response === "moved") {
+      await conversation.evaluate((region: HTMLElement) =>
+        region.focus({ preventScroll: true }),
+      );
+    }
+    release();
+    await expect(retry).toHaveCount(0);
+    if (response === "waiting") {
+      const waiting = page.getByText(/Waiting for Ana/);
+      await expectVisibleFocus(waiting);
+      ended = true;
+      await expect(waiting).toHaveCount(0);
+    }
+    await expectVisibleFocus(conversation);
+    expect(runs).toHaveLength(0);
+  });
+}
 
 for (const width of [320, 360, 640, 768, 1280]) {
   for (const chinese of [false, true]) {

@@ -2,7 +2,14 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Loader2Icon } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import { ServiceTile } from "@/components/workspace/connections/parts";
@@ -34,6 +41,32 @@ const CLOSED = new Set<ServiceQuestionView["state"]>([
 
 function unavailable(error: unknown) {
   return error instanceof InstanceApiError && error.status < 500;
+}
+
+// A read or poll can replace the focused control, or remove the last line.
+// Check focus at removal so a reader who moved on keeps their place.
+function useServiceFocusTarget() {
+  const target = useRef<HTMLElement | null>(null);
+  const fallback = useRef<HTMLElement | null>(null);
+  const attach = useCallback((node: HTMLElement | null) => {
+    const previous = target.current;
+    if (previous && document.activeElement === previous) {
+      fallback.current =
+        previous.parentElement?.closest<HTMLElement>(
+          '[role="region"][tabindex="0"]',
+        ) ?? document.body;
+    }
+    target.current = node;
+  }, []);
+
+  useLayoutEffect(() => {
+    const conversation = fallback.current;
+    fallback.current = null;
+    if (conversation && document.activeElement === document.body) {
+      (target.current ?? conversation).focus({ preventScroll: true });
+    }
+  });
+  return attach;
 }
 
 /**
@@ -89,7 +122,7 @@ export function ServiceQuestionCard({
   const [moreOpen, setMoreOpen] = useState(false);
   const lastChoice = useRef<HTMLButtonElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const retryFocused = useRef(false);
+  const focusTarget = useServiceFocusTarget();
 
   const { refetch } = question;
   const wasBusy = useRef(busy);
@@ -99,13 +132,6 @@ export function ServiceQuestionCard({
   }, [busy, refetch]);
 
   const view = question.data;
-  useEffect(() => {
-    if (!view || !retryFocused.current) return;
-    retryFocused.current = false;
-    if (document.activeElement === document.body) {
-      heading.current?.focus({ preventScroll: true });
-    }
-  }, [view]);
 
   // The answering run ended and the question is open again: nothing was sent.
   useEffect(() => {
@@ -146,14 +172,13 @@ export function ServiceQuestionCard({
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span role="status">{copy.question.loadFailed}</span>
         <Button
+          ref={focusTarget}
           type="button"
           variant="outline"
           aria-disabled={question.isFetching}
           className="aria-disabled:cursor-wait"
-          onClick={(event) => {
+          onClick={() => {
             if (question.isFetching) return;
-            retryFocused.current =
-              document.activeElement === event.currentTarget;
             void refetch();
           }}
         >
@@ -165,7 +190,11 @@ export function ServiceQuestionCard({
   const vendor = view.vendor;
   if (view.state === "waiting" && view.waiting_for) {
     return (
-      <p className="text-muted-foreground text-sm wrap-anywhere">
+      <p
+        ref={focusTarget}
+        tabIndex={-1}
+        className="text-muted-foreground text-sm wrap-anywhere"
+      >
         {fmt(copy.question.waiting, { name: view.waiting_for, vendor })}
       </p>
     );
@@ -295,6 +324,8 @@ export function ServiceQuestionCard({
 
   return (
     <section
+      ref={focusTarget}
+      tabIndex={-1}
       data-theme-part="card"
       data-service-question={view.state}
       aria-labelledby={titleId}

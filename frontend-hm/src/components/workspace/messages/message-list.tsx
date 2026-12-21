@@ -1576,6 +1576,8 @@ export function MessageList({
         }
       >
         <ConversationContent
+          // Keep the focus outline inside the scroll pane on narrow screens.
+          style={{ outlineOffset: -2 }}
           scrollClassName={showReplyDetails ? "min-h-0 flex-1" : undefined}
           className={cn(
             "mx-auto w-full",
