@@ -360,6 +360,17 @@ def test_default_stays_offered_over_a_seeded_random_sequence(lists):  # noqa: F8
         _assert_default_offered(get_app_config())
 
 
+def test_voice_notes_take_no_key_from_a_model_switched_off(lists):  # noqa: F811
+    from app.telegram_bots import voice
+    from app.telegram_bots.config import TelegramBotsConfig
+
+    openai = TelegramBotsConfig(voice={"provider": "openai"})
+    hold(off=("large", "large-precise"))
+    assert isinstance(voice.resolve_transcriber(openai), voice.OpenAITranscriber)
+    hold(off=ROWS)
+    assert voice.resolve_transcriber(openai) is None
+
+
 def test_the_embedded_client_follows_the_lists_without_a_database(lists, monkeypatch):  # noqa: F811
     """``DeerFlowClient`` sees ``NO_CHOICES`` and never opens a database: all listed rows, the lists' default first."""
     import sqlalchemy

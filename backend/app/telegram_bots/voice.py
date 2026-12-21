@@ -236,8 +236,11 @@ def resolve_transcriber(config: TelegramBotsConfig, *, models: Sequence[ModelCon
     if provider == "off":
         return None
     # The lists' own rows: a company key's entries, and the rows only a company
-    # key brings, never transcribe.
-    models = get_app_config().listed_models() if models is None else models
+    # key brings, never transcribe. Nor does a row an administrator switched off.
+    if models is None:
+        current = get_app_config()
+        off = {info.name for info in current.row_infos() if info.off is not None}
+        models = [entry for entry in current.listed_models() if entry.name not in off]
     if provider in {"auto", "openai"}:
         for entry in models:
             module, class_name = _class_path(entry.use)
