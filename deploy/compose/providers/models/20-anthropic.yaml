@@ -9,6 +9,14 @@ models:
     display_name: Claude Sonnet 5.5
     use: langchain_anthropic:ChatAnthropic
     model: claude-sonnet-5-5
+    leaves_out: [temperature, top_p, top_k]
+    reasoning:
+      thinking: required
+      dialect: none
+      effort:
+        path: effort
+        values: [low, medium, high, xhigh, max]
+        default: high
     api_key: $ANTHROPIC_API_KEY
     default_request_timeout: 600.0
     max_retries: 2

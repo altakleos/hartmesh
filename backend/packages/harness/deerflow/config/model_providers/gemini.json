@@ -36,10 +36,20 @@
       "entry": {
         "reasoning": {
           "thinking": "required",
-          "dialect": "none"
+          "dialect": "none",
+          "effort": {
+            "path": "thinking_level",
+            "values": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "default": "medium"
+          }
         },
         "context_window": 1048576,
-        "supports_vision": true
+        "supports_vision": true,
+        "tool_call_ids": true
       }
     }
   ],

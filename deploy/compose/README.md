@@ -5368,10 +5368,24 @@ folder, up to 1 MiB and 64 to 4096 pixels per side.
 * For listing, give a relative path beginning with a single slash, a header
   mode (`bearer`, `x-api-key` or `x-goog-api-key`) and a selector like
   `data[].id`. Keep adapter options in `entry` at provider or model level.
-  Only capabilities, reasoning controls, response format, token limits and
-  temperature belong there. A model can refer to a direct equivalent in a
+  These options cover capabilities, reasoning, output format, token limits,
+  sampling and Gemini tool IDs. A model can refer to a direct equivalent in a
   different catalogue record using `same_as` and a provider ID followed by
-  a colon and the remote model ID.
+  a colon and the remote model ID. An absent destination drops that mapping
+  with a diagnostic. Chaining mappings invalidates the file.
+* Upgrade HartMesh before installing descriptions with these options. Older
+  readers reject the whole file. Use `cn pack --candidate` to check a staged
+  directory and `cn pack` to inspect the installed catalogue. Invalid models
+  exclude their provider file. A bundled version, when available, remains active.
+* Set `leaves_out: [temperature, top_p]` on a list row or inside a JSON entry
+  (using JSON syntax there) to omit those controls even when supplied by an
+  agent or client. The list also accepts `top_k` and `top_logprobs`. A relay
+  uses its own exclusions.
+* For the native Gemini adapter, `tool_call_ids: true` preserves the identifiers
+  on tool requests and replies. Omit this option for other adapters.
+  The `reasoning.effort.path` for provider settings can be `thinking_level`
+  with Gemini or `effort` with Claude. Use levels that the adapter accepts.
+  A model with optional reasoning omits this setting when thinking is off.
 * A failure rule matches an HTTP status and, when supplied, an exact JSON
   field and one of its values, and a substring of the message. Supply rules
   only for observed failures. Where a description has no rule of one of

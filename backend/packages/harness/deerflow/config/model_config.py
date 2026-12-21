@@ -7,6 +7,25 @@ from deerflow.config._boolean_guards import reject_boolean
 
 _INTEGER_LITERAL_PATTERN = re.compile(r"[0-9]+")
 
+SAMPLING_FIELDS = frozenset({"temperature", "top_p", "top_k", "top_logprobs"})
+GEMINI_CHAT = "langchain_google_genai:ChatGoogleGenerativeAI"
+EFFORT_CLIENTS = {"effort": "langchain_anthropic:ChatAnthropic", "thinking_level": GEMINI_CHAT}
+
+
+def invalid_request_option(settings: dict, use: str) -> str | None:
+    if "leaves_out" in settings:
+        omitted = settings["leaves_out"]
+        if not isinstance(omitted, list) or any(not isinstance(key, str) or key not in SAMPLING_FIELDS for key in omitted):
+            return "leaves_out"
+    if "tool_call_ids" in settings and (settings["tool_call_ids"] is not True or use != GEMINI_CHAT):
+        return "tool_call_ids"
+    reasoning = settings.get("reasoning")
+    effort = reasoning.get("effort") if isinstance(reasoning, dict) else None
+    path = effort.get("path") if isinstance(effort, dict) else None
+    if isinstance(path, str) and path in EFFORT_CLIENTS and EFFORT_CLIENTS[path] != use:
+        return "reasoning.effort.path"
+    return None
+
 
 def _accept_integer_literal_string(value: object) -> object:
     """Turn an integer literal that arrived as a string into an ``int``.
@@ -264,6 +283,8 @@ class ModelConfig(BaseModel):
     @model_validator(mode="after")
     def _validate_reasoning_contract(self) -> "ModelConfig":
         """Fail early on combinations the contract cannot honor, then project the legacy booleans."""
+        if field := invalid_request_option(self.model_extra or {}, self.use):
+            raise ValueError(f"invalid {field}")
         contract = self.reasoning
         if not isinstance(contract, ReasoningCapabilities):
             return self

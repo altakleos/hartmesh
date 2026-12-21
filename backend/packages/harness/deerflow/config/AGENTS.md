@@ -442,6 +442,12 @@ speech-to-text services, the `anthropic` thinking dialect, client default
 addresses, LangChain tags, the memory extractor's default, the DeepSeek search
 tool's endpoint and name, the InfoQuest endpoints, the sandbox image's registry
 and a request default.
+Keep request options in the provider catalogue and resolved profiles. Validate
+catalogue changes with `models.factory.build_refusal(check_modes=True)` before
+accepting a file. This check must never construct a client or use a real key.
+`models/sampling.py` handles bound arguments and native defaults in the final
+payload. Test these with a transport capture and keep saved profiles independent.
+
 Saved calls read the entries in `model_providers/` and `saved_model_kinds.json`
 (`saved_model_kinds.py`, read on import): the kinds an earlier release
 offered, the IDs it knew at each (any other keeps the entry's bare call), fields

@@ -13,6 +13,7 @@ from langchain_openai import ChatOpenAI
 from pydantic import PrivateAttr, TypeAdapter, ValidationError
 
 from deerflow.models.response_errors import EmptyModelResponseError
+from deerflow.models.sampling import SamplingFilter
 
 # GPT-6 models that refuse sampling settings through the Responses API at the
 # address of a model provider whose entry lists them.
@@ -66,7 +67,7 @@ def _filter_responses_sampling(payload: dict, client: Any) -> None:
         payload["extra_body"] = {key: value for key, value in overrides.items() if key not in sampling}
 
 
-class OpenAIEmptyChoicesMixin:
+class OpenAIEmptyChoicesMixin(SamplingFilter):
     """Raise a typed error before LangChain indexes an empty choices list."""
 
     def _create_chat_result(self, response: Any, generation_info: dict | None = None) -> ChatResult:

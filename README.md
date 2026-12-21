@@ -2411,6 +2411,7 @@ the move leaves, with why. Back up the data disk before upgrading: a
 downgrade restores that backup.
 
 Operators can inspect [model provider descriptions](deploy/compose/README.md#model-provider-catalogue) with `cn pack`. Adding a description does not change which models answer.
+The report identifies incompatible model options before an administrator adds credentials. Provider files can suppress unsupported sampling controls, preserve Gemini tool identifiers and configure reasoning levels for Claude or Gemini.
 
 Without an installed service pack, Connections has no listed services. **Add by address** still works. Operators can check the current pack or a candidate with `cn pack`. For catalogue services, an operator can inspect the installation with
 `python -m app.connections.cli status` or list the services with

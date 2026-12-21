@@ -9,6 +9,7 @@ from pathlib import Path
 
 import yaml
 
+from deerflow.config.model_config import invalid_request_option
 from deerflow.config.model_provider_catalog import load_providers
 from deerflow.mcp.service_pack import _PackReader, _Problem
 
@@ -239,6 +240,8 @@ def _entry(raw, providers):
         for field in THINKING:
             row.pop(field, None)
     row.update(values)
+    if field := invalid_request_option(row, use):
+        raise ListFault(f"{field}: unsupported adapter option")
     return row, ref[1:]
 
 
