@@ -89,9 +89,23 @@ describe("Scheduled task state blocks", () => {
     ["en-US", createEnUS("Stock Desk").chatModels],
     ["zh-CN", createZhCN("Stock Desk").chatModels],
   ] as const) {
+    const english = createEnUS("Stock Desk");
+    const stored =
+      english.scheduledTasks.outcome.errors.service_asked_nobody!.replace(
+        "{vendor}",
+        "Valley",
+      );
+    const localized = locale === "en-US" ? english : createZhCN("Stock Desk");
     for (const [error, expected] of [
       ["model unavailable during task", copy.scheduledFailure],
       ["task message rejected by: Copper", copy.notAccepted("Copper")],
+      [
+        stored,
+        localized.scheduledTasks.outcome.errors.service_asked_nobody!.replace(
+          "{vendor}",
+          "Valley",
+        ),
+      ],
     ] as const) {
       it.each([false, true])(
         `${locale} explains ${error} in both places for administrator=%s`,
@@ -126,7 +140,15 @@ describe("Scheduled task state blocks", () => {
           expect(
             screen.getByTestId("scheduled-task-run-list").textContent,
           ).toContain(expected);
-          expect(document.body.textContent).not.toContain(error);
+          if (error === stored && locale === "en-US") {
+            expect(
+              screen
+                .getByTestId("scheduled-task-run-list")
+                .textContent?.split(error),
+            ).toHaveLength(2);
+          } else {
+            expect(document.body.textContent).not.toContain(error);
+          }
         },
       );
     }

@@ -56,6 +56,8 @@ from the same section. Installation operators can supply the
 Services use the pictures, setup instructions and help supplied by the installation’s service catalogue.
 If a service administrator blocks an action, a card appears beside that step. A note below the reply lists anything the service withheld. See [what a service leaves out and blocks](deploy/compose/README.md#what-a-service-leaves-out-and-blocks).
 If a connected service needs your approval to do something you asked for, answer its question in your chat. Other readers cannot see the question or your choices. Telegram directs you to the web chat and includes a link when the server has a public URL.
+
+Scheduled tasks cannot grant approval. If a service requires it, the attempt fails, even if a goal check reports success. The task history and its conversation explain which service needed permission.
 If the chat cannot load the question, **Try again** checks its status without submitting an answer.
 
 The operator can install a common product name, browser icon and logos for light and dark backgrounds. See [installation identities](docs/RUNTIME_PRODUCT_IDENTITY.md).

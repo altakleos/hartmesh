@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from app.gateway.auth.models import User
 from app.gateway.routers import scheduled_tasks
+from deerflow.mcp.service_questions import NOBODY_THERE, unattended_error, unattended_stop_reason
 from deerflow.models.call_failures import UNANSWERED, sentence
 from deerflow.persistence.scheduled_task_runs.finalization import AGENT_STOP_LAST_ERROR_PREFIX, AUTO_PAUSE_LAST_ERROR, STOPPED_EARLY_ERROR
 from deerflow.scheduler import host_notes
@@ -108,6 +109,27 @@ def app_for(role: str):
         (host_notes.MODEL_REJECTION_PREFIX + "Error code: 401 - Incorrect API key", False),
         (host_notes.MODEL_REJECTION_PREFIX + "Bearer secret", False),
         (host_notes.MODEL_UNAVAILABLE + " " + RAW, False),
+        (unattended_error(unattended_stop_reason("Valley & Co.")), True),
+        (unattended_error(unattended_stop_reason("特快")), True),
+        (unattended_error(unattended_stop_reason("Valley/Desk")), True),
+        (unattended_error(unattended_stop_reason("Valley: Planner!")), True),
+        (unattended_error(unattended_stop_reason("示例（工作台）")), True),
+        (unattended_error(unattended_stop_reason("桥牌：办公、数据！")), True),
+        (unattended_error(unattended_stop_reason("Valley — Central")), True),
+        (unattended_error(unattended_stop_reason("V" * 55)), True),
+        (NOBODY_THERE.replace("{vendor}", "V" * 38), False),
+        (NOBODY_THERE.replace("{vendor}", ""), False),
+        (NOBODY_THERE.replace("{vendor}", "Traceback"), False),
+        (NOBODY_THERE.replace("{vendor}", "/srv/private"), False),
+        (NOBODY_THERE.replace("{vendor}", "https://example.org/trace"), False),
+        (NOBODY_THERE.replace("{vendor}", "C:/example/data"), False),
+        (NOBODY_THERE.replace("{vendor}", "Valley: /srv/file"), False),
+        (NOBODY_THERE.replace("{vendor}", "Valley/../data"), False),
+        (NOBODY_THERE.replace("{vendor}", "Valley: Bearer abc"), False),
+        (NOBODY_THERE.replace("{vendor}", "sk-proj-********abcd"), False),
+        (NOBODY_THERE.replace("{vendor}", "sk-proj-example"), False),
+        (NOBODY_THERE.replace("{vendor}", "Example\nDiagnostics"), False),
+        (NOBODY_THERE.replace("{vendor}", "Example") + " " + RAW, False),
     ],
 )
 def test_model_outcomes_on_task_and_run_reads(role, error, safe):
@@ -146,6 +168,7 @@ def test_every_error_the_tasks_page_tells_in_its_own_words_passes():
     pinned = [
         *(value + "Copper" if name == "model_rejection_prefix" else value for name, value in contract["host_run_errors"].items()),
         *contract["web_outcome_errors"].values(),
+        *(value.replace("{vendor}", "Studio") for value in contract["web_outcome_error_templates"].values()),
         *(prefix + ("2 hours; execution retirement was unconfirmed at timeout" if name == "time_limit" else "invalid cron") for name, prefix in contract["web_outcome_error_prefixes"].items()),
         f"{contract['agent_stop_last_error_prefix']}run-1",
         contract["auto_pause_last_error"],

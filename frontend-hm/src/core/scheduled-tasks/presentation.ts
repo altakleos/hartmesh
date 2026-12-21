@@ -78,21 +78,23 @@ const errorTemplates = [
   ],
 ] as const;
 
-export function scheduledTaskError(error: string, t: Translations) {
+export function scheduledOutcomeSentence(error: string, t: Translations) {
   const model = scheduledModelError(error, t.chatModels);
-  if (model) return { sentence: model, detail: undefined };
+  if (model) return model;
   const copy = t.scheduledTasks.outcome;
   for (const [pattern, key] of errorTemplates) {
     const vendor = pattern.exec(error)?.[1];
     const template = copy.errors[key];
-    if (vendor && template)
-      return {
-        sentence: template.replace("{vendor}", vendor),
-        detail: undefined,
-      };
+    if (vendor && template) return template.replace("{vendor}", () => vendor);
   }
+}
+
+export function scheduledTaskError(error: string, t: Translations) {
+  const copy = t.scheduledTasks.outcome;
   const reason = scheduledTaskErrorReason(error);
-  const sentence = reason ? copy.errors[reason] : undefined;
+  const sentence =
+    scheduledOutcomeSentence(error, t) ??
+    (reason ? copy.errors[reason] : undefined);
   return sentence
     ? { sentence, detail: undefined }
     : { sentence: copy.unknownFailure, detail: error };
