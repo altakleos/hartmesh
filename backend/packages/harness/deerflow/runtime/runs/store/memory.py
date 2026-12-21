@@ -384,7 +384,7 @@ class MemoryRunStore(RunStore):
             raise ValueError("Complete inflight recovery snapshot exceeds its limit")
         return deepcopy(sorted(rows, key=lambda row: row["run_id"]))
 
-    async def aggregate_tokens_by_thread(self, thread_id: str, *, include_active: bool = False, user_id: str | None = None) -> dict[str, Any]:
+    async def aggregate_tokens_by_thread(self, thread_id: str, *, include_active: bool = False, user_id: str | None = None, by_row: bool = False) -> dict[str, Any]:
         statuses = ("success", "error", "running") if include_active else ("success", "error")
         # Use the thread index for an O(runs-in-thread) lookup instead of
         # scanning every run in the process (mirrors ``list_by_thread``).
@@ -392,13 +392,13 @@ class MemoryRunStore(RunStore):
         completed = [run for run_id in run_ids if (run := self._runs.get(run_id)) is not None and run.get("operation_kind", "run") == "run" and run.get("status") in statuses and (user_id is None or run.get("user_id") == user_id)]
         by_model: dict[str, dict] = {}
         for r in completed:
-            usage_by_model = r.get("token_usage_by_model") or {}
+            usage_by_model = (r.get("model_record") or {}).get("rows") if by_row else r.get("token_usage_by_model")
             if usage_by_model:
                 for model, usage in usage_by_model.items():
                     entry = by_model.setdefault(model, {"tokens": 0, "runs": 0})
                     entry["tokens"] += usage.get("total_tokens", 0)
                     entry["runs"] += 1
-            else:
+            elif not by_row:
                 # Fallback for rows written before per-model accounting landed:
                 # attribute the whole run to its single ``model_name``. Keeps
                 # the legacy lead-only behavior for old data instead of

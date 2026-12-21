@@ -873,10 +873,10 @@ class AppConfig(BaseModel):
         return self._company_destinations.get(key_id)
 
     def row_model_id(self, name: str) -> str | None:
-        """The model identifier people are sent for a row; None for a name that is not a row.
+        """The configured identifier for administrative and local readers.
 
         A row's entry calls the key asked first, with that key's identifier for
-        the model. People are sent the lists' own ``model`` for the row or, for
+        the model. This lookup returns the lists' own ``model`` for the row or, for
         a row only keys bring, the canonical identifier at its model provider.
         """
         row = self.get_row_config(name)

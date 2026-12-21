@@ -31,6 +31,7 @@ from starlette.background import BackgroundTask
 
 from app.gateway.agent_conversations import require_conversation
 from app.gateway.artifact_archive import ArtifactArchiveError, ArtifactArchiveResult, build_artifact_archive
+from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL
 from app.gateway.authz import require_cancel_permission_if, require_permission
 from app.gateway.channel_execution import ChannelExecutionProofError
 from app.gateway.channel_execution_reads import (
@@ -547,7 +548,9 @@ async def _raise_lease_valid_elsewhere(
     )
 
 
-def _record_to_response(record: RunRecord) -> RunResponse:
+def _record_to_response(record: RunRecord, *, administrator: bool = False) -> RunResponse:
+    from deerflow.models.call_failures import visible_model_record
+
     kwargs = dict(record.kwargs or {})
     kwargs.pop("queued_input_stage", None)
     kwargs.pop("queued_input_request_hash", None)
@@ -561,7 +564,7 @@ def _record_to_response(record: RunRecord) -> RunResponse:
         kwargs["config"] = redact_config_secrets(kwargs["config"])
 
     return RunResponse(
-        model_record=record.model_record,
+        model_record=record.model_record if administrator else visible_model_record(record.model_record),
         run_id=record.run_id,
         thread_id=record.thread_id,
         assistant_id=record.assistant_id,
@@ -585,9 +588,10 @@ def _record_to_response(record: RunRecord) -> RunResponse:
 
 async def _run_responses(request: Request, records: list[RunRecord]) -> list[RunResponse]:
     """Batch the additional lookup only for readers allowed to see routing details."""
-    responses = [_record_to_response(record) for record in records]
-    ids = [item.run_id for item in responses if item.model_record is not None]
-    if ids and await is_admin_user(request):
+    ids = [record.run_id for record in records if record.model_record is not None]
+    administrator = bool(ids) and await is_admin_user(request)
+    responses = [_record_to_response(record, administrator=administrator) for record in records]
+    if administrator:
         details = await get_run_store(request).answer_history(ids)
         for item in responses:
             if item.model_record is not None:
@@ -1526,7 +1530,7 @@ async def create_run(
         request,
         idempotency_key=_scope_http_run_idempotency_key(request, thread_id, idempotency_key, channel_execution=body.channel_execution is not None),
     )
-    return _record_to_response(record)
+    return _record_to_response(record, administrator=administrator_session(request))
 
 
 @router.post("/{thread_id}/runs/stream")
@@ -1806,7 +1810,7 @@ async def list_runs_page(
                 page = records[:limit]
                 last = page[-1] if page and has_more else None
                 result = ThreadRunsPageResponse(
-                    data=[_record_to_response(record) for record in page],
+                    data=[_record_to_response(record, administrator=administrator_session(request)) for record in page],
                     has_more=has_more,
                     next_before_created_at=format_run_cursor_created_at(last.created_at) if last else None,
                     next_before_run_id=last.run_id if last else None,
@@ -1853,7 +1857,7 @@ async def lookup_run_by_idempotency_key(thread_id: ThreadId, request: Request, i
                 result = JSONResponse({"detail": "Run not found", "lookup": "idempotency-key"}, status_code=404, headers=channel_read_headers())
             else:
                 validate_channel_record(record, owner=owner, thread_id=thread_id)
-                result = JSONResponse(_record_to_response(record).model_dump(mode="json"), headers=channel_read_headers())
+                result = JSONResponse(_record_to_response(record, administrator=administrator_session(request)).model_dump(mode="json"), headers=channel_read_headers())
         except Exception:
             # Backend HTTP errors cannot impersonate an acknowledged miss.
             raise channel_lookup_unavailable() from None
@@ -1892,7 +1896,7 @@ async def get_run(thread_id: ThreadId, run_id: str, request: Request) -> RunResp
                 validate_channel_record(record, owner=owner, thread_id=thread_id)
                 if record.run_id != run_id:
                     raise ChannelExecutionProofError()
-                result = _record_to_response(record)
+                result = _record_to_response(record, administrator=administrator_session(request))
                 return JSONResponse(result.model_dump(mode="json"), headers=channel_read_headers())
             except (ChannelReadDenied, ChannelReadMissing):
                 raise
@@ -2321,7 +2325,7 @@ async def list_run_messages(
                 validate_channel_messages(rows, owner=owner, thread_id=thread_id, run_id=run_id, limit=limit + 1, before_seq=before_seq, after_seq=after_seq)
                 data, has_more = trim_run_message_page(rows, limit=limit, after_seq=after_seq)
                 data = await await_drained(decorate_run(get_run_event_store(request), request, thread_id, data, owner))
-                return JSONResponse({"data": data, "has_more": has_more}, headers=channel_read_headers())
+                return JSONResponse({"data": hide_context(request, thread_id, data), "has_more": has_more}, headers=channel_read_headers())
             except (ChannelReadDenied, ChannelReadMissing):
                 raise
             except Exception:
@@ -2543,6 +2547,13 @@ async def list_run_events(
                     raise ChannelExecutionProofError()
                 rows = await await_drained(get_run_event_store(request).list_events(thread_id, run_id, event_types=["run.error"], limit=limit))
                 validate_channel_run_errors(rows, owner=owner, thread_id=thread_id, run_id=run_id, limit=limit)
+                # The channel service classifies failures for delivery. An owner
+                # requesting this same response format still gets their own view.
+                service = getattr(request.state, "auth_source", None) == AUTH_SOURCE_INTERNAL and getattr(request.state.user, "system_role", None) == INTERNAL_SYSTEM_ROLE
+                if not service and not administrator_session(request):
+                    from deerflow.models.call_failures import person_view_of_run_events
+
+                    rows = person_view_of_run_events(rows, None)
                 kept = ("seq", "event_type", "category", "content", "metadata")
                 return JSONResponse([{key: row[key] for key in kept} for row in rows], headers=channel_read_headers())
             except (ChannelReadDenied, ChannelReadMissing):
@@ -2585,15 +2596,17 @@ async def list_run_events(
         else event
         for event in events
     ]
-    if any(isinstance(event, dict) and (event.get("event_type") in {"llm.error", "run.error", "subagent.end", "subagent.step"} or event.get("category") == "message") for event in events) and not administrator_session(request):
+    if events and not administrator_session(request):
         # Only an administrator's own session reads which model provider a failed call went to, or an error's own words.
         from deerflow.config.app_config import get_app_config
         from deerflow.models.call_failures import person_view_of_run_events
 
-        try:
-            app_config = await asyncio.to_thread(get_app_config)
-        except Exception:
-            app_config = None  # No rows to name, so no model is named either.
+        app_config = None
+        if any(isinstance(event, dict) and event.get("event_type") == "llm.error" for event in events):
+            try:
+                app_config = await asyncio.to_thread(get_app_config)
+            except Exception:
+                pass  # No current rows to name for a failed call.
         events = person_view_of_run_events(events, app_config)
     return events
 
@@ -2633,13 +2646,20 @@ async def _add_batch_item_usage(request: Request, agg: dict[str, Any], thread_id
     items = await repo.list_item_token_usage(user_id=user_id, thread_id=thread_id)
     if not items:
         return agg
+    from app.gateway.model_usage import batch_rows
+    from deerflow.config import get_app_config
+
+    rows = None if administrator_session(request) else await batch_rows(get_app_config)
     agg = {**agg, "by_model": {model: dict(entry) for model, entry in agg.get("by_model", {}).items()}, "by_caller": dict(agg.get("by_caller", {}))}
     for item in items:
         agg["total_tokens"] = agg.get("total_tokens", 0) + item["total_tokens"]
         agg["total_input_tokens"] = agg.get("total_input_tokens", 0) + item["input_tokens"]
         agg["total_output_tokens"] = agg.get("total_output_tokens", 0) + item["output_tokens"]
         agg["by_caller"]["subagent"] = agg["by_caller"].get("subagent", 0) + item["total_tokens"]
-        entry = agg["by_model"].setdefault(item["model_name"] or "unknown", {"tokens": 0, "runs": 0})
+        label = (item["model_name"] or "unknown") if rows is None else rows.get(item["model_name"])
+        if label is None:
+            continue
+        entry = agg["by_model"].setdefault(label, {"tokens": 0, "runs": 0})
         entry["tokens"] = entry.get("tokens", 0) + item["total_tokens"]
     agg["total_batch_items"] = len({item["item_id"] for item in items})
     return agg
@@ -2655,10 +2675,7 @@ async def thread_token_usage(
     """Thread-level token usage aggregation."""
     run_store = get_run_store(request)
     scope_user_id = await _run_scope_user_id(request, thread_id)
-    if include_active:
-        agg = await run_store.aggregate_tokens_by_thread(thread_id, include_active=True, user_id=scope_user_id)
-    else:
-        agg = await run_store.aggregate_tokens_by_thread(thread_id, user_id=scope_user_id)
+    agg = await run_store.aggregate_tokens_by_thread(thread_id, include_active=include_active, user_id=scope_user_id, by_row=not administrator_session(request))
     agg = await _add_batch_item_usage(request, agg, thread_id, scope_user_id)
     context_usage = await build_context_usage(request, thread_id, run_store, user_id=scope_user_id)
     return ThreadTokenUsageResponse(thread_id=thread_id, context_usage=context_usage, **agg)

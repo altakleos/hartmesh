@@ -52,6 +52,7 @@ from deerflow.mcp_scope import (
     THREAD_INCARNATION_CONTEXT_KEY,
     THREAD_INCARNATION_METADATA_GUARD_KEY,
 )
+from deerflow.models.response_view import serialize_for_stream
 from deerflow.runtime.checkpoint_mode import (
     aensure_checkpoint_mode_compatible,
     inject_checkpoint_mode,
@@ -118,7 +119,6 @@ from deerflow.runtime.runs.capture_io import CaptureIOClosed, CaptureIOOwner, Ca
 from deerflow.runtime.runs.schemas import GOAL_RUN_HARD_STOP_REASONS
 from deerflow.runtime.runs.stream_cleanup import close_agent_stream
 from deerflow.runtime.runs.terminal import MODEL_REFUSED_ERROR_REASONS, MODEL_REFUSED_STOP_REASON, failure_chain
-from deerflow.runtime.serialization import serialize
 from deerflow.runtime.stream_bridge import StreamBridge
 from deerflow.runtime.stream_modes import normalize_stream_modes, to_langgraph_stream_modes
 from deerflow.runtime.turn_phases import TurnPhase, TurnPhaseCallbackHandler, current_turn_phases, mark_phase, phase_span
@@ -3571,7 +3571,7 @@ async def _clear_scheduled_goal(*, goal: GoalState, record: RunRecord, run_manag
                 return
             values = await write_thread_goal(checkpointer, record.thread_id, None, as_node="scheduled_goal", expected_checkpoint_id=_checkpoint_id(checkpoint))
             if bridge is not None:
-                await bridge.publish(record.run_id, "values", serialize(values, mode="values"))
+                await bridge.publish(record.run_id, "values", serialize_for_stream(values, mode="values"))
     except (GoalWriteConflict, ConflictError):
         return
 
@@ -3625,7 +3625,7 @@ async def _clear_stale_scheduled_goal(*, record: RunRecord, run_manager: RunMana
             return
         try:
             values = await write_thread_goal(checkpointer, record.thread_id, None, as_node="scheduled_goal_recovery", expected_checkpoint_id=_checkpoint_id(checkpoint))
-            await bridge.publish(record.run_id, "values", serialize(values, mode="values"))
+            await bridge.publish(record.run_id, "values", serialize_for_stream(values, mode="values"))
         except GoalWriteConflict:
             return
 
@@ -3686,7 +3686,7 @@ async def _clear_completed_goal(
                 expected_checkpoint_id=_checkpoint_id(checkpoint_tuple),
                 outcome=build_goal_outcome(candidate.goal, candidate.evaluation, reply_message_id=latest_visible_assistant_message_id(messages)),
             )
-            await bridge.publish(record.run_id, "values", serialize(values, mode="values"))
+            await bridge.publish(record.run_id, "values", serialize_for_stream(values, mode="values"))
     except GoalWriteConflict:
         logger.debug("Skipping goal completion for run %s: checkpoint changed before the goal write", record.run_id)
         return
@@ -3838,7 +3838,7 @@ async def _persist_goal_evaluation(
                 as_node="goal_evaluator",
                 expected_checkpoint_id=expected_checkpoint_id,
             )
-        await bridge.publish(run_id, "values", serialize(values, mode="values"))
+        await bridge.publish(run_id, "values", serialize_for_stream(values, mode="values"))
         return updated_goal
     except GoalWriteConflict:
         return None
@@ -4168,7 +4168,7 @@ async def _publish_restored_checkpoint_values(
     snapshot = await accessor.aget({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}})
     values = getattr(snapshot, "values", None)
     if isinstance(values, dict):
-        await bridge.publish(run_id, "values", serialize(values, mode="values"))
+        await bridge.publish(run_id, "values", serialize_for_stream(values, mode="values"))
 
 
 @dataclass(frozen=True)
@@ -5134,7 +5134,7 @@ def _preview_publication_id(record):
 
 
 def _serialize_preview_chunk(chunk, *, mode, output_capture=None):
-    payload = serialize(chunk, mode=mode)
+    payload = serialize_for_stream(chunk, mode=mode)
     if mode == "messages":
         stamp = output_capture.preview_span(chunk) if output_capture is not None else None
         return attach_preview_span(payload, stamp)

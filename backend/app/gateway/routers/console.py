@@ -25,6 +25,7 @@ from app.gateway.agent_conversations import _authority
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_current_user
 from app.gateway.hidden_context import administrator_session
+from app.gateway.model_usage import batch_rows
 from app.gateway.person_view_of_errors import person_view_of_run_error
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.config import get_app_config
@@ -181,6 +182,14 @@ class _ModelPricing(NamedTuple):
     input_cache_hit_per_million: float | None = None
 
 
+class _Prices(dict[str, _ModelPricing]):
+    """Keep the exact configuration index separate from potentially conflicting aliases."""
+
+    def __init__(self):
+        super().__init__()
+        self.rows: dict[str, _ModelPricing] = {}
+
+
 def _build_pricing_map() -> dict[str, _ModelPricing]:
     """Collect per-model prices from ``models[*].pricing`` in config.yaml.
 
@@ -199,7 +208,7 @@ def _build_pricing_map() -> dict[str, _ModelPricing]:
         logger.warning("console: failed to load model pricing from config", exc_info=True)
         return {}
 
-    pricing: dict[str, _ModelPricing] = {}
+    pricing = _Prices()
     pricing_currency: str | None = None
     pricing_currency_model: str | None = None
     for model_cfg in models or []:
@@ -238,6 +247,7 @@ def _build_pricing_map() -> dict[str, _ModelPricing]:
             )
             return {}
         entry = _ModelPricing(input_price, output_price, model_currency, cache_hit_price)
+        pricing.rows.setdefault(model_cfg.name, entry)
         for key in (model_cfg.name, getattr(model_cfg, "model", None)):
             if key:
                 pricing.setdefault(key, entry)
@@ -250,9 +260,11 @@ def _pricing_currency(pricing: dict[str, _ModelPricing]) -> str | None:
     return next(iter(pricing.values())).currency if pricing else None
 
 
-def _lookup_pricing(pricing: dict[str, _ModelPricing], model: str | None) -> _ModelPricing | None:
+def _lookup_pricing(pricing: dict[str, _ModelPricing], model: str | None, *, by_row: bool = False) -> _ModelPricing | None:
     if not model:
         return None
+    if by_row:
+        return pricing.rows.get(model) if isinstance(pricing, _Prices) else pricing.get(model)
     return pricing.get(model) or pricing.get(model.lower())
 
 
@@ -312,10 +324,12 @@ def _run_cost(
     total_input_tokens: int | None,
     total_output_tokens: int | None,
     token_usage_by_model: dict | None,
+    model_record: dict | None = None,
 ) -> float | None:
     """Estimate one run's spend, or None when none of its models are priced.
 
-    Prefers the per-model breakdown (accurate for multi-model runs, e.g.
+    Uses the prices of the choices recorded with the run. For older runs,
+    prefers the per-model breakdown (accurate for multi-model runs, e.g.
     subagents on a different model); falls back to run-level totals priced at
     ``model_name`` for legacy rows. Buckets without an input/output split are
     skipped rather than guessed. An explicit missing-usage call makes the
@@ -323,13 +337,15 @@ def _run_cost(
     """
     if _has_missing_usage(token_usage_by_model):
         return None
+    if model_record is not None:
+        token_usage_by_model = model_record.get("rows")
     cost = 0.0
     priced = False
     if isinstance(token_usage_by_model, dict):
         for model, usage in token_usage_by_model.items():
             if not isinstance(usage, dict):
                 continue
-            price = _lookup_pricing(pricing, model)
+            price = _lookup_pricing(pricing, model, by_row=model_record is not None)
             if price is None:
                 continue
             input_tokens = _token_count(usage.get("input_tokens"))
@@ -340,6 +356,8 @@ def _run_cost(
             priced = True
     if priced:
         return cost
+    if model_record is not None:
+        return None
     price = _lookup_pricing(pricing, model_name)
     if price is None:
         return None
@@ -387,11 +405,12 @@ async def console_stats(request: Request) -> ConsoleStatsResponse:
                         RunRow.total_input_tokens,
                         RunRow.total_output_tokens,
                         RunRow.token_usage_by_model,
+                        RunRow.model_record,
                     ).where(*run_where)
                 )
             ).all()
             cost_sum = 0.0
-            for model_name, input_tokens, output_tokens, usage_map in cost_rows:
+            for model_name, input_tokens, output_tokens, usage_map, record in cost_rows:
                 if _has_missing_usage(usage_map):
                     cost_sum = None
                     break
@@ -401,6 +420,7 @@ async def console_stats(request: Request) -> ConsoleStatsResponse:
                     total_input_tokens=input_tokens,
                     total_output_tokens=output_tokens,
                     token_usage_by_model=usage_map,
+                    model_record=record,
                 )
                 if cost is not None:
                     cost_sum += cost
@@ -486,6 +506,7 @@ async def console_runs(
             total_input_tokens=row.total_input_tokens,
             total_output_tokens=row.total_output_tokens,
             token_usage_by_model=row.token_usage_by_model,
+            model_record=row.model_record,
         )
         items.append(
             ConsoleRunItem(
@@ -494,7 +515,7 @@ async def console_runs(
                 thread_title=display_name,
                 assistant_id=row.assistant_id,
                 status=row.status,
-                model_name=row.model_name,
+                model_name=row.model_name if administrator else ((row.model_record or {}).get("asked") or {}).get("name"),
                 created_at=created,
                 updated_at=updated,
                 duration_seconds=max(duration, 0.0) if duration is not None else None,
@@ -545,6 +566,7 @@ async def console_usage(
     total_cost = 0.0 if pricing else None
     missing_models: set[str] = set()
     missing_model_prices: set[int] = set()
+    by_row = not administrator_session(request)
     for row in rows:
         created = _as_utc(row.created_at)
         if created is None:
@@ -568,6 +590,7 @@ async def console_usage(
             total_input_tokens=row.total_input_tokens,
             total_output_tokens=row.total_output_tokens,
             token_usage_by_model=row.token_usage_by_model,
+            model_record=row.model_record,
         )
         if _has_missing_usage(row.token_usage_by_model):
             bucket.cost = None
@@ -578,7 +601,7 @@ async def console_usage(
             if total_cost is not None:
                 total_cost = round(total_cost + run_cost, 6)
 
-        usage_map = row.token_usage_by_model or {}
+        usage_map = (row.model_record or {}).get("rows") if by_row else row.token_usage_by_model
         if isinstance(usage_map, dict) and usage_map:
             for model, usage in usage_map.items():
                 entry = by_model.setdefault(model, ConsoleUsageModelBreakdown())
@@ -588,8 +611,8 @@ async def console_usage(
                 entry.tokens += _token_count(usage.get("total_tokens"))
                 entry.input_tokens += _token_count(usage.get("input_tokens"))
                 entry.cache_read_tokens += _token_count(usage.get("cache_read_tokens"))
-                price = _lookup_pricing(pricing, model)
-                if _usage_is_missing(usage):
+                price = _lookup_pricing(pricing, model, by_row=by_row)
+                if _usage_is_missing(usage) or (by_row and _has_missing_usage(row.token_usage_by_model)):
                     missing_models.add(model.lower())
                     if price is not None:
                         # Configured name/provider-ID aliases share this entry;
@@ -598,7 +621,7 @@ async def console_usage(
                 if price is not None:
                     model_cost = _token_cost(_token_count(usage.get("input_tokens")), _token_count(usage.get("output_tokens")), price, _token_count(usage.get("cache_read_tokens")))
                     entry.cost = round((entry.cost or 0.0) + model_cost, 6)
-        elif row.model_name and run_tokens > 0:
+        elif not by_row and row.model_name and run_tokens > 0:
             # Legacy rows predating token_usage_by_model: fall back to the run's model.
             entry = by_model.setdefault(row.model_name, ConsoleUsageModelBreakdown())
             entry.tokens += run_tokens
@@ -611,6 +634,7 @@ async def console_usage(
     # tokens of one item attempt, dated by when that attempt's usage was
     # written and priced at that model's rate with its cache hits.
     batch_items = await _visible_batch_usage(request, sf, user_id, updated_since=window_start_utc)
+    labels = await batch_rows(get_app_config) if by_row and batch_items else {}
     window_items: set[str] = set()
     day_items: dict[str, set[str]] = {}
     for item in batch_items:
@@ -626,15 +650,17 @@ async def console_usage(
         bucket.batch_items = len(day_items[day])
         total_tokens += item["total_tokens"]
         window_items.add(item["item_id"])
-        model = item["model_name"] or "unknown"
-        entry = by_model.setdefault(model, ConsoleUsageModelBreakdown())
-        entry.tokens += item["total_tokens"]
-        entry.input_tokens += item["input_tokens"]
-        entry.cache_read_tokens += item["cache_read_tokens"]
+        model = labels.get(item["model_name"]) if by_row else (item["model_name"] or "unknown")
+        entry = by_model.setdefault(model, ConsoleUsageModelBreakdown()) if model else None
+        if entry is not None:
+            entry.tokens += item["total_tokens"]
+            entry.input_tokens += item["input_tokens"]
+            entry.cache_read_tokens += item["cache_read_tokens"]
         price = _lookup_pricing(pricing, item["model_name"])
         if price is not None:
             item_cost = _token_cost(item["input_tokens"], item["output_tokens"], price, item["cache_read_tokens"])
-            entry.cost = round((entry.cost or 0.0) + item_cost, 6)
+            if entry is not None:
+                entry.cost = round((entry.cost or 0.0) + item_cost, 6)
             if bucket.cost is not None:
                 bucket.cost = round(bucket.cost + item_cost, 6)
             if total_cost is not None:
@@ -644,7 +670,7 @@ async def console_usage(
     # Missing usage stays unknown even if a later known bucket or legacy row
     # shares this model. Do not restore its quote by treating None as zero.
     for model, entry in by_model.items():
-        price = _lookup_pricing(pricing, model)
+        price = _lookup_pricing(pricing, model, by_row=by_row)
         if model.lower() in missing_models or (price is not None and id(price) in missing_model_prices):
             entry.cost = None
 

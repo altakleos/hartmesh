@@ -300,7 +300,9 @@ def test_a_keyless_row_keeps_its_refused_keys(lists, messages_api, monkeypatch, 
 
 
 def test_model_listings_carry_the_listed_model_value(lists, monkeypatch):  # noqa: F811 - the imported fixture
-    """Whichever key is asked first, a row is sent with the lists' own model identifier."""
+    """The selected route does not affect the identifier seen by either reader."""
+    from unittest.mock import AsyncMock
+
     from deerflow.client import DeerFlowClient
 
     lists.hold(key("relay", 1, "vendor/large", "vendor/other", provider="relay", address=RELAY, first=True))
@@ -309,6 +311,10 @@ def test_model_listings_carry_the_listed_model_value(lists, monkeypatch):  # noq
     assert config.get_model_config("large").model == "vendor/large"
 
     with models_route(monkeypatch) as routes:
+        listed = {row["name"]: row["model"] for row in routes.get("/api/models").json()["models"]}
+        assert listed == {name: name for name in ("large", "large-precise", "small", "relay:vendor/other")}
+        assert routes.get("/api/models/large").json()["model"] == "large"
+        monkeypatch.setattr("app.gateway.routers.models._reader", AsyncMock(return_value=(True, None)))
         listed = {model["name"]: model["model"] for model in routes.get("/api/models").json()["models"]}
         assert routes.get("/api/models/large").json()["model"] == "gpt-4.1"
     assert listed == {"large": "gpt-4.1", "large-precise": "gpt-4.1", "small": "gpt-4.1-mini", "relay:vendor/other": "vendor/other"}

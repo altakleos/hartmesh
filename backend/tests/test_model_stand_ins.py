@@ -411,9 +411,10 @@ def test_a_lone_keys_failure_before_a_stand_in_stays_in_the_persons_list(places)
     ran = run(places, "asked")
 
     assert content(ran.last) == ANSWER and stored(ran, "llm.stand_in")
-    # Another model answered: the person may read why the one asked did not.
+    # Both readers see the attempt. Only the operator sees the diagnosis.
     told = [event for event in listed_to(ran, "user") if event["event_type"] == "llm.error"]
-    assert [event["content"] for event in told] == ["limit_reached"]
+    assert [event["content"] for event in told] == ["did_not_answer"]
+    assert [event["content"] for event in listed_to(ran, "admin") if event["event_type"] == "llm.error"] == ["limit_reached"]
 
 
 def test_of_two_keys_that_failed_only_the_last_of_the_model_is_left_to_the_person(places):
