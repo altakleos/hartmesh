@@ -183,9 +183,8 @@ through `python3 scripts/docker_acceptance.py`; see [release validation](../RELE
 
 ## Architecture
 
-Channels Settings distinguishes an unknown directory from a confirmed withdrawal.
-Keep the independent account read usable during an outage. Do not infer availability
-or company counts from cached provider rows until the directory is known.
+Channels keeps account reads independent. Directory errors mean unknown availability
+and company counts, never withdrawal.
 
 ```
 Frontend (Next.js) ──▶ LangGraph SDK ──▶ LangGraph Backend (lead_agent)
