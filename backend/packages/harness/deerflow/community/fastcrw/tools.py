@@ -8,6 +8,7 @@ import httpx
 from firecrawl import AsyncFirecrawlApp
 from langchain.tools import tool
 
+from deerflow.community.firecrawl.envelope import check_envelopes
 from deerflow.community.provider_credentials import resolve_api_key
 from deerflow.community.search_guard import SearchUnavailable, kind_for_status
 from deerflow.community.search_max_results import DEFAULT_MAX_RESULTS, coerce_max_results
@@ -22,7 +23,7 @@ logger = logging.getLogger(__name__)
 # or cloud). Because the REST API is Firecrawl-compatible, this provider reuses the
 # Firecrawl client and only swaps the base URL. Cloud default points at the managed
 # service; override `base_url` in the tool config (or set CRW_API_URL) for self-host.
-DEFAULT_BASE_URL = "https://fastcrw.com/api"
+DEFAULT_BASE_URL = "https://api.fastcrw.com/firecrawl"
 
 # What the AI reads when the company reports a page it could not scrape.
 _SITE_REFUSED = FetchRefusal("origin", "permission", "this site refuses automated readers")
@@ -84,7 +85,7 @@ async def _open_fastcrw_client(tool_name: str, *, cfg: dict, base_url: str | Non
     """Build the client off the loop, and close it if the call is cancelled while it is built."""
     construction = asyncio.ensure_future(asyncio.to_thread(_get_fastcrw_client, tool_name, cfg=cfg, base_url=base_url))
     try:
-        return await asyncio.shield(construction)
+        return check_envelopes(await asyncio.shield(construction))
     except ValueError:
         # The SDK refuses to be built for a hosted Firecrawl address without a key.
         raise SearchUnavailable("misconfigured", "api_key") from None

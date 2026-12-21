@@ -8,6 +8,7 @@ import httpx
 from firecrawl import AsyncFirecrawlApp
 from langchain.tools import tool
 
+from deerflow.community.firecrawl.envelope import check_envelopes
 from deerflow.community.provider_credentials import resolve_api_key
 from deerflow.community.search_guard import SearchUnavailable, kind_for_status
 from deerflow.community.search_max_results import DEFAULT_MAX_RESULTS, coerce_max_results
@@ -140,7 +141,7 @@ async def _get_firecrawl_client_async(
     """Construct Firecrawl's client off-loop and close it if construction is cancelled."""
     construction = asyncio.create_task(asyncio.to_thread(_get_firecrawl_client, tool_name, cfg=cfg, api_url=api_url))
     try:
-        return await asyncio.shield(construction)
+        return check_envelopes(await asyncio.shield(construction))
     except asyncio.CancelledError:
 
         async def close_after_construction() -> None:

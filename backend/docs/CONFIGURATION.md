@@ -2118,7 +2118,7 @@ Browserless and Crawl4AI keep their own refusal text.
 The backend endpoint is the tool's `base_url`. Browserless defaults to
 `http://localhost:3032`, Crawl4AI to `http://localhost:11235`, and Firecrawl to
 its SDK's public cloud endpoint when `base_url` is unset. fastCRW uses
-`base_url`, then `CRW_API_URL`, then `https://fastcrw.com/api`. The guard checks
+`base_url`, then `CRW_API_URL`, then `https://api.fastcrw.com/firecrawl`. The guard checks
 the effective endpoint, including environment references in the config.
 
 Before enabling a self-hosted backend, enforce an outbound policy on that

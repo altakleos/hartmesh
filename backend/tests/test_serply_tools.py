@@ -335,7 +335,7 @@ class TestWebSearchTool:
                 assert _run("nothing") == _nothing_found("nothing")
 
             with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
-                _serve(mock_client, _make_response({}))
+                _serve(mock_client, _make_response({"total": 0}))
                 assert _run("nothing") == _nothing_found("nothing")
         finally:
             patcher.stop()

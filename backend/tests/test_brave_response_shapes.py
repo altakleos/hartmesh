@@ -117,7 +117,7 @@ async def test_mixed_entries_preserve_valid_results_in_order(invoke_search):
     }
 
 
-@pytest.mark.parametrize("payload", [{}, {"web": None}, {"web": {}}, {"web": {"results": None}}, {"web": {"results": []}}])
+@pytest.mark.parametrize("payload", [{"query": {"original": "test"}}, {"web": None}, {"web": {}}, {"web": {"results": None}}, {"web": {"results": []}}])
 async def test_missing_or_empty_results_are_nothing_found(invoke_search, payload, caplog):
     caplog.set_level(logging.DEBUG)
     assert await invoke_search(payload) == {"query": "文档 search", "total_results": 0, "results": []}

@@ -168,7 +168,7 @@ async def test_search_null_leaf_does_not_change_other_fields(monkeypatch, field,
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("payload", [{}, {"results": None}, {"results": []}])
+@pytest.mark.parametrize("payload", [{"query": "empty"}, {"results": None}, {"results": []}])
 async def test_search_missing_or_empty_results_keep_empty_list(monkeypatch, payload, caplog):
     result, _ = await _invoke_search(monkeypatch, payload)
 
@@ -225,7 +225,7 @@ async def test_fetch_failed_result_is_the_pages_failure_in_fixed_words(monkeypat
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("payload", [{"results": [], "failed_results": []}, {}, {"results": None}], ids=["empty", "missing", "null"])
+@pytest.mark.parametrize("payload", [{"results": [], "failed_results": []}, {"failed_results": []}, {"results": None}], ids=["empty", "missing", "null"])
 async def test_fetch_without_results_is_the_pages_failure_in_fixed_words(monkeypatch, payload, caplog):
     result, _ = await _invoke_fetch(monkeypatch, payload)
 

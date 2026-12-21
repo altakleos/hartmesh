@@ -28,7 +28,7 @@ from collections.abc import Sequence
 from contextvars import ContextVar
 from typing import Any, Literal
 
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, ToolException
 from langgraph.errors import GraphBubbleUp
 from langgraph.types import Command
 
@@ -51,7 +51,7 @@ FETCH_UNAVAILABLE_MESSAGE = "The page could not be read right now: the reading s
 UNAVAILABLE_MESSAGES = {"web_search": SEARCH_UNAVAILABLE_MESSAGE, "image_search": IMAGE_SEARCH_UNAVAILABLE_MESSAGE, "web_fetch": FETCH_UNAVAILABLE_MESSAGE}
 
 #: ``misconfigured`` is the installation's own fault (a key or entry field); its status names the field.
-Kind = Literal["refused", "limit", "server", "unreadable", "no_answer", "misconfigured"]
+Kind = Literal["refused", "limit", "server", "unreadable", "busy", "no_answer", "misconfigured"]
 
 
 class SearchUnavailable(Exception):
@@ -104,6 +104,15 @@ def _label(tool: BaseTool, use: str) -> str:
 
 #: The deadline of the guarded call under way in this task, and its limit.
 _CALL: ContextVar[tuple[asyncio.Timeout, float] | None] = ContextVar("search_guard_call", default=None)
+
+
+waiting_for_slot: ContextVar[bool] = ContextVar("search_waiting_for_slot", default=False)
+
+
+def request_timeout(default: float = 30) -> float:
+    """Keep transport timeouts from truncating a longer configured call."""
+    current = _CALL.get()
+    return max(default, current[1]) if current else default
 
 
 def _reschedule(when: float | None) -> None:
@@ -230,16 +239,16 @@ def guard_search_tool(tool: BaseTool, use: str, extra: dict[str, Any] | None) ->
         def recognised(reply: object) -> bool:
             return isinstance(reply, tuple) and len(reply) == 2 and recognised_content(reply[0])
 
-        unavailable = (unavailable, None)
-
     # ``wraps`` keeps the inner function's module, name and signature: callers
     # that go by them (which tools a synth may use, which arguments LangChain
     # passes) see the search, not this wrapper.
     @functools.wraps(inner_async or inner_sync)
     async def guarded(*args: Any, **kwargs: Any) -> Any:
         try:
+            queued = False
             async with asyncio.timeout(limit) as deadline:
                 token = _CALL.set((deadline, limit))
+                queue_token = waiting_for_slot.set(False)
                 try:
                     if inner_async is not None:
                         reply = await inner_async(*args, **kwargs)
@@ -248,21 +257,23 @@ def guard_search_tool(tool: BaseTool, use: str, extra: dict[str, Any] | None) ->
                         # AI, but its thread runs on until its own client stops.
                         reply = await asyncio.to_thread(inner_sync, *args, **kwargs)
                 finally:
+                    queued = waiting_for_slot.get()
+                    waiting_for_slot.reset(queue_token)
                     _CALL.reset(token)
         except SearchUnavailable as e:
             _log_failure(label, e.kind, e.status, e.sources)
-            return unavailable
+            raise ToolException(unavailable) from None
         except TimeoutError:
-            _log_failure(label, "no_answer")
-            return unavailable
+            _log_failure(label, "busy" if queued else "no_answer")
+            raise ToolException(unavailable) from None
         except GraphBubbleUp:
             raise
         except Exception as e:
             _log_failure(label, "error", type(e).__name__)
-            return unavailable
+            raise ToolException(unavailable) from None
         if not recognised(reply):
             _log_failure(label, "unreadable")
-            return unavailable
+            raise ToolException(unavailable) from None
         return reply
 
-    return tool.model_copy(update={"coroutine": guarded, "func": make_sync_tool_wrapper(guarded, name)})
+    return tool.model_copy(update={"handle_tool_error": unavailable, "coroutine": guarded, "func": make_sync_tool_wrapper(guarded, name, logged_errors=(ToolException,))})

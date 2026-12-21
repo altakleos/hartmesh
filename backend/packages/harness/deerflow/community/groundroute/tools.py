@@ -25,7 +25,7 @@ import httpx
 from langchain.tools import tool
 
 from deerflow.community.provider_credentials import resolve_api_key
-from deerflow.community.search_guard import SearchUnavailable, kind_for_status
+from deerflow.community.search_guard import SearchUnavailable, kind_for_status, request_timeout
 from deerflow.community.url_safety import safe_public_result_url, validate_hosted_fetch_url
 from deerflow.community.web_fetch_outcome import FetchRefusal, describe_refusal
 from deerflow.config import get_app_config
@@ -80,12 +80,14 @@ def _nothing_found() -> str:
 def _response_results(data: object) -> list[dict]:
     """Return the result objects of a GroundRoute response.
 
-    A missing or null ``results`` is an empty search. A non-list container, or a
+    Omitted rows require a request identifier. A non-list container, or a
     non-empty list holding no objects, is malformed and raises
     :class:`SearchUnavailable`, which would otherwise tell the agent the query
     legitimately matched nothing.
     """
     if not isinstance(data, dict):
+        raise SearchUnavailable("unreadable")
+    if "error" in data or "message" in data or not data.keys() & {"results", "request_id"}:
         raise SearchUnavailable("unreadable")
     results = data.get("results")
     if results is None:
@@ -107,7 +109,7 @@ async def _post_search(api_key: str, body: dict) -> dict:
     """
     try:
         # The client's TLS setup reads certificate files: build it off the loop.
-        async with await asyncio.to_thread(httpx.AsyncClient, timeout=_TIMEOUT_S) as client:
+        async with await asyncio.to_thread(httpx.AsyncClient, timeout=request_timeout(_TIMEOUT_S)) as client:
             response = await client.post(
                 _GROUNDROUTE_ENDPOINT,
                 json=body,

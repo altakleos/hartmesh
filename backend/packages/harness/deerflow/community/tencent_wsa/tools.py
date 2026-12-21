@@ -12,7 +12,7 @@ import httpx
 from langchain.tools import tool
 
 from deerflow.community.provider_credentials import resolve_api_key
-from deerflow.community.search_guard import Kind, SearchUnavailable, kind_for_status
+from deerflow.community.search_guard import Kind, SearchUnavailable, kind_for_status, request_timeout
 from deerflow.community.url_safety import safe_public_result_url
 from deerflow.config import get_app_config
 
@@ -157,7 +157,7 @@ async def _search(api_key: str, payload: dict[str, object]) -> dict[str, Any]:
     """
     try:
         # The client's TLS setup reads certificate files: build it off the loop.
-        async with await asyncio.to_thread(httpx.AsyncClient, timeout=_REQUEST_TIMEOUT_S) as client:
+        async with await asyncio.to_thread(httpx.AsyncClient, timeout=request_timeout(_REQUEST_TIMEOUT_S)) as client:
             response = await client.post(
                 _SEARCH_ENDPOINT,
                 headers={

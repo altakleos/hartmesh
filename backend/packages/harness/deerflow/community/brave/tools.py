@@ -20,7 +20,7 @@ import httpx
 from langchain.tools import tool
 
 from deerflow.community.provider_credentials import resolve_api_key
-from deerflow.community.search_guard import SearchUnavailable, kind_for_status
+from deerflow.community.search_guard import SearchUnavailable, kind_for_status, request_timeout
 from deerflow.community.search_time_range import BRAVE_FRESHNESS_BY_TIME_RANGE, SearchTimeRange
 from deerflow.community.url_safety import safe_public_result_url as _safe_public_url
 from deerflow.config import get_app_config
@@ -97,7 +97,7 @@ async def _brave_get(endpoint: str, api_key: str, params: dict[str, object]) -> 
     }
     try:
         # The client's TLS setup reads certificate files: build it off the loop.
-        async with await asyncio.to_thread(httpx.AsyncClient, timeout=30) as client:
+        async with await asyncio.to_thread(httpx.AsyncClient, timeout=request_timeout()) as client:
             response = await client.get(endpoint, headers=headers, params=params)
         response.raise_for_status()
         data = response.json()
@@ -144,6 +144,8 @@ async def web_search_tool(query: str, max_results: int = 5, time_range: SearchTi
 
     data = await _brave_get(_BRAVE_WEB_ENDPOINT, api_key, params)
 
+    if "error" in data or "message" in data or not data.keys() & {"web", "query", "mixed"}:
+        raise SearchUnavailable("unreadable")
     web = data.get("web")
     if web is None:
         web = {}
@@ -207,6 +209,8 @@ async def image_search_tool(query: str, max_results: int = 5) -> str:
 
     data = await _brave_get(_BRAVE_IMAGES_ENDPOINT, api_key, params)
 
+    if "error" in data or "message" in data or not data.keys() & {"results", "query"}:
+        raise SearchUnavailable("unreadable")
     images = data.get("results")
     if images is None:
         images = []

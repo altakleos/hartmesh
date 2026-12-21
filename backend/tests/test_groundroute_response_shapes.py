@@ -103,7 +103,7 @@ async def _unavailable(invoke, payload, caplog, *, status_code=200, content=None
     return error
 
 
-@pytest.mark.parametrize("payload", [None, False, 0, "invalid", [], [_PRIVATE]])
+@pytest.mark.parametrize("payload", [None, False, 0, "invalid", [], [_PRIVATE], {}])
 async def test_malformed_top_level_payload_is_unreadable(invoke_search, payload, caplog):
     error = await _unavailable(invoke_search, payload, caplog)
     assert (error.kind, error.status) == ("unreadable", None)
@@ -137,7 +137,7 @@ async def test_mixed_entries_preserve_valid_results_in_order(invoke_search, capl
     assert _provider_logs(caplog) == []
 
 
-@pytest.mark.parametrize("payload", [{}, {"results": None}, {"request_id": "r1"}, {"results": []}])
+@pytest.mark.parametrize("payload", [{"results": None}, {"request_id": "r1"}, {"results": []}])
 async def test_missing_or_empty_results_are_nothing_found(invoke_search, payload, caplog):
     caplog.set_level(logging.DEBUG)
     assert await _search(invoke_search, payload) == []
@@ -168,7 +168,7 @@ async def test_fetch_a_reply_that_is_not_json_is_unreadable(invoke_fetch, caplog
 async def test_fetch_missing_or_empty_results_are_the_pages_failure(invoke_fetch, caplog):
     caplog.set_level(logging.DEBUG)
     assert await invoke_fetch({"results": []}) == _page_failure(_FETCH_URL)
-    assert await invoke_fetch({}) == _page_failure(_FETCH_URL)
+    assert await invoke_fetch({"request_id": "r1"}) == _page_failure(_FETCH_URL)
     assert _provider_logs(caplog) == []
 
 

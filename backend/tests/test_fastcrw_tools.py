@@ -114,6 +114,14 @@ def _scraped(markdown, title="Fetched Page"):
 
 
 class TestWebSearchTool:
+    async def test_custom_service_prefix_is_kept(self, app_config, network):
+        from deerflow.community.fastcrw.tools import web_search_tool
+
+        app_config.return_value.get_tool_config.return_value = _entry(api_key="example-key", base_url="https://example.org/crawler")
+        network.body = _found({"title": "Result", "url": "https://example.com"})
+        await web_search_tool.ainvoke({"query": "test query"})
+        assert str(network.requests[0].url) == "https://example.org/crawler/v2/search"
+
     async def test_search_uses_web_search_config(self, app_config, network):
         app_config.return_value.get_tool_config.return_value = _entry(api_key="fastcrw-search-key", max_results=7)
         network.body = _found({"title": "Result", "url": "https://example.com", "description": "Snippet"})
@@ -131,7 +139,7 @@ class TestWebSearchTool:
         ]
         app_config.return_value.get_tool_config.assert_called_with("web_search")
         (request,) = network.requests
-        assert str(request.url) == "https://fastcrw.com/api/v2/search"
+        assert str(request.url) == "https://api.fastcrw.com/firecrawl/v2/search"
         assert request.headers["authorization"] == "Bearer fastcrw-search-key"
         assert network.payload()["query"] == "test query"
         assert network.payload()["limit"] == 7
@@ -484,7 +492,7 @@ class TestFastcrwBackendIsolation:
         result = await web_fetch_tool.ainvoke({"url": "https://example.com"})
 
         assert result == "# T\n\nok"
-        assert str(network.requests[0].url) == "https://fastcrw.com/api/v2/scrape"
+        assert str(network.requests[0].url) == "https://api.fastcrw.com/firecrawl/v2/scrape"
 
 
 # `None` is itself a configured value (`max_results:` with nothing after it in YAML), so an absent key
