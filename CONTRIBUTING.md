@@ -506,9 +506,13 @@ verify SSL and SQLite imports before launching fixture gateways.
 Every CI step that installs a Playwright browser runs it through
 `scripts/install_browser.sh`. On the runner, the script first sets aside the
 `packages.microsoft.com` package lists, which no browser needs and which have
-refused apt. It then runs the install up to three times. Only the install is
-tried again, never a test, and an install that keeps failing still fails the
-job.
+refused apt. It then runs the install up to three times. On a runner each try
+is stopped after six minutes (`INSTALL_BROWSER_TIMEOUT`), so a slow Ubuntu
+mirror costs a retry instead of the job. Stopping a try does not stop apt,
+which runs as root, so before the next try the script stops whatever holds
+apt's locks and finishes any package setup apt was interrupted in. Only the
+install is tried again, never a test, and an install that keeps failing still
+fails the job.
 
 ### Test and diagnostics notes
 

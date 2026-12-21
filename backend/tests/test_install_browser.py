@@ -3,6 +3,8 @@
 import json
 import os
 import re
+import shutil
+import signal
 import subprocess
 from pathlib import Path
 
@@ -73,7 +75,29 @@ def _env(**values):
     return env | values
 
 
-def _run(tmp_path, *command, failures=0, attempts=None, **settings):
+# The lock holder a stopped try leaves behind: in its own session, as apt runs as root under sudo, so
+# the timeout cannot reach it. A stubborn one ignores SIGTERM. Its process group id goes to holder.pid.
+HOLDER = {
+    "plain": 'setsid "{flock}" "{lock}" "{sleep}" 30 < /dev/null > /dev/null 2>&1 &',
+    "stubborn": 'setsid bash -c \'trap "" TERM; exec "{flock}" "{lock}" "{sleep}" 30\' < /dev/null > /dev/null 2>&1 &',
+}
+
+# fuser over /proc: -s finds whether any process holds one of the files, -k -SIGNAL signals each that does.
+FAKE_FUSER = """#!/usr/bin/env bash
+signal=KILL; kill=; files=()
+for arg in "$@"; do case "$arg" in -s) ;; -k) kill=1 ;; -[A-Z]*) signal=${arg#-} ;; *) files+=("$arg") ;; esac; done
+found=1
+for file in "${files[@]}"; do
+  for pid in $(find /proc/[0-9]*/fd -maxdepth 1 -lname "$file" 2>/dev/null | cut -d/ -f3 | sort -u); do
+    found=0
+    [ -z "$kill" ] || kill -"$signal" "$pid" 2>/dev/null || true
+  done
+done
+exit "$found"
+"""
+
+
+def _run(tmp_path, *command, failures=0, attempts=None, stall=False, holder=None, **settings):
     counter = tmp_path / "tries"
     sources = tmp_path / "sources.list.d"
     # Root owns the real lists, so the rename goes through sudo. This stand-in records the call.
@@ -86,7 +110,17 @@ def _run(tmp_path, *command, failures=0, attempts=None, **settings):
         "#!/usr/bin/env bash\n"
         f'n=$(( $(cat "{counter}" 2>/dev/null || echo 0) + 1 ))\necho "$n" > "{counter}"\necho "args: $*"\n'
         f'for list in "{sources}"/microsoft-prod.list "{sources}"/microsoft.sources; do [ ! -e "$list" ] || exit 99; done\n'
-        f'[ "$n" -gt {failures} ] || exit 100\n',
+        + (
+            f'if [ "$n" -eq 1 ]; then {HOLDER[holder].format(flock=shutil.which("flock"), lock=tmp_path / "lock", sleep=shutil.which("sleep"))}\n'
+            f'echo $! > "{tmp_path / "holder.pid"}"\n'
+            f'for _ in $(seq 1 100); do flock -n "{tmp_path / "lock"}" true || break; sleep 0.05; done\n'
+            f'! flock -n "{tmp_path / "lock"}" true || exit 102\n'
+            f'else flock -n "{tmp_path / "lock"}" true || exit 101; fi\n'
+            if holder
+            else ""
+        )
+        + (f'[ "$n" -gt 1 ] || exec "{shutil.which("sleep")}" 30\n' if stall else "")
+        + f'[ "$n" -gt {failures} ] || exit 100\n',
         encoding="utf-8",
     )
     fake.chmod(0o755)
@@ -95,7 +129,15 @@ def _run(tmp_path, *command, failures=0, attempts=None, **settings):
         env["INSTALL_BROWSER_ATTEMPTS"] = str(attempts)
     env |= settings
     env = {key: value for key, value in env.items() if value is not None}
-    result = subprocess.run(["bash", str(SCRIPT), *(command or (str(fake), "chromium", "--with-deps"))], env=env, capture_output=True, text=True, check=False)
+    try:
+        result = subprocess.run(["bash", str(SCRIPT), *(command or (str(fake), "chromium", "--with-deps"))], env=env, capture_output=True, text=True, check=False, timeout=60)
+    finally:
+        held = tmp_path / "holder.pid"
+        if held.exists():
+            try:
+                os.killpg(int(held.read_text()), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
     tries = int(counter.read_text()) if counter.exists() else 0
     return result, tries
 
@@ -173,7 +215,111 @@ def test_a_field_name_in_another_case_still_counts(tmp_path):
     assert result.returncode == 0 and tries == 1 and (sources / "microsoft.sources.disabled").exists()
 
 
-@pytest.mark.parametrize(("name", "value"), [("INSTALL_BROWSER_ATTEMPTS", "three"), ("INSTALL_BROWSER_ATTEMPTS", "0"), ("INSTALL_BROWSER_PAUSE", "a while")])
+def _dpkg(tmp_path):
+    dpkg = tmp_path / "dpkg"
+    dpkg.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    dpkg.chmod(0o755)
+    return str(dpkg)
+
+
+def _recovery(tmp_path, **settings):
+    fuser = tmp_path / "fuser"
+    fuser.write_text(FAKE_FUSER, encoding="utf-8")
+    fuser.chmod(0o755)
+    return {"INSTALL_BROWSER_TIMEOUT": "2", "INSTALL_BROWSER_LOCKS": str(tmp_path / "lock"), "INSTALL_BROWSER_FUSER": str(fuser), "INSTALL_BROWSER_DPKG": _dpkg(tmp_path)} | settings
+
+
+HOLDS = pytest.mark.skipif(not (shutil.which("flock") and shutil.which("setsid")), reason="the lock holder needs flock and setsid")
+
+
+@HOLDS
+def test_a_stopped_try_stops_what_holds_the_locks_then_finishes_package_setup_then_tries_again(tmp_path):
+    # On 2026-12-21 a mirror sent 83 kB/s. A stopped try leaves apt running as root, holding its locks.
+    settings = _recovery(tmp_path)
+    result, tries = _run(tmp_path, stall=True, holder="plain", **settings)
+    # The second try found the lock free.
+    assert result.returncode == 0 and tries == 2, result.stdout + result.stderr
+    assert "::warning title=Browser install tried again::try 1 of 3 was stopped after 2s" in result.stdout
+    assert "Stopping what still holds apt's locks (SIGTERM)" in result.stdout and "SIGKILL" not in result.stdout
+    calls = (tmp_path / "sudo.log").read_text().splitlines()
+    fuser, lock, dpkg = settings["INSTALL_BROWSER_FUSER"], settings["INSTALL_BROWSER_LOCKS"], settings["INSTALL_BROWSER_DPKG"]
+    # Asked, stopped, asked until free, then package setup; nothing after it.
+    assert calls[0] == f"{fuser} -s {lock}" and calls[1] == f"{fuser} -s -k -TERM {lock}"
+    assert calls[-1] == f"env DEBIAN_FRONTEND=noninteractive timeout 120 {dpkg} --configure -a"
+    assert set(calls[2:-1]) == {f"{fuser} -s {lock}"}
+
+
+@HOLDS
+def test_a_holder_that_ignores_sigterm_is_killed(tmp_path):
+    result, tries = _run(tmp_path, stall=True, holder="stubborn", **_recovery(tmp_path, INSTALL_BROWSER_LOCK_WAIT="1"))
+    assert result.returncode == 0 and tries == 2, result.stdout + result.stderr
+    assert "(SIGTERM)" in result.stdout and "Stopping what still holds apt's locks (SIGKILL)" in result.stdout
+
+
+def test_without_a_holder_package_setup_is_still_finished(tmp_path):
+    settings = _recovery(tmp_path)
+    result, tries = _run(tmp_path, stall=True, **settings)
+    assert result.returncode == 0 and tries == 2, result.stdout + result.stderr
+    assert "Stopping" not in result.stdout
+    assert (tmp_path / "sudo.log").read_text().splitlines()[-1].endswith(f"{settings['INSTALL_BROWSER_DPKG']} --configure -a")
+
+
+def test_a_runner_without_fuser_says_so_and_still_finishes_package_setup(tmp_path):
+    settings = _recovery(tmp_path, INSTALL_BROWSER_FUSER=str(tmp_path / "no-fuser"))
+    result, tries = _run(tmp_path, stall=True, **settings)
+    assert result.returncode == 0 and tries == 2, result.stdout + result.stderr
+    assert "::warning title=fuser missing::" in result.stdout
+    assert (tmp_path / "sudo.log").read_text().splitlines()[-1].endswith(f"{settings['INSTALL_BROWSER_DPKG']} --configure -a")
+
+
+def test_the_last_try_stopped_fails_the_job_and_says_so(tmp_path):
+    result, tries = _run(tmp_path, stall=True, attempts=1, **_recovery(tmp_path))
+    assert result.returncode == 124 and tries == 1
+    assert "::error title=Browser install failed::1 tries, the last stopped after 2s" in result.stdout
+
+
+def test_a_try_that_fails_on_its_own_leaves_the_locks_and_package_setup_alone(tmp_path):
+    result, tries = _run(tmp_path, failures=1, **_recovery(tmp_path), GITHUB_ACTIONS="true")
+    assert result.returncode == 0 and tries == 2 and not (tmp_path / "sudo.log").exists()
+
+
+def test_a_developer_machine_runs_the_install_without_a_limit(tmp_path):
+    # A timeout that only records that it was used.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "timeout").write_text(f'#!/usr/bin/env bash\necho used >> "{tmp_path / "limits"}"\nexit 125\n', encoding="utf-8")
+    (bin_dir / "timeout").chmod(0o755)
+    result, tries = _run(tmp_path, failures=1, PATH=f"{bin_dir}:{os.environ['PATH']}")
+    assert result.returncode == 0 and tries == 2 and not (tmp_path / "limits").exists()
+
+
+def test_a_developer_machine_that_asks_for_a_limit_is_not_asked_to_stop_anything(tmp_path):
+    result, tries = _run(tmp_path, stall=True, INSTALL_BROWSER_TIMEOUT="2")
+    assert result.returncode == 0 and tries == 2 and not (tmp_path / "sudo.log").exists()
+
+
+def test_each_try_on_a_runner_is_limited_to_six_minutes_and_killed_thirty_seconds_later(tmp_path):
+    # A timeout that records its settings, then runs the install.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "timeout").write_text(f'#!/usr/bin/env bash\necho "$1 $2 $3" >> "{tmp_path / "limits"}"\nshift 3\nexec "$@"\n', encoding="utf-8")
+    (bin_dir / "timeout").chmod(0o755)
+    result, tries = _run(tmp_path, failures=1, GITHUB_ACTIONS="true", PATH=f"{bin_dir}:{os.environ['PATH']}")
+    assert result.returncode == 0 and tries == 2, result.stdout + result.stderr
+    assert (tmp_path / "limits").read_text().splitlines() == ["-k 30 360"] * 2
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("INSTALL_BROWSER_ATTEMPTS", "three"),
+        ("INSTALL_BROWSER_ATTEMPTS", "0"),
+        ("INSTALL_BROWSER_PAUSE", "a while"),
+        ("INSTALL_BROWSER_TIMEOUT", "0"),
+        ("INSTALL_BROWSER_TIMEOUT", "6m"),
+        ("INSTALL_BROWSER_LOCK_WAIT", "0"),
+    ],
+)
 def test_a_setting_that_is_not_a_number_is_refused_before_anything_runs(tmp_path, name, value):
     result, tries = _run(tmp_path, **{name: value})
     assert result.returncode == 2 and tries == 0 and "must be" in result.stderr
