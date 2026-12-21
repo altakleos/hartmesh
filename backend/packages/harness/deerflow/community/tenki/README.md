@@ -37,6 +37,13 @@ Install the optional SDK before selecting this provider:
 pip install "deerflow-harness[tenki]"
 ```
 
+For a source checkout, set `UV_EXTRAS=tenki` in the root `.env` for
+`make dev`, `make docker-start` or `make up`. For a custom backend image,
+pass `--build-arg UV_EXTRAS=tenki` to the build. Both use the SDK version in
+`backend/uv.lock`. A nonempty `UV_EXTRAS` overrides extras detected from
+`config.yaml`, so include each one you need, for example
+`UV_EXTRAS=postgres,tenki` for PostgreSQL.
+
 The `tenki>=1.4.0` package (which provides the `tenki_sandbox` module) is an optional
 DeerFlow harness extra, not part of the default install. Get an API key from
 <https://tenki.cloud/docs/sandbox/sdk>.
@@ -70,7 +77,7 @@ mirroring `e2b_sandbox`:
   Timed-out commands preserve partial output and report `Error: command timed out`
   with `Exit Code: 124`, even if the SDK returned exit code zero. They are not
   retried, and the sandbox remains available for subsequent commands.
-- `read_file` / `write_file` / `update_file` — native `fs.read_text` / `fs.mkdir` / `fs.write_stream` (binary-safe, streamed).
+- `read_file` / `write_file` / `update_file` — native `fs.read_text` / `fs.mkdir` / `fs.write_stream`. Use text edits only on valid UTF-8 files. The SDK replaces invalid bytes during decoding, so saving an edit can change other bytes in the file.
 - `download_file` — native `fs.read_stream`, restricted to the `/mnt/user-data` prefix; the 100 MB cap is enforced on bytes actually received, so a file growing mid-transfer cannot slip past it.
 - `list_dir` / `glob` / `grep` — `find` / `grep` with busybox-portable flags (the fs API is single-level and has no content search); results filtered/capped in Python and reported back under `/mnt/user-data`.
 
