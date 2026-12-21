@@ -1266,14 +1266,43 @@ def _run_error_frame(message: str, exc: BaseException) -> dict[str, object]:
     return frame
 
 
-def _row_asked(config: Mapping[str, Any]) -> str | None:
-    """The row a run's message asks for, read where the lead agent reads it; None for the default."""
+def _row_asked(config: Mapping[str, Any], agent_execution: Any = None) -> str | None:
+    """The row a run's message asks for, read where the lead agent reads it; None for the default.
+
+    The model the message names, else its agent's own: an agent instance's
+    definition, the agent an MCP task runs as, or the custom agent's file
+    (which this reads, so call it off the event loop).
+    """
     asked = dict(config.get("configurable") or {})
     context = config.get("context")
     if isinstance(context, Mapping):
         asked.update(context)
     row = asked.get("model_name") or asked.get("model")
-    return row if isinstance(row, str) and row else None
+    if isinstance(row, str) and row:
+        return row
+    if asked.get("is_bootstrap"):
+        return None
+    try:
+        own = _agent_model(config, asked, context, agent_execution)
+    except Exception:  # noqa: BLE001 - an agent that cannot be read asks for the default, as the lead agent then fails on its own
+        logger.debug("The agent's own model could not be read before the run", exc_info=True)
+        return None
+    return own if isinstance(own, str) and own else None
+
+
+def _agent_model(config: Mapping[str, Any], asked: Mapping[str, Any], context: Any, agent_execution: Any) -> Any:
+    from deerflow.config.agents_config import load_agent_config, validate_agent_name
+    from deerflow.mcp.agent_auth import AGENT_AUTH_CONTEXT_KEY, AgentMcpAuthority
+    from deerflow.runtime.user_context import resolve_config_user_id
+
+    if agent_execution is not None:
+        return (getattr(agent_execution.definition, "config", None) or {}).get("model")
+    authority = context.get(AGENT_AUTH_CONTEXT_KEY) if isinstance(context, Mapping) else None
+    if isinstance(authority, AgentMcpAuthority) and not asked.get("is_subagent"):
+        agent_config = authority.agent_config()
+    else:
+        agent_config = load_agent_config(validate_agent_name(asked.get("agent_name")), user_id=resolve_config_user_id(config))
+    return getattr(agent_config, "model", None)
 
 
 async def _checked_before_run(ctx: RunContext, config: Mapping[str, Any]) -> RunContext:
@@ -1298,17 +1327,19 @@ async def _checked_before_run(ctx: RunContext, config: Mapping[str, Any]) -> Run
 
     given = ctx.app_config
     if key_states.held_states().by_subject:
-        row = _row_asked(config)
         try:
-            waiting = await asyncio.to_thread(lambda: key_states.before_run(given if given is not None else get_app_config(), row))
+            waiting = await asyncio.to_thread(lambda: key_states.before_run(given if given is not None else get_app_config(), _row_asked(config, ctx.agent_execution)))
         except Exception:  # noqa: BLE001 - the run goes on with the states held, as with no check due
             logger.warning("Model key checks before a run could not be asked for; the run goes on with the states held.", exc_info=True)
             waiting = None
         if waiting is not None:
             try:
-                await asyncio.shield(asyncio.wrap_future(waiting))
+                # Shielded: Stop, or the bound, ends this run's wait and never the check others share.
+                await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(waiting)), key_states.BEFORE_RUN_WAIT_SECONDS)
             except asyncio.CancelledError:
                 raise
+            except TimeoutError:
+                logger.warning("A model key check before a run took longer than %.0f s; the run goes on with the states held.", key_states.BEFORE_RUN_WAIT_SECONDS)
             except Exception:  # noqa: BLE001 - a check that could not be made leaves the states as they were
                 logger.warning("A model key check before a run did not finish; the run goes on with the states held.")
     if given is None:

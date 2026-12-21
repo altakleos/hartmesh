@@ -184,6 +184,9 @@ def _minutes(value: object, default: int) -> int:
 CheckPurpose = Literal["confirm", "due", "asked", "unsigned"]
 # How long a key waits between probes asked for by calls refused with no sign.
 UNSIGNED_CHECK_EVERY = timedelta(minutes=10)
+# The longest a run holds for the probe ``before_run`` gives it, in seconds: above the Gateway's own
+# limit on a probe, so it bounds only a sender that never finishes one.
+BEFORE_RUN_WAIT_SECONDS = 90.0
 
 
 @dataclass(frozen=True)
@@ -314,20 +317,49 @@ def request_check(target: CheckTarget) -> Future[CheckOutcome] | None:
                 return running
         if target.purpose == "due" and not _still_due(target):
             return None
+        unsigned_at = None
         if target.purpose == "unsigned":
-            now = clock()
+            unsigned_at = clock()
             last = _unsigned_sent.get(target.key)
-            if last is not None and now - last < UNSIGNED_CHECK_EVERY:
+            if last is not None and unsigned_at - last < UNSIGNED_CHECK_EVERY:
                 return None
-            _unsigned_sent[target.key] = now
+            # Marked while the check is out, so the key has one at a time; taken back if it sends nothing.
+            _unsigned_sent[target.key] = unsigned_at
         try:
             future = receiver(target)
         except Exception as error:  # noqa: BLE001 - a check that cannot be sent leaves the key as it is
             logger.warning("A model key check could not be started (%s).", type(error).__name__)
+            if unsigned_at is not None:
+                _unmark_unsigned(target.key, unsigned_at)
             return None
         _in_flight.setdefault(target.key, []).append((target, future))
     future.add_done_callback(lambda done, key=target.key: _landed(key, done))
+    if unsigned_at is not None:
+        future.add_done_callback(lambda done, key=target.key, at=unsigned_at: _unsigned_landed(key, at, done))
     return future
+
+
+# The code of a check's outcome when the check could not be built, so nothing reached the model provider.
+NOT_BUILT = "not_built_"
+
+
+def sent_nothing(outcome: CheckOutcome) -> bool:
+    """Whether a check could not be built, so nothing reached the model provider: it finds nothing about the key."""
+    return not outcome.works and (outcome.code or "").startswith(NOT_BUILT)
+
+
+def _unmark_unsigned(key: Any, at: datetime) -> None:
+    """Take back a key's mark of an unsigned check sent at *at*, unless a later one replaced it; called under ``_checks_lock``."""
+    if _unsigned_sent.get(key) == at:
+        del _unsigned_sent[key]
+
+
+def _unsigned_landed(key: Any, at: datetime, future: Future[CheckOutcome]) -> None:
+    """An unsigned check that failed before it reached the model provider does not count against the key's ten minutes."""
+    reached = not future.cancelled() and future.exception() is None and not sent_nothing(future.result())
+    if not reached:
+        with _checks_lock:
+            _unmark_unsigned(key, at)
 
 
 def _landed(key: Any, future: Future[CheckOutcome]) -> None:
