@@ -1,0 +1,215 @@
+"""What a person reads of failures an earlier release stored with the model provider's own words.
+
+Before the product's model handler, DeerFlow's handler left a failed call's ``str(exc)`` in the
+fallback message's ``additional_kwargs`` (``error_detail``) beside the client's class
+(``error_type``), and, for a failure it could not classify, in the message itself ("LLM request
+failed: ..."). Such text can quote a masked key. A session other than an administrator's reads
+neither; an administrator's session and the stored rows keep them.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
+
+import pytest
+from _router_auth_helpers import make_authed_test_app
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage, HumanMessage
+from test_thread_messages_page import _make_app
+from test_threads_router import _PermissiveThreadMetaStore, _ThreadTestRunManager
+
+from app.gateway.auth.models import User
+from app.gateway.routers import thread_runs, threads
+from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware
+from deerflow.models.call_failures import UNANSWERED
+from deerflow.runtime.events.store.memory import MemoryRunEventStore
+
+MASKED = "sk-proj-****************************abcd"
+WORDS = f"Incorrect API key provided: {MASKED}. You can find your API key at the company's page."
+CLASS = "ExampleCorpAuthenticationError"
+NEW_SENTENCE = "large did not accept this message. Change it and send it again."
+
+
+class ExampleCorpAuthenticationError(Exception):
+    """A client's error: its text is the model provider's own words."""
+
+
+def stored_fallback(reason: str) -> AIMessage:
+    """The fallback message DeerFlow's own handler built in the earlier release."""
+    handler = LLMErrorHandlingMiddleware.__new__(LLMErrorHandlingMiddleware)
+    return handler._build_user_fallback_message(ExampleCorpAuthenticationError(f"Error code: 401 - {WORDS}"), reason)
+
+
+def current_fallback() -> AIMessage:
+    """The message the product's handler writes now: its sentence, kind and fixed type."""
+    marks = {"deerflow_error_fallback": True, "error_type": "model_failure", "error_reason": "rejected_request", "error_detail": NEW_SENTENCE, "error_model": "large"}
+    return AIMessage(content=NEW_SENTENCE, additional_kwargs=marks)
+
+
+def user(role: str):
+    return lambda: User(email=f"{role}@example.com", password_hash="x", system_role=role, id=uuid4())
+
+
+def leaks(body: str) -> list[str]:
+    return [found for found in (MASKED, "Incorrect API key provided", CLASS, "LLM request failed") if found in body]
+
+
+def the_ai_messages(messages: list[dict]) -> list[dict]:
+    return [message for message in messages if isinstance(message, dict) and message.get("type") == "ai"]
+
+
+def assert_read_as(role: str, body: str, messages: list[dict]) -> None:
+    auth, generic, current = the_ai_messages(messages)
+    if role == "admin":
+        assert leaks(body) == [MASKED, "Incorrect API key provided", CLASS, "LLM request failed"]
+        assert auth["additional_kwargs"]["error_type"] == CLASS and WORDS in auth["additional_kwargs"]["error_detail"]
+        assert generic["content"].startswith("LLM request failed: ")
+        assert current["additional_kwargs"].items() >= current_fallback().additional_kwargs.items()
+        return
+    assert leaks(body) == []
+    for message in (auth, generic, current):
+        kept = message["additional_kwargs"]
+        assert "error_detail" not in kept and "error_type" not in kept
+        # What the page reads a failure by stays: the mark and the kind.
+        assert kept["deerflow_error_fallback"] is True and kept["error_reason"]
+    # DeerFlow's fixed sentence says nothing of the provider; its unclassified one quoted it.
+    assert auth["content"].startswith("The configured LLM provider rejected the request")
+    assert generic["content"] == UNANSWERED
+    assert current["content"] == NEW_SENTENCE and current["additional_kwargs"]["error_model"] == "large"
+
+
+def seeded_events() -> MemoryRunEventStore:
+    store = MemoryRunEventStore()
+
+    async def seed():
+        await store.put(thread_id="thread-1", run_id="run-1", event_type="llm.human.input", category="message", content={"type": "human", "id": "h-1", "content": "hi", "additional_kwargs": {}}, metadata={"caller": "lead_agent"})
+        for message_id, message in (("ai-auth", stored_fallback("auth")), ("ai-generic", stored_fallback("generic")), ("ai-current", current_fallback())):
+            await store.put(thread_id="thread-1", run_id="run-1", event_type="llm.ai.response", category="message", content={**message.model_dump(), "id": message_id}, metadata={"caller": "lead_agent"})
+
+    asyncio.run(seed())
+    return store
+
+
+def message_app(role: str, store: MemoryRunEventStore):
+    """The thread-runs routes over *store*, as ``_make_app`` builds them, for a session of *role*."""
+    app = make_authed_test_app(user_factory=user(role))
+    built = _make_app(store)
+    app.include_router(thread_runs.router)
+    for name in ("run_event_store", "run_manager", "feedback_repo"):
+        setattr(app.state, name, getattr(built.state, name))
+    return app
+
+
+@pytest.mark.parametrize("role", ["user", "admin"])
+def test_the_thread_page_gives_a_person_no_stored_words_of_a_failed_call(role):
+    app = message_app(role, seeded_events())
+    with TestClient(app) as client:
+        response = client.get("/api/threads/thread-1/messages/page?limit=50")
+
+    assert response.status_code == 200, response.text
+    assert_read_as(role, response.text, [row["content"] for row in response.json()["data"]])
+
+
+@pytest.mark.parametrize("role", ["user", "admin"])
+def test_a_runs_messages_give_a_person_no_stored_words_of_a_failed_call(role, monkeypatch):
+    monkeypatch.setattr(thread_runs, "_require_run_visible_to_scope", AsyncMock(return_value=None))
+    app = message_app(role, seeded_events())
+    with TestClient(app) as client:
+        response = client.get("/api/threads/thread-1/runs/run-1/messages?limit=50")
+
+    assert response.status_code == 200, response.text
+    assert_read_as(role, response.text, [row["content"] for row in response.json()["data"]])
+
+
+def thread_app(role: str):
+    app = make_authed_test_app(user_factory=user(role))
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    app.state.store = None
+    app.state.checkpointer = InMemorySaver()
+    app.state.run_manager = _ThreadTestRunManager()
+    app.state.run_event_store = MemoryRunEventStore()
+    from langgraph.store.memory import InMemoryStore
+
+    app.state.thread_store = _PermissiveThreadMetaStore(InMemoryStore())
+    app.include_router(threads.router)
+    return app
+
+
+def checkpoint_snapshot():
+    messages = [HumanMessage(content="hi", id="h-1"), stored_fallback("auth").model_copy(update={"id": "ai-auth"}), stored_fallback("generic").model_copy(update={"id": "ai-generic"}), current_fallback().model_copy(update={"id": "ai-current"})]
+    return SimpleNamespace(
+        config={"configurable": {"checkpoint_id": "cp-1"}},
+        parent_config={},
+        metadata={"writes": {"model": {"messages": messages[1:]}}},
+        values={"title": "A failed call", "messages": messages},
+        created_at="2026-12-01T00:00:00Z",
+        next=(),
+        tasks=(),
+    )
+
+
+@pytest.mark.parametrize("role", ["user", "admin"])
+def test_the_thread_state_gives_a_person_no_stored_words_of_a_failed_call(role):
+    snapshot = checkpoint_snapshot()
+    accessor = SimpleNamespace(aget=AsyncMock(return_value=snapshot))
+    with patch.object(threads, "build_thread_checkpoint_state_accessor", AsyncMock(return_value=(accessor, {}))), TestClient(thread_app(role)) as client:
+        response = client.get("/api/threads/thread-1/state")
+
+    assert response.status_code == 200, response.text
+    assert_read_as(role, response.text, response.json()["values"]["messages"])
+
+
+@pytest.mark.parametrize("role", ["user", "admin"])
+def test_a_runs_stream_gives_a_person_no_stored_words_of_an_earlier_failed_call(role):
+    """A new run's state frames carry the thread's earlier messages, the failed call's among them."""
+    import json
+
+    from app.gateway.services import sse_consumer
+    from deerflow.runtime.runs.schemas import RunStatus
+    from deerflow.runtime.stream_bridge import MemoryStreamBridge
+
+    class Request:
+        headers: dict[str, str] = {}
+        state = SimpleNamespace(user=user(role)(), auth_source=None)
+
+        async def is_disconnected(self) -> bool:
+            return False
+
+    snapshot = checkpoint_snapshot()
+    values = {"messages": [message.model_dump() for message in snapshot.values["messages"]]}
+
+    async def stream() -> list[str]:
+        bridge = MemoryStreamBridge()
+        record = SimpleNamespace(run_id="run-2", thread_id="thread-1", status=RunStatus.running, on_disconnect="continue")
+        frames: list[str] = []
+
+        async def collect():
+            async for frame in sse_consumer(bridge, record, Request(), SimpleNamespace(), apply_on_disconnect=False):
+                frames.append(frame)
+
+        collector = asyncio.create_task(collect())
+        await asyncio.sleep(0)
+        await bridge.publish(record.run_id, "values", values)
+        await bridge.publish_end(record.run_id)
+        await asyncio.wait_for(collector, timeout=10)
+        return frames
+
+    frames = asyncio.run(stream())
+    (frame,) = [frame for frame in frames if frame.startswith("event: values")]
+    data = json.loads(next(line[5:] for line in frame.split("\n") if line.startswith("data:")))
+    assert_read_as(role, frame, data["messages"])
+
+
+@pytest.mark.parametrize("role", ["user", "admin"])
+def test_the_thread_history_gives_a_person_no_stored_words_of_a_failed_call(role):
+    snapshot = checkpoint_snapshot()
+    accessor = SimpleNamespace(ahistory=AsyncMock(return_value=[snapshot]))
+    with patch.object(threads, "build_thread_checkpoint_state_accessor", AsyncMock(return_value=(accessor, {}))), TestClient(thread_app(role)) as client:
+        response = client.post("/api/threads/thread-1/history", json={"limit": 1})
+
+    assert response.status_code == 200, response.text
+    assert_read_as(role, response.text, response.json()[0]["values"]["messages"])

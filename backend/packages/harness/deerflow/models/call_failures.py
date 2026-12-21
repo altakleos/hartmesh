@@ -351,6 +351,47 @@ def person_view_of_run_events(events: Iterable[Any], app_config: Any) -> list[An
     return viewed
 
 
+# DeerFlow's own handler wrote a failure it could not classify as this, then the error's text.
+_UNCLASSIFIED_PREFIX = "LLM request failed:"
+# What a failed call's message carried of the error itself: the client's class and its text.
+_ERROR_OWN_FIELDS = frozenset({"error_detail", "error_type"})
+
+
+def person_view_of_messages(value: Any) -> Any:
+    """*value* (a message, a page of them, a state, wherever in it) as a person reads it; the stored rows are unchanged.
+
+    A message a failed call left (marked ``deerflow_error_fallback``) loses ``error_detail`` and
+    ``error_type``: an earlier release kept there the error's own text, which can quote a masked
+    key, and the client's class, which can name a company. Its mark and kind (``error_reason``,
+    ``error_model``) stay. A text that is DeerFlow's unclassified form, "LLM request failed: "
+    and the error's text, becomes the sentence of a call that did not answer, as the product
+    writes it now. Serialized messages, ``BaseMessage`` objects and the rows of a message page
+    are read; anything else is returned as it is.
+    """
+    if isinstance(value, list):
+        return [person_view_of_messages(item) for item in value]
+    if isinstance(value, dict):
+        extra = value.get("additional_kwargs")
+        if isinstance(extra, dict) and extra.get("deerflow_error_fallback") is True:
+            kept = {key: item for key, item in extra.items() if key not in _ERROR_OWN_FIELDS}
+            return {**value, "additional_kwargs": kept, "content": _without_unclassified_text(value.get("content"))}
+        return {key: person_view_of_messages(item) for key, item in value.items()}
+    extra = getattr(value, "additional_kwargs", None)
+    if isinstance(extra, dict) and extra.get("deerflow_error_fallback") is True and hasattr(value, "model_copy"):
+        kept = {key: item for key, item in extra.items() if key not in _ERROR_OWN_FIELDS}
+        return value.model_copy(update={"additional_kwargs": kept, "content": _without_unclassified_text(value.content)})
+    return value
+
+
+def _without_unclassified_text(content: Any) -> Any:
+    if isinstance(content, str):
+        return UNANSWERED if content.lstrip().startswith(_UNCLASSIFIED_PREFIX) else content
+    if isinstance(content, list):
+        # A text block in DeerFlow's unclassified form; other blocks are the model's own.
+        return [{**block, "text": UNANSWERED} if isinstance(block, dict) and isinstance(block.get("text"), str) and block["text"].lstrip().startswith(_UNCLASSIFIED_PREFIX) else block for block in content]
+    return content
+
+
 def model_call_failed_in(exc: BaseException) -> ModelCallFailed | None:
     """The product handler's error for a failed call, if *exc* is or wraps one."""
     return next((error for error in _chain(exc) if isinstance(error, ModelCallFailed)), None)

@@ -4230,6 +4230,10 @@ async def sse_consumer(
     request's reuse. Joins with a valid cursor also require durable-state
     recovery when the terminal stream is gone.
     """
+    from app.gateway.hidden_context import administrator_session
+    from deerflow.models.call_failures import person_view_of_messages
+
+    administrator = administrator_session(request)
     last_event_id = request.headers.get("Last-Event-ID")
     # The creator's POST starts a new run. Any cursor carried over from a
     # previous run is meaningless here. A same-key retry is an observer.
@@ -4294,7 +4298,8 @@ async def sse_consumer(
 
             stream_entry_seen = True
             mark_first_stream_text(record.run_id, entry.event, entry.data)
-            yield format_sse(entry.event, entry.data, event_id=entry.id or None)
+            # A run's state frames carry the thread's earlier messages, which an earlier release's failures are among.
+            yield format_sse(entry.event, entry.data if administrator else person_view_of_messages(entry.data), event_id=entry.id or None)
 
         if not disconnect_observed:
             raise RuntimeError("stream bridge subscription ended before a terminal event")
