@@ -22,6 +22,7 @@ from app.gateway.auth.mode import account_refusal
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from app.gateway.auth_disabled import AUTH_DISABLED_USER_ID, AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_INTERNAL, AUTH_SOURCE_SESSION, is_auth_disabled
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
+from app.gateway.storage_interval import RECHECK_ENV, recheck_seconds
 from deerflow.agent_instances.contract import ExecutionUnavailable
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.directory import InstanceDirectory
@@ -49,7 +50,8 @@ from deerflow.utils.file_io import await_drained, run_file_io
 logger = logging.getLogger(__name__)
 STARTUP_BUDGET_SECONDS = 120
 ADAPTER_LIMIT_SECONDS = 30
-RECHECK_SECONDS = 60
+# The maintenance pass interval: 60 s unless the environment says otherwise (see storage_interval); the pending backoff and the mount retry follow it.
+RECHECK_SECONDS = recheck_seconds(os.environ.get(RECHECK_ENV))
 PENDING_RECHECK_SECONDS = 5
 UNFINISHED_CREATION_SECONDS = 86400
 AGENTS_HOLD_PATH = Path(os.environ.get("HARTMESH_OPERATOR_DIR", "/srv/hartmesh/operator")) / "agents-hold"
@@ -1031,7 +1033,7 @@ async def abandon_unfinished(app) -> int:
 
 
 def _recheck_pending_soon(app) -> None:
-    """One workspace a pass left pending refuses every instance until a pass clears it, so the next is not a minute away."""
+    """One workspace a pass left pending refuses every instance until a pass clears it, so the next is not a whole interval away."""
     status = app.state.agent_execution
     wake = getattr(app.state, "storage_recheck_wake", None)
     if not status.pending_reconcile:

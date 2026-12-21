@@ -431,6 +431,76 @@ def test_the_recovery_lanes_together_measure_every_home_case_once():
     assert 'if [ -e "$EVIDENCE/workspace-settlement-chat.json" ]; then' in script
 
 
+def test_only_the_runs_that_split_the_recovery_lanes_shorten_the_storage_interval():
+    job = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))["jobs"]["bundle-instances"]
+    split = "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
+    step = next(step for step in job["steps"] if step.get("name") == "9 Write the data directory, the model file and the .env contract")
+    # The same condition picks the nine lanes and the 15 s interval; a push or scheduled run keeps the production 60 s and so its coverage.
+    assert split in job["strategy"]["matrix"]["lane"]
+    assert re.fullmatch(r"\$\{\{ \((.+)\) && '15' \|\| '' \}\}", step["env"]["RECHECK_SECONDS"]).group(1) == split
+    run = step["run"]
+    heredoc = re.search(r"<<'ENV'\n(.*?)\nENV\n", run, re.S).group(1)
+    # Appended after the contract's own lines, so an unset value leaves the env file as it was.
+    assert "RECHECK" not in heredoc
+    assert 'if [ -n "$RECHECK_SECONDS" ]; then' in run and 'echo "HARTMESH_STORAGE_RECHECK_SECONDS=$RECHECK_SECONDS" | sudo tee -a /srv/hartmesh/.env' in run
+    assert run.index("\nENV\n") < run.index("HARTMESH_STORAGE_RECHECK_SECONDS") < run.index("sudo chmod 0644 /srv/hartmesh/.env")
+
+
+def test_settlement_bounds_come_from_the_interval_not_from_a_number_of_seconds():
+    steps = {step.get("name"): step["run"] for step in yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))["jobs"]["bundle-instances"]["steps"] if "run" in step}
+    home, shared = steps["Measure Home settlement and the first fresh answer"], steps["Qualify interrupted Shared operations"]
+    # The receipt records the bound the test ran under, so the lane's own check is the test's check.
+    assert '< .settlement_bound_seconds\' "$EVIDENCE/workspace-settlement-$workload.json"' in home
+    assert ".settlement_bound_seconds as $bound" in shared and ".reader_release_to_terminal_seconds < $bound" in shared
+    assert "< 150" not in home and "< 150" not in shared
+    for name in ("test_compose_home_settlement.py", "test_compose_shared_settlement.py"):
+        assert not re.search(r"\b(125|150)\b", (ROOT / "backend/tests" / name).read_text(encoding="utf-8")), name
+
+
+@pytest.mark.parametrize("interval", [15, 60])
+@pytest.mark.parametrize("shared", [False, True], ids=["home", "shared"])
+def test_settlement_receipts_must_match_the_lane_and_its_deadline(interval, shared):
+    job = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))["jobs"]["bundle-instances"]
+    assert job["env"]["EXPECTED_RECHECK_SECONDS"] == "${{ matrix.lane == 'full' && '60' || '15' }}"
+    name = "Qualify interrupted Shared operations" if shared else "Measure Home settlement and the first fresh answer"
+    script = next(step["run"] for step in job["steps"] if step.get("name") == name)
+    command = shlex.split(re.search(r"jq -e --arg image .*? '\S.*?' \"\$EVIDENCE/[^\n]+", script, re.S).group(0))
+    params = {"$BACKEND_REF": "image", "$workload": "restart", "$EXPECTED_RECHECK_SECONDS": str(interval)}
+    args = [params.get(token, token) for token in command[:-1]]
+    bound = 2 * interval + 30
+    receipt = {"backend": "image", "recheck_seconds": interval, "settlement_bound_seconds": bound}
+    if shared:
+        operations = [
+            {"settled": "complete|host-reconciled", "publication_order": "fact-before-name", "settlement_retained_publication_facts": True, "publication_id": "initial"},
+            {"settled": "failed|host-settled", "sibling_read_during_pending_removal": True},
+        ]
+        for op in operations:
+            op.update(reader_release_to_terminal_seconds=bound - 1, restart_to_terminal_seconds=bound)
+        receipt.update(pending_after=0, operations=operations, subsequent_remove_seconds=1, subsequent_publish_seconds=2, subsequent_publication="next", reader_retirement={"container_absent": True, "execution_after": "ready"})
+    else:
+        receipt.update(workload="restart", eligible_to_settlement_seconds=bound - 1, cutoff_to_settlement_seconds=bound - 1)
+
+    def accepted(**changes):
+        result = subprocess.run(args, input=json.dumps(receipt | changes), capture_output=True, text=True, check=False)
+        assert result.returncode in (0, 1), result.stderr
+        return result.returncode == 0
+
+    assert accepted()
+    assert not accepted(settlement_bound_seconds=str(bound))
+    assert not accepted(settlement_bound_seconds=bound + 1)
+    assert not accepted(recheck_seconds=str(interval))
+    assert not accepted(recheck_seconds=2 * interval, settlement_bound_seconds=4 * interval + 30)
+    if shared:
+        for field in ("reader_release_to_terminal_seconds", "restart_to_terminal_seconds"):
+            assert not accepted(operations=[operations[0], operations[1] | {field: "1"}])
+        assert not accepted(operations=[operations[0], operations[1] | {"reader_release_to_terminal_seconds": bound}])
+    else:
+        assert accepted(cutoff_to_settlement_seconds=bound) is (interval == 15)
+        assert not accepted(cutoff_to_settlement_seconds="1")
+        assert not accepted(eligible_to_settlement_seconds=None)
+        assert not accepted(eligible_to_settlement_seconds=bound)
+
+
 def test_setup_fetches_images_while_the_backend_image_builds():
     workflow = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))
     steps = {step["name"]: step for step in workflow["jobs"]["bundle-instances"]["steps"] if "name" in step}

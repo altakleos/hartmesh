@@ -378,6 +378,19 @@ precedes the `none` agent state. It exposes no counts, paths or exception text.
 Maintenance re-verifies every slot each minute and `storage` reads `incomplete`
 while one fails. That answer comes from memory, so `/health` does no filesystem work.
 
+The pass interval is 60 s. `HARTMESH_STORAGE_RECHECK_SECONDS` (5 or more; anything
+else warns and keeps 60) is a CI setting, not an operator one: pull-request and queue
+runs of the Compose lanes set 15, so a pass-bound wait is shorter, and push and
+scheduled runs keep 60. The mount retry and the pending backoff cap follow it. A
+rehearsal derives its waits and bounds from the interval (`backend/tests/_compose_recheck.py`),
+never from a number of seconds, and refuses to run if the Gateway reports another one.
+The full Home restart check measures from the interrupted write through settlement,
+including Gateway downtime, with a 150 s limit. Accelerated runs record the same
+elapsed time but allow 60 s for settlement after the Gateway is ready. Both Home
+and Shared receipts must match the lane's interval and two intervals plus 30 s.
+`app.gateway.storage_interval` is the one parser. Fixed timers do not follow it: the run lease
+(30 s plus 10 s grace) and the 120 s a Gateway start budgets.
+
 `storage_spaces.user_spaces: false` refuses generic API creation with HTTP 403.
 It also refuses generic grant additions, changes and removals with HTTP 409
 `owned-space`. Host provisioning, assignment and trusted grants remain available.

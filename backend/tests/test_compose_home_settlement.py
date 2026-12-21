@@ -13,6 +13,7 @@ import pytest
 if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_REQUIRE_BUNDLE_INSTANCES") != "1":
     pytest.skip("requires the hosted mounted bundle", allow_module_level=True)
 
+from _compose_recheck import bundle_interval, held_window, restart_eligibility, settlement_bound
 from test_compose_instance_acceptance import (
     MARKER,
     await_attempt,
@@ -62,7 +63,7 @@ def interrupt_write(compose, session, instance, space, container):
     return operation, predicate, cutoff
 
 
-def interrupt_during_chat(compose, session, context, identity, space):
+def interrupt_during_chat(compose, session, context, identity, space, interval):
     thread = new_conversation(session, context)["thread_id"]
     token = uuid.uuid4().hex
     directory = Path(required("EVIDENCE"))
@@ -78,7 +79,7 @@ def interrupt_during_chat(compose, session, context, identity, space):
             assert run_id and workspace(compose, context)[0] == identity
             operation, predicate, cutoff = interrupt_write(compose, session, context["instance"]["id"], space, identity["container_id"])
             # Keep the same chat live across two normal maintenance intervals.
-            time.sleep(125)
+            time.sleep(held_window(interval))
             assert compose.psql("SELECT run_id FROM runs WHERE " + active) == run_id
             assert compose.psql("SELECT phase FROM storage_space_file_operations WHERE " + predicate) == "pending"
             assert not reply.done() and workspace(compose, context)[0] == identity
@@ -103,6 +104,7 @@ def interrupt_during_chat(compose, session, context, identity, space):
 
 @pytest.mark.parametrize("workload", ["idle", "assignment", "chat", "restart"])
 def test_idle_workspace_releases_interrupted_write(compose, session, workload):
+    interval = bundle_interval(compose)
     await_execution_ready(session)
     agent = json.loads(compose.psql(f"SELECT json_build_object('id',id,'home_id',home_id) FROM agent_instances WHERE status='active' AND owner_id={sql(session.user['id'])} AND name='Qualification synth'"))
     context = new_conversation(session, {"instance": agent})
@@ -115,7 +117,7 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
     space = agent["home_id"]
     chat = None
     if workload == "chat":
-        operation, predicate, cutoff, eligible, chat = interrupt_during_chat(compose, session, context, identity, space)
+        operation, predicate, cutoff, eligible, chat = interrupt_during_chat(compose, session, context, identity, space, interval)
     else:
         operation, predicate, cutoff = interrupt_write(compose, session, agent["id"], space, identity["container_id"])
         eligible = cutoff
@@ -123,9 +125,10 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
         compose.run("kill", "-s", "KILL", "gateway")
         assert workspace(compose, context)[0] == identity
         compose.run("up", "-d", "--wait", "--no-deps", "gateway", timeout=240)
+        eligible = restart_eligibility(interval, cutoff=cutoff, ready=time.monotonic())
     if held:
         # Let two ordinary maintenance ticks pass with the assignment active.
-        time.sleep(125)
+        time.sleep(held_window(interval))
         assert workspace(compose, context)[0] == identity
         assert compose.psql("SELECT phase FROM storage_space_file_operations WHERE " + predicate) == "pending"
         stopped = session.request(
@@ -150,9 +153,10 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
         # A put settles with the file it found: its path, size and digest.
         return compose.psql("SELECT phase,result->>'resolution',result->'value'->>'sha256' FROM storage_space_file_operations WHERE " + predicate) == "complete|host-settled|" + expected_digest
 
-    eventually(settled, timeout=max(1, eligible + 150 - time.monotonic()), interval=1)
+    bound = settlement_bound(interval)
+    eventually(settled, timeout=max(1, eligible + bound - time.monotonic()), interval=1)
     confirmed = time.monotonic()
-    assert confirmed - eligible < 150
+    assert confirmed - eligible < bound
     original = read_workspace_attachment(compose, identity["attachment_id"], timeout=10)
     assert original["phase"] == "fenced" and original["fence_reason"] == "outcome-uncertain"
     assert container_absent(compose, identity["container_id"])
@@ -184,6 +188,8 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
         "closure_reason": original["fence_reason"],
         "fresh": fresh,
         "run_id": run["run_id"],
+        "recheck_seconds": interval,
+        "settlement_bound_seconds": bound,
         "cutoff_to_settlement_seconds": confirmed - cutoff,
         "eligible_to_settlement_seconds": confirmed - eligible,
         "submission_to_observed_fresh_workspace_seconds": ready - submitted,
