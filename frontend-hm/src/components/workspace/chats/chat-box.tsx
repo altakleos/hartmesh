@@ -314,12 +314,35 @@ const ChatBox: React.FC<{
       sidePanelRef.current?.collapse();
     }
 
-    const timeout = window.setTimeout(() => {
+    let cancelled = false;
+    const releaseWidth = () => {
+      if (cancelled) return;
       setAnimatingRightPanel(false);
       setPinnedContentWidth(null);
+    };
+    const timeout = window.setTimeout(() => {
+      // The flex transition starts on a paint, which may be much later
+      // than resize(). Releasing the clip mid-transition rewraps restored
+      // messages and repeatedly moves the history to its new bottom.
+      const transition = rightPanelOpen
+        ? groupElement.current
+            ?.querySelector(":scope > [data-panel]:last-child")
+            ?.getAnimations?.()
+            .find(
+              (animation) =>
+                "transitionProperty" in animation &&
+                animation.transitionProperty === "flex-grow",
+            )
+        : undefined;
+      if (transition) {
+        void transition.finished.then(releaseWidth, releaseWidth);
+      } else {
+        releaseWidth();
+      }
     }, RIGHT_PANEL_ANIMATION_MS);
 
     return () => {
+      cancelled = true;
       window.clearTimeout(timeout);
       fileCardScroll?.cancel();
     };
