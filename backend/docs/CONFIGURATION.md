@@ -668,8 +668,8 @@ key would serve it. Whichever model comes first is the default in force. In
 order of precedence: a model an administrator picked, while it is on; the
 `default` the model lists name; the default kept at the upgrade; the first
 model on. A switch or a picked default follows its model (model provider and
-model id) when a change of keys renames the model's row. Switches and the
-default need one Gateway per database: another Gateway process keeps
+model id) when a change of keys renames the model's row. Run one Gateway per
+database while these choices are in use: a second Gateway process keeps
 offering a model switched off until it restarts.
 A company key change that would take the default's model away is refused
 with `409 default` while any model stays on, and with `409 last_model` when

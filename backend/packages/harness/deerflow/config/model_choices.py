@@ -22,9 +22,9 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Literal
 
-# The model a row is, as the merge joins a key's model to a row of the lists:
-# its model provider and the canonical identifier there. None for a row that
-# names no model provider (an address's model), which is known by its name alone.
+# The model a row is: the pair the merge joins keys' models to rows by, the
+# provider id first, then the canonical model id at that provider. None for a
+# row that names no model provider (an address's model): its name alone says it.
 Identity = tuple[str | None, str]
 
 
@@ -154,7 +154,7 @@ def _reaches(name: str, identity: Identity | None, rows: Mapping[str, Identity |
 def switches_of(rows: Sequence[tuple[str, Identity | None]], choices: Choices) -> dict[str, RowSwitch]:
     """The switch that applies to each row, by row name; a row nobody switched has none.
 
-    *rows* are each row's name and model, in the list's order. A switch
+    *rows* give each row's name and model, top to bottom. A switch
     applies to the row of its own name while that row is its model; otherwise
     to every row that is its model, the latest switch first.
     """

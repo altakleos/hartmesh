@@ -65,7 +65,7 @@ secret) turns an earlier release's `off` mark on a moved saved model the lists
 do not name into a row switched off by `gateway-move`. `load_choices` (after
 the states) holds the choices and, once (`upgraded` event), keeps the default in
 force when the lists name none; a kept default is released as soon as they name
-one. A start that cannot open a stored key (company key or Provider keys row)
+one. A start that cannot open a stored key (in the company's store, or under Provider keys)
 or whose merge fails writes neither `kept` nor `upgraded`: the first start that
 can does it. That default comes from the configuration the start was handed, merged
 with what is held, never from the file read again: after the move the file would

@@ -5687,7 +5687,7 @@ Switches and the default follow the model, not its name. When a key saved
 under **Provider keys** joins or leaves a company key, their shared models
 take the setting's names (or get their own back); a model taken out stays
 out under its new name, and a default picked stays the default.
-Switches and the default need one Gateway per database: another Gateway
+Run one Gateway per database while you use these choices: a second Gateway
 process keeps offering a model taken out until it restarts.
 
 The default model, in order of precedence: one an administrator
