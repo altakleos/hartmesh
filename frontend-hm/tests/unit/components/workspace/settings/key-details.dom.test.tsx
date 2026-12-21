@@ -36,6 +36,7 @@ import { closeAIModelsLayer } from "@/components/workspace/settings/ai-models/la
 import { activeSettingsLayer } from "@/components/workspace/settings/settings-dialog-store";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import { I18nContext } from "@/core/i18n/context";
+import { aiModelsEn } from "@/core/i18n/locales/ai-models-en";
 import { enUS } from "@/core/i18n/locales/en-US";
 
 import { key, PROVIDER, read, row } from "../../../../fixtures/ai-models";
@@ -216,7 +217,7 @@ describe("key details", () => {
     );
     await press("Done");
     expect(
-      await screen.findByText(enUS.aiModels.company.failure.timeout, {
+      await screen.findByText(aiModelsEn.company.failure.timeout, {
         exact: false,
       }),
     ).toBeTruthy();
@@ -466,9 +467,9 @@ describe("key replacement", () => {
     );
     await press("Replace");
     expect(
-      await screen.findByText(enUS.aiModels.company.failure.refused),
+      await screen.findByText(aiModelsEn.company.failure.refused),
     ).toBeTruthy();
-    expect(screen.getByText(enUS.aiModels.company.next)).toBeTruthy();
+    expect(screen.getByText(aiModelsEn.company.next)).toBeTruthy();
     expect(document.body.textContent).not.toContain(sample);
   });
   it("keeps the old selection without another write", async () => {

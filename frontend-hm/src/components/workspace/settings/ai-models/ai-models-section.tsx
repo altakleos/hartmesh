@@ -15,6 +15,7 @@ import { ProviderKeysSection } from "../provider-keys-section";
 import { closeSettingsLayers } from "../settings-dialog-store";
 
 import { AddKey } from "./add-key";
+import { modelSettingsCopy } from "./copy";
 import { DefaultModel } from "./default-model";
 import { FirstScreen, Notice } from "./first-screen";
 import { KeysList, type Selection } from "./keys-list";
@@ -30,8 +31,8 @@ export function AIModelsSection({ onTitle }: TitleProps = {}) {
 }
 
 function Screens({ onTitle }: TitleProps) {
-  const { t } = useI18n();
-  const copy = t.aiModels;
+  const { locale } = useI18n();
+  const copy = modelSettingsCopy(locale);
   const { providerName } = useBranding();
   const client = useQueryClient();
   const { user } = useAuth();

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "@rstest/core";
 
+import { aiModelsEn } from "@/core/i18n/locales/ai-models-en";
+import { aiModelsZh } from "@/core/i18n/locales/ai-models-zh";
 import { createEnUS } from "@/core/i18n/locales/en-US";
 import type { Translations } from "@/core/i18n/locales/types";
 import { createZhCN } from "@/core/i18n/locales/zh-CN";
@@ -194,8 +196,8 @@ function assertMemberCopy(t: Translations) {
 }
 
 for (const [locale, t] of [
-  ["en-US", createEnUS(product)],
-  ["zh-CN", createZhCN(product)],
+  ["en-US", { ...createEnUS(product), aiModels: aiModelsEn }],
+  ["zh-CN", { ...createZhCN(product), aiModels: aiModelsZh }],
 ] as const) {
   test(`${locale} keeps provider details out of copy given to a member`, () => {
     assertMemberCopy(t);
