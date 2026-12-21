@@ -338,7 +338,7 @@ async def test_list_answer_has_every_key_from_stage_1(api):
         response = await api.client.get("/api/telegram-bots")
         assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"bots", "limits", "settings", "quick_setup", "pending_creation", "removed_bots", "policies", "read_by_others"}
+    assert set(body) == {"switched_on", "bots", "limits", "settings", "quick_setup", "pending_creation", "removed_bots", "policies", "read_by_others"}
     assert body["removed_bots"] == body["policies"] == body["read_by_others"] == [] and body["pending_creation"] is None
     assert body["quick_setup"] == {"available": False, "manager_link_id": None, "manager_username": None}
     assert body["limits"]["used"] == 1 and body["settings"]["timezone"] == "America/New_York"
@@ -536,7 +536,7 @@ async def test_admin_summary_never_names_a_bot(api, monkeypatch):
     api.supervisor.status = lambda: {"bots": 1, "people": 1, "polling": 1, "failing": 0, "held": 0}
     response = await api.client.get("/api/telegram-bots/admin/summary")
     assert response.status_code == 200 and response.json()["bots"] == 1 and "fixture_bot" not in response.text
-    assert set(response.json()) == {"enabled", "reason", "bots", "people", "polling", "failing", "held", "limits", "voice", "voice_provider"}
+    assert set(response.json()) == {"switched_on", "enabled", "reason", "bots", "people", "polling", "failing", "held", "limits", "voice", "voice_provider"}
 
 
 @pytest.mark.asyncio
@@ -740,3 +740,24 @@ async def test_inaccessible_synth_bot_keeps_its_bot_identity_without_the_target(
     (bot,) = response.json()["bots"]
     assert bot["id"] == identity.id and bot["bot_username"] == "unavailable_fixture_bot"
     assert bot["agent_ref"] is None and bot["agent_name"] is None and bot["bot_name"] is None
+
+
+@pytest.mark.asyncio
+async def test_company_pause_is_admin_only_and_disallows_add_or_connect(api, monkeypatch):
+    path = "/api/telegram-bots"
+    api.supervisor.refresh_switch = AsyncMock()
+    monkeypatch.setattr(module, "require_admin_user", AsyncMock(return_value=SimpleNamespace(email="manager@example.test")))
+    monkeypatch.setattr(module, "get_app_config", lambda: SimpleNamespace(models=[], model_extra={}))
+    monkeypatch.setattr(module, "load_config", lambda config: api.supervisor.config)
+    api.supervisor.status = lambda: {"bots": 0, "people": 0, "polling": 0, "failing": 0, "held": 0}
+    assert (await api.client.put(path + "/admin/switch", json={"switched_on": False})).status_code == 200
+    api.supervisor.refresh_switch.assert_awaited_once()
+    refused = await api.client.post(path, json=added())
+    assert refused.status_code == 409 and refused.json()["reason"] == "telegram-off"
+    api.supervisor.inspect_token.assert_not_awaited()
+    public = (await api.client.get(path)).json()
+    assert not public["switched_on"] and {"switched_by", "switched_at"}.isdisjoint(public)
+    summary = (await api.client.get(path + "/admin/summary")).json()
+    assert not summary["switched_on"] and summary["switched_by"] == "manager@example.test" and summary["switched_at"]
+    assert (await api.client.put(path + "/admin/switch", json={"switched_on": True})).status_code == 200
+    assert (await api.client.get(path)).json()["switched_on"]

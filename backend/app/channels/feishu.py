@@ -1501,6 +1501,8 @@ class FeishuChannel(Channel):
         entry intact for the real originator.
         """
         try:
+            if not self.accepts_message(getattr(getattr(data, "header", None), "create_time", None)):
+                return None
             value = getattr(data.event.action, "value", None) or {}
             callback_token = value.get("callback_token")
             option_id = value.get("option_id")
@@ -2303,6 +2305,8 @@ class FeishuChannel(Channel):
     def _on_message(self, event) -> None:
         """Called by lark-oapi when a message is received (runs synchronously on the SDK's loop thread)."""
         try:
+            if not self.accepts_message(getattr(getattr(getattr(event, "event", None), "message", None), "create_time", None)):
+                return
             parsed = self._parse_message_event(event)
             if parsed is None:
                 return

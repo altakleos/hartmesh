@@ -794,6 +794,8 @@ class WechatChannel(Channel):
     async def _handle_update(self, raw_message: Any) -> None:
         if not isinstance(raw_message, dict):
             return
+        if not self.accepts_message(raw_message.get("create_time_ms") or raw_message.get("create_time")):
+            return
         if raw_message.get("message_type") != 1:
             return
 

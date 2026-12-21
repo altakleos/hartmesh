@@ -1,6 +1,6 @@
 # Managed Telegram bots
 
-Work/recovery and receipt custody: [guide](../../docs/TELEGRAM_WORK.md).
+Work/recovery and receipt custody: [Work guide](../../docs/TELEGRAM_WORK.md).
 Drain `sql_readers.py` and `sql_writers.py` scopes and complete transport status writes.
 
 `config.py` validates optional `AppConfig.model_extra["telegram_bots"]` without
@@ -12,6 +12,9 @@ legacy-channel closure; an absent environment key means on. See
 `deploy/compose/README.md`.
 
 Keep startup out of config loading. Use socket-free fakes and test credentials.
+The installation pause is separate from each bot's policy; watch it even when
+no bot polls. Gate codes and binding inside the writer. Check the original
+inbound time again before a late answer.
 Recheck access and connection names for replies, profile writes and notices.
 Hide inaccessible synth IDs. Paused synths allow retained-file reads.
 Use `authority.internal_request` only after live owner ceilings and bot-scope checks.
@@ -29,8 +32,7 @@ a delayed host ACK does not invalidate an explicit reply.
 `work_file_inputs.py` owns single-file answers (input/journal V4), immutable native
 receipts and named-file ACKs. `work_file_handoff.py` transfers explicit Send-as-new
 choices before chat publication. `work_file_albums.py` collects; `work_album_*`
-owns group capture, receipts, recovery choices and whole ACK. Runtime installs controllers;
-see [Work guidance](../../docs/TELEGRAM_WORK.md).
+owns group capture, receipts, recovery choices and whole ACK. Runtime installs controllers.
 `work_untied_inputs.py` asks before saving unquoted text after the last acknowledged
 Work question, after ordinary clarification routing. Its durable `work_answer`
 route becomes version3 Work input only on the actual Yes callback; No owns one
@@ -65,8 +67,7 @@ Space READ checks; comment publication uses that proof too. Multipart recovery
 preserves the original operation and ACKs.
 
 The optional `work_callbacks.py` dispatcher composes existing Work owners; the
-runtime installs it. Result notices, events and repair:
-[Work guidance](../../docs/TELEGRAM_WORK.md). Stale callbacks refresh only
+runtime installs it. The Work guide has result notices, events and repair. Stale callbacks refresh only
 unreserved controls or exact conclusive conflicts; retained input has its own owner. Known
 non-effect confirmation refusals use `work_refusal_recovery.py` before retry.
 Explicit Retry validates the whole shown
@@ -81,7 +82,7 @@ buttons answer `stale.not_waiting`. Start names no conversation. A saved Start t
 names one is closed as `conversation-changed`, never sent. Work effects lock instance → link → Act, recheck authority after providers, and
 check receipts before fresh admission. Full ACK seals input and continuation.
 Result refresh preserves media ACKs; changed origin events retire delivery.
-Notices, output, question/status updates, pins: [Work guide](../../docs/TELEGRAM_WORK.md).
+Notices, output, question/status updates, pins: Work guide.
 
 Product copy lives in `texts/`. Match the English wording and locale keys.
 `render` escapes values. `render_plain` preserves labels and alerts.
@@ -117,8 +118,7 @@ Stale lists retire without blocking later messages. Ordinary bots dispatch
 `/synths` to `handle_list`, owned synths first; their Work words only point to
 those chats. Instance/custom bots do not acquire this ordinary-chat command.
 
-Work navigation, result drafts, reviews and refusals:
-[Work delivery guide](../../docs/TELEGRAM_WORK.md). Read before changing
+Work navigation, result drafts, reviews and refusals: Work guide. Read before changing
 `attention*`, `notification*`, `digest*`, `summary*`, `rejected*`, `*settings*`, `work_*` or sender/callback integration.
 
 `commands.py` handles fixed navigation and language settings only. A command closes
@@ -126,7 +126,7 @@ only a typing prompt; `/new` and `/stop` also end the forms and cards in scope.
 
 `acts.py` atomically commits settings, exact old/new values, completed Act,
 consumed group and replacement controls. Assignment and continuation custody:
-[Work guide](../../docs/TELEGRAM_WORK.md).
+Work guide.
 `SettingsRepository.update(session=...)` borrows the owning engine/writer without
 committing.
 `plan_product_keyboard` freezes descriptions with the original product basis and
@@ -258,7 +258,7 @@ SDK imports, TLS client construction and sync closes run off-loop.
 
 `VoiceNotes` routes ordinary transcripts as typed text. Optional `work_voice_inputs.py`
 captures Work ownership before transcription and requires explicit confirmation;
-its source, retention and audit rules are in [Work guidance](../../docs/TELEGRAM_WORK.md).
+its source, retention and audit rules are in the Work guide.
 The inbox row
 is its only state: route `voice` with target `working` until it has an outcome,
 or `asked` while its consent question waits. There are no other phases, no

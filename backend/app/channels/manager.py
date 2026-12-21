@@ -1914,6 +1914,7 @@ class ChannelManager:
         self._connection_repo = connection_repo
         self._require_bound_identity = require_bound_identity
         self._catalog_apps = catalog_apps
+        self.app_switches = {}
         # Language of the /goal replies; ChannelService passes the owner-aware
         # resolver, and a directly built manager replies in en-US.
         self._reply_locale = reply_locale or ReplyLocaleResolver()
@@ -2981,6 +2982,9 @@ class ChannelManager:
             await cleanup_inbound_files(msg.files)
 
     async def _dispatch_message(self, msg: InboundMessage) -> None:
+        state = self.app_switches.get(msg.channel_name)
+        if state and (not state.switched_on or msg.metadata.get("_channel_since") != state.changed_at.isoformat()):
+            return
         try:
             execution = _capture_execution(msg)
             if execution is not None:

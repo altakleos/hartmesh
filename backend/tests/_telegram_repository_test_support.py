@@ -25,9 +25,13 @@ from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRo
 from deerflow.persistence.base import Base
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow, ChannelConversationRow, ChannelCredentialRow, ChannelOAuthStateRow
 from deerflow.persistence.channel_connections.sql import ChannelConnectionRepository
+from deerflow.persistence.channel_runtime_configs.model import ChannelRuntimeConfigRow
+from deerflow.persistence.channel_runtime_configs.switches import ChannelSwitchRow
 from deerflow.persistence.telegram_bots import model
 
 TABLES = [
+    ChannelRuntimeConfigRow.__table__,
+    ChannelSwitchRow.__table__,
     ChannelConnectionRow.__table__,
     ChannelConversationRow.__table__,
     ChannelCredentialRow.__table__,

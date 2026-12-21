@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.channels.capabilities import supports_proactive_group_notifications, supports_proactive_notifications
@@ -32,6 +32,7 @@ from app.gateway.persistent_writes import run_drained_write
 from deerflow.config.channel_connections_config import ChannelConnectionsConfig
 from deerflow.config.deployment_config import multi_instance_declaration
 from deerflow.persistence.channel_connections import ChannelConnectionRepository
+from deerflow.persistence.channel_runtime_configs import switches
 from deerflow.persistence.engine import get_session_factory
 from deerflow.utils.file_io import await_drained
 
@@ -63,6 +64,9 @@ class ChannelProviderResponse(BaseModel):
     unverified: bool = False
     withdrawn: bool = False
     connected_count: int = 0
+    switched_on: bool = True
+    switched_by: str | None = None
+    switched_at: datetime | None = None
     running: bool = False
     bot_name: str | None = None
     requires_connection: bool = True
@@ -644,12 +648,22 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
         ours = {key for key, states in binding_statuses.items() if "connected" in states}
         visible = set(enabled_providers) | ours | saved | set(counts)
         enabled_providers = [name for name in dict.fromkeys([*catalogue.days, *_PROVIDER_META]) if name in visible and name in _PROVIDER_META]
+    states = await switches.current(repo.session_factory) if catalogue and repo else {}
     providers: list[ChannelProviderResponse] = []
     for provider in enabled_providers:
         item = _provider_response(config, channels_config, provider, _PROVIDER_META[provider], binding_statuses.get(provider, ()))
         if catalogue:
             if not admin and not item.configured and provider not in ours:
                 continue
+            state = states.get(provider)
+            item.switched_on = item.configured and (state is None or state.switched_on)
+            if state and not state.switched_on:
+                item.connectable = item.running = False
+                if "connected" in binding_statuses.get(provider, ()):
+                    item.connection_status = "connected"
+            if state and admin:
+                item.switched_by = state.actor
+                item.switched_at = state.changed_at
             item.withdrawn = not item.enabled
             item.picture_url = catalogue.urls.get(provider)
             if item.withdrawn:
@@ -659,9 +673,36 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
         if admin:
             item.connected_count = counts.get(provider, 0)
         else:
-            item = ChannelProviderResponse.model_validate(item.model_dump(exclude={"credential_values", "credential_fields", "unavailable_reason", "connected_count", "unverified"}))
+            item = ChannelProviderResponse.model_validate(item.model_dump(exclude={"credential_values", "credential_fields", "unavailable_reason", "connected_count", "unverified", "switched_by", "switched_at"}))
         providers.append(item)
     return ChannelProvidersResponse(enabled=config.enabled, providers=providers)
+
+
+class ChannelSwitchRequest(BaseModel):
+    switched_on: StrictBool
+
+
+@router.put("/{provider}/switch")
+async def switch_channel(provider: str, body: ChannelSwitchRequest, request: Request):
+    from app.channels.service import get_channel_service
+
+    actor = await require_admin_user(request, detail=_ADMIN_REQUIRED_DETAIL)
+    config = await _get_channel_connections_config(request)
+    if not config.enabled or not config._catalog or provider not in config._catalog.offered or provider == "telegram":
+        raise HTTPException(404, "Unknown channel provider")
+    repo = _get_repository(request, config)
+
+    async def apply():
+        try:
+            configured = _runtime_channel_configured(provider, await _get_channels_config(request))
+            state = await switches.set_switch(repo.session_factory, provider, body.switched_on, actor.email, configured=configured)
+        except switches.MissingConfiguration:
+            raise HTTPException(409, "Set up this channel before changing its availability.") from None
+        if service := get_channel_service():
+            await service.refresh_switch(provider)
+        return {"switched_on": state.switched_on}
+
+    return await await_drained(apply())
 
 
 @router.get("/connections", response_model=ChannelConnectionsResponse)
@@ -730,7 +771,10 @@ async def _disconnect_channel_provider_runtime(provider: str, request: Request) 
     if not provider_config.enabled and provider not in await _saved_apps(request) and not (repo and (await repo.connected_counts()).get(provider)):
         raise HTTPException(status_code=400, detail="Channel provider is not enabled")
     live_channels_config = await _change_runtime_channel(request, provider, None, removal_repo=repo)
-    return _provider_response(config, live_channels_config, provider, _PROVIDER_META[provider])
+    result = _provider_response(config, live_channels_config, provider, _PROVIDER_META[provider])
+    if config._catalog:
+        result.switched_on = False
+    return result
 
 
 @router.post("/{provider}/connect", response_model=ChannelConnectResponse)
@@ -752,6 +796,8 @@ async def connect_channel_provider(provider: str, request: Request, response: Re
         raise HTTPException(status_code=400, detail="Channel connections are disabled")
 
     provider_config = _provider_config(config, provider)
+    if config._catalog and (state := (await switches.current(_get_repository(request, config).session_factory)).get(provider)) and not state.switched_on:
+        raise HTTPException(409, "This channel is paused.")
     if provider_config.enabled and _runtime_channel_configured(provider, channels_config):
         await _ensure_runtime_channel_ready_if_available(request, provider, channels_config)
 
@@ -771,6 +817,8 @@ async def connect_channel_provider(provider: str, request: Request, response: Re
 
     async def validate_issuance(session: AsyncSession) -> int | None:
         current_version = await store.version_in_session(provider, session) if isinstance(store, SqlChannelRuntimeConfigStore) else (await asyncio.to_thread(store.versions)).get(provider)
+        if config._catalog and (state := await session.get(switches.ChannelSwitchRow, provider)) and not state.switched_on:
+            raise HTTPException(409, "This channel is paused.")
         if current_version != version:
             raise HTTPException(status_code=409, detail=_STALE_ISSUANCE)
         # Disable increments token_version before sweeping pending codes.
@@ -875,6 +923,8 @@ async def _commit_runtime_channel_config(
         if runtime_config is None:
 
             async def persist_removal(session: AsyncSession | None = None) -> None:
+                if session is not None and (state := await session.get(switches.ChannelSwitchRow, provider)):
+                    await session.delete(state)
                 if session is not None and isinstance(store, SqlChannelRuntimeConfigStore) and await store.disconnect_in_session(provider, session):
                     return
                 await run_drained_write("Disconnect channel runtime config", store.set_provider_disconnected, (), provider)
@@ -903,7 +953,16 @@ async def _apply_runtime_channel_config(request: Request, config: ChannelConnect
             detail="Channel credentials cannot be stored: the credentials encryption key (DEER_FLOW_CREDENTIALS_KEY) is unavailable. Check the Gateway logs, or configure the channel in config.yaml.",
         )
     live_channels_config = await _change_runtime_channel(request, provider, runtime_config)
-    return _provider_response(config, live_channels_config, provider, _PROVIDER_META[provider])
+    result = _provider_response(config, live_channels_config, provider, _PROVIDER_META[provider])
+    if config._catalog:
+        state = (await switches.current(_get_repository(request, config).session_factory)).get(provider)
+        if state:
+            result.switched_on = state.switched_on
+            result.switched_by = state.actor
+            result.switched_at = state.changed_at
+            if not state.switched_on:
+                result.connectable = result.running = False
+    return result
 
 
 def _get_wechat_qr_login(request: Request) -> WechatQRLogin:

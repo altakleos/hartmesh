@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from concurrent.futures import CancelledError as FutureCancelledError
 from concurrent.futures import Future
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any, TypeVar
 
 from app.channels.commands import extract_connect_code
@@ -26,6 +27,7 @@ from app.channels.message_bus import (
     OutboundMessage,
     ResolvedAttachment,
 )
+from deerflow.persistence.channel_runtime_configs.switches import ChannelSwitch
 
 logger = logging.getLogger(__name__)
 
@@ -153,6 +155,38 @@ class Channel(ABC):
         self._threadsafe_submissions_lock = threading.Lock()
         self._threadsafe_submission_intake_open = True
 
+    _switch: ChannelSwitch | None = None
+    _retired = False
+
+    def set_switch(self, state: ChannelSwitch | None) -> None:
+        self._switch = state
+
+    def retire_transport(self) -> None:
+        self._retired = True
+
+    def accepts_message(self, sent: Any) -> bool:
+        if self._retired:
+            return False
+        state = self._switch
+        if state is None:
+            return True
+        if not state.switched_on or sent is None:
+            return state.switched_on
+        try:
+            if isinstance(sent, datetime):
+                stamp = sent
+            elif isinstance(sent, str) and "T" in sent:
+                stamp = datetime.fromisoformat(sent)
+            else:
+                number = float(sent)
+                stamp = datetime.fromtimestamp(number / 1000 if number >= 1e11 else number, UTC)
+            return state.permits(stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC))
+        except (OSError, TypeError, ValueError, OverflowError):
+            return False
+
+    def accepts_reply(self, msg: OutboundMessage) -> bool:
+        return not self._retired and (self._switch is None or self._switch.switched_on and msg.metadata.get("_channel_since") == self._switch.changed_at.isoformat())
+
     @property
     def is_running(self) -> bool:
         return self._running
@@ -266,6 +300,8 @@ class Channel(ABC):
         prefix = log_prefix or f"[{self.name}]"
         last_exc: Exception | None = None
         for attempt in range(max_retries):
+            if self._retired:
+                raise ChannelUnavailable
             try:
                 return await operation()
             except Exception as exc:
@@ -501,6 +537,8 @@ class Channel(ABC):
         metadata: dict[str, Any] | None = None,
     ) -> InboundMessage:
         """Convenience factory for creating InboundMessage instances."""
+        if self._switch:
+            metadata = {**(metadata or {}), "_channel_since": self._switch.changed_at.isoformat()}
         return InboundMessage(
             channel_name=self.name,
             chat_id=chat_id,
@@ -535,6 +573,8 @@ class Channel(ABC):
     ) -> bool:
         """Commit a reservation on the MessageBus loop, releasing on failure."""
         try:
+            if self._retired:
+                return False
             reservation.commit(msg)
             return True
         except (InboundQueueClosedError, InboundReservationExpiredError):
@@ -546,6 +586,8 @@ class Channel(ABC):
     async def _publish_inbound_or_drop(self, msg: InboundMessage) -> bool:
         """Publish from an already-serialized provider loop without waiting."""
         try:
+            if self._retired:
+                return False
             await self.bus.publish_inbound(msg)
             return True
         except InboundQueueFullError:
@@ -562,7 +604,7 @@ class Channel(ABC):
         File uploads are skipped entirely when the text send fails to avoid
         partial deliveries (files without accompanying text).
         """
-        if msg.channel_name == self.name:
+        if msg.channel_name == self.name and self.accepts_reply(msg):
             # The inherited implementation explicitly means "unsupported".
             # Inspect the bound method so custom and instance overrides keep
             # working without a second provider-capabilities registry.
@@ -587,6 +629,8 @@ class Channel(ABC):
         """Try each upload once; platform-specific retries stay in the adapter."""
         failed: list[ResolvedAttachment] = []
         for attachment in msg.attachments:
+            if self._retired:
+                return
             try:
                 if await self.send_file(msg, attachment):
                     continue

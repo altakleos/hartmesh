@@ -620,6 +620,9 @@ class DingTalkChannel(Channel):
         return payload
 
     def _on_chatbot_message(self, message: Any) -> None:
+        raw = getattr(message, "_df_raw_data", None)
+        if not self.accepts_message(getattr(message, "create_at", None) or (raw.get("createAt") if isinstance(raw, dict) else None)):
+            return
         if not self._running:
             return
         try:

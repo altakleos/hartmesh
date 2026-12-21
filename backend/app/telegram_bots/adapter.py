@@ -590,6 +590,12 @@ class TelegramBotChannel(TelegramChannel):
         async with self._ingress_lock:
             if not self.application.running or self._stopping or not self._send_allowed() or self._services.channel(self.link.id) is not self:
                 return False
+            state = getattr(self._services, "company_switch", None)
+            sent = getattr(getattr(update, "message", None), "date", None)
+            if state is not None and sent is not None and not state.permits(sent):
+                # Acknowledge stale messages. A callback's original keyboard
+                # date is not the time the user pressed it.
+                return True
             current = await await_drained(self.refresh_link())
             if current is None:
                 return False

@@ -418,6 +418,20 @@ class LimitDeployment(Exception):
         super().__init__("limit-deployment")
 
 
+class TelegramPaused(Exception):
+    """The company disabled this transport before the operation committed."""
+
+
+async def require_telegram(session: AsyncSession) -> None:
+    from deerflow.persistence.channel_runtime_configs.sql import lock_runtime_provider
+    from deerflow.persistence.channel_runtime_configs.switches import ChannelSwitchRow
+
+    await session.run_sync(lock_runtime_provider, "telegram", shared=True)
+    switch = await session.get(ChannelSwitchRow, "telegram", populate_existing=True)
+    if switch is not None and not switch.switched_on:
+        raise TelegramPaused
+
+
 class TooManyCodes(Exception):
     def __init__(self) -> None:
         super().__init__("too-many-codes")
@@ -693,6 +707,7 @@ class BotLinkRepository:
                     session=writer,
                 )
         baseline = self._borrow(session, owner_user_id, capacity=True)
+        await require_telegram(session)
         total, own = await self._counts(session, owner_user_id)
         self._capacity((total + 1, own + 1), baseline)
         duplicate = await session.scalar(select(TelegramBotLinkRow).where(TelegramBotLinkRow.bot_id == bot_id))
@@ -900,6 +915,7 @@ class BotLinkRepository:
         if session is None:
             async with self._owner_writer(link.owner_user_id) as writer:
                 return await self.mint_code(link, session=writer)
+        await require_telegram(session)
         row = await self._locked(session, link.id, captured=link)
         if row.state != "waiting_connect" or row.bind_mode != "code":
             raise ValueError("already-connected")
@@ -1702,6 +1718,7 @@ class BotLinkRepository:
         # from a losing replay are discarded, never used to replace a saved plan.
         parts = self._hello_parts(hello_parts, link.agent_kind)
         async with self._owner_writer(link.owner_user_id) as session:
+            await require_telegram(session)
             current = await self._locked(session, link.id)
             previous = await session.scalar(
                 select(TelegramInboundMarkRow).where(
@@ -1902,6 +1919,20 @@ class BotLinkRepository:
             self._health_causes.pop(changed_link or old_link_id, None)
             self._health_revisions.pop(changed_link or old_link_id, None)
             return receipt
+
+    async def origins_since(self, link_id: str, origins: list[dict], since: datetime) -> bool:
+        """A reply may be queued after a pause for a turn admitted before it."""
+        async with reader_session(self.session_factory) as session:
+            for origin in origins:
+                if not isinstance(origin, dict) or origin.get("link_id") != link_id:
+                    return False
+                mark = await session.get(TelegramInboundMarkRow, (link_id, origin.get("message_id"), origin.get("chat_id")))
+                if not mark:
+                    return False
+                stamp = mark.accepted_at
+                if (stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)) < since:
+                    return False
+        return True
 
     async def _close_deliveries(self, session: AsyncSession, link_id: str) -> None:
         inputs = await session.scalars(select(TelegramInboundMarkRow).where(TelegramInboundMarkRow.link_id == link_id, TelegramInboundMarkRow.route_complete.is_(True), TelegramInboundMarkRow.state == "reply_pending"))

@@ -286,3 +286,75 @@ def test_telegram_preserves_the_prior_binding_policy(root, enabled, required):
     )
     assert config.channel_connections.telegram.enabled is enabled
     assert config.channel_connections.require_bound_identity is (enabled and required)
+
+
+def test_switch_keeps_bindings_and_distinguishes_a_pause_from_deleted_keys(root, monkeypatch):
+    import anyio
+    import sqlalchemy as sa
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+    from test_channel_connections_router import _make_app, _make_repo, _non_admin_user, _user
+    from test_channel_runtime_config_db_store import _cipher, _store
+
+    from deerflow.config.app_config import reset_app_config, set_app_config
+    from deerflow.persistence.engine import close_engine
+
+    monkeypatch.setenv("DEER_FLOW_AUTH_DISABLED", "0")
+    repo = anyio.run(_make_repo, root)
+    sync = sa.create_engine(f"sqlite:///{root / 'router.db'}")
+    store = _store(sessionmaker(sync), cipher=_cipher())
+    config = AppConfig.model_validate({"sandbox": {"use": "test"}, "product_pack": {"path": str(root)}})
+    set_app_config(config)
+    path = "/api/channels/slack"
+    keys = {"values": {"bot_token": "xoxb-test", "app_token": "xapp-test"}}
+
+    def client(user):
+        return TestClient(_make_app(config.channel_connections, repo, user_factory=user, runtime_config_store=store, set_channels_config_state=False))
+
+    def row(c):
+        (result,) = c.get("/api/channels/providers").json()["providers"]
+        return result
+
+    def switch(c, enabled):
+        return c.put(path + "/switch", json={"switched_on": enabled})
+
+    async def bind():
+        return await repo.upsert_connection(owner_user_id=str(_non_admin_user().id), provider="slack", external_account_id="U1", workspace_id="T1")
+
+    try:
+        with client(_user) as c:
+            assert switch(c, True).status_code == 409
+            assert not row(c)["switched_on"]
+            assert c.post(path + "/runtime-config", json=keys).status_code == 200
+            assert row(c)["switched_on"]
+            c.portal.call(bind)
+            assert switch(c, False).status_code == 200
+            paused = row(c)
+            assert paused["configured"] and paused["enabled"] and not paused["switched_on"]
+            assert paused["connected_count"] == 1 and not paused["connectable"] and not paused["running"]
+            assert paused["switched_by"] == _user().email and paused["switched_at"]
+            saved = c.post(path + "/runtime-config", json=keys)
+            assert saved.status_code == 200
+            assert not saved.json()["switched_on"]
+            assert not row(c)["switched_on"]
+        with client(_non_admin_user) as c:
+            monkeypatch.setattr("app.gateway.routers.channel_connections._runtime_channel_running", lambda provider: False)
+            assert switch(c, True).status_code == 403
+            paused = row(c)
+            assert not paused["switched_on"] and paused["connection_status"] == "connected"
+            assert {"switched_at", "switched_by", "connected_count"}.isdisjoint(paused)
+            assert c.post(path + "/connect").status_code == 409
+        with client(_user) as c:
+            assert switch(c, True).status_code == 200
+            assert row(c)["connected_count"] == 1
+            assert switch(c, False).status_code == 200
+            removed = c.delete(path + "/runtime-config", headers={"X-HartMesh-Channel-Action": "disable-for-everyone"})
+            assert removed.status_code == 200
+            assert not removed.json()["switched_on"]
+            assert switch(c, True).status_code == 409
+            assert c.post(path + "/runtime-config", json=keys).status_code == 200
+            assert row(c)["switched_on"] and row(c)["connected_count"] == 0
+    finally:
+        reset_app_config()
+        sync.dispose()
+        anyio.run(close_engine)

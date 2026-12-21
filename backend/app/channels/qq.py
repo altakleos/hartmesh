@@ -179,6 +179,15 @@ class QQChannel(Channel):
         self._replies.clear()
         self._next_timestamp_warning_at = 0.0
 
+    async def check_credentials(self) -> None:
+        """Validate a replacement without joining the event stream."""
+        try:
+            await await_drained(self._setup_transport())
+            gateway = await self._api_request("GET", "/gateway")
+            validate_gateway_url(gateway.get("url", ""))
+        finally:
+            await self.stop()
+
     async def _get_access_token(self) -> str:
         async with self._token_lock:
             if self._access_token and time.monotonic() < self._token_expires_at:
@@ -387,6 +396,8 @@ class QQChannel(Channel):
             return
         data = frame.get("d")
         if not isinstance(data, dict) or not isinstance(data.get("author"), dict):
+            return
+        if not self.accepts_message(data.get("timestamp")):
             return
         group = kind == "GROUP_AT_MESSAGE_CREATE"
         sender = data["author"].get("member_openid" if group else "user_openid")

@@ -720,6 +720,8 @@ class DiscordChannel(Channel):
         return guild is not None and guild.id in self._allowed_guilds
 
     async def _on_message(self, message) -> None:
+        if not self.accepts_message(getattr(message, "created_at", None)):
+            return
         if not self._running or not self._client:
             return
 

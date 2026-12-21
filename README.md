@@ -2503,6 +2503,12 @@ Configured shared apps connect in the background and recover automatically after
 interruptions. If Slack rejects a token, check the keys before saving again. An unreachable
 Slack service leaves the previously saved credentials in place.
 
+An administrator can pause a shared chat app across the installation.
+This closes its connections and expires outstanding pairing codes. Resuming
+uses the saved credentials and existing accounts. To revoke those accounts
+permanently, remove the app credentials. A Telegram pause applies to all bots
+and preserves each synth owner's choice.
+
 Open **Settings → Channels** and choose an app to link or disconnect your
 own accounts. Copy the message into a direct chat with the bot. Keep the
 browser tab so you can return to the same code. Use only a code you made

@@ -315,7 +315,7 @@ class SlackChannel(Channel):
         async def post_message() -> None:
             await asyncio.to_thread(web_client.chat_postMessage, **kwargs)
             # Add a completion reaction to the thread root
-            if msg.thread_ts:
+            if msg.thread_ts and not self._retired:
                 await asyncio.to_thread(
                     self._add_reaction_with_client,
                     web_client,
@@ -332,7 +332,7 @@ class SlackChannel(Channel):
             )
         except Exception:
             # Add failure reaction on error
-            if msg.thread_ts:
+            if msg.thread_ts and not self._retired:
                 try:
                     await asyncio.to_thread(
                         self._add_reaction_with_client,
@@ -410,6 +410,8 @@ class SlackChannel(Channel):
                 kwargs["thread_ts"] = msg.thread_ts
 
             for attempt in range(SLACK_OUTBOUND_MAX_ATTEMPTS):
+                if self._retired:
+                    return False
                 try:
                     await asyncio.to_thread(web_client.files_upload_v2, **kwargs)
                     break
@@ -540,6 +542,8 @@ class SlackChannel(Channel):
             logger.exception("Error processing Slack event")
 
     def _handle_message_event(self, event: dict, *, team_id: str | None = None) -> None:
+        if not self.accepts_message(event.get("ts")):
+            return
         # Ignore bot traffic and platform subtypes we do not handle as chat.
         # file_share is a user upload (optional caption + files[]) and must not
         # be dropped just because Slack sets subtype.
