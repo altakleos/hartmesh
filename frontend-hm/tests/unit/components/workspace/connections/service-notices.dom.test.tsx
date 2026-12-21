@@ -8,7 +8,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { memo, Profiler, useState, type ReactNode } from "react";
 
 import { AccountRow } from "@/components/workspace/connections/account-row";
 import { ReconnectCards } from "@/components/workspace/connections/reconnect-cards";
@@ -206,6 +206,36 @@ describe("held-back items", () => {
   it("is absent outside a message list, as in a shared copy", () => {
     const view = mount(<ServiceLeftOutNotice answerId="a" />);
     expect(view.container.textContent).toBe("");
+  });
+
+  it("leaves the answers alone while the list's messages carry no notice", () => {
+    // A list hands down a new array on every update (a restored side chat
+    // refreshes its history); answers without notices must not re-render.
+    const commits = rs.fn();
+    const Answer = memo(function Answer() {
+      return (
+        <Profiler id="answer" onRender={commits}>
+          <ServiceLeftOutNotice answerId="a" />
+        </Profiler>
+      );
+    });
+    const plain = () => [
+      { type: "human", id: "h" },
+      { type: "ai", id: "a", content: "Hello." },
+    ];
+    let refresh: () => void = () => undefined;
+    function List() {
+      const [messages, setMessages] = useState<unknown[]>(plain);
+      refresh = () => setMessages(plain());
+      return (
+        <ServiceNoticeMessages messages={messages}>
+          <Answer />
+        </ServiceNoticeMessages>
+      );
+    }
+    mount(<List />);
+    for (let update = 0; update < 3; update++) act(() => refresh());
+    expect(commits).toHaveBeenCalledTimes(1);
   });
 });
 

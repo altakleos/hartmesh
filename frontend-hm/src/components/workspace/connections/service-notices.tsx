@@ -7,7 +7,7 @@ import { useConnectionCopy, useConnections } from "@/core/connections/hooks";
 import {
   blockNotices,
   lastSentence,
-  leftOutNotices,
+  leftOutByAnswer,
   type ServiceNotice,
 } from "@/core/connections/service-notices";
 import type { ServiceView } from "@/core/connections/types";
@@ -82,12 +82,16 @@ function BlockCard({ notice }: { notice: ServiceNotice }) {
   );
 }
 
-const ListMessages = createContext<readonly unknown[] | undefined>(undefined);
+const ListNotices = createContext<ReadonlyMap<string, ServiceNotice[]> | null>(
+  null,
+);
 
 /**
- * The messages a message list shows, for the notices under its answers. A
- * list may show another thread than the page's own (the side panel), so the
- * notices read the list's messages, never the page thread.
+ * The left-out notices of the messages a message list shows, by answer. A list
+ * may show another thread than the page's own (the side panel), so the
+ * notices read the list's messages, never the page thread. The value stays
+ * the same while the messages carry no notice, so a list's updates do not
+ * re-render its answers.
  */
 export function ServiceNoticeMessages({
   messages,
@@ -96,8 +100,9 @@ export function ServiceNoticeMessages({
   messages: readonly unknown[];
   children: ReactNode;
 }) {
+  const byAnswer = useMemo(() => leftOutByAnswer(messages), [messages]);
   return (
-    <ListMessages.Provider value={messages}>{children}</ListMessages.Provider>
+    <ListNotices.Provider value={byAnswer}>{children}</ListNotices.Provider>
   );
 }
 
@@ -106,12 +111,8 @@ export function ServiceNoticeMessages({
  * Only inside a message list: a shared copy renders none.
  */
 export function ServiceLeftOutNotice({ answerId }: { answerId?: string }) {
-  const messages = useContext(ListMessages);
-  const notices = useMemo(
-    () => (messages ? leftOutNotices(messages, answerId) : []),
-    [messages, answerId],
-  );
-  return notices.length ? <LeftOut notices={notices} /> : null;
+  const notices = useContext(ListNotices)?.get(answerId ?? "");
+  return notices?.length ? <LeftOut notices={notices} /> : null;
 }
 
 function LeftOut({ notices }: { notices: ServiceNotice[] }) {

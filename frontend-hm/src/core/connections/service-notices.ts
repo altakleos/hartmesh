@@ -64,32 +64,38 @@ export function blockNotices(messages: readonly unknown[]) {
   return [...seen.values()];
 }
 
+const NO_LEFT_OUT: ReadonlyMap<string, ServiceNotice[]> = new Map();
+
 /**
- * The left-out notices of the turn `answerId` ends, in the order the calls
- * returned. Only the turn's last assistant message carries them, so a turn
- * shows its lines once, under the answer.
+ * The left-out notices of each turn, by the id of the turn's last assistant
+ * message, in the order the calls returned: a turn shows its lines once,
+ * under the answer. A list without any left-out notice gets the same empty
+ * map every time, so the answers beneath it have nothing new to read.
  */
-export function leftOutNotices(
+export function leftOutByAnswer(
   messages: readonly unknown[],
-  answerId: string | undefined,
-) {
-  if (!answerId) return [];
-  const index = messages.findIndex((m) => object(m)?.id === answerId);
-  if (index < 0) return [];
-  for (let next = index + 1; next < messages.length; next++) {
-    const type = object(messages[next])?.type;
-    if (type === "human") break;
-    if (type === "ai") return [];
+): ReadonlyMap<string, ServiceNotice[]> {
+  let found: Map<string, ServiceNotice[]> | null = null;
+  let pending: ServiceNotice[] = [];
+  let last: { id: string; notices: ServiceNotice[] } | null = null;
+  const close = () => {
+    if (last?.notices.length) (found ??= new Map()).set(last.id, last.notices);
+    pending = [];
+    last = null;
+  };
+  for (const message of messages) {
+    const type = object(message)?.type;
+    if (type === "human") close();
+    else if (type === "ai") {
+      const id = object(message)?.id;
+      last = typeof id === "string" ? { id, notices: [...pending] } : null;
+    } else if (type === "tool") {
+      const notice = readServiceNotice(message);
+      if (notice?.kind === "left_out") pending.push(notice);
+    }
   }
-  const notices: ServiceNotice[] = [];
-  for (let prev = index - 1; prev >= 0; prev--) {
-    const message = messages[prev];
-    if (object(message)?.type === "human") break;
-    if (object(message)?.type !== "tool") continue;
-    const notice = readServiceNotice(message);
-    if (notice?.kind === "left_out") notices.unshift(notice);
-  }
-  return notices;
+  close();
+  return found ?? NO_LEFT_OUT;
 }
 
 /**

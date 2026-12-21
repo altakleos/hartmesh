@@ -3,7 +3,7 @@ import { describe, expect, it } from "@rstest/core";
 import {
   blockNotices,
   lastSentence,
-  leftOutNotices,
+  leftOutByAnswer,
   readServiceNotice,
 } from "@/core/connections/service-notices";
 
@@ -47,14 +47,22 @@ describe("service notices", () => {
       { type: "human", id: "h2" },
       { type: "ai", id: "a4" },
     ];
-    expect(leftOutNotices(messages, "a1")).toEqual([]);
-    expect(leftOutNotices(messages, "a2")).toEqual([]);
-    expect(leftOutNotices(messages, "a3").map((n) => n.lines[0]!.en)).toEqual([
+    const byAnswer = leftOutByAnswer(messages);
+    expect([...byAnswer.keys()]).toEqual(["a3"]);
+    expect(byAnswer.get("a3")!.map((n) => n.lines[0]!.en)).toEqual([
       "First.",
       "Second.",
     ]);
-    expect(leftOutNotices(messages, "a4")).toEqual([]);
-    expect(leftOutNotices(messages, undefined)).toEqual([]);
+  });
+
+  it("gives every list without a left-out notice the same empty map", () => {
+    const plain = () => [
+      { type: "human", id: "h1" },
+      tool({ ...leftOut("Blocked."), kind: "blocked" }),
+      { type: "ai", id: "a1" },
+    ];
+    expect(leftOutByAnswer(plain())).toBe(leftOutByAnswer(plain()));
+    expect(leftOutByAnswer([]).size).toBe(0);
   });
 
   it("keeps one block card per service, the latest", () => {
