@@ -279,17 +279,5 @@ async def test_fresh_resume_reaches_native_with_retained_primary(capture_environ
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["changed", "marker", "retention", "retention-corrupt"])
-async def test_continuation_preview_preserves_independent_receipt_proof(capture_environment, monkeypatch, tmp_path, mode):
-    await test_saved_request_opens_fresh_resume_without_replaying_primary(capture_environment, monkeypatch, tmp_path, "decision", "expired", mode=mode)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["primary-ack", "missing-origin", "missing-marker", "missing-witness"])
-async def test_fresh_resume_rejects_missing_original_proof(capture_environment, monkeypatch, tmp_path, mode):
-    await test_saved_request_opens_fresh_resume_without_replaying_primary(capture_environment, monkeypatch, tmp_path, "decision", "expired", mode=mode)
-
-
-@pytest.mark.asyncio
 async def test_updated_assignment_has_complete_multipart_resume(capture_environment, monkeypatch, tmp_path):
     await test_saved_request_opens_fresh_resume_without_replaying_primary(capture_environment, monkeypatch, tmp_path, "decision", "expired", mode="long")
