@@ -40,6 +40,13 @@ a high-contrast palette and a theme with a font and drawings. The theme
 summary for this directory ends in `4 themes in 2 categories, 0 left out; 1 font; default sample-plain; 0 problems`.
 Changing a theme leaves the service digest intact.
 
+## Model artwork
+
+The [Tideglass entry](models/makers/tideglass.json) matches Harbor's Wave,
+including its alias at Orchard. Its PNG depicts three overlapping rings,
+drawn for this example. The model catalogue report includes
+`Maker Tideglass: 1 prefix, picture`.
+
 ## What each file covers
 
 | File | Shape |

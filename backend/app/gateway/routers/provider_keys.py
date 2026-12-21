@@ -142,12 +142,21 @@ async def provider_catalog(request: Request, response: Response):
 
 @router.get("/catalog/{identifier}/picture")
 async def provider_picture(request: Request, identifier: str):
+    await require_admin_user(request, detail=_ADMIN_DETAIL)
+    return await _picture_response(_catalog(request).pictures.get(identifier))
+
+
+@router.get("/catalog/makers/{identifier}/picture")
+async def maker_picture(request: Request, identifier: str):
+    await require_admin_user(request, detail=_ADMIN_DETAIL)
+    return await _picture_response(_catalog(request).maker_pictures.get(identifier))
+
+
+async def _picture_response(picture):
     import asyncio
 
     from deerflow.mcp.service_pack import read_pack_picture
 
-    await require_admin_user(request, detail=_ADMIN_DETAIL)
-    picture = _catalog(request).pictures.get(identifier)
     data = await asyncio.to_thread(read_pack_picture, picture) if picture else None
     if not data:
         raise HTTPException(status_code=404, detail="Picture unavailable")

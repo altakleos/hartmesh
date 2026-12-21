@@ -451,6 +451,9 @@ change it to follow the entries. The models an entry lists, with that file, now
 decide how saved models are called: a broken or missing file, or a model ID the
 file lists removed from its entry, stops the Gateway. Load entries through
 `model_provider_catalog.load_providers` at connection service startup.
+Keep maker entries and images separate from routing. `maker_of` resolves
+aliases before matching prefixes. Serve only snapshot images to admin
+sessions through the provider catalogue router.
 An entry keeps every model it ever had, so a saved key still finds its model's
 values; add models, never drop one. Each bundled row's request and answer: `tests/test_bundled_models_answer.py`.
 Keep provider defaults separate from complete deployment rows. In particular,

@@ -372,6 +372,16 @@ are restricted to request effort parameters (`reasoning_effort`,
 `extra_body.reasoning_effort`, `output_config.effort`, `effort`); they cannot address
 SDK credentials, endpoints or adapter fields. Operator YAML contracts are unchanged.
 
+Pack artwork can be shared across relays through `models/makers/`.
+For each JSON record set `format` to 1, `id` to the filename stem, `name`
+to the display label and `models` to an array of provider-qualified prefixes.
+The optional `picture` follows the provider image rules. Matching uses the
+most specific prefix after alias resolution. An absent maker image falls
+back to a provider image under the maker ID, then to the maker's initial.
+Without a match use the original provider's image or initial. A malformed
+record is skipped and reported. See the
+[pack example](../../deploy/compose/README.md#model-artwork).
+
 Provider routing is data: each model provider's bundled entry in
 `packages/harness/deerflow/config/model_providers/`, and
 `packages/harness/deerflow/config/saved_model_kinds.json` for what the release
