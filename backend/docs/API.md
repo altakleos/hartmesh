@@ -1971,6 +1971,15 @@ POST   /api/scheduled-tasks/preview-cron
 | `stop_condition` | string \| null | The user's "stop when …" rule, stored in its own field. Whitespace collapses to single spaces; at most 500 characters; blank means none. It is never part of `prompt`: each launch appends it as an instruction to call `stop_scheduled_task` (or, with `scheduler.tool_enabled` off, to report a met rule). |
 | `notification_group_connection_id` | string \| null | One additional connected Feishu group belonging to the task owner. Select a group binding returned by `GET /api/channels/connections`; it must record `chat_type=group` and a matching chat/workspace ID. Omitted in PATCH preserves the target; null clears it. Invalid choices return `invalid_notification_group` (422), lookup outages return `scheduler_unavailable` (503). |
 
+**Errors a person reads.** A task's `last_error`, its `latest_scheduled_run.error`
+and each run's `error` in these responses hold, for any session but an
+administrator's own, only what the host writes (the notes and codes in
+`contracts/scheduled_goal_notes_contract.json`, a gone conversation, and the
+product's sentences for a failed model call); any other error, an error's own
+text, reads as `null`, and the tasks page tells it as a failure it cannot
+explain. An earlier release stored a failed model call's text there. The
+stored rows are unchanged (`app/gateway/scheduled_task_person_view.py`).
+
 For one-time `schedule_spec.run_at` and `end_at` without an offset, a local time
 skipped by a timezone clock change is rejected: `422 invalid_schedule` for
 `run_at`, or `422 invalid_request` for `end_at`, including an end-time renewal
