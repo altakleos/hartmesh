@@ -151,7 +151,7 @@ def test_startup_list_and_operator_share_one_pack(pack, sessions, browser, capsy
 def test_missing_or_unreadable_pack_offers_no_services(pack, malformed, sessions, browser, caplog):
     path = pack if malformed else pack / "absent"
     if malformed:
-        (path / "pack.json").write_text('{"format":2}', encoding="utf-8")
+        (path / "connections/connections.json").write_text('{"format":2}', encoding="utf-8")
     service = build(sessions, path)
     browser.app.state.connection_service = service
     with caplog.at_level(logging.INFO):
@@ -196,7 +196,7 @@ def test_picture_uses_the_startup_table_and_requires_a_session(pack, sessions, b
     headers = {"X-Fixture-User": "member"}
     url = service.catalog.picture_url("sample-mail")
     response = browser.get(url, headers=headers)
-    assert response.content == (pack / "pictures" / "sample-mail.png").read_bytes()
+    assert response.content == (pack / "connections" / "pictures" / "sample-mail.png").read_bytes()
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/png"
     assert response.headers["cache-control"] == "private, max-age=300"
@@ -211,7 +211,7 @@ def test_picture_uses_the_startup_table_and_requires_a_session(pack, sessions, b
 
     for identifier in ("unknown", "SAMPLE-MAIL", "sample-calendar", "sample-desk", "..%2F", "a" * 41):
         refused(f"/api/connections/{identifier}/picture")
-    (pack / "pictures" / "sample-mail.png").write_bytes(response.content + b"x")
+    (pack / "connections" / "pictures" / "sample-mail.png").write_bytes(response.content + b"x")
     refused(url)
 
 
@@ -245,7 +245,7 @@ def test_candidate_and_restart_keep_saved_rows(pack, sessions, tmp_path, capsys,
     candidate = tmp_path / "next"
     candidate.mkdir()
     index = candidate / "pack.json"
-    index.write_text('{"format":1,"revision":"candidate"}', encoding="utf-8")
+    index.write_text('{"format":2,"revision":"candidate"}', encoding="utf-8")
     monkeypatch.setattr(cli, "_OPERATOR_DIRECTORY", tmp_path)
     monkeypatch.setattr(cli, "_load_service", lambda: service)
     assert cli.main(["pack", "--candidate", str(candidate)]) == 0
@@ -256,7 +256,7 @@ def test_candidate_and_restart_keep_saved_rows(pack, sessions, tmp_path, capsys,
     assert cli.main(["pack", "--candidate", str(tmp_path.parent)]) == 1
     assert "inside the operator directory" in json.loads(capsys.readouterr().out)["error"]
 
-    (pack / f"services/{identifier}.json").rename(tmp_path / f"{identifier}.json")
+    (pack / f"connections/services/{identifier}.json").rename(tmp_path / f"{identifier}.json")
     assert build(sessions, pack).catalog is service.catalog
     assert service.status()["by_state"]["connected"] == 1
     reset_configured_service_catalog()
@@ -271,7 +271,7 @@ def test_candidate_and_restart_keep_saved_rows(pack, sessions, tmp_path, capsys,
         assert session.get(ConnectionServiceRow, identifier).enabled
         assert session.get(ConnectionClientRow, identifier).client_id == "client"
 
-    (tmp_path / f"{identifier}.json").rename(pack / f"services/{identifier}.json")
+    (tmp_path / f"{identifier}.json").rename(pack / f"connections/services/{identifier}.json")
     index = pack / "pack.json"
     index.write_text(index.read_text(encoding="utf-8").replace("fixture-1", "fixture-2"), encoding="utf-8")
     assert restarted.status()["by_state"]["no_longer_offered"] == 1
@@ -280,7 +280,7 @@ def test_candidate_and_restart_keep_saved_rows(pack, sessions, tmp_path, capsys,
     with caplog.at_level(logging.INFO):
         restored.startup()
     assert restored.catalog.report.revision == "fixture-2"
-    assert restored.catalog.report.digest != service.catalog.report.digest
+    assert restored.catalog.report.digest == service.catalog.report.digest
     assert f"connections: {pack_summary(restored.catalog)}" in caplog.messages
     assert restored.status()["by_state"]["connected"] == 1
 
@@ -351,3 +351,16 @@ def test_model_provider_candidate_and_restart(pack, sessions, capsys, monkeypatc
     assert cli.main(["pack"]) == 0
     assert json.loads(capsys.readouterr().out)["pack"]["model_providers"] == after
     assert next(p for p in restarted.model_providers.public() if p["id"] == "harbor")["picture"]
+
+
+def test_unreadable_check_without_connections(pack, sessions, capsys, monkeypatch):
+    (pack / "connections/connections.json").unlink()
+    service = build(sessions, pack)
+    monkeypatch.setattr(cli, "_load_service", lambda: service)
+    monkeypatch.setattr(cli, "_OPERATOR_DIRECTORY", pack.parent)
+    for args in (["pack"], ["pack", "--candidate", str(pack)]):
+        assert cli.main(args) == 0
+        report = json.loads(capsys.readouterr().out)["pack"]
+        assert report["state"] == "unreadable"
+        assert report["verdict"] == "attention"
+        assert report["orphans"] == []

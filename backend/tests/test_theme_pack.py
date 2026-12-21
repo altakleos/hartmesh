@@ -125,7 +125,7 @@ def test_pack_folders_and_large_integer(pack):
     assert "product pack: 1 file is not part of the pack" in catalogue.report.problems
     shutil.rmtree(pack / "themes")
     assert service_pack.read_service_pack(pack, verification=True).report.digest == catalogue.report.digest
-    edit(pack / "services/sample-mail.json", "integer", 5000)
+    edit(pack / "connections/services/sample-mail.json", "integer", 5000)
     result = service_pack.read_service_pack(pack, verification=True)
     assert len(result.entries()) == 7
     assert any("sample-mail.json: not valid JSON" in line for line in result.report.problems)

@@ -48,7 +48,9 @@ _LEFT_OUT = "service left out"
 _GUIDE_HIDDEN = "the guide is not shown"
 _NOTE_HIDDEN = "the note is not shown"
 _GENERIC_LIMIT = "a general sentence is shown"
-_TOP_LEVEL = {"pack.json", "services", "clients", "pictures", "identity", "channels", "models"}
+_LEGACY = {"services", "clients", "pictures"}
+_INDEX = "connections/connections.json"
+_TOP_LEVEL = {"pack.json", "connections", "identity", "channels", "models"}
 _PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}(?:\.[A-Za-z_][A-Za-z0-9_]{0,63}){0,7}")
 _REASON = re.compile(r"[A-Z0-9_]{1,64}")
 _COUNT_VALUES = frozenset({"n", "vendor"})
@@ -263,8 +265,8 @@ class _PackReader:
                 self.stray += 1
         if len(selected) > 200:
             self.problem(folder, "", "more than 200 files; the rest are not read")
-            if folder == "services":
-                self.left_out.extend((f"services/{stem}.json", "file") for stem in selected[200:])
+            if folder == "connections/services":
+                self.left_out.extend((f"connections/services/{stem}.json", "file") for stem in selected[200:])
         return selected[:200]
 
     def optional_text(self, file, field, value, limit, effect, **rules):
@@ -283,21 +285,28 @@ class _PackReader:
         self.unknown(file, field, ignored)
         return text
 
-    def read_index(self):
+    def revision(self):
         doc = self.read_json("pack.json")
-        if type(doc.get("format")) is not int or doc["format"] != 1:
+        if type(doc.get("format")) is not int or doc["format"] != 2:
             raise _Problem("format is not one this release reads")
         revision = doc.get("revision")
         if "revision" in doc and (not isinstance(revision, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", revision)):
             self.problem("pack.json", "revision", "not a revision label", "the revision is unset")
             revision = None
-        self.unknown("pack.json", "", len(doc.keys() - {"format", "revision", "categories"}))
+        self.unknown("pack.json", "", len(doc.keys() - {"format", "revision"}))
+        return revision
+
+    def read_index(self):
+        doc = self.read_json(_INDEX)
+        if type(doc.get("format")) is not int or doc["format"] != 1:
+            raise _Problem("format is not one this release reads")
+        self.unknown(_INDEX, "", len(doc.keys() - {"format", "categories"}))
         categories = doc.get("categories", [])
         if not isinstance(categories, list):
-            self.problem("pack.json", "categories", "not a list", "every service is uncategorised")
-            return revision
+            self.problem(_INDEX, "categories", "not a list", "every service is uncategorised")
+            return
         if len(categories) > 24:
-            self.problem("pack.json", "categories", "more than 24 categories", "the rest are not read")
+            self.problem(_INDEX, "categories", "more than 24 categories", "the rest are not read")
         for position, raw in enumerate(categories[:24], 1):
             field = f"categories.{position}"
             try:
@@ -308,11 +317,10 @@ class _PackReader:
                     raise _Problem("used more than once", f"{field}.id")
                 name, ignored = _localized(raw.get("name"), 60, f"{field}.name")
             except _Problem as exc:
-                self.problem("pack.json", exc.field, exc.rule, "the category is dropped")
+                self.problem(_INDEX, exc.field, exc.rule, "the category is dropped")
                 continue
-            self.unknown("pack.json", field, ignored + len(raw.keys() - {"id", "name"}))
+            self.unknown(_INDEX, field, ignored + len(raw.keys() - {"id", "name"}))
             self.categories[identifier] = ServiceCategory(id=identifier, name=name)
-        return revision
 
     def entry_model(self, raw, stem):
         if raw.keys() - _KNOWN_SERVICE_FIELDS:
@@ -363,8 +371,8 @@ class _PackReader:
     def read_entries(self):
         entries = {}
         siblings = defaultdict(list)
-        for stem in self.files("services"):
-            file = f"services/{stem}.json"
+        for stem in self.files("connections/services"):
+            file = f"connections/services/{stem}.json"
             try:
                 raw = self.read_json(file)
                 entry, ignored = self.entry_model(raw, stem)
@@ -381,7 +389,7 @@ class _PackReader:
             for field in _REGISTRATION_FIELDS:
                 if any(getattr(entry, field) != getattr(group[0], field) for entry in group[1:]):
                     for entry in group:
-                        file = f"services/{entry.id}.json"
+                        file = f"connections/services/{entry.id}.json"
                         self.problem(file, field, "differs among the services of one client_key", _LEFT_OUT)
                         self.left_out.append((file, field))
                         del entries[entry.id]
@@ -392,7 +400,7 @@ class _PackReader:
         """Lenient like ``display``: a mistake drops the rule with a problem line, never the service."""
         if raw is None:
             return None
-        file = f"services/{entry.id}.json"
+        file = f"connections/services/{entry.id}.json"
         try:
             if not isinstance(raw, dict):
                 raise _Problem("not a JSON object", "omitted")
@@ -424,7 +432,7 @@ class _PackReader:
         return ServiceOmitted(field=raw["field"], reason=raw["reason"], count=raw["count"], reasons=sentences, other=other, admin=admin)
 
     def read_display(self, entry, raw, ignored):
-        file = f"services/{entry.id}.json"
+        file = f"connections/services/{entry.id}.json"
         self.unknown(file, "", ignored)
         if not isinstance(raw, dict):
             self.problem(file, "display", "not a JSON object", "the block is dropped")
@@ -432,7 +440,7 @@ class _PackReader:
         self.unknown(file, "display", len(raw.keys() - ServiceDisplay.model_fields.keys()))
         category = raw.get("category")
         if "category" in raw and (not isinstance(category, str) or category not in self.categories):
-            self.problem(file, "display.category", "is not a category of pack.json", "the service is uncategorised")
+            self.problem(file, "display.category", "is not a category of connections.json", "the service is uncategorised")
             category = None
         glyph = raw.get("glyph")
         if "glyph" in raw and (not isinstance(glyph, str) or glyph not in SERVICE_GLYPHS):
@@ -482,10 +490,10 @@ class _PackReader:
     def read_picture(self, service_file, value):
         fallback = "the glyph or the first letter is shown"
         if not isinstance(value, str) or not _PICTURE_NAME.fullmatch(value):
-            self.problem(service_file, "display.picture", "names no usable file in pictures/", fallback)
+            self.problem(service_file, "display.picture", "names no usable file in connections/pictures/", fallback)
             return None
         if value not in self.pictures:
-            relative = f"pictures/{value}"
+            relative = f"connections/pictures/{value}"
             try:
                 data, path, stats = self.read(relative, 1024 * 1024, "larger than 1 MiB")
                 media, dimensions = _picture_dimensions(data, path.suffix)
@@ -495,7 +503,7 @@ class _PackReader:
                     raise _Problem("larger than 4096 px")
             except _Problem as exc:
                 if exc.rule == "missing":
-                    self.problem(service_file, "display.picture", "names no usable file in pictures/", fallback)
+                    self.problem(service_file, "display.picture", "names no usable file in connections/pictures/", fallback)
                 else:
                     self.problem(relative, "", exc.rule, "not used")
                 return None
@@ -504,9 +512,9 @@ class _PackReader:
 
     def read_clients(self, entries):
         clients = {entry.client_key: entry.client for entry in entries}
-        files = self.files("clients")
+        files = self.files("connections/clients")
         for key in files:
-            file = f"clients/{key}.json"
+            file = f"connections/clients/{key}.json"
             try:
                 raw = self.read_json(file)
                 if raw.get("client_key") != key:
@@ -533,7 +541,7 @@ class _PackReader:
             self.clients[key] = ServiceClientDisplay(vendor=vendor, guide=guide, disconnect_note=disconnect, blocked=blocked, approvals_address=approvals)
         for key, kind in clients.items():
             if kind == "provided" and key not in files:
-                self.problem(f"clients/{key}.json", "guide", "missing for a client set up by hand")
+                self.problem(f"connections/clients/{key}.json", "guide", "missing for a client set up by hand")
 
     def read_blocked(self, file, raw):
         try:
@@ -621,19 +629,36 @@ class _PackReader:
 
     def load(self):
         try:
-            revision = self.read_index()
+            revision = self.revision()
         except _Problem as exc:
-            self.problem("pack.json", exc.field, exc.rule, None if exc.rule == "missing" else "no service is offered")
-            catalogue = ServiceCatalog([], (), verification=self.verification)
-            catalogue.report = PackReport(str(self.root), "unreadable", problems=self.problem_lines())
-            return catalogue
-        for path in self.root.iterdir():
+            self.problem("pack.json", exc.field, exc.rule, "the revision is unset")
+            revision = None
+        self.hashes.clear()
+        paths = sorted(self.root.iterdir())
+        names = {path.name for path in paths}
+        old = sorted(names & _LEGACY)
+        if "connections" in names:
+            for name in old:
+                self.problem(name, "", "ignored in favour of connections/")
+            try:
+                self.read_index()
+            except _Problem as exc:
+                self.problem(_INDEX, exc.field, exc.rule, "no service is offered")
+                return self.empty_catalogue("unreadable", revision)
+        elif old:
+            self.problem("", "", "move the service catalogue to connections/")
+            return self.empty_catalogue("unreadable", revision)
+        for path in paths:
+            if path.name in _LEGACY:
+                continue
             if path.name.startswith(".") or path.name in _TOP_LEVEL or (path.name == "themes" and path.is_dir()):
                 continue
             if _ID_PATTERN.fullmatch(path.name) and not path.is_symlink() and path.is_dir():
                 self.problem(path.name, "", "not a folder this release reads")
             else:
                 self.stray += 1
+        if "connections" not in names:
+            return self.empty_catalogue("ready", revision)
         entries = self.read_entries()
         self.read_clients(entries)
         if self.stray:
@@ -648,9 +673,14 @@ class _PackReader:
         catalogue.report = PackReport(str(self.root), "ready", revision, digest.hexdigest()[:12], tuple(sorted(self.left_out)), self.problem_lines(), tuple(catalogue._pictures))
         return catalogue
 
+    def empty_catalogue(self, state, revision):
+        catalogue = ServiceCatalog([], (), verification=self.verification)
+        catalogue.report = PackReport(str(self.root), state, revision, problems=self.problem_lines())
+        return catalogue
+
     def problem_lines(self):
-        order = {"": 0, "pack.json": 1, "services": 2, "clients": 3, "pictures": 4}
-        return tuple(text for _, text in sorted(self.problems, key=lambda entry: (order.get(entry[0].split("/", 1)[0], 0), entry[0])))
+        order = {"": 0, "pack.json": 1, "connections.json": 2, "services": 3, "clients": 4, "pictures": 5}
+        return tuple(text for _, text in sorted(self.problems, key=lambda entry: (order.get(entry[0].removeprefix("connections/").split("/", 1)[0], 0), entry[0])))
 
 
 class _LinkField:
@@ -683,6 +713,8 @@ def pack_summary(catalogue):
     problem_count = _count(len(report.problems), "problem")
     if report.state == "unreadable":
         return f"{prefix}unreadable; {problem_count}"
+    if report.digest is None:
+        return f"{prefix}no services, revision {report.revision or 'unset'}; {problem_count}"
     entries = catalogue.valid_entries()
     awaiting = sum(not entry.verified for entry in entries)
     offered = len(catalogue.entries())
@@ -692,7 +724,7 @@ def pack_summary(catalogue):
     guides = sum(client.guide is not None for client in catalogue._clients.values())
     picture_count = _count(len(report.pictures), "picture")
     return (
-        f"{prefix}format 1, revision {report.revision or 'unset'}, sha256 {report.digest}; "
+        f"{prefix}connections.json format 1, revision {report.revision or 'unset'}, sha256 {report.digest}; "
         f"{_count(len(entries) + len(report.left_out), 'service')}: {offered_summary}, {len(report.left_out)} left out; "
         f"{_count(guides, 'guide')}; {picture_count}; {problem_count}"
     )

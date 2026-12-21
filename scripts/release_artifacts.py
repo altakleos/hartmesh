@@ -28,7 +28,7 @@ from release_acceptance import (
 )
 
 COMPONENT_INPUTS = {
-    "backend": ("backend", "skills/public", ".dockerignore"),
+    "backend": ("backend", "deploy/compose/gateway/render_config.py", "skills/public", ".dockerignore"),
     "frontend": ("frontend-hm", ".dockerignore"),
     "provisioner": ("docker/provisioner",),
     "sandbox": ("docker/sandbox",),

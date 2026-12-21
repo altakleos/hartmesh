@@ -14,19 +14,19 @@ def test_report_lists_removals_endpoint_and_key_name_changes(tmp_path, capsys):
     candidate = tmp_path / "candidate"
     shutil.copytree(EXAMPLE, previous)
     shutil.copytree(EXAMPLE, candidate)
-    (candidate / "services/sample-notes.json").unlink()
-    mail = candidate / "services/sample-mail.json"
+    (candidate / "connections/services/sample-notes.json").unlink()
+    mail = candidate / "connections/services/sample-mail.json"
     value = json.loads(mail.read_text(encoding="utf-8"))
     value["mcp_url"] = "https://new-mail.example.com/mcp"
     mail.write_text(json.dumps(value), encoding="utf-8")
-    pay = candidate / "services/sample-pay.json"
+    pay = candidate / "connections/services/sample-pay.json"
     value = json.loads(pay.read_text(encoding="utf-8"))
     value["key_fields"][0]["name"] = "secret_key"
     help_text = value["display"]["key_help"]
     help_text["secret_key"] = help_text.pop("api_key")
     pay.write_text(json.dumps(value), encoding="utf-8")
     notes = tmp_path / "changes.md"
-    notes.write_text("Remove sample-notes.\n", encoding="utf-8")
+    notes.write_text("Remove sample-notes. Adjust sample-mail and sample-pay.\n", encoding="utf-8")
 
     assert main([str(candidate), "--name-today", "Example Assist", "--previous", str(previous), "--notes", str(notes)]) == 0
     report = capsys.readouterr().out
@@ -46,7 +46,7 @@ def test_report_accepts_an_explicit_earlier_format(tmp_path, capsys):
     from app.connections.pack_report import main
 
     legacy = tmp_path / "catalogue.json"
-    value = json.loads((EXAMPLE / "services/sample-mail.json").read_text(encoding="utf-8"))
+    value = json.loads((EXAMPLE / "connections/services/sample-mail.json").read_text(encoding="utf-8"))
     value.pop("display")
     value.pop("omitted")  # The earlier format predates this field too.
     value["icon"] = "mail"

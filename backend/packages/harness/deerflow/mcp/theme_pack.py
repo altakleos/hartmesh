@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import re
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -220,9 +219,7 @@ def load_themes(path):
         if not root.is_dir():
             return result
         with suppress(_Problem):
-            label = pack.read_json("pack.json").get("revision")
-            if isinstance(label, str) and re.fullmatch("[a-zA-Z0-9_.-]{1,40}", label):
-                result.revision = label
+            result.revision = pack.revision()
         _Catalogue(result, root).load()
     except _Problem as problem:
         result.state = "unreadable"

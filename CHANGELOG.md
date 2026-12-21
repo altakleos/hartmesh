@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Operator upgrade
+
+- Upgrade the application and move the catalogue to `operator/product/connections/` together. Roll both back together. The previous version reports the new pack as unreadable. Either mismatch makes saved services unavailable.
+
 ### Service requests
 
 - Connected services can request confirmation in chat. Only the person who requested the action can answer. A chat also reports when a service blocks an action or omits results.

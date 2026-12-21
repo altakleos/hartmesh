@@ -40,7 +40,7 @@ def test_rehearsal_reads_the_candidate_pack_from_the_selected_revision(tmp_path)
     assert release_pack(older, tmp_path, extracted) is None
     selected = release_pack(candidate, tmp_path, extracted)
     assert (extracted / "pack.json").read_bytes() == (EXAMPLE_PACK / "pack.json").read_bytes()
-    assert {entry.id for entry in selected.valid_entries()} == {file.stem for file in (EXAMPLE_PACK / "services").glob("*.json")}
+    assert {entry.id for entry in selected.valid_entries()} == {file.stem for file in (EXAMPLE_PACK / "connections" / "services").glob("*.json")}
     for revision in (missing, "unavailable-commit"):
         with pytest.raises(subprocess.CalledProcessError):
             release_pack(revision, tmp_path, extracted)
@@ -59,7 +59,7 @@ def test_signed_default_profile_uses_release_dates_and_real_reader_projections(i
 
     path = tmp_path / "pack"
     shutil.copytree(EXAMPLE_PACK, path)
-    for file in (path / "services").glob("*.json"):
+    for file in (path / "connections" / "services").glob("*.json"):
         entry = json.loads(file.read_text(encoding="utf-8"))
         entry["verified"] = verified if entry["id"] == "sample-notes" else None
         file.write_text(json.dumps(entry), encoding="utf-8")
