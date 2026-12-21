@@ -227,9 +227,10 @@ async def _test(dest, key, names, send):
     Returns the results in the order of *names*.
     """
     gate = asyncio.Semaphore(AT_ONCE)
-    found = {}
+    # A saved key can have several named rows for the same model ID.
+    found = [None] * len(names)
 
-    async def one(name):
+    async def one(index, name):
         async with gate:
             try:
                 await dest.test(key, name)
@@ -239,22 +240,22 @@ async def _test(dest, key, names, send):
             except Exception as exc:  # noqa: BLE001 - a fault of one test is that model's, never another's
                 logger.warning("company keys: a model's test failed (%s)", type(exc).__name__)
                 result = _failed(name, "no_answer")
-        found[name] = result
+        found[index] = result
         send(result)
 
-    tests = [asyncio.create_task(one(name)) for name in names]
+    tests = [asyncio.create_task(one(index, name)) for index, name in enumerate(names)]
     try:
         if tests:
             await asyncio.wait(tests, timeout=TEST_WINDOW)
     finally:
         for test in tests:
             test.cancel()
-    await asyncio.gather(*tests, return_exceptions=True)
-    for name in names:
-        if name not in found:
-            found[name] = _failed(name, "timeout")
-            send(found[name])
-    return [found[name] for name in names]
+        await asyncio.gather(*tests, return_exceptions=True)
+    for index, name in enumerate(names):
+        if found[index] is None:
+            found[index] = _failed(name, "timeout")
+            send(found[index])
+    return found
 
 
 def _lines(work):

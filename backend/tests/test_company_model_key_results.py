@@ -17,7 +17,7 @@ import test_provider_keys_routes as provider_routes
 from test_company_model_keys import ADD, IDS, KEY, NOTE, ROOT
 
 from app.gateway.provider_keys import company, discovery
-from app.gateway.provider_keys.discovery import MESSAGES, Destination, ProbeError
+from app.gateway.provider_keys.discovery import MESSAGES, Destination, ProbeError, address
 from app.gateway.routers import company_model_keys as api
 from deerflow.config.model_provider_catalog import Provider, load_providers
 from deerflow.persistence.engine import get_session_factory
@@ -305,6 +305,55 @@ def test_replacing_and_choosing_models_send_lines_too(admin, monkeypatch):
     assert sorted(line["id"] for line in each) == ["a", "b"]
     assert last["replaced"] is True and last["id"] == added
     assert admin.get(ROOT).json()["keys"][0]["last_four"] == "5678"
+
+
+@pytest.mark.parametrize("second", ["not_now", "timeout"])
+def test_replacement_reports_each_saved_row_with_the_same_model_id(admin, remote, monkeypatch, second):
+    actor = company.Actor("admin-1", "admin")
+    where = address(load_providers(None).providers["openai"].address)
+    entry = {"model": "gpt-4.1", "use": "langchain_openai:ChatOpenAI"}
+    rows = [{"id": "gpt-4.1", "name": name, "entry": entry, "place": place} for place, name in enumerate(("fast", "long"))]
+    key_id = asyncio.run(company.change(get_session_factory(), company.new_key("openai", where, actor, False), actor, "added", key=KEY, models=rows))
+    calls = []
+
+    async def probe(self, key, name):
+        calls.append(name)
+        if len(calls) == 2:
+            if second == "timeout":
+                await asyncio.Event().wait()
+            raise ProbeError("not_now")
+
+    monkeypatch.setattr(Destination, "test", probe)
+    monkeypatch.setattr(api, "TEST_WINDOW", 0.2)
+    *each, last = lines(admin.put(f"{ROOT}/{key_id}", json={"key": "another-key-for-testing-5678"}))
+    assert calls == ["gpt-4.1", "gpt-4.1"]
+    assert each == [{"id": "gpt-4.1", "ok": True}, {"id": "gpt-4.1", "ok": False, "code": second, "message": MESSAGES[second]}]
+    assert last == {"id": key_id, "replaced": True, "results": each}
+    assert admin.get(ROOT).json()["keys"][0]["last_four"] == "5678"
+
+
+@pytest.mark.asyncio
+async def test_cancelling_a_batch_waits_for_probe_cleanup(monkeypatch):
+    started = asyncio.Event()
+    closed = asyncio.Event()
+
+    async def probe(self, key, name):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)
+            closed.set()
+
+    monkeypatch.setattr(Destination, "test", probe)
+    sent = []
+    batch = asyncio.create_task(api._test(_destinations()["general"], KEY, IDS[:1], sent.append))
+    await asyncio.wait_for(started.wait(), 2)
+    batch.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await batch
+    assert closed.is_set()
+    assert sent == []
 
 
 def test_a_save_that_fails_at_the_end_is_said_in_the_last_line(admin, remote, tmp_path):
