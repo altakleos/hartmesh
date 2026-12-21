@@ -36,6 +36,35 @@
     ]
   },
   "verified": "2026-01-01",
+  "omitted": {
+    "field": "skipped.reasonCounts",
+    "reason": "reason",
+    "count": "count",
+    "reasons": {
+      "POLICY": {
+        "one": {
+          "en": "{vendor} held back 1 message under a company policy.",
+          "zh": "{vendor} 按公司策略保留了 1 封邮件，未提供。"
+        },
+        "other": {
+          "en": "{vendor} held back {n} messages under a company policy.",
+          "zh": "{vendor} 按公司策略保留了 {n} 封邮件，未提供。"
+        }
+      },
+      "FLAGGED": {
+        "en": "Messages {vendor} flagged as unwanted and held back: {n}.",
+        "zh": "被 {vendor} 标为不需要而保留、未提供的邮件：{n} 封。"
+      }
+    },
+    "other": {
+      "en": "{vendor} held back {n} messages.",
+      "zh": "{vendor} 保留了 {n} 封邮件，未提供。"
+    },
+    "admin": {
+      "en": "An administrator changes that policy in the {vendor} console.",
+      "zh": "管理员可在 {vendor} 控制台中更改该策略。"
+    }
+  },
   "display": {
     "category": "writing",
     "picture": "sample-mail.png",

@@ -112,6 +112,32 @@ server-admitted authority and keeps existing owner/account/instance fences.
 Bound names can collide across different server prefixes. Flatten discovery in
 enabled declaration order and warn when dropping a later duplicate; never
 publish two declarations whose bound names match.
+## Remote listings, calls and answers
+
+`remote_calls.py` lists and calls `http`/`sse` tools itself (stdio and durable
+task calls keep the library's path) as the innermost interceptor, after header
+interceptors. Each request's `params._meta` carries the agreed protocol version
+and the product's client name and release; `initialize` names the same client
+and declares no capability. A result without `content` converts. The library's
+schema check of structured results and its progress callback are gone. Tests
+faking the library client for a remote server use `support/mcp_fake_client.py`.
+
+The model reads text blocks first; structured content follows serialised,
+unless a text block decodes to the same value (`whole_answer_json`).
+`structured_content` stays in the artifact. Each answer logs a single INFO
+line on `deerflow.mcp.answer_shape` with types, counts and the key names the
+tool's `outputSchema` declares (no schema, no names; 2,000 characters):
+never a value, text, error message, address or data-chosen key.
+
+`service_answers.py` applies the pack's optional `omitted` (counted sentences
+per reason, English to the model, `service_notice` in the artifact) and client
+`blocked` rules (raises `ServiceBlocked` with the service's bounded text and
+the product's sentence). Members get "Ask an administrator…", administrators
+the pack's `admin` sentence. Coverage: `test_mcp_remote_meta.py`,
+`test_mcp_whole_answer.py`, `test_mcp_answer_shape_log.py`,
+`test_service_left_out_lines.py`, `test_service_block.py`,
+`test_service_pack_answer_fields.py`.
+
 ## Catalogue service connections
 
 The installed service pack pins addresses, scopes, connection kinds and tool limits.

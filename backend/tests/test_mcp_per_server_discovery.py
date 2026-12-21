@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 from langchain_core.tools import StructuredTool
+from support.mcp_fake_client import remote_discovery_through_fake_client  # noqa: F401 - fixture
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.mcp.oauth import get_initial_oauth_headers
@@ -21,6 +22,8 @@ from deerflow.mcp.tools import (
     get_mcp_tools,
     get_mcp_tools_by_server,
 )
+
+pytestmark = pytest.mark.usefixtures("remote_discovery_through_fake_client")
 
 
 def _tool(name: str) -> StructuredTool:

@@ -248,9 +248,11 @@ class ServiceEndpointStub(EndpointStub):
                 return Reply(200, {"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32021, "message": "MissingRequiredClientCapability", "data": {"requiredCapabilities": {"elicitation": {"form": {}}}}}})
             if name not in self.tools:
                 return Reply(200, {"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32602, "message": "Unknown tool"}})
+            if name in self.tool_answers:
+                return Reply(200, {"jsonrpc": "2.0", "id": message["id"], **self.tool_answers[name]})
             result = {"content": [{"type": "text", "text": self.tool_results.get(name, f"{self.profile}: {name}")}], "isError": False}
         else:
-            response = self._answer(message)
+            response = self._respond(message)
             return Reply(202) if response is None else Reply(200, response)
         return Reply(200, {"jsonrpc": "2.0", "id": message["id"], "result": result})
 

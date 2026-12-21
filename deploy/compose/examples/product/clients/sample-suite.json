@@ -38,5 +38,16 @@
       "en": "Disconnecting {service} here leaves the company's other {vendor} connection working. Whoever holds the {vendor} account can remove {product} there, which ends access to {services}.",
       "zh": "在此断开 {service} 后，公司的另一个 {vendor} 连接仍然可用。{vendor} 账号的持有人可以在那里移除 {product}，这会同时撤销对 {services} 的访问权限。"
     }
-  }
+  },
+  "blocked": {
+    "match": {
+      "text_starts": ["Request refused: apps are turned off for this account"],
+      "codes": [-32021]
+    },
+    "admin": {
+      "en": "An administrator can allow this in the {vendor} console, under Security and App access.",
+      "zh": "管理员可在 {vendor} 控制台的 Security 与 App access 中允许此操作。"
+    }
+  },
+  "approvals_address": "console.example.com/approvals"
 }

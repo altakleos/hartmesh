@@ -45,6 +45,7 @@ import {
   ServiceName,
   ServiceTile,
 } from "./parts";
+import { ApprovalsSentence } from "./service-notices";
 
 export function stateHelp(
   copy: Translations["connections"],
@@ -290,6 +291,9 @@ export function AccountRow({
         {sheet && message && <p role="status">{message}</p>}
       </div>
       {!sheet && message && <p role="status">{message}</p>}
+      {sheet && scope === "personal" && c?.state === "connected" && (
+        <ApprovalsSentence row={row} sentence="approvalsWindow" />
+      )}
       {sheet && c?.state === "connected" && <p>{copy.sheets.useInSynth}</p>}
       {sheet && c && (
         <div className="border-t pt-3">
@@ -313,6 +317,7 @@ export function AccountRow({
           onClose={close}
           onConfirm={start}
           error={error}
+          approvals
         />
       )}
       {dialog === "disconnect" && c && (
@@ -369,6 +374,9 @@ export function AccountRow({
                 : removalGuidance,
             )}
           </p>
+          {scope === "personal" && (
+            <ApprovalsSentence row={row} sentence="approvalsDisconnect" />
+          )}
           {error && <p role="alert">{error}</p>}
         </ActionDialog>
       )}

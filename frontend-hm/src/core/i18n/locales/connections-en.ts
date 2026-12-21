@@ -327,4 +327,19 @@ export const connectionsEn = {
   agent: {
     account: "Company account: {account}",
   },
+  answers: {
+    leftOutAskAdmin: "Ask an administrator if you need them.",
+    blockedTitle: "Blocked at {vendor}",
+    blockedBody:
+      "Your company's {vendor} administrator does not let {product} do this, so nothing was done.",
+    blockedAskAdmin: "Ask an administrator if you need it.",
+    approvalsWindow:
+      "What you chose to always allow at {vendor} is kept there for 90 days. To see it or take it back, open {address} and choose Permissions.",
+    approvalsDisconnect:
+      "What you chose to always allow stays at {vendor} until you remove it at {address}, or for 90 days.",
+    companyActs:
+      "Every synth whose owner switches it on acts as this account, also when nobody is watching.",
+    approvalsCompany:
+      "{vendor} may ask whoever asked to approve an action first, such as sending mail, each time. When nobody is watching, such an action is not done.",
+  },
 };

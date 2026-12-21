@@ -58,6 +58,7 @@ import { cn, externalLinkClass } from "@/lib/utils";
 import { useArtifacts } from "../artifacts";
 import { useMaybeBrowserView } from "../browser-view";
 import { ReconnectCards } from "../connections/reconnect-cards";
+import { ServiceBlockCards } from "../connections/service-notices";
 import { SuggestedConnection } from "../connections/suggested-connection";
 import { FlipDisplay } from "../flip-display";
 import { Tooltip } from "../tooltip";
@@ -600,6 +601,7 @@ function MessageGroupComponent({
         <NetworkDenials hosts={[...toolData.networkDenied.keys()]} />
       )}
       {cards.length > 0 && <ReconnectCards cards={cards} />}
+      <ServiceBlockCards messages={messages} />
       {threadId &&
         Array.from(suggestions.values(), (card) => (
           <SuggestedConnection

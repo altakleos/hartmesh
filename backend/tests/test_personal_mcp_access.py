@@ -10,6 +10,7 @@ from _storage_spaces_test_support import create_synth_tables
 from langchain_core.tools import StructuredTool, ToolException
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from support.mcp_fake_client import remote_discovery_through_fake_client  # noqa: F401 - fixture
 
 from app.gateway import personal_mcp_access as gateway_access
 from app.gateway.auth.local_provider import LocalAuthProvider
@@ -61,6 +62,7 @@ def privileged_definition(kind):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("remote_discovery_through_fake_client")
 @pytest.mark.parametrize("kind", ["http", "sse", "stdio", "legacy", "oauth"])
 @pytest.mark.parametrize("revocation", ["demote", "delete", "lookup_failure", "disable", "release"])
 async def test_revocation_blocks_discovery_existing_tools_and_cached_durable_calls(accounts, monkeypatch, kind, revocation):

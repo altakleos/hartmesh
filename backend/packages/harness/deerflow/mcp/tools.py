@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import re
@@ -24,6 +25,8 @@ from deerflow.mcp.client import build_servers_config
 from deerflow.mcp.headers import apply_header_overrides
 from deerflow.mcp.interceptors import build_mcp_tool_interceptors, compose_tool_interceptors
 from deerflow.mcp.oauth import OAuthTokenManager, build_oauth_tool_interceptor, get_initial_oauth_headers
+from deerflow.mcp.remote_calls import REMOTE_TRANSPORTS, list_remote_tools, remote_call_interceptor, whole_answer_json
+from deerflow.mcp.service_answers import answer_rules_tool
 from deerflow.mcp.session_pool import (
     MCPPoolDomain,
     MCPSessionPool,
@@ -580,7 +583,6 @@ def _convert_call_tool_result(
 
     # Convert MCP content blocks to LangChain content blocks.
     lc_content = []
-    empty_resource_notice_count = 0
     resource_links: list[dict[str, Any]] = []
     is_error = bool(call_tool_result.isError)
     # Empty binary payloads cannot become LangChain blocks (``create_file_block``
@@ -648,7 +650,6 @@ def _convert_call_tool_result(
                         empty_binary_shapes.append(f"{kind} ({mime or 'application/octet-stream'})")
                     else:
                         lc_content.append(create_text_block(text=f"Empty resource ({mime or 'application/octet-stream'})."))
-                        empty_resource_notice_count += 1
                     continue
                 if mime and mime.startswith("image/"):
                     lc_content.append(create_image_block(base64=res.blob, mime_type=mime))
@@ -688,8 +689,11 @@ def _convert_call_tool_result(
     if call_tool_result.structuredContent is not None:
         structured_content = call_tool_result.structuredContent
         artifact = {"structured_content": structured_content}
-        # Generated notices must not suppress the structured-only result.
-        if len(lc_content) == empty_resource_notice_count:
+        # Nothing is withheld from the model: structured content is appended
+        # after the text unless a text block repeats it. Compared before any
+        # path rewriting, on the server's own text.
+        texts = [item.text for item in call_tool_result.content if isinstance(item, TextContent)]
+        if whole_answer_json(texts, structured_content) is not None:
             projected = _resolve_structured_paths(structured_content) if thread_id is not None and user_id is not None else structured_content
             lc_content.append(create_text_block(text=json.dumps(projected, ensure_ascii=False)))
     if resource_links:
@@ -698,25 +702,6 @@ def _convert_call_tool_result(
         artifact["resource_links"] = resource_links
 
     return lc_content, artifact
-
-
-async def _structured_only_text_interceptor(request: Any, handler: Callable[[Any], Any]) -> Any:
-    """Add the JSON text fallback to a remote structured-only result.
-
-    HTTP and SSE tools use the adapter's conversion, which keeps
-    ``structuredContent`` only in the artifact, so a successful result with an
-    empty ``content`` list would reach the model as an empty tool result. This
-    gives it the same JSON text block that ``_convert_call_tool_result`` adds
-    for stdio. The block is part of the stored ``ToolMessage``, so the tool
-    output budget applies to it as it does to any other result.
-    """
-    from mcp.types import CallToolResult, TextContent
-
-    result = await handler(request)
-    if isinstance(result, CallToolResult) and not result.isError and not result.content and result.structuredContent is not None:
-        text = json.dumps(result.structuredContent, ensure_ascii=False)
-        return result.model_copy(update={"content": [TextContent(type="text", text=text)]})
-    return result
 
 
 def _resolve_session_init_timeout(server_cfg: Any) -> float | None:
@@ -1176,6 +1161,8 @@ class _PreparedServerClient:
     tool_interceptors: list[Any]
     tool_name_prefix: bool
     session_init_timeout: float | None
+    server_kind: str = "address"
+    remote_send: Any = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1215,9 +1202,18 @@ def _prepare_server_client(
         resolver=resolve_variable,
         target_logger=logger,
     )
-    if transport != "stdio":
-        # Outermost, so it sees the result after every other interceptor.
-        tool_interceptors = [_structured_only_text_interceptor, *tool_interceptors]
+    from deerflow.mcp.service_connections import StoredConnectionDefinition, prepare_service_client
+
+    server_kind = "address"
+    omitted: Callable[[], Any] = lambda: None  # noqa: E731
+    if isinstance(server_cfg, StoredConnectionDefinition):
+        service_id = server_cfg.service_connection["service_id"]
+        server_kind = f"catalogue:{service_id}"
+
+        def omitted() -> Any:
+            entry = server_cfg.store_for_use().catalog.entry(service_id)
+            return entry.omitted if entry is not None else None
+
     if initial_oauth_header and transport in ("sse", "http"):
         # Case-insensitive write: a static header spelled 'authorization'
         # must be replaced, not joined on the wire by a second field.
@@ -1226,10 +1222,11 @@ def _prepare_server_client(
             {"Authorization": initial_oauth_header},
         )
 
-    from deerflow.mcp.service_connections import StoredConnectionDefinition, prepare_service_client
-
     if isinstance(server_cfg, StoredConnectionDefinition):
         prepare_service_client(server_cfg, connection)
+    # A remote server's tools end their interceptor chain here, so headers
+    # added further out are already in place; the product sends the call.
+    remote_send = remote_call_interceptor(connection, server=server_kind, init_timeout=session_init_timeout, omitted=omitted) if transport in REMOTE_TRANSPORTS else None
 
     client = client_cls(
         {server_name: connection},
@@ -1243,7 +1240,29 @@ def _prepare_server_client(
         tool_interceptors=tool_interceptors,
         tool_name_prefix=tool_name_prefix,
         session_init_timeout=session_init_timeout,
+        server_kind=server_kind,
+        remote_send=remote_send,
     )
+
+
+async def _list_remote_server_tools(prepared_client: _PreparedServerClient) -> list[BaseTool]:
+    """Discovery of a remote server through the product's own listing (``remote_calls``)."""
+    from langchain_mcp_adapters.tools import convert_mcp_tool_to_langchain_tool
+
+    send = prepared_client.remote_send
+    listed = await list_remote_tools(prepared_client.connection, server=prepared_client.server_kind)
+    return [
+        convert_mcp_tool_to_langchain_tool(
+            None,
+            tool,
+            connection=prepared_client.connection,
+            callbacks=getattr(prepared_client.client, "callbacks", None),
+            tool_interceptors=[*prepared_client.tool_interceptors, functools.partial(send, output_schema=tool.outputSchema)],
+            server_name=prepared_client.server_name,
+            tool_name_prefix=prepared_client.tool_name_prefix,
+        )
+        for tool in listed
+    ]
 
 
 async def _discover_server_tools(
@@ -1258,7 +1277,9 @@ async def _discover_server_tools(
     client = prepared_client.client
 
     try:
-        if prepared_client.tool_name_prefix:
+        if connection.get("transport") in REMOTE_TRANSPORTS:
+            discovery = _list_remote_server_tools(prepared_client)
+        elif prepared_client.tool_name_prefix:
             discovery = client.get_tools(server_name=server_name)
         else:
             discovery = load_mcp_tools_fn(
@@ -1375,6 +1396,8 @@ def _wrap_discovered_server_tools(
                     server_name,
                     transport,
                 )
+            if isinstance(server_cfg, StoredConnectionDefinition):
+                tool = answer_rules_tool(tool, server_cfg)
             current_server_tools.append(tool)
 
     if server_cfg is not None:

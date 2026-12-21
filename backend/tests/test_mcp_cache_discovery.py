@@ -30,6 +30,7 @@ import threading
 
 import pytest
 from langchain_core.tools import StructuredTool
+from support.mcp_fake_client import remote_discovery_through_fake_client  # noqa: F401 - fixture
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.mcp import cache as cache_module
@@ -257,7 +258,7 @@ _DISCOVERY_TRACKED_GLOBALS = (
 
 
 @pytest.fixture()
-def discovery_cache(tmp_path, monkeypatch):
+def discovery_cache(tmp_path, monkeypatch, remote_discovery_through_fake_client):  # noqa: F811
     """Isolate cache coordination state, ``_server_tool_cache`` and the pool singleton."""
     saved = {name: getattr(cache_module, name, _DISCOVERY_MISSING) for name in _DISCOVERY_TRACKED_GLOBALS}
     cache_module._mcp_tools_cache = None

@@ -10,7 +10,8 @@ from _agent_e2e_helpers import build_single_tool_call_model
 from langchain.agents import create_agent
 from langchain_core.messages import ToolMessage
 from langchain_mcp_adapters.tools import load_mcp_tools
-from mcp.types import CallToolResult, ListToolsResult, ResourceLink, TextContent, Tool
+from mcp.types import CallToolResult, ListToolsResult, ResourceLink, Tool
+from support.mcp_fake_client import FakeSessionCalls
 
 from deerflow.agents.middlewares.artifact_capture_middleware import ArtifactCaptureMiddleware
 from deerflow.agents.thread_state import ThreadState
@@ -56,7 +57,7 @@ async def test_resource_link_captured_by_agent_graph(transport, mime, suffix, mo
         expected = {**structured, "files": [{"path": virtual_path, "relative": virtual_path, "name": virtual_path}]}
     original_artifact = {"structured_content": deepcopy(structured)}
 
-    class Session:
+    class Session(FakeSessionCalls):
         async def initialize(self):
             pass
 
@@ -155,11 +156,11 @@ def _tool_text(message: ToolMessage) -> str:
 
 @pytest.mark.asyncio
 async def test_structured_only_result_is_budgeted_the_same_on_every_transport(monkeypatch, tmp_path, session_pool):
-    """HTTP gets the stdio JSON fallback before the tool output budget runs.
+    """HTTP gets the same JSON text as stdio before the tool output budget runs.
 
     The adapter keeps an HTTP result's ``structuredContent`` only in the
-    artifact. Without the fallback the stored content is empty, the budget
-    skips it, and the full JSON would only appear later at request time.
+    artifact. Without the product's whole answer the stored content is empty,
+    the budget skips it, and the full JSON would only appear later at request time.
     """
     from deerflow.agents.middlewares.tool_output_budget_middleware import ToolOutputBudgetMiddleware
     from deerflow.config.tool_output_config import ToolOutputConfig
@@ -167,7 +168,7 @@ async def test_structured_only_result_is_budgeted_the_same_on_every_transport(mo
 
     structured = {"rows": [{"id": index, "city": "杭州", "status": "approved"} for index in range(60)]}
 
-    class Session:
+    class Session(FakeSessionCalls):
         async def initialize(self):
             pass
 
@@ -209,22 +210,3 @@ async def test_structured_only_result_is_budgeted_the_same_on_every_transport(mo
     assert len(json.dumps(structured, ensure_ascii=False)) > 1000
     assert 0 < len(texts["stdio"]) <= 300
     assert texts["http"] == texts["stdio"]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "result",
-    [
-        CallToolResult(content=[], structuredContent={"status": "failed"}, isError=True),
-        CallToolResult(content=[TextContent(type="text", text="ok")], structuredContent={"status": "done"}),
-        CallToolResult(content=[]),
-    ],
-    ids=["error", "has-content", "no-structured-content"],
-)
-async def test_structured_text_fallback_leaves_other_results_unchanged(result):
-    from deerflow.mcp.tools import _structured_only_text_interceptor
-
-    async def handler(request):
-        return result
-
-    assert await _structured_only_text_interceptor(object(), handler) is result

@@ -7,9 +7,12 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
+from support.mcp_fake_client import remote_discovery_through_fake_client  # noqa: F401 - fixture
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.tools.mcp_metadata import MCP_TOOL_METADATA_KEY, MCP_TOOL_ROUTING_METADATA_KEY, get_mcp_routing, tag_mcp_routing, tag_mcp_tool
+
+pytestmark = pytest.mark.usefixtures("remote_discovery_through_fake_client")
 
 
 class _Args(BaseModel):

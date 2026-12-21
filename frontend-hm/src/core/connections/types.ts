@@ -68,6 +68,8 @@ export interface ServiceView extends ServiceMark {
   limit_notes?: Record<Scope | "shared_synth", Localized | null>;
   disconnect_note?: Record<Scope, Localized | null>;
   shared?: { vendor: string; services: string[] };
+  /** Host and path where the vendor keeps what a person chose to always allow. */
+  approvals_address?: string | null;
   status: "on" | "off" | "being-set-up" | "no-longer-offered";
   offered: { personal: "sign-in" | null; company: "sign-in" | "key" | null };
   limited: Record<Scope | "shared_synth", boolean>;

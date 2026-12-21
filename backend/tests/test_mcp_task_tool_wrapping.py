@@ -8,6 +8,7 @@ from langchain_core.tools import StructuredTool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 from pydantic import BaseModel
+from support.mcp_fake_client import remote_discovery_through_fake_client  # noqa: F401 - fixture
 
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
 from deerflow.mcp.tasks.runtime import (
@@ -16,6 +17,8 @@ from deerflow.mcp.tasks.runtime import (
     set_mcp_task_submitter,
 )
 from deerflow.mcp.tools import _configure_task_tools_for_server, get_mcp_tools
+
+pytestmark = pytest.mark.usefixtures("remote_discovery_through_fake_client")
 
 
 class _SubmitArgs(BaseModel):

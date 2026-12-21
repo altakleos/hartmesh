@@ -1,0 +1,79 @@
+import { describe, expect, it } from "@rstest/core";
+
+import {
+  blockNotices,
+  lastSentence,
+  leftOutNotices,
+  readServiceNotice,
+} from "@/core/connections/service-notices";
+
+const leftOut = (en: string, zh = "zh " + en) => ({
+  kind: "left_out",
+  service_id: "sample-mail",
+  vendor: "Sample Suite",
+  lines: [{ en, zh }],
+  admin: { en: "Admin sentence.", zh: "管理员句子。" },
+});
+const tool = (notice: unknown, id = Math.random().toString()) => ({
+  type: "tool",
+  id,
+  artifact: { service_notice: notice },
+});
+
+describe("service notices", () => {
+  it("reads only a well-formed notice", () => {
+    expect(readServiceNotice(tool(leftOut("One.")))?.lines).toEqual([
+      { en: "One.", zh: "zh One." },
+    ]);
+    for (const bad of [
+      { ...leftOut("x"), kind: "other" },
+      { ...leftOut("x"), lines: [{ en: "only english" }] },
+      { ...leftOut("x"), admin: "text" },
+      { ...leftOut("x"), service_id: 7 },
+      null,
+    ])
+      expect(readServiceNotice(tool(bad))).toBeNull();
+  });
+
+  it("puts a turn's left-out lines under its last answer only", () => {
+    const messages = [
+      { type: "human", id: "h1" },
+      { type: "ai", id: "a1" },
+      tool(leftOut("First.")),
+      { type: "ai", id: "a2" },
+      tool(leftOut("Second.")),
+      tool({ ...leftOut("Blocked."), kind: "blocked" }),
+      { type: "ai", id: "a3" },
+      { type: "human", id: "h2" },
+      { type: "ai", id: "a4" },
+    ];
+    expect(leftOutNotices(messages, "a1")).toEqual([]);
+    expect(leftOutNotices(messages, "a2")).toEqual([]);
+    expect(leftOutNotices(messages, "a3").map((n) => n.lines[0]!.en)).toEqual([
+      "First.",
+      "Second.",
+    ]);
+    expect(leftOutNotices(messages, "a4")).toEqual([]);
+    expect(leftOutNotices(messages, undefined)).toEqual([]);
+  });
+
+  it("keeps one block card per service, the latest", () => {
+    const first = { ...leftOut("x"), kind: "blocked", lines: [] };
+    const later = { ...first, vendor: "Later" };
+    expect(
+      blockNotices([tool(first), tool(leftOut("y")), tool(later)]).map(
+        (n) => n.vendor,
+      ),
+    ).toEqual(["Later"]);
+  });
+
+  it("ends with the administrator's sentence only for an administrator", () => {
+    const notice = readServiceNotice(tool(leftOut("x")))!;
+    expect(lastSentence(notice, false, "en", "Ask.")).toBe("Ask.");
+    expect(lastSentence(notice, true, "zh", "Ask.")).toBe("管理员句子。");
+    expect(lastSentence(notice, null, "en", "Ask.")).toBeNull();
+    expect(
+      lastSentence({ ...notice, admin: null }, true, "en", "Ask."),
+    ).toBeNull();
+  });
+});

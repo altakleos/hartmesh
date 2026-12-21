@@ -25,8 +25,7 @@ Service roles and ports: [root service topology](../AGENTS.md#service-topology).
 - Scheduled-task lifecycle, recovery and queue timeout: [persistence guide](packages/harness/deerflow/persistence/AGENTS.md#scheduled-task-lifecycle).
 - `POST /api/scheduled-tasks/preview-cron` requires authenticated `threads:read`. Capture the optional aware reference once. Run bounded previews with the shared DST-aware scheduler calculator in `asyncio.to_thread`. Return UTC and offset-bearing local times without opening stores, reserving or dispatching runs.
 - Gateway edits `extensions_config.json`. Compose mounts it writable and `config.yaml` read-only. Helm seeds a writable home-volume copy. Hold `extensions_config_write_lock` and the sidecar `extensions_config_file_lock` across read-modify-write. `atomic_write_extensions_config` replaces a temp file. Only mount-point `EBUSY` allows an in-place overwrite that can truncate on crash. Warn once per target and propagate other errors. `get_extensions_config()` checks file signatures. See [config caching](packages/harness/deerflow/config/AGENTS.md) and the Compose, Helm and atomic-write tests under `tests/`.
-- MCP cache reset scope and discovery fencing: [MCP guide](packages/harness/deerflow/mcp/AGENTS.md).
-- Read `DEER_FLOW_TENANT_WRITTEN_ENDPOINTS` and `DEER_FLOW_PRIVATE_ENDPOINTS` only through `deerflow.community.endpoint_policy`; rules: [MCP guide](packages/harness/deerflow/mcp/AGENTS.md).
+- [MCP guide](packages/harness/deerflow/mcp/AGENTS.md): cache reset scope, discovery fencing, endpoint rules, "Remote listings, calls and answers". Read `DEER_FLOW_TENANT_WRITTEN_ENDPOINTS` and `DEER_FLOW_PRIVATE_ENDPOINTS` only through `deerflow.community.endpoint_policy`.
 
 **Layout:** [Repository map](../AGENTS.md#repository-map). Tests: `tests/`;
 docs: `docs/`; benchmarks: `scripts/benchmark/`. Read module-local `AGENTS.md`

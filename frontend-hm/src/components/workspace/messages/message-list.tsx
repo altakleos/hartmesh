@@ -123,6 +123,7 @@ import { cn } from "@/lib/utils";
 import { ArtifactFileList } from "../artifacts/artifact-file-list";
 import { ReportReplyFiles } from "../artifacts/report-cards";
 import { useMaybeBrowserView } from "../browser-view";
+import { ServiceNoticeMessages } from "../connections/service-notices";
 import { CopyButton } from "../copy-button";
 import { useMaybeSidecar } from "../sidecar/context";
 import { Tooltip } from "../tooltip";
@@ -1562,7 +1563,7 @@ export function MessageList({
     );
   };
   return (
-    <>
+    <ServiceNoticeMessages messages={messages}>
       <Conversation
         className={cn("flex size-full flex-col justify-center", className)}
         data-testid={testId}
@@ -2115,6 +2116,6 @@ export function MessageList({
           </Button>
         </div>
       )}
-    </>
+    </ServiceNoticeMessages>
   );
 }

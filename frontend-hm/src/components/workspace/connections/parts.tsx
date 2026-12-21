@@ -249,14 +249,21 @@ export function CompanyWarning({
   error,
   onConfirm,
   onClose,
+  approvals = false,
 }: {
   row: ServiceView;
   busy: boolean;
   error: string;
   onConfirm: () => void;
   onClose: () => void;
+  /** Say that the vendor may ask for approval, where the pack says it keeps approvals. */
+  approvals?: boolean;
 }) {
   const { copy, fmt } = useConnectionCopy(row.name);
+  const agents =
+    approvals && row.approvals_address
+      ? [copy.answers.companyActs, copy.answers.approvalsCompany]
+      : [copy.company.warnAgents];
   return (
     <ActionDialog
       title={fmt(copy.company.warnTitle)}
@@ -265,13 +272,13 @@ export function CompanyWarning({
       onClose={onClose}
       busy={busy}
     >
-      {[
-        copy.company.warnEveryone,
-        copy.company.warnAgents,
-        copy.company.warnAccount,
-      ].map((line) => (
-        <p key={line}>{fmt(line)}</p>
-      ))}
+      {[copy.company.warnEveryone, ...agents, copy.company.warnAccount].map(
+        (line) => (
+          <p key={line}>
+            {fmt(line, { vendor: row.shared?.vendor ?? row.name })}
+          </p>
+        ),
+      )}
       <ServiceLimit row={row} scope="company" />
       {error && <p role="alert">{error}</p>}
     </ActionDialog>

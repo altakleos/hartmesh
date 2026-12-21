@@ -54,6 +54,7 @@ disconnect it. Administrators open service switches and company connections
 from the same section. Installation operators can supply the
 [service catalogue](deploy/compose/README.md#connections-by-sign-in) from disk.
 Services use the pictures, setup instructions and help supplied by the installation’s service catalogue.
+When a company's service leaves something out of an answer or its administrator blocks an action, the conversation says so under the answer; see [what a service leaves out and blocks](deploy/compose/README.md#what-a-service-leaves-out-and-blocks).
 
 The operator can install a common product name, browser icon and logos for light and dark backgrounds. See [installation identities](docs/RUNTIME_PRODUCT_IDENTITY.md).
 
