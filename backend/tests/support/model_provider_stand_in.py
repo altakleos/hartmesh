@@ -194,6 +194,10 @@ class ModelProviderStandIn:
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
+                # The next test may run on a new loop. Finish the socket on
+                # this loop instead of leaving it in an SDK connection pool.
+                if not any(name.lower() == "connection" for name in headers):
+                    self.send_header("Connection", "close")
                 for name, value in headers.items():
                     self.send_header(name, value)
                 self.end_headers()
