@@ -371,6 +371,21 @@ def test_voice_notes_take_no_key_from_a_model_switched_off(lists):  # noqa: F811
     assert voice.resolve_transcriber(openai) is None
 
 
+def test_the_features_route_says_no_voice_when_every_model_with_a_key_is_off(lists, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
+    from app.telegram_bots import router
+    from app.telegram_bots.config import TelegramBotsConfig
+
+    monkeypatch.setattr(router, "section_present", lambda config: True)
+    monkeypatch.setattr(router, "load_config", lambda config: TelegramBotsConfig(enabled=True, public_base_url="https://example.test", voice={"provider": "openai"}))
+    app = SimpleNamespace(state=SimpleNamespace(telegram_bots=SimpleNamespace(reason=lambda: None)))
+    hold(off=("large",))
+    assert router.telegram_feature(app, get_app_config()).voice == "available"
+    hold(off=ROWS)
+    assert router.telegram_feature(app, get_app_config()).voice == "unavailable"
+
+
 def test_the_embedded_client_follows_the_lists_without_a_database(lists, monkeypatch):  # noqa: F811
     """``DeerFlowClient`` sees ``NO_CHOICES`` and never opens a database: all listed rows, the lists' default first."""
     import sqlalchemy

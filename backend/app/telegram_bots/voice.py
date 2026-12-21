@@ -230,17 +230,21 @@ def _gemini_entry(entry: ModelConfig, class_name: str, config: TelegramBotsConfi
     return GeminiTranscriber(api_key=key, model=config.voice.gemini_model if config.voice.gemini_model is not None else entry.model)
 
 
+def voice_rows(app_config) -> list[ModelConfig]:
+    """The rows voice notes may take a key from: the lists' own, less those an administrator switched off.
+
+    A company key's entries, and the rows only a company key brings, never transcribe.
+    """
+    off = {info.name for info in app_config.row_infos() if info.off is not None}
+    return [entry for entry in app_config.listed_models() if entry.name not in off]
+
+
 def resolve_transcriber(config: TelegramBotsConfig, *, models: Sequence[ModelConfig] | None = None) -> Transcriber | None:
     """Qualify supplied models or a fresh snapshot; environment keys supply no credentials."""
     provider = config.voice.provider
     if provider == "off":
         return None
-    # The lists' own rows: a company key's entries, and the rows only a company
-    # key brings, never transcribe. Nor does a row an administrator switched off.
-    if models is None:
-        current = get_app_config()
-        off = {info.name for info in current.row_infos() if info.off is not None}
-        models = [entry for entry in current.listed_models() if entry.name not in off]
+    models = voice_rows(get_app_config()) if models is None else models
     if provider in {"auto", "openai"}:
         for entry in models:
             module, class_name = _class_path(entry.use)
