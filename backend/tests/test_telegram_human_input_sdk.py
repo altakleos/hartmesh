@@ -95,8 +95,8 @@ async def test_service_approval_links_to_the_originating_conversation_without_ch
         {
             "version": 1,
             "kind": "human_input_request",
-            "source": "service_question",
             "request_id": "b" * 32,
+            "source": "service_question",
             "tool_call_id": "call",
             "service_id": "records",
             "scope": "personal",

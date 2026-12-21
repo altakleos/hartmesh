@@ -16,8 +16,8 @@ def test_service_card_requires_a_matching_requester_and_valid_metadata(changes):
     card = {
         "kind": "human_input_request",
         "version": 1,
-        "source": "service_question",
         "request_id": "b" * 32,
+        "source": "service_question",
         "tool_call_id": "call",
         "service_id": None,
         "scope": "address",

@@ -1059,7 +1059,7 @@ class HumanInputs:
             )
             kinds = {button.get("kind") for line in controls for button in line if "url" not in button}
             actionable = [row for row in rows if row.kind in kinds]
-            # A link to the conversation has no callback to consume.
+            # URL buttons remain usable without a callback record.
             if kinds and (not actionable or all(row.consumed_at is not None for row in actionable)):
                 return False
             prompts = [row for row in rows if row.kind == "prompt"]
