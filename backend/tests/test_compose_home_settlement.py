@@ -13,7 +13,7 @@ import pytest
 if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_REQUIRE_BUNDLE_INSTANCES") != "1":
     pytest.skip("requires the hosted mounted bundle", allow_module_level=True)
 
-from _compose_recheck import bundle_interval, held_window, settlement_bound
+from _compose_recheck import bundle_interval, held_window, restart_eligibility, settlement_bound
 from test_compose_instance_acceptance import (
     MARKER,
     await_attempt,
@@ -125,8 +125,7 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
         compose.run("kill", "-s", "KILL", "gateway")
         assert workspace(compose, context)[0] == identity
         compose.run("up", "-d", "--wait", "--no-deps", "gateway", timeout=240)
-        # No pass runs while the Gateway is down, so the restart is not part of the passes' bound.
-        eligible = time.monotonic()
+        eligible = restart_eligibility(interval, cutoff=cutoff, ready=time.monotonic())
     if held:
         # Let two ordinary maintenance ticks pass with the assignment active.
         time.sleep(held_window(interval))

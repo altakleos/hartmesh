@@ -384,6 +384,10 @@ runs of the Compose lanes set 15, so a pass-bound wait is shorter, and push and
 scheduled runs keep 60. The mount retry and the pending backoff cap follow it. A
 rehearsal derives its waits and bounds from the interval (`backend/tests/_compose_recheck.py`),
 never from a number of seconds, and refuses to run if the Gateway reports another one.
+The full Home restart check measures from the interrupted write through settlement,
+including Gateway downtime, with a 150 s limit. Accelerated runs record the same
+elapsed time but allow 60 s for settlement after the Gateway is ready. Both Home
+and Shared receipts must match the lane's interval and two intervals plus 30 s.
 `app.gateway.storage_interval` is the one parser. Fixed timers do not follow it: the run lease
 (30 s plus 10 s grace) and the 120 s a Gateway start budgets.
 

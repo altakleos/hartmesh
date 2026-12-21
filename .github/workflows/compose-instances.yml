@@ -51,6 +51,7 @@ jobs:
     env:
       C: docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env
       EVIDENCE: ${{ github.workspace }}/bundle-evidence
+      EXPECTED_RECHECK_SECONDS: ${{ matrix.lane == 'full' && '60' || '15' }}
     steps:
       - uses: actions/checkout@v6
 
@@ -578,10 +579,14 @@ jobs:
           sudo python3 ../docker/acceptance/mounted_devices.py before-gateway > "$EVIDENCE/mounted-devices-before.json"
           PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m pytest tests/test_compose_shared_settlement.py \
             -q --tb=short --maxfail=1 --junitxml="$EVIDENCE/shared-settlement.xml"
-          jq -e --arg image "$BACKEND_REF" '.settlement_bound_seconds as $bound | .backend == $image and .pending_after == 0 and (.operations | length) == 2 and
+          jq -e --arg image "$BACKEND_REF" --argjson expected "$EXPECTED_RECHECK_SECONDS" '.settlement_bound_seconds as $bound |
+            .recheck_seconds == $expected and $bound == (2 * $expected + 30) and
+            .backend == $image and .pending_after == 0 and (.operations | length) == 2 and
             .operations[0].settled == "complete|host-reconciled" and .operations[1].settled == "failed|host-settled" and
             .operations[0].publication_order == "fact-before-name" and .operations[0].settlement_retained_publication_facts and
-            all(.operations[]; .reader_release_to_terminal_seconds >= 0 and .reader_release_to_terminal_seconds < $bound and .restart_to_terminal_seconds >= .reader_release_to_terminal_seconds) and
+            all(.operations[]; (.reader_release_to_terminal_seconds | type) == "number" and (.restart_to_terminal_seconds | type) == "number" and
+              .reader_release_to_terminal_seconds >= 0 and .reader_release_to_terminal_seconds < $bound and .restart_to_terminal_seconds >= .reader_release_to_terminal_seconds) and
+            (.subsequent_remove_seconds | type) == "number" and (.subsequent_publish_seconds | type) == "number" and
             .subsequent_remove_seconds >= 0 and .subsequent_publish_seconds >= 0 and
             .reader_retirement.container_absent and .reader_retirement.execution_after == "ready" and
             .operations[1].sibling_read_during_pending_removal and .operations[0].publication_id != .subsequent_publication' "$EVIDENCE/shared-settlement.json"
@@ -609,7 +614,12 @@ jobs:
             -q --tb=short --maxfail=1 --junitxml="$EVIDENCE/settlement.xml"
           test "$(grep -o '<testcase ' "$EVIDENCE/settlement.xml" | wc -l)" = "${#cases[@]}"
           for workload in $HOME_WORKLOADS; do
-            jq -e --arg image "$BACKEND_REF" --arg workload "$workload" '.backend == $image and .workload == $workload and .eligible_to_settlement_seconds < .settlement_bound_seconds' "$EVIDENCE/workspace-settlement-$workload.json"
+            jq -e --arg image "$BACKEND_REF" --arg workload "$workload" --argjson expected "$EXPECTED_RECHECK_SECONDS" '.backend == $image and .workload == $workload and
+              .recheck_seconds == $expected and .settlement_bound_seconds == (2 * $expected + 30) and
+              (.cutoff_to_settlement_seconds | type) == "number" and (.eligible_to_settlement_seconds | type) == "number" and
+              .cutoff_to_settlement_seconds >= .eligible_to_settlement_seconds and .eligible_to_settlement_seconds >= 0 and
+              ($workload != "restart" or $expected == 15 or .cutoff_to_settlement_seconds < .settlement_bound_seconds) and
+              .eligible_to_settlement_seconds < .settlement_bound_seconds' "$EVIDENCE/workspace-settlement-$workload.json"
           done
           if [ -e "$EVIDENCE/workspace-settlement-chat.json" ]; then
             jq -e '.active_chat.status == "success" and (.active_chat.run_id | length) > 0 and .active_chat.run_id != .run_id and .closure_reason == "outcome-uncertain"' "$EVIDENCE/workspace-settlement-chat.json"

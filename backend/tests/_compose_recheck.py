@@ -9,7 +9,7 @@ run keeps the production 60 s with the same proofs.
 import os
 from pathlib import Path
 
-from app.gateway.storage_interval import RECHECK_ENV, recheck_seconds
+from app.gateway.storage_interval import DEFAULT_RECHECK_SECONDS, RECHECK_ENV, recheck_seconds
 
 # A window of two intervals holds two pass starts; five seconds absorb passes that run a little long.
 HELD_MARGIN_SECONDS = 5
@@ -54,6 +54,11 @@ def held_window(interval: int | float) -> int | float:
 def settlement_bound(interval: int | float) -> int | float:
     """How long after a write becomes eligible its settlement may take."""
     return 2 * interval + SETTLEMENT_MARGIN_SECONDS
+
+
+def restart_eligibility(interval: int | float, *, cutoff: float, ready: float) -> float:
+    """Only accelerated runs give the Gateway a separate startup budget."""
+    return ready if interval < DEFAULT_RECHECK_SECONDS else cutoff
 
 
 def repair_wait(interval: int | float) -> int | float:

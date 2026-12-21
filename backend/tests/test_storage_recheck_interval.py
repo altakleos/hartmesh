@@ -101,7 +101,7 @@ def write_env(tmp_path, *lines):
 
 
 def test_a_rehearsal_reads_the_interval_from_the_bundle_env_file(tmp_path, monkeypatch):
-    base = ["HARTMESH_TENANT=ci", "HARTMESH_SYNTHS=5"]
+    base = ["HARTMESH_SYNTHS=5", "HARTMESH_COMPANY_STORAGE_GIB=1"]
     assert configured_interval(write_env(tmp_path, *base)) == 60
     assert configured_interval(tmp_path / "missing.env") == 60
     assert configured_interval(write_env(tmp_path, *base, f"{RECHECK_ENV}=15")) == 15
@@ -118,6 +118,13 @@ def test_the_waits_keep_their_meaning_at_both_intervals():
     # The production lane keeps every number it had: two intervals and 5 s, two intervals and 30 s, one interval and 40 s.
     assert (held_window(60), settlement_bound(60), repair_wait(60)) == (125, 150, 100)
     assert (held_window(15), settlement_bound(15), repair_wait(15)) == (35, 60, 55)
+
+
+def test_only_short_rehearsals_exclude_gateway_downtime_from_the_restart_clock():
+    from _compose_recheck import restart_eligibility
+
+    assert restart_eligibility(60, cutoff=10, ready=55) == 10
+    assert restart_eligibility(15, cutoff=10, ready=55) == 55
 
 
 def test_a_rehearsal_derives_only_from_the_interval_the_gateway_runs_at(tmp_path, monkeypatch):
