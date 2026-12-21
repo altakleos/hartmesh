@@ -155,6 +155,14 @@ def sentence(cls: str, model: str | None) -> str:
     return UNANSWERED
 
 
+_REJECTED = re.compile("[^\n]{1,200}".join(re.escape(part) for part in NOT_ACCEPTED.split("{model}")))
+
+
+def is_sentence(text: object) -> bool:
+    """Whether *text* is one of the sentences ``sentence`` writes."""
+    return isinstance(text, str) and (text == UNANSWERED or bool(_REJECTED.fullmatch(text)))
+
+
 def public_class(failure: Failure, deerflow: tuple[bool, str]) -> str:
     """The class of a failure, from its sign or, without one, from its status and DeerFlow's reading."""
     if failure.sign:
@@ -322,8 +330,11 @@ def person_view_of_run_events(events: Iterable[Any], app_config: Any) -> list[An
     becomes ``ERROR_TYPE``; content that is not one of ``CLASSES`` (an older row stored the error's own
     text, which can quote the key) becomes ``did_not_answer``, the class the journal records for a
     failure it cannot read. One marked ``administrators_only`` (the call moved on to another of that
-    model's keys) is left out: when that key answers, the reply is the model's own. Other events
-    pass as they are.
+    model's keys) is left out: when that key answers, the reply is the model's own. A subagent's
+    ``subagent.end`` keeps its error as ``person_view_of_subagent_error`` reads it, and a
+    ``subagent.step`` that is DeerFlow's failed-call message (``_unclassified_step``) reads as the
+    product's sentence. A message event's message
+    reads as ``person_view_of_messages`` gives it. Other events pass as they are.
     """
     names: dict[str, set[str]] = {}
     for entry in getattr(app_config, "models", None) or ():
@@ -333,6 +344,16 @@ def person_view_of_run_events(events: Iterable[Any], app_config: Any) -> list[An
             names.setdefault(model, set()).add(row)
     viewed = []
     for event in events:
+        if isinstance(event, dict) and event.get("event_type") == "run.error":
+            event = _person_view_of_run_error(event)
+        kind, content = (event.get("event_type"), event.get("content")) if isinstance(event, dict) else (None, None)
+        if isinstance(event, dict) and event.get("category") == "message":
+            # A whole message, as the thread's message routes give it.
+            event = {**event, "content": person_view_of_messages(content)}
+        if kind == "subagent.end" and isinstance(content, dict) and content.get("error") is not None:
+            event = {**event, "content": {**content, "error": person_view_of_subagent_error(content["error"], content.get("status"))}}
+        if kind == "subagent.step" and _unclassified_step(content):
+            event = {**event, "content": {**content, "text": UNANSWERED}}
         if isinstance(event, dict) and event.get("event_type") == "llm.error":
             content = event.get("content") if isinstance(event.get("content"), str) and event.get("content") in CLASSES else "did_not_answer"
             event = {**event, "content": content}
@@ -349,6 +370,117 @@ def person_view_of_run_events(events: Iterable[Any], app_config: Any) -> list[An
                 event["metadata"] = metadata
         viewed.append(event)
     return viewed
+
+
+# What a person reads of a run's error that the model handler did not write.
+RUN_FAILED = "run_failed"
+RUN_FAILURE_TYPE = "run_failure"
+
+
+def _person_view_of_run_error(event: dict) -> dict:
+    """A ``run.error`` as a person reads it: the model handler's own row as written, any other by fixed words.
+
+    The handler's row holds a class and the model its sentence names (``RUN_ERROR_TYPE``). Any
+    other holds ``str(error)`` and the error's class: a model error an earlier release let escape
+    the run kept the provider's words there, and an error of the code around a run still does.
+    """
+    stored = event.get("metadata")
+    if isinstance(stored, dict) and stored.get("error_type") == RUN_ERROR_TYPE and event.get("content") in CLASSES:
+        return event
+    return {**event, "content": RUN_FAILED, "metadata": {"error_type": RUN_FAILURE_TYPE}}
+
+
+# DeerFlow's own handler wrote a failure it could not classify as this, then the error's text.
+_UNCLASSIFIED_PREFIX = "LLM request failed:"
+# What a failed call's message carried of the error itself: the client's class and its text.
+_ERROR_OWN_FIELDS = frozenset({"error_detail", "error_type"})
+
+
+def person_view_of_messages(value: Any) -> Any:
+    """*value* (a message, a page of them, a state, wherever in it) as a person reads it; the stored rows are unchanged.
+
+    A message a failed call left (marked ``deerflow_error_fallback``) loses ``error_detail`` and
+    ``error_type``: an earlier release kept there the error's own text, which can quote a masked
+    key, and the client's class, which can name a company. Its mark and kind (``error_reason``,
+    ``error_model``) stay. A text that is DeerFlow's unclassified form, "LLM request failed: "
+    and the error's text, becomes the sentence of a call that did not answer, as the product
+    writes it now. A task's tool message for a subagent that did not complete, and the task
+    tool's progress event for one, keep the subagent's error as ``person_view_of_subagent_error``
+    reads it. Serialized messages, ``BaseMessage`` objects and the rows of a message page are
+    read; anything else is returned as it is.
+    """
+    if isinstance(value, list):
+        return [person_view_of_messages(item) for item in value]
+    if isinstance(value, dict):
+        extra = value.get("additional_kwargs")
+        if isinstance(extra, dict) and extra.get("deerflow_error_fallback") is True:
+            kept = {key: item for key, item in extra.items() if key not in _ERROR_OWN_FIELDS}
+            return {**value, "additional_kwargs": kept, "content": without_unclassified_text(value.get("content"))}
+        if isinstance(extra, dict) and value.get("type") == "tool" and extra.get(_SUBAGENT_ERROR) is not None:
+            return {**value, **_person_view_of_task_result(extra)}
+        if value.get("type") in _TASK_EVENT_STATUS and value.get("error") is not None:
+            return {**value, "error": person_view_of_subagent_error(value["error"], _TASK_EVENT_STATUS[value["type"]])}
+        return {key: person_view_of_messages(item) for key, item in value.items()}
+    extra = getattr(value, "additional_kwargs", None)
+    if isinstance(extra, dict) and extra.get("deerflow_error_fallback") is True and hasattr(value, "model_copy"):
+        kept = {key: item for key, item in extra.items() if key not in _ERROR_OWN_FIELDS}
+        return value.model_copy(update={"additional_kwargs": kept, "content": without_unclassified_text(value.content)})
+    if isinstance(extra, dict) and getattr(value, "type", None) == "tool" and extra.get(_SUBAGENT_ERROR) is not None and hasattr(value, "model_copy"):
+        return value.model_copy(update=_person_view_of_task_result(extra))
+    return value
+
+
+# ``status_contract.SUBAGENT_ERROR_KEY``; the task tool's progress events of a subagent that did not complete.
+_SUBAGENT_ERROR = "subagent_error"
+_TASK_EVENT_STATUS = {"task_failed": "failed", "task_cancelled": "cancelled", "task_timed_out": "timed_out"}
+
+
+def person_view_of_subagent_error(error: Any, status: Any = "failed") -> Any:
+    """A subagent's *error* as a person reads it: a sentence the product writes for a failed call as
+    written, any other text as the task tool's fixed words for *status* ("Task failed.").
+
+    The error is the subagent's own: its failed call's message (DeerFlow's unclassified form, the
+    provider's words in it, in an earlier release) or any other error's text, which the lead model
+    reads as stored.
+    """
+    if error is None or is_sentence(error):
+        return error
+    from deerflow.subagents.status_contract import format_subagent_result_message
+
+    return format_subagent_result_message(status if isinstance(status, str) else "failed", error=None)[1]
+
+
+def _person_view_of_task_result(extra: dict) -> dict:
+    """The content and ``additional_kwargs`` of a task's tool message, its error as a person reads it."""
+    from deerflow.subagents.status_contract import SUBAGENT_ERROR_KEY, SUBAGENT_STATUS_KEY, SUBAGENT_STOP_REASON_KEY, format_subagent_result_message
+
+    status = extra.get(SUBAGENT_STATUS_KEY)
+    error = person_view_of_subagent_error(extra[SUBAGENT_ERROR_KEY], status)
+    content, _ = format_subagent_result_message(status if isinstance(status, str) else "failed", error=error, stop_reason=extra.get(SUBAGENT_STOP_REASON_KEY))
+    return {"additional_kwargs": {**extra, SUBAGENT_ERROR_KEY: error}, "content": content}
+
+
+def _unclassified_step(step: Any) -> bool:
+    """Whether a subagent's step is the message DeerFlow's handler wrote for a failed call it could not classify.
+
+    A step keeps its message's text without the mark. That message was an answer with no tool calls
+    whose sole content was "LLM request failed: " and the error's text on one line; an answer that
+    quotes those words in any other shape is the model's own.
+    """
+    if not isinstance(step, dict) or step.get("kind") != "ai" or step.get("tool_calls") or step.get("truncated"):
+        return False
+    text = step.get("text")
+    return isinstance(text, str) and text.startswith(_UNCLASSIFIED_PREFIX) and len(text) > len(_UNCLASSIFIED_PREFIX) and "\n" not in text
+
+
+def without_unclassified_text(content: Any) -> Any:
+    """*content* of a message marked as a failed call's, DeerFlow's unclassified form read as the product's sentence."""
+    if isinstance(content, str):
+        return UNANSWERED if content.lstrip().startswith(_UNCLASSIFIED_PREFIX) else content
+    if isinstance(content, list):
+        # A text block in DeerFlow's unclassified form; other blocks are the model's own.
+        return [{**block, "text": UNANSWERED} if isinstance(block, dict) and isinstance(block.get("text"), str) and block["text"].lstrip().startswith(_UNCLASSIFIED_PREFIX) else block for block in content]
+    return content
 
 
 def model_call_failed_in(exc: BaseException) -> ModelCallFailed | None:

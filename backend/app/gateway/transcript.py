@@ -29,6 +29,7 @@ from app.gateway.deps import get_run_event_store, get_run_manager
 from app.gateway.services import build_checkpoint_state_accessor
 from app.gateway.thread_feed import feed_messages
 from deerflow.agent_instances.hidden_context import without_hidden_context
+from deerflow.models.call_failures import person_view_of_messages
 from deerflow.runtime import serialize_channel_values_for_api
 from deerflow.utils.messages import strip_injected_user_message_id_suffix
 from deerflow.utils.time import coerce_iso
@@ -145,11 +146,13 @@ def weave(feed: list[dict[str, Any]], checkpoint: list[dict[str, Any]]) -> list[
     return woven
 
 
-async def read_conversation(scope: Any, thread_id: str, record: dict[str, Any] | None, *, user_id: str | None, visible_runs: set[str] | None = None) -> Conversation | None:
+async def read_conversation(scope: Any, thread_id: str, record: dict[str, Any] | None, *, user_id: str | None, visible_runs: set[str] | None = None, administrator: bool = False) -> Conversation | None:
     """The conversation as the page draws it; ``None`` when nothing was recorded.
 
     ``scope`` needs only ``app``. ``record`` is the thread's row: its agent
     decides which graph reads the checkpoint, and its times head the transcript.
+    Failed model calls read as a person reads them (``person_view_of_messages``)
+    unless ``administrator``: an export or a snapshot travels to people.
     """
 
     def observe(run_id, message):
@@ -167,6 +170,8 @@ async def read_conversation(scope: Any, thread_id: str, record: dict[str, Any] |
         # A synth's thread: its memory and reminders are the model's, and an export is read by whoever the thread's people give it to.
         values = without_hidden_context(values)
         feed = without_hidden_context(feed)
+    if not administrator:
+        values, feed = person_view_of_messages(values), person_view_of_messages(feed)
     checkpoint = values.get("messages") if isinstance(values.get("messages"), list) else []
     messages = weave(feed, [message for message in checkpoint if isinstance(message, dict)])
     if not messages:

@@ -24,6 +24,8 @@ from sqlalchemy import func, select
 from app.gateway.agent_conversations import _authority
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_current_user
+from app.gateway.hidden_context import administrator_session
+from app.gateway.person_view_of_errors import person_view_of_run_error
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.config import get_app_config
 from deerflow.config.agents_config import list_custom_agents
@@ -469,7 +471,9 @@ async def console_runs(
     has_more = len(rows) > limit
     now = datetime.now(UTC)
     items: list[ConsoleRunItem] = []
+    administrator = administrator_session(request)
     for row, display_name in rows[:limit]:
+        error = person_view_of_run_error(row.error, administrator=administrator)
         created = _as_utc(row.created_at)
         updated = _as_utc(row.updated_at)
         if row.status in _ACTIVE_STATUSES:
@@ -497,7 +501,7 @@ async def console_runs(
                 total_tokens=row.total_tokens or 0,
                 message_count=row.message_count or 0,
                 cost=round(cost, 6) if cost is not None else None,
-                error=row.error[:_ERROR_EXCERPT_CHARS] if row.error else None,
+                error=error[:_ERROR_EXCERPT_CHARS] if error else None,
             )
         )
     return ConsoleRunsResponse(runs=items, has_more=has_more)

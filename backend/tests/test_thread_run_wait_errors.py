@@ -3,6 +3,7 @@
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -11,13 +12,16 @@ from _router_auth_helpers import make_authed_test_app
 from langgraph_sdk.client import LangGraphClient
 from support.run_start import reporting_reuse
 
+from app.gateway.auth.models import User
 from app.gateway.routers import thread_runs
+from deerflow.models.call_failures import UNANSWERED
 from deerflow.runtime import DisconnectMode, RunRecord, RunStatus
 from deerflow.runtime.stream_bridge.memory import MemoryStreamBridge
 
 
 @pytest_asyncio.fixture
-async def wait_client(monkeypatch):
+async def wait_client(monkeypatch, request):
+    role = getattr(request, "param", "admin")
     bridge = MemoryStreamBridge()
     record = RunRecord(
         run_id="current-run",
@@ -42,13 +46,13 @@ async def wait_client(monkeypatch):
 
     monkeypatch.setattr(thread_runs, "start_run_reporting_reuse", reporting_reuse(start_run))
     monkeypatch.setattr(thread_runs, "abuild_checkpoint_state_accessor", AsyncMock(return_value=(accessor, {})))
-    app = make_authed_test_app()
+    app = make_authed_test_app(user_factory=lambda: User(email=f"{role}@example.com", password_hash="x", system_role=role, id=uuid4()))
     app.include_router(thread_runs.router)
     app.state.stream_bridge = bridge
     app.state.run_manager = SimpleNamespace(get=AsyncMock(return_value=record))
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test/api") as http:
-        yield SimpleNamespace(client=LangGraphClient(http), http=http, record=record, snapshot=snapshot, accessor=accessor)
+        yield SimpleNamespace(client=LangGraphClient(http), http=http, record=record, snapshot=snapshot, accessor=accessor, role=role)
     if record.task is not None:
         await record.task
 
@@ -75,6 +79,67 @@ async def test_failed_wait_raises_through_real_sdk_without_reading_thread_head(w
     with pytest.raises(Exception, match="Current model initialization failed"):
         await state.client.runs.wait("thread-1", "lead_agent", input={"messages": []})
     state.accessor.aget.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wait_client", ["user"], indirect=True)
+@pytest.mark.parametrize("reused", [False, True], ids=["created", "reused"])
+async def test_a_person_waiting_reads_a_product_sentence_and_no_other_error(wait_client, reused):
+    """An earlier release kept a failed call's own text in the run's error; the code around a run still can."""
+    state = wait_client
+    state.record.status = RunStatus.error
+    state.record.idempotency_reused = reused
+    state.record.error = "LLM request failed: Error code: 401 - Incorrect API key provided: sk-proj-****abcd."
+
+    response = await state.client.runs.wait("thread-1", "lead_agent", input={"messages": []}, raise_error=False)
+    assert response["error"] is None and response["__error__"] == {"error": "RunError", "message": "Run failed."}
+    with pytest.raises(Exception, match=r"^RunError: Run failed\.$"):
+        await state.client.runs.wait("thread-1", "lead_agent", input={"messages": []})
+
+    state.record.error = UNANSWERED
+    response = await state.client.runs.wait("thread-1", "lead_agent", input={"messages": []}, raise_error=False)
+    assert response["error"] == UNANSWERED and response["__error__"]["message"] == UNANSWERED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wait_client", ["user", "admin"], indirect=True)
+async def test_a_run_another_worker_holds_gives_its_stored_error_as_the_session_reads_it(wait_client, monkeypatch):
+    """A run hydrated from the store, on a bridge this worker cannot watch, answers with its durable status."""
+    state = wait_client
+    words = "LLM request failed: Error code: 401 - Incorrect API key provided: sk-proj-****abcd."
+    state.record.store_only = True
+    store = SimpleNamespace(get=AsyncMock(return_value={"status": "error", "error": words, "stop_reason": None}))
+    monkeypatch.setattr(thread_runs, "_refresh_store_backed_run", _refresh_from(store))
+    administrator = state.role == "admin"
+
+    response = await state.client.runs.wait("thread-1", "lead_agent", input={"messages": []}, raise_error=False)
+
+    assert response["status"] == "error"
+    assert response["error"] == (words if administrator else None)
+    assert response["__error__"]["message"] == (words if administrator else "Run failed.")
+
+
+def _refresh_from(store):
+    real = thread_runs._refresh_store_backed_run
+
+    async def refresh(run_mgr, record):
+        return await real(SimpleNamespace(_store=store), record)
+
+    return refresh
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wait_client", ["user"], indirect=True)
+async def test_a_person_waiting_reads_the_step_limit_sentence(wait_client):
+    """Chat apps tell a step-limit stop from this message, as an owner's session reads it."""
+    state = wait_client
+    state.record.status = RunStatus.error
+    state.record.error = _STEP_LIMIT_ERROR
+    state.record.stop_reason = "recursion_capped"
+
+    response = await state.client.runs.wait("thread-1", "lead_agent", input={"messages": []}, raise_error=False)
+    assert response["error"] == _STEP_LIMIT_ERROR
+    assert response["__error__"] == {"error": "GraphRecursionError", "message": _STEP_LIMIT_ERROR}
 
 
 @pytest.mark.asyncio

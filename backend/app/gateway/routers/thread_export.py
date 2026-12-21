@@ -31,8 +31,9 @@ async def export_thread(thread_id: ThreadId, request: Request, export_format: Li
     record = await get_thread_store(request).get(thread_id)
     try:
         from app.gateway.agent_conversations import evidence_user_id
+        from app.gateway.hidden_context import administrator_session
 
-        conversation = await transcript.read_conversation(request, thread_id, record, user_id=await evidence_user_id(request, thread_id, await get_current_user(request)))
+        conversation = await transcript.read_conversation(request, thread_id, record, user_id=await evidence_user_id(request, thread_id, await get_current_user(request)), administrator=administrator_session(request))
     except _CHECKPOINT_MODE_ERRORS as exc:
         raise _checkpoint_mode_http_error(exc, thread_id) from exc
     except Exception:

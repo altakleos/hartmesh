@@ -214,5 +214,6 @@ async def test_notice_routes_are_owner_scoped_and_task_list_keeps_its_stored_sta
         assert (await second.get("/api/scheduled-tasks/notices")).json() == []
         (task,) = (await second.get("/api/scheduled-tasks")).json()
         assert task["status"] == "enabled"
-        assert task["latest_scheduled_run"] == {"status": "failed", "error": "Could not run.", "finished_at": (BASE + timedelta(hours=1)).isoformat()}
+        # An error the host did not write is its own text, which a person reads as none.
+        assert task["latest_scheduled_run"] == {"status": "failed", "error": None, "finished_at": (BASE + timedelta(hours=1)).isoformat()}
         assert "web_notice" not in task and "unrecorded_scheduled_failure" not in task
