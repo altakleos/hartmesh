@@ -507,9 +507,10 @@ class AppConfig(BaseModel):
     _addresses: dict[str, str] = PrivateAttr(default_factory=dict)
     _model_ids: dict[str, str] = PrivateAttr(default_factory=dict)
     # On a configuration keys are laid over: the held keys it was last laid
-    # under, the configuration itself, and the result, so each configuration
-    # in use keeps its own.
-    _company_merged: "tuple[Any, AppConfig, AppConfig] | None" = PrivateAttr(default=None)
+    # under, the configuration itself, the result, and the objects its fields
+    # held then, so each configuration in use keeps its own until one of its
+    # fields is replaced.
+    _company_merged: "tuple[Any, AppConfig, AppConfig, tuple[tuple[str, Any], ...]] | None" = PrivateAttr(default=None)
     _models_by_name: dict[str, ModelConfig] = PrivateAttr(default_factory=dict)
     _tools_by_name: dict[str, ToolConfig] = PrivateAttr(default_factory=dict)
     _tool_groups_by_name: dict[str, ToolGroupConfig] = PrivateAttr(default_factory=dict)

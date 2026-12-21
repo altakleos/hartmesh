@@ -160,8 +160,9 @@ def apply_company_keys(config: AppConfig) -> AppConfig:
     new snapshot is returned for every change, so a run
     keeps the one it started with. Each configuration keeps the last result
     built from it, so configurations in use side by side never undo each
-    other's. A merge that fails leaves the lists as they are, with an error
-    in the log, until what is held changes.
+    other's, and builds again once one of its fields is replaced. A merge
+    that fails leaves the lists as they are, with an error in the log, until
+    what is held or the configuration changes.
     """
     from deerflow.config.app_config import AppConfig
 
@@ -169,10 +170,12 @@ def apply_company_keys(config: AppConfig) -> AppConfig:
         return config
     base = config._company_base or config
     snapshot = _held
+    fields = _fields(base)
     cached = base._company_merged
     # A copy of a configuration carries its private fields: the result is
-    # this one's only when it was built from this very configuration.
-    if cached is not None and cached[0] is snapshot and cached[1] is base:
+    # this one's only when it was built from this very configuration, and
+    # only while that configuration still holds the objects it was built from.
+    if cached is not None and cached[0] is snapshot and cached[1] is base and _same(cached[3], fields):
         return cached[2]
     try:
         result = _merge(base, snapshot)
@@ -180,8 +183,18 @@ def apply_company_keys(config: AppConfig) -> AppConfig:
         # The error's type only: its text can quote an entry, key included.
         logger.error("The company's keys could not be added to the models of the lists (%s); the lists answer alone.", type(error).__name__)
         result = base
-    base._company_merged = (snapshot, base, result)
+    base._company_merged = (snapshot, base, result, fields)
     return result
+
+
+def _fields(config: AppConfig) -> tuple[tuple[str, Any], ...]:
+    """Every field of *config*, its extra ones included, with the object it holds now."""
+    return (*config.__dict__.items(), *(config.__pydantic_extra__ or {}).items())
+
+
+def _same(before: tuple[tuple[str, Any], ...], now: tuple[tuple[str, Any], ...]) -> bool:
+    """Whether each field still holds the very object it held: a field replaced in place is a change."""
+    return len(before) == len(now) and all(name == other and value is current for (name, value), (other, current) in zip(before, now, strict=True))
 
 
 def _may_stand_in(config: AppConfig, entry: str) -> bool:

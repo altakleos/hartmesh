@@ -234,3 +234,26 @@ def test_each_entry_knows_its_key_its_address_and_its_model(lists):
     assert config.address_of("bare") == "bare"
     assert config.model_id_of("first~co") == "model-first"
     assert config.model_id_of("bare") == "bare-model"
+
+
+def test_a_field_replaced_on_the_loaded_configuration_reaches_the_next_merge(lists, monkeypatch):
+    from deerflow.config.app_config import peek_loaded_app_config
+    from deerflow.config.authorization_config import AuthorizationConfig
+    from deerflow.config.company_keys import apply_company_keys
+
+    before = lists.configure(row("first", "FIRST_KEY"), row("second", "SECOND_KEY"))
+    loaded = peek_loaded_app_config()
+    assert before is not loaded and apply_company_keys(loaded) is before
+    revoked = AuthorizationConfig.model_validate({"enabled": True})
+    monkeypatch.setattr(loaded, "authorization", revoked)
+
+    after = apply_company_keys(loaded)
+    assert after.authorization is revoked
+    assert line(after, "first") == ["second"]
+    # A run that took the earlier snapshot keeps it.
+    assert before.authorization is not revoked
+    assert apply_company_keys(loaded) is after
+
+    # Rows replaced on it are merged again too.
+    monkeypatch.setattr(loaded, "models", loaded.models[:1])
+    assert [model.name for model in apply_company_keys(loaded).rows()] == ["first"]
