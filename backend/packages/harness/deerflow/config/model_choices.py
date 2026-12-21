@@ -160,17 +160,17 @@ def switches_of(rows: Sequence[tuple[str, Identity | None]], choices: Choices) -
     """
     by_name = dict(rows)
     found: dict[str, RowSwitch] = {}
-    following: dict[Identity, RowSwitch] = {}
+    by_model: dict[Identity, RowSwitch] = {}
     for switch in choices.switches.values():
         if _reaches(switch.name, switch.identity, by_name):
             found[switch.name] = switch
         elif switch.identity is not None:
-            latest = following.get(switch.identity)
+            latest = by_model.get(switch.identity)
             if latest is None or switch.at > latest.at:
-                following[switch.identity] = switch
+                by_model[switch.identity] = switch
     for name, identity in rows:
-        if name not in found and identity is not None and identity in following:
-            found[name] = following[identity]
+        if name not in found and identity is not None and identity in by_model:
+            found[name] = by_model[identity]
     return found
 
 
