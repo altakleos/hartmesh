@@ -375,18 +375,33 @@ def _note_ended(key: Any) -> None:
         _note_ends.pop(key, None)
 
 
-def target_of(config: Any, state: KeyState, purpose: CheckPurpose = "due") -> CheckTarget | None:
+def target_of(config: Any, state: KeyState, purpose: CheckPurpose = "due", states: States | None = None) -> CheckTarget | None:
     """The check of *state* in *config* (read with no state): for a key's, the first row it reaches; for a model's, that model through it.
 
-    None when the key reaches no row the list offers: then nothing is checked.
+    A key's check passes over a row whose model *states* (else those held)
+    hold in a state of its own through that key: a model no longer offered
+    would answer about itself, never about the key. When every row's model is
+    so held, the first row it reaches is checked. None when the key reaches
+    no row the list offers: then nothing is checked.
     """
+    held = held_states() if states is None else states
+    first: tuple[str, str] | None = None
     for row in config.rows():
         entry = config.entry_for(row.name, state.key)
         if entry is None or (state.model is not None and config.model_id_of(entry) != state.model):
             continue
-        seen = state.due_at if purpose == "due" else None
-        return CheckTarget(key=state.key, model=config.model_id_of(entry), entry=entry, row=row.name, purpose=purpose, kind=state.kind, config=config, seen=seen)
-    return None
+        first = first or (row.name, entry)
+        if state.model is None and (state.key, config.model_id_of(entry)) in held.by_subject:
+            continue
+        chosen = (row.name, entry)
+        break
+    else:
+        chosen = first
+    if chosen is None:
+        return None
+    row_name, entry = chosen
+    seen = state.due_at if purpose == "due" else None
+    return CheckTarget(key=state.key, model=config.model_id_of(entry), entry=entry, row=row_name, purpose=purpose, kind=state.kind, config=config, seen=seen)
 
 
 def target_of_key(config: Any, key: Any) -> CheckTarget | None:
@@ -407,7 +422,7 @@ def targets_asked(config: Any, state: KeyState, states: States) -> list[CheckTar
     a success there can close something; with nothing held, its answer is
     reported and nothing is recorded. Empty when *state*'s key serves no row.
     """
-    first = target_of(config, state, "asked")
+    first = target_of(config, state, "asked", states)
     if first is None or state.model is None:
         return [] if first is None else [first]
     found = [first]
@@ -447,7 +462,11 @@ def before_run(app_config: Any, row: str | None) -> Future[CheckOutcome] | None:
         if all(state is not None for state in found):
             for place, state in zip(places, found, strict=True):
                 if state.due_at <= now:
-                    waited = CheckTarget(key=state.key, model=base.model_id_of(place), entry=place, row=base.row_of(place) or place, purpose="due", kind=state.kind, config=base, seen=state.due_at)
+                    if state.model is None and (state.key, base.model_id_of(place)) in states.by_subject:
+                        # The key's own state, through a model held through that key: checked where it can tell.
+                        waited = target_of(base, state, states=states)
+                    else:
+                        waited = CheckTarget(key=state.key, model=base.model_id_of(place), entry=place, row=base.row_of(place) or place, purpose="due", kind=state.kind, config=base, seen=state.due_at)
                     break
     future = request_check(waited) if waited is not None else None
     for state in states.by_subject.values():

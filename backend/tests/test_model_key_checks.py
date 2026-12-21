@@ -224,6 +224,50 @@ def test_an_overdue_key_is_probed_on_its_earliest_row_while_the_run_proceeds(lis
     assert len(receiver.targets) == 1
 
 
+def test_a_keys_recheck_skips_a_row_whose_model_is_held_through_that_key(lists):  # noqa: F811
+    """A model held ``gone`` through the key would answer the probe about itself, never about the key."""
+    shared = KeyRef("provider", "SHARED_KEY")
+    lists.configure(row("first", "FIRST_KEY"), row("alpha", "SHARED_KEY"), row("beta", "SHARED_KEY"))
+    receiver = Receiver()
+    key_states.set_check_receiver(receiver)
+    config = seed(state(shared), state(shared, "gone", model="model-alpha", due_in=60))
+
+    assert key_states.before_run(config, "first") is None
+    (sent,) = receiver.targets
+    assert (sent.key, sent.row, sent.model, sent.kind) == (shared, "beta", "model-beta", "at_limit")
+    # So does an administrator's "Check again" on the key.
+    (asked,) = key_states.targets_asked(config.without_states(), state(shared), key_states.held_states())
+    assert (asked.row, asked.model) == ("beta", "model-beta")
+
+
+def test_a_run_waiting_on_a_keys_recheck_has_it_sent_through_a_model_not_held(lists):  # noqa: F811
+    shared = KeyRef("provider", "SHARED_KEY")
+    lists.configure(*(row(name, "SHARED_KEY") for name in ("r1", "r2", "r3")))
+    receiver = Receiver()
+    key_states.set_check_receiver(receiver)
+    config = seed(state(shared), state(shared, "gone", model="model-r1", due_in=60))
+
+    waiting = key_states.before_run(config, "r1")
+
+    assert waiting is not None
+    (sent,) = receiver.targets
+    assert (sent.row, sent.model, sent.kind, sent.purpose) == ("r2", "model-r2", "at_limit", "due")
+
+
+def test_a_key_whose_every_model_is_held_through_it_is_rechecked_on_its_first_row(lists):  # noqa: F811
+    """Nothing to skip to: the key's own state still needs a recheck, through its first row."""
+    shared = KeyRef("provider", "SHARED_KEY")
+    lists.configure(row("first", "FIRST_KEY"), row("alpha", "SHARED_KEY"))
+    receiver = Receiver()
+    key_states.set_check_receiver(receiver)
+    config = seed(state(shared), state(shared, "gone", model="model-alpha", due_in=60))
+
+    key_states.before_run(config, "first")
+
+    (sent,) = receiver.targets
+    assert (sent.row, sent.model, sent.kind) == ("alpha", "model-alpha", "at_limit")
+
+
 def test_a_per_model_entry_is_probed_on_its_own_model_and_key(lists):  # noqa: F811
     lists.configure(row("first", "FIRST_KEY"), row("alpha", "ALPHA_KEY"), row("beta", "BETA_KEY"))
     lists.hold(key("co", 1, "model-alpha", "model-beta"))
