@@ -1,6 +1,7 @@
 import { CheckIcon, LoaderCircleIcon, TriangleAlertIcon } from "lucide-react";
 import type { ReactNode, Ref } from "react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { Choice, Listing, Result } from "@/core/ai-models/keys";
@@ -20,6 +21,7 @@ export function ModelChoices({
   select,
   message,
   save,
+  edit,
 }: {
   listing: Listing;
   name: string;
@@ -29,6 +31,11 @@ export function ModelChoices({
   select: (ids: string[]) => void;
   message: ReactNode;
   save: () => void;
+  edit?: {
+    fresh: string[];
+    disabled: boolean;
+    untick: (choice: Choice, input: HTMLInputElement) => void;
+  };
 }) {
   const { copy, locale, provider, subject } = useKeyCopy();
   const visible = listing.models.filter((m) =>
@@ -61,17 +68,23 @@ export function ModelChoices({
                     <input
                       type="checkbox"
                       checked={checked.includes(m.id)}
+                      disabled={edit?.disabled}
                       onChange={(event) =>
-                        select(
-                          event.target.checked
-                            ? [...checked, m.id]
-                            : checked.filter((id) => id !== m.id),
-                        )
+                        edit && !event.target.checked
+                          ? edit.untick(m, event.currentTarget)
+                          : select(
+                              event.target.checked
+                                ? [...checked, m.id]
+                                : checked.filter((id) => id !== m.id),
+                            )
                       }
                     />
                     <ServiceTile name={title} {...m.logo} />
                     <span className="min-w-0 font-medium">
                       {title}
+                      {edit?.fresh.includes(m.id) && (
+                        <Badge className="ms-2">{copy.mark}</Badge>
+                      )}
                       {m.off && (
                         <span className="text-muted-foreground block text-xs">
                           {copy.off}
@@ -116,20 +129,24 @@ export function ModelChoices({
         {!visible.length && <p role="status">{copy.nomatch}</p>}
         {message}
       </div>
-      <p className="text-muted-foreground text-xs">
-        {fill(copy.cost, { name })}
-      </p>
+      {!edit && (
+        <p className="text-muted-foreground text-xs">
+          {fill(copy.cost, { name })}
+        </p>
+      )}
       {count > 100 && <p role="alert">{copy.tooMany}</p>}
       <Button
         className="h-auto w-full whitespace-normal"
-        disabled={!count || count > 100}
+        disabled={(edit?.disabled ?? !count) || count > 100}
         onClick={save}
       >
-        {count === 0
-          ? copy.add
-          : count === 1
-            ? copy.addOne
-            : fill(copy.addMany, { n: count })}
+        {edit
+          ? copy.done
+          : count === 0
+            ? copy.add
+            : count === 1
+              ? copy.addOne
+              : fill(copy.addMany, { n: count })}
       </Button>
     </>
   );

@@ -22,10 +22,13 @@ function useAdministrator() {
   return { administrator: user?.system_role === "admin", id: user?.id ?? null };
 }
 
-export function useAIModels() {
+export function useAIModels(editingKey = false) {
   const { administrator, id } = useAdministrator();
   return useQuery({
     queryKey: ["ai-models", id],
+    // Keep an open question tied to the version the reader saw.
+    refetchOnWindowFocus: !editingKey,
+    refetchOnReconnect: !editingKey,
     queryFn: async ({ signal }) => {
       const [models, keys] = await Promise.all([
         loadAIModels(signal),

@@ -1,6 +1,6 @@
 "use client";
 
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -20,9 +20,11 @@ export function Question({
   onConfirm,
   onClose,
   returnFocus,
+  destructive,
 }: {
   title: string;
-  body: string;
+  body: ReactNode;
+  destructive?: boolean;
   confirm?: string;
   onConfirm?: () => void;
   onClose: () => void;
@@ -49,7 +51,11 @@ export function Question({
             {confirm ? t.common.cancel : t.aiModels.close}
           </Button>
           {confirm && (
-            <Button type="button" onClick={onConfirm}>
+            <Button
+              type="button"
+              variant={destructive ? "destructive" : "default"}
+              onClick={onConfirm}
+            >
               {confirm}
             </Button>
           )}

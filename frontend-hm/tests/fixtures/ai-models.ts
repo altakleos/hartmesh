@@ -5,7 +5,12 @@
 
 type Asked =
   | { kind: "provider" }
-  | { kind: "company"; key: string; model_provider: string | null };
+  | {
+      kind: "company";
+      key: string;
+      model_provider: string | null;
+      model_id?: string;
+    };
 
 export type RowFixture = {
   name: string;

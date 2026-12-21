@@ -46,7 +46,13 @@ describe("AI models locale entries", () => {
     const forbidden =
       /API key|fallback|endpoint|quota|base URL|credential|\bLLM\b|DeerFlow|config|'s \{|\}'s/i;
     for (const [path, text] of en) {
-      expect(forbidden.test(text as string), path).toBe(false);
+      // The account belongs to the company, never to the substituted name.
+      expect(
+        forbidden.test(
+          (text as string).replace("company's {name} account", ""),
+        ),
+        path,
+      ).toBe(false);
       // "provider" stands only in "model provider", "your provider" or a name.
       const bare = (text as string)
         .replace(/\{provider\}|\{modelProvider\}/g, "")

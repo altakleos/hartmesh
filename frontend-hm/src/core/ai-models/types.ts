@@ -9,6 +9,7 @@ export const askedSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("company"),
     key: id,
+    model_id: z.string().nullish(),
     model_provider: z.string().nullable(),
   }),
 ]);
@@ -40,11 +41,22 @@ export const keyStateSchema = z.enum([
   "working",
 ]);
 
-// The notices are read whole by a later screen; here only their count.
 const noticeSchema = z.looseObject({
   id: z.string(),
   kind: z.string(),
   asks: z.boolean(),
+  key: z.looseObject({ kind: z.string() }).nullish(),
+  models: z.array(z.string()).optional(),
+  meanwhile: z
+    .array(
+      z.looseObject({
+        model: z.string(),
+        through: z
+          .looseObject({ kind: z.string(), key: id.optional() })
+          .nullable(),
+      }),
+    )
+    .optional(),
 });
 
 export const modelProviderSchema = z.object({
@@ -98,6 +110,8 @@ export const companyKeysSchema = z.object({
       last_four: z.string().nullable(),
       models: z.array(z.string()).optional(),
       added_at: z.string().nullable().optional(),
+      added_by_id: z.string().nullish(),
+      version: z.number().int().nonnegative().optional(),
       readable: z.boolean().optional(),
       address_changed: z.boolean().optional(),
       first: z.boolean().optional(),

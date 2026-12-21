@@ -15,6 +15,7 @@ import pytest
 from _config_singleton_guard import restore_config_singletons  # noqa: F401 -- autouse fixture
 from fastapi.testclient import TestClient
 from test_company_model_keys import ADD, IDS, KEY, last
+from test_company_model_keys import catalogue as catalogue
 from test_company_model_keys import remote as remote
 from test_migration_0059_synths import template as template
 from test_move_saved_keys import command as command
@@ -187,8 +188,8 @@ def test_sources_follow_priority_without_moving_the_rows(admin, remote):
     assert read["default"]["by"] == "owner@example.com" and read["default"]["at"]
     assert read["rows"][-2]["default"] is True
     included = {"kind": "provider"}
-    own = {"model_provider": "openai", "key": key_id, "kind": "company"}
-    assert [own] == read["rows"][-1]["asked"]
+    own = {"model_provider": "openai", "key": key_id, "kind": "company", "model_id": IDS[0]}
+    assert [dict(own, model_id=IDS[1])] == read["rows"][-1]["asked"]
     assert [included] in [r["asked"] for r in read["rows"]]
     both = next(r for r in read["rows"] if r["asked"] == [included, own])
     assert both["logo"]["letter"] and "picture" in both["logo"]
@@ -200,6 +201,15 @@ def test_sources_follow_priority_without_moving_the_rows(admin, remote):
     row = overview(admin)["rows"][0]
     assert row["name"] == first[0] and not row["on"] and not row["answering"]
     assert row["switched_off"] == {"by": off["by"], "at": off["at"]}
+
+
+def test_admin_list_distinguishes_key_aliases(admin, catalogue, remote):
+    catalogue["openai"].same_as["narrow"] = "openai:" + IDS[0]
+    key_id = last(admin.post(KEYS, json=dict(ADD, models=["narrow"])))["id"]
+    listed = next(r for r in get_app_config().row_infos() if r.model_id == IDS[0])
+    row = next(r for r in overview(admin)["rows"] if r["name"] == listed.name)
+    assert row["asked"] == [{"kind": "provider"}, {"kind": "company", "key": key_id, "model_provider": "openai", "model_id": "narrow"}]
+    assert "narrow" not in admin.get("/api/models").text
 
 
 def test_usage_joins_live_threads_and_deduplicates_people_per_key(admin, remote, monkeypatch):

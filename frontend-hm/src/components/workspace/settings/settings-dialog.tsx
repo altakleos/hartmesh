@@ -18,7 +18,7 @@ import {
   PlugIcon,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -278,6 +278,7 @@ export function SettingsDialog({
   const sub = active === "channels" && channels.shared ? app : undefined;
   const aiModels = active === "aiModels" && administrator;
   const aiLayer = useAIModelsLayer(aiModels);
+  const [keyTitle, setKeyTitle] = useState<string>();
   const step =
     aiLayer === "add"
       ? 1
@@ -295,10 +296,10 @@ export function SettingsDialog({
   const innerTitle = sub
     ? channelHeading(sub, channels.groups, locale === "zh-CN", administrator)
     : aiLayer
-      ? aiLayer === "manage"
-        ? t.settings.providerKeys.title
-        : aiLayer === "detail"
-          ? t.aiModels.lead.keys
+      ? aiLayer === "detail"
+        ? (keyTitle ?? t.aiModels.lead.keys)
+        : aiLayer === "models" || aiLayer === "replace"
+          ? t.aiModels.company[aiLayer]
           : aiLayer === "add" || aiLayer === "check" || aiLayer === "choose"
             ? t.aiModels.noModel.button
             : t.aiModels.lead[aiLayer]
@@ -504,7 +505,8 @@ export function SettingsDialog({
               tabIndex={active === "about" ? 0 : undefined}
               className={cn(
                 "min-h-0 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain p-4 [overflow-wrap:anywhere] md:px-6",
-                step > 1 && "flex flex-col",
+                (step > 1 || aiLayer === "models" || aiLayer === "replace") &&
+                  "flex flex-col",
               )}
             >
               {desktop && (
@@ -576,7 +578,7 @@ export function SettingsDialog({
                     {active === "people" && administrator && (
                       <PeopleSettingsPage />
                     )}
-                    {aiModels && <AIModelsPage />}
+                    {aiModels && <AIModelsPage onTitle={setKeyTitle} />}
                   </>
                 )}
               </DialogHistory.Provider>

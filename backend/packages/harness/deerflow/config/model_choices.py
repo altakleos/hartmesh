@@ -101,6 +101,8 @@ class Source:
     kind: Literal["provider", "company"]
     key: str | None = None
     model_provider: str | None = None
+    # The saved selection for this key, which can be an alias of the row.
+    model_id: str | None = None
 
 
 @dataclass(frozen=True)

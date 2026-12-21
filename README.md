@@ -54,6 +54,10 @@ Settings asks for confirmation and names the company that receives the conversat
 When administrators can supply company keys, open **Your company's own keys**
 to review them or add one. Check the destination and costs, then select models.
 Only models that answer a test message are added.
+Select a saved key to change its models, check for additions or give it
+priority over the included service. Replacing it can reduce the selection.
+Review any losses before confirming. Removing it here leaves it active
+in the account that issued it.
 
 Settings → Connections separates your connected services, services you can add,
 and company connections. Open a service to connect, check, reconnect or

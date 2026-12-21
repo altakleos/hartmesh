@@ -401,12 +401,18 @@ describe("empty states", () => {
     },
   );
 
-  it("shows a changed destination and retains access to existing key tools", async () => {
+  it("allows replacement when the destination moves", async () => {
     gateway.read = read([row("a")], {
       keys: [{ id: "k1", state: "needs_replacing" }],
     });
     gateway.keys = [
-      { ...OWN_KEY, models: ["a"], address_changed: true, readable: true },
+      {
+        ...OWN_KEY,
+        version: 7,
+        models: ["a"],
+        address_changed: true,
+        readable: true,
+      },
     ];
     show();
     fireEvent.click(
@@ -419,10 +425,10 @@ describe("empty states", () => {
     );
     fireEvent.click(
       await screen.findByRole("button", {
-        name: enUS.settings.providerKeys.title,
+        name: "Replace key",
       }),
     );
-    expect(await screen.findByText("Keys of kind models")).toBeTruthy();
+    expect(await screen.findByPlaceholderText("Paste the key")).toBeTruthy();
   });
 
   it("rows empty shows the no-model notice", async () => {
