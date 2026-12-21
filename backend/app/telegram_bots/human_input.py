@@ -285,8 +285,9 @@ class HumanInputs:
             raise ValueError("human-input-settings-missing") from None
         record = source.record
         anchor = record.origins[0].message_id
+        web_only = source.request.get("source") == "service_question"
         try:
-            request = decode_request(source.request)
+            request = None if web_only else decode_request(source.request)
         except ValueError:
             request = None
             source_name = source.request.get("source")
@@ -294,16 +295,18 @@ class HumanInputs:
             logger.warning("telegram_bots human_input_invalid source=%s link=%s", classification, link.id)
         guard.network = link.agent_kind == "instance" and request is not None and request["source"] == "sandbox_network"
         file_plan = None
-        if source.basis["version"] == 2:
+        if web_only or source.basis["version"] == 2:
             import asyncio
 
-            from app.telegram_bots.mixed_source import prepare_mixed_files
             from app.telegram_bots.pages import page_address
             from deerflow.utils.file_io import await_drained
 
             guard.current()
             conversation_url = await await_drained(asyncio.to_thread(page_address, "web.conversation", link, thread_id=record.scope.thread_id))
             guard.current()
+        if source.basis["version"] == 2:
+            from app.telegram_bots.mixed_source import prepare_mixed_files
+
             file_plan = await prepare_mixed_files(
                 record,
                 source,
@@ -329,7 +332,12 @@ class HumanInputs:
                     raise ValueError("human-input-source-conflict") from None
                 return identity
             form = None
-            if request is not None and request["input_mode"] == "form":
+            if web_only:
+                product = self.services.product_name
+                html = render("service.approval", settings.locale, vendor=source.request["vendor"], product=product)
+                keyboard = [[{"label": "label.open_in_product", "url": conversation_url, "label_values": {"product": product}}]] if conversation_url else []
+                view = _presentation(html, keyboard, reply_to_message_id=anchor)
+            elif request is not None and request["input_mode"] == "form":
                 form_id = sha256((record.publication_id + ":" + request["request_id"]).encode()).hexdigest()[:32]
                 form = await self.services.forms.create(link, form_id=form_id, thread_id=record.scope.thread_id, request=request, guard=guard, session=writer, message_thread_id=record.scope.message_thread_id)
                 view = present_form(request, form, thread_id=record.scope.thread_id, reply_to_message_id=anchor, locale=settings.locale, include_question=True)
@@ -1051,7 +1059,8 @@ class HumanInputs:
             )
             kinds = {button.get("kind") for line in controls for button in line if "url" not in button}
             actionable = [row for row in rows if row.kind in kinds]
-            if controls and (not actionable or all(row.consumed_at is not None for row in actionable)):
+            # A link to the conversation has no callback to consume.
+            if kinds and (not actionable or all(row.consumed_at is not None for row in actionable)):
                 return False
             prompts = [row for row in rows if row.kind == "prompt"]
             now = self.services.callbacks.clock()

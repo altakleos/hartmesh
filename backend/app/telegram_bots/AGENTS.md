@@ -133,9 +133,9 @@ committing.
 creates parent, group and controls atomically; exact replay reuses identities.
 The supervisor constructs these services after resolving default repositories.
 
-`human_input.py` uses the existing turn controller and sender for clarification,
-forms and network cards without a scheduler. Only Telegram input closes a card.
-Before answering, `_waiting_source` checks for a newer run. Closing skips that check.
+`human_input.py` uses the turn controller for clarification, forms and network cards.
+`_waiting_source` checks for newer runs before answering, not closing.
+Service approvals link to web chat without callbacks.
 Instance site prompts use the publication scope to explain that temporary access
 covers all conversations and assignments. Planning, the SDK limiter and the action
 writer check the current owner. See [network admission](../../docs/TELEGRAM_TURN_EXECUTION.md#instance-network-cards).

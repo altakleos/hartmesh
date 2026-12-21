@@ -557,6 +557,8 @@ TEXTS: dict[str, str] = {
     "label.open_telegram": "Open Telegram settings",
     "label.open_scheduled": "Open scheduled tasks",
     "label.open_product": "Open {product}",
+    "label.open_in_product": "Open in {product}",
+    "service.approval": "{vendor} asks you to approve this first. Telegram can't show {vendor}'s question: answer it in the conversation in {product}.",
     "label.open_files": "Open Files",
     "label.form_field": "{label}",
     "label.choice": "{label}",
