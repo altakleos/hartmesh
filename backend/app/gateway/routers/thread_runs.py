@@ -31,6 +31,7 @@ from starlette.background import BackgroundTask
 
 from app.gateway.agent_conversations import require_conversation
 from app.gateway.artifact_archive import ArtifactArchiveError, ArtifactArchiveResult, build_artifact_archive
+from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL
 from app.gateway.authz import require_cancel_permission_if, require_permission
 from app.gateway.channel_execution import ChannelExecutionProofError
 from app.gateway.channel_execution_reads import (
@@ -1809,7 +1810,7 @@ async def list_runs_page(
                 page = records[:limit]
                 last = page[-1] if page and has_more else None
                 result = ThreadRunsPageResponse(
-                    data=[_record_to_response(record) for record in page],
+                    data=[_record_to_response(record, administrator=administrator_session(request)) for record in page],
                     has_more=has_more,
                     next_before_created_at=format_run_cursor_created_at(last.created_at) if last else None,
                     next_before_run_id=last.run_id if last else None,
@@ -1856,7 +1857,7 @@ async def lookup_run_by_idempotency_key(thread_id: ThreadId, request: Request, i
                 result = JSONResponse({"detail": "Run not found", "lookup": "idempotency-key"}, status_code=404, headers=channel_read_headers())
             else:
                 validate_channel_record(record, owner=owner, thread_id=thread_id)
-                result = JSONResponse(_record_to_response(record).model_dump(mode="json"), headers=channel_read_headers())
+                result = JSONResponse(_record_to_response(record, administrator=administrator_session(request)).model_dump(mode="json"), headers=channel_read_headers())
         except Exception:
             # Backend HTTP errors cannot impersonate an acknowledged miss.
             raise channel_lookup_unavailable() from None
@@ -1895,7 +1896,7 @@ async def get_run(thread_id: ThreadId, run_id: str, request: Request) -> RunResp
                 validate_channel_record(record, owner=owner, thread_id=thread_id)
                 if record.run_id != run_id:
                     raise ChannelExecutionProofError()
-                result = _record_to_response(record)
+                result = _record_to_response(record, administrator=administrator_session(request))
                 return JSONResponse(result.model_dump(mode="json"), headers=channel_read_headers())
             except (ChannelReadDenied, ChannelReadMissing):
                 raise
@@ -2546,6 +2547,13 @@ async def list_run_events(
                     raise ChannelExecutionProofError()
                 rows = await await_drained(get_run_event_store(request).list_events(thread_id, run_id, event_types=["run.error"], limit=limit))
                 validate_channel_run_errors(rows, owner=owner, thread_id=thread_id, run_id=run_id, limit=limit)
+                # The channel service classifies failures for delivery. An owner
+                # requesting this same response format still gets their own view.
+                service = getattr(request.state, "auth_source", None) == AUTH_SOURCE_INTERNAL and getattr(request.state.user, "system_role", None) == INTERNAL_SYSTEM_ROLE
+                if not service and not administrator_session(request):
+                    from deerflow.models.call_failures import person_view_of_run_events
+
+                    rows = person_view_of_run_events(rows, None)
                 kept = ("seq", "event_type", "category", "content", "metadata")
                 return JSONResponse([{key: row[key] for key in kept} for row in rows], headers=channel_read_headers())
             except (ChannelReadDenied, ChannelReadMissing):

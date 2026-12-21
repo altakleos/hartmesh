@@ -19,6 +19,7 @@ from test_model_switch_middleware import pack
 from test_person_view_of_stored_failures import checkpoint_snapshot, message_app, thread_app
 
 from app.gateway.auth_disabled import AUTH_SOURCE_PAT
+from app.gateway.channel_execution import CHANNEL_EXECUTION_REQUEST_HEADER, CHANNEL_EXECUTION_RESPONSE_HEADER
 from app.gateway.hidden_context import hide_context
 from app.gateway.routers import runs, thread_runs, threads
 from deerflow.config import company_keys
@@ -307,7 +308,10 @@ def test_routing_diagnostics_across_reader_endpoints(monkeypatch, role, reason, 
     message = {**ANSWER.model_dump(), "additional_kwargs": failure}
     saved = {"stand_ins": [change, retry]}
     original = deepcopy(saved)
-    record = RunRecord("run-1", "thread-1", "lead_agent", RunStatus.running, DisconnectMode.continue_, model_record=saved)
+    record = RunRecord("run-1", "thread-1", "lead_agent", RunStatus.running, DisconnectMode.continue_, model_record=saved, user_id="u")
+    monkeypatch.setattr("app.gateway.channel_execution_reads.live_channel_human", AsyncMock(return_value="u"))
+    monkeypatch.setattr("app.gateway.channel_execution_reads._thread_scope", AsyncMock(return_value=None))
+    app.state.run_manager.lookup_idempotent_run = AsyncMock(return_value=record)
     app.state.run_manager.get = AsyncMock(return_value=record)
     app.state.run_manager.list_by_thread = AsyncMock(return_value=[record])
     app.state.run_store = MemoryRunStore()
@@ -326,7 +330,8 @@ def test_routing_diagnostics_across_reader_endpoints(monkeypatch, role, reason, 
             ("run.error", reason, {"error_type": "ModelCallFailed"}),
             ("llm.ai.response", message, {"caller": "lead_agent", "provider": "upstream", "model": IDENTIFIER, "row": ROW}),
         ]:
-            await store.put(thread_id="thread-1", run_id="run-1", event_type=kind, category="message" if kind == "llm.ai.response" else "trace", content=content, metadata=metadata)
+            category = {"llm.ai.response": "message", "run.error": "error"}.get(kind, "trace")
+            await store.put(thread_id="thread-1", run_id="run-1", event_type=kind, category=category, content=content, metadata=metadata)
         for item in (change, retry):
             await app.state.stream_bridge.publish("run-1", "custom", {"type": "llm.stand_in", **item})
         await app.state.stream_bridge.publish("run-1", "values", {"messages": [message]})
@@ -353,6 +358,17 @@ def test_routing_diagnostics_across_reader_endpoints(monkeypatch, role, reason, 
                 if isinstance(data, dict):
                     data = data.get("data", [data])
                 check_changes(data[0]["model_record"]["stand_ins"])
+        headers = {CHANNEL_EXECUTION_REQUEST_HEADER: "1"}
+        with subtests.test(surface="channel failure"):
+            response = client.get(path + "/events?event_types=run.error&limit=64", headers=headers)
+            assert response.status_code == 200 and response.headers.get(CHANNEL_EXECUTION_RESPONSE_HEADER) == "1"
+            assert [event["content"] for event in response.json()] == [shown]
+        for url in (base + "/runs/page", path, base + "/runs/by-idempotency-key"):
+            with subtests.test(channel=url):
+                response = client.get(url, headers={**headers, "Idempotency-Key": "example"})
+                assert response.status_code == 200 and response.headers.get(CHANNEL_EXECUTION_RESPONSE_HEADER) == "1"
+                data = response.json()
+                check_changes(data.get("data", [data])[0]["model_record"]["stand_ins"])
         events = client.get(path + "/events").json()
         with subtests.test(surface="substitution events"):
             check_changes([e["content"] for e in events if e["event_type"] == "llm.stand_in"])
