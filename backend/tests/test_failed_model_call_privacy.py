@@ -245,7 +245,8 @@ def test_a_failure_that_ends_the_call_is_a_persons_to_read_though_another_key_wa
     stored = [event for event in ran.events._events[THREAD] if event["event_type"] == "llm.error"]
     assert [event["content"] for event in stored] == [cls]
     assert "administrators_only" not in stored[0]["metadata"]
-    assert [event["content"] for event in person_view_of_run_events(stored, get_app_config())] == [cls]
+    expected = "did_not_answer" if kind == "403" else "rejected_request"
+    assert [event["content"] for event in person_view_of_run_events(stored, get_app_config())] == [expected]
 
 
 def test_a_failure_the_rows_next_key_answered_for_is_an_administrators_alone(rows):  # noqa: F811
