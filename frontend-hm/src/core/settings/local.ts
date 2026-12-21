@@ -193,7 +193,10 @@ export function getLocalSettings(): LocalSettings {
   };
 }
 
-export function saveLocalSettings(settings: LocalSettings) {
+export function saveLocalSettings(
+  settings: LocalSettings,
+  { savePick = false }: { savePick?: boolean } = {},
+) {
   if (!isBrowser()) {
     return;
   }
@@ -207,6 +210,9 @@ export function saveLocalSettings(settings: LocalSettings) {
       context: { ...context, ...(legacy ? { model_name: legacy } : {}) },
     }),
   );
+  // The cached model may predate a change in another tab. Only an explicit
+  // pick, clear or migration can update this key.
+  if (!savePick) return;
   if (model_name) safeLocalStorage.setItem(MODEL_PICK_KEY, model_name);
   else safeLocalStorage.removeItem(MODEL_PICK_KEY);
 }

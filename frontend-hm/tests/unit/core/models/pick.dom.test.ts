@@ -84,6 +84,59 @@ describe("row to show", () => {
 });
 
 describe("stored pick", () => {
+  test("a notification change preserves another tab's pick before its storage event", async () => {
+    const { readPick, updateLocalSettings } = await load();
+    expect(readPick("t1")).toBeUndefined();
+    localStorage.setItem(GLOBAL_KEY, "b");
+    updateLocalSettings("notification", { enabled: false });
+    expect(storedGlobal()).toBe("b");
+    window.dispatchEvent(new StorageEvent("storage", { key: GLOBAL_KEY }));
+    expect(readPick("t1")).toBe("b");
+    const { getLocalSettings } = await import("@/core/settings/local");
+    expect(getLocalSettings().notification.enabled).toBe(false);
+  });
+
+  test("a mode change does not restore a pick another tab cleared", async () => {
+    const { pickModel, readPick, updateThreadSettings } = await load();
+    pickModel("t1", "b", [row("a", { default: true }), row("b")]);
+    localStorage.removeItem(GLOBAL_KEY);
+    updateThreadSettings("t2", "context", { mode: "flash" });
+    expect(storedGlobal()).toBeUndefined();
+    expect(localStorage.getItem(threadKey("t1"))).toBe("b");
+    window.dispatchEvent(new StorageEvent("storage", { key: GLOBAL_KEY }));
+    expect(readPick("t1")).toBe("b");
+    expect(readPick("t2")).toBeUndefined();
+    const { getLocalSettings } = await import("@/core/settings/local");
+    expect(getLocalSettings().context.mode).toBe("flash");
+  });
+
+  test("an explicit choice or clear still takes effect with a stale cache", async () => {
+    const { pickModel, readPick } = await load();
+    const models = [row("a", { default: true }), row("b")];
+    expect(readPick("t1")).toBeUndefined();
+    localStorage.setItem(GLOBAL_KEY, "b");
+    pickModel("t1", "a", models);
+    expect(storedGlobal()).toBeUndefined();
+    pickModel("t1", "b", models);
+    localStorage.removeItem(GLOBAL_KEY);
+    pickModel("t2", "b", models);
+    expect(storedGlobal()).toBe("b");
+    expect(localStorage.getItem(threadKey("t2"))).toBe("b");
+  });
+
+  test("an explicit global update leaves a conversation's own pick intact", async () => {
+    const { pickModel, readPick, updateLocalSettings } = await load();
+    pickModel("t1", "b", [row("a", { default: true }), row("b")]);
+    updateLocalSettings("context", { model_name: "c" });
+    expect(storedGlobal()).toBe("c");
+    expect(readPick("t2")).toBe("c");
+    updateLocalSettings("context", { model_name: undefined });
+    expect(storedGlobal()).toBeUndefined();
+    expect(readPick("t2")).toBeUndefined();
+    expect(localStorage.getItem(threadKey("t1"))).toBe("b");
+    expect(readPick("t1")).toBe("b");
+  });
+
   test("stores a pick for the conversation and globally", async () => {
     const { pickModel, readPick } = await load();
     const models = [row("a", { default: true }), row("b")];
