@@ -3,6 +3,7 @@ import type { AIMessage, Message } from "@langchain/langgraph-sdk";
 import { extractAssignmentCard } from "./chat-tools";
 import { extractHumanInputRequest } from "./human-input";
 import { importedFileReceipt } from "./imported-file";
+import { readLine } from "./model-line";
 import {
   readServiceQuestionCard,
   unsentAnswerMessages,
@@ -33,6 +34,7 @@ export type MessageGroup =
   | HumanMessageGroup
   | AssistantProcessingGroup
   | GenericMessageGroup<"assistant:imported-file">
+  | GenericMessageGroup<"assistant:caption">
   | AssistantMessageGroup
   | AssistantPresentFilesGroup
   | AssistantClarificationGroup
@@ -279,10 +281,14 @@ export function getMessageGroups(
         } else {
           lastGroup.messages.push(message);
         }
-      }
-
-      if (becomesAssistantBubble) {
+      } else if (becomesAssistantBubble) {
         groups.push({ id: message.id, type: "assistant", messages: [message] });
+      } else if (readLine(message)) {
+        groups.push({
+          id: message.id,
+          type: "assistant:caption",
+          messages: [message],
+        });
       }
     }
   }

@@ -400,11 +400,18 @@ _UNCLASSIFIED_PREFIX = "LLM request failed:"
 _ERROR_OWN_FIELDS = frozenset({"error_detail", "error_type"})
 
 
+def _public_failure_fields(extra: dict) -> dict:
+    fields = {key: item for key, item in extra.items() if key not in _ERROR_OWN_FIELDS}
+    if extra.get("error_type") == ERROR_TYPE:
+        fields["error_type"] = ERROR_TYPE
+    return fields
+
+
 def person_view_of_messages(value: Any, *, custom_event: bool = False) -> Any:
     """*value* (a message, a page of them, a state, wherever in it) as a person reads it; the stored rows are unchanged.
 
-    A message a failed call left (marked ``deerflow_error_fallback``) loses ``error_detail`` and
-    ``error_type``: an earlier release kept there the error's own text, which can quote a masked
+    A marked failure loses ``error_detail``. Only the fixed application marker survives in
+    ``error_type``. An earlier release stored the error's own text, which can quote a masked
     key, and the client's class, which can name a company. Its mark and kind (``error_reason``,
     ``error_model``) stay. A text that is DeerFlow's unclassified form, "LLM request failed: "
     and the error's text, becomes the sentence of a call that did not answer, as the product
@@ -418,7 +425,7 @@ def person_view_of_messages(value: Any, *, custom_event: bool = False) -> Any:
     if isinstance(value, dict):
         extra = value.get("additional_kwargs")
         if isinstance(extra, dict) and extra.get("deerflow_error_fallback") is True:
-            kept = {key: item for key, item in extra.items() if key not in _ERROR_OWN_FIELDS}
+            kept = _public_failure_fields(extra)
             return {**value, "additional_kwargs": kept, "content": without_unclassified_text(value.get("content"))}
         if isinstance(extra, dict) and value.get("type") == "tool" and extra.get(_SUBAGENT_ERROR) is not None:
             return {**value, **_person_view_of_task_result(extra)}
@@ -428,7 +435,7 @@ def person_view_of_messages(value: Any, *, custom_event: bool = False) -> Any:
         return {key: person_view_of_messages(item) for key, item in value.items()}
     extra = getattr(value, "additional_kwargs", None)
     if isinstance(extra, dict) and extra.get("deerflow_error_fallback") is True and hasattr(value, "model_copy"):
-        kept = {key: item for key, item in extra.items() if key not in _ERROR_OWN_FIELDS}
+        kept = _public_failure_fields(extra)
         return value.model_copy(update={"additional_kwargs": kept, "content": without_unclassified_text(value.content)})
     if isinstance(extra, dict) and getattr(value, "type", None) == "tool" and extra.get(_SUBAGENT_ERROR) is not None and hasattr(value, "model_copy"):
         return value.model_copy(update=_person_view_of_task_result(extra))

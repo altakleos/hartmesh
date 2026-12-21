@@ -1,6 +1,14 @@
 import type { ChatModelsTranslations } from "./chat-models-en";
 
 export const chatModelsZh: ChatModelsTranslations = {
+  substitution: (asked, answered) =>
+    `${asked} 未能回答，因此由 ${answered} 回答。`,
+  noPictures: (asked, answered) =>
+    `${asked} 未能回答，因此由 ${answered} 回答，但它看不到图片。`,
+  discontinued: (model, answered) =>
+    `这里不再提供 ${model}，因此由 ${answered} 回答。`,
+  scheduledFailure:
+    "此任务运行时没有 AI 模型可以回答。请联系管理员，然后重新运行。",
   defaultMark: "默认",
   notAnsweringMark: "暂时无法回答",
   option: (model, marks) => [model, ...marks].join(" · "),

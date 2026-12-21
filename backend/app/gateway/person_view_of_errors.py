@@ -103,27 +103,41 @@ _TIME_LIMIT = re.compile(r"the task did not finish within \d+ (?:hours?|minutes?
 _CONVERSATION_GONE = re.compile(r"(?:(?:target |reuse |originating )?conversation|(?:target |reuse )?thread(?: [a-z0-9_-]+)?) (?:is missing|not found|no longer exists)", re.IGNORECASE)
 
 
-def known_error(error: str) -> bool:
+_DISPLAY = re.compile(r"\w(?:[\w .·+,():\[\]-]|(?<=\w)/(?=\w)){0,199}")
+_DIAGNOSTIC = re.compile(r"\bsk-|\b(?:bearer|error|exception|traceback|authorization|api[_ -]?key|password|secret|token)\b", re.IGNORECASE)
+
+
+def known_error(error: str, *, scheduled: bool = False) -> bool:
     """Whether *error* is one the host writes, which says nothing of what an error held."""
     if error in _NOTES:
         return True
     if scrub(error) != error:
         return False
+    if scheduled:
+        if error == host_notes.MODEL_UNAVAILABLE:
+            return True
+        if error.startswith(host_notes.MODEL_REJECTION_PREFIX):
+            label = error.removeprefix(host_notes.MODEL_REJECTION_PREFIX)
+            return bool(_DISPLAY.fullmatch(label)) and not _DIAGNOSTIC.search(label)
     return error.startswith(UNSCHEDULABLE_ERROR_PREFIX) or is_sentence(error) or any(pattern.fullmatch(error) for pattern in (_STEP_LIMIT, _AGENT_STOP, _TIME_LIMIT, _CONVERSATION_GONE, _RESIDENT_REFUSAL))
 
 
-def _error(error: Any) -> Any:
-    return error if not isinstance(error, str) or known_error(error) else None
+def _error(error: Any, *, scheduled: bool = False) -> Any:
+    if not isinstance(error, str) or known_error(error, scheduled=scheduled):
+        return error
+    if scheduled and error.startswith(host_notes.MODEL_REJECTION_PREFIX):
+        return host_notes.MODEL_UNAVAILABLE
+    return None
 
 
 def person_view_of_task(request, task: dict[str, Any]) -> dict[str, Any]:
     """*task* with its ``last_error`` and its latest scheduled run's ``error`` as the session reads them."""
     if administrator_session(request):
         return task
-    viewed = {**task, "last_error": _error(task.get("last_error"))} if "last_error" in task else dict(task)
+    viewed = {**task, "last_error": _error(task.get("last_error"), scheduled=True)} if "last_error" in task else dict(task)
     latest = task.get("latest_scheduled_run")
     if isinstance(latest, dict) and "error" in latest:
-        viewed["latest_scheduled_run"] = {**latest, "error": _error(latest["error"])}
+        viewed["latest_scheduled_run"] = {**latest, "error": _error(latest["error"], scheduled=True)}
     return viewed
 
 
@@ -131,7 +145,7 @@ def person_view_of_runs(request, runs: Any) -> Any:
     """A page of scheduled runs, each run's ``error`` as the session reads it."""
     if administrator_session(request) or not isinstance(runs, list):
         return runs
-    return [{**run, "error": _error(run["error"])} if isinstance(run, dict) and "error" in run else run for run in runs]
+    return [{**run, "error": _error(run["error"], scheduled=True)} if isinstance(run, dict) and "error" in run else run for run in runs]
 
 
 def person_view_of_run_error(error: str | None, *, administrator: bool) -> str | None:

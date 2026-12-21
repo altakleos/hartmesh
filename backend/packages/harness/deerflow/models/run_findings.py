@@ -23,6 +23,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
+from deerflow.models.answer_caption import Caption
+
 # How many runs' findings are kept at once. A run that never reaches its end
 # cannot keep memory for ever: when a new run starts past this, the run that
 # started longest ago and is not in a model call is dropped.
@@ -58,6 +60,7 @@ class RunFindings:
     _answers_full: bool = field(default=False, repr=False)
     answers: list[dict[str, Any]] = field(default_factory=list, repr=False)
     previous_model: tuple[str, str] | None = None
+    caption: Caption = field(default_factory=Caption)
     _asked: str | None = None
     _labels: dict[str, str | None] = field(default_factory=dict, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)

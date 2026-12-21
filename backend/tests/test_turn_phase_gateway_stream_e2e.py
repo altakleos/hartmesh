@@ -596,12 +596,20 @@ def test_the_time_before_the_model_request_is_accounted_for(gateway: _Gateway) -
 
 
 def test_a_silent_turn_manufactures_no_text_timestamps(gateway: _Gateway) -> None:
+    from deerflow.models.call_failures import UNANSWERED
+
     with httpx.Client() as client:
         csrf, thread_id = _register_and_create_thread(client, gateway.loopback_url)
         observed = _observe_stream(client, gateway.loopback_url, thread_id, csrf, "probe:silent")
 
     assert observed.t_end is not None
-    assert observed.text_frames == 0
+    # The model produced no text. The application must still report the failure.
+    assert observed.text_frames == 1
+    (notice,) = [data[0] for event, data in observed.frames if event == "messages" and _frame_carries_text(data)[0]]
+    assert notice["additional_kwargs"]["deerflow_error_fallback"] is True
+    assert notice["additional_kwargs"]["error_type"] == "model_failure"
+    assert notice["additional_kwargs"]["error_reason"] == "did_not_answer"
+    assert [block["text"] for block in notice["content"] if block.get("type") == "text"] == [UNANSWERED]
     assert observed.reasoning_frames >= 1, "the hidden reasoning did reach the wire"
     wire = gateway.journals.wait_for(observed.run_id)
     assert _phase_at(wire, "model_request") is not None
@@ -609,7 +617,7 @@ def test_a_silent_turn_manufactures_no_text_timestamps(gateway: _Gateway) -> Non
     assert _phase_at(wire, "first_provider_text") is None
     assert _phase_at(wire, "first_stream_text") is None
     assert "first_stream_text" not in {entry["phase"] for entry in wire["unobservable"]}, "nothing to observe is not a missed observation"
-    assert wire["outcome"] == "success"
+    assert wire["outcome"] == "error"
 
 
 def test_the_probe_gateway_disables_resolved_memory_updates(gateway: _Gateway) -> None:

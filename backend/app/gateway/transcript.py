@@ -20,15 +20,18 @@ from __future__ import annotations
 
 import json
 import unicodedata
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
 from app.gateway.deps import get_run_event_store, get_run_manager
+from app.gateway.model_lines import ModelLine, read_line
 from app.gateway.services import build_checkpoint_state_accessor
 from app.gateway.thread_feed import feed_messages
 from deerflow.agent_instances.hidden_context import without_hidden_context
+from deerflow.agents.human_input import read_human_input_response
 from deerflow.models.call_failures import person_view_of_messages
 from deerflow.runtime import serialize_channel_values_for_api
 from deerflow.utils.messages import strip_injected_user_message_id_suffix
@@ -54,33 +57,54 @@ def _when(value: str | datetime | None) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
 
 
+def transcript_rows(messages: Iterable[dict]) -> Iterator[tuple[dict, str, ModelLine | None]]:
+    """A tool call can carry a caption before any prose arrives.
+
+    Keep it for this reply's first words. A file-only reply keeps the caption
+    on its own, without copying the tool data into the export.
+    """
+    pending = None
+    for message in messages:
+        fields = message.get("additional_kwargs") or {}
+        if not is_visible(message):
+            if pending and message.get("type") == "human" and read_human_input_response(fields):
+                yield pending
+                pending = None
+            continue
+        assistant = message.get("type") == "ai"
+        line = read_line(fields.get("model_line")) if assistant else None
+        if pending and (not assistant or line or fields.get("error_type") == "model_failure"):
+            yield pending
+            pending = None
+        text = visible_text(message)
+        if text:
+            yield message, text, pending[2] if pending else line
+            pending = None
+        elif line:
+            pending = message, "", line
+    if pending:
+        yield pending
+
+
 def transcript_markdown(*, title: str, created_at: str | None, messages: list[dict[str, Any]], exported_at: datetime) -> str:
     """The conversation as Markdown: a heading per turn, the person's and the assistant's words."""
     lines = [f"# {title}", "", f"*Exported on {_when(exported_at)} · Created {_when(created_at)}*", "", "---", ""]
-    for message in messages:
-        if not is_visible(message) or message.get("type") not in ("human", "ai"):
-            continue
-        text = visible_text(message)
-        if not text:
+    for message, text, line in transcript_rows(messages):
+        if message.get("type") not in ("human", "ai"):
             continue
         heading = "## 🧑 User" if message.get("type") == "human" else "## 🤖 Assistant"
-        lines += [heading, "", text, "", "---", ""]
+        lines += [heading, "", line.prefix(text) if line else text, "", "---", ""]
     return "\n".join(lines).rstrip() + "\n"
 
 
 def transcript_json(*, title: str, thread_id: str, created_at: str | None, messages: list[dict[str, Any]], exported_at: datetime) -> str:
     """The conversation as JSON: its title and times, and each visible message that has words."""
     rows = []
-    for message in messages:
-        if not is_visible(message):
-            continue
-        text = visible_text(message)
-        if not text:
-            continue
+    for message, text, line in transcript_rows(messages):
         row: dict[str, Any] = {"type": message.get("type")}
         if message.get("id") is not None:
             row["id"] = message["id"]
-        row["content"] = text
+        row["content"] = line.prefix(text) if line else text
         rows.append(row)
     document: dict[str, Any] = {"title": title, "thread_id": thread_id}
     if created_at:

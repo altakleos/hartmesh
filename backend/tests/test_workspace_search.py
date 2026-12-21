@@ -359,6 +359,8 @@ async def test_http_search_and_jump_are_owner_bound_and_keep_title_contract(inde
     await app.state.thread_store.create("t", user_id=str(user.id), display_name="调研报告", assistant_id="researcher")
     await app.state.thread_store.create("other", user_id="bob", display_name="调研报告秘密")
     await put(app.state.run_event_store, "t", "old-message", "包含报告正文")
+    line = {"kind": "other_model", "asked": "Dusk", "answered": "Dawn"}
+    await app.state.run_event_store.put(thread_id="t", run_id="r", event_type="llm.stand_in", category="trace", content={"message_id": "old-message", "line": line})
     await put(app.state.run_event_store, "other", "secret", "报告秘密")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         title = await client.post("/api/threads/search", json={"query": "报告"})
@@ -373,6 +375,17 @@ async def test_http_search_and_jump_are_owner_bound_and_keep_title_contract(inde
         jump = await client.get("/api/threads/t/messages/around", params={"message_id": "old-message", "seq": 1})
         assert jump.status_code == 200, jump.text
         assert jump.json()["messages"][0]["text"] == "包含报告正文"
+        assert jump.json()["messages"][0]["model_line"] == line
+        await put(app.state.run_event_store, "t", "first-step", "", run_id="another")
+        await app.state.run_event_store.put(thread_id="t", run_id="another", event_type="llm.stand_in", category="trace", content={"message_id": "first-step", "line": line})
+        await put(app.state.run_event_store, "t", "separate", "Unrelated", run_id="distinct")
+        await put(app.state.run_event_store, "t", "body", "Now ready", run_id="another")
+        await put(app.state.run_event_store, "t", "tail", "More", run_id="another")
+        context = await client.get("/api/threads/t/messages/around", params={"message_id": "body", "limit": 1})
+        assert context.status_code == 200
+        assert [(entry["text"], entry.get("model_line")) for entry in context.json()["messages"]] == [("Unrelated", None), ("Now ready", line), ("More", None)]
+        await put(app.state.run_event_store, "t", "tail", "", run_id="another")
+        assert (await client.get("/api/threads/t/messages/around", params={"message_id": "tail"})).status_code == 200
         assert (await client.get("/api/threads/other/messages/around", params={"message_id": "secret"})).status_code in {403, 404}
         assert (await client.post("/api/search", json={"query": "报告", "cursor": "invalid"})).status_code == 400
         await app.state.thread_store.delete("t", user_id=str(user.id))

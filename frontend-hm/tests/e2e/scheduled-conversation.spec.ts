@@ -1,5 +1,7 @@
 import { expect, test, type Page, type Locator } from "@playwright/test";
 
+import { chatModelsEn } from "../../src/core/i18n/locales/chat-models-en";
+
 import { mockLangGraphAPI, MOCK_THREAD_ID } from "./utils/mock-api";
 
 const url = "/workspace/chats/" + MOCK_THREAD_ID;
@@ -38,6 +40,55 @@ function launch(id: string) {
     },
   };
 }
+test("one task failure notice with or without a recent run @phone @file-dock", async ({
+  page,
+}) => {
+  const failure = (id: string) => ({
+    id,
+    type: "ai",
+    content: "Untranslated failure",
+    additional_kwargs: {
+      error_reason: "did_not_answer",
+      error_type: "model_failure",
+    },
+  });
+  mockLangGraphAPI(page, {
+    threads: [
+      {
+        thread_id: MOCK_THREAD_ID,
+        title: task.title,
+        metadata: { deerflow_origin: { kind: "schedule" } },
+        messages: [
+          launch("older"),
+          failure("a"),
+          launch("recent"),
+          failure("b"),
+        ],
+      },
+    ],
+  });
+  await page.route("**/api/scheduled-tasks/warehouse/runs?*", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "recent",
+          status: "failed",
+          error: "model unavailable during task",
+        },
+      ],
+    }),
+  );
+  await page.goto(url);
+  await expect(page.getByText(chatModelsEn.scheduledFailure)).toHaveCount(2);
+  await expect(page.getByText(chatModelsEn.unanswered)).toHaveCount(0);
+  await expect(
+    page.getByText(/Untranslated failure|Something went wrong/),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Send again", exact: true }),
+  ).toHaveCount(0);
+});
+
 async function activate(page: Page, target: Locator) {
   await expect(target).toBeVisible();
   await target.evaluate((element) => {

@@ -68,7 +68,7 @@ LLM_ERROR_EVENT = RunEventDefinition("llm.error", "trace")
 LLM_STAND_IN_EVENT = RunEventDefinition("llm.stand_in", "trace")
 # The fields it always has, then those it has only when they apply (disabled selection or omitted images).
 LLM_STAND_IN_FIELDS = ("asked", "answered", "reason", "message_id")
-LLM_STAND_IN_OPTIONAL_FIELDS = ("asked_row", "not_offered", "default", "default_row", "default_reason", "pictures_left_out")
+LLM_STAND_IN_OPTIONAL_FIELDS = ("asked_row", "not_offered", "default", "default_row", "default_reason", "pictures_left_out", "line")
 MEMORY_CONTEXT_EVENT = RunEventDefinition("context:memory", "context")
 
 SUBAGENT_START_EVENT = RunEventDefinition("subagent.start", "subagent")

@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
+import { modelLine } from "@/core/messages/model-line";
 
 export class SearchReadError extends Error {
   constructor(readonly status: number) {
@@ -70,6 +71,7 @@ const messageWindow = z.object({
       seq: z.number().int().positive(),
       role,
       text: z.string(),
+      model_line: modelLine.optional(),
       created_at: z.string(),
     }),
   ),

@@ -5,6 +5,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { ScheduledMessage } from "@/components/workspace/messages/scheduled-message";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
 import { fetchScheduledTaskRuns } from "@/core/scheduled-tasks/api";
 
 rs.mock("@/core/scheduled-tasks/api", () => ({
@@ -23,10 +24,14 @@ const origin = {
   trigger: "manual",
   task_run_id: "first",
 } as const;
-function show(ids: string[]) {
+function show(ids: string[], locale: "en-US" | "zh-CN" = "en-US") {
   render(
     <I18nContext.Provider
-      value={{ t: enUS, locale: "en-US", setLocale: rs.fn() }}
+      value={{
+        t: locale === "zh-CN" ? zhCN : enUS,
+        locale,
+        setLocale: rs.fn(),
+      }}
     >
       <QueryClientProvider client={new QueryClient()}>
         {ids.map((id) => (
@@ -36,6 +41,32 @@ function show(ids: string[]) {
     </I18nContext.Provider>,
   );
 }
+for (const [locale, t] of [
+  ["en-US", enUS],
+  ["zh-CN", zhCN],
+] as const) {
+  test(`a task card explains model failures in ${locale}`, async () => {
+    const runs = [
+      { id: "first", status: "failed", error: "model unavailable during task" },
+      {
+        id: "second",
+        status: "failed",
+        error: "task message rejected by: Copper",
+      },
+    ];
+    rs.mocked(fetchScheduledTaskRuns).mockResolvedValue(
+      runs as Awaited<ReturnType<typeof fetchScheduledTaskRuns>>,
+    );
+    show(["first", "second"], locale);
+    await screen.findByText(t.chatModels.scheduledFailure, { exact: false });
+    await screen.findByText(t.chatModels.notAccepted("Copper"), {
+      exact: false,
+    });
+    for (const run of runs)
+      expect(document.body.textContent).not.toContain(run.error);
+  });
+}
+
 test("manual times use the task clock and keep the instructions", async () => {
   rs.mocked(fetchScheduledTaskRuns).mockResolvedValue([]);
   show(["first"]);

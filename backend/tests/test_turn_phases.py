@@ -267,6 +267,7 @@ def test_assistant_text_frames_are_recognised(event, data):
         ("gap", {"code": "stream_replay_gap"}),
         ("messages", _ai_chunk("")),
         ("messages", _ai_chunk("   ")),
+        ("messages", [{"type": "ai", "content": "Try again", "additional_kwargs": {"deerflow_error_fallback": True, "error_type": "model_failure"}}, {}]),
         ("messages", _ai_chunk([{"type": "thinking", "thinking": "hidden"}])),
         ("messages", _ai_chunk([{"type": "reasoning", "text": "hidden"}])),
         ("messages", [{"type": "ToolMessage", "content": "tool output"}, {}]),

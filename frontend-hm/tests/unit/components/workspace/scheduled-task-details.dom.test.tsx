@@ -8,6 +8,7 @@ import {
 } from "@/components/workspace/scheduled-task-details";
 import { I18nContext } from "@/core/i18n/context";
 import { createEnUS } from "@/core/i18n/locales/en-US";
+import { createZhCN } from "@/core/i18n/locales/zh-CN";
 import type {
   ScheduledTask,
   ScheduledTaskRun,
@@ -37,7 +38,11 @@ const task: ScheduledTask = {
 
 function detail(
   overrides: Partial<ScheduledTask> = {},
-  { administrator = false, history = [] as ScheduledTaskRun[] } = {},
+  {
+    administrator = false,
+    history = [] as ScheduledTaskRun[],
+    locale = "en-US" as "en-US" | "zh-CN",
+  } = {},
 ) {
   const item = { ...task, ...overrides };
   const heading = createRef<HTMLHeadingElement>();
@@ -56,8 +61,8 @@ function detail(
   return render(
     <I18nContext.Provider
       value={{
-        locale: "en-US",
-        t: createEnUS("Stock Desk"),
+        locale,
+        t: (locale === "zh-CN" ? createZhCN : createEnUS)("Stock Desk"),
         setLocale: () => undefined,
       }}
     >
@@ -80,6 +85,52 @@ function detail(
 afterEach(cleanup);
 
 describe("Scheduled task state blocks", () => {
+  for (const [locale, copy] of [
+    ["en-US", createEnUS("Stock Desk").chatModels],
+    ["zh-CN", createZhCN("Stock Desk").chatModels],
+  ] as const) {
+    for (const [error, expected] of [
+      ["model unavailable during task", copy.scheduledFailure],
+      ["task message rejected by: Copper", copy.notAccepted("Copper")],
+    ] as const) {
+      it.each([false, true])(
+        `${locale} explains ${error} in both places for administrator=%s`,
+        (administrator) => {
+          const history: ScheduledTaskRun[] = [
+            {
+              id: "record",
+              task_id: task.id,
+              trigger: "scheduled",
+              thread_id: null,
+              run_id: "failed",
+              status: "failed",
+              scheduled_for: last,
+              started_at: last,
+              finished_at: last,
+              created_at: last,
+              attempt_count: 1,
+              error,
+            },
+          ];
+          detail(
+            {
+              latest_scheduled_run: {
+                status: "failed",
+                error,
+                finished_at: last,
+              },
+            },
+            { administrator, history, locale },
+          );
+          expect(screen.getByRole("status").textContent).toContain(expected);
+          expect(
+            screen.getByTestId("scheduled-task-run-list").textContent,
+          ).toContain(expected);
+          expect(document.body.textContent).not.toContain(error);
+        },
+      );
+    }
+  }
   it.each([
     [{}, /Runs next/, []],
     [{ active_run_status: "queued" }, /Waiting to start/, []],

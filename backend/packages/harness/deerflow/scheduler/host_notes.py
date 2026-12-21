@@ -15,4 +15,6 @@ RUN_ERROR_QUEUE_TIMEOUT: Final[str] = "scheduled task queue wait timeout exceede
 RUN_ERROR_PAUSED_WHILE_QUEUED: Final[str] = "scheduled task was paused while queued"
 RUN_ERROR_DELETED_WHILE_QUEUED: Final[str] = "scheduled task was deleted while queued"
 RUN_ERROR_END_REACHED: Final[str] = "schedule end condition reached"
+MODEL_UNAVAILABLE: Final[str] = "model unavailable during task"
+MODEL_REJECTION_PREFIX: Final[str] = "task message rejected by: "
 RUN_ERROR_INTERRUPTED: Final[str] = "run was interrupted before completion"

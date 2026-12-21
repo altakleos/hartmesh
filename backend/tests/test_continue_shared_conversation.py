@@ -58,6 +58,32 @@ def site(monkeypatch):
         yield SimpleNamespace(client=client, snapshot=snapshot, reader=reader, app=app, user=user)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", ["Next", ""])
+async def test_continue_rebinds_reply_labels(site, answer):
+    from app.gateway.model_lines import choice_seen, decorate
+    from app.gateway.snapshot_manifest import SnapshotMessage
+
+    line = {"asked": "Indigo", "answered": "Violet", "kind": "no_longer_offered"}
+    site.snapshot.messages[1] = SnapshotMessage.model_validate(dict(type="ai", content=answer, line=line))
+    site.snapshot.messages[2] = SnapshotMessage.model_validate(dict(type="ai", content="Error", failure={"kind": "unanswered"}))
+    url = "/api/shared-conversations/public-copy/continue"
+    response = site.client.post(url, json={"request_id": str(uuid4()), "answerer": {"kind": "assistant"}})
+    assert response.status_code == 200
+    thread = response.json()["thread_id"]
+    store = site.app.state.run_event_store
+    rows = await store.list_messages(thread, user_id=None)
+    messages = await decorate(store, thread, rows)
+    response = messages[1]["content"]
+    assert line == response["additional_kwargs"]["model_line"]
+    assert response["content"] == answer
+    assert messages[2]["content"]["additional_kwargs"]["error_type"] == "model_failure"
+    assert await choice_seen(store, thread, "gone", "Indigo", set())
+    assert not await choice_seen(store, thread, "other", "Rose", set())
+    assert not await choice_seen(store, thread, "other", "Indigo", set(), unique_label=False)
+    assert all("inherited_selection" not in row["metadata"] for row in rows)
+
+
 def test_continue_uses_published_words_and_same_request_repairs_failed_feed(site, monkeypatch):
     url = "/api/shared-conversations/public-copy/continue"
     body = {"request_id": str(uuid4()), "answerer": {"kind": "assistant"}}

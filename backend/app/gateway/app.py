@@ -1091,6 +1091,7 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                     get_run_task=_scheduled_run_task,
                     task_repo=app.state.scheduled_task_repo,
                     task_run_repo=app.state.scheduled_task_run_repo,
+                    event_store=getattr(app.state, "run_event_store", None),
                     launch_run=lambda **kwargs: launch_scheduled_thread_run(app=app, **kwargs),
                     poll_interval_seconds=startup_config.scheduler.poll_interval_seconds,
                     lease_seconds=startup_config.scheduler.lease_seconds,

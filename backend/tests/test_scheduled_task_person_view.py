@@ -43,6 +43,7 @@ KNOWN = [
 class TaskRepo:
     def __init__(self, task):
         self.task = task
+        self.latest_error = RAW
 
     async def get(self, task_id, *, user_id):
         return self.task
@@ -63,7 +64,7 @@ class TaskRepo:
         return None
 
     async def latest_scheduled_run_for(self, ids):
-        return {self.task["id"]: {"id": "run-latest", "status": "failed", "error": RAW}}
+        return {self.task["id"]: {"id": "run-latest", "status": "failed", "error": self.latest_error}}
 
 
 class RunRepo:
@@ -85,6 +86,55 @@ def app_for(role: str):
     return app
 
 
+@pytest.mark.parametrize("role", ["user", "admin"])
+@pytest.mark.parametrize(
+    "error,safe",
+    [
+        (host_notes.MODEL_UNAVAILABLE, True),
+        (host_notes.MODEL_REJECTION_PREFIX + "Copper 3.5 (快)", True),
+        (host_notes.MODEL_REJECTION_PREFIX + "model/path:quick", True),
+        (host_notes.MODEL_REJECTION_PREFIX + "模型 · v2.1-beta [A+B]", True),
+        (host_notes.MODEL_REJECTION_PREFIX + "Model: Quick, XL", True),
+        (host_notes.MODEL_REJECTION_PREFIX + "x" * 200, True),
+        (host_notes.MODEL_REJECTION_PREFIX, False),
+        (host_notes.MODEL_REJECTION_PREFIX + "x" * 201, False),
+        (host_notes.MODEL_REJECTION_PREFIX + "Copper\ntrace", False),
+        (host_notes.MODEL_REJECTION_PREFIX + "sk-proj-********abcd", False),
+        (host_notes.MODEL_REJECTION_PREFIX + "sk-proj-example", False),
+        (host_notes.MODEL_REJECTION_PREFIX.upper() + "Copper", False),
+        (host_notes.MODEL_REJECTION_PREFIX + OTHER, False),
+        (host_notes.MODEL_REJECTION_PREFIX + "https://example.org/diagnostic", False),
+        (host_notes.MODEL_REJECTION_PREFIX + "model/../secret", False),
+        (host_notes.MODEL_REJECTION_PREFIX + "Error code: 401 - Incorrect API key", False),
+        (host_notes.MODEL_REJECTION_PREFIX + "Bearer secret", False),
+        (host_notes.MODEL_UNAVAILABLE + " " + RAW, False),
+    ],
+)
+def test_model_outcomes_on_task_and_run_reads(role, error, safe):
+    from app.gateway.person_view_of_errors import person_view_of_run_error
+
+    assert person_view_of_run_error(error, administrator=False) is None
+    app = app_for(role)
+    app.state.scheduled_task_repo.task["last_error"] = error
+    app.state.scheduled_task_repo.latest_error = error
+    app.state.scheduled_task_run_repo.runs[0]["error"] = error
+    with TestClient(app) as client:
+        task = client.get("/api/scheduled-tasks/task-1")
+        listed = client.get("/api/scheduled-tasks")
+        recent = client.get("/api/threads/thread-1/scheduled-tasks")
+        runs = client.get("/api/scheduled-tasks/task-1/runs")
+    expected = error if role == "admin" or safe else None
+    if expected is None and error.startswith(host_notes.MODEL_REJECTION_PREFIX):
+        expected = host_notes.MODEL_UNAVAILABLE
+    for response in (task, listed, recent, runs):
+        assert response.status_code == 200
+    assert task.json()["last_error"] == expected
+    for item in (listed.json()[0], recent.json()[0]):
+        assert item["last_error"] == expected
+        assert item["latest_scheduled_run"]["error"] == expected
+    assert runs.json()[0]["error"] == expected
+
+
 def test_every_error_the_tasks_page_tells_in_its_own_words_passes():
     """The values the shared contract pins for the tasks page all reach a person; a new one must be added here too."""
     import json
@@ -94,7 +144,7 @@ def test_every_error_the_tasks_page_tells_in_its_own_words_passes():
 
     contract = json.loads((Path(__file__).resolve().parents[2] / "contracts/scheduled_goal_notes_contract.json").read_text(encoding="utf-8"))
     pinned = [
-        *contract["host_run_errors"].values(),
+        *(value + "Copper" if name == "model_rejection_prefix" else value for name, value in contract["host_run_errors"].items()),
         *contract["web_outcome_errors"].values(),
         *(prefix + ("2 hours; execution retirement was unconfirmed at timeout" if name == "time_limit" else "invalid cron") for name, prefix in contract["web_outcome_error_prefixes"].items()),
         f"{contract['agent_stop_last_error_prefix']}run-1",
@@ -102,7 +152,7 @@ def test_every_error_the_tasks_page_tells_in_its_own_words_passes():
         *contract["unmet_reason_codes"],
         *contract["check_failure_codes"],
     ]
-    assert [error for error in pinned if not known_error(error)] == []
+    assert [error for error in pinned if not known_error(error, scheduled=True)] == []
     assert not known_error(RAW) and not known_error(OTHER)
 
 

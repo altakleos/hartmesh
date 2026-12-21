@@ -924,6 +924,7 @@ class RunContext:
     scheduler_capability: SchedulerRunCapability | None = field(default=None)
     agent_mcp_authority: Any | None = field(default=None)
     previous_model: tuple[str, str] | None = None
+    choice_announced: bool = False
     # Server-selected occurrence identity. Metadata alone never activates a goal.
     scheduled_task_runtime: Mapping[str, Any] | None = field(default=None)
     # Host-only preflight under durable run ownership; failures reject execution.
@@ -1461,12 +1462,16 @@ async def _run_agent_measured(bridge: StreamBridge, run_manager: RunManager, rec
         # ingress, transfer and render, none of which a server timestamp can
         # stand in for. Recorded as a limitation rather than approximated.
         journal.unobservable("browser_first_text", "requires a browser measurement through public ingress")
+        from deerflow.models import answer_caption
+
+        caption = answer_caption.current.set(answer_caption.Caption(getattr(kwargs.get("ctx"), "choice_announced", False)))
         try:
             await _run_agent(bridge, run_manager, record, progress=progress, **kwargs)
         finally:
             # What the run found out about keys, models and addresses lasts as long as the run.
             from deerflow.models.run_findings import release_findings
 
+            answer_caption.current.reset(caption)
             release_findings(record.run_id)
             execution = getattr(kwargs.get("ctx"), "agent_execution", None)
             residents = getattr(execution.authority.instances, "residents", None) if execution is not None else None
@@ -2735,6 +2740,8 @@ async def _run_agent(
             if journal is not None and isinstance(error_reason, str):
                 # The run's failure by its class, which readers such as chat apps tell in their own words.
                 journal.record_model_failure(error_reason, getattr(llm_error_fallback_message, "model", None))
+                if notice := getattr(llm_error_fallback_message, "notice", None):
+                    journal.record_failure_notice(notice, graph_input)
             if stop_reason in GOAL_RUN_HARD_STOP_REASONS:
                 from deerflow.sandbox.lease import cancel_sandbox_execution_lease_async
 
@@ -4797,11 +4804,12 @@ class _ErrorFallbackMessage(str):
     """The run's error text, which is free text, with the typed reason the middleware gave for it."""
 
     reason: str | None = None
+    notice: AIMessage | None = None
     # The model its sentence names, if it names one.
     model: str | None = None
 
 
-def _error_fallback_message_from_metadata(metadata: dict[str, Any], content: Any) -> str:
+def _error_fallback_message_from_metadata(metadata: dict[str, Any], content: Any, msg_id: str | None = None) -> str:
     detail = metadata.get("error_detail")
     reason = metadata.get("error_reason")
     if isinstance(detail, str) and detail.strip():
@@ -4818,6 +4826,11 @@ def _error_fallback_message_from_metadata(metadata: dict[str, Any], content: Any
 
     model = metadata.get(ERROR_MODEL_KEY)
     message.model = model if isinstance(model, str) and model else None
+    if msg_id and metadata.get("error_type") == "model_failure":
+        from deerflow.models.call_failures import sentence
+
+        fields = {k: metadata[k] for k in (ERROR_MODEL_KEY, "deerflow_error_fallback", "error_reason", "error_type") if k in metadata}
+        message.notice = AIMessage(id=msg_id, content=sentence(message.reason, message.model), additional_kwargs=fields)
     return message
 
 
@@ -4850,12 +4863,12 @@ def _try_extract_from_message(obj: Any, pre_existing_ids: set[str] | None = None
 
     additional_kwargs = getattr(obj, "additional_kwargs", None)
     if isinstance(additional_kwargs, dict) and additional_kwargs.get("deerflow_error_fallback"):
-        return _error_fallback_message_from_metadata(additional_kwargs, getattr(obj, "content", None))
+        return _error_fallback_message_from_metadata(additional_kwargs, getattr(obj, "content", None), _message_id(obj))
 
     if isinstance(obj, dict):
         nested_kwargs = obj.get("additional_kwargs")
         if isinstance(nested_kwargs, dict) and nested_kwargs.get("deerflow_error_fallback"):
-            return _error_fallback_message_from_metadata(nested_kwargs, obj.get("content"))
+            return _error_fallback_message_from_metadata(nested_kwargs, obj.get("content"), _message_id(obj))
     return None
 
 

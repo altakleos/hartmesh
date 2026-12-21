@@ -59,6 +59,17 @@ export function scheduledTaskErrorReason(error: string) {
   );
 }
 
+export function scheduledModelError(
+  error: string,
+  copy: Translations["chatModels"],
+) {
+  if (error === "model unavailable during task") return copy.scheduledFailure;
+  const prefix = "task message rejected by: ";
+  if (!error.startsWith(prefix)) return;
+  const name = error.slice(prefix.length);
+  return name ? copy.notAccepted(name) : copy.scheduledFailure;
+}
+
 // Errors that carry a value: the contract's `web_outcome_error_templates`.
 const errorTemplates = [
   [
@@ -68,6 +79,8 @@ const errorTemplates = [
 ] as const;
 
 export function scheduledTaskError(error: string, t: Translations) {
+  const model = scheduledModelError(error, t.chatModels);
+  if (model) return { sentence: model, detail: undefined };
   const copy = t.scheduledTasks.outcome;
   for (const [pattern, key] of errorTemplates) {
     const vendor = pattern.exec(error)?.[1];

@@ -1638,6 +1638,11 @@ async def _materialize_branch_rows(
             )
             if seed_events:
                 event_store = get_run_event_store(request)
+                from app.gateway.conversation_reader import default_history_hidden_run_ids
+                from app.gateway.model_lines import seed_branch
+
+                hidden = await default_history_hidden_run_ids(get_run_manager(request), thread_id, user_id=thread_owner_user_id)
+                await seed_branch(event_store, thread_id, seed_events, hidden)
                 if reservation is None or not await event_store.list_messages(new_thread_id, limit=1, user_id=None):
                     await writes.write(write_history_seed, request, seed_events, reservation=reservation, seed_kind="branch", thread=branch_record)
                 history_seed_mode = "seeded"

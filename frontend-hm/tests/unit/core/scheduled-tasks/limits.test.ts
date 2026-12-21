@@ -1,6 +1,8 @@
 import { expect, test } from "@rstest/core";
 
+import { createEnUS } from "@/core/i18n/locales/en-US";
 import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
+import { createZhCN } from "@/core/i18n/locales/zh-CN";
 import { explainFailure } from "@/core/scheduled-tasks/failure";
 
 test.each([
@@ -15,7 +17,7 @@ test.each([
   const translated = explainFailure(
     error,
     scheduledTaskOverviewTranslations("zh-CN"),
-    "Depot",
+    createZhCN("Depot"),
     undefined,
     "zh-CN",
   );
@@ -24,7 +26,7 @@ test.each([
     explainFailure(
       error,
       scheduledTaskOverviewTranslations("en-US"),
-      "Depot",
+      createEnUS("Depot"),
       undefined,
       "en-US",
     ).sentence,

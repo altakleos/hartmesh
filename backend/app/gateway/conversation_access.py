@@ -66,7 +66,7 @@ def _source_id(reference: str, request_origin: str | None) -> str:
     return validate_thread_id(match.group(1))
 
 
-def _visible_text(row: dict, *, thread_id: str | None = None) -> tuple[str, str] | None:
+def _visible_text(row: dict, *, thread_id: str | None = None, allow_empty_assistant: bool = False) -> tuple[str, str] | None:
     message = row.get("content")
     if not isinstance(message, Mapping):
         return None
@@ -113,7 +113,7 @@ def _visible_text(row: dict, *, thread_id: str | None = None) -> tuple[str, str]
         return None
     if role == "assistant":
         text = strip_think_blocks(text)
-    return (role, text) if text else None
+    return (role, text) if text or (allow_empty_assistant and role == "assistant") else None
 
 
 def _json(value: dict) -> str:

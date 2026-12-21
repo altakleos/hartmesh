@@ -131,7 +131,12 @@ async def _seed(request: Request, thread_id: str, publication_id: str, snapshot:
     copied = []
     for index, row in enumerate(snapshot.messages):
         cls = {"human": HumanMessage, "ai": AIMessage}[row.type]
-        copied.append(cls(content=row.content, id=_stable_id("shared-turn", thread_id, publication_id, index), additional_kwargs={SHARED_HISTORY_KEY: {"publication_id": publication_id}}))
+        fields = {SHARED_HISTORY_KEY: {"publication_id": publication_id}}
+        if failure := getattr(row, "failure", None):
+            fields.update(error_reason="rejected_request" if failure.kind == "not_accepted" else "did_not_answer", error_type="model_failure")
+            if failure.model:
+                fields["error_model"] = failure.model
+        copied.append(cls(content=row.content, id=_stable_id("shared-turn", thread_id, publication_id, index), additional_kwargs=fields))
     prior, ids, personal_turns = await _read_seed(request, thread_id)
     expected = [message.id for message in copied]
     if prior == publication_id and ids == expected:
@@ -157,6 +162,9 @@ async def _seed(request: Request, thread_id: str, publication_id: str, snapshot:
     else:
         await execution.authority.update_run_metadata(execution, display_name=snapshot.title)
     events = build_shared_history_seed_events(copied, thread_id=thread_id, publication_id=publication_id)
+    for event, row in zip(events, snapshot.messages, strict=True):
+        if line := getattr(row, "line", None):
+            event["metadata"]["inherited_line"] = line.model_dump()
     await write_history_seed(request, events[len(ids) :], reservation=reservation, seed_kind="branch", thread=record)
 
 

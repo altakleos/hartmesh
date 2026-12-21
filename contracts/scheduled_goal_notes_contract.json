@@ -34,6 +34,8 @@
     "paused_while_queued": "scheduled task was paused while queued",
     "deleted_while_queued": "scheduled task was deleted while queued",
     "end_reached": "schedule end condition reached",
+    "model_unavailable": "model unavailable during task",
+    "model_rejection_prefix": "task message rejected by: ",
     "interrupted": "run was interrupted before completion"
   },
   "web_outcome_errors": {

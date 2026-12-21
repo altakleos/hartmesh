@@ -12,6 +12,7 @@ import { createElement, type ReactNode } from "react";
 
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { applyMarks, modelLine, updateMarks } from "@/core/messages/model-line";
 import { DEFAULT_LOCAL_SETTINGS } from "@/core/settings/local";
 
 type StreamOptions = {
@@ -140,7 +141,50 @@ describe("retry notice", () => {
   });
 });
 
+test("attribution follows a message through a replacement", () => {
+  const attribution = {
+    asked: "🌊".repeat(255),
+    answered: "Tide",
+    kind: "other_model",
+  };
+  expect(
+    modelLine.safeParse({ ...attribution, asked: "x".repeat(256) }).success,
+  ).toBe(false);
+  const event = { type: "llm.stand_in", message_id: "m", line: attribution };
+  const marks = updateMarks(new Map(), event);
+  for (const text of ["Fragment", "Final"]) {
+    const reply = { type: "ai" as const, id: "m", content: text };
+    const result = applyMarks([reply], marks);
+    expect(result[0]?.additional_kwargs?.model_line).toEqual(attribution);
+    expect(reply).not.toHaveProperty("additional_kwargs");
+  }
+});
+
 describe("model list after a run", () => {
+  test("a substitution refreshes the picker", async () => {
+    const { unmount, client } = await mount();
+    const invalidate = rs.spyOn(client, "invalidateQueries");
+    try {
+      act(() => {
+        stream.options?.onCustomEvent?.(
+          {
+            type: "llm.stand_in",
+            message_id: "a",
+            line: { kind: "other_model", asked: "White", answered: "Red" },
+          },
+          {},
+        );
+        stream.options?.onFinish?.(
+          { values: { messages: [{ type: "ai", id: "a", content: "done" }] } },
+          { thread_id: "thread-1", run_id: "next" },
+        );
+      });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["models"] });
+    } finally {
+      unmount();
+      client.clear();
+    }
+  });
   test("fetches the list again when a run ends in a failed answer", async () => {
     const { unmount, client } = await mount();
     const invalidate = rs.spyOn(client, "invalidateQueries");

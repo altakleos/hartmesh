@@ -1,3 +1,11 @@
+### Reply captions (`answer_caption.py`)
+
+ModelSwitchMiddleware assigns a caption to the first qualifying lead response.
+The worker scopes this decision to one execution. Gateway joins llm.stand_in
+to feed copies by run and message IDs as additional_kwargs.model_line.
+Branches and shared continuations keep captions in seed metadata. Optional
+snapshot fields line and failure carry typed labels for localized rendering.
+
 ### MindIE XML tool arguments (`packages/harness/deerflow/models/mindie_provider.py`)
 
 Parse XML tool calls from the original model response before applying escaped-newline

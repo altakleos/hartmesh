@@ -53,6 +53,7 @@ import { extractCitationSources } from "@/core/citations/sources";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   modelFailureSentence,
+  type ModelFailure,
   readModelFailure,
 } from "@/core/messages/model-failure";
 import {
@@ -158,6 +159,7 @@ function FeedbackButtons({
 export function MessageListItem({
   className,
   message,
+  taskFailure,
   isLoading,
   feedback,
   employeeConversation = false,
@@ -177,6 +179,7 @@ export function MessageListItem({
 }: {
   className?: string;
   message: Message;
+  taskFailure?: ModelFailure;
   isLoading?: boolean;
   threadId: string;
   artifactPaths?: readonly string[];
@@ -266,7 +269,7 @@ export function MessageListItem({
 
   const origin = scheduledOrigin(message);
   if (origin && !employeeConversation && synthReader === undefined)
-    return <ScheduledMessage origin={origin} />;
+    return <ScheduledMessage origin={origin} failure={taskFailure} />;
   return (
     <AIElementMessage
       className={cn("group/conversation-message relative w-full", className)}

@@ -8,6 +8,10 @@ const NAME = "Orchard XL";
 /** Every entry as the reader sees it, with a model's name filled in. */
 function rendered(copy: ChatModelsTranslations): Record<string, string> {
   return {
+    substitution: copy.substitution(NAME, "Blue"),
+    noPictures: copy.noPictures(NAME, "Blue"),
+    discontinued: copy.discontinued(NAME, "Blue"),
+    scheduledFailure: copy.scheduledFailure,
     defaultMark: copy.defaultMark,
     notAnsweringMark: copy.notAnsweringMark,
     option: copy.option(NAME, [copy.defaultMark, copy.notAnsweringMark]),

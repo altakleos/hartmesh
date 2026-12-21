@@ -156,7 +156,7 @@ def lead_graph(monkeypatch, tools=()):
     return factory
 
 
-def run(places, name: str, *, text: str = "hello", tools=(), within: float = 60):
+def run(places, name: str, *, text: str = "hello", tools=(), within: float = 60, stream=False):
     """One run of *name* through the worker, failed past *within* seconds; what it published and stored."""
     bridge = _RecordingStreamBridge()
     events = MemoryRunEventStore()
@@ -173,7 +173,7 @@ def run(places, name: str, *, text: str = "hello", tools=(), within: float = 60)
             agent_factory=factory,
             graph_input={"messages": [HumanMessage(content=text)]},
             config={"configurable": {"thread_id": THREAD, "model_name": name}},
-            stream_modes=["values", "custom"],
+            stream_modes=["values", "custom", "messages-tuple"] if stream else ["values", "custom"],
             stream_subgraphs=False,
         )
         return record
@@ -300,6 +300,36 @@ def assert_names_nothing_inside(event, places) -> None:
     assert places.stand_in.address.split(":")[0] not in told and "localhost" not in told
 
 
+@pytest.mark.parametrize("pieces, exhausted", [(1, False), (5, False), (5, True)])
+def test_retire_interrupted_response(places, monkeypatch, pieces, exhausted):
+    from langchain_core.messages import AIMessageChunk
+    from langchain_core.outputs import ChatGenerationChunk
+    from langchain_openai import ChatOpenAI
+
+    real = ChatOpenAI._astream
+
+    async def broken(self, *args, **kwargs):
+        if exhausted or self.model_name == "model-early":
+            for _ in range(pieces):
+                yield ChatGenerationChunk(message=AIMessageChunk(id="partial", content="stray detail"))
+            raise TimeoutError("no more chunks")
+        async for chunk in real(self, *args, **kwargs):
+            yield chunk
+
+    monkeypatch.setattr(ChatOpenAI, "_astream", broken)
+    places.configure(places.row("early", streaming=True), places.row("alternate", streaming=True))
+    ran = run(places, "early", stream=True)
+    if exhausted:
+        assert ran.status == RunStatus.error
+        withdrawn = streamed(ran, "llm.withdrawn")
+        assert len(withdrawn) >= 2 and all(event["withdrawn"] == ["partial"] for event in withdrawn)
+        assert "stray detail" not in str(stored(ran, "llm.ai.response"))
+        return
+    assert content(ran.last) == ANSWER
+    assert streamed(ran, "llm.withdrawn") == [{"type": "llm.withdrawn", "withdrawn": ["partial"]}]
+    assert [event["content"]["id"] for event in stored(ran, "llm.ai.response")] == [ran.last["id"]]
+
+
 def test_another_model_answers_and_the_run_says_which(places):
     places.configure(places.row("default"), places.row("asked", provider="signed"), places.row("third"))
     places.stand_in.fail(key_of("asked"), **LIMIT_SIGN)
@@ -312,8 +342,15 @@ def test_another_model_answers_and_the_run_says_which(places):
     (event,) = streamed(ran, "llm.stand_in")
     (record,) = stored(ran, "llm.stand_in")
     assert record["category"] == "trace"
-    assert record["content"] == {key: event[key] for key in ("asked", "asked_row", "answered", "reason", "message_id")}
-    assert record["content"] == {"asked": "Asked Model", "asked_row": "asked", "answered": "Default Model", "reason": "limit_reached", "message_id": ran.last["id"]}
+    assert record["content"] == {key: event[key] for key in ("asked", "asked_row", "answered", "reason", "message_id", "line")}
+    assert record["content"] == {
+        "asked": "Asked Model",
+        "asked_row": "asked",
+        "answered": "Default Model",
+        "reason": "limit_reached",
+        "message_id": ran.last["id"],
+        "line": {"kind": "other_model", "asked": "Asked Model", "answered": "Default Model"},
+    }
     assert ran.last["id"]
     assert_names_nothing_inside(record, places)
     assert_names_nothing_inside(event, places)
@@ -1064,6 +1101,7 @@ def test_a_subagent_reads_its_parents_findings_by_run_id(places, executor_module
     assert [{field: event[field] for field in ("asked", "answered", "reason")} for event in result.stand_ins] == [{"asked": "S2 Model", "answered": "Other Model", "reason": "limit_reached"}]
     assert result.stand_ins[0]["message_id"] == result.ai_messages[-1]["id"]
     assert result.stand_ins[0]["asked_row"] == "s2"
+    assert "line" not in result.stand_ins[0]
     from deerflow.models.run_findings import findings_for
 
     findings = findings_for("run-with-subagent")
