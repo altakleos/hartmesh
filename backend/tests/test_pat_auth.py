@@ -580,9 +580,8 @@ def test_pat_policy_does_not_pre_authorize_unimplemented_methods():
 
 
 def test_pat_runs_policy_admits_exactly_the_mounted_routes():
-    """The runs subtree is enumerated, not wildcarded: every GET/POST route
-    the thread_runs router actually implements is admitted (derived from the
-    mounted router, not a hand-maintained list), routes in this router
+    """The runs subtree is enumerated, not wildcarded: apart from the
+    session-only controls, mounted GET/POST routes are admitted. Routes
     outside the runs subtree stay denied, and representative unimplemented
     neighbors — including the POST-only collection names on GET — are
     default-denied. A new route under /runs fails here until explicitly
@@ -603,6 +602,7 @@ def test_pat_runs_policy_admits_exactly_the_mounted_routes():
         for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
             admitted = is_pat_allowed_route(method, path)
             if route.path in {
+                "/api/threads/{thread_id}/runs/resend/prepare",
                 "/api/threads/{thread_id}/runs/{run_id}/inputs",
                 "/api/threads/{thread_id}/runs/{run_id}/inputs/{input_id}",
                 "/api/threads/{thread_id}/runs/{run_id}/inputs/{input_id}/retry",
@@ -624,6 +624,8 @@ def test_pat_runs_policy_admits_exactly_the_mounted_routes():
         ("GET", "/api/threads/t1/runs/wait"),
         ("GET", "/api/threads/t1/runs/regenerate"),
         ("GET", "/api/threads/t1/runs/edit-regenerate"),
+        ("GET", "/api/threads/t1/runs/resend/prepare"),
+        ("POST", "/api/threads/t1/runs/resend/prepare"),
         ("POST", "/api/threads/t1/runs/r1/messages"),
         ("DELETE", "/api/threads/t1/runs/r1"),
         ("POST", "/api/threads/t1/runs/summary"),
