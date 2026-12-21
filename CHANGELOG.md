@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Models and chat
 
 - Administrators can manage company keys, check which models each key can reach, turn models on or off and choose the default in Settings → AI models. The page explains who pays before a change can move usage to a company key.
-- Chat remembers your model choice. If a key hits a limit or stops working, the Gateway can try another key or an eligible alternative model. The conversation identifies the model that answered and explains when pictures were left out. Administrators can inspect key problems without exposing those details to other readers.
+- Chat remembers your model choice. If a key hits a limit or stops working, the Gateway can try another key or an eligible alternative model. Replies show which model responded and whether it received the pictures. Administrators can inspect key problems without exposing those details to other readers.
 - The Gateway reads provider definitions from the bundle. With HARTMESH_PROVIDER_KEYS_SECRET set, startup moves eligible saved model keys and models into company storage. Keep the original encryption secret available. Check `cn models` after upgrading for entries that could not move. Search credentials remain separate.
 
 ### Services and search
