@@ -166,6 +166,8 @@ provider credentials. `playwright.gateway-auth.config.ts` uses the same
 isolated runner with authentication enabled to verify login, SSR session
 forwarding, CSRF enforcement, and logout through the app's same-origin proxy.
 
+Service cards retry status reads only. See `service-question-card.spec.ts`.
+
 Run `pnpm exec playwright test -c playwright.service-connections.config.ts` for
 connection setup in Chromium. The runner starts Next.js, the Gateway connection
 routes and local service fixtures for provided clients, registered clients and

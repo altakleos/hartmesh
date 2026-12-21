@@ -12,13 +12,18 @@ addresses and keys the schema does not declare never appear.
 from __future__ import annotations
 
 import logging
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from support.mcp_endpoint_stubs import EndpointStub
 from support.service_installation import service_installation  # noqa: F401 - fixture
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.mcp import service_connections as runtime
+from deerflow.mcp.remote_calls import call_remote_tool, list_remote_tools
 from deerflow.mcp.tools import get_mcp_tools_by_server
 
 SECRETS = ("pat@example.com", "Draft of the quarterly numbers", "x7-amber-lantern", "dee@example.org", "1234567890", "stub-host")
@@ -26,6 +31,37 @@ SECRETS = ("pat@example.com", "Draft of the quarterly numbers", "x7-amber-lanter
 
 def _lines(caplog):
     return [record.getMessage() for record in caplog.records if record.name == "deerflow.mcp.answer_shape"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["tools/list", "echo"])
+@pytest.mark.parametrize("phase", ["initialize", "shutdown"])
+async def test_remote_session_failure_has_one_shape_and_no_body(caplog, monkeypatch, phase, tool):
+    caplog.set_level(logging.INFO, logger="deerflow.mcp.answer_shape")
+    url = "https://stub-host.invalid/mcp"
+    request = httpx.Request("POST", url)
+    response = httpx.Response(503, request=request, text=SECRETS[0])
+    failure = ExceptionGroup("transport", [httpx.HTTPStatusError(SECRETS[1], request=request, response=response)])
+
+    @asynccontextmanager
+    async def session(connection):
+        client = AsyncMock()
+        client.initialize.return_value = SimpleNamespace(protocolVersion="2025-06-18")
+        if phase == "initialize":
+            client.initialize.side_effect = failure
+        client.list_tools.return_value = SimpleNamespace(nextCursor=None, tools=[])
+        yield client
+        raise failure
+
+    monkeypatch.setattr("langchain_mcp_adapters.sessions.create_session", session)
+    with pytest.raises(ExceptionGroup) as caught:
+        if tool == "tools/list":
+            await list_remote_tools({"url": url}, server="address")
+        else:
+            await call_remote_tool({"url": url}, tool, {}, server="address")
+    assert caught.value is failure
+    protocol = "-" if phase == "initialize" else "2025-06-18"
+    assert _lines(caplog) == [f"mcp answer server=address tool={tool} protocol={protocol} failure=ExceptionGroup http_status=503"]
 
 
 async def _address_call(stub, answer):

@@ -240,6 +240,49 @@ describe("held-back items", () => {
 });
 
 describe("a block card", () => {
+  it("labels the card and wraps an unbroken vendor name", async () => {
+    const vendor = "a".repeat(140);
+    const notice = { ...blocked.artifact.service_notice, vendor };
+    mount(
+      <ServiceBlockCards
+        messages={[{ ...blocked, artifact: { service_notice: notice } }]}
+      />,
+    );
+    const card = await screen.findByRole("complementary", {
+      name: "Blocked at " + vendor,
+    });
+    expect(card.classList.contains("wrap-anywhere")).toBe(true);
+  });
+
+  it("withholds the closing sentence if the role check fails", async () => {
+    mock.role = "admin";
+    mock.load.mockRejectedValue(new TypeError("offline"));
+    await act(async () => {
+      mount(<ServiceBlockCards messages={[blocked]} />);
+    });
+    expect(mock.load).toHaveBeenCalled();
+    expect(screen.getByText("Blocked at Sample Suite")).toBeTruthy();
+    expect(screen.queryByText(BLOCK_ADMIN_EN)).toBeNull();
+    expect(screen.queryByText(/Ask an administrator/)).toBeNull();
+  });
+
+  it("selects both administrator endings in Chinese", async () => {
+    mock.role = "admin";
+    mock.load.mockResolvedValue(catalog([sampleMail]));
+    const omitted = leftOut([POLICY]);
+    mount(
+      <>
+        <ServiceBlockCards messages={[blocked]} />
+        {inThread([omitted, { type: "ai", id: "a" }], "a")}
+      </>,
+      "zh-CN",
+    );
+    for (const message of [blocked, omitted]) {
+      await screen.findByText(message.artifact.service_notice.admin.zh);
+    }
+    expect(screen.queryByText(/请联系管理员/)).toBeNull();
+  });
+
   it.each([
     [
       "en-US",
@@ -307,8 +350,14 @@ describe("what a person chose to always allow", () => {
     async (locale, window, disconnect, button) => {
       const view = own(sampleMail, locale);
       const link = screen.getByRole("link", {
-        name: "console.example.com/approvals",
+        name:
+          locale === "zh-CN"
+            ? "console.example.com/approvals（在新标签页中打开）"
+            : "console.example.com/approvals (opens in a new tab)",
       });
+      expect(link.textContent).toBe("console.example.com/approvals");
+      expect(link.classList.contains("text-primary")).toBe(true);
+      expect(link.getAttribute("target")).toBe("_blank");
       expect(link.getAttribute("href")).toBe(
         "https://console.example.com/approvals",
       );
@@ -330,6 +379,16 @@ describe("what a person chose to always allow", () => {
       "always allow",
     );
   });
+
+  it("omits both Chinese approval notes without a destination", async () => {
+    const view = own({ ...sampleMail, approvals_address: null }, "zh-CN");
+    const close = await screen.findByRole("button", { name: "断开连接" });
+    expect(view.container.textContent).not.toContain("始终允许");
+    fireEvent.click(close);
+    expect((await screen.findByRole("dialog")).textContent).not.toContain(
+      "始终允许",
+    );
+  });
 });
 
 describe("the company connect question", () => {
@@ -340,7 +399,7 @@ describe("the company connect question", () => {
   const ASKS =
     "Sample Suite may ask whoever asked to approve an action first, such as sending mail, each time. When nobody is watching, such an action is not done.";
 
-  async function question(row: ServiceView) {
+  async function question(row: ServiceView, locale: Locale = "en-US") {
     mock.role = "admin";
     mount(
       <AccountRow
@@ -351,9 +410,12 @@ describe("the company connect question", () => {
         person={(id) => id ?? ""}
         notify={() => undefined}
       />,
+      locale,
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "Connect for the company" }),
+      await screen.findByRole("button", {
+        name: locale === "zh-CN" ? "为公司连接" : "Connect for the company",
+      }),
     );
     return [...(await screen.findByRole("dialog")).querySelectorAll("p")].map(
       (p) => p.textContent,
@@ -366,9 +428,27 @@ describe("the company connect question", () => {
     expect(lines.join(" ")).not.toContain("Nothing asks anyone");
   });
 
+  it("explains service approval in the Chinese confirmation", async () => {
+    const lines = await question(sampleMail, "zh-CN");
+    expect(lines.slice(1, 3)).toEqual([
+      "所有者为其开启此连接的每个 Synth 都会以此账号行事，即使无人在场也是如此。",
+      "Sample Suite 可能会要求提出请求的人先批准某项操作，例如发送邮件，每次都会询问。无人在场时，此类操作不会执行。",
+    ]);
+    expect(lines.join("")).not.toContain("行动前不会征求任何人的同意");
+  });
+
   it("keeps the released sentence without one", async () => {
     const lines = await question({ ...sampleMail, approvals_address: null });
     expect(lines).toContain(RELEASED);
+  });
+
+  it("keeps the Chinese warning without an approvals page", async () => {
+    const lines = await question(
+      { ...sampleMail, approvals_address: null },
+      "zh-CN",
+    );
+    expect(lines.join("")).toContain("行动前不会征求任何人的同意。");
+    expect(lines.join("")).not.toContain("每次都会询问");
   });
 
   it("leaves the conversation's reconnect card as released", async () => {

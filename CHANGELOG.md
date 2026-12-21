@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Service requests
+
+- Connected services can request confirmation in chat. Only the person who requested the action can answer. A chat also reports when a service blocks an action or omits results.
+- Reopening a conversation during submission now shows a retry message if confirmation fails. The link to manage approvals announces that it opens another tab.
+- MCP errors retain distinct JSON details alongside text. The diagnostic log records HTTP status on failed connections without printing the response body.
+
 ### Models
 
 - Adding or replacing a company model key and editing its model selection now return `application/x-ndjson`. Each probe reports its result as soon as it finishes. The final line preserves selection order and includes `code` and `message` if the save failed. Five probes can run concurrently, with a 20-second limit per model and five minutes for the batch. Closing the connection allows the batch to finish and commit. Stopping the Gateway cancels unfinished checks. The API distinguishes exhausted credit (`limit`), inaccessible models (`model`) and temporary throttling (`not_now`). Listing and probing both consult provider-specific errors before classifying by HTTP status. A changed endpoint appears as `address_changed` in `GET /api/company-model-keys`. Discovery and edits to the selection return HTTP 409 for these keys. Existing chat calls retain the saved endpoint.

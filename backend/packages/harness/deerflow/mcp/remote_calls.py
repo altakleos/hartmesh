@@ -244,14 +244,22 @@ def answer_shape(*, server: str, tool: str, protocol: str | None, answer: _AnyCa
 
 
 @asynccontextmanager
-async def _session(connection: dict[str, Any], identity: types.Implementation, init_timeout: float | None):
+async def _session(connection: dict[str, Any], identity: types.Implementation, init_timeout: float | None, *, server: str, tool: str, replay_round: int = 0):
     from langchain_mcp_adapters import sessions
 
     connection = {**connection, "session_kwargs": {**(connection.get("session_kwargs") or {}), "client_info": identity}}
-    async with sessions.create_session(connection) as session:
-        async with asyncio.timeout(init_timeout):
-            initialized = await session.initialize()
-        yield session, getattr(initialized, "protocolVersion", None)
+    protocol = None
+    try:
+        async with sessions.create_session(connection) as session:
+            async with asyncio.timeout(init_timeout):
+                initialized = await session.initialize()
+            protocol = getattr(initialized, "protocolVersion", None)
+            yield session, protocol
+    except Exception as exc:
+        # Transport errors can surface on exit, even after a reply. The
+        # caller handles RPC failures separately, outside this context.
+        answer_shape(server=server, tool=tool, protocol=protocol, failure=exc, replay_round=replay_round)
+        raise
 
 
 async def list_remote_tools(connection: dict[str, Any], *, server: str, init_timeout: float | None = None) -> list[types.Tool]:
@@ -259,7 +267,7 @@ async def list_remote_tools(connection: dict[str, Any], *, server: str, init_tim
     identity = await asyncio.to_thread(client_identity)
     tools: list[types.Tool] = []
     failure: BaseException | None = None
-    async with _session(connection, identity, init_timeout) as (session, protocol):
+    async with _session(connection, identity, init_timeout, server=server, tool="tools/list") as (session, protocol):
         meta = client_meta(identity, protocol)
         try:
             cursor = None
@@ -296,14 +304,15 @@ async def call_remote_tool(
     replay = replay if replay is not None and replay.tool == name else None
     if replay is not None and replay.binding != binding:
         raise ConnectionChangedError
-    async with _session(connection, identity, init_timeout) as (session, protocol):
+    replay_round = replay.round if replay else 0
+    async with _session(connection, identity, init_timeout, server=server, tool=name, replay_round=replay_round) as (session, protocol):
         extra = {"requestState": replay.state, "inputResponses": replay.responses} if replay is not None else {}
         params = types.CallToolRequestParams(name=name, arguments=arguments, _meta=client_meta(identity, protocol), **extra)
         try:
             answer = await session.send_request(types.ClientRequest(types.CallToolRequest(params=params)), _AnyCallResult)
         except Exception as exc:  # Re-raised outside the session, as the adapter does.
             failure = exc
-    answer_shape(server=server, tool=name, protocol=protocol, answer=answer, failure=failure, omitted=omitted, output_schema=output_schema, replay_round=replay.round if replay else 0)
+    answer_shape(server=server, tool=name, protocol=protocol, answer=answer, failure=failure, omitted=omitted, output_schema=output_schema, replay_round=replay_round)
     if failure is not None:
         if replay is not None and isinstance(failure, McpError) and failure.error.code == _STATE_REFUSED:
             raise ServiceQuestionExpired() from None
@@ -312,10 +321,9 @@ async def call_remote_tool(
     if extras.get("resultType") == "input_required":
         raise ServiceAsksFirst(read_form(extras), read_request_state(extras), tool=name, server=server_name or server, scope=scope, connection_binding=binding)
     content = list(answer.content)
-    if not answer.isError:
-        texts = [block.text for block in content if isinstance(block, types.TextContent)]
-        if (extra := whole_answer_json(texts, answer.structuredContent)) is not None:
-            content.append(types.TextContent(type="text", text=extra))
+    texts = [block.text for block in content if isinstance(block, types.TextContent)]
+    if (extra := whole_answer_json(texts, answer.structuredContent)) is not None:
+        content.append(types.TextContent(type="text", text=extra))
     return types.CallToolResult(content=content, structuredContent=answer.structuredContent, isError=answer.isError)
 
 

@@ -77,10 +77,14 @@ const messages = [
   },
 ];
 
-async function open(page: Page, role: "admin" | "user") {
+async function open(page: Page, role: "admin" | "user", history = messages) {
   mockLangGraphAPI(page, {
     threads: [
-      { thread_id: MOCK_THREAD_ID, title: "Auditors", messages } as never,
+      {
+        thread_id: MOCK_THREAD_ID,
+        title: "Auditors",
+        messages: history,
+      } as never,
     ],
   });
   await page.route("**/api/v1/auth/me", (route) =>
@@ -129,6 +133,30 @@ test("a member reads the held-back line beneath the answer and the block card @p
   const html = await page.content();
   expect(html).not.toContain(ADMIN_LEFT_OUT);
   expect(html).not.toContain(ADMIN_BLOCK);
+});
+
+test("a long service name wraps inside the card @workspace-smoke", async ({
+  page,
+}) => {
+  const vendor = "A".repeat(140);
+  const history = structuredClone(messages);
+  const blocked = history.find((message) => message.id === "refused")!;
+  blocked.artifact!.service_notice.vendor = vendor;
+  await page.setViewportSize({ width: 320, height: 640 });
+  await open(page, "user", history);
+  const card = page.getByRole("complementary", {
+    name: "Blocked at " + vendor,
+  });
+  await expect(card).toBeVisible();
+  const fits = await card.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    return (
+      element.scrollWidth <= element.clientWidth + 1 &&
+      bounds.right <= window.innerWidth &&
+      bounds.left >= 0
+    );
+  });
+  expect(fits).toBe(true);
 });
 
 test("an administrator reads the pack's own sentences @phone", async ({

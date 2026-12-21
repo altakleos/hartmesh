@@ -122,12 +122,11 @@ and declares no capability. A result without `content` converts. The library's
 schema check of structured results and its progress callback are gone. Tests
 faking the library client for a remote server use `support/mcp_fake_client.py`.
 
-The model reads text blocks first; structured content follows serialised,
-unless a text block decodes to the same value (`whole_answer_json`).
-`structured_content` stays in the artifact. Each answer logs a single INFO
-line on `deerflow.mcp.answer_shape` with types, counts and the key names the
-tool's `outputSchema` declares (no schema, no names; 2,000 characters):
-never a value, text, error message, address or data-chosen key.
+JSON follows text once, even on error (`whole_answer_json`). Success retains
+`structured_content` in the artifact. Log one `deerflow.mcp.answer_shape`
+INFO line (2,000 chars): types, counts, `outputSchema` keys only, or exception
+class and HTTP status on session failure. No values, text or addresses.
+ToolErrorHandling logs only mode and exception class for tagged MCP tools.
 
 `service_answers.py` applies the pack's optional `omitted` (counted sentences
 per reason, English to the model, `service_notice` in the artifact) and client

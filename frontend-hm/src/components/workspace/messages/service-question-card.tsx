@@ -2,7 +2,14 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Loader2Icon } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import { ServiceTile } from "@/components/workspace/connections/parts";
@@ -31,6 +38,36 @@ const CLOSED = new Set<ServiceQuestionView["state"]>([
   "not_done",
   "not_answered",
 ]);
+
+function unavailable(error: unknown) {
+  return error instanceof InstanceApiError && error.status < 500;
+}
+
+// A read or poll can replace the focused control, or remove the last line.
+// Check focus at removal so a reader who moved on keeps their place.
+function useServiceFocusTarget() {
+  const target = useRef<HTMLElement | null>(null);
+  const fallback = useRef<HTMLElement | null>(null);
+  const attach = useCallback((node: HTMLElement | null) => {
+    const previous = target.current;
+    if (previous && document.activeElement === previous) {
+      fallback.current =
+        previous.parentElement?.closest<HTMLElement>(
+          '[role="region"][tabindex="0"]',
+        ) ?? document.body;
+    }
+    target.current = node;
+  }, []);
+
+  useLayoutEffect(() => {
+    const conversation = fallback.current;
+    fallback.current = null;
+    if (conversation && document.activeElement === document.body) {
+      (target.current ?? conversation).focus({ preventScroll: true });
+    }
+  });
+  return attach;
+}
 
 /**
  * A tool message identifies the question. The Gateway decides who can
@@ -70,8 +107,9 @@ export function ServiceQuestionCard({
     refetchOnWindowFocus: false,
     // Another participant's answer may arrive without a run on this page.
     refetchInterval: (query) =>
-      query.state.data?.state === "sending" ||
-      query.state.data?.state === "waiting"
+      !unavailable(query.state.error) &&
+      (query.state.data?.state === "sending" ||
+        query.state.data?.state === "waiting")
         ? 2000
         : false,
   });
@@ -84,6 +122,7 @@ export function ServiceQuestionCard({
   const [moreOpen, setMoreOpen] = useState(false);
   const lastChoice = useRef<HTMLButtonElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const focusTarget = useServiceFocusTarget();
 
   const { refetch } = question;
   const wasBusy = useRef(busy);
@@ -93,9 +132,18 @@ export function ServiceQuestionCard({
   }, [busy, refetch]);
 
   const view = question.data;
+
   // The answering run ended and the question is open again: nothing was sent.
   useEffect(() => {
-    if (awaiting && !busy && !question.isFetching && view?.state === "open") {
+    if (view?.state === "sending") {
+      // A reload can land here without a local button press.
+      setAwaiting(true);
+    } else if (
+      awaiting &&
+      !busy &&
+      !question.isFetching &&
+      view?.state === "open"
+    ) {
       setAwaiting(false);
       setPressed(null);
       setFailed(true);
@@ -117,15 +165,36 @@ export function ServiceQuestionCard({
 
   // If refreshing fails offline, keep the question in place. A refusal
   // from the Gateway to show it always takes precedence over cached data.
-  if (
-    !view ||
-    (question.error instanceof InstanceApiError && question.error.status < 500)
-  )
-    return null;
+  if (unavailable(question.error)) return null;
+  if (!view) {
+    if (!question.isFetched) return null;
+    return (
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span role="status">{copy.question.loadFailed}</span>
+        <Button
+          ref={focusTarget}
+          type="button"
+          variant="outline"
+          aria-disabled={question.isFetching}
+          className="aria-disabled:cursor-wait"
+          onClick={() => {
+            if (question.isFetching) return;
+            void refetch();
+          }}
+        >
+          {copy.retry}
+        </Button>
+      </div>
+    );
+  }
   const vendor = view.vendor;
   if (view.state === "waiting" && view.waiting_for) {
     return (
-      <p className="text-muted-foreground text-sm wrap-anywhere">
+      <p
+        ref={focusTarget}
+        tabIndex={-1}
+        className="text-muted-foreground text-sm wrap-anywhere"
+      >
         {fmt(copy.question.waiting, { name: view.waiting_for, vendor })}
       </p>
     );
@@ -255,6 +324,8 @@ export function ServiceQuestionCard({
 
   return (
     <section
+      ref={focusTarget}
+      tabIndex={-1}
       data-theme-part="card"
       data-service-question={view.state}
       aria-labelledby={titleId}

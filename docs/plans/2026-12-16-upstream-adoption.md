@@ -172,6 +172,14 @@ release versions, deployment defaults and merge checks.
     current client controls and defer broader retries until prior actions
     can be reconciled reliably.
 
+## Local MCP behavior to preserve on sync
+
+In `mcp/tools.py`, preserve the local result conversion alongside row 179.
+Include distinct JSON details once, including for errors, after translating
+local paths. Keep `_prepare_server_client` wired to `remote_calls.py` for
+remote discovery and invocation so service confirmations and client metadata
+survive updates to the adapter.
+
 ## Early port beyond the fixed target
 
 DeerFlow `77d15401dca255ef8b238b8a61bb24de16ca000b` (#9252) supplied

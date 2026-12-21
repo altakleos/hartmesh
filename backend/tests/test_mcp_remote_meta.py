@@ -136,14 +136,22 @@ async def test_complete_results_the_library_would_refuse_convert(product, answer
 
 
 @pytest.mark.asyncio
-async def test_an_error_result_with_only_structure_is_an_error_without_payload(product):
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [(None, '{"code": "LIMIT"}'), ("Try later", 'Try later\n{"code": "LIMIT"}'), ('{"code":"LIMIT"}', '{"code":"LIMIT"}')],
+)
+async def test_remote_error_includes_structured_detail_once(product, text, expected):
     from langchain_core.tools import ToolException
 
     with EndpointStub() as stub:
-        stub.tool_answers["echo"] = {"result": {"isError": True, "structuredContent": {"code": "LIMIT"}}}
+        result = {"isError": True, "structuredContent": {"code": "LIMIT"}}
+        if text is not None:
+            result["content"] = [{"type": "text", "text": text}]
+        stub.tool_answers["echo"] = {"result": result}
         tools = await _tools("records", {"type": "http", "url": stub.url("/mcp")})
-        with pytest.raises(ToolException):
+        with pytest.raises(ToolException) as caught:
             await tools[0].ainvoke({"text": "x"})
+        assert str(caught.value) == expected
 
 
 _RECORDING_STDIO_SERVER = textwrap.dedent(

@@ -70,6 +70,17 @@ def test_error_result_text_blocks_are_reported_unchanged():
     assert PAYLOAD not in message
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [(None, '{"code": "LIMIT"}'), ("Try later", 'Try later\n{"code": "LIMIT"}'), ('{"code":"LIMIT"}', '{"code":"LIMIT"}')],
+)
+def test_error_keeps_json_once_and_omits_binary_blocks(text, expected):
+    content = [_image()] if text is None else [_image(), TextContent(type="text", text=text)]
+    with pytest.raises(ToolException) as caught:
+        _convert_call_tool_result(CallToolResult(content=content, structuredContent={"code": "LIMIT"}, isError=True))
+    assert str(caught.value) == expected
+
+
 def _empty_file(mime_type: str | None = "application/pdf") -> EmbeddedResource:
     return EmbeddedResource(
         type="resource",

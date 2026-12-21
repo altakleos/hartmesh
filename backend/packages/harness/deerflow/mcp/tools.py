@@ -670,6 +670,17 @@ def _convert_call_tool_result(
         else:
             lc_content.append(create_text_block(text=str(item)))
 
+    artifact = None
+    if call_tool_result.structuredContent is not None:
+        structured_content = call_tool_result.structuredContent
+        artifact = {"structured_content": structured_content}
+        # Compare the original values before translating local paths. This
+        # applies to error details as well as successful results.
+        texts = [item.text for item in call_tool_result.content if isinstance(item, TextContent)]
+        if whole_answer_json(texts, structured_content) is not None:
+            projected = _resolve_structured_paths(structured_content) if thread_id is not None and user_id is not None else structured_content
+            lc_content.append(create_text_block(text=json.dumps(projected, ensure_ascii=False)))
+
     if call_tool_result.isError:
         error_parts = [item["text"] for item in lc_content if isinstance(item, dict) and item.get("type") == "text"]
         if error_parts:
@@ -685,17 +696,6 @@ def _convert_call_tool_result(
             message += f" ({described}); the payload is not shown"
         raise ToolException(message + ".")
 
-    artifact = None
-    if call_tool_result.structuredContent is not None:
-        structured_content = call_tool_result.structuredContent
-        artifact = {"structured_content": structured_content}
-        # Nothing is withheld from the model: structured content is appended
-        # after the text unless a text block repeats it. Compared before any
-        # path rewriting, on the server's own text.
-        texts = [item.text for item in call_tool_result.content if isinstance(item, TextContent)]
-        if whole_answer_json(texts, structured_content) is not None:
-            projected = _resolve_structured_paths(structured_content) if thread_id is not None and user_id is not None else structured_content
-            lc_content.append(create_text_block(text=json.dumps(projected, ensure_ascii=False)))
     if resource_links:
         if artifact is None:
             artifact = {}
