@@ -1,0 +1,236 @@
+import { ChevronRightIcon } from "lucide-react";
+import { type ReactNode } from "react";
+
+import { Button } from "@/components/ui/button";
+import { dateText } from "@/core/agent-instances/dates";
+import { hostOf } from "@/core/ai-models/source-line";
+import type {
+  AIModels,
+  CompanyKeys,
+  ModelProvider,
+} from "@/core/ai-models/types";
+import { fill } from "@/core/connections/presentation";
+import { useBranding } from "@/core/features/hooks";
+import { useI18n } from "@/core/i18n/hooks";
+
+import { ServiceTile } from "../../connections/parts";
+import { LowRow } from "../low-row";
+import { closeSettingsLayers } from "../settings-dialog-store";
+
+import { openAIModelsLayer } from "./layer";
+
+export interface Selection {
+  id: string;
+  added?: { newNames: string[]; shared: boolean };
+}
+
+export function useKeyCopy() {
+  const { t, locale } = useI18n();
+  const copy = t.aiModels.company;
+  const { providerName } = useBranding();
+  return {
+    copy,
+    t,
+    locale,
+    provider: providerName ?? copy.fallback,
+    subject: providerName ?? copy.unnamed,
+  };
+}
+
+export function KeyRow({
+  entry,
+  title,
+  state,
+  open,
+}: {
+  entry: ModelProvider;
+  title?: string;
+  state?: ReactNode;
+  open?: () => void;
+}) {
+  const label = title ?? entry.name;
+  const details = (
+    <span>
+      {label}
+      {state && (
+        <span className="text-muted-foreground block text-xs font-normal">
+          {state}
+        </span>
+      )}
+    </span>
+  );
+  return (
+    <LowRow
+      picture={
+        entry.letter === "+" ? (
+          <span
+            aria-hidden
+            className="grid size-9 place-items-center rounded-lg border text-lg"
+          >
+            +
+          </span>
+        ) : (
+          <ServiceTile
+            name={entry.name}
+            picture={entry.picture}
+            letter={entry.letter}
+          />
+        )
+      }
+      name={
+        open ? (
+          <button
+            type="button"
+            className="min-h-[var(--control-target-size)] min-w-[var(--control-target-size)] text-start after:absolute after:inset-0 after:z-10"
+            onClick={open}
+          >
+            {details}
+          </button>
+        ) : (
+          details
+        )
+      }
+      control={open && <ChevronRightIcon aria-hidden className="size-4" />}
+    />
+  );
+}
+
+export const rows =
+  "divide-border bg-surface rounded-lg border px-3 [&>li]:relative";
+
+export function KeysList({
+  models,
+  keys,
+  selection,
+  showKey,
+  adding,
+}: {
+  models: AIModels;
+  keys: CompanyKeys;
+  selection?: Selection;
+  showKey: (item: Selection) => void;
+  adding: boolean;
+}) {
+  const { copy, t, provider, subject, locale } = useKeyCopy();
+  const managed = keys.provider_managed || models.provider_keeps_keys;
+  const restricted = managed || Boolean(keys.problem ?? models.problem);
+  const selected = keys.keys.find((k) => k.id === selection?.id);
+  const added = selected && selection?.added;
+  const items = selected ? [selected] : keys.keys;
+  return (
+    <div className="space-y-4 text-sm [overflow-wrap:anywhere]">
+      {added && (
+        <div className="bg-accent space-y-2 rounded-lg p-3">
+          <div role="status" className="font-semibold">
+            <p>{copy.added}</p>
+            {added.newNames.length > 0 && (
+              <p>
+                {fill(copy.now, {
+                  models: new Intl.ListFormat(locale).format(added.newNames),
+                })}
+              </p>
+            )}
+            {added.shared && (
+              <p>
+                {fill(selected.first ? copy.nowFirst : copy.nowBackup, {
+                  provider,
+                })}
+              </p>
+            )}
+          </div>
+          <Button variant="outline" onClick={() => closeSettingsLayers()}>
+            {copy.back}
+          </Button>
+        </div>
+      )}
+      {!managed && !selected && <p>{copy.intro}</p>}
+      {items.length > 0 && (
+        <ul className={rows}>
+          {items.map((item) => {
+            const n = item.models?.length;
+            const state = models.keys.find((k) => k.id === item.id)?.state;
+            const entry = (item.provider
+              ? models.model_providers[item.provider]
+              : null) ?? {
+              name: hostOf(item.address) ?? copy.custom,
+              letter: "",
+              picture: null,
+            };
+            const title = fill(item.last_four ? copy.four : copy.short, {
+              name: entry.name,
+              four: item.last_four ?? "",
+              day: dateText(item.added_at ?? null, locale),
+            });
+            const message =
+              n === 0
+                ? copy.state.unused
+                : item.address_changed
+                  ? restricted
+                    ? copy.changedManaged
+                    : copy.changed
+                  : item.readable === false || state === "needs_replacing"
+                    ? restricted
+                      ? copy.unreadable
+                      : copy.state.needs_replacing
+                    : state
+                      ? copy.state[state]
+                      : t.aiModels.load.failed;
+            return (
+              <KeyRow
+                key={item.id}
+                entry={entry}
+                title={title}
+                open={selected ? undefined : () => showKey({ id: item.id })}
+                state={
+                  <>
+                    <span
+                      className={state === "working" ? "text-ok" : "text-warn"}
+                    >
+                      {fill(message, { provider })}
+                    </span>
+                    {n !== undefined && n > 0 && (
+                      <> · {n === 1 ? copy.single : fill(copy.count, { n })}</>
+                    )}
+                  </>
+                }
+              />
+            );
+          })}
+        </ul>
+      )}
+      {selected ? (
+        <Button variant="outline" onClick={() => openAIModelsLayer("manage")}>
+          {t.settings.providerKeys.title}
+        </Button>
+      ) : (
+        <>
+          {adding && <p role="status">{copy.pending}</p>}
+          {!managed && !items.length && models.rows.length > 0 && (
+            <p className="text-muted-foreground">
+              {fill(copy.optional, { provider })}
+            </p>
+          )}
+          {restricted ? (
+            <p className={managed ? "bg-accent rounded-lg p-3" : undefined}>
+              {fill(managed ? copy.managed : copy.secret, {
+                name: subject,
+                provider,
+              })}
+            </p>
+          ) : (
+            <>
+              <Button
+                className="w-full"
+                variant={items.length ? "outline" : "default"}
+                disabled={adding}
+                onClick={() => openAIModelsLayer("add")}
+              >
+                {t.aiModels.noModel.button}
+              </Button>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

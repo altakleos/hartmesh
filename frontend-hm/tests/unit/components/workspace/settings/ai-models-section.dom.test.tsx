@@ -16,6 +16,8 @@ import {
  */
 const gateway = rs.hoisted(() => ({
   role: "admin",
+  posts: [] as RequestInit[],
+  save: null as Promise<Response> | null,
   provider: "Northwind Hosting" as string | null,
   read: null as unknown,
   keys: [] as unknown[],
@@ -59,6 +61,26 @@ rs.mock("@/core/ai-models/api", () => {
   };
   return {
     AIModelsRefusal,
+    call: async (route: string, _schema: unknown, init: RequestInit) => {
+      if (route.endsWith("/catalog")) return { providers: [] };
+      gateway.posts.push(init);
+      return {
+        first: false,
+        models: [
+          {
+            id: "blue",
+            name: "Blue",
+            offered: true,
+            off: false,
+            logo: { picture: null, letter: "B" },
+          },
+        ],
+      };
+    },
+    request: (_route: string, init: RequestInit) => {
+      gateway.posts.push(init);
+      return gateway.save;
+    },
     loadAIModels: async () => {
       gateway.reads++;
       if (gateway.hangRead) return new Promise(() => undefined);
@@ -88,6 +110,7 @@ rs.mock("@/core/ai-models/api", () => {
 
 import { AIModelsSection } from "@/components/workspace/settings/ai-models/ai-models-section";
 import { closeAIModelsLayer } from "@/components/workspace/settings/ai-models/layer";
+import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { zhCN } from "@/core/i18n/locales/zh-CN";
@@ -110,7 +133,7 @@ const OWN_KEY: CompanyKeyFixture = {
 
 function show(chinese = false) {
   const client = new QueryClient();
-  return render(
+  const tree = (account: string, open: boolean) => (
     <QueryClientProvider client={client}>
       <I18nContext.Provider
         value={{
@@ -119,10 +142,18 @@ function show(chinese = false) {
           t: chinese ? zhCN : enUS,
         }}
       >
-        <AIModelsSection />
+        <FileActionLifetimeProvider key={account}>
+          {open && <AIModelsSection />}
+        </FileActionLifetimeProvider>
       </I18nContext.Provider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const view = render(tree("u1", true));
+  return {
+    ...view,
+    client,
+    leave: (account: string) => view.rerender(tree(account, false)),
+  };
 }
 
 const switchOf = (name: string) => screen.getByRole("switch", { name });
@@ -144,10 +175,57 @@ afterEach(() => {
     hangRead: false,
     reads: 0,
     sent: [],
+    posts: [],
+    save: null,
     refuse: null,
   });
   window.history.replaceState(null, "", "/");
 });
+
+it.each(["u1", "u2"])(
+  "finishes a held save only in the original workspace (now %s)",
+  async (account) => {
+    let finish!: (response: Response) => void;
+    gateway.save = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const { client, leave } = show();
+    client.setQueryData(["models"], []);
+    const press = async (name: RegExp) =>
+      fireEvent.click(await screen.findByRole("button", { name }));
+    await press(/Your company's own keys/);
+    await press(/Add a key/);
+    await press(/Another address/);
+    fireEvent.change(await screen.findByLabelText("Address"), {
+      target: { value: "https://models.example" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Paste the key"), {
+      target: { value: "example-token" },
+    });
+    await press(/Check the key/);
+    await press(/Add 1 model/);
+    expect(gateway.posts).toHaveLength(2);
+    leave(account);
+    const before = gateway.reads;
+    await act(async () => {
+      const result = { id: "blue", ok: true };
+      finish(
+        new Response(
+          [result, { id: "saved", results: [result] }]
+            .map((r) => JSON.stringify(r))
+            .join("\n"),
+        ),
+      );
+    });
+    const retired = account !== "u1";
+    if (retired) expect(gateway.reads).toBe(before);
+    expect(client.getQueryState(["models"])?.isInvalidated).toBe(!retired);
+    for (const post of gateway.posts) {
+      expect(post.method).toBe("POST");
+      expect(post.signal?.aborted).toBe(retired);
+    }
+  },
+);
 
 describe("the first screen", () => {
   it("says the provider set things up and lists the rows in order", async () => {
@@ -257,6 +335,96 @@ describe("the first screen", () => {
 });
 
 describe("empty states", () => {
+  it.each([
+    ["working", "Working"],
+    ["at_limit", "At its limit"],
+    ["not_answering", "Not answering"],
+    ["turns_away", "Turns messages away"],
+    ["refused", "Not accepted"],
+    ["unused", "Not used: no model is chosen for it."],
+    [
+      "needs_replacing",
+      "This key can no longer be read. Replace it or remove it.",
+    ],
+  ])("shows %s in the key list", async (state, message) => {
+    gateway.read = read([row("a")], { keys: [{ id: "k1", state }] });
+    gateway.keys = [
+      {
+        ...OWN_KEY,
+        models: state === "unused" ? [] : ["a"],
+        added_at: "2026-03-05T05:00:00Z",
+        readable: state !== "needs_replacing",
+      },
+    ];
+    show();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Your company's own keys/ }),
+    );
+    expect(
+      await screen.findByText("Quillworks key ending in AB12"),
+    ).toBeTruthy();
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add a key" })).toBeTruthy();
+  });
+
+  it.each(["managed", "secret"])(
+    "shows the owner of an unavailable key and omits add when %s",
+    async (reason) => {
+      gateway.read = read([row("a")], {
+        provider_keeps_keys: reason === "managed",
+        problem: reason === "secret" ? "secret" : null,
+        keys: [{ id: "k1", state: "needs_replacing" }],
+      });
+      gateway.keys = [
+        {
+          ...OWN_KEY,
+          last_four: null,
+          models: ["a"],
+          added_at: "2026-03-05T05:00:00Z",
+          readable: false,
+        },
+      ];
+      show();
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Your company's own keys/ }),
+      );
+      expect(await screen.findByText(/Quillworks key, added/)).toBeTruthy();
+      expect(
+        screen.getByText(/Ask Northwind Hosting to replace it/),
+      ).toBeTruthy();
+      expect(
+        screen.getByText(
+          reason === "secret" ? /can't be kept/ : /manages the keys/,
+        ),
+      ).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Add a key" })).toBeNull();
+    },
+  );
+
+  it("shows a changed destination and retains access to existing key tools", async () => {
+    gateway.read = read([row("a")], {
+      keys: [{ id: "k1", state: "needs_replacing" }],
+    });
+    gateway.keys = [
+      { ...OWN_KEY, models: ["a"], address_changed: true, readable: true },
+    ];
+    show();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Your company's own keys/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /address of this model provider has changed/,
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: enUS.settings.providerKeys.title,
+      }),
+    );
+    expect(await screen.findByText("Keys of kind models")).toBeTruthy();
+  });
+
   it("rows empty shows the no-model notice", async () => {
     gateway.read = read([]);
     show();
@@ -264,7 +432,12 @@ describe("empty states", () => {
     expect(screen.queryByText("Models people can choose")).toBeNull();
     expect(screen.queryByRole("button", { name: /Default model/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Add a key" }));
-    expect(await screen.findByText("Keys of kind models")).toBeTruthy();
+    expect(await screen.findByText("Where is the key from?")).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: /Another address/ }),
+    ).toBeTruthy();
+    expect(screen.queryByText("Not tested yet")).toBeNull();
+    expect(screen.queryByText(/Tested with/)).toBeNull();
   });
 
   it("distinguishes disabled models from an empty installation", async () => {

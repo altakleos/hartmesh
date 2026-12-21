@@ -28,7 +28,7 @@ interface Form {
   args: Record<string, string>;
 }
 
-function hostOf(address: string | null): string | null {
+export function hostOf(address: string | null): string | null {
   try {
     return address ? new URL(address).host : null;
   } catch {

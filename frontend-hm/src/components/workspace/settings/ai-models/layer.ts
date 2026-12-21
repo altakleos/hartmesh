@@ -3,13 +3,23 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 import {
+  activeSettingsLayer,
   isSettingsLayerActive,
   pushSettingsLayer,
 } from "../settings-dialog-store";
 
 /** Drive the Settings title and content from the same history entry. */
-export type AIModelsLayer = "default" | "keys" | "search";
-const LAYERS: readonly AIModelsLayer[] = ["default", "keys", "search"];
+const LAYERS = [
+  "default",
+  "keys",
+  "search",
+  "add",
+  "check",
+  "choose",
+  "detail",
+  "manage",
+] as const;
+export type AIModelsLayer = (typeof LAYERS)[number];
 const PREFIX = "ai-models-";
 
 let current: AIModelsLayer | null = null;
@@ -23,7 +33,8 @@ function set(next: AIModelsLayer | null) {
 
 /** The layer history says is open, so a reload keeps it. */
 function fromHistory(): AIModelsLayer | null {
-  return LAYERS.find((layer) => isSettingsLayerActive(PREFIX + layer)) ?? null;
+  const top = activeSettingsLayer();
+  return LAYERS.find((layer) => top === PREFIX + layer) ?? null;
 }
 
 export function openAIModelsLayer(layer: AIModelsLayer) {

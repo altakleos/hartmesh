@@ -30,13 +30,18 @@ async function codeOf(res: Response): Promise<string> {
   }
 }
 
-async function call<T>(
+export async function request(path: string, init: RequestInit = {}) {
+  const res = await fetch(getBackendBaseURL() + path, init);
+  if (!res.ok) throw new AIModelsRefusal(await codeOf(res), res.status);
+  return res;
+}
+
+export async function call<T>(
   path: string,
   schema: z.ZodType<T>,
   init: RequestInit = {},
 ): Promise<T> {
-  const res = await fetch(getBackendBaseURL() + path, init);
-  if (!res.ok) throw new AIModelsRefusal(await codeOf(res), res.status);
+  const res = await request(path, init);
   return schema.parse(await res.json());
 }
 
@@ -53,12 +58,11 @@ export const loadSearchKeys = (signal?: AbortSignal) =>
   call("/api/provider-keys", searchKeysSchema, { signal });
 
 async function put(path: string, body: Record<string, unknown>) {
-  const res = await fetch(getBackendBaseURL() + path, {
+  await request(path, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new AIModelsRefusal(await codeOf(res), res.status);
 }
 
 export function switchModel(name: string, on: boolean) {
