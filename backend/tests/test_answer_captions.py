@@ -70,13 +70,18 @@ async def test_callback_assigns_ids_before_storage():
     from langchain_core.messages import AIMessage
     from langchain_core.outputs import ChatGeneration, LLMResult
 
+    from deerflow.models.answer_caption import streamed
     from deerflow.runtime.journal import RunJournal
 
     store = MemoryRunEventStore()
     journal = RunJournal("answer", "thread", store)
     replies = [AIMessage(content=text) for text in ("First", "Second")]
     response = LLMResult(generations=[[ChatGeneration(message=item) for item in replies]])
-    journal.on_llm_end(response, run_id=uuid4())
+    token = streamed.set(set())
+    try:
+        journal.on_llm_end(response, run_id=uuid4())
+    finally:
+        streamed.reset(token)
     await journal.flush()
     rows = await store.list_messages("thread", user_id=None)
     assert all(item.id for item in replies)

@@ -915,7 +915,12 @@ class RunJournal(BaseCallbackHandler):
                 self._seen_llm_starts.add(rid)
 
             if is_canonical_callback and caller == "lead_agent" and isinstance(message, AIMessage) and not message.id:
-                message.id = "lc_run--" + str(uuid4())
+                from deerflow.models.answer_caption import streamed
+
+                # Only a tracked attempt needs a shared identity before its
+                # response and the later attribution event take separate paths.
+                if streamed.get() is not None:
+                    message.id = "lc_run--" + str(uuid4())
             content = message.model_dump()
             if is_canonical_callback and caller == "lead_agent" and isinstance(message, AIMessage) and not message.tool_calls:
                 with self._skill_usage_lock:

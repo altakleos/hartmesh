@@ -84,14 +84,16 @@ async def decorate(store, thread, rows, hidden=()):
     return [_public_row(row) if row.get("run_id") in hidden else overlay(row, matches) for row in rows]
 
 
-async def decorate_run(store, manager, thread, rows, user_id):
+async def decorate_run(store, request, thread, rows, user_id):
     if not rows:
         return rows
     from app.gateway.conversation_reader import default_history_hidden_run_ids
 
     projected = await decorate(store, thread, rows)
     if any(first is not second for first, second in zip(rows, projected, strict=True)):
-        hidden = await default_history_hidden_run_ids(manager, thread, user_id=user_id)
+        from app.gateway.deps import get_run_manager
+
+        hidden = await default_history_hidden_run_ids(get_run_manager(request), thread, user_id=user_id)
         if rows[0]["run_id"] in hidden:
             return [_public_row(row) for row in rows]
     return projected

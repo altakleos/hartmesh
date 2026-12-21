@@ -2194,7 +2194,7 @@ async def list_run_messages(
                 rows = await await_drained(get_run_event_store(request).list_messages_by_run(thread_id, run_id, limit=limit + 1, before_seq=before_seq, after_seq=after_seq))
                 validate_channel_messages(rows, owner=owner, thread_id=thread_id, run_id=run_id, limit=limit + 1, before_seq=before_seq, after_seq=after_seq)
                 data, has_more = trim_run_message_page(rows, limit=limit, after_seq=after_seq)
-                data = await await_drained(decorate_run(get_run_event_store(request), get_run_manager(request), thread_id, data, owner))
+                data = await await_drained(decorate_run(get_run_event_store(request), request, thread_id, data, owner))
                 return JSONResponse({"data": data, "has_more": has_more}, headers=channel_read_headers())
             except (ChannelReadDenied, ChannelReadMissing):
                 raise
@@ -2217,7 +2217,7 @@ async def list_run_messages(
         run_mgr = get_run_manager(request)
         record = await run_mgr.get(run_id)
         records = [record] if record else []
-        data = await decorate_run(event_store, run_mgr, thread_id, data, user_id)
+        data = await decorate_run(event_store, request, thread_id, data, user_id)
         stamp_turn_duration_on_last_ai(data, compute_run_durations(records), run_outcomes=compute_turn_outcomes(records), thread_id=thread_id)
 
     return {"data": hide_context(request, thread_id, data), "has_more": has_more}
