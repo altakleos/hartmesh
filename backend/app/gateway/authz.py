@@ -523,7 +523,7 @@ def authorize_model_use(user: User, model_name: str | None, *, is_internal: bool
 
 
 def reader_default_model(user: User | None, *, is_internal: bool, app_config: AppConfig) -> str | None:
-    """The row that answers *user* when they choose none: the default, else the first row their role may use.
+    """Prefer the configured default, then search in list order for a permitted model.
 
     None when no row is offered, or the reader may use none.
     """
@@ -564,12 +564,14 @@ def reader_default_model(user: User | None, *, is_internal: bool, app_config: Ap
 
 
 def offered_or_reader_default(user: User | None, model_name: str | None, *, is_internal: bool, app_config: AppConfig) -> str | None:
-    """*model_name* when it is offered, else the reader's own default (``reader_default_model``).
+    """Resolve a saved selection using ``reader_default_model`` if the selection has expired.
 
     A key's own entry is kept as it is, for the permission check to refuse as before.
     """
-    if model_name and (app_config.get_row_config(model_name) is not None or app_config.row_of(model_name) not in (None, model_name)):
-        return model_name
+    if model_name:
+        row = app_config.get_row_config(model_name)
+        if row is not None or app_config.row_of(model_name) not in (None, model_name):
+            return model_name
     return reader_default_model(user, is_internal=is_internal, app_config=app_config)
 
 

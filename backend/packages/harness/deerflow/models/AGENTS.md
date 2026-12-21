@@ -320,14 +320,14 @@ Tests: `test_managed_models.py`, `test_managed_deepseek.py`,
   answer carry an `llm.stand_in` event with `not_offered: true` and
   `reason: no_longer_offered`. The `asked` field uses the row's display
   name if the row still exists, otherwise null. Optional fields: `runtime/events/catalog.py`.
-- A subagent whose model is not offered runs on its conversation's model
+- Subagents inherit the parent model if their selection becomes unavailable
   (`subagents/config.py::subagent_model_choice`); the executor keeps that in
   `RunFindings.stand_ins`, with no event.
 - Configured system models go through `offered_or_default`. `/api/models`,
   suggestions and manual compaction use the reader's own default
   (`app/gateway/authz.py::reader_default_model`).
-- Agent and managed subagent saves keep the stored model sent back unchanged;
-  only a new model not offered is refused.
+- When saving agents or managed subagents, validate availability only
+  when the selection changes.
 
 Tests: `test_model_not_offered*.py`, `test_subagent_model_not_offered.py`,
 `test_agent_model_not_offered.py`.

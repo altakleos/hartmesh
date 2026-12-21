@@ -2900,9 +2900,9 @@ async def start_run_reporting_reuse(
 
 
 # Refusals read by their code: the web client and the chat apps show the message.
-NO_MODEL_DETAIL = {"code": "no_model", "message": "No AI model is set up here yet. Ask an administrator."}
-NOT_OFFERED_DETAIL = {"code": "not_offered", "message": "The model you chose is not available here. Choose another one."}
-# Longest name of a model not offered that a run may carry: it reaches the run's events.
+NO_MODEL_DETAIL = {"message": "No AI model is set up here yet. Ask an administrator.", "code": "no_model"}
+NOT_OFFERED_DETAIL = {"message": "The model you chose is not available here. Choose another one.", "code": "not_offered"}
+# Bound the saved selection before it can appear in run events.
 MAX_MODEL_NAME = 255
 
 
@@ -2919,7 +2919,10 @@ def _admit_model_choice(app_config: AppConfig, model_name: str | None, express: 
         raise HTTPException(status_code=400, detail=dict(NOT_OFFERED_DETAIL))
     if model_name is not None and not isinstance(model_name, str):
         raise HTTPException(status_code=400, detail="model_name must be a string or null.")
-    if not model_name or app_config.get_row_config(model_name) is not None:
+    if not model_name:
+        return
+    row = app_config.get_row_config(model_name)
+    if row is not None:
         return
     entry = app_config.row_of(model_name) not in (None, model_name)
     if entry or len(model_name) > MAX_MODEL_NAME or any(ord(char) < 32 or 127 <= ord(char) < 160 for char in model_name):

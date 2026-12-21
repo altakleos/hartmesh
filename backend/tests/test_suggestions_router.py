@@ -24,6 +24,10 @@ def _clear_langfuse_env(monkeypatch):
     reset_tracing_config()
 
 
+def _enabled_config(**options):
+    return SimpleNamespace(suggestions=SimpleNamespace(enabled=True, **options), default_row=lambda: "suggest-model", get_row_config=lambda name: name if name == "suggest-model" else None)
+
+
 def test_strip_markdown_code_fence_removes_wrapping():
     text = '```json\n["a"]\n```'
     assert suggestions._strip_markdown_code_fence(text) == '["a"]'
@@ -95,7 +99,7 @@ def test_suggestion_prompt_uses_ui_language_for_short_messages(monkeypatch, loca
     generate = AsyncMock(return_value="[]")
     monkeypatch.setattr(suggestions, "run_oneshot_llm", generate)
 
-    asyncio.run(suggestions.generate_suggestions.__wrapped__("t1", req, request=None, config=SimpleNamespace(suggestions=SimpleNamespace(enabled=True))))
+    asyncio.run(suggestions.generate_suggestions.__wrapped__("t1", req, request=None, config=_enabled_config()))
 
     instruction = generate.await_args.kwargs["system_instruction"]
     assert f"Write the questions in {expected_language}" in instruction
@@ -118,7 +122,7 @@ def test_generate_suggestions_strips_inline_think_block(monkeypatch):
     fake_model.ainvoke = AsyncMock(return_value=MagicMock(content=content))
     monkeypatch.setattr(oneshot_llm, "create_chat_model", lambda **kwargs: fake_model)
 
-    result = asyncio.run(suggestions.generate_suggestions.__wrapped__("t1", req, request=None, config=SimpleNamespace(suggestions=SimpleNamespace(enabled=True))))
+    result = asyncio.run(suggestions.generate_suggestions.__wrapped__("t1", req, request=None, config=_enabled_config()))
 
     assert result.suggestions == ["深度学习和机器学习的区别？", "常用框架有哪些？", "需要什么数学基础？"]
 
@@ -147,7 +151,7 @@ def test_generate_suggestions_parses_and_limits(monkeypatch):
 
     # Bypass the require_permission decorator (which needs request +
     # thread_store) — these tests cover the parsing logic.
-    result = asyncio.run(suggestions.generate_suggestions.__wrapped__("t1", req, request=None, config=SimpleNamespace(suggestions=SimpleNamespace(enabled=True))))
+    result = asyncio.run(suggestions.generate_suggestions.__wrapped__("t1", req, request=None, config=_enabled_config()))
 
     assert result.suggestions == ["Q1", "Q2", "Q3"]
     fake_model.ainvoke.assert_awaited_once()
@@ -172,7 +176,7 @@ def test_generate_suggestions_respects_configured_max(monkeypatch):
             "t1",
             req,
             request=None,
-            config=SimpleNamespace(suggestions=SimpleNamespace(enabled=True, max_suggestions=2)),
+            config=_enabled_config(max_suggestions=2),
         )
     )
 
@@ -200,7 +204,7 @@ def test_generate_suggestions_injects_deerflow_trace_metadata_when_langfuse_enab
 
     try:
         with request_trace_context("suggest-trace-1"):
-            result = asyncio.run(suggestions.generate_suggestions.__wrapped__("thread-suggest", req, request=None, config=SimpleNamespace(suggestions=SimpleNamespace(enabled=True))))
+            result = asyncio.run(suggestions.generate_suggestions.__wrapped__("thread-suggest", req, request=None, config=_enabled_config()))
     finally:
         reset_tracing_config()
 
@@ -226,7 +230,7 @@ def test_generate_suggestions_parses_list_block_content(monkeypatch):
 
     # Bypass the require_permission decorator (which needs request +
     # thread_store) — these tests cover the parsing logic.
-    result = asyncio.run(suggestions.generate_suggestions.__wrapped__("t1", req, request=None, config=SimpleNamespace(suggestions=SimpleNamespace(enabled=True))))
+    result = asyncio.run(suggestions.generate_suggestions.__wrapped__("t1", req, request=None, config=_enabled_config()))
 
     assert result.suggestions == ["Q1", "Q2"]
     fake_model.ainvoke.assert_awaited_once()
@@ -248,7 +252,7 @@ def test_generate_suggestions_parses_output_text_block_content(monkeypatch):
 
     # Bypass the require_permission decorator (which needs request +
     # thread_store) — these tests cover the parsing logic.
-    result = asyncio.run(suggestions.generate_suggestions.__wrapped__("t1", req, request=None, config=SimpleNamespace(suggestions=SimpleNamespace(enabled=True))))
+    result = asyncio.run(suggestions.generate_suggestions.__wrapped__("t1", req, request=None, config=_enabled_config()))
 
     assert result.suggestions == ["Q1", "Q2"]
     fake_model.ainvoke.assert_awaited_once()
@@ -267,7 +271,7 @@ def test_generate_suggestions_returns_empty_on_model_error(monkeypatch):
 
     # Bypass the require_permission decorator (which needs request +
     # thread_store) — these tests cover the parsing logic.
-    result = asyncio.run(suggestions.generate_suggestions.__wrapped__("t1", req, request=None, config=SimpleNamespace(suggestions=SimpleNamespace(enabled=True))))
+    result = asyncio.run(suggestions.generate_suggestions.__wrapped__("t1", req, request=None, config=_enabled_config()))
 
     assert result.suggestions == []
 

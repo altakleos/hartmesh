@@ -658,7 +658,7 @@ def _make_no_model_exc(text: str = "Conflict"):
 
     request = httpx.Request("POST", "http://gateway/api/runs")
     response = httpx.Response(409, request=request)
-    return ConflictError(text, response=response, body={"detail": {"code": "no_model", "message": NO_MODEL_TEXT}})
+    return ConflictError(text, response=response, body={"detail": {"message": NO_MODEL_TEXT, "code": "no_model"}})
 
 
 async def _make_channel_connection_repo(tmp_path: Path):
@@ -4632,7 +4632,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_channel_pin_on_off_row_kept_and_answered(self, monkeypatch):
+    def test_channel_preserves_disabled_preference_across_replies(self, monkeypatch):
         """Forward an unavailable pin on successive runs so it can take effect on return."""
         from app.channels.manager import ChannelManager
 
@@ -4656,7 +4656,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_no_model_refusal_is_read_by_its_code_not_its_text(self):
+    def test_admission_error_matching_ignores_display_message(self):
         from app.channels.manager import _is_thread_busy_error, _start_refusal_text
 
         assert _start_refusal_text(_make_no_model_exc("anything at all")) == NO_MODEL_TEXT
@@ -4667,7 +4667,7 @@ class TestChannelManager:
         request = httpx.Request("POST", "http://gateway/api/runs")
         worded = ConflictError(NO_MODEL_TEXT, response=httpx.Response(409, request=request), body={"detail": NO_MODEL_TEXT})
         assert _start_refusal_text(worded) is None
-        malformed = ConflictError(NO_MODEL_TEXT, response=httpx.Response(409, request=request), body={"detail": {"code": ["no_model"], "message": NO_MODEL_TEXT}})
+        malformed = ConflictError(NO_MODEL_TEXT, response=httpx.Response(409, request=request), body={"detail": {"message": NO_MODEL_TEXT, "code": ["no_model"]}})
         assert _start_refusal_text(malformed) is None
         assert _start_refusal_text(self._thread_busy_conflict()) is None
         assert _start_refusal_text(RuntimeError(NO_MODEL_TEXT)) is None

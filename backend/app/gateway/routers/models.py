@@ -70,7 +70,7 @@ class ModelResponse(BaseModel):
     supports_reasoning_effort: bool = Field(default=False, description="Whether model supports reasoning effort (deprecated: derived from `reasoning`)")
     provider: str | None = Field(default=None, description="Managed provider display label; no endpoint or credentials. Sent to administrators alone: absent for anybody else")
     reasoning: ReasoningCapabilitiesResponse = Field(..., description="Normalized reasoning capability contract")
-    default: bool = Field(default=False, description="Whether this row answers the reader when they choose none: the default, else the first row their role may use")
+    default: bool = Field(default=False, description="Effective default for this user, taking model permissions into account")
     answering: bool = Field(default=False, description="Whether a key of this row can be asked now")
 
 
@@ -93,7 +93,7 @@ def _model_response(model: ModelConfig, config: AppConfig, *, admin: bool, defau
 
 
 async def _reader(request: Request, config: AppConfig) -> tuple[bool, str | None]:
-    """Whether the reader is an administrator, and the row that answers them when they choose none."""
+    """Return admin status and the effective default for this request."""
     user = await get_optional_user_from_request(request)
     if user is None:
         return False, config.default_row()

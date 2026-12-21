@@ -22,6 +22,7 @@ from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import Field
+from support.run_config import run_config
 
 from app.gateway.routers import runs, thread_runs
 from app.gateway.services import normalize_input, strip_server_owned_state_metadata
@@ -107,7 +108,7 @@ def test_all_http_run_entrypoints_reject_before_starting_worker(monkeypatch, pat
     app.include_router(thread_runs.router)
     app.state.stream_bridge = SimpleNamespace()
     app.state.run_manager = SimpleNamespace(create_or_reject=AsyncMock())
-    monkeypatch.setattr(services, "get_run_context", lambda _request: SimpleNamespace(thread_store=app.state.thread_store, app_config=None))
+    monkeypatch.setattr(services, "get_run_context", lambda _request: SimpleNamespace(thread_store=app.state.thread_store, app_config=run_config()))
     monkeypatch.setattr(services, "resolve_agent_factory", lambda _assistant: object())
     worker = AsyncMock()
     monkeypatch.setattr(services, "run_agent", worker)

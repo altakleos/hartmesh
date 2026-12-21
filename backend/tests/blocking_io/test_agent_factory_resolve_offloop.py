@@ -26,6 +26,7 @@ import pytest
 from blockbuster import BlockingError
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
+from support.run_config import run_model
 
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.services import resolve_agent_factory, start_run
@@ -41,7 +42,7 @@ LEAD_AGENT_MODULE = "deerflow.agents.lead_agent.agent"
 @pytest.fixture
 def _stub_app_config():
     """Keep run tests independent from a developer-local config.yaml."""
-    set_app_config(AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
+    set_app_config(AppConfig.model_validate({"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
     yield
     reset_app_config()
 

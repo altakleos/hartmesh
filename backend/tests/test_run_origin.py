@@ -20,6 +20,7 @@ import pytest
 import pytest_asyncio
 from fastapi import FastAPI, Request
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from support.run_config import run_model
 
 from app.gateway.auth.models import User
 from app.gateway.authz import AuthContext
@@ -158,7 +159,7 @@ async def gateway(monkeypatch, tmp_path):
     state.run_event_store = MemoryRunEventStore()
     state.stream_bridge = MemoryStreamBridge()
     monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path))
-    set_app_config(AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
+    set_app_config(AppConfig.model_validate({"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
 
     def factory(*, config):
         builder = StateGraph(MessagesState)

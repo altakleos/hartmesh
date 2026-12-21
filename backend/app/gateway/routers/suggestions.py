@@ -122,8 +122,8 @@ async def generate_suggestions(
     if not conversation:
         return SuggestionsResponse(suggestions=[])
 
-    # A model not offered, or none, is the reader's own default; the model used is checked as a run's
-    # is. Keep permission failures out of the best-effort LLM error handler below so a denial remains a 403.
+    # Resolve missing or disabled choices before checking access to the effective model.
+    # Keep permission failures out of the best-effort LLM error handler below so a denial remains a 403.
     user = await get_current_user_from_request(request)
     internal = _is_internal_caller(request, user)
     model_name = await asyncio.to_thread(offered_or_reader_default, user, body.model_name, is_internal=internal, app_config=config)

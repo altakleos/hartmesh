@@ -16,6 +16,7 @@ from _router_auth_helpers import make_authed_test_app
 from _run_output_store_test_support import output_store as output_store
 from fastapi import HTTPException
 from sqlalchemy import text, update
+from support.run_config import run_model
 from test_gateway_services import _make_start_run_request
 
 from app.gateway import chat_storage, run_inputs, services
@@ -47,7 +48,7 @@ async def admission(output_store, monkeypatch):
         if e.dialect == "sqlite":
             await connection.execute(text("BEGIN"))
         await connection.run_sync(lambda sync: RunEventRow.metadata.create_all(sync, tables=[RunEventRow.__table__, RunEventThreadSeqRow.__table__, ThreadMetaRow.__table__]))
-    config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+    config = AppConfig.model_validate({"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
     for name in ("_app_config", "_app_config_path", "_app_config_mtime", "_app_config_signature", "_app_config_is_custom"):
         monkeypatch.setattr(app_config_module, name, getattr(app_config_module, name))
     set_app_config(config)

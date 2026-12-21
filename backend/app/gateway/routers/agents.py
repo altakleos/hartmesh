@@ -168,7 +168,7 @@ def _require_agents_api_enabled() -> None:
 
 
 def _validate_model_exists(model: str | None, stored: str | None = None) -> None:
-    """Reject an agent ``model`` that is not offered, unless it is the agent's *stored* model sent back.
+    """Check availability when a model selection changes.
 
     Retain an existing selection during edits to other fields. The runner
     already handles missing or disabled models.

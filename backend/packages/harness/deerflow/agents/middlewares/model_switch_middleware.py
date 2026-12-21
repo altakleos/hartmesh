@@ -767,7 +767,7 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             event.update(asked=self._switch_display_name(asked), reason=left)
         else:
             chosen, shown = self._switch_not_offered
-            event.update(asked=shown, asked_row=chosen, reason="no_longer_offered", not_offered=True, default=self._switch_display_name(asked), default_row=self._switch_row(asked)[2])
+            event.update(asked=shown, asked_row=chosen, not_offered=True, reason="no_longer_offered", default=self._switch_display_name(asked), default_row=self._switch_row(asked)[2])
             if not own:
                 event["default_reason"] = left
         if pictures_left_out:

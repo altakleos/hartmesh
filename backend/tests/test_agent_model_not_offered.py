@@ -28,7 +28,7 @@ def _saved_with_off_model(client) -> None:
     assert client.post("/api/agents", json={"name": "reviewer", "soul": "Reviews.", "model": "deepseek-v3"}).status_code == 201
 
 
-def test_agent_update_resending_off_model_accepted(agent_client):  # noqa: F811
+def test_agent_accepts_its_previous_selection(agent_client):  # noqa: F811
     _saved_with_off_model(agent_client)
     with _offered("small"):
         answer = agent_client.put("/api/agents/reviewer", json={"model": "deepseek-v3", "description": "Reviews code."})
@@ -36,7 +36,7 @@ def test_agent_update_resending_off_model_accepted(agent_client):  # noqa: F811
     assert answer.json()["model"] == "deepseek-v3"
 
 
-def test_agent_description_change_keeps_off_model(agent_client):  # noqa: F811
+def test_description_edit_retains_disabled_choice(agent_client):  # noqa: F811
     _saved_with_off_model(agent_client)
     with _offered("small"):
         answer = agent_client.put("/api/agents/reviewer", json={"description": "Reviews code."})
@@ -45,7 +45,7 @@ def test_agent_description_change_keeps_off_model(agent_client):  # noqa: F811
     assert answer.json()["description"] == "Reviews code."
 
 
-def test_agent_update_new_off_model_refused_naming_no_file(agent_client):  # noqa: F811
+def test_agent_rejects_disabled_replacement_without_paths(agent_client):  # noqa: F811
     _saved_with_off_model(agent_client)
     with _offered("small"):
         answer = agent_client.put("/api/agents/reviewer", json={"model": "retired-model"})

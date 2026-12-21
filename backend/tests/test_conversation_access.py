@@ -14,6 +14,7 @@ from langchain_core.messages import HumanMessage
 from langgraph.store.memory import InMemoryStore
 from pydantic import ValidationError
 from starlette.datastructures import URL
+from support.run_config import run_model
 
 from app.gateway.authz import AuthContext
 from app.gateway.run_models import RunCreateRequest
@@ -271,7 +272,11 @@ def test_start_run_installs_fresh_capability_without_persisting_it(monkeypatch):
             await services.start_run(body, "idempotent", request, idempotency_key="ref-key")
         assert conflict.value.status_code == 409
 
-    set_app_config(AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "tools": [{"name": "read_conversation", "group": "conversation", "use": "deerflow.tools.conversation:read_conversation"}]}))
+    set_app_config(
+        AppConfig.model_validate(
+            {"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "tools": [{"name": "read_conversation", "group": "conversation", "use": "deerflow.tools.conversation:read_conversation"}]}
+        )
+    )
     user_token = set_current_user(SimpleNamespace(id="alice"))
     try:
         asyncio.run(exercise())

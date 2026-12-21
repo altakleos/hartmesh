@@ -1,4 +1,4 @@
-"""A run whose model is not offered: the default answers, and every answer's ``llm.stand_in`` says so.
+"""Track fallback events across responses after a saved selection disappears.
 
 Runs go through the real worker and the lead agent's own assembly, against
 the loopback model provider of ``test_model_stand_ins``; rows are switched off
@@ -79,7 +79,7 @@ def _event(ran) -> dict:
     return record["content"]
 
 
-def test_off_row_in_model_name_falls_to_default_with_event(places):
+def test_disabled_selection_reports_substitute(places):
     _rows(places)
     hold(off=["asked"])
 
@@ -91,15 +91,15 @@ def test_off_row_in_model_name_falls_to_default_with_event(places):
         "asked": "Asked Model",
         "asked_row": "asked",
         "answered": "Default Model",
-        "reason": "no_longer_offered",
         "not_offered": True,
+        "reason": "no_longer_offered",
         "default": "Default Model",
         "default_row": "default",
         "message_id": ran.last["id"],
     }
 
 
-def test_unknown_model_name_falls_to_default_with_event(places):
+def test_deleted_selection_reports_substitute(places):
     _rows(places)
 
     ran = run(places, "retired-model")
@@ -112,7 +112,7 @@ def test_unknown_model_name_falls_to_default_with_event(places):
     assert "default_reason" not in event
 
 
-def test_default_failure_sets_default_reason(places):
+def test_substitution_identifies_failed_default(places):
     _rows(places, default_provider="signed")
     hold(off=["asked"])
     places.stand_in.fail(key_of("default"), **LIMIT_SIGN)
@@ -131,7 +131,7 @@ def test_offered_row_answering_itself_emits_nothing(places):
     assert content(ran.last) == ANSWER and stored(ran, "llm.stand_in") == []
 
 
-def test_not_offered_event_names_default_row_of_the_moment(places):
+def test_substitution_uses_current_preference(places):
     _rows(places)
     hold(off=["asked"])
     assert _event(run(places, "asked"))["default_row"] == "default"
@@ -141,7 +141,7 @@ def test_not_offered_event_names_default_row_of_the_moment(places):
     assert (event["default"], event["default_row"], event["answered"]) == ("Third Model", "third", "Third Model")
 
 
-def test_every_answer_of_the_run_carries_the_event(places):
+def test_substitution_repeats_for_each_answer(places):
     from langchain_core.tools import tool
 
     @tool
@@ -161,7 +161,7 @@ def test_every_answer_of_the_run_carries_the_event(places):
 
 
 @pytest.mark.parametrize("agent_model", ["asked", "retired-model"])
-def test_custom_agent_off_model_falls_to_default_with_event(places, agent_model):
+def test_unavailable_agent_preference_reports_substitute(places, agent_model):
     from deerflow.agents.lead_agent import agent as lead_agent_module
 
     _rows(places)
@@ -186,11 +186,11 @@ def test_agent_chat_pick_not_offered_falls_to_the_agents_own_model(places):
 
     assert places.stand_in.keys_asked() == [key_of("third")]
     event = _event(ran)
-    # What the chat shows with no pick, the agent's own model, answers in the pick's place.
+    # The agent-specific default takes precedence over the global setting.
     assert (event["answered"], event["default"], event["default_row"]) == ("Third Model", "Third Model", "third")
 
 
-def test_role_without_default_gets_first_allowed_and_event_names_it(places):
+def test_substitution_obeys_reader_model_permissions(places):
     from deerflow.agents.lead_agent import agent as lead_agent_module
 
     _rows(places)
@@ -205,7 +205,7 @@ def test_role_without_default_gets_first_allowed_and_event_names_it(places):
     assert (event["answered"], event["default"], event["default_row"]) == ("Third Model", "Third Model", "third")
 
 
-def test_stand_in_without_vision_marks_pictures_left_out(places):
+def test_text_only_substitute_reports_omitted_images(places):
     from deerflow.agents.middlewares.model_content_compatibility_middleware import ModelContentCompatibilityMiddleware
 
     places.configure(places.row("default", supports_vision=False), places.row("asked", provider="signed", supports_vision=True), places.row("third"))

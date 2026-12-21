@@ -18,7 +18,7 @@ from test_move_saved_keys import install  # noqa: F401 - fixture
 
 from deerflow.config.app_config import get_app_config
 
-NO_MODEL = {"code": "no_model", "message": "No AI model is set up here yet. Ask an administrator."}
+NO_MODEL = {"message": "No AI model is set up here yet. Ask an administrator.", "code": "no_model"}
 
 
 async def _start(context: dict, *, config=None):
@@ -63,7 +63,7 @@ async def test_plain_model_name_not_offered_is_admitted(lists, name):  # noqa: F
 
 
 @pytest.mark.asyncio
-async def test_express_selection_not_offered_refused_before_run_with_code(lists):  # noqa: F811
+async def test_explicit_unavailable_choice_returns_structured_refusal(lists):  # noqa: F811
     hold(off=["large"])
     answers = []
     for name in ("large", "retired-model"):
@@ -90,7 +90,7 @@ async def test_config_model_uses_the_same_admission_rules(lists, section, field)
 
 
 @pytest.mark.asyncio
-async def test_key_entry_name_refused_at_admission(lists):  # noqa: F811
+async def test_private_provider_entry_cannot_start_run(lists):  # noqa: F811
     lists.hold(key("one", 1, "gpt-4.1", first=True))
     entry = next(model.name for model in get_app_config().models if model.name not in ROWS)
     refused = await _start({"model_name": entry})
@@ -99,7 +99,7 @@ async def test_key_entry_name_refused_at_admission(lists):  # noqa: F811
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["x" * 256, "retired\nmodel", "retired\x00model", "retired\x7fmodel"])
-async def test_long_or_control_char_model_name_refused(lists, name):  # noqa: F811
+async def test_invalid_selection_length_and_control_characters(lists, name):  # noqa: F811
     refused = await _start({"model_name": name})
     assert isinstance(refused, HTTPException) and refused.status_code == 400
 
@@ -112,7 +112,7 @@ async def test_model_name_at_the_bound_is_admitted(lists):  # noqa: F811
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("context", [{}, {"model_name": "large"}, {"model_name": "large", "model_selection_requested": "large"}])
-async def test_empty_rows_refuses_with_no_model_code(lists, context):  # noqa: F811
+async def test_empty_catalogue_prevents_run_creation(lists, context):  # noqa: F811
     hold(off=ROWS)
     assert get_app_config().rows() == []
     refused = await _start(context)
@@ -142,8 +142,8 @@ async def test_scheduled_launch_with_empty_rows_fails_with_no_model_code(lists):
 
 
 @pytest.mark.parametrize("cause", ["removed", "unticked", "unreadable"])
-def test_only_key_removed_then_message_refused_with_no_model_code(install, cause):  # noqa: F811
-    """The only key brings the only row; it is removed or its last model unticked (acknowledged), or it is unreadable at start."""
+def test_last_key_loss_prevents_run_creation(install, cause):  # noqa: F811
+    """Exercise three ways to lose the sole available model before admission."""
     import asyncio
 
     from test_model_choice_store import add_key, names, remove, select_models
@@ -222,7 +222,7 @@ def _listed(reader) -> list[dict]:
     return answer.json()["models"]
 
 
-def test_models_response_flags_default_and_answering(reader, monkeypatch):
+def test_catalogue_marks_availability_and_preference(reader, monkeypatch):
     hold(default="small")
     listed = _listed(reader)
     assert [row["name"] for row in listed if row["default"]] == ["small"]
@@ -259,7 +259,7 @@ def test_denied_default_uses_the_same_order_as_a_run(reader, monkeypatch):
     assert reader.built == ["small"]
 
 
-def test_models_response_key_set_is_exact(reader):
+def test_catalogue_exposes_exact_reader_fields(reader):
     person = _listed(reader)
     assert person and all(set(row) == PERSON_KEYS for row in person)
     assert reader.client.get("/api/models/large").json().keys() == PERSON_KEYS
@@ -269,7 +269,7 @@ def test_models_response_key_set_is_exact(reader):
     assert set(reader.client.get("/api/models/large").json()) == PERSON_KEYS | {"provider"}
 
 
-def test_models_response_keeps_row_name_that_begins_with_provider_id(reader, lists):  # noqa: F811
+def test_provider_prefix_in_model_identifier_survives_listing(reader, lists):  # noqa: F811
     lists.hold(key("one", 1, "gpt-4.1-nano"))
     names = [row["name"] for row in _listed(reader)]
     assert "openai:gpt-4.1-nano" in names
@@ -349,7 +349,7 @@ async def test_manual_compaction_checks_even_the_checkpoints_agent(reader, monke
         assert reader.built[-1] == expected
 
 
-# ── system models named in configuration ──────────────────────────────────────
+# ── system overrides ──────────────────────────────────────
 
 
 class _Over:
@@ -378,7 +378,7 @@ def test_offered_or_default(lists):  # noqa: F811
 @pytest.mark.parametrize("worker", ["title", "summarization", "one-shot"])
 @pytest.mark.parametrize("configured", ["large", "retired-model"])
 async def test_configured_system_model_off_uses_default(lists, monkeypatch, worker, configured):  # noqa: F811
-    """A system model named in configuration but not offered gives way to the default; the work goes on."""
+    """An unavailable system override must not interrupt background work."""
     from unittest.mock import MagicMock
 
     from langchain_core.messages import AIMessage, HumanMessage
@@ -415,7 +415,7 @@ async def test_configured_system_model_off_uses_default(lists, monkeypatch, work
         assert asked == [None]
 
 
-def test_frontend_never_sends_model_selection_requested():
+def test_browser_omits_explicit_selection_flag():
     source = Path(__file__).resolve().parents[2] / "frontend-hm" / "src"
     assert source.is_dir()
     sending = [str(path) for path in source.rglob("*") if path.suffix in {".ts", ".tsx", ".js", ".jsx"} and "model_selection_requested" in path.read_text(encoding="utf-8")]

@@ -32,6 +32,7 @@ import pytest
 from _router_auth_helpers import make_authed_test_app
 from fastapi.testclient import TestClient
 from langgraph.store.memory import InMemoryStore
+from support.run_config import run_model
 
 from app.gateway.auth.models import User
 from app.gateway.routers import runs
@@ -51,7 +52,7 @@ THREAD_SHARED = "thread-shared-null-owner"
 def _stub_app_config():
     """Inject a minimal AppConfig so the allowed path (which builds a
     RunContext via ``get_config()``) never reads config.yaml from disk."""
-    set_app_config(AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
+    set_app_config(AppConfig.model_validate({"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
     yield
     reset_app_config()
 

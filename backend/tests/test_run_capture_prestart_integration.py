@@ -13,6 +13,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from support.run_config import run_model
 
 from app.channels.execution import ChannelExecutionScope
 from app.channels.execution_client import ChannelExecutionFacade
@@ -50,7 +51,7 @@ async def test_actual_service_startup_failure_has_failed_output_without_model_ex
         if e.dialect == "sqlite":
             await connection.execute(text("BEGIN"))
         await connection.run_sync(lambda sync: TABLES[0].metadata.create_all(sync, tables=TABLES))
-    config = app_config.AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+    config = app_config.AppConfig.model_validate({"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
     for name in ("_app_config", "_app_config_path", "_app_config_mtime", "_app_config_signature", "_app_config_is_custom"):
         monkeypatch.setattr(app_config, name, getattr(app_config, name))
     app_config.set_app_config(config)

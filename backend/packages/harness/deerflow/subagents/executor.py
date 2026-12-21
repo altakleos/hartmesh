@@ -1200,7 +1200,7 @@ class SubagentExecutor:
         from deerflow.models.run_findings import findings_for, was_released
 
         if not was_released(self.run_id):
-            findings_for(self.run_id).stood_in(self._stood_in_for, self.model_name, "no_longer_offered", not_offered=True, subagent=True)
+            findings_for(self.run_id).stood_in(self._stood_in_for, self.model_name, "no_longer_offered", subagent=True, not_offered=True)
 
     def _get_resolved_app_config(self) -> AppConfig:
         """Return the one AppConfig snapshot used throughout this execution."""

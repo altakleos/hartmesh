@@ -82,7 +82,7 @@ class ManagedSubagentUpdateRequest(BaseModel):
 
 
 def _validate_model(model: str, app_config, stored: str | None = None) -> None:
-    """Refuse a model that is not offered, unless it is the definition's *stored* model sent back."""
+    """Validate a new model selection while allowing an existing one to round-trip."""
     if model == "inherit" or model == stored:
         return
     if app_config.get_row_config(model) is None:

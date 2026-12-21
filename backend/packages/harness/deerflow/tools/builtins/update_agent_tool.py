@@ -177,7 +177,7 @@ def update_agent(
     if existing_cfg is None:
         return _err(f"Agent '{agent_name}' could not be loaded.")
 
-    # Reject a new ``model`` that is not offered before writing anything. The
+    # Validate a changed selection before writing any files. The
     # agent's stored model sent back is kept even once it is not offered: the
     # default answers for it at run time.
     if model is not None and model != existing_cfg.model and get_app_config().get_row_config(model) is None:

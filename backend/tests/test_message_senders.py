@@ -11,11 +11,12 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.checkpoint.base import uuid6
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
+from support.run_config import run_config
 from test_agent_instances import instances as instances
 from test_threads_router import _write_checkpoint
 
 from app.gateway.message_senders import message_sender, stamp_senders
-from deerflow.config.app_config import AppConfig, reset_app_config, set_app_config
+from deerflow.config.app_config import reset_app_config, set_app_config
 from deerflow.runtime.checkpoint_state import build_state_mutation_graph
 from deerflow.runtime.runs.inputs import RunInputs
 from deerflow.runtime.runs.schemas import RunStatus
@@ -51,7 +52,9 @@ async def case(one, monkeypatch):
     graph = build_state_mutation_graph("test", "full")
     monkeypatch.setattr(services, "run_agent", run_agent)
     monkeypatch.setattr(services, "resolve_agent_factory", lambda *_: lambda **_options: graph)
-    set_app_config(AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
+    config = run_config()
+    monkeypatch.setattr("app.gateway.deps.get_config", lambda: config)
+    set_app_config(config)
     yield case
     reset_app_config()
 

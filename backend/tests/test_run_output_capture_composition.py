@@ -22,6 +22,7 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 from sqlalchemy import text
+from support.run_config import run_model
 from test_gateway_services import _make_start_run_request
 
 from app.channels.execution import ChannelExecutionScope
@@ -65,7 +66,7 @@ async def test_creating_http_runs_the_real_worker_and_returns_exact_private_outp
         if e.dialect == "sqlite":
             await connection.execute(text("BEGIN"))
         await connection.run_sync(lambda sync: TABLES[0].metadata.create_all(sync, tables=TABLES))
-    config = app_config.AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+    config = app_config.AppConfig.model_validate({"models": [run_model()], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
     for name in ("_app_config", "_app_config_path", "_app_config_mtime", "_app_config_signature", "_app_config_is_custom"):
         monkeypatch.setattr(app_config, name, getattr(app_config, name))
     app_config.set_app_config(config)

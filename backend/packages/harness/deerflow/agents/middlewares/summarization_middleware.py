@@ -1418,7 +1418,7 @@ def create_summarization_middleware(
 
     if not config.enabled:
         return None
-    # A configured summary model that is not offered counts as none: the run's own model summarizes.
+    # Ignore unavailable overrides so summarization can use the run model.
     configured_name = offered_or_default(resolved_app_config, config.model_name)
 
     trigger = None
