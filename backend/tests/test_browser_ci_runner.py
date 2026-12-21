@@ -32,7 +32,7 @@ def test_each_browser_project_has_its_own_time_limit():
     # The slowest measured part took 14.4 minutes, and on 2026-12-21 a runner's Ubuntu mirror
     # took 16 minutes to install the browser's system packages. A slow runner must not cut a
     # suite off before its last tests.
-    assert limits == dict.fromkeys(["chromium-phone-1", "chromium-phone-2", "webkit-phone-1", "webkit-phone-2", "webkit-phone-3", "webkit-desktop"], 40)
+    assert limits == dict.fromkeys(["chromium-phone-1", "chromium-phone-2", "webkit-phone-1", "webkit-phone-2", "webkit-phone-3", "webkit-phone-4", "webkit-desktop"], 40)
     assert _browser_job("e2e-tests.yml", "e2e-tests")["timeout-minutes"] == 40
 
 
@@ -59,10 +59,22 @@ def test_the_desktop_shards_cover_the_suite_once():
     job = _browser_job("e2e-tests.yml", "e2e-tests")
     shards = job["strategy"]["matrix"]["shard"]
     # The whole project, not a phone project whose name starts the same.
-    (words,) = [step["run"].split() for step in job["steps"] if "--project=chromium" in step.get("run", "").split()]
+    (step,) = [step for step in job["steps"] if "--project=chromium" in step.get("run", "").split()]
+    words = step["run"].split()
     assert shards == list(range(1, len(shards) + 1))
     shard = words.index("--shard=${{")
     assert words[shard : shard + 3] == ["--shard=${{", "matrix.shard", f"}}}}/{len(shards)}"] and "--workers=3" in words
+    # The sign-in job runs no part of the suite, so the parts stay whole.
+    assert job["strategy"]["matrix"]["include"] == [{"shard": "sign-in"}]
+    assert step["if"] == "${{ matrix.shard != 'sign-in' }}"
+
+
+def test_the_sign_in_suites_run_in_their_own_job_and_nowhere_else():
+    job = _browser_job("e2e-tests.yml", "e2e-tests")
+    # Each takes minutes; beside a part of the suite it made that job the last to finish.
+    for config in ("playwright.auth.config.ts", "playwright.service-connections.config.ts"):
+        (step,) = [step for step in job["steps"] if config in step.get("run", "")]
+        assert step["if"] == "${{ !cancelled() && matrix.shard == 'sign-in' && steps.chromium.outcome == 'success' }}"
 
 
 @pytest.mark.parametrize(("workflow", "job"), BROWSER_JOBS)
@@ -110,7 +122,7 @@ def test_auth_recovery_requires_a_working_browser(workflow, job):
     assert f"steps.{probe['id']}.outcome == 'success'" in auth["if"]
     assert "!cancelled()" in auth["if"]
     if workflow == "e2e-tests.yml":
-        assert "matrix.shard == 1" in auth["if"]
+        assert "matrix.shard == 'sign-in'" in auth["if"]
 
 
 @pytest.mark.parametrize(("workflow", "job"), BROWSER_JOBS)
@@ -136,8 +148,8 @@ def test_connection_gateway_changes_run_the_settings_browser_journey():
     checks = [step for step in job["steps"] if "playwright.service-connections.config.ts" in step.get("run", "")]
     assert len(checks) == 1
     assert checks[0]["working-directory"] == "frontend-hm"
-    assert checks[0]["if"] == "${{ !cancelled() && matrix.shard == 2 && steps.chromium.outcome == 'success' }}"
-    assert 2 in job["strategy"]["matrix"]["shard"]
+    assert checks[0]["if"] == "${{ !cancelled() && matrix.shard == 'sign-in' && steps.chromium.outcome == 'success' }}"
+    assert {"shard": "sign-in"} in job["strategy"]["matrix"]["include"]
 
 
 @pytest.mark.parametrize(("workflow", "job"), BROWSER_JOBS)

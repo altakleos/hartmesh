@@ -253,7 +253,8 @@ def test_reuse_names_every_browser_job_the_workflow_runs(reuse):
     # A name that differs makes main repeat the checks after every product UI merge.
     jobs = yaml.load((WORKFLOWS / "e2e-tests.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
     projects = [entry["name"] for entry in jobs["browser-project"]["strategy"]["matrix"]["include"]]
-    shards = [f"e2e-tests ({n})" for n in jobs["e2e-tests"]["strategy"]["matrix"]["shard"]]
+    matrix = jobs["e2e-tests"]["strategy"]["matrix"]
+    shards = [f"e2e-tests ({n})" for n in [*matrix["shard"], *(entry["shard"] for entry in matrix.get("include", []))]]
     assert sorted(reuse.SPECIALIZED["e2e-tests"]) == sorted(projects + shards)
 
 
