@@ -932,6 +932,9 @@ async def task_tool(
       syntax up to 50,000 bytes, rejecting NaN/Infinity. Oversize files, incomplete reads,
       or parser resource limits return UNVERIFIED. No schema or business validation;
       .json files are not checked automatically.
+    - JSON objects can opt into `file:<path> json-keys:["summary","expectations"]`
+      to require exact top-level names using the same complete-read limits.
+      Extra keys and any values are allowed.
     - CSV deliverables can opt into `file:<path> csv-columns:["id","name"]`: check the
       first UTF-8 header record (optional BOM), with exact required names and extra columns
       allowed. Empty/duplicate headers fail; incomplete or oversized headers are UNVERIFIED.
@@ -1016,6 +1019,8 @@ async def execute_bound_item(state, runtime, item):
     from dataclasses import replace
     from threading import Event
 
+    from deerflow.subagents.report_contract import JSON_KEYS_FORMAT, JSON_KEYS_FORMAT_KEY
+
     done = Event()
     record = environment.run_record
 
@@ -1031,6 +1036,7 @@ async def execute_bound_item(state, runtime, item):
             item["batch"]["subagent_type"],
             call_id,
             acceptance_criteria=item.get("acceptance_criteria"),
+            json_keys_enabled=item["batch"].get("execution_spec", {}).get(JSON_KEYS_FORMAT_KEY) == JSON_KEYS_FORMAT,
             description=item["item_key"],
             result_builder=result_fields,
             item_execution=replace(execution, item_step_allowed=item_step_allowed),
@@ -1039,7 +1045,7 @@ async def execute_bound_item(state, runtime, item):
         done.set()
 
 
-async def _execute_delegation(runtime, prompt, subagent_type, tool_call_id, *, acceptance_criteria=None, description="", context_mode="isolated", model_name=None, result_builder=None, item_execution=None):
+async def _execute_delegation(runtime, prompt, subagent_type, tool_call_id, *, acceptance_criteria=None, description="", context_mode="isolated", model_name=None, result_builder=None, item_execution=None, json_keys_enabled=True):
     from deerflow.runtime.runs.input_control import run_input_control
 
     parent_context = getattr(runtime, "context", None)
@@ -1430,6 +1436,7 @@ async def _execute_delegation(runtime, prompt, subagent_type, tool_call_id, *, a
                         # here) and offloads the checklist itself.
                         acceptance_verdict = await check_acceptance_criteria_async(
                             acceptance_criteria,
+                            json_keys_enabled=json_keys_enabled,
                             runtime=runtime,
                             thread_data=thread_data,
                             bash_executions=getattr(result, "bash_executions", None),

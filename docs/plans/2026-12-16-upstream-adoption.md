@@ -128,7 +128,7 @@ release versions, deployment defaults and merge checks.
     configurable truncation marker. Its connection form already gives a
     localized error for malformed URLs and requires credential-free HTTPS.
 
-12. **Install remote sandbox SDKs on request.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-sandbox-extras-dec16).
+12. **Install remote sandbox SDKs on request.** [Pull request and checks](https://github.com/altakleos/hartmesh/pull/886).
     Based on `2d649681df1fe76cea57966e159cb243d329bf1a`, after [#877](https://github.com/altakleos/hartmesh/pull/877).
     Rows 18–20 advance the checkpoint to `1c74f95fbcc087c9f70d4c2358b02a05fc8af6d8`.
     The reference frontend stays at tree `5bad908b0988d6f2b40a058a3c7981dd03547a00`.
@@ -139,6 +139,19 @@ release versions, deployment defaults and merge checks.
     Boxd and veFaaS remain absent until their providers meet the storage
     and lifecycle requirements. The Chinese development guide now locates
     the default state directory under `backend/` and names the home override.
+
+13. **Check required fields in JSON deliverables.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-json-keys-dec16).
+    Based on `3b345210dd2a2377533a4ee616057e53a8aa70ba`, after [#886](https://github.com/altakleos/hartmesh/pull/886).
+    Row 21 advances the checkpoint to `feba1a158b28818eb07f5c35c079e9bdd24b8e9a`.
+    The reference frontend stays at tree `5bad908b0988d6f2b40a058a3c7981dd03547a00`.
+    A task or batch can require exact top-level names in a JSON output.
+    A missing name fails the check. A malformed list, incomplete read or
+    revoked access leaves it unverified. Preserve the 50,000-byte limit,
+    current storage permissions and existing retry rules. Parse name lists
+    before bare file modes to avoid accepting malformed criteria, bringing
+    forward that part of row 53. Markdown heading checks remain in row 53.
+    Only new batches record the literal name format. Keep these checks
+    unverified for older queued items whose original spelling is unknown.
 
 ## Early port beyond the fixed target
 

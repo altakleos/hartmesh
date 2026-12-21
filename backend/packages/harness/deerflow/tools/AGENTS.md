@@ -42,7 +42,8 @@ name when available; never log the oversized description. Keep the model-visible
 tool description aligned with these limits. Pathological-regex subprocess tests
 allow 30 seconds for cold startup while matching retains its 100 ms budget.
 
-`task` and `batch_task` opt into JSON checks with `file:<path> json-valid`.
+`task` and `batch_task` opt into JSON checks with `file:<path> json-valid`
+or require top-level fields with `file:<path> json-keys:["id"]`.
 See [subagents/AGENTS.md](../subagents/AGENTS.md) for read limits and UNVERIFIED semantics.
 Batch readers bound by assembly use its AppConfig output budget. Fit the complete escaped response under 10K and active per-tool/fallback limits; too-small envelopes stop reading. Numeric reader inputs are strict integers. Escape `<` in outer JSON to preserve untrusted data without exposing framework tags; decoding restores the document unchanged.
 

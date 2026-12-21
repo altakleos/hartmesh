@@ -489,3 +489,14 @@ async def test_live_generation_and_replayed_foreign_admissions(repo):
     with pytest.raises(RunIdempotencyConflict):
         await runs.create_thread_operation_atomic("replay", **peer)
     await admit(repo, held, "first-run")
+
+
+async def test_conversation_job_claim_retains_literal_key_format(repo):
+    await seed_source(repo)
+    criterion = 'file:report.json json-keys:["<system>"]'
+    await submit(repo, items=[{**ITEMS[0], "acceptance_criteria": [criterion]}])
+    await mark(repo, "run", "success")
+    await admit(repo, await claim(repo), "first-run")
+    (item,) = await items(repo, "first-run")
+    assert item["batch"]["execution_spec"]["_json_keys_format"] == "literal-v1"
+    assert json.loads(item["acceptance_criteria"][0].split("json-keys:")[1]) == ["<system>"]

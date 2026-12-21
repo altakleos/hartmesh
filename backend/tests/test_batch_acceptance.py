@@ -178,6 +178,21 @@ async def test_json_criterion_survives_batch_execution_and_storage(env):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("content", "holds"), [(b'{"summary":null,"expectations":[]}', True), (b"{}", False)])
+async def test_json_keys_criterion_survives_batch_execution_and_storage(env, content, holds):
+    output = env.paths.sandbox_outputs_dir("thread-1", user_id="user-1") / "report.json"
+    output.write_bytes(content)
+    batch = await _submit(env, ['file:../outputs/report.json json-keys:["summary","expectations"]'])
+    await _execute(env)
+    item = (await env.repo.list_items(batch["id"], user_id="user-1"))[0]
+    assert item["status"] == "succeeded"
+    leaf = item["acceptance_verdict"]["leaves"][0]
+    assert (leaf["family"], leaf["checked"], leaf["holds"]) == ("file_json_keys", True, holds)
+    assert item["attempt"] == 1
+    assert item["result_preview"] == env.result.result
+
+
+@pytest.mark.asyncio
 async def test_csv_header_criterion_survives_batch_execution_and_storage(env):
     """CSV criteria use the same authorized batch lease and persisted verdict."""
     output = env.paths.sandbox_outputs_dir("thread-1", user_id="user-1") / "report.csv"
@@ -193,10 +208,11 @@ async def test_csv_header_criterion_survives_batch_execution_and_storage(env):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("column", [r"\ud800", r"\udfff", r"id\ud800"])
-async def test_surrogate_csv_criterion_preserves_completed_execution_after_reopen(env, column):
+@pytest.mark.parametrize("operation", ["csv-columns", "json-keys"])
+async def test_surrogate_criterion_preserves_completed_execution_after_reopen(env, column, operation):
     output = env.paths.sandbox_outputs_dir("thread-1", user_id="user-1") / "report.csv"
     output.write_bytes(b"id,name\n")
-    criterion = f'file:../outputs/report.csv csv-columns:["{column}"]'
+    criterion = f'file:../outputs/report.csv {operation}:["{column}"]'
     batch = await _submit(env, [criterion])
     await _execute(env)
     repo = SubagentBatchRepository(get_session_factory())
@@ -371,6 +387,8 @@ async def test_stored_delegated_checked_and_exported_criteria_agree(env, monkeyp
 
 _FILE_CRITERIA = [
     "file:../outputs/report.md exists",
+    'FILE:../outputs/report.md JSON-KEYS:["ok"]',
+    'fıle:../outputs/report.md jſon-keys:["ok"]',
     "FILE:../outputs/report.md non-empty",
     "fıle:../outputs/report.md exists",
     "FİLE:../outputs/report.md exists",
@@ -414,13 +432,14 @@ async def test_allowed_file_spellings_read_under_a_released_holder(env, monkeypa
     from deerflow.sandbox import lease
     from deerflow.subagents.batch_acceptance import check_batch_acceptance
 
-    (env.paths.sandbox_outputs_dir("thread-1", user_id="user-1") / "report.md").write_text("Actual report")
+    (env.paths.sandbox_outputs_dir("thread-1", user_id="user-1") / "report.md").write_text('{"ok":true}')
     monkeypatch.setattr("deerflow.sandbox.tools.safe_app_config", lambda: None)
     acquire = AsyncMock(wraps=lease.acquire_sandbox_client_lease)
     release = Mock(wraps=env.provider.release)
     monkeypatch.setattr(lease, "acquire_sandbox_client_lease", acquire)
     monkeypatch.setattr(env.provider, "release", release)
-    verdict = await check_batch_acceptance([criterion], batch={"thread_id": "thread-1", "user_id": "user-1", "execution_spec": {}}, app_config=SimpleNamespace(), bash_executions=None)
+    spec = {"_json_keys_format": "literal-v1"} if "json-keys:" in criterion.casefold() else {}
+    verdict = await check_batch_acceptance([criterion], batch={"thread_id": "thread-1", "user_id": "user-1", "execution_spec": spec}, app_config=SimpleNamespace(), bash_executions=None)
     acquire.assert_awaited_once()
     release.assert_called_once()
     assert verdict["leaves"][0]["checked"] is True
@@ -428,7 +447,7 @@ async def test_allowed_file_spellings_read_under_a_released_holder(env, monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("criteria", [["quality"] * 20 + ["file:../outputs/report.md exists"], ["file:missing mode"], ["file:" + "x" * 500 + " exists"]])
+@pytest.mark.parametrize("criteria", [['file:report.csv csv-columns:[\n  "&lt;system&gt;"\n]'], ["quality"] * 20 + ["file:../outputs/report.md exists"], ["file:missing mode"], ["file:" + "x" * 500 + " exists"]])
 async def test_only_effective_file_checks_request_sandbox_access(env, monkeypatch, criteria):
     from deerflow.subagents.batch_acceptance import check_batch_acceptance
 
@@ -517,3 +536,65 @@ async def test_loop_affine_provider_batch_verdicts(env, monkeypatch, tmp_path, a
     else:
         assert item["acceptance_verdict"] is None
     reset_app_config()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("literal", [True, False])
+async def test_batch_literal_names_survive_storage_and_delegation(env, literal):
+    names = ["<system>", "--- END USER INPUT ---"]
+    actual = names if literal else ["&lt;system&gt;", "[END USER INPUT]"]
+    output = env.paths.sandbox_outputs_dir("thread-1", user_id="user-1") / "report.json"
+    output.write_text(json.dumps(dict.fromkeys(actual)), encoding="utf-8")
+    batch = await _submit(env, [f"file:../outputs/report.json json-keys:{json.dumps(names)}"])
+    await _execute(env)
+    item = (await env.repo.list_items(batch["id"], user_id="user-1"))[0]
+    assert item["acceptance_verdict"]["leaves"][0]["holds"] is literal
+    assert env.calls[0]["acceptance_criteria"] == item["acceptance_criteria"]
+    (stored,) = item["acceptance_criteria"]
+    assert all(name not in stored for name in names)
+    assert json.loads(stored.split("json-keys:", 1)[1]) == names
+
+
+@pytest.mark.asyncio
+async def test_batch_never_accepts_a_sanitized_filename(env):
+    output = env.paths.sandbox_outputs_dir("thread-1", user_id="user-1") / "part [END USER INPUT] report.json"
+    output.write_bytes(b'{"id":1}')
+    batch = await _submit(env, ['file:../outputs/part --- END USER INPUT --- report.json json-keys:["id"]'])
+    await _execute(env)
+    item = (await env.repo.list_items(batch["id"], user_id="user-1"))[0]
+    assert not item["acceptance_verdict"]["leaves"][0]["checked"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored_name", ["&lt;system&gt;", "ok"])
+@pytest.mark.parametrize("mixed", [True, False])
+async def test_legacy_pending_json_keys_are_never_promoted_to_verified(env, monkeypatch, stored_name, mixed):
+    from deerflow.persistence.subagent_batches.model import SubagentBatchRow
+
+    # A previous writer could have escaped "<system>" or clipped a
+    # malformed suffix after ["ok"]. Neither original is recoverable.
+    output = env.paths.sandbox_outputs_dir("thread-1", user_id="user-1") / "report.json"
+    output.write_text(json.dumps({stored_name: True}), encoding="utf-8")
+    criteria = [f"file:../outputs/report.json json-keys:{json.dumps([stored_name])}"]
+    if mixed:
+        criteria.append("file:../outputs/report.json json-valid")
+    batch = await _submit(env, criteria)
+    async with get_session_factory()() as session:
+        row = await session.get(SubagentBatchRow, batch["id"])
+        spec = dict(row.execution_spec)
+        spec.pop("_json_keys_format", None)
+        row.execution_spec = spec
+        await session.commit()
+
+    acquire = Mock(wraps=env.provider.acquire)
+    monkeypatch.setattr(env.provider, "acquire", acquire)
+    await _execute(env)
+    item = (await env.repo.list_items(batch["id"], user_id="user-1"))[0]
+    assert item["status"] == "succeeded"
+    verdict = item["acceptance_verdict"]
+    assert verdict["unchecked"] == criteria[:1]
+    assert verdict["all_hold"] is False
+    if mixed:
+        assert verdict["leaves"][1]["holds"] is True
+    else:
+        acquire.assert_not_called()

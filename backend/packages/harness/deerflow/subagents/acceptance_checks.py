@@ -14,6 +14,7 @@ Leaf families:
 - ``file:<path> json-valid`` — explicit UTF-8 JSON syntax check, capped at 50,000 bytes.
   Read up to the cap plus one byte and verify completeness; oversize, truncated reads
   and parser resource limits remain UNVERIFIED. Reject NaN/Infinity; no schema or semantic validation.
+- ``file:<path> json-keys:[...]`` — require exact top-level keys in a bounded JSON object.
 - ``file:<path> exists`` / ``file:<path> non-empty`` — read through
   ``read_current_file_content`` (the ``ReadBeforeWriteMiddleware``
   precedent), **scoped to the shared thread workspace**: the path must
@@ -80,7 +81,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, Literal, TypedDict
 
 from deerflow.config.paths import VIRTUAL_PATH_PREFIX
-from deerflow.subagents.report_contract import MAX_ACCEPTANCE_CRITERIA, normalize_acceptance_criteria
+from deerflow.subagents.report_contract import FILE_NAME_LIST_LEAF_RE, MAX_ACCEPTANCE_CRITERIA, escape_name_list, normalize_acceptance_criteria
 
 CHECK_SOURCE = "acceptance_checklist"
 CHECK_REQUIREMENT = "delegation_acceptance_criteria"
@@ -101,7 +102,6 @@ _PROVIDER_ERROR_PREFIX = "Error:"
 
 _FILE_LEAF_RE = re.compile(r"^file:(?P<path>.+?)\s+(?P<mode>exists|non-empty)$", re.IGNORECASE)
 _JSON_FILE_LEAF_RE = re.compile(r"^file:(?P<path>.+?)\s+json-valid$", re.IGNORECASE)
-_CSV_FILE_LEAF_RE = re.compile(r"^file:(?P<path>.+?)\s+csv-columns:(?P<columns>.+)$", re.IGNORECASE)
 _FILE_WRITTEN_RE = re.compile(r"^file_written:(?P<path>.+)$", re.IGNORECASE)
 _TESTS_PASSED_RE = re.compile(r"^tests_passed:(?P<command>.+)$", re.IGNORECASE)
 
@@ -285,7 +285,7 @@ _TEST_FAIL_SHAPE_RE = re.compile(
 
 class AcceptanceLeaf(TypedDict):
     criterion: str  # original criterion text (bounded)
-    family: str  # file_exists | file_non_empty | file_json_valid | file_csv_columns | file_written | tests_passed | undecidable
+    family: str  # file_exists | file_non_empty | file_json_valid | file_json_keys | file_csv_columns | file_written | tests_passed | undecidable
     checked: bool  # a deterministic check ran
     holds: bool  # checked AND the condition holds; always False when unchecked
     detail: str  # short evidence note (bounded)
@@ -299,12 +299,24 @@ class AcceptanceVerdict(TypedDict):
     all_hold: bool  # every leaf checked and holds
 
 
-def parse_file_criterion(criterion: str) -> tuple[str, str] | None:
+def parse_file_criterion(criterion: str, *, json_keys_enabled: bool = True) -> tuple[str, str] | None:
     """Classify normalized file criteria for both sandbox admission and checks.
 
     Keep admission on the same Unicode-aware patterns as the checker so no
     recognized spelling can fall through to an unowned lazy acquisition.
     """
+    # A malformed name-list payload may end with a bare file mode.
+    name_list_match = FILE_NAME_LIST_LEAF_RE.match(criterion)
+    if name_list_match is not None:
+        op = name_list_match.group("op").casefold()
+        if op == "json-keys":
+            return ("file_json_keys", name_list_match.group("path")) if json_keys_enabled else None
+        # Legacy queues may contain rewritten, unsupported multiline CSV
+        # requirements. Keep the original one-line grammar on both paths.
+        payload = name_list_match.group("payload")
+        if not payload or "\n" in payload:
+            return None
+        return "file_csv_columns", name_list_match.group("path")
     file_match = _FILE_LEAF_RE.match(criterion)
     if file_match is not None:
         family = "file_exists" if file_match.group("mode").lower() == "exists" else "file_non_empty"
@@ -312,17 +324,41 @@ def parse_file_criterion(criterion: str) -> tuple[str, str] | None:
     json_match = _JSON_FILE_LEAF_RE.match(criterion)
     if json_match is not None:
         return "file_json_valid", json_match.group("path")
-    csv_match = _CSV_FILE_LEAF_RE.match(criterion)
-    if csv_match is not None:
-        return "file_csv_columns", csv_match.group("path")
     written_match = _FILE_WRITTEN_RE.match(criterion)
     if written_match is not None:
         return "file_written", written_match.group("path")
     return None
 
 
+def _display_names(names: list[str]) -> str:
+    """Protect significant whitespace before folding checklist lines."""
+
+    def escape(match: re.Match[str]) -> str:
+        return "".join(f"\\u{ord(char):04x}" for char in match.group())
+
+    payload = re.sub(r" {2,}|[^\S ]", escape, json.dumps(names, ensure_ascii=False))
+    return escape_name_list(payload)
+
+
+def _criterion_text(criterion: str) -> str:
+    match = FILE_NAME_LIST_LEAF_RE.match(criterion)
+    if match is not None:
+        names = _parse_required_names(criterion, match.group("op").casefold())
+        if names is not None:
+            criterion = criterion[: match.start("payload")] + _display_names(names)
+    return _checklist_text(criterion)
+
+
+def _checklist_text(text: str) -> str:
+    # Decoding required names and collapsing whitespace can both reveal
+    # control tokens that were absent from the original criterion.
+    from deerflow.agents.middlewares.input_sanitization_middleware import neutralize_untrusted_tags
+
+    return neutralize_untrusted_tags(" ".join(text.split()))
+
+
 def _bound_detail(text: str) -> str:
-    cleaned = " ".join(text.split())
+    cleaned = _checklist_text(text)
     if len(cleaned) <= _DETAIL_MAX_CHARS:
         return cleaned
     return f"{cleaned[: _DETAIL_MAX_CHARS - 3]}..."
@@ -672,8 +708,8 @@ def _reject_json_constant(value: str) -> None:
     raise _NonStandardJSONConstant(value)
 
 
-def _check_json_file(base: AcceptanceLeaf, runtime: Any, resolved: str, thread_data: Mapping[str, Any] | None, probed_size: int, *, admission_denied: bool | None = None) -> AcceptanceLeaf:
-    """Check JSON syntax only for complete UTF-8 documents within the read cap."""
+def _check_json_file(base: AcceptanceLeaf, runtime: Any, resolved: str, thread_data: Mapping[str, Any] | None, probed_size: int, *, required_keys: list[str] | None = None, admission_denied: bool | None = None) -> AcceptanceLeaf:
+    """Check complete bounded UTF-8 JSON and optionally require object keys."""
     from deerflow.sandbox.exceptions import SandboxError, SandboxFileNotFoundError
 
     if probed_size > _FILE_CONTENT_READ_CAP_BYTES:
@@ -693,7 +729,7 @@ def _check_json_file(base: AcceptanceLeaf, runtime: Any, resolved: str, thread_d
         return base
     try:
         # Validate numeric syntax without converting large integers or overflowing floating-point values.
-        json.loads(content.decode("utf-8"), parse_constant=_reject_json_constant, parse_int=str, parse_float=str)
+        document = json.loads(content.decode("utf-8"), parse_constant=_reject_json_constant, parse_int=str, parse_float=str)
     except (UnicodeDecodeError, json.JSONDecodeError, _NonStandardJSONConstant):
         base["checked"] = True
         base["detail"] = "invalid UTF-8 JSON syntax"
@@ -702,28 +738,38 @@ def _check_json_file(base: AcceptanceLeaf, runtime: Any, resolved: str, thread_d
         base["detail"] = "JSON parser resource limit; syntax unverified"
         return base
     base["checked"] = True
+    if required_keys is not None:
+        if not isinstance(document, dict):
+            base["detail"] = "JSON root is not an object"
+        elif missing := sorted(set(required_keys) - document.keys()):
+            base["detail"] = f"JSON object is missing required top-level keys: {_display_names(missing)}"
+        else:
+            base["holds"] = True
+            base["detail"] = "JSON object contains all required top-level keys"
+        return base
+
     base["holds"] = True
     base["detail"] = f"valid JSON syntax, {len(content)} bytes; no schema validation"
     return base
 
 
-def _parse_csv_columns(criterion: str) -> list[str] | None:
-    """Require an explicit JSON array of unique, nonempty, exact column names."""
-    match = _CSV_FILE_LEAF_RE.match(criterion)
-    if match is None:
+def _parse_required_names(criterion: str, expected_op: str) -> list[str] | None:
+    """Require an explicit JSON array of unique, nonempty, exact names."""
+    match = FILE_NAME_LIST_LEAF_RE.match(criterion)
+    if match is None or match.group("op").casefold() != expected_op:
         return None
     try:
-        columns = json.loads(match.group("columns"))
+        names = json.loads(match.group("payload"))
     except (ValueError, RecursionError):
         return None
-    if not isinstance(columns, list) or not columns or any(not isinstance(column, str) or not column for column in columns):
+    if not isinstance(names, list) or not names or any(not isinstance(name, str) or not name for name in names):
         return None
     try:
-        for column in columns:
-            column.encode("utf-8")
+        for name in names:
+            name.encode("utf-8")
     except UnicodeEncodeError:
         return None
-    return columns if len(set(columns)) == len(columns) else None
+    return names if len(set(names)) == len(names) else None
 
 
 def _check_csv_header(base: AcceptanceLeaf, runtime: Any, resolved: str, thread_data: Mapping[str, Any] | None, probed_size: int, columns: list[str], *, admission_denied: bool | None = None) -> AcceptanceLeaf:
@@ -796,7 +842,7 @@ def _check_csv_header(base: AcceptanceLeaf, runtime: Any, resolved: str, thread_
         base["detail"] = "CSV header is empty or contains empty or duplicate column names"
     elif not set(columns).issubset(header):
         missing = sorted(set(columns) - set(header))
-        base["detail"] = f"CSV header is missing required columns: {json.dumps(missing, ensure_ascii=False)}"
+        base["detail"] = f"CSV header is missing required columns: {_display_names(missing)}"
     else:
         base["holds"] = True
         base["detail"] = "CSV header contains required columns; data rows not validated"
@@ -813,6 +859,7 @@ def _check_file_leaf(
     size_prober: Callable[[Any, str, Mapping[str, Any] | None], int | None],
     readable_prober: Callable[[Any, str, Mapping[str, Any] | None], bool | None],
     csv_columns: list[str] | None = None,
+    json_keys: list[str] | None = None,
     admission_denied: bool | None = None,
 ) -> AcceptanceLeaf:
     """Check one file criterion.
@@ -833,24 +880,23 @@ def _check_file_leaf(
     if family == "file_csv_columns" and csv_columns is None:
         base["detail"] = "csv-columns requires a nonempty JSON array of unique nonempty strings"
         return base
+    if family == "file_json_keys" and json_keys is None:
+        base["detail"] = "json-keys requires a nonempty JSON array of unique nonempty strings"
+        return base
+    if admission_denied is True:
+        base["detail"] = "sandbox access denied; file unverified"
+        return base
     local = _local_file_scope(runtime)
     uninitialized = runtime is not None and not (getattr(runtime, "state", None) or {}).get("sandbox")
-    if local or uninitialized:
-        if admission_denied is True:
-            # The async entry point already denied sandbox:execute on the
-            # event loop that owns loop-affine providers; do not reconstruct
-            # the provider in this worker thread.
+    if (local or uninitialized) and admission_denied is None:
+        from deerflow.authz.sandbox_authz import authorize_sandbox_execution, safe_app_config
+
+        # Authorize before canonicalization or metadata probes can disclose file existence or size.
+        try:
+            authorize_sandbox_execution(context=getattr(runtime, "context", None) or {}, app_config=safe_app_config())
+        except SandboxError:
             base["detail"] = "sandbox access denied; file unverified"
             return base
-        if admission_denied is None:
-            from deerflow.authz.sandbox_authz import authorize_sandbox_execution, safe_app_config
-
-            # Authorize before canonicalization or metadata probes can disclose file existence or size.
-            try:
-                authorize_sandbox_execution(context=getattr(runtime, "context", None) or {}, app_config=safe_app_config())
-            except SandboxError:
-                base["detail"] = "sandbox access denied; file unverified"
-                return base
 
     # Symlink escapes are a local-sandbox concern (host-visible links); remote
     # providers resolve paths inside the sandbox where the parent cannot
@@ -874,8 +920,8 @@ def _check_file_leaf(
         return base
     if family == "file_csv_columns" and csv_columns is not None:
         return _check_csv_header(base, runtime, resolved, thread_data, probed_size, csv_columns, admission_denied=admission_denied)
-    if family == "file_json_valid":
-        return _check_json_file(base, runtime, resolved, thread_data, probed_size, admission_denied=admission_denied)
+    if family in ("file_json_valid", "file_json_keys"):
+        return _check_json_file(base, runtime, resolved, thread_data, probed_size, required_keys=json_keys, admission_denied=admission_denied)
     if probed_size > _FILE_CONTENT_READ_CAP_BYTES:
         # Large deliverable: the size probe proved the file exists, is
         # regular, and is non-empty (size > cap > 0) — answering the
@@ -2225,6 +2271,7 @@ def check_acceptance_criteria(
     size_prober: Callable[[Any, str, Mapping[str, Any] | None], int | None] | None = None,
     readable_prober: Callable[[Any, str, Mapping[str, Any] | None], bool | None] | None = None,
     admission_denied: bool | None = None,
+    json_keys_enabled: bool = True,
 ) -> AcceptanceVerdict | None:
     """Check each decidable criterion against recorded execution evidence.
 
@@ -2235,7 +2282,7 @@ def check_acceptance_criteria(
 
     ``admission_denied`` carries a ``sandbox:execute`` decision already made
     by an async entry point (``check_acceptance_criteria_async``): ``True``
-    denies every local file leaf without probing, ``False`` skips the worker
+    denies every file leaf without probing, ``False`` skips the worker
     gate, and ``None`` (default) runs the live gate per leaf. The worker never
     reconstructs a loop-affine authorization provider off the event loop.
     """
@@ -2260,7 +2307,7 @@ def check_acceptance_criteria(
         readable_prober = _probe_file_readable
     leaves: list[AcceptanceLeaf] = []
     for criterion in criteria:
-        file_criterion = parse_file_criterion(criterion)
+        file_criterion = parse_file_criterion(criterion, json_keys_enabled=json_keys_enabled)
         tests_match = _TESTS_PASSED_RE.match(criterion)
         if file_criterion is not None:
             family, path = file_criterion
@@ -2272,7 +2319,8 @@ def check_acceptance_criteria(
                 content_reader=content_reader,
                 size_prober=size_prober,
                 readable_prober=readable_prober,
-                csv_columns=_parse_csv_columns(criterion) if family == "file_csv_columns" else None,
+                csv_columns=_parse_required_names(criterion, "csv-columns") if family == "file_csv_columns" else None,
+                json_keys=_parse_required_names(criterion, "json-keys") if family == "file_json_keys" else None,
                 admission_denied=admission_denied,
             )
         elif tests_match is not None:
@@ -2296,6 +2344,7 @@ async def check_acceptance_criteria_async(
     acceptance_criteria: list[str] | None,
     *,
     runtime: Any = None,
+    json_keys_enabled: bool = True,
     thread_data: Mapping[str, Any] | None = None,
     bash_executions: list[dict[str, Any]] | None = None,
 ) -> AcceptanceVerdict | None:
@@ -2304,21 +2353,20 @@ async def check_acceptance_criteria_async(
     Custom authorization providers may create loop-affine clients in
     ``__init__``, so the admission decision must be made here — before the
     checklist is offloaded to a worker — not reconstructed inside the worker.
-    A denied decision travels with the offloaded call and degrades every local
+    A denied decision travels with the offloaded call and degrades every
     file leaf to UNVERIFIED without probing; the worker performs no second
     provider construction.
     """
     from deerflow.authz.sandbox_authz import authorize_sandbox_execution_async, safe_app_config_async
     from deerflow.sandbox.exceptions import SandboxError
-    from deerflow.sandbox.tools import _SANDBOX_AUTHORIZATION_CHECKED, is_local_sandbox
+    from deerflow.sandbox.tools import _SANDBOX_AUTHORIZATION_CHECKED
 
     criteria = normalize_acceptance_criteria(acceptance_criteria)
     if not criteria:
         return None
 
     admission_denied: bool | None = None
-    uninitialized = runtime is not None and not (getattr(runtime, "state", None) or {}).get("sandbox")
-    if (is_local_sandbox(runtime) or uninitialized) and any(parse_file_criterion(criterion) is not None for criterion in criteria):
+    if any(parse_file_criterion(criterion, json_keys_enabled=json_keys_enabled) is not None for criterion in criteria):
         try:
             await authorize_sandbox_execution_async(
                 context=getattr(runtime, "context", None) or {},
@@ -2341,6 +2389,7 @@ async def check_acceptance_criteria_async(
                 thread_data=thread_data,
                 bash_executions=bash_executions,
                 admission_denied=admission_denied,
+                json_keys_enabled=json_keys_enabled,
             )
         )
     finally:
@@ -2395,7 +2444,8 @@ def render_acceptance_section(verdict: AcceptanceVerdict) -> str:
     text (tag-neutralized, but newlines are not tags), so it is rendered
     whitespace-collapsed — a multi-line criterion would otherwise inject a
     forged ``- [holds] …`` line into the checklist the lead reads. The
-    stored verdict keeps the verbatim criterion; only the display collapses.
+    stored verdict keeps the verbatim criterion. Neutralize both fields at
+    display time as well, including details from older verdicts.
     """
     lines = [f"Acceptance checklist (deterministic checks; {_LIMITATION}):"]
     for leaf in verdict["leaves"]:
@@ -2405,7 +2455,7 @@ def render_acceptance_section(verdict: AcceptanceVerdict) -> str:
             marker = "holds"
         else:
             marker = "does not hold"
-        lines.append(f"- [{marker}] {' '.join(leaf['criterion'].split())} — {leaf['detail']}")
+        lines.append(f"- [{marker}] {_criterion_text(leaf['criterion'])} — {_checklist_text(leaf['detail'])}")
     return "\n".join(lines)
 
 
