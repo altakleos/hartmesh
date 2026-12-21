@@ -1,5 +1,6 @@
 "use client";
 
+import { useAIModelsEntryValue } from "@/core/ai-models/hooks";
 import { useAppearance } from "@/core/appearance/context";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useConnections } from "@/core/connections/hooks";
@@ -29,6 +30,7 @@ export function useSettingsRowValues({
   const { memory, error: memoryError } = useMemory();
   const connections = useConnections();
   const seats = useSeats();
+  const aiModels = useAIModelsEntryValue();
   const copy = t.settings.navigation;
   const language = locale === "zh-CN" ? "中文" : "English";
   const appearance = darkOnly
@@ -104,5 +106,6 @@ export function useSettingsRowValues({
       user?.system_role === "admin" ? copy.versionAndSupport : copy.version,
     customAgents: copy.advanced,
     people: seats ? copy.seats(seats.inUse, seats.allowed) : undefined,
+    aiModels,
   };
 }

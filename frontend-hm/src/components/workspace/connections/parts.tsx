@@ -64,9 +64,12 @@ export function ServiceTile({
   name,
   picture,
   glyph,
+  letter,
   large = false,
 }: ServiceMark & {
   name: string;
+  /** The server's first letter, used in place of one taken from `name`. */
+  letter?: string;
   large?: boolean;
 }) {
   const { locale } = useI18n();
@@ -74,8 +77,10 @@ export function ServiceTile({
   const hasImage = picture && failed !== picture;
   const Icon = valueIn(SERVICE_GLYPHS, glyph);
   const first =
+    letter ??
     new Intl.Segmenter(locale).segment(name.trim())[Symbol.iterator]().next()
-      .value?.segment ?? "";
+      .value?.segment ??
+    "";
   const size = large ? 32 : 20;
   return (
     <span

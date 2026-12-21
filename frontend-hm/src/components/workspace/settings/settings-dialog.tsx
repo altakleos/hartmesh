@@ -7,7 +7,7 @@ import {
   BotIcon,
   CableIcon,
   InfoIcon,
-  KeyRoundIcon,
+  CpuIcon,
   XIcon,
   BrainIcon,
   PaletteIcon,
@@ -28,6 +28,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { DialogHistory } from "@/components/ui/dialog-history";
+import { useAIModelsAttention } from "@/core/ai-models/hooks";
 import { useAuth } from "@/core/auth/AuthProvider";
 import {
   useAgentInstances,
@@ -41,6 +42,7 @@ import { cn } from "@/lib/utils";
 
 import { accountCount, channelHeading } from "../channels/labels";
 
+import { closeAIModelsLayer, useAIModelsLayer } from "./ai-models/layer";
 import {
   backFromChatApp,
   useSettingsDialog,
@@ -147,10 +149,10 @@ const PeopleSettingsPage = dynamic(
     import("./add-person-section").then((module) => module.AddPersonSection),
   { loading: SettingsPageLoading },
 );
-const ProviderKeysPage = dynamic(
+const AIModelsPage = dynamic(
   () =>
-    import("./provider-keys-section").then(
-      (module) => module.ProviderKeysSection,
+    import("./ai-models/ai-models-section").then(
+      (module) => module.AIModelsSection,
     ),
   { loading: SettingsPageLoading },
 );
@@ -260,9 +262,9 @@ export function SettingsDialog({
     ? [
         { id: "people", label: labels.people, icon: UsersRoundIcon } as const,
         {
-          id: "providerKeys",
-          label: labels.providerKeys,
-          icon: KeyRoundIcon,
+          id: "aiModels",
+          label: t.aiModels.section,
+          icon: CpuIcon,
         } as const,
         ...visible.filter(({ id }) => isRestricted(id)),
       ]
@@ -273,23 +275,30 @@ export function SettingsDialog({
     defaultSection === "list" ? "account" : defaultSection,
   );
   const sub = active === "channels" && channels.shared ? app : undefined;
+  const aiModels = active === "aiModels" && administrator;
+  const aiLayer = useAIModelsLayer(aiModels);
+  const attention = useAIModelsAttention();
   const innerTitle = sub
     ? channelHeading(sub, channels.groups, locale === "zh-CN", administrator)
-    : undefined;
+    : aiLayer
+      ? t.aiModels.lead[aiLayer]
+      : undefined;
+  const back = sub ? backFromChatApp : aiLayer ? closeAIModelsLayer : null;
   const activeLabel =
     innerTitle ??
     allRows.find(({ id }) => id === active)?.label ??
     labels.account;
   const showList = desktop || defaultSection === "list";
   const showSection = desktop || !showList;
+  const SectionHeading = aiModels ? "h1" : "h2";
 
   const innerRef = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
-    if (sub) {
+    if (sub || aiLayer) {
       (desktop ? innerRef : titleRef).current?.focus({ preventScroll: true });
       if (contentRef.current) contentRef.current.scrollTop = 0;
     }
-  }, [sub, desktop]);
+  }, [sub, aiLayer, desktop]);
   useLayoutEffect(() => {
     if (defaultSection === previousLocation.current) return;
     const previous = previousLocation.current;
@@ -350,10 +359,22 @@ export function SettingsDialog({
                   </span>
                   {values[id] && (
                     <span
-                      className="text-muted-foreground block truncate text-xs"
+                      className={cn(
+                        "block truncate text-xs",
+                        id === "aiModels" && attention
+                          ? "text-warn"
+                          : "text-muted-foreground",
+                      )}
                       id={`settings-value-${id}`}
                       title={values[id]}
                     >
+                      {id === "aiModels" && attention && (
+                        <span
+                          data-mark="attention"
+                          aria-hidden="true"
+                          className="bg-bad mr-1.5 inline-block size-2 rounded-full align-middle"
+                        />
+                      )}
                       {values[id]}
                     </span>
                   )}
@@ -377,9 +398,9 @@ export function SettingsDialog({
         aria-describedby={undefined}
         className="settings-navigation flex w-full max-w-[880px]! flex-col gap-0! p-0! md:w-[calc(100%_-_24px)]"
         onEscapeKeyDown={(event) => {
-          if (sub) {
+          if (back) {
             event.preventDefault();
-            backFromChatApp();
+            back();
             return;
           }
           if (!desktop && showSection) {
@@ -409,17 +430,25 @@ export function SettingsDialog({
               size="icon"
               aria-label={copy.back}
               className="-ml-3"
-              onClick={sub ? backFromChatApp : backToSettingsList}
+              onClick={back ?? backToSettingsList}
             >
               <ArrowLeftIcon />
             </Button>
           )}
+          {/* On phones, the active model view takes over the dialog heading. */}
           <DialogTitle
             ref={titleRef}
             tabIndex={-1}
+            asChild={aiModels && !desktop && !showList}
             className="min-w-0 flex-1 truncate focus:outline-none"
           >
-            {desktop || showList ? t.settings.title : activeLabel}
+            {aiModels && !desktop && !showList ? (
+              <h1>{activeLabel}</h1>
+            ) : desktop || showList ? (
+              t.settings.title
+            ) : (
+              activeLabel
+            )}
           </DialogTitle>
           <DialogClose asChild>
             <Button
@@ -453,23 +482,23 @@ export function SettingsDialog({
             >
               {desktop && (
                 <div className="mb-4 flex items-center gap-2">
-                  {sub && (
+                  {back && (
                     <Button
                       variant="ghost"
                       size="icon"
                       aria-label={copy.back}
-                      onClick={backFromChatApp}
+                      onClick={back}
                     >
                       <ArrowLeftIcon />
                     </Button>
                   )}
-                  <h2
+                  <SectionHeading
                     ref={innerRef}
                     tabIndex={-1}
                     className="text-lg font-semibold"
                   >
                     {activeLabel}
-                  </h2>
+                  </SectionHeading>
                 </div>
               )}
               <DialogHistory.Provider value={historyScope}>
@@ -519,9 +548,7 @@ export function SettingsDialog({
                     {active === "people" && administrator && (
                       <PeopleSettingsPage />
                     )}
-                    {active === "providerKeys" && administrator && (
-                      <ProviderKeysPage />
-                    )}
+                    {aiModels && <AIModelsPage />}
                   </>
                 )}
               </DialogHistory.Provider>

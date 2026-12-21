@@ -26,7 +26,7 @@ export type SettingsSectionId =
   | "customAgents"
   | "about"
   | "people"
-  | "providerKeys";
+  | "aiModels";
 
 const SECTION_IDS = new Set<string>([
   "account",
@@ -41,7 +41,7 @@ const SECTION_IDS = new Set<string>([
   "customAgents",
   "about",
   "people",
-  "providerKeys",
+  "aiModels",
 ]);
 
 export function isSettingsSection(

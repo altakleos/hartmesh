@@ -80,7 +80,7 @@ const REMOVE_ONLY_REFUSALS = new Set([
   "wrapping_key_invalid",
 ]);
 
-function providerName(id: string): string {
+export function providerName(id: string): string {
   return PROVIDER_NAMES[id] ?? id;
 }
 
@@ -139,12 +139,15 @@ async function readRefusal(res: Response): Promise<Refusal> {
  * lives in this component's state until it is sent, and nothing the
  * Gateway returns ever carries one back.
  */
-export function ProviderKeysSection() {
+export function ProviderKeysSection({ kind }: { kind?: ProviderKey["kind"] }) {
   const { user } = useAuth();
-  return user?.system_role === "admin" ? <ProviderKeyControls /> : null;
+  return user?.system_role === "admin" ? (
+    <ProviderKeyControls kind={kind} />
+  ) : null;
 }
 
-function ProviderKeyControls() {
+/** The optional filter limits this view to one type of key. */
+function ProviderKeyControls({ kind }: { kind?: ProviderKey["kind"] }) {
   const { t } = useI18n();
   const copy = t.settings.providerKeys;
   const queryClient = useQueryClient();
@@ -729,8 +732,8 @@ function ProviderKeyControls() {
           </p>
         )}
         {error && <p className="text-bad text-sm">{error}</p>}
-        {group("models", copy.groupModels)}
-        {group("tools", copy.groupTools)}
+        {kind !== "tools" && group("models", copy.groupModels)}
+        {kind !== "models" && group("tools", copy.groupTools)}
         {events.length > 0 && (
           <div className="space-y-1">
             <h3 className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
