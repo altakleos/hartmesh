@@ -327,6 +327,7 @@ export const connectionsZh = {
       "{vendor} 可能会要求提出请求的人先批准某项操作，例如发送邮件，每次都会询问。无人在场时，此类操作不会执行。",
   },
   question: {
+    waiting: "正在等待 {name} 回答 {vendor} 的问题。",
     title: "{vendor} 请你先确认",
     attribution: "以下内容由 {vendor} 提供，你的回答将发送给 {vendor}。",
     more: "更多选项",

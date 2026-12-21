@@ -73,12 +73,25 @@ async def _incarnation(thread_id: str) -> str | None:
 async def admit_answer(request: Request, thread_id: str, message: Any, *, metadata: dict, instance_execution: Any) -> ServiceQuestionClaim:
     """Check an answer before its run is admitted; the returned claim is applied with the run."""
     from app.gateway.deps import is_admin_user
+    from deerflow.agent_instances.conversations import AgentExecution
 
     raw = message.additional_kwargs.get("human_input_response") or {}
     request_id, value = raw.get("request_id"), raw.get("option_id")
     if not isinstance(request_id, str) or not isinstance(value, str) or raw.get("response_kind") != "option":
         raise HTTPException(422, "Choose one of the question's choices.")
-    if getattr(request.state, "auth_source", None) not in _ATTENDED or instance_execution is not None:
+    user_id = _user_id(request)
+    if getattr(request.state, "auth_source", None) not in _ATTENDED:
+        raise HTTPException(403, "Only the person who was asked can answer, in the app.")
+    if instance_execution is not None and not (
+        isinstance(instance_execution, AgentExecution)
+        and instance_execution.execution_allowed
+        and instance_execution.thread_id == thread_id
+        and instance_execution.requester.kind == "human"
+        and instance_execution.requester.subject_id == user_id
+        and instance_execution.connection_origin is not None
+        and instance_execution.connection_origin.kind == "message"
+        and instance_execution.work is None
+    ):
         raise HTTPException(403, "Only the person who was asked can answer, in the app.")
     if metadata.get("regenerate_from_message_id") or metadata.get("replay_kind"):
         raise HTTPException(409, _GONE)
@@ -89,7 +102,6 @@ async def admit_answer(request: Request, thread_id: str, message: Any, *, metada
     row = await repository.get(request_id)
     if row is None or row["thread_id"] != thread_id or row["state"] != "open" or not row["form"] or row["incarnation"] != await _incarnation(thread_id):
         raise HTTPException(409, _GONE)
-    user_id = _user_id(request)
     if row["requester_id"] != user_id:
         raise HTTPException(403, "Only the person who was asked can answer.")
     choice = next((choice for choice in row["form"]["choices"] if choice["value"] == value), None)

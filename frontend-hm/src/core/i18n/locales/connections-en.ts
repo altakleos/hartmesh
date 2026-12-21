@@ -343,6 +343,7 @@ export const connectionsEn = {
       "{vendor} may ask whoever asked to approve an action first, such as sending mail, each time. When nobody is watching, such an action is not done.",
   },
   question: {
+    waiting: "Waiting for {name} to answer {vendor}'s question.",
     title: "{vendor} asks you first",
     attribution:
       "{vendor} wrote what follows, and your answer goes to {vendor}.",

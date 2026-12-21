@@ -149,7 +149,10 @@ for a Gateway-stamped requester, or refuses the tool for the run;
 `app/gateway/routers/service_questions.py` admits the reply. Lasting choices
 need an administrator unless the credential is personal. Replays compare
 the current account (row id and connection time) or URL endpoint and scope
-before sending. Coverage: `tests/test_service_question_*.py`.
+before sending. `InstanceConnectionTool` preserves the remote target and
+records `asked` when an approval is needed. The reply is a separate call with
+fresh authority and its own journal entries. Coverage includes
+`tests/test_service_question_*.py` and the personal connection runtime tests.
 
 ## Catalogue service connections
 

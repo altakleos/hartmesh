@@ -68,9 +68,12 @@ export function ServiceQuestionCard({
       loadServiceQuestion(threadId, card.request_id, signal),
     retry: false,
     refetchOnWindowFocus: false,
-    // An answer on its way is read again until its run has settled it.
+    // Another participant's answer may arrive without a run on this page.
     refetchInterval: (query) =>
-      query.state.data?.state === "sending" ? 2000 : false,
+      query.state.data?.state === "sending" ||
+      query.state.data?.state === "waiting"
+        ? 2000
+        : false,
   });
   const row = useConnections().data?.services.find(
     (service) => service.service_id === card.service_id,
@@ -115,11 +118,19 @@ export function ServiceQuestionCard({
   // If refreshing fails offline, keep the question in place. A refusal
   // from the Gateway to show it always takes precedence over cached data.
   if (
-    !view?.request_id ||
+    !view ||
     (question.error instanceof InstanceApiError && question.error.status < 500)
   )
     return null;
   const vendor = view.vendor;
+  if (view.state === "waiting" && view.waiting_for) {
+    return (
+      <p className="text-muted-foreground text-sm wrap-anywhere">
+        {fmt(copy.question.waiting, { name: view.waiting_for, vendor })}
+      </p>
+    );
+  }
+  if (!view.request_id) return null;
   const service = row?.name ?? vendor;
   const closed = CLOSED.has(view.state);
   const choices = view.choices ?? [];
