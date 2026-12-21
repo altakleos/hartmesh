@@ -1138,6 +1138,7 @@ class RunRepository(RunStore):
         *,
         include_active: bool = False,
         user_id: str | None | _AutoSentinel = AUTO,
+        by_row: bool = False,
     ) -> dict[str, Any]:
         """Aggregate token usage for a thread.
 
@@ -1166,7 +1167,7 @@ class RunRepository(RunStore):
             RunRow.lead_agent_tokens,
             RunRow.subagent_tokens,
             RunRow.middleware_tokens,
-            RunRow.token_usage_by_model,
+            RunRow.model_record.label("usage") if by_row else RunRow.token_usage_by_model.label("usage"),
         ).where(_thread, _run_operation, _completed)
         if resolved_user_id is not None:
             stmt = stmt.where(RunRow.user_id == resolved_user_id)
@@ -1186,16 +1187,14 @@ class RunRepository(RunStore):
             subagent += r.subagent_tokens
             middleware += r.middleware_tokens
 
-            # ``or {}`` covers rows written before ``token_usage_by_model``
-            # existed (the column is NULL on a manual ALTER ADD COLUMN without
-            # backfill); fresh rows always carry the journal-produced dict.
-            usage_by_model = r.token_usage_by_model or {}
+            # Legacy runs lack attribution. Their tokens remain in the totals.
+            usage_by_model = (r.usage or {}).get("rows") if by_row else r.usage
             if usage_by_model:
                 for model, usage in usage_by_model.items():
                     entry = by_model.setdefault(model, {"tokens": 0, "runs": 0})
                     entry["tokens"] += usage.get("total_tokens", 0)
                     entry["runs"] += 1
-            else:
+            elif not by_row:
                 model = r.model_name or "unknown"
                 entry = by_model.setdefault(model, {"tokens": 0, "runs": 0})
                 entry["tokens"] += r.total_tokens

@@ -242,7 +242,67 @@ class TestConsoleRuns:
             assert errors == {"r3": None, "r4": UNANSWERED}
 
 
+@pytest.mark.parametrize("client", ["user", "admin"], indirect=True)
+@pytest.mark.parametrize("identifier", ["shared", "fast"])
+def test_cost_follows_each_recorded_choice_without_relabeling_old_usage(client, session_factory, monkeypatch, identifier):
+    async def save():
+        async with session_factory() as session:
+            row = await session.get(RunRow, "r1")
+            row.model_record = {
+                "asked": {"name": "wide"},
+                "rows": {
+                    "wide": {"total_tokens": 500, "input_tokens": 500, "output_tokens": 0, "cache_read_tokens": 400},
+                    "fast": {"total_tokens": 700, "input_tokens": 300, "output_tokens": 400},
+                },
+            }
+            await session.commit()
+
+    asyncio.run(save())
+    models = [
+        SimpleNamespace(name="wide", model=identifier, pricing={"input_per_million": 5, "input_cache_hit_per_million": 1}),
+        SimpleNamespace(name="fast", model="shared", pricing={"input_per_million": 2, "output_per_million": 1}),
+    ]
+    monkeypatch.setattr(console, "get_app_config", lambda: SimpleNamespace(models=models))
+    usage = client.get("/api/console/usage").json()
+    assert usage["total_tokens"] == 1620
+    assert usage["total_cost"] == pytest.approx(0.0019)
+    assert client.get("/api/console/stats").json()["total_cost"] == pytest.approx(0.0019)
+    runs = {r["run_id"]: r for r in client.get("/api/console/runs").json()["runs"]}
+    assert runs["r1"]["cost"] == pytest.approx(0.0019)
+    if client.role == "admin":
+        assert set(usage["by_model"]) == {"minimax-m2", "gpt-x", "qwen"}
+        assert runs["r1"]["model_name"] == "minimax-m2"
+    else:
+        assert set(usage["by_model"]) == {"wide", "fast"}
+        assert usage["by_model"]["wide"]["cost"] == pytest.approx(0.0009)
+        assert usage["by_model"]["fast"]["cost"] == pytest.approx(0.001)
+        assert runs["r1"]["model_name"] == "wide"
+        assert runs["r2"]["model_name"] is None
+
+
+@pytest.mark.parametrize("client", ["user", "admin"], indirect=True)
+def test_batch_cost_and_totals_include_items_with_unknown_attribution(client, monkeypatch):
+    items = [{"at": NOW, "item_id": model, "model_name": model, "input_tokens": 10, "output_tokens": 2, "total_tokens": 12, "cache_read_tokens": 0} for model in ("entry", "spare", "ambiguous", "absent")]
+    models = [SimpleNamespace(name=name, model=model, pricing={"input_per_million": 1}) for name, model in (("entry", "spare"), ("a", "ambiguous"), ("b", "ambiguous"))]
+    config = SimpleNamespace(models=models, row_of=lambda name: "chosen" if name == "entry" else name)
+    monkeypatch.setattr(console, "get_app_config", lambda: config)
+    monkeypatch.setattr(console, "_visible_batch_usage", AsyncMock(return_value=items))
+    usage = client.get("/api/console/usage").json()
+    assert usage["total_tokens"] == 1620 + 48 and usage["total_batch_items"] == 4
+    assert usage["total_cost"] == pytest.approx(0.00003)
+    if client.role == "admin":
+        assert set(usage["by_model"]) == {"minimax-m2", "gpt-x", "qwen", "entry", "spare", "ambiguous", "absent"}
+    else:
+        assert set(usage["by_model"]) == {"chosen"}
+        assert usage["by_model"]["chosen"]["tokens"] == 24
+
+
+# Existing checks for provider buckets exercise the administrator's view.
+_legacy_breakdown = pytest.mark.parametrize("client", ["admin"], indirect=True)
+
+
 class TestConsoleUsage:
+    @_legacy_breakdown
     def test_daily_buckets_and_model_breakdown(self, client):
         resp = client.get("/api/console/usage", params={"days": 14})
         assert resp.status_code == 200
@@ -264,6 +324,7 @@ class TestConsoleUsage:
 
     @pytest.mark.parametrize("legacy_usage", [{}, None], ids=["empty-map", "null-map"])
     @pytest.mark.parametrize("legacy_input_tokens", [0, 50])
+    @_legacy_breakdown
     def test_legacy_input_tokens_accumulate_with_model_usage(self, client, session_factory, legacy_usage, legacy_input_tokens):
         async def _update_legacy_run() -> None:
             async with session_factory() as session:
@@ -354,6 +415,7 @@ def test_zero_missing_usage_marker_keeps_legacy_and_cache_pricing():
 
 class TestPricing:
     @pytest.mark.parametrize("run_id", ["r1", "r2"])
+    @_legacy_breakdown
     def test_missing_usage_keeps_same_day_model_and_totals_unpriced_in_any_row_order(self, client, session_factory, monkeypatch, run_id):
         monkeypatch.setattr(console, "get_app_config", lambda: _priced_config())
         _mark_missing_usage(session_factory, run_id)
@@ -372,6 +434,7 @@ class TestPricing:
         assert today["total_tokens"] == 1570
         assert all(day["cost"] == 0 for day in usage["days"] if day["runs"] == 0)
 
+    @_legacy_breakdown
     def test_unpriced_missing_model_invalidates_run_total_but_not_complete_other_model_bucket(self, client, session_factory, monkeypatch):
         monkeypatch.setattr(console, "get_app_config", lambda: _priced_config())
         _mark_missing_usage(session_factory, "r1", model="unpriced-evaluator", keep_known_tokens=False)
@@ -397,6 +460,7 @@ class TestPricing:
         assert client.get("/api/console/stats").json()["total_cost"] == pytest.approx(_R1_COST_CACHED + _R2_COST + _R4_COST)
         assert client.get("/api/console/usage").json()["total_cost"] == pytest.approx(_R1_COST_CACHED + _R2_COST)
 
+    @_legacy_breakdown
     def test_unknown_window_total_preserves_complete_other_day_and_model_cost(self, client, session_factory, monkeypatch):
         config = _priced_config(cache_hit_price=None)
         config.models[1].pricing = {"currency": "CNY", "input_per_million": 8, "output_per_million": 32}
@@ -408,6 +472,7 @@ class TestPricing:
         assert yesterday["cost"] == pytest.approx(50 * 8e-6)
         assert usage["by_model"]["gpt-x"]["cost"] == pytest.approx(50 * 8e-6)
 
+    @_legacy_breakdown
     def test_missing_provider_bucket_keeps_its_legacy_profile_alias_unpriced(self, client, session_factory, monkeypatch):
         config = _priced_config()
         config.models[0].name = "profile-alias"
@@ -462,6 +527,7 @@ class TestPricing:
         runs = client.get("/api/console/runs", params={"limit": 50}).json()
         assert all(run["cost"] is None for run in runs["runs"])
 
+    @_legacy_breakdown
     def test_shared_currency_across_models_prices_normally(self, client, monkeypatch):
         """Multiple priced models on one currency (incl. case variants) must not trip the guard."""
         monkeypatch.setattr(
@@ -494,6 +560,7 @@ class TestPricing:
         assert usage["currency"] == "CNY"
         assert usage["by_model"]["qwen"]["cost"] == pytest.approx(qwen_cost)
 
+    @_legacy_breakdown
     def test_costs_use_cache_hit_price(self, client, monkeypatch):
         monkeypatch.setattr(console, "get_app_config", lambda: _priced_config())
         stats = client.get("/api/console/stats").json()
@@ -574,6 +641,7 @@ class TestMalformedUsageTolerance:
     def test_token_count_keeps_usable_values(self, value, expected):
         assert console._token_count(value) == expected
 
+    @_legacy_breakdown
     def test_usage_report_survives_malformed_token_counters(self, client, session_factory):
         _insert_usage_row(session_factory, "r-junk", {"minimax-m2": {"input_tokens": "n/a", "output_tokens": None, "total_tokens": "1.5", "cache_read_tokens": [1], "missing_usage_calls": "bogus"}})
         resp = client.get("/api/console/usage")
@@ -601,6 +669,7 @@ class TestMalformedUsageTolerance:
         row = next(r for r in resp.json()["runs"] if r["run_id"] == "r-huge")
         assert row["cost"] == pytest.approx(_R1_COST_UNCACHED)
 
+    @_legacy_breakdown
     def test_non_finite_pricing_is_ignored_instead_of_500(self, session_factory, monkeypatch, client):
         monkeypatch.setattr(
             console,
@@ -686,6 +755,7 @@ def _insert_batch_items(session_factory) -> None:
 
 
 class TestConsoleBatchItems:
+    @_legacy_breakdown
     def test_usage_counts_batch_items_in_the_window(self, client, session_factory):
         _insert_batch_items(session_factory)
         data = client.get("/api/console/usage", params={"days": 14}).json()
@@ -708,6 +778,7 @@ class TestConsoleBatchItems:
         stats = client.get("/api/console/stats").json()
         assert stats["total_tokens"] == 1200 + 300 + 50 + 999 + 500 + 7
 
+    @_legacy_breakdown
     def test_priced_batch_items_add_to_the_cost(self, client, session_factory, monkeypatch):
         _insert_batch_items(session_factory)
         # user-b: run r5 is on an unpriced model, its batch item on a priced one.
@@ -762,6 +833,7 @@ def _insert_user_c_item(session_factory, token_usage: dict, *, model_name: str, 
 
 
 class TestConsoleBatchItemAttempts:
+    @_legacy_breakdown
     def test_each_model_of_an_attempt_is_priced_at_its_own_rate_with_cache_hits(self, client, session_factory, monkeypatch):
         at = NOW - timedelta(minutes=10)
         attempt = {
@@ -807,6 +879,7 @@ class TestConsoleBatchItemAttempts:
         assert recent["total_batch_items"] == 0
         assert recent["total_tokens"] == 0
 
+    @_legacy_breakdown
     def test_usage_stored_before_attempts_were_recorded_still_counts(self, client, session_factory, monkeypatch):
         at = NOW - timedelta(minutes=10)
         # 30 tokens from an older attempt without detail, then one recorded attempt of 20.

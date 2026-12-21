@@ -970,8 +970,9 @@ class RunJournal(BaseCallbackHandler):
                     per_call_model: str | None = None
                     if isinstance(response_metadata, Mapping):
                         per_call_model = response_metadata.get("model_name") or response_metadata.get("model")
-                    self._record_model_usage(per_call_model, input_tk, output_tk, total_tk, self._extract_cache_read(usage_dict))
-                    self._record_row_usage(self._llm_start_telemetry.get(rid, {}), input_tk, output_tk, total_tk)
+                    hits = self._extract_cache_read(usage_dict)
+                    self._record_model_usage(per_call_model, input_tk, output_tk, total_tk, hits)
+                    self._record_row_usage(self._llm_start_telemetry.get(rid, {}), input_tk, output_tk, total_tk, hits)
 
                     should_schedule_progress = True
 
@@ -1968,7 +1969,7 @@ class RunJournal(BaseCallbackHandler):
         # themselves.
         return "lead_agent"
 
-    def _record_row_usage(self, call: Mapping[str, Any], inputs: int, outputs: int, total: int) -> None:
+    def _record_row_usage(self, call: Mapping[str, Any], inputs: int, outputs: int, total: int, cache_hits: int) -> None:
         name = call.get("row")
         if not name:
             return
@@ -1976,6 +1977,8 @@ class RunJournal(BaseCallbackHandler):
         usage["input_tokens"] += inputs
         usage["output_tokens"] += outputs
         usage["total_tokens"] += total
+        if cache_hits > 0:
+            usage["cache_read_tokens"] = usage.get("cache_read_tokens", 0) + cache_hits
 
     def row_usage(self) -> dict[str, dict]:
         return {name: dict(usage) for name, usage in self._tokens_by_row.items()}
@@ -2085,7 +2088,7 @@ class RunJournal(BaseCallbackHandler):
 
             cache_read_tk = record.get("cache_read_tokens", 0) or 0
             self._record_model_usage(record.get("model_name"), input_tk, output_tk, total_tk, int(cache_read_tk))
-            self._record_row_usage(record, input_tk, output_tk, total_tk)
+            self._record_row_usage(record, input_tk, output_tk, total_tk, int(cache_read_tk))
 
             self._schedule_progress_flush()
 

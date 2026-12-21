@@ -181,7 +181,7 @@ class GatewaySearchCorpus:
         if self.request is not None and not administrator_session(self.request):
             # Snippets and the messages around a hit: a failed call as a person reads it. A hit
             # whose projected text lost the query is not shown, whatever the index holds.
-            row = {**row, "content": person_view_of_messages(row.get("content"))}
+            row = person_view_of_messages(row)
         visible = visible_search_text(row, thread_id=thread.thread_id)
         content = row.get("content")
         identity = message_identity(content) if isinstance(content, dict) else None

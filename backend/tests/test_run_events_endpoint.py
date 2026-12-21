@@ -152,8 +152,9 @@ async def test_a_failed_calls_provider_is_read_by_an_administrators_session_alon
         assert events[0]["metadata"] == {"caller": "lead_agent", "model": "signed-model", "status_code": 429}
         # No single listed row offers the model under that id: no model is named.
         assert events[1]["metadata"] == {}
-    # Only a failed call's record changes; the stored events stay as they are.
-    assert events[2]["metadata"] == answered["metadata"]
+    # An old answer has no recorded choice, even if its identifier now matches one.
+    assert events[2]["metadata"] == (answered["metadata"] if reads_provider else {})
+    assert answered["metadata"] == {"provider": "openai", "model": "model-a"}
     assert stored["metadata"] == {"caller": "lead_agent", "provider": "openai", "model": "model-a", "status_code": 429}
 
 

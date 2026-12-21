@@ -59,7 +59,7 @@ def test_thread_token_usage_returns_stable_shape(monkeypatch: pytest.MonkeyPatch
         "total_batch_items": 0,
         "context_usage": None,
     }
-    run_store.aggregate_tokens_by_thread.assert_awaited_once_with("thread-1", user_id=None)
+    run_store.aggregate_tokens_by_thread.assert_awaited_once_with("thread-1", user_id=None, include_active=False, by_row=True)
     build_context_usage.assert_awaited_once()
 
 
@@ -73,7 +73,7 @@ def test_thread_token_usage_can_include_active_runs(monkeypatch: pytest.MonkeyPa
         response = client.get("/api/threads/thread-1/token-usage?include_active=true")
 
     assert response.status_code == 200
-    run_store.aggregate_tokens_by_thread.assert_awaited_once_with("thread-1", include_active=True, user_id=None)
+    run_store.aggregate_tokens_by_thread.assert_awaited_once_with("thread-1", include_active=True, user_id=None, by_row=True)
 
 
 def test_thread_token_usage_serializes_context_percentage(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -183,7 +183,11 @@ async def test_build_context_usage_returns_none_when_checkpoint_read_fails(monke
     assert result is None
 
 
-def test_thread_token_usage_adds_batch_items_as_subagent_work(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("admin", [True, False])
+def test_thread_token_usage_adds_batch_items_as_subagent_work(monkeypatch: pytest.MonkeyPatch, admin: bool) -> None:
+    config = SimpleNamespace(models=[SimpleNamespace(name="entry", model="model-a")], row_of=lambda _: "large")
+    monkeypatch.setattr("deerflow.config.get_app_config", lambda: config)
+    monkeypatch.setattr(thread_runs, "administrator_session", lambda _: admin)
     run_store = _make_run_store()
     monkeypatch.setattr(thread_runs, "build_context_usage", AsyncMock(return_value=None))
     app = _make_app(run_store)
@@ -208,6 +212,9 @@ def test_thread_token_usage_adds_batch_items_as_subagent_work(monkeypatch: pytes
     assert data["total_output_tokens"] == 60 + 102
     assert data["total_runs"] == 2
     assert data["total_batch_items"] == 2
-    assert data["by_model"] == {"unknown": {"tokens": 150 + 10, "runs": 2}, "model-a": {"tokens": 400, "runs": 0}}
+    if admin:
+        assert data["by_model"] == {"unknown": {"tokens": 150 + 10, "runs": 2}, "model-a": {"tokens": 400, "runs": 0}}
+    else:
+        assert data["by_model"] == {"unknown": {"tokens": 150, "runs": 2}, "large": {"tokens": 400, "runs": 0}}
     assert data["by_caller"] == {"lead_agent": 120, "subagent": 25 + 410, "middleware": 5}
     batch_repo.list_item_token_usage.assert_awaited_once_with(user_id=None, thread_id="thread-1")

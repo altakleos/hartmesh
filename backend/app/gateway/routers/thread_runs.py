@@ -2321,7 +2321,7 @@ async def list_run_messages(
                 validate_channel_messages(rows, owner=owner, thread_id=thread_id, run_id=run_id, limit=limit + 1, before_seq=before_seq, after_seq=after_seq)
                 data, has_more = trim_run_message_page(rows, limit=limit, after_seq=after_seq)
                 data = await await_drained(decorate_run(get_run_event_store(request), request, thread_id, data, owner))
-                return JSONResponse({"data": data, "has_more": has_more}, headers=channel_read_headers())
+                return JSONResponse({"data": hide_context(request, thread_id, data), "has_more": has_more}, headers=channel_read_headers())
             except (ChannelReadDenied, ChannelReadMissing):
                 raise
             except Exception:
@@ -2585,15 +2585,17 @@ async def list_run_events(
         else event
         for event in events
     ]
-    if any(isinstance(event, dict) and (event.get("event_type") in {"llm.error", "run.error", "subagent.end", "subagent.step"} or event.get("category") == "message") for event in events) and not administrator_session(request):
+    if events and not administrator_session(request):
         # Only an administrator's own session reads which model provider a failed call went to, or an error's own words.
         from deerflow.config.app_config import get_app_config
         from deerflow.models.call_failures import person_view_of_run_events
 
-        try:
-            app_config = await asyncio.to_thread(get_app_config)
-        except Exception:
-            app_config = None  # No rows to name, so no model is named either.
+        app_config = None
+        if any(isinstance(event, dict) and event.get("event_type") == "llm.error" for event in events):
+            try:
+                app_config = await asyncio.to_thread(get_app_config)
+            except Exception:
+                pass  # No current rows to name for a failed call.
         events = person_view_of_run_events(events, app_config)
     return events
 
@@ -2633,13 +2635,20 @@ async def _add_batch_item_usage(request: Request, agg: dict[str, Any], thread_id
     items = await repo.list_item_token_usage(user_id=user_id, thread_id=thread_id)
     if not items:
         return agg
+    from app.gateway.model_usage import batch_rows
+    from deerflow.config import get_app_config
+
+    rows = None if administrator_session(request) else await batch_rows(get_app_config)
     agg = {**agg, "by_model": {model: dict(entry) for model, entry in agg.get("by_model", {}).items()}, "by_caller": dict(agg.get("by_caller", {}))}
     for item in items:
         agg["total_tokens"] = agg.get("total_tokens", 0) + item["total_tokens"]
         agg["total_input_tokens"] = agg.get("total_input_tokens", 0) + item["input_tokens"]
         agg["total_output_tokens"] = agg.get("total_output_tokens", 0) + item["output_tokens"]
         agg["by_caller"]["subagent"] = agg["by_caller"].get("subagent", 0) + item["total_tokens"]
-        entry = agg["by_model"].setdefault(item["model_name"] or "unknown", {"tokens": 0, "runs": 0})
+        label = (item["model_name"] or "unknown") if rows is None else rows.get(item["model_name"])
+        if label is None:
+            continue
+        entry = agg["by_model"].setdefault(label, {"tokens": 0, "runs": 0})
         entry["tokens"] = entry.get("tokens", 0) + item["total_tokens"]
     agg["total_batch_items"] = len({item["item_id"] for item in items})
     return agg
@@ -2655,10 +2664,7 @@ async def thread_token_usage(
     """Thread-level token usage aggregation."""
     run_store = get_run_store(request)
     scope_user_id = await _run_scope_user_id(request, thread_id)
-    if include_active:
-        agg = await run_store.aggregate_tokens_by_thread(thread_id, include_active=True, user_id=scope_user_id)
-    else:
-        agg = await run_store.aggregate_tokens_by_thread(thread_id, user_id=scope_user_id)
+    agg = await run_store.aggregate_tokens_by_thread(thread_id, include_active=include_active, user_id=scope_user_id, by_row=not administrator_session(request))
     agg = await _add_batch_item_usage(request, agg, thread_id, scope_user_id)
     context_usage = await build_context_usage(request, thread_id, run_store, user_id=scope_user_id)
     return ThreadTokenUsageResponse(thread_id=thread_id, context_usage=context_usage, **agg)

@@ -586,7 +586,9 @@ keeps the draft and prevents sending until a model is available.
 
 Run details now identify the models used and their token counts. Administrators
 can also see which provider handled each response and whether it used a company
-or provider key. The key itself stays private.
+or provider key. The key itself stays private. Streaming replies omit routing
+details even for administrators. In personal usage reports, older runs without
+saved model choices count toward the totals only.
 
 Deleting a conversation from its sidebar menu asks for confirmation before
 removing its messages and workspace files. A failed deletion keeps the dialog

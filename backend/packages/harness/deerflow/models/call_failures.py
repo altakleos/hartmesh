@@ -29,6 +29,8 @@ from typing import TYPE_CHECKING, Any
 import httpx
 from pydantic import SecretStr
 
+from deerflow.models.response_view import is_tool_input, person_view_of_message
+
 if TYPE_CHECKING:
     # Imported where used: the catalogue's own imports reach the modules that log failed calls through this one.
     from deerflow.config.model_provider_catalog import Provider
@@ -337,8 +339,8 @@ def person_view_of_run_events(events: Iterable[Any], app_config: Any) -> list[An
     model's keys) is left out: when that key answers, the reply is the model's own. A subagent's
     ``subagent.end`` keeps its error as ``person_view_of_subagent_error`` reads it, and a
     ``subagent.step`` that is DeerFlow's failed-call message (``_unclassified_step``) reads as the
-    product's sentence. A message event's message
-    reads as ``person_view_of_messages`` gives it. Other events pass as they are.
+    product's sentence. Messages embedded in events use the normal reader
+    projection, even when the event is a snapshot of the final state.
     """
     names: dict[str, set[str]] = {}
     for entry in getattr(app_config, "models", None) or ():
@@ -351,9 +353,11 @@ def person_view_of_run_events(events: Iterable[Any], app_config: Any) -> list[An
         if isinstance(event, dict) and event.get("event_type") == "run.error":
             event = _person_view_of_run_error(event)
         kind, content = (event.get("event_type"), event.get("content")) if isinstance(event, dict) else (None, None)
-        if isinstance(event, dict) and event.get("category") == "message":
-            # A whole message, as the thread's message routes give it.
-            event = {**event, "content": person_view_of_messages(content)}
+        if kind == "run.end" and isinstance(content, dict) and isinstance(content.get("messages"), list):
+            # SQL and JSONL stringify BaseMessage objects in these snapshots.
+            # An opaque rendering cannot be projected reliably. Structured
+            # messages remain readable here and on the message routes.
+            event = {**event, "content": {**content, "messages": [msg for msg in content["messages"] if not isinstance(msg, str)]}}
         if kind == "subagent.end" and isinstance(content, dict) and content.get("error") is not None:
             event = {**event, "content": {**content, "error": person_view_of_subagent_error(content["error"], content.get("status"))}}
         if kind == "subagent.step" and _unclassified_step(content):
@@ -372,7 +376,9 @@ def person_view_of_run_events(events: Iterable[Any], app_config: Any) -> list[An
                 if offered is not None and len(offered) == 1:
                     metadata["model"] = next(iter(offered))
                 event["metadata"] = metadata
-        viewed.append(event)
+        # Trace rows can also contain message snapshots, including the
+        # final state of a run. Apply the same view to filtered pages too.
+        viewed.append(person_view_of_messages(event))
     return viewed
 
 
@@ -407,7 +413,7 @@ def _public_failure_fields(extra: dict) -> dict:
     return fields
 
 
-def person_view_of_messages(value: Any, *, custom_event: bool = False) -> Any:
+def person_view_of_messages(value: Any, *, custom_event: bool = False, _attributed: bool = False) -> Any:
     """*value* (a message, a page of them, a state, wherever in it) as a person reads it; the stored rows are unchanged.
 
     A marked failure loses ``error_detail``. Only the fixed application marker survives in
@@ -422,6 +428,8 @@ def person_view_of_messages(value: Any, *, custom_event: bool = False) -> Any:
     """
     if isinstance(value, list):
         return [person_view_of_messages(item) for item in value]
+    if not _attributed:
+        value = person_view_of_message(value)
     if isinstance(value, dict):
         extra = value.get("additional_kwargs")
         if isinstance(extra, dict) and extra.get("deerflow_error_fallback") is True:
@@ -432,7 +440,9 @@ def person_view_of_messages(value: Any, *, custom_event: bool = False) -> Any:
         kind = value.get("type")
         if custom_event and isinstance(kind, str) and kind in _TASK_EVENT_STATUS and value.get("error") is not None:
             value = {**value, "error": person_view_of_subagent_error(value["error"], _TASK_EVENT_STATUS[kind])}
-        return {key: person_view_of_messages(item) for key, item in value.items()}
+        # The event projection has already attributed its immediate message.
+        attributed = value.get("event_type") == "llm.ai.response"
+        return {key: item if is_tool_input(value, key) else person_view_of_messages(item, _attributed=attributed and key == "content") for key, item in value.items()}
     extra = getattr(value, "additional_kwargs", None)
     if isinstance(extra, dict) and extra.get("deerflow_error_fallback") is True and hasattr(value, "model_copy"):
         kept = _public_failure_fields(extra)
