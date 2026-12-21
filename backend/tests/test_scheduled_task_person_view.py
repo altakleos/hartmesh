@@ -106,6 +106,36 @@ def test_every_error_the_tasks_page_tells_in_its_own_words_passes():
     assert not known_error(RAW) and not known_error(OTHER)
 
 
+def test_every_error_the_run_host_writes_passes():
+    """The run manager, the worker and an agent's runtime write these sentences as a run's error;
+    a new one written in the same way must reach a person too."""
+    import re
+    from pathlib import Path
+
+    from app.gateway.person_view_of_errors import known_error
+    from deerflow.agent_instances import contract
+
+    runs = Path(__file__).resolve().parents[1] / "packages/harness/deerflow/runtime/runs"
+    source = "\n".join((runs / name).read_text(encoding="utf-8") for name in ("manager.py", "worker.py", "terminal.py"))
+    # Fenced runs (``_mark_ownership_lost``, ``_fence_local_record``, the lease renewal's ``fence``) and the admission's own error.
+    fenced = re.findall(r'(?:_mark_ownership_lost|_fence_local_record)\((?:[^()]|\([^()]*\))*?reason="([^"]+)"', source)
+    written = fenced + re.findall(r'fence\("([^"]+)"\)', source) + re.findall(r'error="([^"]+)"', source)
+    refusals = [
+        contract.ExecutionUnavailable(None).detail,
+        contract.ExecutionUnavailable(contract.WORKSPACE_OUTCOME_UNVERIFIED).detail,
+        contract.LeftConversation().detail,
+        *(kind("Ana").detail for kind in _subclasses(contract.ResidentUnavailable)),
+    ]
+    assert "Run admission failed before execution." in written
+    assert [error for error in written + refusals if not known_error(error)] == []
+
+
+def _subclasses(kind):
+    for sub in kind.__subclasses__():
+        yield sub
+        yield from _subclasses(sub)
+
+
 @pytest.mark.parametrize("role", ["user", "admin"])
 def test_a_person_reads_no_stored_text_of_a_scheduled_runs_error(role):
     with TestClient(app_for(role)) as client:

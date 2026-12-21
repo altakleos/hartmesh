@@ -15,6 +15,7 @@ import re
 from typing import Any
 
 from app.gateway.hidden_context import administrator_session
+from deerflow.agent_instances.contract import WORKSPACE_OUTCOME_UNVERIFIED, ExecutionUnavailable, LeftConversation, ResidentUnavailable
 from deerflow.models.call_failures import CLASSES, is_sentence, sentence
 from deerflow.persistence.scheduled_task_runs.finalization import AGENT_STOP_LAST_ERROR_PREFIX, AUTO_PAUSE_LAST_ERROR, STOPPED_EARLY_ERROR, STOPPED_EARLY_ERRORS
 from deerflow.runtime.runs.delivery import DELIVERY_INCOMPLETE_ERROR, DELIVERY_SCAN_INCOMPLETE_ERROR
@@ -45,8 +46,42 @@ _NOTES = frozenset(
         STARTUP_ORPHAN_RECOVERY_ERROR,
         LEASE_ORPHAN_RECOVERY_ERROR,
         UNCONFIRMED_ERROR,
+        "Run admission failed before execution.",
+        # Why the run manager fenced a run its worker no longer owns.
+        "A peer terminalized the run before completion data was persisted.",
+        "A peer terminalized the run before this worker could persist its outcome.",
+        "Run inventory finalization could not be confirmed.",
+        "Run output evidence could not be confirmed.",
+        "Run prestart output could not be confirmed.",
+        "Run startup authority could not be confirmed.",
+        "Scheduled run terminal status could not be confirmed after goal cleanup.",
+        "Successful completion could not be confirmed in the durable run store.",
+        "The active admission lease is missing or expired.",
+        "The durable store rejected owned completion metadata.",
+        "The durable store rejected this worker's metadata write.",
+        "The last confirmed lease expired without a final terminal acknowledgment.",
+        "This worker's terminal write was rejected or could not be confirmed.",
+        "A previous lease renewal is still unconfirmed.",
+        "Lease ownership could not be confirmed before the last confirmed lease expired.",
+        "Lease renewal completed after the last confirmed lease had already expired.",
+        "Lease renewal exceeded the last confirmed lease deadline.",
+        "Lease renewal failed through the last confirmed lease deadline.",
+        "The durable store rejected lease renewal for this worker.",
+        "The worker exited without an attributable terminal acknowledgment.",
+        # An agent's refusals that end its run (``agent_instances.runtime.run_error``).
+        ExecutionUnavailable(None).detail,
+        ExecutionUnavailable(WORKSPACE_OUTCOME_UNVERIFIED).detail,
+        LeftConversation().detail,
     }
 )
+
+
+def _resident_refusals(kind: type) -> list[str]:
+    return [refusal for sub in kind.__subclasses__() for refusal in (sub.template, *_resident_refusals(sub))]
+
+
+# A workspace that cannot admit a run names its agent: ``ResidentUnavailable`` templates, ``{name}`` any one line.
+_RESIDENT_REFUSAL = re.compile("|".join("[^\n]{1,200}".join(re.escape(part) for part in template.split("{name}")) for template in sorted(set(_resident_refusals(ResidentUnavailable))) if template))
 # The run-time bound writes "the task did not finish within {duration}; ..." (``app/scheduler/run_time_bound.py``).
 # A step-limit stop lists the outputs the run made and never presented; chat apps relay it.
 _PREFIXES = (AGENT_STOP_LAST_ERROR_PREFIX, UNSCHEDULABLE_ERROR_PREFIX, "the task did not finish within ", STEP_LIMIT_ERROR_PREFIX)
@@ -58,7 +93,7 @@ _CONVERSATION_GONE = re.compile(r"(?:(?:target |reuse |originating )?conversatio
 
 def known_error(error: str) -> bool:
     """Whether *error* is one the host writes, which says nothing of what an error held."""
-    return error in _NOTES or error.startswith(_PREFIXES) or is_sentence(error) or bool(_REASON_CODE.fullmatch(error) or _CONVERSATION_GONE.fullmatch(error))
+    return error in _NOTES or error.startswith(_PREFIXES) or is_sentence(error) or bool(_REASON_CODE.fullmatch(error) or _CONVERSATION_GONE.fullmatch(error) or _RESIDENT_REFUSAL.fullmatch(error))
 
 
 def _error(error: Any) -> Any:
