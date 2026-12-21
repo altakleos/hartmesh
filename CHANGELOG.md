@@ -15,10 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Models
 
+- Administrators can turn models on or off, select a default and inspect recent use. The model list marks the default and flags temporary outages. A chat can keep its saved preference while another available model handles the request.
 - Chat remembers the model you choose. Changing a different preference in an older tab leaves your newer model choice intact.
 - When another model handles a reply, the conversation identifies it. Shared copies, downloads and messaging apps keep that explanation. You can retry a failed message without losing a draft.
 - Personal reports group usage by configured model. Live replies omit details about the underlying service.
-- Administrators can turn models on or off, select a default and inspect recent use. The model list marks the default and flags temporary outages. A chat can keep its saved preference while another available model handles the request.
 - A completed answer keeps its model and usage information, even if the catalogue changes. The operator command `cn models` reports availability and recent administrative changes.
 
 - Adding or replacing a company model key and editing its model selection now return `application/x-ndjson`. Each probe reports its result as soon as it finishes. The final line preserves selection order and includes `code` and `message` if the save failed. Five probes can run concurrently, with a 20-second limit per model and five minutes for the batch. Closing the connection allows the batch to finish and commit. Stopping the Gateway cancels unfinished checks. The API distinguishes exhausted credit (`limit`), inaccessible models (`model`) and temporary throttling (`not_now`). Listing and probing both consult provider-specific errors before classifying by HTTP status. A changed endpoint appears as `address_changed` in `GET /api/company-model-keys`. Discovery and edits to the selection return HTTP 409 for these keys. Existing chat calls retain the saved endpoint.
