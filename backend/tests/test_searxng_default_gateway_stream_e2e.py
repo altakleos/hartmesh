@@ -221,6 +221,24 @@ def test_a_down_search_service_ends_the_turn_with_words_not_an_error(
     assert observed.text_frames >= 1, "the model still answered"
     serialized = json.dumps(after["history"])
     assert SEARCH_UNAVAILABLE_MESSAGE in serialized, "the model was not told, in words, that search was unavailable"
+
+    def saved_results(obj):
+        if isinstance(obj, list):
+            for value in obj:
+                yield from saved_results(value)
+        elif isinstance(obj, dict):
+            if obj.get("type") == "tool" and obj.get("name") == "web_search":
+                yield obj
+            for value in obj.values():
+                yield from saved_results(value)
+
+    failures = list(saved_results(after["history"]))
+    assert failures
+    for result in failures:
+        assert result["status"] == "error"
+        meta = result["additional_kwargs"]["deerflow_tool_meta"]
+        assert meta["status"] == "error"
+        assert meta["recommended_next_action"] == "summarize"
     assert "Traceback" not in serialized and "HTTPStatusError" not in serialized, "an exception leaked into the transcript"
     assert _RESULT_URL not in serialized
     # A 503 is the case whose exception text carries the request URL, and

@@ -278,7 +278,7 @@ class TestWebSearchTool:
     async def test_missing_web_key_is_nothing_found(self, mock_config_with_key):
         """A response without a `web` block should be treated as no results."""
         mock_resp = MagicMock()
-        mock_resp.json.return_value = {}
+        mock_resp.json.return_value = {"query": {"original": "test"}}
         mock_resp.raise_for_status = MagicMock()
 
         with _brave_get(response=mock_resp):

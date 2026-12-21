@@ -853,7 +853,7 @@ def check_web_tool(config_path: Path, *, tool_name: str, label: str) -> CheckRes
                 "browserless": ("Browserless", "http://localhost:3032"),
                 "crawl4ai": ("Crawl4AI", "http://localhost:11235"),
                 "firecrawl": ("Firecrawl", None),
-                "fastcrw": ("fastCRW", "https://fastcrw.com/api"),
+                "fastcrw": ("fastCRW", "https://api.fastcrw.com/firecrawl"),
             }
             use = str(tool.get("use") or "")
             for provider, (provider_label, default_url) in providers.items():

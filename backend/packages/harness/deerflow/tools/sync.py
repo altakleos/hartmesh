@@ -35,12 +35,13 @@ def _get_runnable_config_param(func: Callable[..., Any]) -> str | None:
     return None
 
 
-def make_sync_tool_wrapper(coro: Callable[..., Any], tool_name: str) -> Callable[..., Any]:
+def make_sync_tool_wrapper(coro: Callable[..., Any], tool_name: str, *, logged_errors: tuple[type[Exception], ...] = ()) -> Callable[..., Any]:
     """Build a synchronous wrapper for an asynchronous tool coroutine.
 
     Args:
         coro: Async callable backing a LangChain tool.
         tool_name: Tool name used in error logs.
+        logged_errors: Exceptions already reported by the coroutine.
 
     Returns:
         A sync callable suitable for ``BaseTool.func``.
@@ -88,6 +89,8 @@ def make_sync_tool_wrapper(coro: Callable[..., Any], tool_name: str) -> Callable
                 return future.result()
             return asyncio.run(coro(*args, **kwargs))
         except Exception as e:
+            if isinstance(e, logged_errors):
+                raise
             logger.error("Error invoking tool %r via sync wrapper: %s", tool_name, e, exc_info=True)
             raise
 

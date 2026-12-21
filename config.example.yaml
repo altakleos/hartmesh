@@ -1149,7 +1149,7 @@ tools:
   #   use: deerflow.community.fastcrw.tools:web_search_tool
   #   max_results: 5
   #   # api_key: $CRW_API_KEY
-  #   # base_url: https://fastcrw.com/api   # default cloud; set to e.g. http://localhost:3000 for self-host
+  #   # base_url: https://api.fastcrw.com/firecrawl   # default cloud; set to e.g. http://localhost:3000 for self-host
 
   # Web search tool (uses Sofya, requires SOFYA_API_KEY)
   # Sofya returns the content of the result pages, not only their snippets.
@@ -1396,7 +1396,7 @@ tools:
   #   group: web
   #   use: deerflow.community.fastcrw.tools:web_fetch_tool
   #   # api_key: $CRW_API_KEY
-  #   # base_url: https://fastcrw.com/api   # default cloud; set to e.g. http://localhost:3000 for self-host
+  #   # base_url: https://api.fastcrw.com/firecrawl   # default cloud; set to e.g. http://localhost:3000 for self-host
   #   # allow_private_addresses: false      # SSRF guard: keep false in production. Set true ONLY for intentional internal targets.
   #   # network_isolation_confirmed: false  # SSRF guard: the fastCRW server resolves URLs, follows redirects,
   #   #                                     # and loads subresources on its own side, so the target-URL guard above

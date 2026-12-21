@@ -87,6 +87,32 @@ def _content(message) -> str:
     return message.content if isinstance(message.content, str) else json.dumps(message.content)
 
 
+def _assert_failed(message, tool):
+    from deerflow.agents.middlewares.tool_result_meta import normalize_tool_message
+
+    assert message.status == "error"
+    saved = normalize_tool_message(message).model_dump(mode="json")
+    assert saved["status"] == "error"
+    assert saved["content"] == UNAVAILABLE_MESSAGES[tool]
+    meta = saved["additional_kwargs"]["deerflow_tool_meta"]
+    assert meta["status"] == "error"
+    assert meta["recoverable_by_model"] is False
+    assert meta["recommended_next_action"] == "summarize"
+
+
+@pytest.mark.parametrize("tool", ["web_search", "image_search"])
+async def test_silent_source_with_unusable_links(monkeypatch, tool):
+    row = next(row for row in ROWS if row.provider == "searxng")
+    async with SearchStandIn() as standin:
+        guarded = _install(monkeypatch, row, tool, standin.base)
+        standin.answer = Answer(200, {"results": [{"url": "", "img_src": ""}], "unresponsive_engines": [["offline", "timeout"]]})
+        message, _ = await _call(guarded, row, tool)
+    from deerflow.community.searxng.tools import SOME_SOURCES_SILENT_NOTE
+
+    assert message.status == "success"
+    assert json.loads(message.content)["note"] == SOME_SOURCES_SILENT_NOTE
+
+
 FAILURES = {
     "refused": lambda row: Answer(401, failure_body()),
     "limit": lambda row: Answer(row.limit_status, failure_body()),
@@ -105,6 +131,7 @@ async def test_a_failure_reads_the_fixed_sentence(monkeypatch, caplog, row, tool
         message, events = await _call(guarded, row, tool)
         assert standin.requests, "the stand-in was not asked"
     assert _content(message) == UNAVAILABLE_MESSAGES[tool]
+    _assert_failed(message, tool)
     _assert_nothing_leaked(message, events, caplog.records)
     lines = [record for record in caplog.records if record.levelno >= logging.WARNING]
     assert len(lines) == 1, [record.getMessage() for record in lines]
@@ -169,9 +196,57 @@ async def test_a_call_ends_at_its_limit_and_leaves_nothing(monkeypatch, caplog, 
         assert await standin.settled() == 0, "a connection stayed open"
     for message, events in calls:
         assert _content(message) == UNAVAILABLE_MESSAGES[tool]
+        _assert_failed(message, tool)
         _assert_nothing_leaked(message, events, caplog.records)
     assert 0.9 <= elapsed < 2.5, elapsed
     assert not _threads_in(row.provider), "a thread of the search runs on"
+
+
+@pytest.mark.parametrize(("row", "tool"), [(row, tool) for row, tool in CASES if row.provider in {"searxng", "brave", "serper", "serply", "tavily", "groundroute", "tencent_wsa"}])
+async def test_extended_deadline_reaches_the_http_client(monkeypatch, row, tool):
+    import httpx
+
+    reads = []
+    send = httpx.AsyncClient.send
+
+    async def observe(self, request, **kwargs):
+        reads.append(request.extensions["timeout"]["read"])
+        return await send(self, request, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", observe)
+    async with SearchStandIn() as standin:
+        guarded = _install(monkeypatch, row, tool, standin.base, timeout=75)
+        standin.answer = Answer(200, row.results(tool))
+        message, _ = await _call(guarded, row, tool)
+    assert message.status == "success"
+    assert reads and all(value >= 75 for value in reads)
+
+
+async def test_a_deadline_before_dispatch_reports_local_contention(monkeypatch, caplog):
+    from deerflow.community.searxng.tools import _search_slots
+
+    row = next(row for row in ROWS if row.provider == "searxng")
+    slots = _search_slots()
+    async with SearchStandIn() as standin:
+        guarded = _install(monkeypatch, row, "web_search", standin.base, timeout=1)
+        standin.answer = STALL
+        async with slots, slots, slots:
+            started = time.monotonic()
+            first = asyncio.create_task(_call(guarded, row, "web_search"))
+            async with asyncio.timeout(1):
+                while not standin.requests:
+                    await asyncio.sleep(0.005)
+            # Hold the last place beyond the queued call's deadline.
+            async with asyncio.timeout(2.5):
+                async with slots:
+                    message, _ = await _call(guarded, row, "web_search")
+            _assert_failed(message, "web_search")
+            _assert_failed((await first)[0], "web_search")
+            assert time.monotonic() - started < 2.5
+        assert len(standin.requests) == 1
+    failures = [r.getMessage() for r in caplog.records if r.name == "deerflow.community.search_guard"]
+    assert sum(line.endswith("busy") for line in failures) == 1
+    assert sum(line.endswith("no_answer") for line in failures) == 1
 
 
 async def test_a_retry_wait_past_the_limit_is_logged_as_the_limit(monkeypatch, caplog):

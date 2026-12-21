@@ -5578,6 +5578,12 @@ back empty is told apart by the engines the instance names as not having
 answered on its first page, against the engines it asks for that kind of
 search (its `/config`, kept for five minutes):
 
+The built-in search shares four slots. A call that times out in the queue
+logs `busy`. Check local demand before investigating the search server.
+After dispatch, an unanswered call logs `no_answer`. The same deadline
+covers both stages. A failed tool step tells the model to answer without
+trying the search again.
+
 | Empty result, and | The model reads | The log |
 | --- | --- | --- |
 | every engine answered | nothing found (`[]`) | nothing |

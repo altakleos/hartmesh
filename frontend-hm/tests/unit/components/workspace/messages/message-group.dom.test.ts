@@ -12,6 +12,7 @@ import { createElement } from "react";
 import { MessageGroup } from "@/components/workspace/messages/message-group";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
 
 rs.mock("@/components/workspace/artifacts", () => ({
   useArtifacts: () => ({
@@ -122,6 +123,47 @@ function searchGroup(results: unknown[]) {
     },
     createElement(MessageGroup, { messages }),
   );
+}
+
+for (const [locale, t, prefix] of [
+  ["en-US", enUS, "Did not finish: "],
+  ["zh-CN", zhCN, "未完成："],
+] as const) {
+  it(`labels unsuccessful searches in ${locale}`, () => {
+    const messages: Message[] = [
+      {
+        id: "find",
+        type: "ai",
+        content: "",
+        tool_calls: [
+          {
+            id: "lookup",
+            name: "web_search",
+            args: { query: "shipping times", description: "Check delivery" },
+          },
+        ],
+      },
+      {
+        id: "result",
+        type: "tool",
+        name: "web_search",
+        tool_call_id: "lookup",
+        content: "Search unavailable",
+        status: "error",
+        additional_kwargs: { deerflow_tool_meta: { status: "error" } },
+      },
+    ];
+    render(
+      createElement(
+        I18nContext.Provider,
+        { value: { locale, setLocale: () => undefined, t } },
+        createElement(MessageGroup, { messages, replySteps: true }),
+      ),
+    );
+    expect(
+      screen.getByText(prefix + "Check delivery").closest("summary"),
+    ).toBeTruthy();
+  });
 }
 
 it("marks only steps whose tool reported an error", () => {

@@ -2,6 +2,8 @@
 
 Use `config/identity_pack.py` before UI validation. Provider data is admin-only.
 
+Check saved search errors for failure status and no retry guidance.
+
 ## Project Overview
 
 LangGraph agents use sandbox execution, persistent memory, delegation and extensible tools in isolated threads.

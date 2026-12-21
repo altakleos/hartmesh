@@ -7,7 +7,7 @@ from typing import Any
 import httpx
 from langchain.tools import tool
 
-from deerflow.community.search_guard import IMAGE_SEARCH_UNAVAILABLE_MESSAGE, SEARCH_UNAVAILABLE_MESSAGE, SearchUnavailable, kind_for_status
+from deerflow.community.search_guard import IMAGE_SEARCH_UNAVAILABLE_MESSAGE, SEARCH_UNAVAILABLE_MESSAGE, SearchUnavailable, kind_for_status, waiting_for_slot
 from deerflow.community.search_time_range import SearchTimeRange
 from deerflow.community.url_safety import safe_public_result_url
 from deerflow.config import get_app_config
@@ -119,7 +119,9 @@ async def _search(client: SearxngClient, query: str, category: str, *, max_resul
     try:
         # The wait for one of this process's places counts against the call's
         # limit: a search ends within it however many are asked at once.
+        waiting_for_slot.set(True)
         async with _search_slots():
+            waiting_for_slot.set(False)
             rows, silent = await client.search_with_status(query, max_results=max_results, categories=categories, time_range=time_range)
     except httpx.HTTPStatusError as e:
         raise SearchUnavailable(kind_for_status(e.response.status_code), e.response.status_code) from None
@@ -127,6 +129,8 @@ async def _search(client: SearxngClient, query: str, category: str, *, max_resul
         raise SearchUnavailable("unreadable") from None
     except httpx.RequestError:
         raise SearchUnavailable("no_answer") from None
+    if rows and silent:
+        return rows, True
     if rows or not silent:
         return rows, False
     asked = await client.engines(category, time_range=time_range)
@@ -155,9 +159,10 @@ async def web_search_tool(query: str, time_range: SearchTimeRange | None = None)
         search_kwargs["time_range"] = time_range
 
     results, partial = await _search(client, query, "general", **search_kwargs)
-    if partial:
+    normalized = normalize_results(results, max_results)
+    if partial and not normalized:
         return json.dumps({"results": [], "note": SOME_SOURCES_SILENT_NOTE}, ensure_ascii=False)
-    return json.dumps(normalize_results(results, max_results), indent=2, ensure_ascii=False)
+    return json.dumps(normalized, indent=2, ensure_ascii=False)
 
 
 def normalize_image_results(results: list[dict[str, Any]], max_results: int) -> list[dict[str, str]]:

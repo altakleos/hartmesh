@@ -11,7 +11,7 @@ from tavily.errors import BadRequestError, ForbiddenError, InvalidAPIKeyError, M
 from tavily.errors import TimeoutError as TavilyTimeout
 
 from deerflow.community.provider_credentials import resolve_api_key
-from deerflow.community.search_guard import SearchUnavailable, kind_for_status
+from deerflow.community.search_guard import SearchUnavailable, kind_for_status, request_timeout
 from deerflow.community.search_time_range import SearchTimeRange
 from deerflow.community.url_safety import safe_public_result_url, validate_hosted_fetch_url
 from deerflow.community.web_fetch_outcome import FetchRefusal, describe_refusal
@@ -76,6 +76,11 @@ def _watch_statuses(client: AsyncTavilyClient) -> list[int]:
 
         async def note(response: httpx.Response) -> None:
             statuses.append(response.status_code)
+            if response.status_code == 200:
+                # The SDK fills omitted result lists before returning the reply.
+                await response.aread()
+                if not _recognized(response.json()):
+                    raise ValueError("Unrecognized Tavily response")
 
         hooks["response"].append(note)
     return statuses
@@ -128,15 +133,19 @@ async def _request(tool_name: str, config: ToolConfig | None, send: Callable[[As
         await client.close()
 
 
+def _recognized(data: object) -> bool:
+    return isinstance(data, dict) and "error" not in data and "message" not in data and bool(data.keys() & {"results", "failed_results", "query", "response_time"})
+
+
 def _response_objects(data: object, container: str) -> list[dict]:
     """Return the object entries of a Tavily response container.
 
-    A missing or null container is empty; a reply that is not an object, a
+    Omitted rows require a recognizable response. A reply that is not an object, a
     container that is not a list, or a non-empty list holding no objects is a
     reply no search answers: :class:`SearchUnavailable`, never a result the
     agent would misread.
     """
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or not _recognized(data):
         raise SearchUnavailable("unreadable")
     value = data.get(container)
     if value is None:
@@ -173,6 +182,8 @@ async def web_search_tool(query: str, time_range: SearchTimeRange | None = None)
         search_kwargs["include_domains_mode"] = "filter"
     if time_range is not None:
         search_kwargs["time_range"] = time_range
+    if request_timeout(60) > 60:
+        search_kwargs["timeout"] = request_timeout(60)
     res = await _request("web_search", config, lambda client: client.search(query, **search_kwargs))
     results = _response_objects(res, "results")
     normalized_results = [
@@ -202,7 +213,9 @@ async def web_fetch_tool(url: str) -> str:
     if target_error:
         return target_error
     # Config resolution stats and hashes the config files; the client reads it off the event loop.
-    res = await _request("web_fetch", _UNSET, lambda client: client.extract([url]))
+    limit = request_timeout()
+    options = {"timeout": limit} if limit > 30 else {}
+    res = await _request("web_fetch", _UNSET, lambda client: client.extract([url], **options))
     # The company failing is SearchUnavailable above. A page it reports it could not
     # extract is that page's failure, and its reason is the company's text: not kept.
     if _response_objects(res, "failed_results"):

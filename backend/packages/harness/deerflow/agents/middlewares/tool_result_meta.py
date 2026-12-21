@@ -282,7 +282,12 @@ def normalize_tool_message(msg: ToolMessage) -> ToolMessage:
     elif category is not None:
         meta = _make_meta(status="error", source="tool_return", **{**_UNKNOWN_ERROR, "error_type": category})
     elif msg.status == "error":
-        meta = _make_meta(status="error", source="tool_return", **_UNKNOWN_ERROR)
+        from deerflow.community.search_guard import UNAVAILABLE_MESSAGES
+
+        if msg.name in UNAVAILABLE_MESSAGES and content == UNAVAILABLE_MESSAGES[msg.name]:
+            meta = _make_meta(status="error", source="tool_return", error_type="transient", recoverable_by_model=False, recommended_next_action="summarize")
+        else:
+            meta = _make_meta(status="error", source="tool_return", **_UNKNOWN_ERROR)
     elif content.startswith(_ERROR_PREFIX):
         # Legacy tool envelopes, including unstamped read_file checkpoints, use
         # this prefix. Producer-stamped successful file contents return above.

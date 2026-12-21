@@ -23,7 +23,7 @@ from langchain.tools import tool
 
 from deerflow.community.provider_credentials import resolve_api_key
 from deerflow.community.search_filters import domain_list, matches_domain_scope
-from deerflow.community.search_guard import SearchUnavailable, call_remaining, kind_for_status
+from deerflow.community.search_guard import SearchUnavailable, call_remaining, kind_for_status, request_timeout
 from deerflow.community.search_max_results import coerce_max_results
 from deerflow.community.search_time_range import SearchTimeRange
 from deerflow.community.url_safety import safe_public_result_url as _safe_public_url
@@ -70,6 +70,8 @@ def _nothing_found(query: str) -> str:
 
 
 def _response_items(data: dict, field: str) -> list[dict]:
+    if "error" in data or "message" in data or not data.keys() & {"organic", "images", "searchParameters", "answerBox", "knowledgeGraph"}:
+        raise SearchUnavailable("unreadable")
     items = data.get(field)
     # Treat a missing or null field as "no results" (some APIs return
     # ``{"organic": null}`` to signal that) rather than a malformed payload.
@@ -231,7 +233,7 @@ async def _serper_post(
                 parsed_endpoint.path,
             )
         # The client's TLS setup reads certificate files: build it off the loop.
-        async with await asyncio.to_thread(httpx.AsyncClient, timeout=30) as client:
+        async with await asyncio.to_thread(httpx.AsyncClient, timeout=request_timeout()) as client:
             for attempt in range(max_retries + 1):
                 try:
                     response = await client.post(endpoint, headers=headers, json=payload)

@@ -20,7 +20,7 @@ import httpx
 from langchain.tools import tool
 
 from deerflow.community.provider_credentials import resolve_api_key
-from deerflow.community.search_guard import SearchUnavailable, kind_for_status
+from deerflow.community.search_guard import SearchUnavailable, kind_for_status, request_timeout
 from deerflow.community.search_max_results import coerce_max_results
 from deerflow.community.url_safety import safe_public_result_url
 from deerflow.config import get_app_config
@@ -96,7 +96,7 @@ def _nothing_found(query: str) -> str:
 def _response_rows(data: dict, rows_key: str) -> list[dict]:
     """Return the object rows of a Serply vertical container.
 
-    A missing or null container is an empty search. A container that is not a
+    Omitted rows require metadata from the search. A container that is not a
     list, or a non-empty list holding no objects, is malformed: it raises
     ``SearchUnavailable("unreadable")`` rather than reading as nothing found,
     which would tell the agent the query legitimately matched nothing — the
@@ -104,6 +104,8 @@ def _response_rows(data: dict, rows_key: str) -> list[dict]:
     tavily, sofya). Non-object entries in an otherwise valid list are skipped
     in order so the valid rows survive.
     """
+    if "error" in data or "message" in data or not data.keys() & {rows_key, "total", "answer"}:
+        raise SearchUnavailable("unreadable")
     rows = data.get(rows_key)
     if rows is None:
         return []
@@ -131,7 +133,7 @@ async def _serply_get(path: str, api_key: str, params: dict[str, object]) -> dic
     }
     try:
         # The client's TLS setup reads certificate files: build it off the loop.
-        async with await asyncio.to_thread(httpx.AsyncClient, timeout=30) as client:
+        async with await asyncio.to_thread(httpx.AsyncClient, timeout=request_timeout()) as client:
             response = await client.get(f"{_SERPLY_BASE_URL}/{path}/", headers=headers, params=params)
             response.raise_for_status()
         data = response.json()

@@ -5,6 +5,7 @@ from typing import Any
 
 import httpx
 
+from deerflow.community.search_guard import request_timeout
 from deerflow.community.search_time_range import SearchTimeRange
 
 logger = logging.getLogger(__name__)
@@ -145,7 +146,7 @@ class SearxngClient:
     def _response_rows(data: object) -> list[dict[str, Any]]:
         """Return the object rows of one page, or raise when the payload is malformed.
 
-        A missing or null ``results`` is an empty search. A payload that is not
+        Omitted rows require recognizable search metadata. A payload that is not
         an object, a ``results`` container that is not a list, and a non-empty
         list holding no object entries are all malformed: an instance behind a
         reverse proxy or captive portal answers an HTML or plain-text error page
@@ -159,6 +160,8 @@ class SearxngClient:
         """
         if not isinstance(data, dict):
             logger.debug("SearXNG returned an unexpected payload type: %s", type(data).__name__)
+            raise SearxngResponseError("SearXNG returned an unexpected response format")
+        if "error" in data or "message" in data or not data.keys() & {"results", "unresponsive_engines", "number_of_results", "answers", "suggestions"}:
             raise SearxngResponseError("SearXNG returned an unexpected response format")
         results = data.get("results")
         if results is None:
@@ -207,7 +210,7 @@ class SearxngClient:
 
         # The query is a person's question; it stays out of the log at every level.
         logger.debug("Searching SearXNG at %s (page %s)", self.base_url, pageno)
-        async with await asyncio.to_thread(httpx.AsyncClient, timeout=30) as client:
+        async with await asyncio.to_thread(httpx.AsyncClient, timeout=request_timeout()) as client:
             # POST, not GET: SearXNG accepts either, and a GET would put
             # the person's question in a URL that httpx logs at INFO and
             # that any proxy or access log would keep. In the body it
