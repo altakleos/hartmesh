@@ -3,7 +3,7 @@ import type { Translations } from "@/core/i18n/locales/types";
 
 import {
   formatInterval,
-  scheduledModelError,
+  scheduledOutcomeSentence,
   scheduledTaskErrorReason,
 } from "./presentation";
 export function explainFailure(
@@ -13,8 +13,8 @@ export function explainFailure(
   provider: string | undefined,
   locale: string,
 ) {
-  const model = error && scheduledModelError(error, t.chatModels);
-  if (model) return { sentence: model };
+  const outcome = error && scheduledOutcomeSentence(error, t);
+  if (outcome) return { sentence: outcome };
   const product = t.pages.appName;
   const reason = error ? scheduledTaskErrorReason(error) : undefined;
   const { advice, why } = copy;

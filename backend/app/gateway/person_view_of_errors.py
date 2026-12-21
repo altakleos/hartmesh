@@ -104,7 +104,19 @@ _CONVERSATION_GONE = re.compile(r"(?:(?:target |reuse |originating )?conversatio
 
 
 _DISPLAY = re.compile(r"\w(?:[\w .·+,():\[\]-]|(?<=\w)/(?=\w)){0,199}")
+_SERVICE_LABEL = re.compile(r"\w(?:[\w &.'’·+,():!\[\]（）【】、，。！：–—-]|(?<=\w)/(?=\w))*")
 _DIAGNOSTIC = re.compile(r"\bsk-|\b(?:bearer|error|exception|traceback|authorization|api[_ -]?key|password|secret|token)\b", re.IGNORECASE)
+
+
+def _approval_note(error: str) -> bool:
+    from deerflow.mcp.service_questions import NOBODY_THERE, unattended_error, unattended_stop_reason
+
+    suffix = NOBODY_THERE.removeprefix("{vendor}")
+    if not error.endswith(suffix):
+        return False
+    label = error.removesuffix(suffix)
+    # Reconstruct the stored note to enforce the run's vendor length limit.
+    return unattended_error(unattended_stop_reason(label)) == error and bool(_SERVICE_LABEL.fullmatch(label)) and not _DIAGNOSTIC.search(label)
 
 
 def known_error(error: str, *, scheduled: bool = False) -> bool:
@@ -119,6 +131,8 @@ def known_error(error: str, *, scheduled: bool = False) -> bool:
         if error.startswith(host_notes.MODEL_REJECTION_PREFIX):
             label = error.removeprefix(host_notes.MODEL_REJECTION_PREFIX)
             return bool(_DISPLAY.fullmatch(label)) and not _DIAGNOSTIC.search(label)
+        if _approval_note(error):
+            return True
     return error.startswith(UNSCHEDULABLE_ERROR_PREFIX) or is_sentence(error) or any(pattern.fullmatch(error) for pattern in (_STEP_LIMIT, _AGENT_STOP, _TIME_LIMIT, _CONVERSATION_GONE, _RESIDENT_REFUSAL))
 
 

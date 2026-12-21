@@ -322,15 +322,18 @@ async def test_a_scheduled_run_with_no_reason_still_ends_success(stores, monkeyp
 # from the durable run alone.
 
 
-async def _finished_run(stores, *, stop_reason: str | None, goal_objective: str | None = None) -> SimpleNamespace:
+async def _finished_run(stores, *, stop_reason: str | None, goal_objective: str | None = None, status=RunStatus.success, error=None, verdict=None) -> SimpleNamespace:
     run_id, thread_id = str(uuid4()), f"thread-{uuid4().hex}"
     task_id, occurrence_id = await _scheduled_occurrence(stores, run_id, thread_id)
     if goal_objective is not None:
         async with stores.session_factory() as session:
             await session.execute(update(ScheduledTaskRunRow).where(ScheduledTaskRunRow.id == occurrence_id).values(goal_objective=goal_objective))
             await session.commit()
-    await stores.runs.put(run_id, thread_id=thread_id, assistant_id="lead_agent", user_id=OWNER, status="success", stop_reason=stop_reason, metadata={"scheduled_task_id": task_id, "scheduled_task_run_id": occurrence_id})
-    return SimpleNamespace(task_id=task_id, occurrence_id=occurrence_id, run_id=run_id)
+    metadata = {"scheduled_task_id": task_id, "scheduled_task_run_id": occurrence_id}
+    if goal_objective is not None:
+        metadata["scheduled_goal_objective"] = goal_objective
+    await stores.runs.put(run_id, thread_id=thread_id, assistant_id="lead_agent", user_id=OWNER, status=status.value, stop_reason=stop_reason, metadata=metadata, error=error, goal_verdict=verdict)
+    return SimpleNamespace(task_id=task_id, occurrence_id=occurrence_id, run_id=run_id, metadata=metadata, thread_id=thread_id)
 
 
 async def _outcome(stores, run) -> SimpleNamespace:
@@ -388,6 +391,60 @@ async def test_an_occurrence_that_did_not_do_the_task_says_why_in_words(stores, 
 
     outcome = await _outcome(stores, run)
     assert (outcome.status, outcome.error, outcome.last_error) == ("failed", words, words)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("satisfied", [True, False])
+async def test_goal_verdict_cannot_override_missing_service_approval(stores, satisfied):
+    from deerflow.mcp.service_questions import unattended_error, unattended_stop_reason
+
+    reason = unattended_stop_reason("Valley")
+    run = await _finished_run(stores, stop_reason=reason, goal_objective="Publish the update")
+    await _by_the_hook(stores, run, reason, goal_verdict={"satisfied": satisfied})
+
+    outcome = await _outcome(stores, run)
+    assert (outcome.status, outcome.error, outcome.last_error) == ("failed", unattended_error(reason), unattended_error(reason))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "reason", "verdict", "expected", "note"),
+    [
+        (RunStatus.success, "service_asks:Valley", {"satisfied": True}, "failed", "approval"),
+        (RunStatus.success, "service_asks:Valley", {"satisfied": False, "stand_down_reason": "loop_capped"}, "failed", "approval"),
+        (RunStatus.success, "service_asks:Valley", None, "failed", "approval"),
+        (RunStatus.success, "loop_capped", {"satisfied": False}, "unmet", "no_verdict"),
+        (RunStatus.success, "loop_capped", {"satisfied": True}, "success", None),
+        (RunStatus.error, "service_asks:Valley", None, "failed", "Run failed"),
+        (RunStatus.interrupted, "service_asks:Valley", None, "interrupted", "Cancelled"),
+    ],
+)
+async def test_scheduler_completes_goal_with_a_service_stop(stores, status, reason, verdict, expected, note):
+    from deerflow.mcp.service_questions import unattended_error
+    from deerflow.runtime.runs.manager import RunRecord
+    from deerflow.runtime.runs.schemas import DisconnectMode
+
+    error = None if status == RunStatus.success else note
+    run = await _finished_run(stores, stop_reason=reason, goal_objective="Publish the update", status=status, error=error, verdict=verdict)
+    record = RunRecord(
+        run_id=run.run_id,
+        thread_id=run.thread_id,
+        assistant_id="lead_agent",
+        user_id=OWNER,
+        status=status,
+        on_disconnect=DisconnectMode.continue_,
+        metadata=run.metadata,
+        stop_reason=reason,
+        error=error,
+        goal_verdict=verdict,
+    )
+    await _scheduler(stores).handle_run_completion(record)
+    outcome = await _outcome(stores, run)
+    words = unattended_error(reason) if note == "approval" else note
+    assert (outcome.status, outcome.error, outcome.last_error) == (expected, words, words)
+    async with stores.session_factory() as session:
+        occurrence = await session.get(ScheduledTaskRunRow, run.occurrence_id)
+        assert occurrence.goal_verdict == verdict
 
 
 @pytest.mark.asyncio

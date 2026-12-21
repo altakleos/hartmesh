@@ -158,14 +158,19 @@ async def finalize_occurrence(
     # Copy and validate JSON before committing an evaluator result. Do not let
     # mutable in-memory evidence rewrite an already recorded occurrence.
     verdict = json.loads(json.dumps(goal_verdict)) if goal_verdict is not None else None
-    if status == "success" and stop_reason and occurrence.goal_objective is None:
-        # The model answered, but the task's tools never ran or a guard cut it
-        # short. A goal occurrence is judged by its verdict instead.
+    if status in {"success", "unmet"} and stop_reason:
         from deerflow.mcp.service_questions import unattended_error
 
-        status = "failed"
-        error = unattended_error(stop_reason) or STOPPED_EARLY_ERRORS.get(stop_reason, STOPPED_EARLY_ERROR)
-    elif status == "success" and occurrence.goal_objective is not None and (verdict is None or verdict.get("satisfied") is not True):
+        # The scheduler can already have evaluated the goal when the completion
+        # callback arrives. Recovery may pass the original run status instead.
+        approval_error = unattended_error(stop_reason)
+        if approval_error is not None:
+            status = "failed"
+            error = approval_error
+        elif status == "success" and occurrence.goal_objective is None:
+            status = "failed"
+            error = STOPPED_EARLY_ERRORS.get(stop_reason, STOPPED_EARLY_ERROR)
+    if status == "success" and occurrence.goal_objective is not None and (verdict is None or verdict.get("satisfied") is not True):
         status = "unmet"
         error = (verdict or {}).get("stand_down_reason") or "no_verdict"
     occurrence.status = status

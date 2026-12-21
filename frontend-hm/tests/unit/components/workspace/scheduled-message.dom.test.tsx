@@ -45,6 +45,27 @@ for (const [locale, t] of [
   ["en-US", enUS],
   ["zh-CN", zhCN],
 ] as const) {
+  test(`a task card identifies the service that needed approval in ${locale}`, async () => {
+    const error =
+      enUS.scheduledTasks.outcome.errors.service_asked_nobody!.replace(
+        "{vendor}",
+        "Valley",
+      );
+    const sentence =
+      t.scheduledTasks.outcome.errors.service_asked_nobody!.replace(
+        "{vendor}",
+        "Valley",
+      );
+    const runs = [{ id: "first", status: "failed", error }];
+    rs.mocked(fetchScheduledTaskRuns).mockResolvedValue(
+      runs as Awaited<ReturnType<typeof fetchScheduledTaskRuns>>,
+    );
+    show(["first"], locale);
+    await screen.findByText(sentence, { exact: false });
+    if (locale === "zh-CN")
+      expect(document.body.textContent).not.toContain(error);
+  });
+
   test(`a task card explains model failures in ${locale}`, async () => {
     const runs = [
       { id: "first", status: "failed", error: "model unavailable during task" },
