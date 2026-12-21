@@ -11,6 +11,8 @@ from fastapi import HTTPException
 
 from app.gateway.conversation_access import _visible_text
 from app.gateway.conversation_reader import default_history_hidden_run_ids, read_visible_message_page
+from app.gateway.hidden_context import administrator_session
+from deerflow.models.call_failures import person_view_of_messages
 from deerflow.runtime.events.message_identity import message_identity
 from deerflow.runtime.user_context import DEFAULT_USER_ID
 from deerflow.utils.time import coerce_iso
@@ -174,8 +176,11 @@ class GatewaySearchCorpus:
         revision = [thread.incarnation, thread.updated_at, latest[-1]["seq"] if latest else 0, sorted(hidden)]
         return hashlib.sha256(json.dumps(revision).encode()).hexdigest()
 
-    @staticmethod
-    def project(thread: SearchThread, row: dict) -> SearchMessage | None:
+    def project(self, thread: SearchThread, row: dict) -> SearchMessage | None:
+        if self.request is not None and not administrator_session(self.request):
+            # Snippets and the messages around a hit: a failed call as a person reads it. A hit
+            # whose projected text lost the query is not shown, whatever the index holds.
+            row = {**row, "content": person_view_of_messages(row.get("content"))}
         visible = visible_search_text(row, thread_id=thread.thread_id)
         content = row.get("content")
         identity = message_identity(content) if isinstance(content, dict) else None

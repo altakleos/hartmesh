@@ -3,6 +3,7 @@
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -11,6 +12,7 @@ from _router_auth_helpers import make_authed_test_app
 from langgraph_sdk.client import LangGraphClient
 from support.run_start import reporting_reuse
 
+from app.gateway.auth.models import User
 from app.gateway.routers import runs
 from deerflow.runtime import DisconnectMode, RunStatus
 from deerflow.runtime.runs.manager import RunManager
@@ -18,7 +20,8 @@ from deerflow.runtime.stream_bridge.memory import MemoryStreamBridge
 
 
 @pytest_asyncio.fixture
-async def stateless_wait_client(monkeypatch):
+async def stateless_wait_client(monkeypatch, request):
+    role = getattr(request, "param", "user")
     bridge = MemoryStreamBridge()
     run_manager = RunManager()
     record = await run_manager.create(
@@ -32,6 +35,7 @@ async def stateless_wait_client(monkeypatch):
     )
     accessor = SimpleNamespace(aget=AsyncMock(return_value=snapshot))
     state = SimpleNamespace(
+        role=role,
         terminal_status=RunStatus.success,
         terminal_error=None,
     )
@@ -52,7 +56,8 @@ async def stateless_wait_client(monkeypatch):
 
     monkeypatch.setattr(runs, "start_run_reporting_reuse", reporting_reuse(start_run))
     monkeypatch.setattr(runs, "abuild_checkpoint_state_accessor", AsyncMock(return_value=(accessor, {})))
-    app = make_authed_test_app()
+    user = User(email=f"{role}@example.com", password_hash="x", system_role=role, id=uuid4())
+    app = make_authed_test_app(user_factory=lambda: user)
     app.include_router(runs.router)
     app.state.stream_bridge = bridge
     app.state.run_manager = run_manager
@@ -70,6 +75,7 @@ async def stateless_wait_client(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stateless_wait_client", ["user", "admin"], indirect=True)
 @pytest.mark.parametrize("has_checkpoint", [False, True], ids=["no-checkpoint", "old-checkpoint"])
 async def test_failed_stateless_wait_raises_through_real_sdk_and_skips_checkpoint(stateless_wait_client, has_checkpoint):
     state = stateless_wait_client
@@ -88,15 +94,21 @@ async def test_failed_stateless_wait_raises_through_real_sdk_and_skips_checkpoin
 
     assert "messages" not in response
     assert response["status"] == "error"
-    assert response["error"] == state.terminal_error
-    assert response["__error__"]["message"] == state.terminal_error
+    if state.role == "admin":
+        assert response["error"] == state.terminal_error
+        assert response["__error__"]["message"] == state.terminal_error
+        expected = r"^RunError: Current model initialization failed\.$"
+    else:
+        assert response["error"] is None
+        assert response["__error__"] == {"error": "RunError", "message": "Run failed."}
+        expected = r"^RunError: Run failed\.$"
     manager_record = await state.run_manager.get(state.record.run_id)
     assert manager_record is state.record
     assert manager_record.status == RunStatus.error
     assert manager_record.error == state.terminal_error
 
     # The SDK only raises for its __error__ envelope, so check the stock path too.
-    with pytest.raises(Exception, match="Current model initialization failed"):
+    with pytest.raises(Exception, match=expected):
         await state.client.runs.wait(
             None,
             "lead_agent",

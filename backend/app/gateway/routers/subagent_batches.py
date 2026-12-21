@@ -15,6 +15,8 @@ from app.gateway.deps import (
     get_subagent_batch_repo,
     get_subagent_batch_service,
 )
+from app.gateway.hidden_context import administrator_session
+from deerflow.models.call_failures import person_view_of_subagent_error
 from deerflow.utils.thread_id import ThreadId
 
 router = APIRouter(prefix="/api/threads/{thread_id}/subagent-batches", tags=["subagent-batches"])
@@ -23,6 +25,13 @@ _ITEM_STATUSES = {"pending", "queued", "leased", "running", "succeeded", "failed
 # 2M characters at the config ceiling. Export loads one page into memory (and
 # decodes its JSON on the event loop) before streaming it, so keep pages small.
 _RESULTS_EXPORT_PAGE_SIZE = 10
+
+
+def _as_read(request: Request, item: dict) -> dict:
+    """*item* with its ``error`` as the session reads it (``person_view_of_subagent_error``); the row is unchanged."""
+    if not isinstance(item, dict) or item.get("error") is None or administrator_session(request):
+        return item
+    return {**item, "error": person_view_of_subagent_error(item["error"], item.get("status"))}
 
 
 async def _user_id(request: Request) -> str:
@@ -87,7 +96,7 @@ async def list_batch_items(
     if status is not None and status not in _ITEM_STATUSES:
         raise HTTPException(status_code=422, detail="Unknown batch item status")
     repo, user_id, _batch = await _owned_batch(request, thread_id, batch_id)
-    return await repo.list_items(batch_id, user_id=user_id, offset=offset, limit=limit, status=status) or []
+    return [_as_read(request, item) for item in await repo.list_items(batch_id, user_id=user_id, offset=offset, limit=limit, status=status) or []]
 
 
 @router.get("/{batch_id}/items/{position}")
@@ -107,7 +116,7 @@ async def get_batch_item(
     )
     if item is None:
         raise HTTPException(status_code=404, detail="Subagent batch item not found")
-    return item
+    return _as_read(request, item)
 
 
 @router.post("/{batch_id}/pause")
@@ -166,7 +175,7 @@ async def export_batch_results(thread_id: ThreadId, batch_id: str, request: Requ
             if not page:
                 break
             for item in page:
-                yield (json.dumps(item, ensure_ascii=False, default=str) + "\n").encode()
+                yield (json.dumps(_as_read(request, item), ensure_ascii=False, default=str) + "\n").encode()
             offset += len(page)
 
     return StreamingResponse(

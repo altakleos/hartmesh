@@ -2050,7 +2050,9 @@ async def test_missing_tasks_and_thread_relations_over_http(http):
 
 
 @pytest.mark.asyncio
-async def test_thread_tasks_include_the_same_scheduled_outcome_as_the_full_list(http):
+@pytest.mark.parametrize("role", ["user", "admin"])
+async def test_thread_tasks_include_the_same_scheduled_outcome_as_the_full_list(http, role, monkeypatch):
+    monkeypatch.setattr(_OWNER, "system_role", role)
     await _seed(http.repo, origin_thread_id="thread-origin")
     await _seed(http.repo, "task-other", origin_thread_id="thread-elsewhere")
     url = "/api/threads/thread-origin/scheduled-tasks"
@@ -2064,5 +2066,8 @@ async def test_thread_tasks_include_the_same_scheduled_outcome_as_the_full_list(
     full = (await http.client.get("/api/scheduled-tasks")).json()
     outcome = next(task["latest_scheduled_run"] for task in full if task["id"] == "task-l")
     assert outcome["status"] == "failed"
-    assert outcome["error"] == "timeout"
+    if role == "admin":
+        assert outcome["error"] == "timeout"
+    else:
+        assert outcome["error"] is None
     assert tasks[0]["latest_scheduled_run"] == outcome

@@ -16,6 +16,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 from _router_auth_helpers import make_authed_test_app
@@ -23,7 +24,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.gateway.auth.models import User
 from app.gateway.routers import console
+from deerflow.models.call_failures import UNANSWERED
 from deerflow.persistence.base import Base
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.subagent_batches.model import SubagentBatchItemRow, SubagentBatchRow
@@ -36,6 +39,8 @@ from deerflow.persistence.thread_meta.model import ThreadMetaRow
 # `datetime.now` to this same instant, keeping the router's view of "today"
 # (and active-run durations) aligned with these seed timestamps.
 NOW = datetime.now(UTC).replace(hour=12, minute=0, second=0, microsecond=0)
+# A masked key, as an earlier release could keep it in a run's error.
+MASKED = "sk-proj-****************************abcd"
 
 
 class _FrozenDatetime(datetime):
@@ -161,7 +166,8 @@ def session_factory(tmp_path):
 
 
 @pytest.fixture()
-def client(session_factory, monkeypatch):
+def client(session_factory, monkeypatch, request):
+    role = getattr(request, "param", "user")
     monkeypatch.setattr(console, "get_session_factory", lambda: session_factory)
     monkeypatch.setattr(console, "get_current_user", AsyncMock(return_value=None))
     monkeypatch.setattr(console, "list_custom_agents", lambda: [object(), object()])
@@ -171,9 +177,11 @@ def client(session_factory, monkeypatch):
     # independent of when the suite runs (see NOW's docstring).
     _FrozenDatetime._frozen = NOW
     monkeypatch.setattr(console, "datetime", _FrozenDatetime)
-    app = make_authed_test_app()
+    app = make_authed_test_app(user_factory=lambda: User(email=f"{role}@example.com", password_hash="x", system_role=role, id=uuid4()))
     app.include_router(console.router)
-    return TestClient(app)
+    client = TestClient(app)
+    client.role = role
+    return client
 
 
 class TestConsoleStats:
@@ -210,11 +218,28 @@ class TestConsoleRuns:
         assert [r["run_id"] for r in data["runs"]] == ["r3", "r4"]
         assert data["has_more"] is False
 
-    def test_status_filter(self, client):
+    @pytest.mark.parametrize("client", ["user", "admin"], indirect=True)
+    def test_status_filter(self, client, session_factory):
         resp = client.get("/api/console/runs", params={"status": "error"})
         data = resp.json()
         assert [r["run_id"] for r in data["runs"]] == ["r3"]
-        assert data["runs"][0]["error"].startswith("Boom")
+        # An error's own text is an administrator's to read; a person reads it as none.
+        assert data["runs"][0]["error"] == ("Boom: provider exploded" if client.role == "admin" else None)
+
+    @pytest.mark.parametrize("client", ["user", "admin"], indirect=True)
+    def test_a_person_reads_a_runs_product_sentence_and_no_other_error(self, client, session_factory):
+        async def store_errors() -> None:
+            async with session_factory() as session:
+                r3, r4 = await session.get(RunRow, "r3"), await session.get(RunRow, "r4")
+                r3.error, r4.status, r4.error = f"LLM request failed: Error code: 401 - key {MASKED}", "error", UNANSWERED
+                await session.commit()
+
+        asyncio.run(store_errors())
+        errors = {r["run_id"]: r["error"] for r in client.get("/api/console/runs", params={"status": "error"}).json()["runs"]}
+        if client.role == "admin":
+            assert errors == {"r3": f"LLM request failed: Error code: 401 - key {MASKED}", "r4": UNANSWERED}
+        else:
+            assert errors == {"r3": None, "r4": UNANSWERED}
 
 
 class TestConsoleUsage:

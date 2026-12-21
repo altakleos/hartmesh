@@ -399,6 +399,10 @@ async def _persist_delivery_receipt(
 _DELIVERY_INCOMPLETE_ERROR = "Artifact delivery incomplete: no produced output artifact was presented"
 _DELIVERY_RECEIPT_FAILED_ERROR = "Artifact delivery verification failed: terminal delivery receipt could not be persisted"
 _SCHEDULED_GOAL_CLEANUP_FAILED_ERROR = "Scheduled goal cleanup failed"
+# The run's error when it used up its step budget begins with these words.
+STEP_LIMIT_ERROR_PREFIX = "The run stopped at its step limit"
+# The run's own fixed errors: they say nothing of what an error held.
+FIXED_RUN_ERRORS = frozenset({_DELIVERY_RECEIPT_FAILED_ERROR, _SCHEDULED_GOAL_CLEANUP_FAILED_ERROR, "LLM provider failed after retries", "Rolled back by user", "Capture I/O profile is unsupported"})
 _RECURSION_CAPPED_STOP_REASON = "recursion_capped"
 # Stream error frames and the /wait error envelope share one name for a run that
 # ends in error without an exception; the Gateway spells it the same way.
@@ -448,7 +452,7 @@ def _recursion_capped_message(recursion_limit: object, delivery_content: dict[st
     see it as an unexplained failure and assume the files they waited for are lost.
     """
     limit = f" (recursion_limit={recursion_limit})" if isinstance(recursion_limit, int) and not isinstance(recursion_limit, bool) else ""
-    message = f"The run stopped at its step limit{limit} before finishing."
+    message = f"{STEP_LIMIT_ERROR_PREFIX}{limit} before finishing."
     content = delivery_content or {}
     presented = set(content.get("matched_paths") or [])
     unpresented = [path for path in content.get("produced_paths") or [] if path not in presented]

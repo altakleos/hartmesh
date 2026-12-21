@@ -75,8 +75,8 @@ from app.gateway.conversation_reader import (
 from app.gateway.conversation_reader import (
     scan_visible_thread_messages as _scan_visible_thread_messages,
 )
-from app.gateway.deps import get_current_user, get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge, is_admin_user
-from app.gateway.hidden_context import hide_context
+from app.gateway.deps import get_current_user, get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge
+from app.gateway.hidden_context import administrator_session, hide_context
 from app.gateway.internal_auth import INTERNAL_SYSTEM_ROLE, get_trusted_internal_owner_user_id
 from app.gateway.message_senders import require_own_turn
 from app.gateway.pagination import trim_run_message_page
@@ -1467,7 +1467,7 @@ async def wait_run(
     if getattr(record, "store_only", False) and not getattr(bridge, "supports_cross_process", False):
         record = await _refresh_store_backed_run(run_mgr, record)
         await require_conversation(request, thread_id)
-        return serialize_wait_run_status(record)
+        return serialize_wait_run_status(record, administrator=administrator_session(request))
 
     if record.task is not None or getattr(record, "store_only", False):
         # Only the creating request may cancel on disconnect; a retry that
@@ -1480,7 +1480,7 @@ async def wait_run(
     # Membership can change while the run or its durable status is being read.
     await require_conversation(request, thread_id)
     if completed and record.status == RunStatus.error:
-        return serialize_wait_run_status(record)
+        return serialize_wait_run_status(record, administrator=administrator_session(request))
 
     # Idempotent reuse is not bound to a run-specific checkpoint id. The latest
     # thread head may be a later run, so do not claim it as this run's result.
@@ -1502,7 +1502,7 @@ async def wait_run(
         if state is not None:
             return hide_context(request, thread_id, state)
 
-    return serialize_wait_run_status(record)
+    return serialize_wait_run_status(record, administrator=administrator_session(request))
 
 
 def _parse_run_page_created_at(value: str) -> str:
@@ -2428,8 +2428,8 @@ async def list_run_events(
         else event
         for event in events
     ]
-    if any(isinstance(event, dict) and event.get("event_type") == "llm.error" for event in events) and not await is_admin_user(request):
-        # Only an administrator's own session reads which model provider a failed call went to.
+    if any(isinstance(event, dict) and (event.get("event_type") in {"llm.error", "run.error", "subagent.end", "subagent.step"} or event.get("category") == "message") for event in events) and not administrator_session(request):
+        # Only an administrator's own session reads which model provider a failed call went to, or an error's own words.
         from deerflow.config.app_config import get_app_config
         from deerflow.models.call_failures import person_view_of_run_events
 

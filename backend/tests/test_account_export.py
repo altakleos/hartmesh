@@ -792,6 +792,29 @@ async def test_a_conversation_that_cannot_be_read_is_named_and_the_rest_exports(
 
 
 @pytest.mark.anyio
+async def test_each_transcript_reads_failed_calls_as_a_person_reads_them(tmp_path, monkeypatch) -> None:
+    """An export travels to whoever the person gives it, so it never reads as an administrator's session."""
+    import inspect
+
+    deployment = _Deployment(tmp_path, monkeypatch)
+    await _two_people(deployment)
+    real_read = transcript.read_conversation
+    default = inspect.signature(real_read).parameters["administrator"].default
+    asked = []
+
+    async def _recording(scope, thread_id, record, **kwargs):
+        asked.append(kwargs.get("administrator", default))
+        return await real_read(scope, thread_id, record, **kwargs)
+
+    monkeypatch.setattr(transcript, "read_conversation", _recording)
+
+    job = await deployment.export(PERSON_A)
+
+    assert job.state == "ready"
+    assert asked and not any(asked)
+
+
+@pytest.mark.anyio
 async def test_the_read_scope_builds_a_run_context_beside_the_agent_runs_host(tmp_path, monkeypatch) -> None:
     """The reader builds the Gateway run context, whose agent-run host binds from ``request.state``.
 

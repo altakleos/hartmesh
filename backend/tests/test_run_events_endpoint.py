@@ -198,6 +198,91 @@ async def test_a_person_reads_no_client_class_and_no_stored_words_of_a_failed_ca
     assert (older["content"], current["metadata"]["error_type"]) == (words, "ChatExampleCorpError")
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("role", ["user", "admin"])
+async def test_a_person_reads_a_runs_error_by_fixed_words_alone(monkeypatch, role):
+    """``run.error`` holds ``str(error)`` and the error's class for any error but the model handler's.
+
+    An earlier release wrote a model error that escaped the run so, the provider's words with it; any
+    other error is written so still. A person reads fixed words; the handler's own row, a class and
+    the model its sentence names, reads as it is; an administrator's session reads every row as stored.
+    """
+    from app.gateway.routers import thread_runs
+
+    words = "Error code: 401 - Incorrect API key provided: sk-proj-stand-in-4417."
+    escaped = {"seq": 1, "event_type": "run.error", "category": "error", "content": words, "metadata": {"error_type": "ExampleCorpAuthenticationError"}}
+    other = {"seq": 2, "event_type": "run.error", "category": "error", "content": "could not read /srv/example/settings.yaml", "metadata": {"error_type": "FileNotFoundError"}}
+    handled = {"seq": 3, "event_type": "run.error", "category": "error", "content": "rejected_request", "metadata": {"error_type": "ModelCallFailed", "model": "large"}}
+    bare = {"seq": 4, "event_type": "run.error", "category": "error", "content": words, "metadata": None}
+
+    class FakeStore:
+        async def list_events(self, thread_id, run_id, *, event_types=None, task_id=None, limit=500, after_seq=None, user_id=None):
+            return [escaped, other, handled, bare]
+
+    class FakeRequest:
+        app = SimpleNamespace(state=SimpleNamespace(run_event_store=FakeStore()))
+        state = SimpleNamespace(auth_source=None, user=SimpleNamespace(id="owner-1", system_role=role))
+        _deerflow_test_bypass_auth = True
+        cookies: dict = {}
+        headers: dict = {}
+
+    monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: SimpleNamespace(models=[], row_of=lambda name: name))
+
+    events = await thread_runs.list_run_events(thread_id="t1", run_id="r1", request=FakeRequest(), event_types=None, task_id=None, limit=500, after_seq=None)
+
+    if role == "admin":
+        assert events == [escaped, other, handled, bare]
+        return
+    assert [(event["content"], event["metadata"]) for event in events] == [
+        ("run_failed", {"error_type": "run_failure"}),
+        ("run_failed", {"error_type": "run_failure"}),
+        ("rejected_request", {"error_type": "ModelCallFailed", "model": "large"}),
+        ("run_failed", {"error_type": "run_failure"}),
+    ]
+    assert "sk-proj" not in repr(events) and "ExampleCorp" not in repr(events) and "/srv/" not in repr(events)
+    assert escaped["content"] == words
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("role", ["user", "admin"])
+async def test_a_person_reads_a_subagents_failure_by_fixed_words(monkeypatch, role):
+    """A subagent's end event keeps its error's own text, and a step keeps its message's text without the mark.
+
+    An earlier release's failed call left the provider's words in both; any other error of a subagent
+    still leaves its own. A person reads the product's sentence as written and fixed words otherwise.
+    """
+    from app.gateway.routers import thread_runs
+    from deerflow.models.call_failures import UNANSWERED
+
+    words = "LLM request failed: Error code: 401 - Incorrect API key provided: sk-proj-stand-in-4417."
+    failed = {"seq": 1, "event_type": "subagent.end", "category": "subagent", "content": {"task_id": "call-1", "status": "failed", "error": words}, "metadata": {"task_id": "call-1"}}
+    step = {"seq": 2, "event_type": "subagent.step", "category": "subagent", "content": {"task_id": "call-2", "message_index": 0, "kind": "ai", "text": words, "truncated": False, "tool_calls": []}, "metadata": {"task_id": "call-2"}}
+    timed_out = {"seq": 3, "event_type": "subagent.end", "category": "subagent", "content": {"task_id": "call-3", "status": "timed_out", "error": "could not read /srv/example/settings.yaml"}, "metadata": {}}
+    told = {"seq": 4, "event_type": "subagent.end", "category": "subagent", "content": {"task_id": "call-4", "status": "failed", "error": UNANSWERED}, "metadata": {}}
+
+    class FakeStore:
+        async def list_events(self, thread_id, run_id, *, event_types=None, task_id=None, limit=500, after_seq=None, user_id=None):
+            return [failed, step, timed_out, told]
+
+    class FakeRequest:
+        app = SimpleNamespace(state=SimpleNamespace(run_event_store=FakeStore()))
+        state = SimpleNamespace(auth_source=None, user=SimpleNamespace(id="owner-1", system_role=role))
+        _deerflow_test_bypass_auth = True
+        cookies: dict = {}
+        headers: dict = {}
+
+    monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: SimpleNamespace(models=[], row_of=lambda name: name))
+
+    events = await thread_runs.list_run_events(thread_id="t1", run_id="r1", request=FakeRequest(), event_types=None, task_id=None, limit=500, after_seq=None)
+
+    if role == "admin":
+        assert events == [failed, step, timed_out, told]
+        return
+    assert [event["content"].get("error") for event in events] == ["Task failed.", None, "Task timed out.", UNANSWERED]
+    assert events[1]["content"]["text"] == UNANSWERED
+    assert "sk-proj" not in repr(events) and "/srv/" not in repr(events)
+
+
 def test_a_model_id_two_rows_call_names_no_row_to_a_person():
     """Two rows whose entries send the same model id: which one failed cannot be told, so ``model`` is left out."""
     from deerflow.models.call_failures import person_view_of_run_events
@@ -438,6 +523,74 @@ async def test_event_type_filter_entries_are_trimmed_before_reaching_the_store(r
     endpoint returned 200 with a truncated audit trail.
     """
     assert await _event_type_filter_reaches_store(raw) == ["message", "tool"]
+
+
+@pytest.mark.parametrize(
+    "text, tool_calls",
+    [
+        ("The log says LLM request failed: check settings.\n\nIt means the key was refused.", []),
+        ("LLM request failed: the log said so, so I will check the key.", [{"name": "read_file", "args": {"path": "log.txt"}}]),
+    ],
+    ids=["several-lines", "with-a-tool-call"],
+)
+def test_a_subagents_answer_that_quotes_the_failure_words_is_its_own(text, tool_calls):
+    """Embedded quotes and steps that call tools are distinguishable from fallback output."""
+    from deerflow.models.call_failures import person_view_of_run_events
+
+    step = {"event_type": "subagent.step", "category": "subagent", "content": {"task_id": "call-1", "message_index": 0, "kind": "ai", "text": text, "truncated": False, "tool_calls": tool_calls}}
+
+    assert person_view_of_run_events([step], None) == [step]
+
+
+@pytest.mark.parametrize("detail", ["diagnostic\nprivate detail", "private detail " + "a" * 8500], ids=["multiline", "clipped"])
+def test_legacy_failure_step_filters_the_entire_diagnostic_on_an_isolated_page(detail):
+    from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware
+    from deerflow.models.call_failures import UNANSWERED, person_view_of_run_events
+    from deerflow.subagents.step_events import subagent_run_event
+
+    handler = object.__new__(LLMErrorHandlingMiddleware)
+    message = handler._build_user_fallback_message(Exception(detail), "generic")
+    step = subagent_run_event({"type": "task_running", "task_id": "1", "message": message.model_dump(), "message_index": 0})
+    assert step["content"]["truncated"] is (len(detail) > 8192)
+    assert person_view_of_run_events([step], None)[0]["content"]["text"] == UNANSWERED
+    assert "private detail" in step["content"]["text"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("event_types", [None, "llm.ai.response"])
+@pytest.mark.parametrize("role", ["user", "admin"])
+async def test_a_person_reads_a_runs_messages_as_the_thread_page_gives_them(monkeypatch, role, event_types):
+    """Event payloads include legacy failure details and task results with stored subagent errors."""
+    from test_person_view_of_stored_failures import MASKED, failed_task, stored_fallback
+
+    from app.gateway.routers import thread_runs
+    from deerflow.models.call_failures import UNANSWERED
+
+    answer = {"seq": 1, "event_type": "llm.ai.response", "category": "message", "content": {**stored_fallback("generic").model_dump(), "id": "ai-1"}, "metadata": {"caller": "lead_agent"}}
+    task = {"seq": 2, "event_type": "llm.tool.result", "category": "message", "content": {**failed_task(stored_fallback("generic").content).model_dump(), "id": "tool-1"}, "metadata": {"caller": "lead_agent"}}
+
+    class FakeStore:
+        async def list_events(self, thread_id, run_id, *, event_types=None, task_id=None, limit=500, after_seq=None, user_id=None):
+            return [event for event in (answer, task) if event_types is None or event["event_type"] in event_types]
+
+    class FakeRequest:
+        app = SimpleNamespace(state=SimpleNamespace(run_event_store=FakeStore()))
+        state = SimpleNamespace(auth_source=None, user=SimpleNamespace(id="owner-1", system_role=role))
+        _deerflow_test_bypass_auth = True
+        cookies: dict = {}
+        headers: dict = {}
+
+    monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: SimpleNamespace(models=[], row_of=lambda name: name))
+
+    events = await thread_runs.list_run_events(thread_id="t1", run_id="r1", request=FakeRequest(), event_types=event_types, task_id=None, limit=500, after_seq=None)
+
+    if role == "admin":
+        assert MASKED in repr(events) and events[0] == answer
+        return
+    assert MASKED not in repr(events) and "LLM request failed" not in repr(events)
+    assert events[0]["content"]["content"] == UNANSWERED and "error_detail" not in events[0]["content"]["additional_kwargs"]
+    if event_types is None:
+        assert events[1]["content"]["content"] == "Task failed."
 
 
 @pytest.mark.parametrize("raw, expected", [("message,,tool", ["message", "tool"]), (" , ", None), (",", None), ("", None)])
