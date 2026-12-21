@@ -3385,11 +3385,10 @@ export function createZhCN(product: string): Translations {
       providerKeys: {
         title: "服务商密钥",
         description:
-          "用于 AI 模型和网页搜索的密钥。在此设置的密钥会从下一条消息起替代工作区原有密钥，保存后不会再次显示。你可以选择先测试密钥；保存时不会自动测试。",
+          "用于网页搜索的密钥。在此设置的密钥会从下一条消息起替代工作区原有密钥，保存后不会再次显示。",
         loading: "正在检查服务商密钥…",
         loadError: "无法检查服务商密钥。请重试。",
         retry: "重试",
-        groupModels: "AI 模型",
         groupTools: "网页搜索与抓取",
         sourceProduct: "你的密钥",
         sourceEnvironment: "初始配置",
@@ -3407,10 +3406,8 @@ export function createZhCN(product: string): Translations {
           "目前无法在这里保存密钥：本工作区的密钥加密设置无效。需要由托管你工作区的人进行修复。",
         refusalOperatorModelFile:
           "托管你工作区的人负责选择 AI 模型，因此服务商密钥在那里管理，而不是在这里。",
-        refusalDuplicate:
-          "此密钥已保存给列表中使用同一 AI 服务的另一个服务商，因此不能在这里再次保存。没有做任何更改。",
         refusalUnknownProvider:
-          "目前无法在这里设置或替换该服务商的密钥。已为它保存的密钥仍可移除。",
+          "此服务提供方已不可用。请重新加载页面以查看最新列表。",
         renderRefused:
           "无法保存此密钥：你的工作区配置不接受它。没有做任何更改。",
         removeConfirm:
@@ -3425,17 +3422,7 @@ export function createZhCN(product: string): Translations {
         cancel: "取消",
         keyLabel: "{provider} 密钥",
         keyPlaceholder: "粘贴密钥",
-        test: "测试密钥",
-        testing: "正在测试…",
-        testHint:
-          "可选：向服务商发送一个简短请求，不会保存密钥，服务商可能收取费用。",
-        testAccepted: "服务商已接受此密钥。密钥尚未保存。",
-        testRejected: "服务商拒绝了此密钥。你可以修改，也可以继续保存。",
-        testInconclusive: "服务商未能确认此密钥。你可以重试，也可以继续保存。",
-        testTimeout: "服务商未能及时响应。你可以重试，也可以继续保存密钥。",
-        testRateLimited: "服务商正在限制请求。稍等后重试，也可以继续保存密钥。",
         testNotTestable: "此服务商不支持在这里测试密钥。你仍可保存密钥。",
-        testError: "密钥测试未完成。你可以重试，也可以继续保存。",
         saved: "已保存。你的下一条消息将使用你的 {provider} 密钥。",
         removedToEnvironment:
           "已移除。{provider} 已恢复使用工作区初始配置的密钥。",

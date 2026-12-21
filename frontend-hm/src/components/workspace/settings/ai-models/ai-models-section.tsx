@@ -110,7 +110,7 @@ function Screens({ onTitle }: TitleProps) {
 
   let body;
   if (layer === "search") {
-    body = <ProviderKeysSection kind="tools" />;
+    body = <ProviderKeysSection />;
   } else if (!query.data || (query.isError && !keep)) {
     return query.isError ? (
       failed

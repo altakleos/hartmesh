@@ -55,7 +55,7 @@ def describe(policy, carried=None):
         elif setting in carried:
             # A row a later release added: the key moved with the rows of its day.
             # (Empty where the customer file leaves the keys to the provider.)
-            state = f"not served: the company's key for {setting} does not include this row; set that key again under Provider keys to include it"
+            state = f"not served: the company's key for {setting} does not include this row; review the selected models in AI models"
         else:
             state = f"left out: {setting} is not set"
         lines.append(f"{row['name']} ({row['source']} {row['action']}) {state}")

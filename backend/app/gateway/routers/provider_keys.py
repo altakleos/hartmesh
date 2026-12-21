@@ -1,12 +1,8 @@
-"""Provider keys an administrator manages in the product.
+"""Search credential management and model provider catalogue.
 
-``GET /api/provider-keys`` lists every provider in the release's catalog with
-where its key comes from -- ``product``, ``environment`` or ``none`` -- and
-when it last changed; ``PUT /api/provider-keys/{provider}`` with
-``{"key": "..."}`` adds or replaces one, ``DELETE`` removes it,
-``POST /api/provider-keys/{provider}/test`` with the same body asks the
-provider whether it accepts a key without setting it, and
-``GET /api/provider-keys/events`` is the record of who did which, and when.
+The history retains earlier events for model settings. Clients can still
+remove a credential that could not be migrated. All model key updates
+belong to the company key API.
 An administrator's interactive session only, as for adding a person. No
 response, log line or error carries a key: the body is parsed here rather
 than by a model whose validation errors would quote what was sent. How a change takes effect is ``app.gateway.provider_keys.service``.
@@ -104,7 +100,7 @@ async def put_provider_key(provider: str, request: Request, response: Response) 
 
 @router.post("/{provider}/test")
 async def test_provider_key(provider: str, request: Request, response: Response) -> dict[str, Any]:
-    """Whether the provider accepts this key; the key is neither stored nor applied."""
+    """Check the request and report unsupported search probes."""
     await require_admin_user(request, detail=_ADMIN_DETAIL)
     service = _require_service(request)
     key = await _key_from_body(request)

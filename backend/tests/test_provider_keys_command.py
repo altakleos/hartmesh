@@ -50,7 +50,7 @@ def deployment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         WRAPPING_KEY_ENV: "w" * 44,
         "DEER_FLOW_CONFIG_PATH": str(tmp_path / "home" / "config.yaml"),
         "DEER_FLOW_HOME": str(tmp_path / "home"),
-        "OPENAI_API_KEY": SEED,
+        "SERPER_API_KEY": SEED,
         "TAVILY_API_KEY": SEED,
     }
     for name, value in values.items():
@@ -87,7 +87,7 @@ def _set_in_the_product(tmp_path: Path, provider: str, key: str) -> None:
 
 
 def _command(env: dict[str, str] | None = None, *args: str) -> tuple[int, dict, str]:
-    environment = {**(env if env is not None else os.environ), "PYTHONPATH": f"{BACKEND}{os.pathsep}{BACKEND / 'tests'}"}
+    environment = {**(env if env is not None else os.environ), "PYTHONPATH": os.pathsep.join([str(BACKEND), str(BACKEND / "tests"), *sys.path])}
     completed = subprocess.run([sys.executable, "-m", "app.gateway.provider_keys.status", *args], cwd=BACKEND, env=environment, capture_output=True, text=True, timeout=120, check=False)
     lines = [line for line in completed.stdout.splitlines() if line.strip()]
     assert len(lines) == 1, f"one JSON document on stdout, got: {completed.stdout!r} / {completed.stderr[-800:]!r}"
@@ -95,31 +95,31 @@ def _command(env: dict[str, str] | None = None, *args: str) -> tuple[int, dict, 
 
 
 def test_the_command_names_product_environment_and_none_at_once_and_never_a_key(deployment: Path) -> None:
-    _set_in_the_product(deployment, "anthropic", OWN)
-    _set_in_the_product(deployment, "openai", OWN)
+    _set_in_the_product(deployment, "exa", OWN)
+    _set_in_the_product(deployment, "serper", OWN)
 
     code, document, output = _command()
     assert code == 0, document
     assert document["command"] == "provider-keys-status"
     assert document["refusal"] is None and document["wrapping_key"] == "set"
     by_variable = {provider["variable"]: provider for provider in document["providers"]}
-    assert set(by_variable) == set(_catalog_variables())
+    assert set(by_variable) == {item.variable for item in ProfileRenderer(PROFILE).providers if item.kind == "tools"}
     # The product's key outranks the environment's seed for the same provider.
-    assert (by_variable["OPENAI_API_KEY"]["source"], by_variable["OPENAI_API_KEY"]["product_key"]) == ("product", "set")
-    assert by_variable["ANTHROPIC_API_KEY"]["source"] == "product"
+    assert (by_variable["SERPER_API_KEY"]["source"], by_variable["SERPER_API_KEY"]["product_key"]) == ("product", "set")
+    assert by_variable["EXA_API_KEY"]["source"] == "product"
     assert by_variable["TAVILY_API_KEY"]["source"] == "environment"
-    assert by_variable["DEEPSEEK_API_KEY"]["source"] == "none"
-    assert by_variable["OPENAI_API_KEY"]["changed_by"] == "admin@example.com"
-    assert by_variable["OPENAI_API_KEY"]["wrapped_with"] == "current"
+    assert by_variable["FIRECRAWL_API_KEY"]["source"] == "none"
+    assert by_variable["SERPER_API_KEY"]["changed_by"] == "admin@example.com"
+    assert by_variable["SERPER_API_KEY"]["wrapped_with"] == "current"
     assert OWN not in output and SEED not in output
 
 
 def test_under_another_wrapping_key_the_command_says_unreadable_and_no_key(deployment: Path) -> None:
-    _set_in_the_product(deployment, "openai", OWN)
+    _set_in_the_product(deployment, "serper", OWN)
     code, document, output = _command({**os.environ, WRAPPING_KEY_ENV: "x" * 44})
     assert code == 0
-    openai = next(provider for provider in document["providers"] if provider["variable"] == "OPENAI_API_KEY")
-    assert (openai["source"], openai["product_key"]) == ("none", "unreadable")
+    serper = next(provider for provider in document["providers"] if provider["variable"] == "SERPER_API_KEY")
+    assert (serper["source"], serper["product_key"]) == ("none", "unreadable")
     assert OWN not in output
 
 

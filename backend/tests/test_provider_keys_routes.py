@@ -137,32 +137,30 @@ def test_an_administrator_sets_replaces_and_removes_a_key_and_reads_back_only_it
 
     listed = admin.get("/api/provider-keys")
     assert listed.status_code == 200, listed.text
+    models_before = admin.get("/api/models").json()["models"]
     sources = {provider["provider"]: provider["source"] for provider in listed.json()["providers"]}
-    assert (sources["openai"], sources["anthropic"]) == ("environment", "none")
+    assert sources["tavily"] == "none"
 
-    added = _put(admin, "anthropic", {"key": SENTINEL})
+    added = _put(admin, "tavily", {"key": SENTINEL})
     assert added.status_code == 200, added.text
     assert added.headers["cache-control"] == "no-store"
     assert added.json()["action"] == "added"
     assert added.json()["provider"]["source"] == "product"
     assert SENTINEL not in added.text
 
-    models = admin.get("/api/models").json()["models"]
-    assert "claude-sonnet-5-5" in [model["name"] for model in models]
-
-    replaced = _put(admin, "anthropic", {"key": SENTINEL + "-2"})
+    replaced = _put(admin, "tavily", {"key": SENTINEL + "-2"})
     assert replaced.json()["action"] == "replaced"
 
-    removed = admin.request("DELETE", "/api/provider-keys/anthropic", headers=_csrf(admin))
+    removed = admin.request("DELETE", "/api/provider-keys/tavily", headers=_csrf(admin))
     assert removed.status_code == 200, removed.text
     assert (removed.json()["action"], removed.json()["provider"]["source"]) == ("removed", "none")
-    assert "claude-sonnet-5-5" not in [model["name"] for model in admin.get("/api/models").json()["models"]]
+    assert admin.get("/api/models").json()["models"] == models_before
 
     events = admin.get("/api/provider-keys/events").json()["events"]
     assert [(event["variable"], event["action"], event["actor_email"]) for event in events] == [
-        ("ANTHROPIC_API_KEY", "removed", _ADMIN["email"]),
-        ("ANTHROPIC_API_KEY", "replaced", _ADMIN["email"]),
-        ("ANTHROPIC_API_KEY", "added", _ADMIN["email"]),
+        ("TAVILY_API_KEY", "removed", _ADMIN["email"]),
+        ("TAVILY_API_KEY", "replaced", _ADMIN["email"]),
+        ("TAVILY_API_KEY", "added", _ADMIN["email"]),
     ]
     assert SENTINEL not in str(events)
     newest = admin.get("/api/provider-keys/events", params={"limit": 1}).json()["events"]
@@ -176,30 +174,18 @@ def _test(client: TestClient, provider: str, body) -> object:
     return client.post(f"/api/provider-keys/{provider}/test", json=body, headers=_csrf(client))
 
 
-def test_an_administrator_tests_a_key_without_setting_it(gateway, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.gateway.provider_keys.probe import ProbeOutcome
-
-    asked: list[dict] = []
-
-    async def probe(entry, key) -> ProbeOutcome:
-        asked.append(dict(entry))
-        return ProbeOutcome("rejected")
-
-    monkeypatch.setattr(gateway.state.provider_keys, "_probe", probe)
+def test_search_check_has_no_side_effects(gateway):
     admin = _admin(gateway)
-
-    tested = _test(admin, "anthropic", {"key": SENTINEL})
-
-    assert tested.status_code == 200, tested.text
+    before = admin.get("/api/provider-keys").json()
+    models = admin.get("/api/models").json()["models"]
+    tested = _test(admin, "tavily", {"key": SENTINEL})
+    assert tested.status_code == 200
     assert tested.headers["cache-control"] == "no-store"
-    assert tested.json() == {"provider": "anthropic", "kind": "models", "result": "rejected", "reason": None, "model": "claude-sonnet-5-5"}
     assert SENTINEL not in tested.text
-    assert asked[0]["api_key"] == SENTINEL
-    # Tested, not set: the provider still has no key and nothing was recorded.
-    sources = {provider["provider"]: provider["source"] for provider in admin.get("/api/provider-keys").json()["providers"]}
-    assert sources["anthropic"] == "none"
+    assert admin.get("/api/provider-keys").json() == before
+    assert admin.get("/api/models").json()["models"] == models
+    assert tested.json() == {"provider": "tavily", "kind": "tools", "result": "not_testable", "reason": None, "model": None}
     assert admin.get("/api/provider-keys/events").json()["events"] == []
-    assert "claude-sonnet-5-5" not in [model["name"] for model in admin.get("/api/models").json()["models"]]
 
 
 def test_a_test_refuses_what_a_write_refuses(gateway) -> None:
@@ -218,7 +204,7 @@ def test_no_route_that_returns_configuration_returns_the_key(gateway, caplog: py
     """Every GET the Gateway mounts without a path parameter, and every model by name, after a key is set."""
     admin = _admin(gateway)
     with caplog.at_level("DEBUG"):
-        assert _put(admin, "openai", {"key": SENTINEL}).status_code == 200
+        assert _put(admin, "tavily", {"key": SENTINEL}).status_code == 200
     assert SENTINEL not in caplog.text
 
     paths = sorted({route.path for route in gateway.routes if "GET" in getattr(route, "methods", set()) and "{" not in route.path and not route.path.startswith(("/docs", "/redoc", "/openapi"))})
@@ -260,7 +246,7 @@ def test_an_administrators_personal_access_token_is_refused_every_route(gateway)
     assert bearer.delete("/api/provider-keys/openai").status_code in {401, 403}
     assert bearer.post("/api/provider-keys/openai/test", json={"key": SENTINEL}).status_code in {401, 403}
     assert bearer.get("/api/provider-keys/events").status_code in {401, 403}
-    assert _put(admin, "openai", {"key": SENTINEL}).status_code == 200
+    assert _put(admin, "tavily", {"key": SENTINEL}).status_code == 200
 
 
 def test_every_route_itself_requires_an_interactive_session() -> None:

@@ -577,14 +577,13 @@ Redis failure or sustained write contention refuses login until the store is
 available. Sandbox prewarming skips busy requests without queuing speculative creates. It also requires the caller's `sandbox:execute`
 permission, in addition to permission to write the conversation.
 
-Administrators managing provider keys in **Settings → Account** can choose
-**Test key** before saving. Testing sends a short request to a model provider
-without saving the key; it reports acceptance, rejection or an inconclusive
-result. Search and page-reading keys cannot be tested here. Testing is optional
-and may incur provider charges. Saving or removing a key refreshes the model
-list. A failed status check keeps known providers visible and offers **Retry**;
-key changes pause until the check succeeds. Search and page-reading rows explain
-their unsupported test before editing. If the selected model disappears, chat
+In **Settings → AI models**, administrators manage model credentials under
+**Your company's own keys**. Select **Web search** to add, replace or remove
+search and page-reading keys. Search tools do not support key tests.
+If the status check fails, known providers stay visible and **Retry**
+checks again before allowing changes.
+
+If the selected model disappears, chat
 selects the agent's available default or the first available model; an empty list
 keeps the draft and prevents sending until a model is available.
 
@@ -2390,8 +2389,8 @@ shows which company keys are present. A company key answers for the models
 chosen from it: a model already in the list is still listed once and is asked
 through its keys in turn, and any other model is added after the list.
 Administrators can [switch a model off and choose the default](deploy/compose/README.md#switching-models-off-and-choosing-the-default)
-without a restart. Provider keys protects the current default. Use AI models
-to pick a replacement or manage the last available model.
+without a restart. Use AI models to pick a replacement default or manage
+the last available model.
 An administrator can inspect model availability and recent usage at
 `GET /api/ai-models`. The response identifies current routing problems and
 any substitutes. If a provider changes its endpoint, enter a replacement

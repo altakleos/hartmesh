@@ -22,7 +22,7 @@ from langchain.agents import create_agent
 from langchain_core.rate_limiters import InMemoryRateLimiter
 from test_company_keys import ANSWER, PROVIDER_KEY, RELAY, ask, key, keys_asked, lists, models_route, stand_in  # noqa: F401 - fixtures
 from test_company_keys import agent as row_agent
-from test_company_model_keys import ADD, ROOT, admin, remote  # noqa: F401 - fixtures
+from test_company_model_keys import ADD, ROOT, admin, last, remote  # noqa: F401 - fixtures
 from test_provider_keys_routes import gateway  # noqa: F401 - the fixture admin uses
 
 from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware
@@ -344,7 +344,7 @@ def test_the_gateway_merges_held_keys_in_a_worker_thread(admin, remote, monkeypa
         return real(base, snapshot, *states)
 
     monkeypatch.setattr(company_keys, "_merge", merge)
-    assert admin.post(ROOT, json=ADD).status_code == 200
+    key_id = last(admin.post(ROOT, json=ADD))["id"]
     assert merged_on and set(merged_on) == {"worker thread"}
 
     started_with = get_app_config()
@@ -352,11 +352,7 @@ def test_the_gateway_merges_held_keys_in_a_worker_thread(admin, remote, monkeypa
     asyncio.run(load(get_session_factory(), started_with))
     assert merged_on == ["worker thread"]
 
-    # A model provider's key set or removed under Provider keys is a company key too.
-    from app.gateway.provider_keys.move import start_key_stores
-
-    admin.app.state.provider_keys, _ = asyncio.run(start_key_stores(get_session_factory(), started_with))
-    for change in (lambda: admin.put("/api/provider-keys/deepseek", json={"key": "provider-keys-stand-in-0001"}), lambda: admin.delete("/api/provider-keys/deepseek")):
+    for change in (lambda: admin.put(f"{ROOT}/{key_id}", json={"key": "test-replacement-1234"}), lambda: admin.delete(f"{ROOT}/{key_id}")):
         merged_on.clear()
         assert change().status_code == 200
         assert merged_on and set(merged_on) == {"worker thread"}
@@ -392,9 +388,8 @@ def test_a_configuration_broken_after_a_change_keeps_the_change(admin, remote, m
     monkeypatch.setattr(app_config, "_load_and_cache_app_config", refused)
     changes = (
         (lambda: admin.post(ROOT, json=ADD), 1),
-        # A model provider's key set or removed under Provider keys is a company key too.
-        (lambda: admin.put("/api/provider-keys/deepseek", json={"key": "provider-keys-stand-in-0001"}), 2),
-        (lambda: admin.delete("/api/provider-keys/deepseek"), 1),
+        (lambda: admin.post(ROOT, json={**ADD, "key": "another-sample-key-1234"}), 2),
+        (lambda: admin.delete(f"{ROOT}/{asyncio.run(company.keys(get_session_factory()))[-1].id}"), 1),
     )
     with caplog.at_level("DEBUG", logger="app.gateway.provider_keys.company"):
         for change, stored in changes:

@@ -7,8 +7,7 @@ catalog and the Gateway's own config loader:
   provider, at start (so across a restart, a redeploy that rewrites the
   ``.env`` with the seed, and a restore taken after the key was set), and a
   restore taken before it leaves the environment's key in use;
-* no restart -- a write re-renders and reloads, so a provider that had no
-  key gets its models and a replacement is what the next model is built with;
+* no restart -- a change reaches the web search tool on reload;
 * removal -- back to the environment's key, or to none;
 * at rest -- no wrapping key refuses a write, a different one leaves a
   stored key unreadable and its provider with no key, never the seed;
@@ -74,6 +73,7 @@ def environ(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
         PROFILE_DIR_ENV: str(PROFILE),
         WRAPPING_KEY_ENV: WRAPPING,
         "DEER_FLOW_CONFIG_PATH": str(tmp_path / "home" / "config.yaml"),
+        "TAVILY_API_KEY": SEED,
         "OPENAI_API_KEY": SEED,
     }
     for name, value in values.items():
@@ -129,13 +129,8 @@ def _model_keys(config) -> dict[str, str]:
     return {model.name: model.model_extra.get("api_key") if model.model_extra else getattr(model, "api_key", None) for model in config.models}
 
 
-def _client_key(name: str) -> str:
-    """The key on the chat model client a run would build now, read off the client itself."""
-    from deerflow.models.factory import create_chat_model
-
-    client = create_chat_model(name=name, attach_tracing=False)
-    secret = getattr(client, "anthropic_api_key", None) or getattr(client, "openai_api_key", None)
-    return secret.get_secret_value()
+def _search_key():
+    return _live_config().get_tool_config("web_search").model_dump().get("api_key")
 
 
 def _source(document: dict, variable: str) -> str:
@@ -158,10 +153,10 @@ async def test_with_no_key_stored_a_start_changes_nothing(environ, database) -> 
     assert base.read_bytes() == before
     assert sorted(path.name for path in base.parent.iterdir()) == listing
     assert environ["DEER_FLOW_CONFIG_PATH"] == str(base)
-    assert environ["OPENAI_API_KEY"] == SEED
+    assert environ["TAVILY_API_KEY"] == SEED
     document = await service.status()
-    assert _source(document, "OPENAI_API_KEY") == "environment"
-    assert _source(document, "ANTHROPIC_API_KEY") == "none"
+    assert _source(document, "TAVILY_API_KEY") == "environment"
+    assert _source(document, "SERPER_API_KEY") == "none"
 
 
 def test_outside_the_profile_there_is_no_service(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -178,27 +173,27 @@ async def test_the_products_key_is_used_over_the_environments_and_keeps_winning_
     service = _service(repository, environ)
     await service.start()
 
-    result = await service.put("openai", OWN, **ADMIN)
+    result = await service.put("tavily", OWN, **ADMIN)
     assert result["action"] == "added"
     assert result["provider"]["source"] == "product"
-    assert environ["OPENAI_API_KEY"] == OWN
-    assert _model_keys(_live_config())["gpt-6.1-terra"] == OWN
+    assert environ["TAVILY_API_KEY"] == OWN
+    assert _search_key() == OWN
 
     # A restart, or a redeploy that rewrote the .env with the seed: a fresh
     # process whose environment carries the seed again, and a base config
     # rendered from that environment alone.
-    environ["OPENAI_API_KEY"] = SEED
+    environ["TAVILY_API_KEY"] = SEED
     environ["DEER_FLOW_CONFIG_PATH"] = str(tmp_path / "home" / "config.yaml")
     _render_base()
     restarted = _service(repository, environ)
     assert await restarted.start() is True
-    assert environ["OPENAI_API_KEY"] == OWN
-    assert _model_keys(_live_config())["gpt-6.1-terra"] == OWN
-    assert _source(await restarted.status(), "OPENAI_API_KEY") == "product"
+    assert environ["TAVILY_API_KEY"] == OWN
+    assert _search_key() == OWN
+    assert _source(await restarted.status(), "TAVILY_API_KEY") == "product"
 
     # The base file is still what the environment alone renders, so every
     # command the deployer runs with that environment still loads it.
-    assert "$OPENAI_API_KEY" in Path(tmp_path / "home" / "config.yaml").read_text(encoding="utf-8")
+    assert "$TAVILY_API_KEY" in Path(tmp_path / "home" / "config.yaml").read_text(encoding="utf-8")
     assert OWN not in Path(tmp_path / "home" / "config.yaml").read_text(encoding="utf-8")
 
 
@@ -210,13 +205,13 @@ async def test_a_restore_taken_after_the_key_keeps_it_and_one_taken_before_leave
     db_path, repository = database
     before_backup = tmp_path / "before.db"
     _backup(db_path, before_backup)
-    await _service(repository, environ).put("openai", OWN, **ADMIN)
+    await _service(repository, environ).put("tavily", OWN, **ADMIN)
     after_backup = tmp_path / "after.db"
     _backup(db_path, after_backup)
     await close_engine()
 
     async def start_on(backup: Path) -> ProviderKeyService:
-        environ["OPENAI_API_KEY"] = SEED
+        environ["TAVILY_API_KEY"] = SEED
         environ["DEER_FLOW_CONFIG_PATH"] = str(tmp_path / "home" / "config.yaml")
         restored = tmp_path / f"restored-{backup.stem}" / "keys.db"
         _backup(backup, restored)
@@ -226,37 +221,27 @@ async def test_a_restore_taken_after_the_key_keeps_it_and_one_taken_before_leave
         return service
 
     service = await start_on(after_backup)
-    assert environ["OPENAI_API_KEY"] == OWN
-    assert _source(await service.status(), "OPENAI_API_KEY") == "product"
+    assert environ["TAVILY_API_KEY"] == OWN
+    assert _source(await service.status(), "TAVILY_API_KEY") == "product"
     await close_engine()
 
     service = await start_on(before_backup)
-    assert environ["OPENAI_API_KEY"] == SEED
-    assert _model_keys(_live_config())["gpt-6.1-terra"] == SEED
-    assert _source(await service.status(), "OPENAI_API_KEY") == "environment"
+    assert environ["TAVILY_API_KEY"] == SEED
+    assert _search_key() == SEED
+    assert _source(await service.status(), "TAVILY_API_KEY") == "environment"
 
 
 # ── no restart ──────────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
-async def test_a_key_for_a_provider_that_had_none_brings_its_models_and_a_replacement_is_what_the_next_model_uses(environ, database) -> None:
+async def test_replacement_reaches_search_immediately(environ, database) -> None:
     _, repository = database
     service = _service(repository, environ)
-    await service.start()
-    assert "claude-sonnet-5-5" not in _model_keys(_live_config())
-
-    await service.put("anthropic", OWN, **ADMIN)
-    assert _model_keys(_live_config())["claude-sonnet-5-5"] == OWN
-    assert _client_key("claude-sonnet-5-5") == OWN
-
-    replaced = await service.put("anthropic", NEWER, **ADMIN)
-    assert replaced["action"] == "replaced"
-    assert _model_keys(_live_config())["claude-sonnet-5-5"] == NEWER
-    # The client the next run builds carries the replacement; nothing is sent anywhere.
-    assert _client_key("claude-sonnet-5-5") == NEWER
-    await service.put("openai", NEWER, **ADMIN)
-    assert _client_key("gpt-6.1-terra") == NEWER
+    assert (await service.put("tavily", OWN, **ADMIN))["action"] == "added"
+    assert _search_key() == OWN
+    assert (await service.put("tavily", NEWER, **ADMIN))["action"] == "replaced"
+    assert _search_key() == NEWER
 
 
 @pytest.mark.asyncio
@@ -276,21 +261,21 @@ async def test_a_search_providers_key_reaches_the_tools_and_the_environment_they
 async def test_removing_the_products_key_falls_back_to_the_environments_or_to_none(environ, database) -> None:
     _, repository = database
     service = _service(repository, environ)
-    await service.put("openai", OWN, **ADMIN)
-    await service.put("anthropic", OWN, **ADMIN)
+    await service.put("tavily", OWN, **ADMIN)
+    await service.put("serper", OWN, **ADMIN)
 
-    removed = await service.remove("openai", **ADMIN)
+    removed = await service.remove("tavily", **ADMIN)
     assert removed["action"] == "removed"
     assert removed["provider"]["source"] == "environment"
-    assert environ["OPENAI_API_KEY"] == SEED
-    assert _model_keys(_live_config())["gpt-6.1-terra"] == SEED
+    assert environ["TAVILY_API_KEY"] == SEED
+    assert _search_key() == SEED
 
-    removed = await service.remove("anthropic", **ADMIN)
+    removed = await service.remove("serper", **ADMIN)
     assert removed["provider"]["source"] == "none"
-    assert "ANTHROPIC_API_KEY" not in environ
-    assert "claude-sonnet-5-5" not in _model_keys(_live_config())
+    assert "SERPER_API_KEY" not in environ
+    assert "serper" not in _live_config().get_tool_config("web_search").use
 
-    again = await service.remove("anthropic", **ADMIN)
+    again = await service.remove("serper", **ADMIN)
     assert again["action"] == "none"
     assert [event["action"] for event in await repository.events()] == ["removed", "removed", "added", "added"]
 
@@ -304,12 +289,12 @@ async def test_a_change_the_renderer_refuses_changes_nothing(environ, database) 
     # The profile's own renderer refuses this environment: no sign-in mode it knows.
     environ["HARTMESH_LOCAL_PASSWORDS"] = "bogus"
     with pytest.raises(ProviderKeysRefused) as refused:
-        await service.put("openai", OWN, **ADMIN)
+        await service.put("tavily", OWN, **ADMIN)
     assert (refused.value.code, refused.value.status) == ("render_refused", 422)
     assert OWN not in refused.value.message
     assert await repository.stored() == {}
     assert await repository.events() == []
-    assert environ["OPENAI_API_KEY"] == SEED
+    assert environ["TAVILY_API_KEY"] == SEED
     assert environ["DEER_FLOW_CONFIG_PATH"] == base
     assert not Path(base).with_name("config.effective.yaml").exists()
 
@@ -319,8 +304,8 @@ async def test_a_start_with_nothing_stored_discards_a_second_file_an_earlier_sta
     _, repository = database
     base = Path(environ["DEER_FLOW_CONFIG_PATH"])
     service = _service(repository, environ)
-    await service.put("openai", OWN, **ADMIN)
-    await service.remove("openai", **ADMIN)
+    await service.put("tavily", OWN, **ADMIN)
+    await service.remove("tavily", **ADMIN)
     effective = base.with_name("config.effective.yaml")
     assert effective.exists()
 
@@ -335,12 +320,12 @@ async def test_a_key_is_one_printable_token_up_to_the_limit_and_surrounding_whit
     service = _service(repository, environ)
     for refused_key in ("abc\x07def", "two tokens", "k" * 4097, "   "):
         with pytest.raises(ProviderKeysRefused) as refused:
-            await service.put("openai", refused_key, **ADMIN)
+            await service.put("tavily", refused_key, **ADMIN)
         assert (refused.value.code, refused.value.status) == ("key_invalid", 422)
     assert await repository.stored() == {}
-    assert (await service.put("openai", "k" * 4096, **ADMIN))["action"] == "added"
-    await service.put("openai", f"  {NEWER}\n", **ADMIN)
-    assert environ["OPENAI_API_KEY"] == NEWER
+    assert (await service.put("tavily", "k" * 4096, **ADMIN))["action"] == "added"
+    await service.put("tavily", f"  {NEWER}\n", **ADMIN)
+    assert environ["TAVILY_API_KEY"] == NEWER
 
 
 # ── a change that cannot be completed ──────────────────────────────────────
@@ -358,22 +343,22 @@ def _fail_the_file_swap(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_a_change_the_gateway_cannot_apply_is_not_recorded_and_the_applied_key_stays_the_stored_one(environ, database, change) -> None:
     _, repository = database
     service = _service(repository, environ)
-    await service.put("openai", OWN, **ADMIN)
+    await service.put("tavily", OWN, **ADMIN)
 
     with pytest.MonkeyPatch.context() as disk_full, pytest.raises(OSError):
         _fail_the_file_swap(disk_full)
         if change == "replace":
-            await service.put("openai", NEWER, **ADMIN)
+            await service.put("tavily", NEWER, **ADMIN)
         else:
-            await service.remove("openai", **ADMIN)
+            await service.remove("tavily", **ADMIN)
 
     # What the page and the command say is what the Gateway uses: a revoked
     # key reported removed while it is still billed is the failure to avoid.
-    assert _source(await service.status(), "OPENAI_API_KEY") == "product"
+    assert _source(await service.status(), "TAVILY_API_KEY") == "product"
     assert [event["action"] for event in await repository.events()] == ["added"]
-    assert environ["OPENAI_API_KEY"] == OWN
-    assert _model_keys(_live_config())["gpt-6.1-terra"] == OWN
-    assert (await service.remove("openai", **ADMIN))["action"] == "removed"
+    assert environ["TAVILY_API_KEY"] == OWN
+    assert _search_key() == OWN
+    assert (await service.remove("tavily", **ADMIN))["action"] == "removed"
 
 
 @pytest.mark.asyncio
@@ -386,14 +371,14 @@ async def test_a_change_the_database_does_not_take_puts_the_gateway_back_on_what
 
     monkeypatch.setattr(repository, "put", refuse)
     with pytest.raises(RuntimeError):
-        await service.put("anthropic", OWN, **ADMIN)
+        await service.put("serper", OWN, **ADMIN)
 
     # Back on the base config, byte for byte what it was: nothing is stored.
-    assert "ANTHROPIC_API_KEY" not in environ
+    assert "SERPER_API_KEY" not in environ
     assert environ["DEER_FLOW_CONFIG_PATH"] == str(tmp_path / "home" / "config.yaml")
     assert not (tmp_path / "home" / "config.effective.yaml").exists()
-    assert "claude-sonnet-5-5" not in _model_keys(_live_config())
-    assert _model_keys(_live_config())["gpt-6.1-terra"] == SEED
+    assert "serper" not in _live_config().get_tool_config("web_search").use
+    assert _search_key() == SEED
 
 
 @pytest.mark.asyncio
@@ -402,7 +387,7 @@ async def test_cancellation_during_install_settles_the_change_before_releasing_t
     _, repository = database
     service = _service(repository, environ)
     if change != "add":
-        await service.put("openai", OWN, **ADMIN)
+        await service.put("tavily", OWN, **ADMIN)
     loop = asyncio.get_running_loop()
     entered = asyncio.Event()
     finished = asyncio.Event()
@@ -418,7 +403,7 @@ async def test_cancellation_during_install_settles_the_change_before_releasing_t
             loop.call_soon_threadsafe(finished.set)
 
     monkeypatch.setattr(service, "_install", blocked_install)
-    change_call = service.remove("openai", **ADMIN) if change == "remove" else service.put("openai", NEWER, **ADMIN)
+    change_call = service.remove("tavily", **ADMIN) if change == "remove" else service.put("tavily", NEWER, **ADMIN)
     task = asyncio.create_task(change_call)
     try:
         await asyncio.wait_for(entered.wait(), 5)
@@ -434,13 +419,13 @@ async def test_cancellation_during_install_settles_the_change_before_releasing_t
     assert task.cancelled()
     assert not service._lock.locked()
     expected = SEED if change == "remove" else NEWER
-    assert environ["OPENAI_API_KEY"] == expected
-    assert _model_keys(_live_config())["gpt-6.1-terra"] == expected
+    assert environ["TAVILY_API_KEY"] == expected
+    assert _search_key() == expected
     stored = await repository.stored()
     if change == "remove":
-        assert "OPENAI_API_KEY" not in stored
+        assert "TAVILY_API_KEY" not in stored
     else:
-        assert service._read("OPENAI_API_KEY", stored["OPENAI_API_KEY"].ciphertext).key == NEWER
+        assert service._read("TAVILY_API_KEY", stored["TAVILY_API_KEY"].ciphertext).key == NEWER
     assert [event["action"] for event in await repository.events()] == ({"add": ["added"], "replace": ["replaced", "added"], "remove": ["removed", "added"]}[change])
 
 
@@ -461,7 +446,7 @@ async def test_cancellation_at_commit_does_not_restore_stale_configuration(envir
         return result if pause_after_commit else await put(*args, **kwargs)
 
     monkeypatch.setattr(repository, "put", paused_put)
-    task = asyncio.create_task(service.put("openai", OWN, **ADMIN))
+    task = asyncio.create_task(service.put("tavily", OWN, **ADMIN))
     try:
         await asyncio.wait_for(entered.wait(), 5)
         task.cancel()
@@ -472,10 +457,10 @@ async def test_cancellation_at_commit_does_not_restore_stale_configuration(envir
 
     assert task.cancelled()
     assert not service._lock.locked()
-    assert environ["OPENAI_API_KEY"] == OWN
-    assert _model_keys(_live_config())["gpt-6.1-terra"] == OWN
+    assert environ["TAVILY_API_KEY"] == OWN
+    assert _search_key() == OWN
     stored = await repository.stored()
-    assert service._read("OPENAI_API_KEY", stored["OPENAI_API_KEY"].ciphertext).key == OWN
+    assert service._read("TAVILY_API_KEY", stored["TAVILY_API_KEY"].ciphertext).key == OWN
     assert [event["action"] for event in await repository.events()] == ["added"]
 
 
@@ -493,7 +478,7 @@ async def test_repeated_cancellation_during_rollback_does_not_admit_the_next_cha
     install = service._install
 
     async def fail_first_put(*args, **kwargs):
-        if args[0] == "OPENAI_API_KEY":
+        if args[0] == "TAVILY_API_KEY":
             raise RuntimeError(f"synthetic failure containing {OWN}")
         return await put(*args, **kwargs)
 
@@ -513,14 +498,14 @@ async def test_repeated_cancellation_during_rollback_does_not_admit_the_next_cha
     monkeypatch.setattr(repository, "put", fail_first_put)
     monkeypatch.setattr(service, "_install_base", paused_restore)
     monkeypatch.setattr(service, "_install", observed_install)
-    task = asyncio.create_task(service.put("openai", OWN, **ADMIN))
+    task = asyncio.create_task(service.put("tavily", OWN, **ADMIN))
     queued = None
     try:
         await asyncio.wait_for(restoring.wait(), 5)
         task.cancel()
         await asyncio.sleep(0)
         task.cancel()
-        queued = asyncio.create_task(service.put("anthropic", NEWER, **ADMIN))
+        queued = asyncio.create_task(service.put("serper", NEWER, **ADMIN))
         await asyncio.sleep(0)
         assert service._lock.locked()
         assert not task.done()
@@ -532,10 +517,10 @@ async def test_repeated_cancellation_during_rollback_does_not_admit_the_next_cha
     assert isinstance(results[0], asyncio.CancelledError)
     assert results[1]["action"] == "added"
     assert not installs_during_restore
-    assert environ["OPENAI_API_KEY"] == SEED
-    assert environ["ANTHROPIC_API_KEY"] == NEWER
-    assert _model_keys(_live_config())["claude-sonnet-5-5"] == NEWER
-    assert set(await repository.stored()) == {"ANTHROPIC_API_KEY"}
+    assert environ["TAVILY_API_KEY"] == SEED
+    assert environ["SERPER_API_KEY"] == NEWER
+    assert _live_config().get_tool_config("image_search").model_dump()["api_key"] == NEWER
+    assert set(await repository.stored()) == {"SERPER_API_KEY"}
     assert "provider keys: change failed (RuntimeError)" in caplog.text
     assert OWN not in caplog.text
 
@@ -546,7 +531,7 @@ async def test_a_config_read_while_a_key_is_being_applied_finds_every_variable_i
 
     _, repository = database
     service = _service(repository, environ)
-    await service.put("openai", OWN, **ADMIN)
+    await service.put("tavily", OWN, **ADMIN)
 
     swap = os.replace
     reads: list[BaseException | None] = []
@@ -561,7 +546,7 @@ async def test_a_config_read_while_a_key_is_being_applied_finds_every_variable_i
             reads.append(exc)
 
     monkeypatch.setattr(os, "replace", swap_then_read)
-    await service.put("anthropic", OWN, **ADMIN)
+    await service.put("serper", OWN, **ADMIN)
     assert reads == [None]
 
 
@@ -572,17 +557,17 @@ async def test_a_config_read_while_a_key_is_being_applied_finds_every_variable_i
 async def test_the_signal_names_product_environment_and_none_at_once_and_never_a_key(environ, database) -> None:
     _, repository = database
     service = _service(repository, environ)
-    await service.put("anthropic", OWN, **ADMIN)
+    await service.put("serper", OWN, **ADMIN)
 
     document = await service.status()
-    assert _source(document, "ANTHROPIC_API_KEY") == "product"
-    assert _source(document, "OPENAI_API_KEY") == "environment"
-    assert _source(document, "DEEPSEEK_API_KEY") == "none"
-    assert {provider["variable"] for provider in document["providers"]} == set(_catalog_variables())
-    anthropic = next(provider for provider in document["providers"] if provider["variable"] == "ANTHROPIC_API_KEY")
-    assert anthropic["product_key"] == "set"
-    assert anthropic["changed_by"] == "admin@example.com"
-    assert anthropic["kind"] == "models"
+    assert _source(document, "SERPER_API_KEY") == "product"
+    assert _source(document, "TAVILY_API_KEY") == "environment"
+    assert _source(document, "EXA_API_KEY") == "none"
+    assert {provider["variable"] for provider in document["providers"]} == {item.variable for item in service._renderer.providers if item.kind == "tools"}
+    serper = next(provider for provider in document["providers"] if provider["variable"] == "SERPER_API_KEY")
+    assert serper["product_key"] == "set"
+    assert serper["changed_by"] == "admin@example.com"
+    assert serper["kind"] == "tools"
     assert document["refusal"] is None
     assert OWN not in repr(document) and SEED not in repr(document)
 
@@ -593,13 +578,13 @@ async def test_the_signal_names_product_environment_and_none_at_once_and_never_a
 @pytest.mark.asyncio
 async def test_the_stored_row_is_not_the_key(environ, database) -> None:
     db_path, repository = database
-    await _service(repository, environ).put("openai", OWN, **ADMIN)
+    await _service(repository, environ).put("tavily", OWN, **ADMIN)
     # The main file and its write-ahead log: a recent write is in the log.
     for suffix in ("", "-wal"):
         on_disk = Path(f"{db_path}{suffix}")
         assert on_disk.exists() or suffix, on_disk
         assert not on_disk.exists() or OWN.encode() not in on_disk.read_bytes()
-    stored = (await repository.stored())["OPENAI_API_KEY"]
+    stored = (await repository.stored())["TAVILY_API_KEY"]
     assert OWN not in stored.ciphertext
 
 
@@ -609,7 +594,7 @@ async def test_without_a_wrapping_key_a_write_is_refused_and_says_why(environ, d
     del environ[WRAPPING_KEY_ENV]
     service = _service(repository, environ)
     with pytest.raises(ProviderKeysRefused) as refused:
-        await service.put("openai", OWN, **ADMIN)
+        await service.put("tavily", OWN, **ADMIN)
     assert refused.value.code == "no_wrapping_key"
     assert WRAPPING_KEY_ENV in refused.value.message
     assert await repository.stored() == {}
@@ -620,57 +605,57 @@ async def test_without_a_wrapping_key_a_write_is_refused_and_says_why(environ, d
 @pytest.mark.parametrize(("secret", "wrapping_key", "refusal"), [(None, "absent", "no_wrapping_key"), ("too-short", "invalid", "wrapping_key_invalid")], ids=["unset", "too-short"])
 async def test_with_no_usable_wrapping_key_a_stored_key_leaves_its_provider_with_no_key_and_can_still_be_removed(environ, database, secret, wrapping_key, refusal) -> None:
     _, repository = database
-    await _service(repository, environ).put("openai", OWN, **ADMIN)
+    await _service(repository, environ).put("tavily", OWN, **ADMIN)
 
     # A later start whose command did not carry the secret, or carried a bad one.
     if secret is None:
         del environ[WRAPPING_KEY_ENV]
     else:
         environ[WRAPPING_KEY_ENV] = secret
-    environ["OPENAI_API_KEY"] = SEED
+    environ["TAVILY_API_KEY"] = SEED
     environ["DEER_FLOW_CONFIG_PATH"] = str(Path(environ["DEER_FLOW_CONFIG_PATH"]).with_name("config.yaml"))
     _render_base()
     service = _service(repository, environ)
     assert await service.start() is True
 
-    assert "OPENAI_API_KEY" not in environ
-    assert "gpt-6.1-terra" not in _model_keys(_live_config())
+    assert "TAVILY_API_KEY" not in environ
+    assert not _search_key()
     document = await service.status()
     assert (document["wrapping_key"], document["refusal"]["code"]) == (wrapping_key, refusal)
-    openai = next(provider for provider in document["providers"] if provider["variable"] == "OPENAI_API_KEY")
-    assert (openai["source"], openai["product_key"]) == ("none", "unreadable")
+    tavily = next(provider for provider in document["providers"] if provider["variable"] == "TAVILY_API_KEY")
+    assert (tavily["source"], tavily["product_key"]) == ("none", "unreadable")
     with pytest.raises(ProviderKeysRefused) as refused:
-        await service.put("openai", NEWER, **ADMIN)
+        await service.put("tavily", NEWER, **ADMIN)
     assert refused.value.code == refusal
 
     # Removing needs no wrapping key: the way back to the environment's key.
-    removed = await service.remove("openai", **ADMIN)
+    removed = await service.remove("tavily", **ADMIN)
     assert (removed["action"], removed["provider"]["source"]) == ("removed", "environment")
-    assert environ["OPENAI_API_KEY"] == SEED
-    assert _model_keys(_live_config())["gpt-6.1-terra"] == SEED
+    assert environ["TAVILY_API_KEY"] == SEED
+    assert _search_key() == SEED
 
 
 @pytest.mark.asyncio
 async def test_under_a_different_wrapping_key_the_provider_has_no_key_and_never_the_seed(environ, database) -> None:
     _, repository = database
-    await _service(repository, environ).put("openai", OWN, **ADMIN)
+    await _service(repository, environ).put("tavily", OWN, **ADMIN)
 
     # A restore into a deployment with another wrapping key, whose .env still carries the seed.
     environ[WRAPPING_KEY_ENV] = "x" * 44
-    environ["OPENAI_API_KEY"] = SEED
+    environ["TAVILY_API_KEY"] = SEED
     environ["DEER_FLOW_CONFIG_PATH"] = str(Path(environ["DEER_FLOW_CONFIG_PATH"]).with_name("config.yaml"))
     _render_base()
     service = _service(repository, environ)
     await service.start()
 
-    assert "OPENAI_API_KEY" not in environ
-    assert "gpt-6.1-terra" not in _model_keys(_live_config())
-    openai = next(provider for provider in (await service.status())["providers"] if provider["variable"] == "OPENAI_API_KEY")
-    assert (openai["source"], openai["product_key"]) == ("none", "unreadable")
+    assert "TAVILY_API_KEY" not in environ
+    assert not _search_key()
+    tavily = next(provider for provider in (await service.status())["providers"] if provider["variable"] == "TAVILY_API_KEY")
+    assert (tavily["source"], tavily["product_key"]) == ("none", "unreadable")
 
     # Setting it again is the remedy, and removing it the other one.
-    await service.put("openai", NEWER, **ADMIN)
-    assert environ["OPENAI_API_KEY"] == NEWER
+    await service.put("tavily", NEWER, **ADMIN)
+    assert environ["TAVILY_API_KEY"] == NEWER
 
 
 @pytest.mark.asyncio
@@ -681,7 +666,7 @@ async def test_under_a_different_wrapping_key_the_provider_has_no_key_and_never_
 )
 async def test_the_start_log_names_why_the_stored_keys_cannot_be_read(environ, database, caplog: pytest.LogCaptureFixture, secret, logged) -> None:
     _, repository = database
-    await _service(repository, environ).put("openai", OWN, **ADMIN)
+    await _service(repository, environ).put("tavily", OWN, **ADMIN)
 
     if secret is None:
         del environ[WRAPPING_KEY_ENV]
@@ -704,19 +689,19 @@ async def test_a_rotation_rewraps_every_stored_key_at_start(environ, database) -
     from app.gateway.provider_keys.cipher import PREVIOUS_WRAPPING_KEY_ENV, ProviderKeyCipher
 
     _, repository = database
-    await _service(repository, environ).put("openai", OWN, **ADMIN)
+    await _service(repository, environ).put("tavily", OWN, **ADMIN)
 
     environ[PREVIOUS_WRAPPING_KEY_ENV] = WRAPPING
     environ[WRAPPING_KEY_ENV] = "n" * 44
-    environ["OPENAI_API_KEY"] = SEED
+    environ["TAVILY_API_KEY"] = SEED
     service = _service(repository, environ)
     await service.start()
-    assert environ["OPENAI_API_KEY"] == OWN
+    assert environ["TAVILY_API_KEY"] == OWN
 
-    stored = (await repository.stored())["OPENAI_API_KEY"]
+    stored = (await repository.stored())["TAVILY_API_KEY"]
     only_new = ProviderKeyCipher("n" * 44)
-    assert only_new.unwrap("OPENAI_API_KEY", stored.ciphertext).key == OWN
-    assert next(provider for provider in (await service.status())["providers"] if provider["variable"] == "OPENAI_API_KEY")["wrapped_with"] == "current"
+    assert only_new.unwrap("TAVILY_API_KEY", stored.ciphertext).key == OWN
+    assert next(provider for provider in (await service.status())["providers"] if provider["variable"] == "TAVILY_API_KEY")["wrapped_with"] == "current"
 
 
 # ── the operator model file ─────────────────────────────────────────────────
@@ -725,31 +710,31 @@ async def test_a_rotation_rewraps_every_stored_key_at_start(environ, database) -
 @pytest.mark.asyncio
 async def test_with_an_operator_model_file_writes_are_refused_and_nothing_stored_is_applied(environ, database, tmp_path: Path) -> None:
     _, repository = database
-    await _service(repository, environ).put("openai", OWN, **ADMIN)
+    await _service(repository, environ).put("tavily", OWN, **ADMIN)
 
     models = tmp_path / "operator" / "models.yaml"
     models.parent.mkdir()
     models.write_text("models: []\n", encoding="utf-8")
     environ["HARTMESH_MODELS_FILE"] = str(models)
-    environ["OPENAI_API_KEY"] = SEED
+    environ["TAVILY_API_KEY"] = SEED
     environ["DEER_FLOW_CONFIG_PATH"] = str(tmp_path / "home" / "config.yaml")
     _render_base()
     base = Path(environ["DEER_FLOW_CONFIG_PATH"]).read_bytes()
 
     service = _service(repository, environ)
     assert await service.start() is False
-    assert environ["OPENAI_API_KEY"] == SEED
+    assert environ["TAVILY_API_KEY"] == SEED
     assert environ["DEER_FLOW_CONFIG_PATH"] == str(tmp_path / "home" / "config.yaml")
     assert Path(environ["DEER_FLOW_CONFIG_PATH"]).read_bytes() == base
 
-    for write in (service.put("openai", NEWER, **ADMIN), service.remove("openai", **ADMIN)):
+    for write in (service.put("tavily", NEWER, **ADMIN), service.remove("tavily", **ADMIN)):
         with pytest.raises(ProviderKeysRefused) as refused:
             await write
         assert refused.value.code == "operator_model_file"
         assert "HARTMESH_MODELS_FILE" in refused.value.message
     document = await service.status()
     assert document["refusal"]["code"] == "operator_model_file"
-    assert _source(document, "OPENAI_API_KEY") == "environment"
+    assert _source(document, "TAVILY_API_KEY") == "environment"
 
 
 # ── what is refused ─────────────────────────────────────────────────────────
@@ -764,10 +749,10 @@ async def test_a_provider_outside_the_catalog_and_an_unusable_key_are_refused(en
     assert (refused.value.code, refused.value.status) == ("unknown_provider", 404)
     # A variable is not a provider name, even a catalog one.
     with pytest.raises(ProviderKeysRefused):
-        await service.put("OPENAI_API_KEY", OWN, **ADMIN)
+        await service.put("TAVILY_API_KEY", OWN, **ADMIN)
     for bad in ("", "   ", "two words", "line\nbreak", "x" * 4097):
         with pytest.raises(ProviderKeysRefused) as refused:
-            await service.put("openai", bad, **ADMIN)
+            await service.put("tavily", bad, **ADMIN)
         assert refused.value.code == "key_invalid"
         assert bad.strip() == "" or bad not in refused.value.message
     assert await repository.stored() == {}
@@ -778,7 +763,9 @@ async def test_layered_lists_apply_stored_setting_without_reopening_file(environ
     from shutil import copytree
 
     _, repository = database
-    await _service(repository, environ).put("openai", OWN, **ADMIN)
+    from app.gateway.provider_keys.cipher import ProviderKeyCipher
+
+    await repository.put("OPENAI_API_KEY", ProviderKeyCipher.from_environ(environ).wrap("OPENAI_API_KEY", OWN), **ADMIN)
     profile = tmp_path / "profile"
     for directory in ("gateway", "providers"):
         copytree(PROFILE / directory, profile / directory)
@@ -801,9 +788,10 @@ async def test_layered_lists_apply_stored_setting_without_reopening_file(environ
     assert _model_keys(_live_config()) == {"amber": OWN, "indigo": OWN}
     assert service.refusal()["code"] == "operator_model_file"
     del environ["HARTMESH_MODELS_FILE"]
+    environ["OPENAI_API_KEY"] = SEED
     environ["DEER_FLOW_CONFIG_PATH"] = str(tmp_path / "home/config.yaml")
     service = _service(repository, environ)
     assert await service.start()
     shared.write_text("format: 2\nmodels: []\n")
-    await service.put("openai", NEWER, **ADMIN)
-    assert _model_keys(_live_config()) == {"amber": NEWER}
+    await service.remove("openai", **ADMIN)
+    assert _model_keys(_live_config()) == {"amber": SEED}

@@ -21,9 +21,9 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from test_migration_0059_synths import template as template  # noqa: F401 -- fixture
-from test_move_saved_keys import ADMIN, OTHER, OWN_ADDRESS, SAVED, SECRET, SEED, install, seeded  # noqa: F401 -- fixture
+from test_move_saved_keys import OTHER, OWN_ADDRESS, SAVED, SECRET, SEED, install, seeded  # noqa: F401 -- fixture
 
-from app.gateway.provider_keys import company
+from app.gateway.provider_keys import company, model_choices
 from app.gateway.provider_keys import key_states as state_store
 from app.gateway.provider_keys.cipher import PREVIOUS_WRAPPING_KEY_ENV, WRAPPING_KEY_ENV
 from deerflow.config import key_states
@@ -326,21 +326,22 @@ def test_states_stay_on_a_company_key_no_secret_opens(install, at):  # noqa: F81
     assert held(KeyRef("company", one)) is not None
 
 
-def test_a_key_set_again_under_provider_keys_ends_the_states_of_the_value_it_replaces(install, at):  # noqa: F811
-    # Another model stays on, and is the default, so Provider keys may remove this one.
+def test_replacing_a_migrated_key_ends_the_states_of_the_value_it_replaces(install, at):  # noqa: F811
     seeded(install, MOONSHOT_API_KEY=SEED)
-    install.start()
-    asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
+    install.save_key("deepseek", SAVED)
+    config = install.start()
+    other = next(row.name for row in config.rows() if row.name != "deepseek-v4")
+    asyncio.run(model_choices.choose_default(get_session_factory(), other, ACTOR))
     (row,) = [row for row in install.company() if row.setting == "DEEPSEEK_API_KEY"]
     begin(KeyRef("company", row.id))
 
-    asyncio.run(install.service.put("deepseek", OTHER, **ADMIN))
+    asyncio.run(company.change(get_session_factory(), row, ACTOR, "replaced", key=OTHER))
     assert held(KeyRef("company", row.id)) is None
     assert stored(install, ModelKeyStateEvent)[-1].by == "replaced"
 
     (row,) = [row for row in install.company() if row.setting == "DEEPSEEK_API_KEY"]
     begin(KeyRef("company", row.id))
-    asyncio.run(install.service.remove("deepseek", **ADMIN))
+    asyncio.run(company.change(get_session_factory(), row, ACTOR, "removed"))
     assert held(KeyRef("company", row.id)) is None
     assert stored(install, ModelKeyStateEvent)[-1].by == "removed"
 
@@ -425,16 +426,17 @@ def test_an_entry_for_a_deleted_company_key_is_cleared_on_start(install, at):  #
     assert [(event.action, event.by) for event in stored(install, ModelKeyStateEvent)] == [("began", "check"), ("ended", "removed")]
 
 
-@pytest.mark.parametrize("how", ["company keys route", "provider keys"])
+@pytest.mark.parametrize("how", ["company keys route", "migrated"])
 def test_a_replaced_key_is_never_held_beside_the_state_it_ended(install, at, monkeypatch, how):  # noqa: F811
     """No message can be built between the two with the new value and the old value's state."""
     from deerflow.config import company_keys
 
+    if how == "migrated":
+        install.save_key("deepseek", SAVED)
     install.start()
     if how == "company keys route":
         subject = KeyRef("company", add_company_key())
     else:
-        asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
         (row,) = [row for row in install.company() if row.setting == "DEEPSEEK_API_KEY"]
         subject = KeyRef("company", row.id)
     begin(subject)
@@ -449,7 +451,7 @@ def test_a_replaced_key_is_never_held_beside_the_state_it_ended(install, at, mon
     if how == "company keys route":
         asyncio.run(company.change(get_session_factory(), company_row(install, subject.ref), ACTOR, "replaced", key=SAVED))
     else:
-        asyncio.run(install.service.put("deepseek", OTHER, **ADMIN))
+        asyncio.run(company.change(get_session_factory(), row, ACTOR, "replaced", key=OTHER))
 
     assert seen and all(state is None for state in seen)
 
@@ -476,14 +478,14 @@ def test_the_first_merge_after_a_state_changes_runs_off_the_event_loop(install, 
         assert threads and threading.main_thread() not in threads
 
 
-def test_a_key_removed_under_provider_keys_without_the_secret_warms_the_merge_its_ended_states_change(install, at, monkeypatch):  # noqa: F811
+def test_a_migrated_key_removed_without_the_secret_warms_the_merge_its_ended_states_change(install, at, monkeypatch):  # noqa: F811
     """Removing needs no secret; the states it ends still change the next merge, which runs in a worker thread."""
     import threading
 
     from deerflow.config import company_keys
 
+    install.save_key("deepseek", SAVED)
     install.start()
-    asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
     (row,) = [row for row in install.company() if row.setting == "DEEPSEEK_API_KEY"]
     subject = KeyRef("company", row.id)
     begin(subject)
@@ -496,7 +498,7 @@ def test_a_key_removed_under_provider_keys_without_the_secret_warms_the_merge_it
         return real(*args, **kwargs)
 
     monkeypatch.setattr(company_keys, "merge", merge)
-    asyncio.run(install.service.remove("deepseek", **ADMIN))
+    asyncio.run(company.change(get_session_factory(), row, ACTOR, "removed"))
 
     assert held(subject) is None
     assert threads and threading.main_thread() not in threads
@@ -722,8 +724,7 @@ def test_a_moved_key_resealed_at_a_start_with_a_newer_saved_value_ends_its_state
     begin(subject)
     assert held(subject) is not None
     # A Gateway still on the earlier release saves another value under Provider keys.
-    install.stop()
-    asyncio.run(install.earlier().put("deepseek", NEWER, actor_id="admin-2", actor_email="second@example.com"))
+    install.save_key("deepseek", NEWER, actor_id="admin-2", actor_email="second@example.com")
 
     restart(install)
 

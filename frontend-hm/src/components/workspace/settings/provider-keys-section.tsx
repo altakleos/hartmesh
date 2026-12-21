@@ -1,6 +1,5 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 
@@ -11,14 +10,13 @@ import { fetch } from "@/core/api/fetcher";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
-import { MODELS_QUERY_KEY } from "@/core/models/hooks";
 
 import { SettingsSection } from "./settings-section";
 
 const providerKeySchema = z.object({
   provider: z.string(),
   variable: z.string(),
-  kind: z.enum(["models", "tools"]),
+  kind: z.string(),
   source: z.enum(["product", "environment", "none"]),
   product_key: z.enum(["absent", "set", "unreadable"]),
   changed_at: z.string().nullable(),
@@ -28,7 +26,11 @@ const refusalSchema = z.object({ code: z.string(), message: z.string() });
 const statusSchema = z.object({
   available: z.boolean(),
   refusal: refusalSchema.nullable(),
-  providers: z.array(providerKeySchema),
+  providers: z
+    .array(providerKeySchema)
+    .transform((providers) =>
+      providers.filter((provider) => provider.kind === "tools"),
+    ),
 });
 const historySchema = z.object({
   events: z.array(
@@ -51,17 +53,6 @@ const STATUS_TIMEOUT_MS = 10_000;
 
 // The catalog's own names are file names; these are the ones people know.
 const PROVIDER_NAMES: Record<string, string> = {
-  openai: "OpenAI",
-  anthropic: "Anthropic",
-  gemini: "Google Gemini",
-  deepseek: "DeepSeek",
-  moonshot: "Moonshot AI",
-  volcengine: "Volcengine",
-  zai: "Z.ai",
-  mimo: "Xiaomi MiMo",
-  stepfun: "StepFun",
-  novita: "Novita AI",
-  atlascloud: "Atlas Cloud",
   tavily: "Tavily",
   serper: "Serper",
   brave: "Brave Search",
@@ -102,8 +93,6 @@ function refusalCopy(copy: Copy, refusal: Refusal): string {
       return copy.refusalWrappingKeyInvalid;
     case "operator_model_file":
       return copy.refusalOperatorModelFile;
-    case "duplicate":
-      return copy.refusalDuplicate;
     case "unknown_provider":
       return copy.refusalUnknownProvider;
     case "render_refused":
@@ -139,38 +128,19 @@ async function readRefusal(res: Response): Promise<Refusal> {
  * lives in this component's state until it is sent, and nothing the
  * Gateway returns ever carries one back.
  */
-export function ProviderKeysSection({ kind }: { kind?: ProviderKey["kind"] }) {
+export function ProviderKeysSection() {
   const { user } = useAuth();
-  return user?.system_role === "admin" ? (
-    <ProviderKeyControls kind={kind} />
-  ) : null;
+  return user?.system_role === "admin" ? <ProviderKeyControls /> : null;
 }
 
-/** The optional filter limits this view to one type of key. */
-function ProviderKeyControls({ kind }: { kind?: ProviderKey["kind"] }) {
+function ProviderKeyControls() {
   const { t } = useI18n();
   const copy = t.settings.providerKeys;
-  const queryClient = useQueryClient();
   const account = useFileActionLifetime();
   const mutationActive = useRef(false);
   const lifetime = useRef<AbortController | null>(null);
   const activeLoad = useRef<AbortController | null>(null);
   const loadGeneration = useRef(0);
-  const probe = useRef<AbortController | null>(null);
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<
-    "accepted" | "rejected" | "inconclusive" | "not_testable" | "error" | null
-  >(null);
-  const [testReason, setTestReason] = useState<"timeout" | "http_429" | null>(
-    null,
-  );
-  const retireTest = () => {
-    probe.current?.abort();
-    probe.current = null;
-    setTesting(false);
-    setTestResult(null);
-    setTestReason(null);
-  };
   const [status, setStatus] = useState<Status | null>(null);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">(
     "loading",
@@ -262,10 +232,8 @@ function ProviderKeyControls({ kind }: { kind?: ProviderKey["kind"] }) {
     void Promise.resolve().then(() => load(controller.signal));
     return () => {
       controller.abort();
-      probe.current?.abort();
-      probe.current = null;
     };
-  }, [load, queryClient]);
+  }, [load]);
 
   if (status?.available === false) {
     return null;
@@ -318,88 +286,6 @@ function ProviderKeyControls({ kind }: { kind?: ProviderKey["kind"] }) {
         ?.provider ?? variable,
     );
 
-  const refreshModelsAndStatus = async (
-    signal: AbortSignal,
-    accountSignal: AbortSignal,
-  ) => {
-    if (!account.active || accountSignal.aborted) return;
-    // The mutation already succeeded even if a later status refresh fails.
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: MODELS_QUERY_KEY }),
-      signal.aborted ? Promise.resolve() : load(signal),
-    ]);
-  };
-
-  const testKey = async (provider: ProviderKey) => {
-    if (
-      provider.kind !== "models" ||
-      statusPending ||
-      !canSet ||
-      !account.active
-    )
-      return;
-    if (probe.current) return;
-    retireTest();
-    const owner = lifetime.current;
-    const accountSignal = account.signal;
-    if (!owner || owner.signal.aborted || accountSignal.aborted) return;
-    const controller = new AbortController();
-    probe.current = controller;
-    const abort = () => controller.abort();
-    owner.signal.addEventListener("abort", abort, { once: true });
-    accountSignal.addEventListener("abort", abort, { once: true });
-    const current = () =>
-      !owner.signal.aborted &&
-      !accountSignal.aborted &&
-      !controller.signal.aborted &&
-      probe.current === controller;
-    setTesting(true);
-    try {
-      const res = await fetch(
-        `/api/provider-keys/${encodeURIComponent(provider.provider)}/test`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ key: draft }),
-          signal: controller.signal,
-        },
-      );
-      if (!current()) return;
-      if (!res.ok) {
-        setTestResult("error");
-        return;
-      }
-      const body = (await res.json()) as { result?: unknown; reason?: unknown };
-      if (!current()) return;
-      // Only fixed outcomes become UI text. Provider/model/reason fields never
-      // echo a credential or provider-controlled error into the page.
-      const result = body.result;
-      setTestReason(
-        result === "inconclusive" &&
-          (body.reason === "timeout" || body.reason === "http_429")
-          ? body.reason
-          : null,
-      );
-      setTestResult(
-        result === "accepted" ||
-          result === "rejected" ||
-          result === "inconclusive" ||
-          result === "not_testable"
-          ? result
-          : "error",
-      );
-    } catch {
-      if (current()) setTestResult("error");
-    } finally {
-      owner.signal.removeEventListener("abort", abort);
-      accountSignal.removeEventListener("abort", abort);
-      if (current()) {
-        probe.current = null;
-        setTesting(false);
-      }
-    }
-  };
-
   const save = async (provider: ProviderKey) => {
     const signal = lifetime.current?.signal;
     const accountSignal = account.signal;
@@ -414,7 +300,6 @@ function ProviderKeyControls({ kind }: { kind?: ProviderKey["kind"] }) {
     )
       return;
     mutationActive.current = true;
-    retireTest();
     setBusy(true);
     setError("");
     setNotice("");
@@ -442,7 +327,7 @@ function ProviderKeyControls({ kind }: { kind?: ProviderKey["kind"] }) {
           copy.saved.replace("{provider}", providerName(provider.provider)),
         );
       }
-      await refreshModelsAndStatus(signal, accountSignal);
+      await load(signal);
     } catch {
       if (!signal.aborted && !accountSignal.aborted && account.active)
         setError(t.settings.account.networkError);
@@ -475,7 +360,6 @@ function ProviderKeyControls({ kind }: { kind?: ProviderKey["kind"] }) {
     )
       return;
     mutationActive.current = true;
-    retireTest();
     setBusy(true);
     setError("");
     setNotice("");
@@ -494,7 +378,7 @@ function ProviderKeyControls({ kind }: { kind?: ProviderKey["kind"] }) {
       // Refresh on HTTP success, independent of response-body rendering.
       const [body] = await Promise.all([
         res.json() as Promise<{ provider: ProviderKey }>,
-        refreshModelsAndStatus(signal, accountSignal),
+        load(signal),
       ]);
       if (!signal.aborted && !accountSignal.aborted && account.active) {
         const template =
@@ -548,7 +432,6 @@ function ProviderKeyControls({ kind }: { kind?: ProviderKey["kind"] }) {
             </div>
             {stored && provider.changed_at && (
               <div className="text-muted-foreground text-xs">
-                {/* A key moved from a saved model names nobody: the day alone. */}
                 {provider.changed_by
                   ? copy.changed
                       .replace("{date}", formatWhen(provider.changed_at))
@@ -568,11 +451,9 @@ function ProviderKeyControls({ kind }: { kind?: ProviderKey["kind"] }) {
                     : copy.unreadableHint}
               </p>
             )}
-            {provider.kind === "tools" && (
-              <p className="text-muted-foreground text-xs">
-                {copy.testNotTestable}
-              </p>
-            )}
+            <p className="text-muted-foreground text-xs">
+              {copy.testNotTestable}
+            </p>
           </div>
           {editing !== provider.variable && (
             <div className="flex gap-2">
@@ -583,7 +464,6 @@ function ProviderKeyControls({ kind }: { kind?: ProviderKey["kind"] }) {
                   variant="outline"
                   disabled={busy || statusPending}
                   onClick={() => {
-                    retireTest();
                     setEditing(provider.variable);
                     setDraft("");
                     setError("");
@@ -625,24 +505,10 @@ function ProviderKeyControls({ kind }: { kind?: ProviderKey["kind"] }) {
               value={draft}
               disabled={busy || statusPending || !canSet}
               onChange={(e) => {
-                retireTest();
                 setDraft(e.target.value);
               }}
               required
             />
-            {provider.kind === "models" && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={
-                  busy || statusPending || !canSet || testing || !draft.trim()
-                }
-                onClick={() => void testKey(provider)}
-              >
-                {testing ? copy.testing : copy.test}
-              </Button>
-            )}
             <Button
               type="submit"
               size="sm"
@@ -656,54 +522,17 @@ function ProviderKeyControls({ kind }: { kind?: ProviderKey["kind"] }) {
               variant="ghost"
               disabled={busy}
               onClick={() => {
-                retireTest();
                 setEditing(null);
                 setDraft("");
               }}
             >
               {copy.cancel}
             </Button>
-            {provider.kind === "models" && (
-              <p className="text-muted-foreground basis-full text-xs">
-                {copy.testHint}
-              </p>
-            )}
-            {testResult && (
-              <p role="status" className="basis-full text-sm">
-                {
-                  {
-                    accepted: copy.testAccepted,
-                    rejected: copy.testRejected,
-                    inconclusive:
-                      testReason === "timeout"
-                        ? copy.testTimeout
-                        : testReason === "http_429"
-                          ? copy.testRateLimited
-                          : copy.testInconclusive,
-                    not_testable: copy.testNotTestable,
-                    error: copy.testError,
-                  }[testResult]
-                }
-              </p>
-            )}
           </form>
         )}
       </li>
     );
   };
-
-  const group = (kind: ProviderKey["kind"], title: string) => (
-    <div className="space-y-1">
-      <h3 className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-        {title}
-      </h3>
-      <ul className="divide-border divide-y">
-        {status.providers
-          .filter((provider) => provider.kind === kind)
-          .map((provider) => row(provider))}
-      </ul>
-    </div>
-  );
 
   const eventLine = (event: KeyEvent) => {
     const template =
@@ -731,9 +560,19 @@ function ProviderKeyControls({ kind }: { kind?: ProviderKey["kind"] }) {
             {notice}
           </p>
         )}
-        {error && <p className="text-bad text-sm">{error}</p>}
-        {kind !== "tools" && group("models", copy.groupModels)}
-        {kind !== "models" && group("tools", copy.groupTools)}
+        {error && (
+          <p className="text-bad text-sm" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="space-y-1">
+          <h3 className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+            {copy.groupTools}
+          </h3>
+          <ul className="divide-border divide-y">
+            {status.providers.map(row)}
+          </ul>
+        </div>
         {events.length > 0 && (
           <div className="space-y-1">
             <h3 className="text-muted-foreground text-xs font-medium tracking-wide uppercase">

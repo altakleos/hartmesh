@@ -1,14 +1,4 @@
-"""``/api/provider-keys`` and ``/api/managed-models`` once ``company_model_keys`` holds the model keys.
-
-The Gateway is the one ``test_provider_keys_routes`` builds on the compose
-profile's rendered config, with its key stores started as a Gateway start
-starts them (``start_key_stores``). A PUT for a model provider's setting writes
-a ``company_model_keys`` row at each provider the setting's rows name, with
-``first`` set and those rows on it; with ``company_keys.allowed: false`` in the
-models file it answers 409. A PUT for a search setting writes the
-``provider_keys`` table. The saved-model routes answer 409 to PUT and import,
-and neither the ``provider_keys`` table nor the saved-models file gets a model key.
-"""
+"""Search and model administration after a Gateway upgrade."""
 
 from __future__ import annotations
 
@@ -19,9 +9,8 @@ from pathlib import Path
 import pytest
 import yaml
 from _config_singleton_guard import restore_config_singletons  # noqa: F401 -- autouse fixture
-from test_company_keys import ANSWER, agent, ask
-from test_move_saved_keys import provider  # noqa: F401 - fixture
-from test_provider_keys_routes import _ADMIN, PROFILE, _admin, _csrf, _put, gateway  # noqa: F401 - fixture
+from test_move_saved_keys import provider as provider
+from test_provider_keys_routes import PROFILE, _admin, _csrf, _put, _test, gateway  # noqa: F401 - fixture
 
 from app.gateway.provider_keys import company
 from app.gateway.provider_keys.move import start_key_stores
@@ -31,6 +20,7 @@ from deerflow.config.managed_models import ManagedModelStore
 from deerflow.persistence.engine import get_session_factory
 from deerflow.persistence.provider_keys import ProviderKeyRepository
 
+COMPANY = "/api/company-model-keys"
 SAVED = "saved-stand-in-key-through-the-route-0001"
 OTHER = "saved-stand-in-key-through-the-route-0002"
 SEARCH = "saved-stand-in-key-for-a-search-0003"
@@ -67,65 +57,74 @@ def earlier_rows() -> set[str]:
     return set(asyncio.run(ProviderKeyRepository(get_session_factory()).stored()))
 
 
-def listed(client) -> list[str]:
-    return [model["name"] for model in client.get("/api/models").json()["models"]]
+def _legacy(value=SAVED):
+    from app.gateway.provider_keys.cipher import ProviderKeyCipher
+
+    sealed = ProviderKeyCipher.from_environ(os.environ).wrap("DEEPSEEK_API_KEY", value)
+    asyncio.run(ProviderKeyRepository(get_session_factory()).put("DEEPSEEK_API_KEY", sealed, actor_id="admin-0", actor_email="earlier@example.com"))
 
 
-def test_put_writes_a_first_company_row_with_the_setting_rows(gateway, monkeypatch, provider):  # noqa: F811
-    app = started(gateway, monkeypatch, DEEPSEEK_API_KEY=SEED)
-    admin = _admin(app)
-
-    added = _put(admin, "deepseek", {"key": SAVED})
-    assert added.status_code == 200, added.text
-    assert (added.json()["action"], added.json()["provider"]["source"], added.json()["provider"]["product_key"]) == ("added", "product", "set")
-    assert SAVED not in added.text
-
-    (key,) = keys()
-    assert (key.provider, key.setting, key.first, [model["name"] for model in key.models]) == ("deepseek", "DEEPSEEK_API_KEY", True, ["deepseek-v4"])
-    assert company.read_key(key, company.cipher()).key == SAVED
-    # Nothing in the old table or file.
-    assert earlier_rows() == set() and not ManagedModelStore().path.exists()
-
-    assert "deepseek-v4" in listed(admin)
-    config = get_app_config()
-    assert ask(agent("deepseek-v4", config)) == ANSWER
-    assert [request.key for request in provider.seen] == [SAVED]
-    provider.seen.clear()
-    provider.refused = {SAVED}
-    assert ask(agent("deepseek-v4", config)) == ANSWER
-    # The profile's own retries may ask the refused key again before the provider's answers.
-    assert list(dict.fromkeys(request.key for request in provider.seen)) == [SAVED, SEED]
-    assert provider.seen[-1].key == SEED
+def _moved(response):
+    assert response.status_code == 409
+    assert response.json()["detail"] == {"code": "moved", "message": "Manage model keys in Settings → AI models."}
 
 
-def test_put_and_delete_change_the_company_row(gateway, monkeypatch):  # noqa: F811
-    app = started(gateway, monkeypatch)
-    admin = _admin(app)
+@pytest.mark.parametrize("request_key", [_put, _test])
+def test_model_key_requests_redirect_administrators(gateway, monkeypatch, request_key, provider):  # noqa: F811
+    admin = _admin(started(gateway, monkeypatch))
 
-    assert _put(admin, "deepseek", {"key": SAVED}).status_code == 200
-    replaced = _put(admin, "deepseek", {"key": OTHER})
-    assert replaced.status_code == 200, replaced.text
-    assert replaced.json()["action"] == "replaced"
-    (key,) = keys()
-    assert company.read_key(key, company.cipher()).key == OTHER
-    assert "deepseek-v4" in listed(admin)
+    _moved(request_key(admin, "deepseek", {"key": SAVED}))
+    assert not provider.seen
+    assert not keys() and not earlier_rows()
+    assert admin.get("/api/provider-keys/events").json()["events"] == []
 
-    status = {entry["provider"]: entry for entry in admin.get("/api/provider-keys").json()["providers"]}
-    assert (status["deepseek"]["source"], status["deepseek"]["product_key"], status["deepseek"]["changed_by"]) == ("product", "set", _ADMIN["email"])
 
-    removed = admin.request("DELETE", "/api/provider-keys/deepseek", headers=_csrf(admin))
-    assert removed.status_code == 200, removed.text
-    assert (removed.json()["action"], removed.json()["provider"]["source"]) == ("removed", "none")
-    assert keys() == []
-    assert "deepseek-v4" not in listed(admin)
-
+def test_delete_clears_only_the_legacy_copy(gateway, monkeypatch):  # noqa: F811
+    _legacy()
+    admin = _admin(started(gateway, monkeypatch))
+    _legacy(OTHER)
+    (before,) = keys()
+    result = admin.request("DELETE", "/api/provider-keys/deepseek", headers=_csrf(admin))
+    assert result.json()["action"] == "removed"
+    assert result.json()["provider"]["product_key"] == "absent"
+    assert not earlier_rows()
+    (after,) = keys()
+    assert (before.id, before.version) == (after.id, after.version)
+    assert company.read_key(after, company.cipher()).key == SAVED
     events = admin.get("/api/provider-keys/events").json()["events"]
-    assert [(event["variable"], event["action"], event["actor_email"]) for event in events] == [
-        ("DEEPSEEK_API_KEY", "removed", _ADMIN["email"]),
-        ("DEEPSEEK_API_KEY", "replaced", _ADMIN["email"]),
-        ("DEEPSEEK_API_KEY", "added", _ADMIN["email"]),
-    ]
-    assert earlier_rows() == set()
+    assert [(event["variable"], event["action"]) for event in events] == [("DEEPSEEK_API_KEY", action) for action in ("removed", "added", "added")]
+
+
+def test_delete_cannot_remove_a_migrated_key(gateway, monkeypatch):  # noqa: F811
+    _legacy()
+    admin = _admin(started(gateway, monkeypatch))
+    assert not earlier_rows()
+    _moved(admin.request("DELETE", "/api/provider-keys/deepseek", headers=_csrf(admin)))
+    (stored,) = keys()
+    listing = admin.get(COMPANY)
+    assert listing.is_success
+    assert [item["id"] for item in listing.json()["keys"]] == [stored.id]
+    assert SAVED not in listing.text
+
+
+def test_status_includes_only_search_settings(gateway, monkeypatch):  # noqa: F811
+    _legacy()
+    admin = _admin(started(gateway, monkeypatch))
+    _legacy(OTHER)
+    providers = admin.get("/api/provider-keys").json()["providers"]
+    assert {row["kind"] for row in providers} == {"tools"}
+    assert [row["provider"] for row in providers] == [item.id for item in ProfileRenderer(PROFILE).providers if item.kind == "tools"]
+
+
+def test_history_excludes_company_updates(gateway, monkeypatch):  # noqa: F811
+    _legacy()
+    admin = _admin(started(gateway, monkeypatch))
+    (row,) = keys()
+    asyncio.run(company.change(get_session_factory(), row, company.Actor("admin", "Admin"), "replaced", key=OTHER))
+    assert asyncio.run(company.events(get_session_factory()))[0]["action"] == "replaced"
+    events = admin.get("/api/provider-keys/events?limit=1").json()["events"]
+    assert [event["action"] for event in events] == ["added"]
+    assert admin.get("/api/provider-keys/events").json()["events"] == events
 
 
 def _operator_file(tmp_path: Path, **fields) -> str:
@@ -138,35 +137,34 @@ def _operator_file(tmp_path: Path, **fields) -> str:
 def test_provider_keys_put_is_409_when_company_keys_are_disallowed(gateway, monkeypatch, tmp_path):  # noqa: F811
     app = started(gateway, monkeypatch)
     admin = _admin(app)
-    assert _put(admin, "deepseek", {"key": SAVED}).status_code == 200
-    before = [(key.id, key.version) for key in keys()]
-
+    _legacy()
     app = started(gateway, monkeypatch, DEEPSEEK_API_KEY=SEED, HARTMESH_MODELS_FILE=_operator_file(tmp_path, company_keys={"allowed": False}))
     assert admin.get("/api/provider-keys").json()["refusal"]["code"] == "operator_model_file"
-    for provider_id, key in (("deepseek", OTHER), ("anthropic", OTHER)):
-        refused = _put(admin, provider_id, {"key": key})
-        assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "operator_model_file"), refused.text
-    assert [(key.id, key.version) for key in keys()] == before
-    assert earlier_rows() == set()
-
-    # Where the operator's file lets the company keep its own keys, they are saved as anywhere else.
+    _moved(_put(admin, "deepseek", {"key": OTHER}))
+    _moved(admin.request("DELETE", "/api/provider-keys/deepseek", headers=_csrf(admin)))
+    assert _put(admin, "tavily", {"key": SEARCH}).json()["detail"]["code"] == "operator_model_file"
     app = started(gateway, monkeypatch, HARTMESH_MODELS_FILE=_operator_file(tmp_path))
     assert admin.get("/api/provider-keys").json()["refusal"] is None
-    assert _put(admin, "deepseek", {"key": OTHER}).json()["action"] == "replaced"
-    (key,) = keys()
-    assert company.read_key(key, company.cipher()).key == OTHER
-    assert earlier_rows() == set()
+    assert _put(admin, "tavily", {"key": SEARCH}).is_success
 
 
 def test_search_key_put_writes_the_provider_keys_table(gateway, monkeypatch):  # noqa: F811
     app = started(gateway, monkeypatch)
     admin = _admin(app)
 
+    tested = _test(admin, "tavily", {"key": SEARCH})
+    assert tested.json()["result"] == "not_testable"
+    assert not earlier_rows()
     added = _put(admin, "tavily", {"key": SEARCH})
     assert (added.status_code, added.json()["provider"]["source"]) == (200, "product"), added.text
     assert earlier_rows() == {"TAVILY_API_KEY"}
     assert keys() == []
     assert get_app_config().get_tool_config("web_search").model_dump()["api_key"] == SEARCH
+    assert _put(admin, "tavily", {"key": OTHER}).json()["action"] == "replaced"
+    assert get_app_config().get_tool_config("web_search").model_dump()["api_key"] == OTHER
+    assert admin.request("DELETE", "/api/provider-keys/tavily", headers=_csrf(admin)).json()["action"] == "removed"
+    assert not earlier_rows()
+    assert [event["action"] for event in admin.get("/api/provider-keys/events").json()["events"]] == ["removed", "replaced", "added"]
 
 
 @pytest.mark.parametrize(
@@ -189,14 +187,10 @@ def test_managed_model_writes_answer_409(gateway, monkeypatch, method, path, bod
 
 
 def test_events_include_provider_key_events_from_before_the_move(gateway, monkeypatch):  # noqa: F811
-    from app.gateway.provider_keys.cipher import ProviderKeyCipher
-
-    sealed = ProviderKeyCipher.from_environ(os.environ).wrap("DEEPSEEK_API_KEY", SAVED)
-    asyncio.run(ProviderKeyRepository(get_session_factory()).put("DEEPSEEK_API_KEY", sealed, actor_id="admin-0", actor_email="earlier@example.com"))
+    _legacy()
     app = started(gateway, monkeypatch)
     admin = _admin(app)
     assert earlier_rows() == set() and len(keys()) == 1
 
     events = admin.get("/api/provider-keys/events").json()["events"]
-    # The move itself is not a change the page shows: its history takes added, replaced and removed.
     assert [(event["variable"], event["action"], event["actor_email"]) for event in events] == [("DEEPSEEK_API_KEY", "added", "earlier@example.com")]
