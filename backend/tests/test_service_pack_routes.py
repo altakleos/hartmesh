@@ -319,6 +319,9 @@ def test_model_verification_banner(pack, sessions, caplog):
         service.startup()
     (line,) = [line for line in service.pack()["model_providers"] if "HARTMESH_MODEL_VERIFY" in line]
     assert "Orchard" in line and "Harbor" not in line and line in caplog.text
+    (search_line,) = [line for line in service.pack()["searches"] if "HARTMESH_MODEL_VERIFY" in line]
+    assert search_line in caplog.text
+    assert all(search.name in search_line for search in service.searches.searches.values())
 
 
 @pytest.mark.parametrize("failure", ["disabled", "level"])
@@ -373,7 +376,7 @@ def test_model_provider_candidate_and_restart(pack, sessions, capsys, monkeypatc
     assert "Orchard: not tested, limit not recognised, picture" in after
     assert sum(line.startswith("Maker ") for line in after) == 1
     assert "models/models.yaml: shared list present" in after
-    assert [line for line in after if "read by a later release" in line] == ["models/search: read by a later release"]
+    assert not any("read by a later release" in line for line in after)
     assert "harbor" not in service.model_providers.providers
     reset_configured_service_catalog()
     restarted = build(sessions, pack)
@@ -395,3 +398,31 @@ def test_unreadable_check_without_connections(pack, sessions, capsys, monkeypatc
         assert report["state"] == "unreadable"
         assert report["verdict"] == "attention"
         assert report["orphans"] == []
+
+
+def test_search_catalogue_in_current_and_candidate_pack(pack, sessions, capsys, caplog, monkeypatch):
+    from test_search_catalog import write
+
+    service = build(sessions, pack)
+    monkeypatch.setattr(cli, "_load_service", lambda: service)
+    monkeypatch.setattr(cli, "_OPERATOR_DIRECTORY", pack.parent)
+    path = write(pack, picture="coast.png")
+    path.with_suffix(".png").write_bytes((pack / "models/providers/harbor.png").read_bytes())
+    write(pack, "bad", id="bad", check={"address": "sensitive-input", "key_in": "bearer"})
+    assert cli.main(["pack"]) == 0
+    active = json.loads(capsys.readouterr().out)["pack"]["searches"]
+    assert len(active) == 9
+    assert all("not tested, limit not recognised, no picture" in line for line in active)
+    assert cli.main(["pack", "--candidate", str(pack)]) == 0
+    candidate = json.loads(capsys.readouterr().out)["pack"]
+    assert candidate["verdict"] == "attention"
+    lines = candidate["searches"]
+    assert lines == [*active, "Coast: tested 2025-08-09, limit recognised, picture", "models/search/bad.json: check: invalid search field"]
+    assert service.pack()["searches"] == active
+    reset_configured_service_catalog()
+    restarted = build(sessions, pack)
+    with caplog.at_level(logging.WARNING):
+        restarted.startup()
+    assert restarted.pack()["searches"] == lines
+    assert lines[-1] in caplog.text
+    assert "sensitive-input" not in caplog.text + str(candidate)

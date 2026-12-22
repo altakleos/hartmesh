@@ -13,14 +13,15 @@ import json
 import threading
 from time import time
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.gateway.deps import require_admin_user
 from app.gateway.provider_keys import company, model_choices, model_overview
-from app.gateway.routers import model_states
+from app.gateway.routers import model_states, web_search
 from app.gateway.routers.auth import require_session_source
 from deerflow.persistence.engine import get_session_factory
+from deerflow.utils.file_io import await_drained
 
 PREFIX = "/api/ai-models"
 ERRORS = {
@@ -102,15 +103,55 @@ async def choose_default(request: Request, actor=Depends(_admin)):
     return await model_choices.choose_default(_sessions(), _name(data["name"]), actor, seen=seen, company_pays=pays)
 
 
+def _with_search_attention(request, view):
+    service = getattr(request.app.state, "search_service", None)
+    if service and service.needs_attention():
+        view["asks_for_administrator"] = True
+    return view
+
+
 @router.get("")
 async def overview(request: Request):
     service = getattr(request.app.state, "connection_service", None)
-    return await model_overview.read(_sessions(), getattr(service, "model_providers", None))
+    return _with_search_attention(request, await model_overview.read(_sessions(), getattr(service, "model_providers", None)))
 
 
 @router.get("/summary")
-async def summary():
-    return (await model_overview.snapshot(_sessions())).summary()
+async def summary(request: Request):
+    return _with_search_attention(request, (await model_overview.snapshot(_sessions())).summary())
+
+
+@router.get("/web-search")
+async def describe_search(request: Request):
+    with web_search.service(request) as service:
+        return web_search.public_view(await service.describe())
+
+
+@router.post("/web-search")
+async def change_search(request: Request, actor=Depends(_admin)):
+    required = {"action", "id", "version"}
+    try:
+        data = await _body(request, required | {"key"}, required)
+    except HTTPException:
+        web_search.reject("invalid")
+    action, identifier, version, key = web_search.change_fields(data)
+    with web_search.service(request) as service:
+        view = await await_drained(service.change(actor, action, identifier, version, key=key))
+        return web_search.public_view(view)
+
+
+@router.get("/web-search/pictures/{slug}")
+async def search_picture(request: Request, slug: str):
+    from deerflow.mcp.service_pack import read_pack_picture
+
+    if not web_search.valid_slug(slug):
+        web_search.reject("missing", 404)
+    with web_search.service(request) as service:
+        picture = await service.picture(slug)
+        data = await asyncio.to_thread(read_pack_picture, picture) if picture else None
+    if not data:
+        web_search.reject("missing", 404)
+    return Response(content=data, media_type=picture.media_type, headers={"X-Content-Type-Options": "nosniff"})
 
 
 _running: set[str] = set()
@@ -127,7 +168,7 @@ async def check_notice(request: Request):
             refuse("busy", 429)
         _running.add(notice_id)
     try:
-        return await _check(sessions, notice_id)
+        return _with_search_attention(request, await _check(sessions, notice_id))
     finally:
         with _lock:
             _running.remove(notice_id)

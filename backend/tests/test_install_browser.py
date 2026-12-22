@@ -99,6 +99,7 @@ exit "$found"
 
 def _run(tmp_path, *command, failures=0, attempts=None, stall=False, holder=None, **settings):
     counter = tmp_path / "tries"
+    mirrors = tmp_path / "apt-mirrors.txt"
     sources = tmp_path / "sources.list.d"
     # Root owns the real lists, so the rename goes through sudo. This stand-in records the call.
     sudo = tmp_path / "sudo"
@@ -109,6 +110,8 @@ def _run(tmp_path, *command, failures=0, attempts=None, stall=False, holder=None
     fake.write_text(
         "#!/usr/bin/env bash\n"
         f'n=$(( $(cat "{counter}" 2>/dev/null || echo 0) + 1 ))\necho "$n" > "{counter}"\necho "args: $*"\n'
+        # The mirror list as each try finds it.
+        f'[ ! -e "{mirrors}" ] || cp "{mirrors}" "{tmp_path}/mirrors.$n"\n'
         f'for list in "{sources}"/microsoft-prod.list "{sources}"/microsoft.sources; do [ ! -e "$list" ] || exit 99; done\n'
         + (
             f'if [ "$n" -eq 1 ]; then {HOLDER[holder].format(flock=shutil.which("flock"), lock=tmp_path / "lock", sleep=shutil.which("sleep"))}\n'
@@ -119,12 +122,12 @@ def _run(tmp_path, *command, failures=0, attempts=None, stall=False, holder=None
             if holder
             else ""
         )
-        + (f'[ "$n" -gt 1 ] || exec "{shutil.which("sleep")}" 30\n' if stall else "")
+        + (f'[ "$n" -gt {int(stall)} ] || exec "{shutil.which("sleep")}" 30\n' if stall else "")
         + f'[ "$n" -gt {failures} ] || exit 100\n',
         encoding="utf-8",
     )
     fake.chmod(0o755)
-    env = _env(INSTALL_BROWSER_APT_SOURCES=str(sources), INSTALL_BROWSER_SUDO=str(sudo), INSTALL_BROWSER_PAUSE="0")
+    env = _env(INSTALL_BROWSER_APT_SOURCES=str(sources), INSTALL_BROWSER_SUDO=str(sudo), INSTALL_BROWSER_PAUSE="0", INSTALL_BROWSER_RUNNER_MIRRORS=str(mirrors), INSTALL_BROWSER_CURL=str(tmp_path / "no-curl"))
     if attempts is not None:
         env["INSTALL_BROWSER_ATTEMPTS"] = str(attempts)
     env |= settings
@@ -298,7 +301,7 @@ def test_a_developer_machine_that_asks_for_a_limit_is_not_asked_to_stop_anything
     assert result.returncode == 0 and tries == 2 and not (tmp_path / "sudo.log").exists()
 
 
-def test_each_try_on_a_runner_is_limited_to_six_minutes_and_killed_thirty_seconds_later(tmp_path):
+def test_each_try_on_a_runner_is_limited_to_four_minutes_and_killed_thirty_seconds_later(tmp_path):
     # A timeout that records its settings, then runs the install.
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -306,7 +309,217 @@ def test_each_try_on_a_runner_is_limited_to_six_minutes_and_killed_thirty_second
     (bin_dir / "timeout").chmod(0o755)
     result, tries = _run(tmp_path, failures=1, GITHUB_ACTIONS="true", PATH=f"{bin_dir}:{os.environ['PATH']}")
     assert result.returncode == 0 and tries == 2, result.stdout + result.stderr
-    assert (tmp_path / "limits").read_text().splitlines() == ["-k 30 360"] * 2
+    assert (tmp_path / "limits").read_text().splitlines() == ["-k 30 240"] * 2
+
+
+AZURE = "http://azure.archive.ubuntu.com/ubuntu/"
+ARCHIVE = "https://archive.ubuntu.com/ubuntu/"
+SECURITY = "https://security.ubuntu.com/ubuntu/"
+EC2 = "http://us-east-2.ec2.archive.ubuntu.com/ubuntu/"
+US = "http://us.archive.ubuntu.com/ubuntu/"
+
+
+def _list(*mirrors):
+    return "".join(f"{uri}\tpriority:{n}\n" for n, uri in enumerate(mirrors, 1))
+
+
+# The mirror list of the GitHub runner images (ubuntu-24.04 and ubuntu-26.04 are set up by one script).
+IMAGE_LIST = _list(AZURE, ARCHIVE, SECURITY)
+
+
+def _mirrors(tmp_path, text=IMAGE_LIST):
+    mirrors = tmp_path / "apt-mirrors.txt"
+    mirrors.write_text(text, encoding="utf-8")
+    return mirrors
+
+
+def _curl(tmp_path, speeds, together=0):
+    """A curl that reports a speed for each mirror, in bytes a second.
+
+    A speed with an exit status is (speed, status); a mirror that is not named refuses the connection.
+    With ``together``, a mirror after the first answers only once that many are being asked at once.
+    """
+    cases = ""
+    for uri, speed in speeds.items():
+        speed, status = speed if isinstance(speed, tuple) else (speed, 0)
+        cases += f'  "{uri}"dists/*) printf "%s" "{speed}"; status={status} ;;\n'
+    wait = (
+        f'if [[ "$url" != "{AZURE}"* ]]; then : > "{tmp_path}/asked.$$"\n'
+        f'  for _ in $(seq 1 100); do [ "$(ls "{tmp_path}"/asked.* | wc -l)" -ge {together} ] && break; sleep 0.05; done\n'
+        f'  [ "$(ls "{tmp_path}"/asked.* | wc -l)" -ge {together} ] || exit 7\nfi\n'
+        if together
+        else ""
+    )
+    curl = tmp_path / "curl"
+    curl.write_text(
+        f'#!/usr/bin/env bash\necho "$*" >> "{tmp_path / "curl.log"}"\nurl="${{@: -1}}"\n{wait}status=7\ncase "$url" in\n{cases}esac\nexit "$status"\n',
+        encoding="utf-8",
+    )
+    curl.chmod(0o755)
+    return str(curl)
+
+
+def _asked(tmp_path):
+    log = tmp_path / "curl.log"
+    return [line.split()[-1].split("dists/")[0] for line in log.read_text().splitlines()] if log.exists() else []
+
+
+def _measured(tmp_path, speeds, text=IMAGE_LIST, together=0, **settings):
+    """A run on a runner whose install passes at once, with the mirrors giving these speeds."""
+    mirrors = _mirrors(tmp_path, text)
+    result, tries = _run(tmp_path, GITHUB_ACTIONS="true", INSTALL_BROWSER_CURL=_curl(tmp_path, speeds, together), **settings)
+    assert result.returncode == 0 and tries == 1, result.stdout + result.stderr
+    return result.stdout, mirrors.read_text()
+
+
+def test_a_healthy_first_mirror_is_the_only_one_measured(tmp_path):
+    output, after = _measured(tmp_path, {AZURE: "11200000"})
+    assert after == IMAGE_LIST and _asked(tmp_path) == [AZURE]
+    assert "Ubuntu mirrors: azure.archive.ubuntu.com 11.20 MB/s; using it" in output and "::warning" not in output
+    # A few megabytes of a large index, for five seconds at most.
+    (call,) = (tmp_path / "curl.log").read_text().splitlines()
+    assert "-r 0-4194303" in call and "--max-time 5" in call and call.endswith("/Contents-amd64.gz")
+
+
+def test_a_slow_first_mirror_gives_way_to_the_fastest_before_the_first_try(tmp_path):
+    output, after = _measured(tmp_path, {AZURE: "90000", ARCHIVE: "400000", EC2: "10100000", US: "3800000"}, together=3)
+    # The fastest first, two behind it, the slow one gone, security last.
+    assert after == (tmp_path / "mirrors.1").read_text() == _list(EC2, US, ARCHIVE, SECURITY)
+    assert sorted(_asked(tmp_path)) == sorted([AZURE, ARCHIVE, EC2, US])
+    assert (
+        "::warning title=Ubuntu mirror left::Ubuntu mirrors: azure.archive.ubuntu.com 0.09 MB/s, archive.ubuntu.com 0.40 MB/s, "
+        "us-east-2.ec2.archive.ubuntu.com 10.10 MB/s, us.archive.ubuntu.com 3.80 MB/s; blacklisted azure.archive.ubuntu.com for this job; "
+        "using us-east-2.ec2.archive.ubuntu.com"
+    ) in output
+
+
+def test_a_listed_mirror_that_could_not_be_measured_stays_behind_the_fastest(tmp_path):
+    _, after = _measured(tmp_path, {AZURE: "90000", EC2: "10100000"})
+    assert after == _list(EC2, ARCHIVE, SECURITY)
+
+
+def test_when_all_are_slow_the_fastest_is_used_and_said_to_be(tmp_path):
+    output, after = _measured(tmp_path, {AZURE: "90000", ARCHIVE: "400000", EC2: "200000", US: "100000"})
+    assert after == _list(ARCHIVE, EC2, US, SECURITY)
+    assert "all are under 2.00 MB/s; using archive.ubuntu.com" in output
+
+
+def test_a_slow_first_mirror_is_never_replaced_by_a_slower_one(tmp_path):
+    output, after = _measured(tmp_path, {AZURE: "900000", ARCHIVE: "4000", EC2: "200000", US: "900000"})
+    assert after == IMAGE_LIST
+    assert "none of the others is better, using azure.archive.ubuntu.com" in output
+
+
+def test_a_mirror_that_sends_nothing_in_time_is_slow(tmp_path):
+    # curl exits 28 when its time is up, with what it measured.
+    _, after = _measured(tmp_path, {AZURE: ("0", 28), ARCHIVE: ("400000.500", 28)})
+    assert after == _list(ARCHIVE, SECURITY)
+
+
+@pytest.mark.parametrize(
+    "speeds",
+    [{}, {AZURE: ("0", 22), ARCHIVE: "9000000"}, {AZURE: "not a number", ARCHIVE: "9000000"}, {AZURE: "90000"}],
+    ids=["nothing answers", "first refused", "no number", "only the slow one answers"],
+)
+def test_a_failed_measurement_changes_nothing(tmp_path, speeds):
+    output, after = _measured(tmp_path, speeds)
+    assert after == IMAGE_LIST and "Ubuntu mirror left" not in output
+
+
+def test_without_curl_nothing_changes(tmp_path):
+    mirrors = _mirrors(tmp_path)
+    result, tries = _run(tmp_path, GITHUB_ACTIONS="true")
+    assert result.returncode == 0 and tries == 1 and mirrors.read_text() == IMAGE_LIST, result.stdout + result.stderr
+    assert "Ubuntu mirrors not measured: nothing could be fetched from azure.archive.ubuntu.com" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "# nothing listed\n", "<html>not a list</html>\n" + IMAGE_LIST, f"{AZURE}\n{ARCHIVE}\n", _list(SECURITY)],
+    ids=["empty", "comments only", "another format", "no priorities", "security only"],
+)
+def test_a_list_that_is_not_as_expected_is_not_measured(tmp_path, text):
+    output, after = _measured(tmp_path, {AZURE: "90000", ARCHIVE: "9000000"}, text=text)
+    assert after == text and _asked(tmp_path) == [] and "Ubuntu mirrors not measured:" in output
+
+
+def test_security_is_never_measured_or_chosen(tmp_path):
+    _, after = _measured(tmp_path, {AZURE: "90000", SECURITY: "99000000"})
+    assert after == IMAGE_LIST and SECURITY not in _asked(tmp_path)
+
+
+def test_the_best_priority_is_the_lowest_number_wherever_its_line_is(tmp_path):
+    text = f"# priority:1 is tried first\n{SECURITY}\tpriority:3\n{ARCHIVE}\tpriority:2\n{AZURE}\tpriority:1\n"
+    _, after = _measured(tmp_path, {AZURE: "90000", ARCHIVE: "9000000"}, text=text)
+    assert after == _list(ARCHIVE, SECURITY)
+
+
+def test_a_developer_machine_measures_and_changes_nothing(tmp_path):
+    mirrors = _mirrors(tmp_path)
+    result, tries = _run(tmp_path, INSTALL_BROWSER_CURL=_curl(tmp_path, {AZURE: "90000", ARCHIVE: "9000000"}))
+    assert result.returncode == 0 and tries == 1 and mirrors.read_text() == IMAGE_LIST
+    assert _asked(tmp_path) == [] and "mirror" not in result.stdout
+
+
+def test_a_list_that_cannot_be_changed_leaves_the_install_to_run(tmp_path):
+    refusing = tmp_path / "bin"
+    refusing.mkdir()
+    (refusing / "tee").write_text("#!/usr/bin/env bash\nexit 4\n", encoding="utf-8")
+    (refusing / "tee").chmod(0o755)
+    output, after = _measured(tmp_path, {AZURE: "90000", ARCHIVE: "9000000"}, PATH=f"{refusing}:{os.environ['PATH']}")
+    assert after == IMAGE_LIST and "cannot be changed" in output
+
+
+def _slow(tmp_path, stall=1, speeds=None, **settings):
+    """A run whose first tries are stopped for time. Without speeds there is no curl."""
+    curl = {} if speeds is None else {"INSTALL_BROWSER_CURL": _curl(tmp_path, speeds)}
+    return _run(tmp_path, stall=stall, **_recovery(tmp_path, **({"INSTALL_BROWSER_APT_MIRRORS": str(tmp_path / "apt-mirrors.txt")} | curl | settings)))
+
+
+def test_a_stopped_try_leaves_its_mirror_though_it_measured_well(tmp_path):
+    mirrors = _mirrors(tmp_path)
+    result, tries = _slow(tmp_path, speeds={AZURE: "11000000", ARCHIVE: "500000", EC2: "10000000"})
+    assert result.returncode == 0 and tries == 2, result.stdout + result.stderr
+    assert (tmp_path / "mirrors.1").read_text() == IMAGE_LIST
+    assert (tmp_path / "mirrors.2").read_text() == mirrors.read_text() == _list(EC2, ARCHIVE, SECURITY)
+    assert "blacklisted azure.archive.ubuntu.com for this job; using us-east-2.ec2.archive.ubuntu.com" in result.stdout
+    # Root owns the list, so it is changed through sudo.
+    assert f"tee {mirrors}" in (tmp_path / "sudo.log").read_text().splitlines()
+
+
+def test_a_stopped_try_keeps_its_mirror_when_the_others_are_slow_and_slower(tmp_path):
+    mirrors = _mirrors(tmp_path)
+    result, tries = _slow(tmp_path, speeds={AZURE: "11000000", ARCHIVE: "500000"})
+    assert result.returncode == 0 and tries == 2 and mirrors.read_text() == IMAGE_LIST, result.stdout + result.stderr
+
+
+def test_a_mirror_that_was_left_is_not_taken_again(tmp_path):
+    mirrors = _mirrors(tmp_path)
+    result, tries = _slow(tmp_path, stall=2, speeds={AZURE: "11000000", ARCHIVE: "3000000", EC2: "10000000"})
+    assert result.returncode == 0 and tries == 3, result.stdout + result.stderr
+    assert (tmp_path / "mirrors.3").read_text() == mirrors.read_text() == _list(ARCHIVE, SECURITY)
+
+
+def test_without_a_measurement_a_stopped_try_goes_on_to_the_next_listed_mirror_and_keeps_the_last(tmp_path):
+    _mirrors(tmp_path)
+    result, tries = _slow(tmp_path, stall=2)
+    assert result.returncode == 0 and tries == 3, result.stdout + result.stderr
+    assert (tmp_path / "mirrors.2").read_text() == (tmp_path / "mirrors.3").read_text() == _list(ARCHIVE, SECURITY)
+    assert result.stdout.count("::warning title=Ubuntu mirror left::") == 1
+
+
+def test_a_stopped_try_without_a_list_is_still_tried_again(tmp_path):
+    result, tries = _slow(tmp_path)
+    assert result.returncode == 0 and tries == 2, result.stdout + result.stderr
+    assert "::warning title=Ubuntu mirror kept::" in result.stdout and not (tmp_path / "apt-mirrors.txt").exists()
+
+
+def test_a_try_that_fails_on_its_own_keeps_the_mirrors(tmp_path):
+    # A refused package source (403) ends the try by itself; apt already goes past a mirror that fails.
+    mirrors = _mirrors(tmp_path)
+    result, tries = _run(tmp_path, failures=2, GITHUB_ACTIONS="true", INSTALL_BROWSER_CURL=_curl(tmp_path, {AZURE: "11000000"}), **_recovery(tmp_path))
+    assert result.returncode == 0 and tries == 3, result.stdout + result.stderr
+    assert mirrors.read_text() == IMAGE_LIST and _asked(tmp_path) == [AZURE]
 
 
 @pytest.mark.parametrize(

@@ -65,7 +65,7 @@ from deerflow.config.title_config import TitleConfig, load_title_config_from_dic
 from deerflow.config.token_budget_config import TokenBudgetConfig
 from deerflow.config.token_usage_config import TokenUsageConfig
 from deerflow.config.tool_artifact_config import ToolArtifactConfig
-from deerflow.config.tool_config import ToolConfig, ToolGroupConfig
+from deerflow.config.tool_config import ToolConfig, ToolGroupConfig, builtin_search_settings
 from deerflow.config.tool_output_config import ToolOutputConfig
 from deerflow.config.tool_progress_config import ToolProgressConfig
 from deerflow.config.tool_search_config import ToolSearchConfig, load_tool_search_config_from_dict
@@ -325,6 +325,7 @@ class AppConfig(BaseModel):
         ),
     )
     tools: list[ToolConfig] = Field(default_factory=list, description="Available tools")
+    builtin_search_tools: list[ToolConfig] = Field(default_factory=list, repr=False, description="Original keyless settings before search selection")
     tool_groups: list[ToolGroupConfig] = Field(default_factory=list, description="Available tool groups")
     skills: SkillsConfig = Field(default_factory=SkillsConfig, description="Skills configuration")
     skill_scan: SkillScanConfig = Field(default_factory=SkillScanConfig, description="Native deterministic skill safety scanning configuration")
@@ -962,6 +963,13 @@ class AppConfig(BaseModel):
         """The name of the default row, the first of ``models``; None with no row offered."""
         facts = self.default_facts()
         return facts.name if facts is not None else None
+
+    def get_builtin_search_tool(self, name: str) -> ToolConfig | None:
+        """Look up a preserved search independently of the configured provider."""
+        for tool in self.builtin_search_tools:
+            if tool.name == name and (settings := builtin_search_settings(tool.model_dump())):
+                return ToolConfig.model_validate(settings)
+        return None
 
     def get_tool_config(self, name: str) -> ToolConfig | None:
         """Get the tool config by name.

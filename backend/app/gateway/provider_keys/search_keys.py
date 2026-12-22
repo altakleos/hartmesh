@@ -1,5 +1,6 @@
 """Company web search settings. A search and a model never share a key."""
 
+import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
@@ -28,6 +29,14 @@ class Snapshot:
     choice: Choice | None
     keys: tuple[CompanySearchKey, ...] = field(repr=False)
 
+    event: SearchChange | None = field(default=None, repr=False)
+
+
+def destination(entry):
+    # The probe endpoint alone does not identify the adapter making requests.
+    primary = next(tool.use for tool in entry.tools if tool.name == "web_search")
+    return json.dumps([entry.check.address, entry.check.key_in, primary], separators=(",", ":"))
+
 
 async def _latest(db):
     return await db.scalar(select(SearchChange).order_by(SearchChange.sequence.desc()).limit(1))
@@ -41,7 +50,7 @@ async def _read(db):
         rows = tuple(await db.scalars(select(CompanySearchKey).order_by(CompanySearchKey.sequence).execution_options(populate_existing=True)))
         if last is await _latest(db):
             choice = Choice(last.provider, last.source) if last and last.source else None
-            return Snapshot(last.sequence if last else 0, choice, rows)
+            return Snapshot(last.sequence if last else 0, choice, rows, last)
     raise company.Conflict("changed")
 
 

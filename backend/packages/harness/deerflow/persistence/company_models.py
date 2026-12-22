@@ -63,6 +63,18 @@ class SearchChange(Base):
     source: Mapped[str | None] = mapped_column(sa.String(16))
 
 
+class SearchHealth(Base):
+    """Only failures confirmed by an independent search are retained."""
+
+    __tablename__ = "web_search_health"
+    source: Mapped[str] = mapped_column(sa.String(128), primary_key=True)
+    generation: Mapped[str] = mapped_column(sa.String(128))
+    kind: Mapped[str] = mapped_column(sa.String(24))
+    since: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    checked: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    wait: Mapped[int]
+
+
 class CompanyMovedModel(Base):
     """A saved model the move wrote, by name and revision: a later start only takes it out of the file."""
 

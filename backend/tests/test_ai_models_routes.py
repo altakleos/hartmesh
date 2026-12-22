@@ -761,3 +761,15 @@ def test_replacement_refreshes_explicit_endpoint_in_imported_model(admin, monkey
     first.address = "https://changed.example/v1"
     assert last(admin.put(f"{KEYS}/{key_id}", json={"key": "new-secret"}))["replaced"]
     assert get_app_config().address_of("from-backup") == first.address
+
+
+def test_search_attention_is_for_administrator_navigation_only(admin, app):
+    app.state.search_service = SimpleNamespace(needs_attention=lambda: True)
+    for path in ("", "/summary"):
+        view = overview(admin, path)
+        assert view["asks_for_administrator"] is True
+        assert view["notices"] == []
+    assert "ai_models_attention" not in _person(app).get("/api/features").json()
+    assert admin.get("/api/features").json()["ai_models_attention"] is True
+    app.state.search_service = SimpleNamespace(needs_attention=lambda: False)
+    assert admin.get("/api/features").json()["ai_models_attention"] is False

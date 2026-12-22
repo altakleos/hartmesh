@@ -17,7 +17,7 @@ from deerflow.config.company_keys import ROW_REF, KeyRef
 from deerflow.config.managed_models import NO_KEY, ManagedModelStore
 from deerflow.config.model_lists import provider_stamp, unread_fallbacks
 from deerflow.config.model_provider_catalog import load_providers
-from deerflow.persistence.company_models import CompanyModelEvent, CompanyModelKey, CompanyMovedModel
+from deerflow.persistence.company_models import CompanyKey, CompanyModelEvent, CompanyModelKey, CompanyMovedModel
 from deerflow.persistence.provider_keys import ProviderKeyRow
 
 
@@ -160,8 +160,9 @@ def _company_report(profile, pack):
     service = _load_service()
     try:
         with service.store.transaction() as session:
-            rows = list(session.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)))
-            closed_settings, closed_places = shut(rows, wrapper)
+            company_rows = list(session.scalars(select(CompanyKey).order_by(CompanyKey.sequence)))
+            closed_settings, closed_places = shut(company_rows, wrapper)
+            rows = [row for row in company_rows if isinstance(row, CompanyModelKey)]
             for row in rows:
                 where = (row.provider or row.address) + (f" ({row.setting})" if row.setting else "")
                 if company.address_changed(row, providers):

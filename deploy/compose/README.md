@@ -5360,6 +5360,11 @@ that: its counters are in Redis (§ "Login lockout").
 
 ## Search catalogue
 
+In `cn pack`, the `searches` section lists the test date, limit detection
+and picture availability for each entry. A rejected file produces a diagnostic
+and sets the pack verdict to `attention`. Inspect a proposed directory with
+`cn pack --candidate /srv/hartmesh/operator/product.next` before restarting.
+
 The bundled descriptions in `backend/packages/harness/deerflow/config/searches/`
 follow the same order as the YAML fragments in `providers/tools/`. The catalogue
 reader accepts additional descriptions in `models/search/` inside a pack.
