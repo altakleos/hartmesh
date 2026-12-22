@@ -101,6 +101,12 @@ def scheduled_notice_observer(session_factory, config):
 
 async def _enqueue_scheduled_notice(session, task, occurrence, previous, *, config, outbox):
     """Borrow the task writer so acknowledgement, outcomes and queueing serialize."""
+    from app.telegram_bots.links import TelegramPaused, require_telegram
+
+    try:
+        await require_telegram(session)
+    except TelegramPaused:
+        return
     previous = previous or {}
     notice = task.web_notice
     pause = notice.get("pause")

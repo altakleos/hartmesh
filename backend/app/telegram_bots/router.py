@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictBool
 from sqlalchemy import func, select
 from telegram.error import InvalidToken, TelegramError
 
@@ -30,7 +30,7 @@ from app.gateway.authz import get_auth_context, resolve_route_permissions_for_re
 from app.gateway.deps import get_current_user_from_request, require_admin_user
 from app.telegram_bots.config import load_config, section_present
 from app.telegram_bots.deployment import GuardRefused
-from app.telegram_bots.links import CONNECT_CODES_MAX, AgentLinked, BotLinked, BotLinkRepository, LimitDeployment, LimitPerson, TooManyCodes
+from app.telegram_bots.links import CONNECT_CODES_MAX, AgentLinked, BotLinked, BotLinkRepository, LimitDeployment, LimitPerson, TelegramPaused, TooManyCodes
 from app.telegram_bots.token_pattern import TOKEN_IN_TEXT
 from app.telegram_bots.voice import resolve_transcriber, voice_rows
 from deerflow.config import get_app_config
@@ -100,6 +100,8 @@ class _RefusingRoute(APIRoute):
                 return await original(request)
             except RequestValidationError:
                 refusal = Refusal("invalid-request")
+            except TelegramPaused:
+                refusal = Refusal("telegram-off")
             except Refusal as raised:
                 refusal = raised
             status, detail = _REFUSALS[refusal.reason]
@@ -128,6 +130,8 @@ def telegram_feature(app, config):
         transcriber = resolve_transcriber(settings, models=voice_rows(config))
         provider = getattr(transcriber, "provider", None)
         reason = app.state.telegram_bots.reason()
+        if reason is None and getattr(app.state.telegram_bots, "paused", False) is True:
+            reason = "off"
         return TelegramFeature(enabled=settings.enabled, bots="ready" if reason is None else "unavailable", reason=reason, voice="available" if provider else "unavailable", voice_provider=provider)
     except Exception as error:
         logger.warning("telegram_bots feature_unavailable error=%s", type(error).__name__)
@@ -171,12 +175,21 @@ def _links(request: Request) -> BotLinkRepository:
     return BotLinkRepository(sessions, ChannelConnectionRepository(sessions), _config(request))
 
 
+async def _switch(request: Request):
+    from deerflow.persistence.channel_runtime_configs.switches import current
+
+    sessions = getattr(_supervisor(request), "session_factory", None)
+    return (await current(sessions)).get("telegram") if sessions is not None else None
+
+
 async def _live(request: Request, *, first_link=False):
     """Routes that need Telegram refuse with the deployment's reason."""
     supervisor = _supervisor(request)
     reason = "telegram-off" if supervisor is None else supervisor.reason()
     if reason is not None:
         raise Refusal("telegram-off" if reason == "off" else reason)
+    if (state := await _switch(request)) and not state.switched_on:
+        raise Refusal("telegram-off")
     if not first_link and getattr(supervisor, "awaiting_first_link", False):
         state = await supervisor.copy_guard.first_link_state()
         if state is None:
@@ -467,7 +480,9 @@ async def list_bots(request: Request, owner: str = Depends(_caller)) -> dict:
         links = None  # No database: nothing is kept, and the answer says so.
     rows = await links.list_for_owner(owner) if links is not None else []
     policies = await _visible_instance_settings(request, owner, links) if links is not None else []
+    switch = await _switch(request)
     return {
+        "switched_on": switch is None or switch.switched_on,
         "bots": [await _bot(request, row) for row in rows],
         "limits": {"per_person": config.max_bots_per_person, "used": len(rows)},
         "settings": _settings(await links.settings.get(owner)) if links is not None else None,
@@ -657,6 +672,32 @@ async def write_settings(request: Request, change: _SettingsChange, owner: str =
     return _settings(saved)
 
 
+class SwitchChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    switched_on: StrictBool
+
+
+@router.put("/admin/switch")
+async def switch_bots(request: Request, change: SwitchChange, _owner: str = Depends(_caller)) -> dict:
+    from deerflow.persistence.channel_runtime_configs.switches import set_switch
+
+    actor = await require_admin_user(request, detail="Only administrators may change Telegram availability.")
+    supervisor = _supervisor(request)
+    if supervisor is None or supervisor.session_factory is None or supervisor.reason() == "off":
+        raise Refusal("telegram-off")
+
+    async def apply():
+        state = await set_switch(supervisor.session_factory, "telegram", change.switched_on, str(actor.id))
+        try:
+            await supervisor.refresh_switch()
+        except Exception as error:
+            # Stored already: the next read, seconds from now, follows it.
+            logger.warning("telegram_bots company_switch_deferred error=%s", type(error).__name__)
+        return {"switched_on": state is None or state.switched_on}
+
+    return await await_drained(apply())
+
+
 @router.get("/admin/summary")
 async def admin_summary(request: Request, _owner: str = Depends(_caller)) -> dict:
     await require_admin_user(request, detail="Telegram counts are for administrators.")
@@ -671,7 +712,12 @@ async def admin_summary(request: Request, _owner: str = Depends(_caller)) -> dic
         held = sum(row.state == "held" for row in rows)
         failing = sum(row.state != "held" and row.health != "ok" for row in rows)
         counts = {"bots": len(rows), "people": len({row.owner_user_id for row in rows}), "polling": 0, "failing": failing, "held": held}
+    switch = await _switch(request)
+    if switch and not switch.switched_on:
+        counts = {**counts, "polling": 0}
     return {
+        "switched_on": switch is None or switch.switched_on,
+        **({"switched_by": switch.actor, "switched_at": switch.changed_at} if switch else {}),
         "enabled": settings.enabled,
         "reason": None if feature is None else feature.reason,
         **{name: counts[name] for name in ("bots", "people", "polling", "failing", "held")},
@@ -824,7 +870,7 @@ async def replace_token(link_id: str, request: Request, owner: str = Depends(_ca
         if successor.id != receipt["old_link_id"] and successor.state == "waiting_connect":
             try:
                 answer["connect"] = _connect(await links.mint_code(successor))
-            except (TooManyCodes, ValueError):
+            except (TelegramPaused, TooManyCodes, ValueError):
                 pass  # The replacement stands; route 5 obtains its address.
         return answer
 
@@ -854,14 +900,19 @@ async def disconnect(link_id: str, request: Request, owner: str = Depends(_calle
     if link.state not in {"connected", "blocked"}:
         raise Refusal("not-connected")
     links = _links(request)
-    if await links.codes_waiting(owner, except_link_id=link.id) >= CONNECT_CODES_MAX:
+    state = await _switch(request)
+    paused = state is not None and not state.switched_on
+    if not paused and await links.codes_waiting(owner, except_link_id=link.id) >= CONNECT_CODES_MAX:
         raise Refusal("too-many-codes")
     link = await links.unbind(link, actor_id=owner)
-    fresh = await links.mint_code(link)
+    try:
+        fresh = None if paused else await links.mint_code(link)
+    except TelegramPaused:
+        fresh = None
     supervisor = _supervisor(request)
     if supervisor is not None:
         supervisor.reconcile_soon()
-    return {"bot": await _bot(request, await links.get(link.id) or link), "connect": _connect(fresh)}
+    return {"bot": await _bot(request, await links.get(link.id) or link), "connect": _connect(fresh) if fresh else None}
 
 
 @router.post("/{link_id}/acknowledge-conflict")

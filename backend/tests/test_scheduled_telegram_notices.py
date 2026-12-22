@@ -305,3 +305,16 @@ async def test_a_queued_notice_without_a_due_time_does_not_invent_one():
     assert message.splitlines()[0] == 'Did not finish: "Morning summary"'
     assert "It was due at" not in message
     assert "Scheduled tasks in Example on the web" in message
+
+
+async def test_scheduled_failure_while_paused_only_reaches_the_web(repositories):
+    from deerflow.persistence.channel_runtime_configs.switches import set_switch
+
+    sessions, tasks, runs = repositories
+    store = install(repositories)
+    await connected_bot(store)
+    await create_task(tasks)
+    await set_switch(sessions, "telegram", False, "admin")
+    await finish(tasks, runs, "paused", offset=1, status="failed")
+    assert len(await tasks.list_web_notices("user-1")) == 1
+    assert not await notices(store)

@@ -452,3 +452,99 @@ async def test_slack_direct_binding_with_and_without_directory_access(tmp_path, 
     finally:
         await channel.stop()
         await close_engine()
+
+
+@pytest.mark.asyncio
+async def test_slack_socket_keeps_two_accounts_through_pause_and_rotation(tmp_path, monkeypatch):
+    import slack_sdk.socket_mode
+
+    from app.channels.base import ChannelRefused
+    from app.channels.service import ChannelService
+    from app.channels.store import JsonChannelStore
+    from deerflow.persistence.channel_runtime_configs.switches import set_switch
+
+    class Socket:
+        def __init__(self, **kwargs):
+            self.on_close_listeners = []
+            self.socket_mode_request_listeners = []
+            self.live = False
+
+        def connect(self):
+            self.live = True
+
+        def close(self):
+            self.live = False
+
+        def is_connected(self):
+            return self.live
+
+    async def verify(config):
+        if config["app_token"] == "bad":
+            raise ChannelRefused
+        return "bot", "Example", "wss://example.invalid"
+
+    monkeypatch.setattr(slack_sdk.socket_mode, "SocketModeClient", Socket)
+    monkeypatch.setattr("app.channels.slack.check_sign_in", verify)
+    web = MagicMock()
+    web.users_info.return_value = {"user": {"profile": {"display_name": "Sample"}}}
+    web.team_info.return_value = {"team": {"name": "Example workspace"}}
+    repo = await _make_repo(tmp_path)
+    config = {"enabled": True, "bot_token": "sample", "app_token": "first", "web_client_factory": lambda **kwargs: web}
+    service = ChannelService({"slack": config}, connection_repo=repo, store=JsonChannelStore(tmp_path / "threads"))
+    service.catalog_apps = {"slack"}
+    service._running = True
+
+    async def switch(enabled):
+        state = await set_switch(repo.session_factory, "slack", enabled, "admin", configured=True)
+        await service.refresh_switch("slack")
+        return state.changed_at.timestamp()
+
+    def event(i, stamp):
+        return {"type": "message", "channel": f"D{i}", "channel_type": "im", "user": f"U{i}", "ts": str(stamp), "text": "Question"}
+
+    try:
+        assert await service._start_channel("slack", config)
+        original = service.get_channel("slack")
+        socket = original._socket_client
+        assert socket.is_connected()
+        accounts = {}
+        for i in (1, 2):
+            owner = f"user-{i}"
+            code = str(i) * 24
+            await repo.create_oauth_state(owner_user_id=owner, provider="slack", state=code, expires_at=datetime.now(UTC) + timedelta(minutes=1))
+            assert await original._bind_connection_from_connect_code(event=event(i, i), team_id="T1", code=code)
+            accounts[owner] = await repo.list_connections(owner)
+            assert len(accounts[owner]) == 1
+        paused = await switch(False)
+        assert not socket.is_connected()
+        web.reset_mock()
+        await asyncio.to_thread(original._handle_message_event, event(1, paused), team_id="T1")
+        saved = AsyncMock()
+        assert not await service.configure_channel("slack", dict(config, app_token="bad"), persist=saved)
+        saved.assert_not_awaited()
+        assert await service.configure_channel("slack", dict(config, app_token="replacement"), persist=saved)
+        saved.assert_awaited_once()
+        assert service.get_channel("slack") is None
+        for owner, before in accounts.items():
+            assert await repo.list_connections(owner) == before
+        resumed = await switch(True)
+        async with asyncio.timeout(5):
+            while not service._transport_running("slack"):
+                await asyncio.sleep(0.01)
+        current = service.get_channel("slack")
+        assert current.config["app_token"] == "replacement"
+        await asyncio.to_thread(current._handle_message_event, event(1, paused), team_id="T1")
+        web.reactions_add.assert_not_called()
+        web.chat_postMessage.assert_not_called()
+        assert service.bus.inbound_queue.empty()
+        for i in (1, 2):
+            await asyncio.to_thread(current._handle_message_event, event(i, resumed + i), team_id="T1")
+            inbound = await asyncio.wait_for(service.bus.get_inbound(), 3)
+            assert inbound.owner_user_id == f"user-{i}"
+            assert inbound.connection_id == accounts[inbound.owner_user_id][0]["id"]
+            await service.bus.publish_outbound(OutboundMessage("slack", inbound.chat_id, "thread", f"answer-{i}", metadata=inbound.metadata, connection_id=inbound.connection_id))
+            assert any(call.kwargs["text"] == f"answer-{i}" for call in web.chat_postMessage.call_args_list)
+            service.bus.inbound_task_done()
+    finally:
+        await service.stop()
+        await close_engine()

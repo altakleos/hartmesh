@@ -1432,3 +1432,165 @@ async def test_event_retention_deletes_only_before_400_day_boundary(db, monkeypa
         assert await session.get(TelegramBotLinkEventRow, old_id) is None
         assert await session.get(TelegramBotLinkEventRow, boundary_id) is not None
     await e.supervisor.stop()
+
+
+async def test_company_pause_fences_telegram_and_restarts_without_posting(db, monkeypatch):
+    from app.telegram_bots.links import TelegramPaused
+    from deerflow.persistence.channel_runtime_configs.switches import set_switch
+
+    env = build(db, monkeypatch)
+    link, _ = await credential(db, env.env)
+    await db.links.mint_code(link)
+    await set_switch(db.sessions, "telegram", False, "admin")
+    assert await db.links.codes_waiting(link.owner_user_id) == 0
+    with pytest.raises(TelegramPaused):
+        await db.links.mint_code(link)
+    with pytest.raises(TelegramPaused):
+        await add_link(db, owner="owner-b", bot=link.bot_id + 1)
+    supervisor = env.supervisor
+    await supervisor.check()
+    try:
+        await supervisor.start()
+        assert supervisor.channel(link.id) is None
+        assert not supervisor.send_allowed()
+        assert not env.normal.calls
+        env.normal.enqueue_get_me(bot_id=link.bot_id)
+        env.updates.enqueue("getUpdates", result=[])
+        poll = env.updates.enqueue("getUpdates", result=[], release=asyncio.Event())
+        await set_switch(db.sessions, "telegram", True, "admin")
+        await asyncio.wait_for(supervisor.refresh_switch(), 5)
+        await asyncio.wait_for(poll.started.wait(), 3)
+        assert supervisor.channel(link.id) is not None
+        assert supervisor.send_allowed()
+        await set_switch(db.sessions, "telegram", False, "admin")
+        await supervisor.refresh_switch()
+        assert not supervisor.send_allowed()
+        assert supervisor.channel(link.id) is None
+        assert all(call.endpoint != "sendMessage" for call in env.normal.calls)
+        assert (await db.links.get(link.id)).health == link.health
+    finally:
+        await supervisor.begin_shutdown()
+        await supervisor.stop()
+
+
+async def test_first_bot_wait_observes_pause_on_boot(db, monkeypatch):
+    from deerflow.persistence.channel_runtime_configs.switches import set_switch
+
+    await set_switch(db.sessions, "telegram", False, "admin")
+    env = build(db, monkeypatch)
+    supervisor = env.supervisor
+    supervisor.copy_guard.awaiting_first_link = True
+    supervisor.copy_guard.first_link_state = AsyncMock(return_value=None)
+    try:
+        await supervisor.start()
+        assert supervisor.paused and supervisor.awaiting_first_link
+        assert not env.normal.calls
+    finally:
+        await supervisor.begin_shutdown()
+        await supervisor.stop()
+
+
+async def test_pause_retires_an_unregistered_bot_during_construction(db, monkeypatch):
+    import threading
+
+    from deerflow.persistence.channel_runtime_configs.switches import set_switch
+
+    gate, entered, records = threading.Event(), [], {}
+    gates = {}
+    env = build(db, monkeypatch, factory=per_link_factory(records, construction_gates=gates, construction_entered=entered))
+    link, _ = await credential(db, env.env)
+    gates[link.id] = gate
+    supervisor = env.supervisor
+    startup = asyncio.create_task(supervisor.start())
+    try:
+        async with asyncio.timeout(5):
+            while not entered:
+                await asyncio.sleep(0.01)
+        await set_switch(db.sessions, "telegram", False, "admin")
+        pause = asyncio.create_task(supervisor.refresh_switch())
+        async with asyncio.timeout(5):
+            while not supervisor.paused:
+                await asyncio.sleep(0.01)
+        gate.set()
+        await asyncio.wait_for(asyncio.gather(pause, startup), 5)
+        assert supervisor.channel(link.id) is None
+        assert not records[link.id].updates.calls and not records[link.id].normal.calls
+    finally:
+        gate.set()
+        await supervisor.begin_shutdown()
+        await supervisor.stop()
+
+
+async def test_reply_created_after_resume_still_checks_the_original_message_date(db, monkeypatch):
+    from _telegram_repository_test_support import bind_link
+
+    from deerflow.persistence.channel_runtime_configs.switches import set_switch
+
+    supervisor = build(db, monkeypatch).supervisor
+    link = await bind_link(db, await add_link(db))
+    await set_switch(db.sessions, "telegram", False, "admin")
+    state = await set_switch(db.sessions, "telegram", True, "admin")
+    origin = {"link_id": link.id, "chat_id": link.chat_id, "message_id": 101}
+    item = SimpleNamespace(created_at=state.changed_at, dedupe_key="reply:fixture", payload={"reply_basis": {"publication": {"origins": [origin]}}})
+    try:
+        await supervisor.check()
+        await supervisor.start()
+        assert supervisor.send_allowed()
+        # What the sender asks before each part, the company's pause included.
+        assert await supervisor.sender.eligibility(link, item) == DeliveryEligibility.skip("policy-off")
+    finally:
+        await supervisor.begin_shutdown()
+        await supervisor.stop()
+
+
+async def test_resume_preserves_a_separate_synth_policy_across_two_owners(db, monkeypatch):
+    from _telegram_repository_test_support import bind_link
+
+    from deerflow.persistence.channel_runtime_configs.switches import set_switch
+    from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow
+
+    records = {}
+    env = build(db, monkeypatch, factory=per_link_factory(records))
+    supervisor = env.supervisor
+    bots = []
+    for index, owner in enumerate(("owner-a", "owner-b", "owner-a")):
+        bot = 9_000_000_700 + index
+        link = await add_link(db, owner=owner, bot=bot)
+        token = str(bot) + ":" + secrets.token_urlsafe(30)
+        link = await db.links.store_token(link.id, wrap_token(token_cipher(env.env), bot, token), actor_id=owner)
+        bots.append(await bind_link(db, link, account=7_000_000_001 + index % 2))
+    held = bots[-1]
+    async with db.sessions.begin() as session:
+        row = await session.get(TelegramBotLinkRow, held.id)
+        row.agent_kind = "instance"
+    supervisor.authority.target = AsyncMock(side_effect=lambda link: "policy_off" if link.id == held.id else "ok")
+    supervisor.authority.instance_lifecycle = AsyncMock(return_value=("ok", SimpleNamespace(id=held.agent_ref, name="Example")))
+    await supervisor.check()
+    try:
+        await supervisor.start()
+        active = {bot.id for bot in bots[:2]}
+        assert set(records) == active
+        await set_switch(db.sessions, "telegram", False, "admin")
+        await supervisor.refresh_switch()
+        assert all(supervisor.channel(bot.id) is None for bot in bots)
+        for record in records.values():
+            assert record.normal.closed and record.updates.closed
+            assert all(call.endpoint != "sendMessage" for call in record.normal.calls)
+        records.clear()
+        supervisor._channel_factory = per_link_factory(records, restoring=True)
+        await set_switch(db.sessions, "telegram", True, "admin")
+        await asyncio.wait_for(supervisor.refresh_switch(), 6)
+        async with asyncio.timeout(6):  # the bots start behind the request
+            while set(records) != active or not all(record.updates.calls for record in records.values()):
+                await asyncio.sleep(0.01)
+        assert (await db.links.get(held.id)).health == "policy_off"
+        for bot in bots[:2]:
+            assert supervisor.channel(bot.id) is records[bot.id].channel
+            assert (await db.links.get(bot.id)).connection_id == bot.connection_id
+            # Read and judged one by one: a blind offset=-1 also discards what was written after the resume.
+            first = records[bot.id].updates.calls[0].parameters
+            assert first["timeout"] == 0 and "offset" not in first
+            assert all(call.endpoint != "sendMessage" for call in records[bot.id].normal.calls)
+    finally:
+        await supervisor.begin_shutdown()
+        await supervisor.stop()

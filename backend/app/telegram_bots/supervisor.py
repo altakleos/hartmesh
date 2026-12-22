@@ -13,6 +13,7 @@ import traceback
 from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -31,21 +32,24 @@ from app.telegram_bots.callbacks import CallbackRepository, Prompts
 from app.telegram_bots.capped_download import ManagedHTTPXRequest
 from app.telegram_bots.cipher import token_cipher, unwrap_token, wrap_token
 from app.telegram_bots.commands import CallbackCommands
+from app.telegram_bots.company_pause import CompanyPause
 from app.telegram_bots.config import TelegramBotsConfig
 from app.telegram_bots.deployment import CopyGuard, feature_reason, static_cause
 from app.telegram_bots.files import FileBytesBudget, PendingFiles
-from app.telegram_bots.links import BotLink, BotLinkRepository
+from app.telegram_bots.links import RESUME_NOTICE_KEY, BotLink, BotLinkRepository
 from app.telegram_bots.log_filter import install_token_log_filter
 from app.telegram_bots.pages import page_address
 from app.telegram_bots.polling import CONFLICT_GRACE_SECONDS, TASK_DEATHS_BEFORE_STOP, TASK_DEATHS_WINDOW_SECONDS, TASK_RESTART_SECONDS, PollRecord, PollTask
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryEligibility, Outbox, OutboxSender
 from app.telegram_bots.profile import ProfileSync
 from app.telegram_bots.render import render_plain
+from app.telegram_bots.resume_backlog import ResumeBacklog
 from app.telegram_bots.retention import sweep_pending_files, sweep_rows
 from app.telegram_bots.settings import SettingsRepository, silent_now
 from app.telegram_bots.voice import VoiceNotes, resolve_transcriber
 from deerflow.config.app_config import get_app_config
 from deerflow.config.ui_config import product_name
+from deerflow.persistence.channel_runtime_configs.switches import current as current_switches
 from deerflow.persistence.engine import get_session_factory
 from deerflow.runtime.keyed_lock import AsyncKeyedLockTable
 from deerflow.runtime.runs.terminal import failure_chain
@@ -60,6 +64,8 @@ HEALTH_WAIT_SECONDS, HEALTH_WAIT_INTERVAL_SECONDS = 60.0, 0.5
 STOP_TIMEOUT_SECONDS = 5.0
 NOTICE_EVERY_HOURS = 24
 RETENTION_SWEEP_SECONDS = 86400
+# How long one read of the company's switch, and a request that changed it, may take.
+SWITCH_READ_TIMEOUT_SECONDS, SWITCH_WAIT_SECONDS, SWITCH_RETRY_SECONDS = 5.0, 10.0, 1.0
 # Notices of a synth's Telegram setting, which name the synth.
 POLICY_NOTICES = frozenset({"policy.off", "policy.on", "policy.on_protected", "policy.protected", "policy.unprotected"})
 
@@ -170,6 +176,9 @@ class TelegramSupervisor:
         self.first_link_handoff = asyncio.Lock()
         self._check_lock = asyncio.Lock()
         self._health_barrier, self._ready = asyncio.Event(), False
+        self.pause = CompanyPause()
+        self._switch_task: asyncio.Task | None = None
+        self._watching_switch = False
         self._send_event, self._send_ready = asyncio.Event(), False
         self._copy_wake = asyncio.Event()
         self._copy_task: asyncio.Task | None = None
@@ -266,10 +275,11 @@ class TelegramSupervisor:
             if self.session_factory is None:
                 self._refuse("channel-service-failed")
                 return
+            self.pause.sessions = self.session_factory
             self.links = self.links or BotLinkRepository(self.session_factory, connections, self.config)
             from app.telegram_bots.notification_runtime import NotificationRuntime
 
-            self.notifications = NotificationRuntime(self)
+            self.notifications = NotificationRuntime(self, recent=self.pause.recent)
             self.notifications.baselines.install_binding_hook()
             # Freeze membership and original conflict facts before check returns
             # and the Gateway admits routes that can create/start other links.
@@ -309,7 +319,7 @@ class TelegramSupervisor:
 
             self.file_puts = FilePuts(self.callbacks, self.outbox.inbox, config=self.config.files)
             self.pending_files = PendingFiles(self.callbacks, self.outbox.inbox, guard_factory=self._pending_file_guard, config=self.config, clock=self._clock, instance_receipts=self.instance_file_receipts)
-            self.sender = OutboxSender(self.outbox, run_id=self.run_id, deliver_part=self.deliver_part, eligibility=self.eligibility, cleanup_caption=self.cleanup_caption)
+            self.sender = OutboxSender(self.outbox, run_id=self.run_id, deliver_part=self.deliver_part, eligibility=partial(self.pause.deliverable, self.eligibility), cleanup_caption=self.cleanup_caption)
         except Exception as error:
             self._event("supervisor_check_failed", error=type(error).__name__, level=logging.ERROR)
             self._refuse("channel-service-failed")
@@ -387,6 +397,7 @@ class TelegramSupervisor:
             if self._cause is not None or self._stopping:
                 return
             if self.awaiting_first_link:
+                await self._watch_switch()
                 # Offer Connect, but never load tokens, poll, send, or subscribe
                 # to the bus before SQL commits a credential for this host.
                 logger.info("telegram: on, awaiting the first bot connection")
@@ -448,6 +459,7 @@ class TelegramSupervisor:
                     self._refuse("gateway-not-ready")
                 self._unsubscribe()
                 return
+            await self._watch_switch()
             self._ready = True
             self._publication_reads_open = True
             self._health_barrier.set()
@@ -503,7 +515,7 @@ class TelegramSupervisor:
 
     async def _wait_send_release(self) -> bool:
         await self._send_event.wait()
-        return self._send_ready and self._cause is None and not self._stopping
+        return self._send_ready and self._cause is None and not self._stopping and not self.paused
 
     def _poll_dispatched(self) -> None:
         if self._first_poll_at is None:
@@ -581,9 +593,9 @@ class TelegramSupervisor:
         if self.notifications is not None:
             deadline = asyncio.get_running_loop().time() + 30
             await self.notifications.recover_inputs(lambda: self.send_allowed() and asyncio.get_running_loop().time() < deadline)
-            if not self.send_allowed():
+            if not self.send_allowed() and not self.paused:
                 return
-            self.notifications.ingress_ready = True
+            self.notifications.ingress_ready = not self.paused
         # Transfer every suffix promptly; failed admission remains its poller's
         # job and never blocks another link or the sender's startup.
         current_polls = set(self._polls.values())
@@ -608,6 +620,8 @@ class TelegramSupervisor:
         self._periodic(self._tick_recovery, self.config.reconcile_interval_seconds, "publication-recovery")
         self._periodic(self._refresh_flags, 3600, "bot-flags")
         self._periodic(self.profile_sync.push_owed, 3600, "profile", first_delay=0)
+        if self.pause.state is not None:
+            self.reconcile_soon()  # A switch changed during this start may have kept bots from starting.
 
     def _start_sweeps(self) -> None:
         """Stored text has a promised end, and it outlives whatever stopped Telegram."""
@@ -745,9 +759,65 @@ class TelegramSupervisor:
             self._recovery_held = recovered.held
             self._event("publication_recovery_pass", held=recovered.held, scanned=recovered.scanned, level=logging.WARNING if recovered.held else logging.INFO)
 
+    @property
+    def paused(self) -> bool:
+        return self.pause.active
+
+    async def _watch_switch(self) -> None:
+        # Nothing starts before the switch was read once, however long the database is away.
+        while not self._stopping:
+            try:
+                await self.refresh_switch()
+                break
+            except Exception as error:
+                self._event("company_switch_unread", cause=failure_chain(error), level=logging.WARNING)
+                await self._sleep(SWITCH_RETRY_SECONDS)
+        if not self._watching_switch:
+            self._periodic(self.refresh_switch, 5, "company-switch")
+            self._watching_switch = True
+
+    async def refresh_switch(self) -> None:
+        """Follow the stored switch. Sending stops at once; the bots stop or start behind the caller."""
+        async with asyncio.timeout(SWITCH_READ_TIMEOUT_SECONDS):
+            state = (await current_switches(self.session_factory)).get("telegram")
+        self.pause.observe(state)
+        if self.pause.settled:
+            return
+        if self.notifications is not None:
+            self.notifications.ingress_ready = False
+        if self._switch_task is None or self._switch_task.done():
+            self._switch_task = asyncio.create_task(self._follow_switch(), name="telegram-company-switch")
+            self._background.add(self._switch_task)
+            self._switch_task.add_done_callback(self._background.discard)
+        task = self._switch_task
+        await asyncio.wait((task,), timeout=SWITCH_WAIT_SECONDS)
+        if task.done() and not task.cancelled():
+            task.result()  # A failed round stays unsettled, so the next read tries it again.
+
+    async def _follow_switch(self) -> None:
+        while not self.pause.settled:
+            state = self.pause.state
+            # A reconcile that is starting bots holds the lock below until its starts end.
+            for start in tuple(self._operations):
+                start.cancel()
+            async with self._reconcile_lock:
+                for identity in set(self._channels).union(self._operations.values()):
+                    await self._retire(identity, reason="policy-off")
+                for link in await self.links.list_all() if self.links is not None else ():
+                    if link.connect_expires_at is not None:
+                        await self.links.forget_ended_code(link.id)
+                    if state is not None and not state.switched_on:
+                        await self.links.end_pending(link.id, skip_reason="policy-off", consume_callbacks=False)
+                if self.pause.state == state:
+                    self.pause.follow(state)
+        if not self.paused and self._send_ready:
+            if self.notifications is not None:
+                self.notifications.ingress_ready = True
+            self.reconcile_soon()
+
     async def _available(self) -> bool:
         await self._health_barrier.wait()
-        return self._ready and self._cause is None and not self._stopping
+        return self._ready and self._cause is None and not self._stopping and not self.paused
 
     async def _open_token(self, link: BotLink) -> tuple[BotLink, str] | None:
         while not self._stopping:
@@ -805,7 +875,7 @@ class TelegramSupervisor:
                 await self.sender.retire_link(link.id)
                 await self._close_owned(retired)
                 self._retiring_channels.discard(retired)
-        if self._stopping or self._cause is not None:
+        if self.paused or self._stopping or self._cause is not None:
             return
         task = asyncio.create_task(self._start_link(link, token, fresh_start=fresh_start, drop_pending=drop_pending), name=f"telegram-start-{link.id}")
         self._operations[task] = link.id
@@ -830,7 +900,7 @@ class TelegramSupervisor:
         async with self._start_limit, self._locks[link.id]:
             retirement = self._retire_by_link.get(link.id)
             retiring_client = any(client.link.id == link.id for client in self._retiring_channels)
-            if self._stopping or self._cause is not None or retirement is not None and not retirement.done() or retiring_client:
+            if self.paused or self._stopping or self._cause is not None or retirement is not None and not retirement.done() or retiring_client:
                 return
             saved = await self.links.get(link.id)
             if saved is None:
@@ -896,7 +966,7 @@ class TelegramSupervisor:
                     channel = await self._finish_owned(construction)
                     await self._close_owned(channel)
                     raise
-                if self._stopping or self._cause is not None or await self.links.update_if_current(link.id, token_revision=link.token_revision) is None:
+                if self._stopping or self._cause is not None or await self.links.update_if_current(link.id, token_revision=link.token_revision) is None or self.paused:
                     await self._close_owned(channel)
                     return
                 self._channels[link.id] = channel
@@ -1007,6 +1077,11 @@ class TelegramSupervisor:
         async def drop_complete():
             return intent is None or await InstancePolicy(self.links.session_factory).complete_discard(captured, intent, check_current=current_pair)
 
+        since = self.pause.state.changed_at if self.pause.state is not None else None
+
+        async def drained():
+            await await_drained(self.links.record_resume(identity, token_revision=revision, since=since))
+
         poll = PollTask(
             channel,
             on_health=health,
@@ -1018,6 +1093,8 @@ class TelegramSupervisor:
             is_current=current_pair,
             on_drop_complete=drop_complete,
             discard_intent=intent,
+            backlog=ResumeBacklog(since, drained=captured.notices.get(RESUME_NOTICE_KEY) == since.isoformat()) if since is not None else None,
+            on_drained=drained,
             clock=self._clock,
             sleep=self._sleep,
         )
@@ -1105,7 +1182,7 @@ class TelegramSupervisor:
 
     def send_allowed(self) -> bool:
         """Final synchronous admission after transport's last awaited guard."""
-        return self._send_ready and self._cause is None and not self._stopping
+        return self._send_ready and self._cause is None and not self._stopping and not self.paused
 
     def publication_read_allowed(self) -> bool:
         """Retain authorized final reads through the manager's phase-one drain."""
@@ -1225,7 +1302,7 @@ class TelegramSupervisor:
         return protected
 
     async def deliver_part(self, *, link_id: str, outbox_id: str, part_id: str, claim_owner: str, claim_id: str) -> list[int]:
-        if self._stopping or self._cause is not None or not self._send_ready:
+        if not self.send_allowed():
             raise DeliveryClaimRetired
         channel = self.channel(link_id)
         if channel is None:
@@ -1233,7 +1310,7 @@ class TelegramSupervisor:
         return await channel.send_part(outbox_id=outbox_id, part_id=part_id, claim_owner=claim_owner, claim_id=claim_id)
 
     async def cleanup_caption(self, *, link_id: str, outbox_id: str, part_id: str, claim_owner: str, claim_id: str) -> bool | str:
-        if self._stopping or self._cause is not None or not self._send_ready:
+        if not self.send_allowed():
             raise DeliveryClaimRetired()
         channel = self.channel(link_id)
         if channel is None:
@@ -1243,7 +1320,7 @@ class TelegramSupervisor:
         return await cleanup_caption(channel, dict(link_id=link_id, outbox_id=outbox_id, part_id=part_id, claim_owner=claim_owner, claim_id=claim_id, token_revision=channel.transport_revision))
 
     async def dispatch_outbound(self, msg: OutboundMessage) -> None:
-        if msg.channel_name != "telegram" or not isinstance(msg.metadata, dict):
+        if self.paused or msg.channel_name != "telegram" or not isinstance(msg.metadata, dict):
             return
         bot_id = msg.metadata.get("telegram_bot_id")
         if type(bot_id) is not int:
@@ -1259,10 +1336,10 @@ class TelegramSupervisor:
         await channel.send(msg)
 
     async def _tick_sender(self) -> None:
-        if not self._stopping and self._cause is None and self._send_ready:
+        if self.send_allowed():
             if self.notifications is not None:
                 await self.notifications.before_send()
-            if not self._stopping and self._cause is None and self._send_ready:
+            if self.send_allowed():
                 await self.sender.tick()
 
     def channel(self, link_id: str) -> TelegramBotChannel | None:
@@ -1461,7 +1538,7 @@ class TelegramSupervisor:
 
     async def _notice(self, channel, key, *, throttle=False, silent=False, file_input=False) -> None:
         link = channel.link
-        if self._cause is not None or self.channel(link.id) is not channel or link.chat_id is None:
+        if self.paused or self._cause is not None or self.channel(link.id) is not channel or link.chat_id is None:
             return
         try:
             if not await self._wait_send_release() or self.channel(link.id) is not channel:
@@ -1592,7 +1669,7 @@ class TelegramSupervisor:
         return min(candidates, key=rank).id
 
     async def _reconcile_owned(self) -> None:
-        if self._stopping or self._cause is not None or not self._send_ready:
+        if not self.send_allowed():
             return
         rows = await self.links.list_all()
         live = {row.id: row for row in rows}
@@ -1616,7 +1693,7 @@ class TelegramSupervisor:
         renamed_links = set()
         try:
             for link in rows:
-                if self._stopping or self._cause is not None:
+                if not self.send_allowed():
                     return
                 self._observe(link, reason="invalid-token" if link.health == "token_rejected" else "recovered")
                 channel = self.channel(link.id)

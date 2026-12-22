@@ -1,0 +1,274 @@
+"""A pause across instances, slow databases and slow connections.
+
+The stored switch is the only authority. Two services share one database, as
+two Gateway instances do; their transports are fakes and supervision rounds
+are driven by hand.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+import pytest_asyncio
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from test_channel_service_leader_lease import _lease, _round, _running, _service
+
+from app.channels.base import Channel, ChannelUnavailable
+from app.channels.message_bus import OutboundMessage
+from app.channels.service import ChannelService
+from app.channels.store import JsonChannelStore
+from deerflow import reflection
+from deerflow.persistence.base import Base
+from deerflow.persistence.channel_connections.model import ChannelOAuthStateRow
+from deerflow.persistence.channel_leases import ChannelLeaseRow
+from deerflow.persistence.channel_runtime_configs import ChannelRuntimeConfigRow, switches
+from deerflow.persistence.channel_runtime_configs.switches import ChannelSwitchRow, set_switch
+
+pytestmark = pytest.mark.asyncio
+
+KEYS = {"enabled": True, "bot_token": "first", "app_token": "first"}
+
+
+class Transport(Channel):
+    started: list[Transport] = []
+
+    def __init__(self, *, bus, config):
+        super().__init__("slack", bus, config)
+        self.answers: list[str] = []
+
+    async def start(self):
+        self._running = True
+        self.bus.subscribe_outbound(self._on_outbound)
+        Transport.started.append(self)
+
+    async def stop(self):
+        self.bus.unsubscribe_outbound(self._on_outbound)
+        self._running = False
+
+    async def send(self, msg):
+        self.answers.append(msg.text)
+
+
+@pytest.fixture(autouse=True)
+def transports(monkeypatch):
+    Transport.started = []
+    monkeypatch.setattr(reflection, "resolve_class", lambda *args, **kwargs: Transport)
+    monkeypatch.setattr("app.channels.slack.check_sign_in", AsyncMock(return_value=("bot", None, "wss://example.invalid")))
+
+
+@pytest_asyncio.fixture
+async def engine(tmp_path):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/apps.db")
+    async with engine.begin() as db:
+        await db.run_sync(Base.metadata.create_all, tables=[model.__table__ for model in (ChannelLeaseRow, ChannelRuntimeConfigRow, ChannelSwitchRow, ChannelOAuthStateRow)])
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+def sessions(engine):
+    return async_sessionmaker(engine, expire_on_commit=False)
+
+
+def _managed(service, sessions):
+    service.catalog_apps = frozenset({"slack"})
+    service._connection_repo = SimpleNamespace(session_factory=sessions)
+    return service
+
+
+def _instance(engine, sessions, tmp_path, owner):
+    return _managed(_service(engine, owner, tmp_path, channels={"slack": KEYS}), sessions)
+
+
+def _single(sessions, tmp_path):
+    service = _managed(ChannelService({"slack": dict(KEYS)}, store=JsonChannelStore(tmp_path / "store.json")), sessions)
+    service.manager.start = service.manager.stop = AsyncMock()
+    return service
+
+
+async def _switch(sessions, enabled):
+    return await set_switch(sessions, "slack", enabled, "admin", configured=True)
+
+
+async def _until(condition):
+    async with asyncio.timeout(10):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+async def test_an_instance_that_has_not_seen_the_pause_does_not_reconnect_the_app(engine, sessions, tmp_path):
+    a, b = (_instance(engine, sessions, tmp_path, owner) for owner in "AB")
+    await a.start()
+    await _until(lambda: _running(a))
+    await b.start()
+    await _round(b)
+    try:
+        await _switch(sessions, False)
+        await a.refresh_switch("slack")
+        assert not _running(a)
+        for _ in range(2):
+            await _round(b)  # the freed lease is there to take, before B's own look at the switches
+            assert not b._channels
+        assert len(Transport.started) == 1
+        assert (await _lease(engine, "slack")).lease_expires_at == 0.0
+        assert await b._claim_transport("slack") is False
+
+        await _switch(sessions, True)
+        await b.refresh_switch("slack")
+        await _round(b)
+        assert _running(b) == {"slack"}
+    finally:
+        await a.stop()
+        await b.stop()
+
+
+async def test_keys_saved_on_an_instance_that_has_not_seen_the_pause_leave_the_app_off(engine, sessions, tmp_path):
+    service = _instance(engine, sessions, tmp_path, "A")
+    await service.start()
+    await _until(lambda: _running(service))
+    persist = AsyncMock()
+    try:
+        await _switch(sessions, False)
+        assert await service.configure_channel("slack", dict(KEYS, app_token="second"), persist=persist)
+        persist.assert_awaited_once()
+        assert service._config["slack"]["app_token"] == "second"
+        assert not service._channels and len(Transport.started) == 1
+    finally:
+        await service.stop()
+
+
+async def test_keys_are_refused_as_unavailable_while_the_switch_cannot_be_read(sessions, tmp_path, monkeypatch):
+    service = _single(sessions, tmp_path)
+    persist = AsyncMock()
+    monkeypatch.setattr(switches, "current", AsyncMock(side_effect=ConnectionError("no database")))
+    with pytest.raises(ChannelUnavailable):
+        await service.configure_channel("slack", dict(KEYS, app_token="second"), persist=persist)
+    persist.assert_not_awaited()
+    assert service._config["slack"] == KEYS
+
+
+@pytest.mark.parametrize("paused", [False, True])
+@pytest.mark.parametrize("arbitrated", [False, True])
+async def test_startup_goes_on_without_the_switches_and_starts_nothing_until_they_are_read(engine, sessions, tmp_path, monkeypatch, arbitrated, paused):
+    if paused:
+        await _switch(sessions, False)
+    read, broken, asked = switches.current, True, 0
+
+    async def current(factory):
+        nonlocal asked
+        asked += 1
+        if broken:
+            raise ConnectionError("no database")
+        return await read(factory)
+
+    monkeypatch.setattr(switches, "current", current)
+    service = _instance(engine, sessions, tmp_path, "A") if arbitrated else _single(sessions, tmp_path)
+    await service.start()
+    try:
+        assert service._running
+        await _until(lambda: asked >= 2)  # startup, then the start of the app itself
+        if arbitrated:
+            await asyncio.gather(*service._lease_actions.values())
+        assert not service._channels
+        broken = False
+        if arbitrated:
+            service._lease_start_backoff.clear()
+            await _round(service)
+        if paused:
+            await _until(lambda: service._paused("slack"))
+            assert not service._channels and not Transport.started
+        else:
+            await _until(lambda: _running(service))
+    finally:
+        await service.stop()
+
+
+async def test_a_stalled_read_of_the_switches_does_not_hold_up_the_administrator(sessions, tmp_path, monkeypatch):
+    service = _single(sessions, tmp_path)
+    monkeypatch.setattr("app.channels.service._SWITCH_READ_TIMEOUT_SECONDS", 0.05)
+    await service.start()
+    await _until(lambda: _running(service))
+    read, stalled = switches.current, asyncio.Event()
+
+    async def hang(factory):
+        stalled.set()
+        await asyncio.Event().wait()
+
+    try:
+        monkeypatch.setattr(switches, "current", hang)
+        poll = asyncio.create_task(service.refresh_switch(wait=False))
+        await asyncio.wait_for(stalled.wait(), 5)
+        monkeypatch.setattr(switches, "current", read)
+        await _switch(sessions, False)
+        await asyncio.wait_for(service.refresh_switch("slack"), 5)
+        assert not _running(service)
+        with pytest.raises(TimeoutError):
+            await poll
+    finally:
+        await service.stop()
+
+
+async def test_a_connection_that_does_not_close_does_not_hold_up_the_administrator(sessions, tmp_path, monkeypatch):
+    service = _single(sessions, tmp_path)
+    monkeypatch.setattr("app.channels.service._SWITCH_WAIT_SECONDS", 0.05)
+    await service.start()
+    await _until(lambda: _running(service))
+    transport, closing = service._channels["slack"], asyncio.Event()
+    stop = transport.stop
+
+    async def slow():
+        await closing.wait()
+        await stop()
+
+    transport.stop = slow
+    try:
+        await _switch(sessions, False)
+        await asyncio.wait_for(service.refresh_switch("slack"), 5)
+        assert service._paused("slack")
+        assert not transport.accepts_message(None)
+        assert service._channels["slack"] is transport  # still owned while it closes
+        closing.set()
+        await _until(lambda: not service._channels)
+    finally:
+        closing.set()
+        await service.stop()
+
+
+async def test_a_pause_and_resume_between_two_reads_keeps_what_was_written_after_it(sessions, tmp_path):
+    service = _single(sessions, tmp_path)
+    service.manager._get_bound_identity_rejection = AsyncMock(return_value=None)
+    service.manager._handle_chat = AsyncMock()
+    await service.start()
+    await _until(lambda: _running(service))
+    transport = service._channels["slack"]
+
+    def written(at=None):
+        return transport._make_inbound("D1", "U1", "Question", sent=at)
+
+    def answer(inbound, text):
+        return OutboundMessage("slack", "D1", "thread", text, metadata=inbound.metadata)
+
+    try:
+        before = written()
+        off = await _switch(sessions, False)
+        await _switch(sessions, True)
+        during, after = written(off.changed_at), written()
+        await service.refresh_switch("slack")
+
+        # The connection the answer depends on stays, and only times decide.
+        assert service._channels["slack"] is transport and _running(service) == {"slack"}
+        for inbound, text in ((before, "before"), (during, "during"), (after, "after")):
+            await service.manager._dispatch_message(inbound)
+            await service.bus.publish_outbound(answer(inbound, text))
+        assert transport.answers == ["after"]
+        assert [call.args[0] for call in service.manager._handle_chat.await_args_list] == [after]
+        assert not transport.accepts_message(off.changed_at)
+        assert transport.accepts_message(datetime.now(UTC))
+    finally:
+        await service.stop()

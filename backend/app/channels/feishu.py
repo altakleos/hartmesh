@@ -112,6 +112,7 @@ class _ParsedMessage:
     files: list[dict[str, Any]]
     post_file_count: int = 0
     msg_type: InboundMessageType = InboundMessageType.CHAT
+    sent: Any = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -833,6 +834,8 @@ class FeishuChannel(Channel):
                 msg_type = "file"
                 content = json.dumps({"file_key": file_key})
 
+            if self._retired:
+                return False
             if msg.thread_ts:
                 request = self._ReplyMessageRequest.builder().message_id(msg.thread_ts).request_body(self._ReplyMessageRequestBody.builder().msg_type(msg_type).content(content).build()).build()
                 response = await asyncio.to_thread(self._api_client.im.v1.message.reply, request)
@@ -1092,7 +1095,7 @@ class FeishuChannel(Channel):
 
     async def _add_reaction(self, message_id: str, emoji_type: str = "THUMBSUP") -> None:
         """Add an emoji reaction to a message."""
-        if not self._api_client or not self._CreateMessageReactionRequest:
+        if self._retired or not self._api_client or not self._CreateMessageReactionRequest:
             return
         try:
             request = self._CreateMessageReactionRequest.builder().message_id(message_id).request_body(self._CreateMessageReactionRequestBody.builder().reaction_type(self._Emoji.builder().emoji_type(emoji_type).build()).build()).build()
@@ -1303,16 +1306,21 @@ class FeishuChannel(Channel):
                 await self._send_first_card(msg, cards[0], card_request=card_request, card_topic_id=card_topic_id, delivered=delivered, raw_card_kw=raw_card_kw)
             if msg.is_final:
                 for card_text in cards[len(delivered) :]:
+                    if self._retired:
+                        break
                     delivered.append(await self._reply_card(source_message_id, card_text))
                 if len(delivered) > 1:
                     # A reply to any of the cards continues this thread.
                     await self._remember_thread_mapping(msg, *delivered[1:])
                 self._running_card_ids.pop(source_message_id, None)
                 self._remembered_thread_aliases.pop(source_message_id, None)
-                await self._add_reaction(source_message_id, "DONE")
+                if not self._retired:
+                    await self._add_reaction(source_message_id, "DONE")
             return
 
         for card_text in _split_card_text(msg.text)[len(delivered) :]:
+            if self._retired:
+                return
             await self._create_card(msg.chat_id, card_text)
             delivered.append(None)
 
@@ -1337,12 +1345,16 @@ class FeishuChannel(Channel):
                 awaited_running_card_task = True
                 running_card_id = await running_card_task
 
+        if self._retired:
+            return
         if running_card_id:
             try:
                 await self._update_card(running_card_id, card_text, **raw_card_kw)
             except Exception:
                 if not msg.is_final:
                     raise
+                if self._retired:
+                    return
                 logger.exception(
                     "[Feishu] failed to patch running card %s, falling back to final reply",
                     running_card_id,
@@ -1501,6 +1513,9 @@ class FeishuChannel(Channel):
         entry intact for the real originator.
         """
         try:
+            clicked = getattr(getattr(data, "header", None), "create_time", None)
+            if not self.accepts_message(clicked):
+                return None
             value = getattr(data.event.action, "value", None) or {}
             callback_token = value.get("callback_token")
             option_id = value.get("option_id")
@@ -1521,7 +1536,7 @@ class FeishuChannel(Channel):
         if self._main_loop and self._main_loop.is_running():
             scheduled = bool(
                 self._submit_threadsafe_coroutine(
-                    self._resolve_card_click(entry, option_id=option_id, option_value=option_value, operator_open_id=operator_open_id),
+                    self._resolve_card_click(entry, option_id=option_id, option_value=option_value, operator_open_id=operator_open_id, clicked=clicked),
                     self._main_loop,
                     name="resolve_card_click",
                     msg_id=entry.get("card_message_id") or entry["request_id"],
@@ -1534,7 +1549,7 @@ class FeishuChannel(Channel):
             return self._card_action_toast("处理失败，请改用文字回复", toast_type="warning")
         return self._card_action_toast(f"已选择：{option_value}", toast_type="success")
 
-    async def _resolve_card_click(self, entry: PendingCardEntry, *, option_id: str, option_value: str, operator_open_id: str) -> None:
+    async def _resolve_card_click(self, entry: PendingCardEntry, *, option_id: str, option_value: str, operator_open_id: str, clicked: Any = None) -> None:
         """Apply a validated click: inject the hidden human-input response first
         (carrying the routing identity the ChannelManager keys on), then flip the
         card to its terminal state only after the answer is admitted to the bus —
@@ -1561,6 +1576,7 @@ class FeishuChannel(Channel):
                 "hide_from_ui": True,
                 HUMAN_INPUT_RESPONSE_METADATA_KEY: response,
             },
+            sent=clicked,
         )
         inbound.topic_id = entry.get("topic_id")
         inbound.connection_id = entry.get("connection_id")
@@ -1901,6 +1917,7 @@ class FeishuChannel(Channel):
                 thread_ts=parsed.msg_id,
                 files=parsed.files,
                 metadata=metadata,
+                sent=parsed.sent,
             )
             inbound.topic_id = routing.topic_id
             inbound.connection_id = routing.connection_id
@@ -2303,9 +2320,13 @@ class FeishuChannel(Channel):
     def _on_message(self, event) -> None:
         """Called by lark-oapi when a message is received (runs synchronously on the SDK's loop thread)."""
         try:
+            sent = getattr(getattr(getattr(event, "event", None), "message", None), "create_time", None)
+            if not self.accepts_message(sent):
+                return
             parsed = self._parse_message_event(event)
             if parsed is None:
                 return
+            parsed.sent = sent
             msg_id, chat_id, sender_id, text = parsed.msg_id, parsed.chat_id, parsed.sender_id, parsed.text
 
             connect_code = self._pending_connect_code(text, direct=parsed.chat_type == "p2p")

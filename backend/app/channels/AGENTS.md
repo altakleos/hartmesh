@@ -6,6 +6,14 @@ With leader leases, only the holder starts it. Stop and removal drain background
 Slack validates both credentials within a single ten-second deadline before replacing
 the live socket. Refusal suspends automatic starts until reconfiguration or restart.
 
+Catalog transports read channel_switches before startup and watch for changes
+independently of lease renewal. An unreadable switch starts nothing. Keep the time a
+message was written in inbound metadata: the manager judges its answer by it, also
+when a poll saw the pause late. Check provider timestamps before admission or
+acknowledgements, and `_retired` before every part, file and reaction. A paused app
+retains its credentials and user associations. First keys and the switch commit
+together (`_new_keys_writer`); keys saved beside usable ones leave the switch alone.
+
 Slack snapshots outbound file bytes off the event loop and reuses them after a
 confirmed HTTP 429. Text and upload retries honor the bounded Retry-After
 budget. An ambiguous file completion goes through attachment failure feedback

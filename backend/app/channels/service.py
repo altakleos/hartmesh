@@ -9,6 +9,7 @@ import os
 import socket
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +22,7 @@ from app.channels.runtime_config_store import RuntimeConfigStore, SqlChannelRunt
 from app.channels.store import ChannelStore, SqlChannelStore, resolve_channel_store
 from deerflow.config.channel_leader_lease_config import CHANNEL_LEADER_LEASE_FIELD, CHANNEL_LEADER_LEASE_KEY, ChannelLeaderLeaseConfig, channel_leader_lease_config
 from deerflow.config.ui_config import product_name
+from deerflow.persistence.channel_runtime_configs import switches
 from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
@@ -65,6 +67,12 @@ _UNARBITRATED_PROVIDERS = frozenset({"github"})
 # Ceiling for the supervisor's retry backoff when a leader cannot start its
 # transport (bad credentials, platform outage).
 _LEASE_START_BACKOFF_MAX_SECONDS = 300.0
+
+# Limit for reading the stored switches where no lease settings give one.
+_SWITCH_READ_TIMEOUT_SECONDS = 5.0
+
+# How long a switch request waits for an app to close; cleanup goes on after it.
+_SWITCH_WAIT_SECONDS = 10.0
 
 _CHANNELS_LANGGRAPH_URL_ENV = "DEER_FLOW_CHANNELS_LANGGRAPH_URL"
 _CHANNELS_GATEWAY_URL_ENV = "DEER_FLOW_CHANNELS_GATEWAY_URL"
@@ -282,6 +290,13 @@ class ChannelService:
         # ``None`` unless ``channels.leader_lease`` is active for this process:
         # then only the lease holder of a provider may start its transport.
         self._leadership = leadership
+        self._switch_task: asyncio.Task | None = None
+        self._switch_lock = asyncio.Lock()
+        self._switch_actions: dict[str, asyncio.Task] = {}
+        self._switch_pending: set[str] = set()
+        # Apps being given keys after having none that work. A stored "off"
+        # belonged to the lost keys; saving the new ones switches the app on.
+        self._new_keys: set[str] = set()
         self._supervisor_task: asyncio.Task | None = None
         # One transport action (start / stop) in flight per provider, so a
         # slow platform never delays another provider's renewal.
@@ -368,6 +383,13 @@ class ChannelService:
                 await self.store.import_legacy_json()
                 if generation != self._shutdown_generation:
                     return
+            try:
+                await self.refresh_switch()
+            except Exception:
+                # No app starts before its own read of the switch succeeds.
+                logger.warning("Could not read the chat app switches at startup; retrying", exc_info=True)
+            if generation != self._shutdown_generation:
+                return
             await self.manager.start()
             if generation != self._shutdown_generation:
                 # Keep newer starts waiting until this late start is drained.
@@ -376,6 +398,8 @@ class ChannelService:
                 return
             self._running = True
 
+        if self.catalog_apps and getattr(self._connection_repo, "session_factory", None) is not None:
+            self._switch_task = asyncio.create_task(self._follow_switches(), name="channel-switches")
         self._refused_apps.clear()
         ready_status = await self.ensure_ready_channels(attempts=2)
         ready_count = sum(1 for ready in ready_status.values() if ready)
@@ -430,6 +454,114 @@ class ChannelService:
 
     def manages_app(self, name: str) -> bool:
         return name != "telegram" and name in (self.catalog_apps or ())
+
+    def _paused(self, name: str) -> bool:
+        if name in self._new_keys:
+            return False
+        state = self.manager.app_switches.get(name)
+        return state is not None and not state.switched_on
+
+    async def _read_switches(self, sessions: Any) -> dict[str, switches.ChannelSwitch]:
+        timeout = self._leadership.operation_timeout if self._leadership else _SWITCH_READ_TIMEOUT_SECONDS
+        return await asyncio.wait_for(switches.current(sessions), timeout=timeout)
+
+    def _publish_switch(self, name: str, state: switches.ChannelSwitch | None) -> None:
+        if state is None:
+            self.manager.app_switches.pop(name, None)
+        else:
+            self.manager.app_switches[name] = state
+
+    async def _may_start(self, name: str) -> bool:
+        """Read the stored switch before a start: a peer may have paused the app since the last poll."""
+        sessions = getattr(self._connection_repo, "session_factory", None)
+        if not self.manages_app(name) or sessions is None:
+            return True
+        async with self._switch_lock:
+            try:
+                state = (await self._read_switches(sessions)).get(name)
+            except Exception as exc:
+                # A failed read cannot authorize a start; the caller's retry reads again.
+                logger.warning("Cannot verify the switch of channel %s before starting it: %s", name, type(exc).__name__)
+                return False
+            self._publish_switch(name, state)
+        if self._paused(name):
+            await self._release_idle_lease(name)
+            return False
+        return True
+
+    async def delivery_allowed(self, name: str, created: datetime | None) -> bool:
+        """Do not replay notifications accumulated before a restart."""
+        if not self.manages_app(name):
+            return True
+        state = (await self._read_switches(self._connection_repo.session_factory)).get(name)
+        if state is None:
+            return True
+        if created is None:
+            return False
+        return state.permits(created if created.tzinfo else created.replace(tzinfo=UTC))
+
+    async def _follow_switches(self) -> None:
+        # Independent of lease renewal: closing an SDK connection may take time.
+        interval = min(self._leadership.renew_interval, 15) if self._leadership else 15
+        while self._running:
+            await asyncio.sleep(interval)
+            try:
+                await self.refresh_switch(wait=False)
+            except Exception:
+                logger.exception("Could not synchronize chat app switches")
+
+    async def refresh_switch(self, provider: str | None = None, *, wait: bool = True) -> None:
+        sessions = getattr(self._connection_repo, "session_factory", None)
+        if not self.catalog_apps or sessions is None:
+            return
+        async with self._switch_lock:
+            states = await self._read_switches(sessions)
+            tasks = []
+            for name in self.catalog_apps:
+                if not self.manages_app(name) or (provider and name != provider):
+                    continue
+                state = states.get(name)
+                if self.manager.app_switches.get(name) == state and name not in self._switch_pending:
+                    continue
+                self._publish_switch(name, state)
+                channel = self._channels.get(name)
+                if isinstance(channel, Channel):
+                    if state and state.switched_on and not channel.retired and name not in self._switch_pending:
+                        # Both edges of a short pause fell between two reads here.
+                        # The time a message was written decides what is answered;
+                        # answers under way need the connection they came in on.
+                        channel.set_switch(state)
+                        continue
+                    channel.retire_transport()
+                self._switch_pending.add(name)
+                task = self._switch_actions.get(name)
+                if task is None or task.done():
+                    task = asyncio.create_task(self._apply_switch(name))
+                    self._switch_actions[name] = task
+                tasks.append(task)
+        if wait and tasks:
+            await asyncio.wait(tasks, timeout=_SWITCH_WAIT_SECONDS)
+
+    async def _apply_switch(self, name: str) -> None:
+        try:
+            await self._interrupt_app(name)
+            async with self._channel_lock(name):
+                self._bump_config_epoch(name)
+                channel = self._channels.get(name)
+                if channel is not None:
+                    if isinstance(channel, Channel):
+                        channel.retire_transport()
+                    await self._stop_and_discard_channel(name, channel)
+                    if name in self._channels:
+                        return  # Retain ownership and retry cleanup on the next poll.
+                if self._paused(name):
+                    await self._release_idle_lease(name)
+                if not self._paused(name):
+                    self._refused_apps.discard(name)
+                    self._watch_app(name)
+                self._switch_pending.discard(name)
+        except Exception:
+            logger.exception("Unable to apply chat app switch")
 
     def _watch_app(self, name: str) -> None:
         if not self._running or not self.manages_app(name) or not self._wants_transport(name):
@@ -730,8 +862,17 @@ class ChannelService:
                 return False
         return await self._start_channel(name, config)
 
-    async def configure_channel(self, name: str, config: dict[str, Any], *, persist: Callable[[], Awaitable[None]] | None = None) -> bool:
-        """Apply runtime config for a channel and restart it if the service is running."""
+    async def configure_channel(self, name: str, config: dict[str, Any], *, persist: Callable[[], Awaitable[None]] | None = None, new_keys: bool = False) -> bool:
+        """Apply runtime config for a channel and restart it if the service is running.
+
+        ``new_keys`` says the app had none that work. It then starts whatever
+        its switch says; ``persist`` stores the keys and switches it on.
+        """
+        if self.manages_app(name):
+            try:
+                await self.refresh_switch(name)
+            except Exception as exc:
+                raise ChannelUnavailable from exc
         async with self._channel_lock(name):
             if name == "slack" and self.manages_app(name):
                 from app.channels.slack import check_sign_in
@@ -740,32 +881,60 @@ class ChannelService:
                     self._checked_slack_login = await check_sign_in(config)
                 except ChannelRefused:
                     return False
+            if name == "qq" and self._paused(name):
+                from app.channels.qq import QQAPIError, QQChannel
+
+                try:
+                    await QQChannel(self.bus, config).check_credentials()
+                except QQAPIError:
+                    return False
             previous = self._config.get(name)
             was_refused = name in self._refused_apps
             self._refused_apps.discard(name)
             self._bump_config_epoch(name)
+
+            def restore() -> None:
+                if previous is None:
+                    self._config.pop(name, None)
+                else:
+                    self._config[name] = previous
+                if was_refused:
+                    self._refused_apps.add(name)
+                else:
+                    self._refused_apps.discard(name)
+
             try:
+                if new_keys:
+                    self._new_keys.add(name)
                 self._config[name] = dict(config)
                 # The caller just supplied the authoritative config (e.g. credentials
                 # entered in the browser that are never written to config.yaml) — a
                 # file reload here would clobber it with the stale on-disk entry.
-                if self._running and not await self._restart_channel_locked(name, reload_config=False, accept_peer_leader=True):
+                if self._running and not self._paused(name) and not await self._restart_channel_locked(name, reload_config=False, accept_peer_leader=True):
                     if self.manages_app(name):
-                        if previous is None:
-                            self._config.pop(name, None)
-                        else:
-                            self._config[name] = previous
-                        if was_refused:
-                            self._refused_apps.add(name)
-                        else:
-                            self._refused_apps.discard(name)
-                        if name == "slack":
+                        restore()
+                        if name == "slack" or self._paused(name):
                             raise ChannelUnavailable
                     return False
                 if persist is not None:
-                    await persist()
+                    try:
+                        await persist()
+                    except Exception:
+                        if new_keys:
+                            # Nothing was stored: neither the keys nor the switch may differ here.
+                            restore()
+                            if channel := self._channels.get(name):
+                                await self._stop_and_discard_channel(name, channel)
+                        raise
+                if new_keys:
+                    self._new_keys.discard(name)
+                    try:
+                        await self.refresh_switch(name, wait=False)
+                    except Exception:
+                        logger.exception("Could not read the switch of channel %s after its first keys", name)
                 return True
             finally:
+                self._new_keys.discard(name)
                 if name == "slack":
                     self._checked_slack_login = None
                 if self.manages_app(name):
@@ -792,6 +961,7 @@ class ChannelService:
                 # A peer taking the lease after release must see the tombstone.
                 if persist is not None:
                     await persist()
+                self.manager.app_switches.pop(name, None)
                 await self._release_idle_lease(name)
                 logger.info("Channel stopped and removed")
                 return True
@@ -845,6 +1015,8 @@ class ChannelService:
 
     async def _start_channel(self, name: str, config: dict[str, Any]) -> bool:
         """Instantiate and start a single channel."""
+        if self._paused(name):
+            return False
         if self._stopping or not self._running:
             logger.warning("Refusing to start %s while ChannelService is stopped or stopping", name)
             return False
@@ -876,6 +1048,8 @@ class ChannelService:
         # makes no database call.
         if self._arbitrated(name) and not self._leadership.holds(name):
             logger.warning("Refusing to start %s: this Gateway instance does not hold its leader lease", name)
+            return False
+        if not await self._may_start(name):
             return False
 
         try:
@@ -922,6 +1096,8 @@ class ChannelService:
                 logger.warning("Refusing to publish %s channel while ChannelService is stopped or stopping", name)
                 return False
             channel = channel_cls(bus=self.bus, config=config)
+            if isinstance(channel, Channel):
+                channel.set_switch(None if name in self._new_keys else self.manager.app_switches.get(name))
             self._channels[name] = channel
             await channel.start()
             if name == "slack" and hasattr(type(channel), "wait_for_start"):
@@ -964,6 +1140,8 @@ class ChannelService:
         return self._leadership is not None and name in _CHANNEL_REGISTRY and name not in _UNARBITRATED_PROVIDERS
 
     def _wants_transport(self, name: str) -> bool:
+        if self._paused(name):
+            return False
         config = self._config.get(name)
         return isinstance(config, dict) and bool(config.get("enabled", False))
 
@@ -973,6 +1151,8 @@ class ChannelService:
 
     async def _claim_transport(self, name: str) -> bool:
         """True when this instance may start ``name``'s transport, taking its lease if it is free."""
+        if self._paused(name):
+            return False
         if not self._arbitrated(name):
             return True
         return await self._leadership.acquire(name)
@@ -1034,8 +1214,9 @@ class ChannelService:
         self._supervisor_task = asyncio.create_task(self._supervise(), name="channel-leader-lease")
 
     async def _stop_supervisor(self) -> None:
-        tasks = [task for task in (self._supervisor_task, *self._lease_actions.values()) if task is not None]
+        tasks = [task for task in (self._supervisor_task, self._switch_task, *self._switch_actions.values(), *self._lease_actions.values()) if task is not None]
         self._supervisor_task = None
+        self._switch_task = None
         for task in tasks:
             task.cancel()
         if tasks:

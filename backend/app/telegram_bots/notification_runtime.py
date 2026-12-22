@@ -15,8 +15,8 @@ logger = logging.getLogger(__name__)
 
 
 class NotificationRuntime:
-    def __init__(self, host):
-        self.host = host
+    def __init__(self, host, *, recent=lambda stamp: True):
+        self.host, self.recent = host, recent
         self._stopping = False
         self._operations = set()
         self._prepare_lock = asyncio.Lock()
@@ -169,10 +169,10 @@ class NotificationRuntime:
         for owner in (WorkEventDelivery(self.requests), WorkReviewEventDelivery(self.reviews)):
             self.materializers.update({key: owner for key in owner.keys})
 
-    @staticmethod
-    def digest_eligible(row):
+    def digest_eligible(self, row):
+        # What a pause of Telegram left unsent stays so: a digest made later would carry it out.
         families = {"work_request_basis", "work_news_basis", "result_notice_basis"}.intersection(row.payload)
-        return len(families) == 1 and all(getattr(row, name) is None for name in ("claim_owner", "claim_id", "claimed_at"))
+        return len(families) == 1 and self.recent(row.created_at) and all(getattr(row, name) is None for name in ("claim_owner", "claim_id", "claimed_at"))
 
     async def prepare_deliveries(self):
         if not self.available() or self.events is None:
