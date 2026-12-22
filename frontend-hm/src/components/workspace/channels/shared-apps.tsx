@@ -25,7 +25,7 @@ import { useTelegram } from "@/core/features/hooks";
 import { useTelegramBots } from "@/core/telegram-bots/hooks";
 import { telegramPaused } from "@/core/telegram-bots/rows";
 
-import { replaceChatApp } from "../settings/settings-dialog-store";
+import { openChatApp, replaceChatApp } from "../settings/settings-dialog-store";
 import type { useSettingsChannels } from "../settings/use-settings-channels";
 
 import { AppReady } from "./app-ready";
@@ -71,6 +71,7 @@ function Apps({
   error,
   telegramKnown,
   pendingList,
+  notSetUp,
   telegram,
   telegramSummary,
   telegramWarns,
@@ -106,6 +107,16 @@ function Apps({
     setTickets(next);
   }
   const { isStarting } = useStartingApps();
+  // The app whose account the person asked to connect from another page.
+  const asked = useRef<string>(undefined);
+  useEffect(() => {
+    if (app !== `${asked.current}/connect`) asked.current = undefined;
+  }, [app]);
+  const take = () => {
+    if (asked.current !== first) return false;
+    asked.current = undefined;
+    return true;
+  };
   const companyPage = () => {
     if (third !== "setup" && third !== "ready") return null;
     const target = groups.get(second ?? "");
@@ -142,6 +153,10 @@ function Apps({
         p={p!}
         connected={target!.connections.some((x) => x.status === "connected")}
         starting={isStarting(p!.provider)}
+        connect={() => {
+          asked.current = p!.provider;
+          openChatApp(p!.provider + "/connect");
+        }}
       />
     );
   };
@@ -177,6 +192,11 @@ function Apps({
     [...groups.values()].some(
       ({ provider: p }) =>
         p?.configured && !p.withdrawn && p.switched_on === false,
+    );
+  const unset =
+    notSetUp ||
+    [...groups.values()].some(
+      ({ provider: p }) => p && !p.configured && !p.withdrawn,
     );
   const stateOf = (p: ChannelProvider, n: number) =>
     pendingList
@@ -228,6 +248,7 @@ function Apps({
           ticket={tickets[first]}
           update={(ticket) => change(first, ticket)}
           focusTitle={focusTitle}
+          take={take}
         />
       ) : (
         <>
@@ -277,20 +298,30 @@ function Apps({
               })}
             </div>
           ) : (
-            anyOff &&
+            (anyOff || unset) &&
             !pendingList &&
             !loading &&
             !error && (
               <p>
-                {admin
-                  ? say(
-                      "Every chat app is switched off. Switch one on under “Apps for the company”.",
-                      "所有聊天应用都已关闭。请在“公司的应用”中开启。",
-                    )
-                  : say(
-                      "No chat app is available here at the moment. Ask an administrator.",
-                      "目前没有可用的聊天应用。请咨询管理员。",
-                    )}
+                {anyOff
+                  ? admin
+                    ? say(
+                        "Every chat app is switched off. Switch one on under “Apps for the company”.",
+                        "所有聊天应用都已关闭。请在“公司的应用”中开启。",
+                      )
+                    : say(
+                        "No chat app is available here at the moment. Ask an administrator.",
+                        "目前没有可用的聊天应用。请咨询管理员。",
+                      )
+                  : admin
+                    ? say(
+                        "No chat app is set up yet. Set one up under “Apps for the company”. Then you and everyone else can connect an account here.",
+                        "尚未设置聊天应用。请在“公司的应用”中设置。之后你和其他人就可以在这里连接账号。",
+                      )
+                    : say(
+                        "No chat app is set up here yet. Ask an administrator.",
+                        "这里尚未设置聊天应用。请咨询管理员。",
+                      )}
               </p>
             )
           )}

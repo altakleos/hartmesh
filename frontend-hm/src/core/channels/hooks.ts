@@ -44,6 +44,7 @@ export function useChannelProviders(enabled = true) {
   return {
     enabled: data?.enabled ?? false,
     providers: data?.providers ?? [],
+    notSetUp: data?.not_set_up ?? false,
     dataUpdatedAt,
     refetch,
     isLoading,
