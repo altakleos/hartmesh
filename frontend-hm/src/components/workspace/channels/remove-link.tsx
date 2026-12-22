@@ -1,5 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -36,9 +42,16 @@ type Removal = {
   focusTitle?: () => void;
 };
 
-export function RemoveLink(props: Removal) {
+export function RemoveLink(
+  props: Removal & {
+    /** Told whether its question is open. */
+    asked?: (open: boolean) => void;
+  },
+) {
   const { disconnect, removeKeys } = useAppText();
   const [open, setOpen] = useState(false);
+  const { asked } = props;
+  useEffect(() => asked?.(open), [asked, open]);
   const button = useRef<HTMLButtonElement>(null);
   return (
     <>
