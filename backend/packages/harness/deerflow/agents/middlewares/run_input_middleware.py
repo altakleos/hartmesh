@@ -146,9 +146,9 @@ class RunInputReplanMiddleware(AgentMiddleware):
     runs after token caps and before hooks account for planned calls. Admission
     checks again after the remaining hooks in case a steer arrived meanwhile.
 
-    With ``track_usage``, replanning also charges finished subagents, because
-    the jump skips TokenUsageMiddleware. Doing it here spares every model call
-    a graph step of its own, which would count against ``recursion_limit``.
+    The lead agent runs this check through ``steer_replan_slot``, not as a hook
+    of its own. With ``track_usage``, replanning also charges finished
+    subagents, because the jump skips TokenUsageMiddleware.
     """
 
     def __init__(self, *, track_usage: bool = False) -> None:

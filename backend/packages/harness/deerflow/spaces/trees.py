@@ -18,8 +18,8 @@ from deerflow.spaces.filesystem import FileConflict, FilesystemUnavailable, Spac
 SOURCE_CHANGED = "The source changed during the copy"
 _REMOVED, _COPIED = "removed-", "copied-"
 _PRIVATE = re.compile(r"(?:removed|copied)-[0-9a-f]{32}")
-# Storage spaces run on Linux only, but the harness must still import on Windows.
-if hasattr(os, "O_DIRECTORY"):
+# Storage spaces run on Linux only, but the harness must still import on Windows and macOS.
+if hasattr(os, "O_PATH"):
     _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     _ANY = os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC
 _FULL = (errno.ENOSPC, errno.EDQUOT)

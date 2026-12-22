@@ -996,7 +996,8 @@ async def test_build_middlewares_places_run_input_replan_before_downstream_after
             owns_agent_skill_projection=False,
         )
         assert isinstance(stack[0], RunInputAdmissionMiddleware)
-        replan_index = next(i for i, mw in enumerate(stack) if isinstance(mw, RunInputReplanMiddleware))
+        assert not any(isinstance(mw, RunInputReplanMiddleware) for mw in stack)
+        [replan_index] = [i for i, mw in enumerate(stack) if getattr(mw, "steer_replan", None)]
         for outer_cls in (
             DurableContextMiddleware,
             TodoMiddleware,
@@ -1005,7 +1006,8 @@ async def test_build_middlewares_places_run_input_replan_before_downstream_after
             SubagentLimitMiddleware,
         ):
             outer_index = next(i for i, mw in enumerate(stack) if isinstance(mw, outer_cls))
-            assert outer_index < replan_index, f"{outer_cls.__name__} must sit outer of RunInputReplanMiddleware"
+            # The host runs the check before its own hook.
+            assert outer_index <= replan_index, f"{outer_cls.__name__} must not run before the steer check"
         for inner_cls in (
             TokenBudgetMiddleware,
             CompletedSubagentUsageMiddleware,
@@ -1014,7 +1016,7 @@ async def test_build_middlewares_places_run_input_replan_before_downstream_after
             RunInputMiddleware,
         ):
             inner_index = next(i for i, mw in enumerate(stack) if isinstance(mw, inner_cls))
-            assert replan_index < inner_index, f"RunInputReplanMiddleware must sit outer of {inner_cls.__name__}"
+            assert replan_index < inner_index, f"The steer check must sit outer of {inner_cls.__name__}"
     finally:
         await control.close()
 
@@ -1150,9 +1152,15 @@ async def test_default_usage_backfills_completed_subagent_before_steer_replan(tm
 
 
 @pytest.mark.asyncio
-async def test_a_four_tool_turn_fits_the_default_step_limit(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("tool_calls", "enabled"),
+    [(4, {"loop"}), (4, {"loop", "subagents"}), (4, {"loop", "summarization"}), (3, {"loop", "plan", "budget"}), (4, set())],
+    ids=["default", "subagents", "example-config", "plan-and-budget", "no-loop-detection"],
+)
+async def test_an_ordinary_turn_fits_the_default_step_limit(tmp_path, monkeypatch, tool_calls, enabled):
     """Every model hook is a graph step, so hooks added per call shorten API runs."""
     from deerflow_extension_api import ExtensionData
+    from langchain.agents.middleware import AgentMiddleware
 
     from deerflow.agents.lead_agent.agent import build_middlewares
     from deerflow.config.app_config import AppConfig
@@ -1169,7 +1177,7 @@ async def test_a_four_tool_turn_fits_the_default_step_limit(tmp_path, monkeypatc
         async def _agenerate(self, messages, **kwargs):
             observed.append(messages)
             step = len(observed)
-            calls = [{"id": f"call-{step}", "name": "lookup", "args": {"key": str(step)}}] if step <= 4 else []
+            calls = [{"id": f"call-{step}", "name": "lookup", "args": {"key": str(step)}}] if step <= tool_calls else []
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content="" if calls else "Done", tool_calls=calls))])
 
     @tool
@@ -1179,20 +1187,33 @@ async def test_a_four_tool_turn_fits_the_default_step_limit(tmp_path, monkeypatc
 
     app_config = AppConfig(sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider"))
     app_config.memory.enabled = False
+    app_config.token_budget.enabled = "budget" in enabled
+    app_config.loop_detection.enabled = "loop" in enabled
+    app_config.summarization.enabled = "summarization" in enabled
     context = {INPUT_CONTEXT_KEY: control, "thread_id": "thread", "run_id": "run"}
     monkeypatch.setattr("deerflow.agents.middlewares.title_middleware.TitleMiddleware._should_generate_title", lambda *_a, **_k: False)
-    stack = build_middlewares(
-        config={"context": context},
-        model_name="offline",
-        app_config=app_config,
-        extensions=LoadedExtensions(app_store=ExtensionData("test")),
-    )
+
+    def build(context):
+        return build_middlewares(
+            config={"configurable": {"subagent_enabled": "subagents" in enabled, "is_plan_mode": "plan" in enabled}, "context": context},
+            model_name="offline",
+            app_config=app_config,
+            extensions=LoadedExtensions(app_store=ExtensionData("test")),
+        )
+
+    def model_hooks(stack):
+        hooks = ("before_model", "after_model")
+        return [(type(mw).__name__, hook) for mw in stack for hook in hooks if any(getattr(type(mw), name) is not getattr(AgentMiddleware, name) for name in (hook, "a" + hook))]
+
+    stack = build(context)
+    # Steering costs the two steps of its outer admission hook and nothing else.
+    assert model_hooks(stack) == [("RunInputAdmissionMiddleware", "before_model"), ("RunInputAdmissionMiddleware", "after_model"), *model_hooks(build({}))]
     graph = create_agent(FourToolModel(observed=[]), tools=[lookup], middleware=stack, state_schema=ThreadState, context_schema=dict, checkpointer=saver)
     try:
         config = {"configurable": {"thread_id": "thread"}, "recursion_limit": app_config.recursion_limit}
         result = await asyncio.wait_for(graph.ainvoke({"messages": [HumanMessage(content="Look four things up")]}, config, context=context), 20)
         assert result["messages"][-1].content == "Done"
-        assert len(observed) == 5
+        assert len(observed) == tool_calls + 1
     finally:
         await control.close()
 

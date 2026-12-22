@@ -784,7 +784,10 @@ def build_middlewares(
         # after_model runs in reverse order: replan after billable-token and
         # finish-reason guards, but before SubagentLimit, LoopDetection,
         # TokenUsage, Todo, and DurableContext record obsolete tool calls.
-        middlewares.append(RunInputReplanMiddleware(track_usage=resolved_app_config.token_usage.enabled))
+        # The first of these hooks runs the check, so that it adds no graph step.
+        steer_replan = RunInputReplanMiddleware(track_usage=resolved_app_config.token_usage.enabled)
+        steer_host = next(mw for mw in reversed(middlewares) if isinstance(mw, (SubagentLimitMiddleware, LoopDetectionMiddleware, TitleMiddleware)))
+        steer_host.steer_replan = steer_replan.aafter_model
 
     # TokenBudgetMiddleware - enforce per-run token limits
     token_budget_config = resolved_app_config.token_budget
@@ -885,6 +888,11 @@ def build_middlewares(
 
     stack = compose_with_extensions(middlewares, AgentScope.LEAD, extension_context, resolved_extensions)
     if has_run_input_control:
+        from deerflow.extensions.ordering import assert_ordering
+
+        # Extensions must respect the order as if the check were a hook of its own.
+        slot = stack.index(steer_host) + 1
+        assert_ordering([*stack[:slot], steer_replan, *stack[slot:]], {})
         # Keep admission outside extensions too. Direct input goes through the
         # normal sanitization chain, and the reverse after_model pass rechecks
         # for a steer immediately before the graph routes to tools.

@@ -13,16 +13,21 @@ def test_file_and_workspace_read_modules_import_in_a_fresh_process(first):
     assert result.returncode == 0, result.stderr
 
 
-def test_harness_imports_without_posix_only_names():
-    """Windows has neither these os names nor fcntl; its policy job imports the harness natively."""
+@pytest.mark.parametrize(
+    ("names", "modules"),
+    [("O_DIRECTORY O_NOFOLLOW O_CLOEXEC O_NONBLOCK O_NOCTTY O_PATH", "fcntl grp pwd resource"), ("O_PATH", "")],
+    ids=["windows", "macos"],
+)
+def test_harness_imports_without_linux_only_names(names, modules):
+    """Windows and macOS lack these names; the Windows policy job imports the harness natively."""
     script = """
 import os, sys
-for name in ("O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC", "O_NONBLOCK", "O_NOCTTY", "O_PATH"):
+for name in sys.argv[1].split():
     if hasattr(os, name):
         delattr(os, name)
-for name in ("fcntl", "grp", "pwd", "resource"):
+for name in sys.argv[2].split():
     sys.modules[name] = None
 import deerflow.sandbox.middleware
 """
-    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=45, check=False)
+    result = subprocess.run([sys.executable, "-c", script, names, modules], capture_output=True, text=True, timeout=45, check=False)
     assert result.returncode == 0, result.stderr

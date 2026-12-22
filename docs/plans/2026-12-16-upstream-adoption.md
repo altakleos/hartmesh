@@ -197,6 +197,10 @@ release versions, deployment defaults and merge checks.
     Rows 24 through 37 advance the checkpoint to `d4359068ac35dd701c82c07cece1e1cebf0d4fb9`.
     An instruction sent into a running reply replans before the guards check
     the next actions, and discarded delegations give their places back.
+    Unlike DeerFlow, give the replan check to the next existing hook
+    (`steer_replan_slot.py`), and let it charge finished subtasks when no
+    token budget is on. Every separate hook takes one graph step per model
+    call from `recursion_limit`; keep that count unchanged on later syncs.
     Charge a delegation's usage once to the message that started it. Reading
     a file that is not UTF-8 fails instead of returning damaged text, and a
     write stops when the existing file cannot be checked. Only the client
@@ -573,7 +577,7 @@ revocation, cancellation and settlement before enabling them.
 | 29 | `48253446c` | Adapt | Reject non-UTF-8 reads and block writes when the existing file cannot be checked. Preserve authorized managed and remote paths. |
 | 30 | `c7c9e6a2b` | Adapt | Charge the original dispatch exactly once, including after steering. Test the actual graph. Request-only context leaves no synthetic turn for the usage scanner to skip. |
 | 31 | `8e5bba126` | Defer | The teardown fix is specific to Cua. Include it when desktop session ownership and driver integration are approved. |
-| 32 | `275bbefbf` | Adapt | Replan pending Steer input before downstream guards and release discarded delegations while retaining extension order, accounting and approvals. |
+| 32 | `275bbefbf` | Adapt | Replan pending Steer input before downstream guards and release discarded delegations while retaining extension order, accounting and approvals. Run the check inside the next existing hook, not as a hook of its own, so that steering adds no graph step per model call. |
 | 33 | `80ffe5163` | Adapt | Take the corrected cross-spawn override from row 89 in the product workspace, skipping the interim version. |
 | 34 | `f877333e9` | Defer | The issue scorer sends issue text to a configured evaluator and assumes upstream labels. Reconsider with an approved triage workflow, label mapping and data boundary. |
 | 35 | `8e209dc14` | Adapt | Allow literal bracketed words in ordinary prompts while retaining the existing guard for known incomplete suggestion prompts. The product has no upstream template picker. |

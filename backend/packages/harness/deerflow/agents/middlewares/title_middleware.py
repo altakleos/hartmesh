@@ -18,6 +18,7 @@ from deerflow.agents.middlewares.dynamic_context_middleware import is_dynamic_co
 from deerflow.agents.middlewares.message_utils import is_genuine_user_message
 from deerflow.agents.middlewares.model_response import has_tool_call_intent
 from deerflow.agents.middlewares.pii_redaction_middleware import redact_texts
+from deerflow.agents.middlewares.steer_replan_slot import checks_steer_first
 from deerflow.config.title_config import get_title_config
 from deerflow.models import create_chat_model, offered_or_default
 from deerflow.models.call_failures import log_failed_call
@@ -424,6 +425,7 @@ class TitleMiddleware(AgentMiddleware[TitleMiddlewareState]):
         return self._generate_title_result(state)
 
     @override
+    @checks_steer_first
     async def aafter_model(self, state: TitleMiddlewareState, runtime: Runtime) -> dict | None:
         from deerflow_extension_api import task_store_from_runtime
 
