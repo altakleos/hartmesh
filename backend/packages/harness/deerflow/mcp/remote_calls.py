@@ -84,6 +84,8 @@ class Replay:
 
 
 replaying: ContextVar[Replay | None] = ContextVar("deerflow_mcp_replaying", default=None)
+# A shorter time limit that a caller of a listing has set around it.
+listing_ceiling: ContextVar[float | None] = ContextVar("deerflow_mcp_listing_ceiling", default=None)
 
 shape_logger = logging.getLogger("deerflow.mcp.answer_shape")
 
@@ -402,11 +404,21 @@ async def list_remote_tools(connection: dict[str, Any], *, server: str, limit: f
     that way gets the handshake in the same attempt. Reading a list twice does
     no harm; a call is never repeated like this.
     """
+    started = time.monotonic()
+    limit = min((value for value in (limit, listing_ceiling.get()) if value is not None), default=None)
     identity = await asyncio.to_thread(client_identity)
-    tools, stateless, failure = await _list_tools(connection, identity, server, limit)
+    try:
+        tools, stateless, failure = await _list_tools(connection, identity, server, limit)
+    except Exception as exc:  # A handshake's transport can raise a refused listing on its way out.
+        if _refused(exc):
+            stateless_http.forms.forget(connection)
+        raise
     if stateless and failure is not None and stateless_http.worth_a_handshake(failure):
+        opened: list[bool] = []
         try:
-            tools, _, again = await _list_tools(connection, identity, server, limit, stateless=False)
+            # Ends before the caller's limit does, so that the first error still reaches the caller.
+            async with asyncio.timeout(None if limit is None else started + limit * 0.95 - time.monotonic()):
+                tools, _, again = await _list_tools(connection, identity, server, limit, stateless=False, opened=opened)
         except Exception as exc:
             again = exc
         if again is None:
@@ -415,6 +427,11 @@ async def list_remote_tools(connection: dict[str, Any], *, server: str, limit: f
             failure = None
         else:
             stateless_http.forms.forget(connection)
+            from deerflow.mcp.service_connections import http_status_of
+
+            # Only to the listing itself: some services answer ``initialize`` with 401 whatever the sign-in.
+            if opened and http_status_of(again) == 401:
+                failure = again  # The sign-in has to be renewed.
     elif failure is not None and not stateless and _refused(failure):
         stateless_http.forms.forget(connection)
     if failure is not None:
@@ -422,10 +439,12 @@ async def list_remote_tools(connection: dict[str, Any], *, server: str, limit: f
     return tools
 
 
-async def _list_tools(connection: dict[str, Any], identity: types.Implementation, server: str, limit: float | None, *, stateless: bool | None = None) -> tuple[list[types.Tool], bool, BaseException | None]:
+async def _list_tools(connection: dict[str, Any], identity: types.Implementation, server: str, limit: float | None, *, stateless: bool | None = None, opened: list[bool] | None = None) -> tuple[list[types.Tool], bool, BaseException | None]:
     tools: list[types.Tool] = []
     failure: BaseException | None = None
     async with _session(connection, identity, None, server=server, tool="tools/list", stateless=stateless, ask_limit=limit) as sender:
+        if opened is not None and not sender.stateless:
+            opened.append(True)  # ``initialize`` has worked.
         try:
             cursor = None
             for _ in range(_MAX_PAGES):

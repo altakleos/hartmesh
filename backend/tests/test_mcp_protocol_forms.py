@@ -7,8 +7,10 @@ settles it once, and every path to a remote service goes by the outcome.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import time
 from importlib.metadata import version
 from types import SimpleNamespace
 
@@ -17,6 +19,7 @@ import pytest
 from mcp.shared.exceptions import McpError
 from support.asking_service import TWO, AskingService
 from support.mcp_endpoint_stubs import STATELESS_VERSION, EndpointStub
+from support.service_endpoint_stub import Reply
 from support.service_installation import service_installation  # noqa: F401 - fixture
 
 from deerflow.config.extensions_config import ExtensionsConfig
@@ -620,3 +623,107 @@ def test_what_is_remembered_is_bounded():
     for number in range(5):
         memory.remember({"url": f"https://{number}.example.test/mcp"}, True, 60)
     assert len(memory) == 3
+
+
+def _refuses_the_listing(stub, method, reply, *, delay=0.0):
+    """The stub's usual answers, except that a handshake's ``method`` gets ``reply``, after ``delay``."""
+    usual = stub._refused_form
+
+    def answer(headers, message):
+        if message.get("method") == method and not headers.get("Mcp-Method"):
+            time.sleep(delay)  # Only this loopback request thread waits.
+            return None if reply is None else stub._to(message, reply)
+        return usual(headers, message)
+
+    stub._refused_form = answer
+
+
+@pytest.mark.asyncio
+async def test_a_listing_refused_after_a_good_handshake_drops_the_remembered_form():
+    with EndpointStub() as stub:
+        connection = {"transport": "http", "url": stub.url("/mcp")}
+        await remote_calls.list_remote_tools(connection, server="address")
+        assert stateless_http.forms.known(connection) is False
+        _refuses_the_listing(stub, "tools/list", (400, None))
+        with pytest.raises(Exception) as caught:  # noqa: B017 - the refusal's type is the transport's
+            await remote_calls.list_remote_tools(connection, server="address")
+        assert http_status_of(caught.value) == 400 and len(stateless_http.forms) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refused", ["initialize", "tools/list"])
+async def test_a_refused_sign_in_of_the_second_listing_is_not_hidden_by_the_first_error(refused):
+    with EndpointStub() as stub:
+        stub.discover_reply = (200, LISTED)
+        stub.stateless_reply = lambda message: (200, _error(-32603))
+        _refuses_the_listing(stub, refused, (401, None))
+        with pytest.raises(Exception) as caught:  # noqa: B017 - the refusal's type is the transport's
+            await remote_calls.list_remote_tools({"transport": "http", "url": stub.url("/mcp")}, server="address")
+        # Only after a good handshake is a 401 about the sign-in: some services answer ``initialize`` so whatever it is.
+        if refused == "initialize":
+            assert isinstance(caught.value, McpError) and caught.value.error.code == -32603
+        else:
+            assert http_status_of(caught.value) == 401
+        assert len(stateless_http.forms) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_second_listing_that_hangs_leaves_the_first_error_within_the_limit():
+    with EndpointStub() as stub:
+        stub.discover_reply = (200, LISTED)
+        stub.stateless_reply = lambda message: (200, _error(-32603))
+        _refuses_the_listing(stub, "tools/list", None, delay=5)
+        connection = {"transport": "http", "url": stub.url("/mcp")}
+        with pytest.raises(McpError) as caught:
+            await asyncio.wait_for(remote_calls.list_remote_tools(connection, server="address", limit=2), timeout=2)
+        assert caught.value.error.code == -32603 and len(stateless_http.forms) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_connection_whose_second_listing_hangs_reports_the_first_error(service_installation, monkeypatch):  # noqa: F811
+    env = service_installation("sample-mail")
+    env.stub.discover_reply = (200, LISTED)
+    env.stub.stateless_reply = lambda message: (200, _error(-32603))
+    _refuses_the_listing(env.stub, "tools/list", None, delay=5)
+    monkeypatch.setattr(runtime, "DISCOVERY_SECONDS", 3)
+    definition = runtime.stored_definitions()["sample-mail"]
+    found = await runtime.discover_service_connection("sample-mail", expected_definition=definition)
+    assert found.reason not in (None, "busy")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("handshake", [400, 405])
+@pytest.mark.parametrize("profile", ["sample-reach", "sample-mail"], ids=["typed-key", "sign-in"])
+async def test_a_stateless_service_that_does_not_know_the_handshake_still_reports_a_refused_credential(service_installation, profile, handshake):  # noqa: F811
+    """Its 401 to the question is the only word about the credential: a sign-in is renewed, a key is not kept."""
+    env = service_installation(profile)
+    env.stub.serves = "stateless"
+    usual = env.stub._mcp
+    # It refuses a method that it does not know before it looks at the credential.
+    env.stub._mcp = lambda headers, message: Reply(handshake) if message.get("method") == "initialize" else usual(headers, message)
+    definition = runtime.stored_definitions()[profile]
+    if profile == "sample-mail":
+        env.stub.authority.access.clear()
+    else:
+        env.stub.key = "a-newer-key"
+    await runtime.discover_service_connection(profile, expected_definition=definition)
+    state = (await asyncio.to_thread(runtime._current, env.id)).service_connection["unusable"]
+    if profile == "sample-mail":
+        assert state is None and "/token" in [request.path for request in env.stub.requests]
+    else:
+        assert state == "needs-reconnect"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", [(503, None), (200, _error(-32603))], ids=["503", "-32603"])
+@pytest.mark.parametrize("profile", ["sample-reach", "sample-mail"], ids=["typed-key", "sign-in"])
+async def test_a_passing_listing_fault_of_a_stateless_service_keeps_a_good_credential(service_installation, profile, fault):  # noqa: F811
+    env = service_installation(profile)
+    env.stub.serves = "stateless"
+    env.stub.stateless_reply = lambda message: fault
+    usual = env.stub._mcp
+    env.stub._mcp = lambda headers, message: Reply(401) if message.get("method") == "initialize" else usual(headers, message)
+    definition = runtime.stored_definitions()[profile]
+    found = await runtime.discover_service_connection(profile, expected_definition=definition)
+    assert found.reason is not None and "initialize" in _methods(env.stub)
+    assert (await asyncio.to_thread(runtime._current, env.id)).service_connection["unusable"] is None
