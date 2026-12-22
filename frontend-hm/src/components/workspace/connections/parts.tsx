@@ -22,6 +22,7 @@ import Image from "next/image";
 import {
   useCallback,
   useId,
+  useRef,
   useState,
   type ReactNode,
   type RefObject,
@@ -142,9 +143,12 @@ export function ActionDialog({
   destructive = false,
   pending,
   returnFocus,
+  topOnPhone = false,
 }: {
   title: string;
   confirm: string;
+  /** A long form: a phone opens it at the top, the focus on the title. */
+  topOnPhone?: boolean;
   /** What the button says while it works, where that is not "Loading…". */
   pending?: string;
   onConfirm: () => void;
@@ -157,10 +161,18 @@ export function ActionDialog({
 }) {
   const { t } = useI18n();
   const formId = useId();
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const [textNeedsTabStop, setTextNeedsTabStop] = useState(false);
+  // A title that takes much of the screen leaves the form no room of its own.
+  // The whole window then scrolls, and nothing stays on top of the fields.
+  // Decided as the window opens: a change under somebody who types moves the
+  // field out of sight.
+  const [longTitle, setLongTitle] = useState(false);
   const formRef = useCallback((form: HTMLFormElement | null) => {
     const contents = form?.firstElementChild;
     if (!form || !contents) return;
+    const header = form.previousElementSibling as HTMLElement | null;
+    setLongTitle((header?.offsetHeight ?? 0) > window.innerHeight / 3);
 
     const measure = () => {
       setTextNeedsTabStop(
@@ -182,12 +194,26 @@ export function ActionDialog({
       }}
     >
       <DialogContent
-        className="connection-action-dialog grid-rows-[auto_minmax(0,1fr)_auto]"
+        className={
+          longTitle
+            ? undefined
+            : "connection-action-dialog grid-rows-[auto_minmax(0,1fr)_auto]"
+        }
         aria-describedby={undefined}
         returnFocus={returnFocus}
+        onOpenAutoFocus={(event) => {
+          if (!topOnPhone || !window.matchMedia("(width < 768px)").matches)
+            return;
+          event.preventDefault();
+          titleRef.current?.focus({ preventScroll: true });
+        }}
       >
-        <DialogHeader>
-          <DialogTitle className="line-clamp-2 [overflow-wrap:anywhere]">
+        <DialogHeader className={longTitle ? "static!" : undefined}>
+          <DialogTitle
+            ref={titleRef}
+            tabIndex={-1}
+            className="[overflow-wrap:anywhere] focus:outline-none"
+          >
             {title}
           </DialogTitle>
         </DialogHeader>
@@ -213,7 +239,12 @@ export function ActionDialog({
         >
           <div className="space-y-4">{children}</div>
         </form>
-        <DialogFooter className="[&>button]:h-auto [&>button]:max-w-full [&>button]:whitespace-normal">
+        <DialogFooter
+          className={cn(
+            "[&>button]:h-auto [&>button]:max-w-full [&>button]:whitespace-normal",
+            longTitle && "static!",
+          )}
+        >
           <Button
             type="button"
             variant="outline"

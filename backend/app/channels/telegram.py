@@ -1040,21 +1040,22 @@ class TelegramChannel(Channel):
         chunks.append("".join(current))
         return chunks
 
-    async def _send_running_reply(self, chat_id: str, reply_to_message_id: int) -> None:
+    async def _send_running_reply(self, chat_id: str, reply_to_message_id: int, *, owner_user_id: str | None = None) -> None:
         """Send a best-effort acknowledgment before dispatching inbound work."""
         if not self._application:
             return
         try:
             bot = self._application.bot
             numeric_chat_id = int(chat_id)
-            kwargs: dict[str, Any] = {"chat_id": numeric_chat_id, "text": "Working on it...", "reply_to_message_id": reply_to_message_id}
+            text = await self._connect_reply_text("working", owner_user_id=owner_user_id)
+            kwargs: dict[str, Any] = {"chat_id": numeric_chat_id, "text": text, "reply_to_message_id": reply_to_message_id}
             if numeric_chat_id > 0:
                 kwargs["allow_sending_without_reply"] = True
             sent = await bot.send_message(**kwargs)
             self._register_stream_message(
                 self._stream_key(chat_id, str(reply_to_message_id)),
                 message_id=sent.message_id,
-                last_text="Working on it...",
+                last_text=text,
                 last_edit_at=0.0,
             )
             logger.info("[Telegram] 'Working on it...' reply sent in chat=%s", chat_id)
@@ -1245,7 +1246,8 @@ class TelegramChannel(Channel):
         reservation: InboundReservation | None = None,
     ) -> None:
         try:
-            await self._send_running_reply(chat_id, msg_id)
+            if self._serves(inbound):
+                await self._send_running_reply(chat_id, msg_id, owner_user_id=inbound.owner_user_id)
             if reservation is None:
                 await self.bus.publish_inbound(inbound)
             else:

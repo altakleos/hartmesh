@@ -101,6 +101,56 @@ def test_strip_think_blocks_consumes_multiple_opens_through_first_close() -> Non
     assert strip_think_blocks("<think>a<think>b</think>c") == "c"
 
 
+@pytest.mark.parametrize(("opener", "closer"), [("```xml", ""), ("```xml`", "```"), ("~~~~xml", "~~~"), ("text ```", "```"), ("    ```", "```"), ("~~~", "```"), ("```", "``` extra")])
+def test_transcript_incomplete_or_invalid_fence_cannot_expose_reasoning(opener, closer):
+    text = f"Answer.\n{opener}\n<think>private\n{closer}\n"
+    assert "private" not in strip_think_blocks(text, transcript=True)
+
+
+@pytest.mark.parametrize(
+    ("text", "answer"),
+    [
+        ('<think class="a">show `<think>literal</THINK >` private</think>Done.', "Done."),
+        ("<think>show `<think>one</think>` and `<think>two</think>` private", ""),
+        ("- ```sh\n  ls\n  ```\n\n<think>\n```\nprivate\n```\n</think>\n\nDone.", "- ```sh\n  ls\n  ```\n\n\n\nDone."),
+        ("<think>a stray ` mark</think>Use `.env` or `--flag`.", "Use `.env` or `--flag`."),
+        ("<think>a stray `` mark</think>Use `run`.", "Use `run`."),
+    ],
+)
+def test_transcript_quoted_pair_stays_in_the_reasoning_around_it(text, answer):
+    assert strip_think_blocks(text, transcript=True) == answer
+    if text.startswith("<think"):
+        assert strip_leading_think_blocks(text) == answer
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "<think>" + "`a <think> " * 10_000,
+        "<think>" + "`</think> b" * 10_000,
+        "<think>" + "`<think" * 15_000,
+        "<think>" + "`~" * 40_000,
+        "<think>" + " ".join("`" * length for length in range(1, 400)) + " x" * 40_000 + " ".join("`" * length for length in range(1, 400)),
+        "<think>" + "\n```py\n<" * 12_000,
+        "<think>\n```py\n</think>\n" * 6_000,
+        "<think>\n~~~\n</think>\n```\n" * 6_000,
+        "<think>\n```\n" + "<think>" * 10_000 + "</think>" * 10_001 + "\n```\n",
+        "<think>a\n```\n" + "x </think>\n```\n<think>\n```\n" * 6_000,
+        "<think>" + "```</think>" * 12_000,
+        "<think>" + "</think>```" * 12_000,
+        "<think>\n" + "".join("`" * length + "x\n" for length in range(400, 3, -1)) + "```\n" * 15_000,
+        "<think>\n```py\n</think>\n" * 6_000 + "```\n",
+    ],
+    ids=["openers", "closers", "partial-tags", "marks", "distinct-runs", "labelled-fences", "cut-fences", "bare-fences", "nested-tags", "long-lines", "glued-closers", "glued-fences", "shrinking-fences", "one-far-end"],
+)
+def test_transcript_inline_code_stays_linear_on_long_text(text):
+    # CPU time, so that a busy machine cannot fail this.
+    start = time.process_time()
+    strip_think_blocks(text, transcript=True)
+    strip_leading_think_blocks(text)
+    assert time.process_time() - start < 0.5
+
+
 @pytest.mark.parametrize("tag", ["<think>", "<think"])
 @pytest.mark.parametrize("truncate_unclosed", [True, False])
 def test_strip_think_blocks_handles_many_unclosed_tags_in_bounded_time(tag: str, truncate_unclosed: bool) -> None:

@@ -1252,7 +1252,7 @@ Work-list collection stays off-writer; snapshot admission rechecks the original
 press and publication guard before/after flush and uses an idempotent owned ID.
 Saved-answer reminders use `work_navigation:1` to open current details; old
 presentations retain their web link. Neither path creates an Act or resumes work.
-`due_date` uses the owner's local calendar date, defers to quiet end, and retains
+`due_date` uses the owner's local calendar date, waits for quiet end when due in quiet hours, and retains
 the scheduled day across an overnight delay; duplicate local times retain one
 date key. These pure helpers do not install a scheduler or authorize a delivery.
 

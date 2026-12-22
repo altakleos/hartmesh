@@ -33,7 +33,7 @@ The synthesis model call is subject to the same model-use authorization as other
 
 Run handoff stays pinned to the thread where the goal was saved and checks the conversation binding again after confirmation delivery and run preparation. A rejected start gets an explicit goal-saved, task-not-started reply. If the response is lost after submission, the reply says the task may still be running and asks the user to check the conversation in DeerFlow before retrying.
 
-DeerFlow's own replies here and to `/connect` use the binding owner's web UI language (the `locale` user preference), else `channel_connections.notification_locale` (`en-US` by default). A reply with no known owner, such as one to an invalid or expired code, uses the configured default. Agent replies are not translated.
+DeerFlow's own replies here and to `/connect` use the binding owner's web UI language (the `locale` user preference), else `channel_connections.notification_locale` (`en-US` by default). A reply with no known owner, such as one to an invalid or expired code, uses the configured default. So do the refusal of an unconnected sender and "Working on it..."; where a connection is required, only connected senders get the latter. A connecting message that others can read (a Slack channel, a WeChat group) is refused, and any code others can read then serves its sender alone. Agent replies are not translated.
 
 Connect codes are deliberately **bind-time defenses**, not chat-time defenses. After binding, ordinary `allowed_users` continue to gate regular messages exactly as before.
 
@@ -422,9 +422,12 @@ aliases before reopening legacy routing.
 In **Settings → Channels**, **Connect another account** starts a new binding when
 another workspace is already connected. Each account or workspace has its own
 row. **Disconnect** revokes the selected connection for its owner,
-including when the owner is an administrator. **Turn off … for everyone** is a separate
-administrator action that stops the deployment's bot and revokes all its
-connections after confirmation. In auth-disabled local mode, a configured bot
+including when the owner is an administrator. Shared bots are administered
+separately. Where a product pack lists the apps, **Apps for the company** switches
+each one off and on, keeping its keys and accounts; **Change setup** →
+**Remove the keys** stops the deployment's bot and revokes all its connections
+after confirmation. Where configuration alone decides the apps, **Turn off … for
+everyone** does that removal. In auth-disabled local mode, a configured bot
 can run without any personal binding. Managed Telegram bots keep their own
 controls and binding codes.
 
@@ -919,9 +922,12 @@ The same settings page has three default-off ordinary task/goal event controls:
 completion, terminal failure and requests for input. These use the same outbox,
 ownership checks, localized renderer and send/retry opt-out. An unanswered
 Human Input Card takes precedence over completion and is rechecked before
-sending; an answered or superseded request is dropped. Ordinary goal stand-downs,
-recoverable tool errors and interrupted runs do not become failure or input
-notices. IM-originated runs retain their normal conversation replies. Migration
+sending. An answered or superseded request is dropped. Ordinary goal stand-downs
+and runs with status `interrupted` stay silent. Recoverable tool errors alone
+do not trigger notices. An ordinary reply cut off while requesting tools can
+end with status `success` and stop reason `model_stream_interrupted`. Only the
+failure opt-in covers this case, and the notice omits the partial reply.
+IM-originated runs retain their normal conversation replies. Migration
 `0043_runtime_im_notices` adds real source identities for non-scheduled notices;
 downgrading that revision deletes the runtime notices and retains scheduled ones.
 

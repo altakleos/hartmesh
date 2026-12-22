@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/core/auth/AuthProvider";
 import {
   useAgentInstances,
+  useBranding,
   useCustomerAdministration,
 } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
@@ -143,6 +144,11 @@ function MCPServerList({
   const { t, locale } = useI18n();
   const copy = t.settings.tools.connection;
   const { administrator: providerDetailsVisible } = usePublicProvider();
+  const { providerLabel } = useBranding();
+  // Only an administrator gets here, and one always has a label.
+  const savedText = copy.savedNotApplied(
+    providerLabel ?? t.agentInstances.providerFallback,
+  );
   const { isPending, mutate: enableMCPServer } = useEnableMCPServer();
   const { isPending: isWriting, mutate: mutateServer } = useMCPServerMutation();
   const [editor, setEditor] = useState<
@@ -282,6 +288,16 @@ function MCPServerList({
     setDefinitionError(null);
   }
 
+  /**
+   * A write that failed after it was stored leaves nothing to send again. What
+   * is left to do stays in the row, or under the list where there is none.
+   */
+  const keepIfStored = (name: string) => (error: Error) => {
+    if (!(error instanceof MCPConfigRequestError && error.saved)) return;
+    closeEditor();
+    setRefused({ name, enabled: null, text: savedText });
+  };
+
   function openAddEditor() {
     opener.current = add.current;
     setChangedName(null);
@@ -356,7 +372,10 @@ function MCPServerList({
       setDefinitionError(null);
       mutateServer(
         { operation: "create", servers: parsed },
-        { onSuccess: closeEditor },
+        {
+          onSuccess: closeEditor,
+          onError: keepIfStored(Object.keys(parsed)[0]!),
+        },
       );
     } else {
       const editedEntries = Object.entries(parsed);
@@ -386,6 +405,7 @@ function MCPServerList({
             setChangedName(editor.name);
             closeEditor();
           },
+          onError: keepIfStored(editor.name),
         },
       );
     }
@@ -396,6 +416,7 @@ function MCPServerList({
       { operation: "delete", serverName: name },
       {
         onSuccess: closeEditor,
+        onError: keepIfStored(name),
       },
     );
   }
@@ -417,7 +438,7 @@ function MCPServerList({
           const why = status >= 400 && status < 500 && message;
           setRefused(
             saved
-              ? { name, enabled: null, text: message }
+              ? { name, enabled: null, text: savedText }
               : {
                   name,
                   enabled,
@@ -464,13 +485,17 @@ function MCPServerList({
 
   return (
     <div className="flex w-full flex-col gap-4">
-      {!localMcpManagement && (
-        <ProviderEnablementNotice
-          supportLinkClassName={
-            noCatalogue ? "control-target inline-flex items-center" : undefined
-          }
-        />
-      )}
+      {/* The notice concerns local definitions alone. */}
+      {!localMcpManagement &&
+        entries.some(([, config]) => isLocalDefinition(config)) && (
+          <ProviderEnablementNotice
+            supportLinkClassName={
+              noCatalogue
+                ? "control-target inline-flex items-center"
+                : undefined
+            }
+          />
+        )}
       {entries.length === 0 && (
         <div className="text-muted-foreground text-sm">
           {t.settings.tools.empty}
@@ -486,7 +511,7 @@ function MCPServerList({
           const more = localReadOnly
             ? [
                 config.description,
-                affected(name) ? copy.givenCount(affected(name)) : "",
+                affected(name) ? copy.givenInLine(affected(name)) : "",
               ]
             : [];
           const line = [place, ...more].filter(Boolean).join(" · ");
@@ -595,10 +620,9 @@ function MCPServerList({
             cancel.current?.focus();
           }}
         >
-          <DialogTitle>
-            <span className="line-clamp-2">
-              {copy.switchOffTitle(displayServerName(asking))}
-            </span>
+          {/* A long name in large text is taller than the window: it scrolls. */}
+          <DialogTitle className="static!">
+            {copy.switchOffTitle(displayServerName(asking))}
           </DialogTitle>
           <DialogDescription>
             {copy.switchOffBody(displayServerName(asking), affected(asking))}
@@ -629,21 +653,18 @@ function MCPServerList({
         onOpenChange={(open) => !open && !isWriting && closeEditor()}
       >
         <DialogContent
-          className="max-h-[85dvh] scroll-pt-24! overflow-y-auto [overflow-wrap:anywhere]"
+          className="max-h-[85dvh] overflow-y-auto [overflow-wrap:anywhere]"
           returnFocus={opener}
           onCloseAutoFocus={returnToList}
         >
-          {/* The title alone stays in view: with a long name it takes two lines. */}
-          <DialogTitle>
-            <span className="line-clamp-2">
-              {editorKind === "form"
-                ? editor?.mode === "edit"
-                  ? copy.setUp(displayServerName(editor.name))
-                  : copy.add
-                : editor?.mode === "edit"
-                  ? t.settings.tools.editServer
-                  : t.settings.tools.addServer}
-            </span>
+          <DialogTitle className="static!">
+            {editorKind === "form"
+              ? editor?.mode === "edit"
+                ? copy.setUp(displayServerName(editor.name))
+                : copy.add
+              : editor?.mode === "edit"
+                ? t.settings.tools.editServer
+                : t.settings.tools.addServer}
           </DialogTitle>
           <DialogDescription>
             {editorKind === "form"
@@ -690,6 +711,7 @@ function MCPServerList({
                       const server = saved.mcp_servers[name];
                       if (server) void runCheck(name, true, server);
                     },
+                    onError: keepIfStored(name),
                   },
                 );
               }}

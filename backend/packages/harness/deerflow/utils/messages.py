@@ -113,6 +113,31 @@ def strip_injected_user_message_id_suffix(message_id: str | None) -> str | None:
     return message_id
 
 
+def is_unfinished_tool_reply(message: Any) -> bool:
+    """A checkpoint or journal can hold either the original call or its guarded replacement."""
+
+    def field(name: str) -> Any:
+        return message.get(name) if isinstance(message, Mapping) else getattr(message, name, None)
+
+    extra = field("additional_kwargs") or {}
+    metadata = field("response_metadata") or {}
+    if not isinstance(extra, Mapping) or not isinstance(metadata, Mapping):
+        return True
+    if field("tool_calls") or field("invalid_tool_calls") or field("tool_call_chunks") or extra.get("tool_calls") or extra.get("function_call"):
+        return True
+    content = field("content")
+    if isinstance(content, list) and any(isinstance(block, Mapping) and block.get("type") in ("tool_call", "tool_call_chunk", "function_call", "custom_tool_call", "tool_use") for block in content):
+        return True
+    # The length or safety guard may have classified an incomplete Responses
+    # event more precisely. Preserve its policy on a sanitized reply.
+    termination = extra.get("model_length_termination")
+    if isinstance(termination, Mapping):
+        return termination.get("detector") == "stream_truncated_tool_call"
+    if extra.get("safety_termination"):
+        return False
+    return metadata.get("stream_truncated") is True or metadata.get("finish_reason") in ("tool_calls", "function_call") or metadata.get("stop_reason") == "tool_use"
+
+
 def message_content_to_text(content: Any) -> str:
     """Extract text from LangChain message content shapes."""
     if content is None:

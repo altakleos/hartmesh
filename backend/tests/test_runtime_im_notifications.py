@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import deerflow.persistence.models  # noqa: F401
 from app.scheduler.notification_delivery import NotificationDeliveryWorker
+from app.scheduler.notification_text import render_notification_text, wants_result_summary
 from app.scheduler.service import ScheduledTaskService
 from deerflow.agents.human_input import (
     HUMAN_INPUT_RESPONSE_KEY,
@@ -241,12 +242,34 @@ async def test_ordinary_run_completed_and_explicit_group_target_selection(env):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("notify_failure", [False, True])
+async def test_interrupted_reply_uses_only_failure_opt_in_and_never_reports_a_partial_result(env, notify_failure):
+    _, preferences, deliveries, service = env
+    await preferences.patch("alice", {"run_completed": True, "run_failed": notify_failure, "wecom": False, "wechat": False, "qq": False})
+    record = _make_run(status=RunStatus.success)
+    record.stop_reason = "model_stream_interrupted"
+    record.last_ai_message = "I'll send the report now."
+    await service.handle_run_completion(record)
+
+    assert record.status == RunStatus.success
+    notices = await deliveries.claim_due_deliveries(now=datetime.now(UTC), limit=10)
+    assert [notice["event"] for notice in notices] == (["run_failed"] if notify_failure else [])
+    if notify_failure:
+        (notice,) = notices
+        assert notice["payload"]["run_status"] == "failed"
+        assert "result_summary" not in notice["payload"]
+        assert not wants_result_summary(notice)
+        assert "Failed to complete." in render_notification_text(notice)
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     "reason_code",
     [
         "max_continuations_reached",
         "no_progress_detected",
         "token_capped",
+        "model_stream_interrupted",
         "evaluator_failed",
         "blocked:needs_user_input",
     ],
@@ -263,6 +286,8 @@ async def test_ordinary_goal_unmet_stand_down_without_human_input_card_does_not_
         goal_verdict={"satisfied": False, "reason_code": reason_code, "relied_on_assumption": False},
         human_input_request=None,
     )
+    if reason_code == "model_stream_interrupted":
+        record.stop_reason = reason_code
     await service.handle_run_completion(record)
     async with sessions() as session:
         assert (await session.scalars(select(NotificationDeliveryRow))).all() == []

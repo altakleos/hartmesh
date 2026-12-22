@@ -33,6 +33,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { closeWorkspaceDialogThen } from "@/components/ui/dialog-history";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -470,12 +471,10 @@ export function RecentChatList() {
                             </span>
                             {channelSource && (
                               <span
-                                className="bg-muted text-muted-foreground ml-auto inline-flex h-5 max-w-14 shrink-0 items-center rounded-md px-1.5 text-[10px] font-medium"
+                                className="bg-muted text-muted-foreground ml-auto inline-flex h-5 shrink-0 items-center rounded-md px-1.5 text-[10px] font-medium"
                                 title={`${channelSource.label} channel`}
                               >
-                                <span className="truncate">
-                                  {channelSource.label}
-                                </span>
+                                <span>{channelSource.label}</span>
                               </span>
                             )}
                           </Link>
@@ -615,11 +614,16 @@ export function RecentChatList() {
           instance={removing.synth}
           threadId={removing.threadId}
           onClose={() => setRemoving(null)}
-          removed={() => {
-            setRemoving(null);
-            if (removing.path === pathname)
-              router.replace("/workspace/chats/new");
-          }}
+          removed={() =>
+            // The question's history entry goes first, or it undoes the move.
+            closeWorkspaceDialogThen(
+              () => setRemoving(null),
+              () => {
+                if (removing.path === pathname)
+                  router.replace("/workspace/chats/new");
+              },
+            )
+          }
         />
       )}
 

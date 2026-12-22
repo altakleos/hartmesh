@@ -17,6 +17,8 @@ export function GoalStatus({
   goal: GoalState;
 }) {
   const { t } = useI18n();
+  const interrupted =
+    goal.last_evaluation?.stand_down_reason === "model_stream_interrupted";
   const continuation = getGoalContinuationDisplay(goal);
   return (
     <div
@@ -26,13 +28,20 @@ export function GoalStatus({
       )}
     >
       <TargetIcon className="text-primary size-4 shrink-0" />
-      <div className="min-w-0 flex-1 truncate">
-        <span className="text-muted-foreground mr-2">
-          {t.inputBox.goalLabel}
-        </span>
-        <span className="font-medium">{goal.objective}</span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate">
+          <span className="text-muted-foreground mr-2">
+            {t.inputBox.goalLabel}
+          </span>
+          <span className="font-medium">{goal.objective}</span>
+        </div>
+        {interrupted && (
+          <p role="status" className="text-sm">
+            {t.interruptedReply.goal}
+          </p>
+        )}
       </div>
-      {continuation && (
+      {!interrupted && continuation && (
         <Tooltip
           content={t.inputBox.goalContinuationTooltip
             .replace("{count}", String(continuation.count))

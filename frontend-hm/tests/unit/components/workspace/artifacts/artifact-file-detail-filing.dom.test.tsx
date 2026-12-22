@@ -18,6 +18,7 @@ const shareWithEveryone = rs.hoisted(() =>
 const artifacts = rs.hoisted(() => ({
   list: [] as string[],
   recorded: [] as string[],
+  messages: [] as object[],
 }));
 const extensionState = rs.hoisted(() => ({
   entries: [] as LoadedContribution[],
@@ -95,6 +96,7 @@ rs.mock("@/components/workspace/messages/context", () => ({
           type: "tool",
           additional_kwargs: { presented_files: artifacts.recorded },
         },
+        ...artifacts.messages,
       ],
     },
     isMock: false,
@@ -149,6 +151,7 @@ describe("ArtifactFileDetail filing", () => {
     extensionState.error = null;
     extensionState.retry.mockReset();
     artifacts.recorded = [];
+    artifacts.messages = [];
   });
 
   afterEach(() => {
@@ -169,6 +172,23 @@ describe("ArtifactFileDetail filing", () => {
       screen.getByTestId("returned-file-actions"),
     ).getByRole("link", { name: "Download" });
     expect(download.getAttribute("href")).toContain("download=true");
+  });
+
+  it("explains a write that did not run instead of showing an empty document", () => {
+    artifacts.messages = [
+      { id: "ai-1", type: "ai", content: "Writing it now.", tool_calls: [] },
+    ];
+    extensionState.content = "";
+    renderPanel(
+      "write-file:/mnt/user-data/outputs/report.md?message_id=ai-1&tool_call_id=call-1",
+    );
+    expect(screen.getByRole("heading", { name: "report.md" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain(
+      "This file was not written.",
+    );
+    expect(
+      screen.queryByRole("region", { name: enUS.returnedFile.contents }),
+    ).toBeNull();
   });
 
   it("files a report's download with the reports, as the report card does", () => {

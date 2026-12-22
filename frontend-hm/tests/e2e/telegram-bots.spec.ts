@@ -10,6 +10,11 @@ import { synthDetail } from "../fixtures/synth";
 
 import { mockLangGraphAPI, type MockThread } from "./utils/mock-api";
 import { expectPressableTarget, pressControl } from "./utils/pressable-target";
+import {
+  openSettingsFromMenu,
+  openSettingsSection,
+  threeSizes,
+} from "./utils/settings-menu";
 
 const strings = enUS.telegramBots;
 const READY = { enabled: true, bots: "ready", reason: null };
@@ -970,19 +975,20 @@ test.describe("Telegram bots", () => {
     },
   );
 
-  test(
-    "keeps setup within the window at compact widths and in both themes",
-    { tag: "@phone" },
-    async ({ page }) => {
-      await mockTelegram(page);
-      for (const [width, height] of [
-        [320, 640],
-        [360, 480],
-        [375, 640],
-        [768, 800],
-        [1280, 800],
-      ]) {
-        await page.setViewportSize({ width: width!, height: height! });
+  // A case for each width: together they took most of one case's time.
+  for (const [width, height] of [
+    [320, 640],
+    [360, 480],
+    [375, 640],
+    [768, 800],
+    [1280, 800],
+  ] as const)
+    test(
+      `keeps setup within the window at ${width} px and in both themes`,
+      { tag: "@phone" },
+      async ({ page }) => {
+        await mockTelegram(page);
+        await page.setViewportSize({ width, height });
         for (const theme of ["light", "dark"]) {
           await page.emulateMedia({ colorScheme: theme as "light" | "dark" });
           await openSetup(page);
@@ -998,8 +1004,8 @@ test.describe("Telegram bots", () => {
               height: element.getBoundingClientRect().height,
               overflow: element.scrollWidth - element.clientWidth,
             }));
-            expect(geometry.width).toBeLessThanOrEqual(width!);
-            expect(geometry.height).toBeLessThanOrEqual(height! - 23.9);
+            expect(geometry.width).toBeLessThanOrEqual(width);
+            expect(geometry.height).toBeLessThanOrEqual(height - 23.9);
             expect(geometry.overflow).toBeLessThanOrEqual(1);
           };
           await check(strings.setup.continue);
@@ -1012,9 +1018,8 @@ test.describe("Telegram bots", () => {
           await expect(page).not.toHaveURL(/telegram=/);
           await expect(section(page)).toBeVisible();
         }
-      }
-    },
-  );
+      },
+    );
 
   test("administrator sees counts and no username", async ({ page }) => {
     await mockTelegram(page, { bots: [bot()] });
@@ -1597,7 +1602,7 @@ test.describe("Telegram synth bots", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.goto(DEEP_LINK);
     await expect(instanceRow(page)).toContainText(
-      "You turned Telegram off for Mira. Your bot is kept and works again when Telegram is turned on.",
+      "Telegram is turned off for Mira. Your bot is kept and works again when Telegram is turned on.",
     );
     state.bots = [];
     state.instances[0] = telegramInstance({
@@ -1859,3 +1864,34 @@ test.describe("channel labels @phone", () => {
     ).toBeVisible();
   });
 });
+
+for (const [width, height] of threeSizes) {
+  const phone = width < 768;
+
+  test(`a bot's synth opens from Settings at ${width}px${phone ? " @phone" : ""}`, async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(phone !== !!isMobile, "A phone size runs on the phones");
+    await page.setViewportSize({ width, height });
+    const state = await mockInstanceTelegram(page);
+    state.bots = [
+      bot({
+        agent_kind: "instance",
+        agent_ref: OWN_ID,
+        agent_name: "Mira",
+        health: "policy_off",
+      }),
+    ];
+    await page.goto("/workspace/files");
+    await openSettingsFromMenu(page);
+    await openSettingsSection(page, strings.sectionLabel);
+    await page
+      .getByRole("link", { name: strings.action.changePolicy, exact: true })
+      .click();
+    await expect(page).toHaveURL(
+      new RegExp(`instance=${OWN_ID}&tab=settings&section=telegram$`),
+    );
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+}

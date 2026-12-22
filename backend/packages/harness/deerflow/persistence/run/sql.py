@@ -63,6 +63,7 @@ def _origin_kind(operation_kind: str, metadata: Any) -> str | None:
 
 class RunRepository(RunStore):
     supports_terminal_recovery = True
+    supports_source_batch_cancellation = True
     supports_cancel_attribution = True
     supports_output_receipts = True
     supports_output_inventory = True
@@ -578,6 +579,7 @@ class RunRepository(RunStore):
         output_receipt=None,
         inventory_evidence=None,
         goal_verdict=None,
+        source_hard_stop=None,
     ) -> bool:
         """Own a requested seal through native SQL work and transaction exit."""
         fields = {
@@ -590,6 +592,8 @@ class RunRepository(RunStore):
             "error": error,
             "stop_reason": stop_reason,
         }
+        if source_hard_stop is not None:
+            fields["source_hard_stop"] = source_hard_stop
         if inventory_evidence is not None:
             fields["inventory_evidence"] = inventory_evidence
         if goal_verdict is not None:
@@ -620,6 +624,7 @@ class RunRepository(RunStore):
         output_receipt=None,
         inventory_evidence=None,
         goal_verdict=None,
+        source_hard_stop=None,
     ) -> bool:
         """CAS finalization, with explicit pre-commit versus ambiguous failure phases."""
         from deerflow.runtime.runs.output import OUTPUT_EVIDENCE_KEY, OutputEvidenceError, capture_from_kwargs, receipt_from_kwargs, receipt_to_dict
@@ -717,6 +722,15 @@ class RunRepository(RunStore):
                         conditions.append(RunRow.lease_expires_at.is_(None))
                     result = await session.execute(update(RunRow).where(*conditions).values(**values).returning(RunRow.run_id))
                     matched = result.first() is not None
+                    if matched:
+                        from deerflow.runtime.runs.delivery import DELIVERY_INCOMPLETE_STOP_REASON
+                        from deerflow.runtime.runs.schemas import GOAL_RUN_HARD_STOP_REASONS
+
+                        delivery_hard_stop = status == "error" and stop_reason == DELIVERY_INCOMPLETE_STOP_REASON and source_hard_stop in GOAL_RUN_HARD_STOP_REASONS
+                        if stop_reason in GOAL_RUN_HARD_STOP_REASONS or delivery_hard_stop:
+                            from deerflow.persistence.subagent_batches.sql import cancel_stopped_source_batches
+
+                            await cancel_stopped_source_batches(session, now=values["updated_at"], run_id=run_id, delivery_hard_stop=delivery_hard_stop)
                     committing = True
                     await session.commit()
                     return matched

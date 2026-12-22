@@ -238,6 +238,7 @@ class ConnectionService:
 
     def _agent_count(self, row):
         from deerflow.agent_instances.connections import catalogue_recipients
+        from deerflow.agent_instances.contract import SHARED as SHARED_SYNTH
         from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
         raw = self.read_extensions()
@@ -247,7 +248,8 @@ class ConnectionService:
         if not ids:
             return 0
         with self.store.transaction() as session:
-            return session.scalar(select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.id.in_(ids), AgentInstanceRow.status != "deleted"))
+            # An administrator is shown nothing of a private synth, not even that it uses a connection.
+            return session.scalar(select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.id.in_(ids), AgentInstanceRow.status != "deleted", AgentInstanceRow.sharing == SHARED_SYNTH))
 
     def _connection_view(self, row, snap, administrator):
         is_company = row.scope == "company"
@@ -615,6 +617,7 @@ class ConnectionService:
             offered=snapshot.offered,
             awaiting=[name for name, day in snapshot.days.items() if name != "telegram" and not day],
             pictures=len(snapshot.pictures),
+            guides=list(snapshot.guides),
             problems=snapshot.problems,
             lost=lost,
             verdict="attention" if snapshot.problems or lost else "clean",

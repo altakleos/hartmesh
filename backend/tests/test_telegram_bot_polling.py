@@ -55,6 +55,7 @@ class Channel:
         self.accepted = []
         self.admissions = {}
         self.refused = []
+        self.unheard = []
         self.verification = None
         self.verdict = SimpleNamespace(status="valid", user=None)
         self.verified = []
@@ -78,6 +79,9 @@ class Channel:
 
     async def refuse_update(self, value, error):
         self.refused.append((value.update_id, error))
+
+    def answer_unheard_press(self, value):
+        self.unheard.append(value.update_id)
 
     async def wait_token_verification(self):
         if self.verification is not None and not self.verification.is_set():

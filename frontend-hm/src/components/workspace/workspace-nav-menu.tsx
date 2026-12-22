@@ -14,6 +14,7 @@ import {
   useContext,
   useRef,
   useState,
+  type FocusEvent,
   type ReactNode,
 } from "react";
 
@@ -81,6 +82,13 @@ export function WorkspaceAccountMenu({ children }: { children: ReactNode }) {
   // With large text a row wraps, and its gaps leave the room to the words.
   const row =
     "h-auto min-h-12 w-full justify-start gap-[8px] px-[12px]! py-1 text-left whitespace-normal";
+  // A browser can leave a tall row that gets the focus partly behind the title.
+  // Not for a browser window that returns: nothing in the page had the focus.
+  const clearOfTitle = (event: FocusEvent<HTMLElement>) => {
+    const { currentTarget, relatedTarget } = event;
+    if (relatedTarget && currentTarget.matches(":focus-visible"))
+      currentTarget.scrollIntoView({ block: "nearest" });
+  };
   const showSettings = (section?: "about") => {
     const replaceHistoryEntry = takeWorkspaceDialogDepth() > 0;
     setExportOpen(false);
@@ -128,6 +136,7 @@ export function WorkspaceAccountMenu({ children }: { children: ReactNode }) {
               type="button"
               variant="ghost"
               className={row}
+              onFocus={clearOfTitle}
               onClick={() => showSettings()}
             >
               <Settings2Icon />

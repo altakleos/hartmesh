@@ -233,6 +233,30 @@ for (const zh of [false, true]) {
         },
       ],
       [
+        "not set up, on, with connections kept",
+        withSetup("needed", { status: "being-set-up" }),
+        {
+          state: say("Not set up · 5 kept", "未设置 · 保留 5 个"),
+          links: [link(setUp)],
+          on: "true",
+          under: [
+            say(
+              "Nobody can connect it until it is set up.",
+              "完成设置后才能连接。",
+            ),
+          ],
+        },
+      ],
+      [
+        "not set up, off, with connections kept",
+        withSetup("needed", { status: "off" }),
+        {
+          state: say("Not set up · 5 kept", "未设置 · 保留 5 个"),
+          links: [link(setUp)],
+          on: "false",
+        },
+      ],
+      [
         "untested",
         adminService("sample-mail", 1, { unverified: true }),
         {
@@ -371,6 +395,32 @@ for (const zh of [false, true]) {
       await within(question).findByRole("button", {
         name: say("Switching off…", "正在关闭…"),
       });
+    });
+
+    it("lists refused registrations by name on the row Services", async () => {
+      const refused = (name: string, changes: Partial<ServiceView> = {}) =>
+        withSetup("refused", { status: "being-set-up", name, ...changes });
+      mock.load.mockResolvedValue(
+        answer([
+          adminService("sample-calendar", 3),
+          refused("Sample Notes", { service_id: "sample-notes" }),
+          refused("Sample Mail"),
+          // Switched off: nothing to put right for now.
+          refused("Sample CRM", { service_id: "sample-crm", status: "off" }),
+        ]),
+      );
+      await mount(<ConnectionsSettingsPage />, zh);
+      const entry = await screen.findByRole("button", { name: services });
+      const detail = document.getElementById(
+        entry.getAttribute("aria-describedby")!,
+      )!;
+      expect(detail.textContent).toBe(
+        say(
+          "To check: Sample Mail and Sample Notes",
+          "需要处理：Sample Mail和Sample Notes",
+        ),
+      );
+      expect(detail.classList.contains("text-warn")).toBe(true);
     });
 
     it("says above the list what a switch does", async () => {
@@ -644,7 +694,7 @@ it("offers Set up again after a set-up was removed", async () => {
     within(question).getByRole("button", { name: "Remove setup" }),
   );
   await waitFor(() =>
-    expect(readRow(panel, "Sample Mail").state).toBe("Not set up"),
+    expect(readRow(panel, "Sample Mail").state).toBe("Not set up · 3 kept"),
   );
   await waitFor(() =>
     expect(document.activeElement).toBe(
@@ -679,6 +729,37 @@ it("says no refusal once the list shows what was asked for", async () => {
   });
   await waitFor(() => expect(flip().getAttribute("aria-checked")).toBe("true"));
   expect(readRow(panel, "Sample Mail").under).toEqual([]);
+});
+
+it("keeps the refusal of a service that was withdrawn while it was switched on", async () => {
+  const mail = adminService("sample-mail", 5, { status: "off" });
+  const panel = await open(mail);
+  mock.switch.mockImplementation(async () => {
+    mock.load.mockResolvedValue(answer([withdrawn("sample-mail", 5)]));
+    throw new InstanceApiError(409, "", "setup-needed");
+  });
+  fireEvent.click(flip());
+  await waitFor(() => expect(within(panel).queryByRole("switch")).toBeNull());
+  expect(within(panel).getByRole("alert").textContent).toBeTruthy();
+});
+
+it("moves the focus to the title after the list was read at the second try", async () => {
+  const panel = await open(adminService("sample-mail", 5));
+  mock.load.mockRejectedValue(new Error("offline"));
+  await act(async () => {
+    window.dispatchEvent(new Event("visibilitychange"));
+  });
+  const alert = await within(panel).findByRole("alert");
+  mock.load.mockResolvedValue(answer([adminService("sample-mail", 6)]));
+  const again = within(alert).getByRole("button", { name: "Try again" });
+  again.focus();
+  fireEvent.click(again);
+  await waitFor(() => expect(alert.isConnected).toBe(false));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      within(panel).getByRole("heading", { name: "Services" }),
+    ),
+  );
 });
 
 it("keeps the list and a typed secret when it cannot be read on returning to the page", async () => {
@@ -829,9 +910,12 @@ describe.each<[string, () => Promise<never>]>([
     );
     await waitFor(() => expect(question.isConnected).toBe(false));
     await act(async () => undefined);
-    for (const name of ["Sample Mail", "Sample Calendar"])
+    for (const [name, kept] of [
+      ["Sample Mail", 5],
+      ["Sample Calendar", 3],
+    ] as const)
       expect(readRow(panel, name)).toMatchObject({
-        state: "Not set up",
+        state: `Not set up · ${kept} kept`,
         links: [["Set up", `Set up: ${name}`]],
       });
   });

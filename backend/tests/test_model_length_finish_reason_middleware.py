@@ -401,3 +401,19 @@ def test_consume_stop_reason_is_empty_for_clean_response():
     mw._apply({"messages": [msg]}, _runtime("run-a"))
 
     assert mw.consume_stop_reason("run-a") is None
+
+
+def test_interrupted_response_blocks_keep_warning_out_of_schedule_preview():
+    from deerflow.persistence.scheduled_task_runs.sql import run_summary
+    from deerflow.runtime.journal import RunJournal
+
+    for partial in ("One receipt matched.", "Confirmed " + "a" * 130):
+        message = AIMessage(
+            content=[{"type": "text", "text": partial}],
+            tool_calls=[{"name": "lookup", "args": {}, "id": "call"}],
+            response_metadata={"object": "response", "status": "in_progress"},
+        )
+        result = ModelLengthFinishReasonMiddleware().after_model({"messages": [message]}, _runtime())
+        text = RunJournal._message_text(result["messages"][0])
+        assert run_summary(text) == partial
+        assert text.startswith(partial + "\n\nThis reply was interrupted.")

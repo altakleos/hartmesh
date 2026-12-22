@@ -428,6 +428,8 @@ async def test_followup_waits_for_an_actual_answer_without_a_goal(batch_host, mo
         ("error", "token_capped", True),
         ("success", "loop_capped", True),
         ("error", "loop_capped", True),
+        ("success", "model_stream_interrupted", True),
+        ("error", "model_stream_interrupted", True),
         ("success", "subagent_limit_capped", False),
     ],
 )
@@ -443,6 +445,24 @@ async def test_source_completion_preserves_existing_hard_stop_policy(batch_host,
     await controller.source_finished(SimpleNamespace(run_id=batch["run_id"], thread_id=batch["thread_id"], status=status, stop_reason=reason))
     current = await repo.get_batch(batch["id"], user_id=batch["user_id"])
     assert (current["continuation_status"] == "cancelled") is cancelled
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["token_capped", "loop_capped", "model_stream_interrupted"])
+async def test_delivery_failure_does_not_hide_a_source_hard_stop(batch_host, reason):
+    from types import SimpleNamespace
+
+    from app.gateway.deps import _run_completion_hook
+    from deerflow.config.subagent_batches_config import SubagentBatchesConfig
+    from deerflow.config.subagent_runtime_config import SubagentRuntimeConfig
+    from deerflow.subagents.batch_service import SubagentBatchService
+
+    controller, batch, repo, _, state, _ = batch_host
+    state.subagent_batch_service = SubagentBatchService(repository=repo, config=SubagentBatchesConfig(), runtime_config=SubagentRuntimeConfig(), cancel_continuation=controller.cancel)
+    hook = _run_completion_hook(scheduled_task_service=None, batch_continuations=controller)
+    await hook(SimpleNamespace(run_id=batch["run_id"], thread_id=batch["thread_id"], status="error", stop_reason="artifact_delivery_incomplete", source_hard_stop=reason))
+    current = await repo.get_batch(batch["id"], user_id=batch["user_id"])
+    assert current["continuation_status"] == "cancelled"
 
 
 @pytest.mark.asyncio
@@ -493,7 +513,7 @@ async def test_source_rollback_cancels_running_and_pending_batch_items(batch_hos
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stop_reason", [None, "recursion_capped"])
+@pytest.mark.parametrize("stop_reason", [None, "recursion_capped", "artifact_delivery_incomplete"])
 async def test_source_error_preserves_accepted_items_and_suppresses_followups(batch_host, stop_reason):
     from types import SimpleNamespace
 

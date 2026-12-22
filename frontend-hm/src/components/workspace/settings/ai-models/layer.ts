@@ -4,6 +4,7 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import {
   activeSettingsLayer,
+  HISTORY_PAGE,
   isSettingsLayerActive,
   pushSettingsLayer,
   returnToSettingsLayer,
@@ -28,7 +29,7 @@ const LAYERS = [
   "replace",
 ] as const;
 export type AIModelsLayer = (typeof LAYERS)[number];
-const PREFIX = "ai-models-";
+const PREFIX = HISTORY_PAGE;
 
 export function isSearchLayer(
   layer: AIModelsLayer | null,

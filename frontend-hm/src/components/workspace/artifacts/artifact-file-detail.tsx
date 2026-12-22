@@ -39,6 +39,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { StatusBlock } from "@/components/ui/status-block";
 import { CodeEditor } from "@/components/workspace/code-editor";
 import { hasCeiling } from "@/core/agent-instances/presentation";
 import {
@@ -58,7 +59,10 @@ import {
 } from "@/core/artifacts/editing";
 import { useArtifactContent } from "@/core/artifacts/hooks";
 import { loadArtifactContent, PreviewBusyError } from "@/core/artifacts/loader";
-import { getArtifactViewState } from "@/core/artifacts/preview";
+import {
+  getArtifactViewState,
+  isDroppedWriteFileArtifact,
+} from "@/core/artifacts/preview";
 import { urlOfArtifact } from "@/core/artifacts/utils";
 import {
   resolveArtifactOpenURL,
@@ -324,6 +328,12 @@ function OrdinaryFileDetail({
     filepath: filepathFromProps,
     isSupportPreview,
     toolResult,
+  });
+
+  const writeDropped = isDroppedWriteFileArtifact({
+    filepath: filepathFromProps,
+    messages: thread.messages ?? [],
+    settled: !thread.isLoading && !thread.isThreadLoading,
   });
 
   const displayContent = content ?? "";
@@ -952,7 +962,17 @@ function OrdinaryFileDetail({
           <p className="text-muted-foreground text-xs">{fileKind}</p>
         </div>
       </ArtifactHeader>
-      {isWriteFile || isEditing ? (
+      {writeDropped ? (
+        <ArtifactContent>
+          <StatusBlock
+            kind="incomplete"
+            role="status"
+            title={copy.writeDropped}
+          >
+            <p>{copy.writeDroppedDetail}</p>
+          </StatusBlock>
+        </ArtifactContent>
+      ) : isWriteFile || isEditing ? (
         contentPanel
       ) : (
         <ReturnedFileActions

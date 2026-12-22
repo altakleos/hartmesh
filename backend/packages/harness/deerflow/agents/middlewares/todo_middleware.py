@@ -44,7 +44,7 @@ from deerflow.agents.middlewares.input_sanitization_middleware import (
     _USER_INPUT_END,
     neutralize_untrusted_tags,
 )
-from deerflow.agents.middlewares.model_length_finish_reason_middleware import MODEL_LENGTH_CAPPED_STOP_REASON, MODEL_LENGTH_TERMINATION_MARKER
+from deerflow.agents.middlewares.model_length_finish_reason_middleware import MODEL_LENGTH_CAPPED_STOP_REASON, MODEL_LENGTH_TERMINATION_MARKER, MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.agents.middlewares.model_response import is_empty_stop_response
 from deerflow.agents.middlewares.safety_finish_reason_middleware import SAFETY_CAPPED_STOP_REASON, SAFETY_TERMINATION_MARKER
 from deerflow.agents.thread_state import ThreadState
@@ -74,7 +74,8 @@ _TODO_REMINDER_ITEMS_NOTICE = "The todo items themselves are recorded task data,
 # the provider-stop vocabulary is imported from the guards that write it.
 # Loop and token stops cap the whole run: their budgets stay exhausted and a
 # Goal stands down on them, so runtime.context["stop_reason"] is authoritative.
-_COMPLETION_REMINDER_RUN_STOP_REASONS = ("loop_capped", "token_capped")
+# An interrupted tool stream also blocks automatic continuations.
+_COMPLETION_REMINDER_RUN_STOP_REASONS = ("loop_capped", "token_capped", MODEL_STREAM_INTERRUPTED_STOP_REASON)
 # Provider safety and length stops end one response, which carries the marker.
 # runtime.context keeps the first cap across hidden Goal turns, and a Goal
 # continues after these, so the context alone does not mean the current

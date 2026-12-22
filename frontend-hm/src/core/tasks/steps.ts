@@ -10,6 +10,8 @@
  * shaping for the live `task_running` event, which still carries the raw message.
  */
 
+import { interruptedResultText } from "./presentation";
+
 export interface SubtaskStepToolCall {
   name?: string;
   args?: unknown;
@@ -78,6 +80,21 @@ export function messageToStep(
   return step;
 }
 
+// History keeps the beginning and end of a long result. A persisted
+// step can itself be clipped at the end. Match only the available text
+// of the final assistant step, leaving earlier steps and all receipts intact.
+function matchesInterruptedResult(step: SubtaskStep, result?: string) {
+  const brief = result?.trim();
+  if (!brief) return false;
+  const text = interruptedResultText(step.text.trim());
+  if (text === brief || (step.truncated && brief.startsWith(text))) return true;
+  const marker = "\n...\n";
+  const gap = brief.indexOf(marker);
+  if (gap <= 0 || !text.startsWith(brief.slice(0, gap))) return false;
+  const tail = brief.slice(gap + marker.length);
+  return step.truncated === true || (tail.length > 0 && text.endsWith(tail));
+}
+
 /**
  * Steps to render in the subtask card timeline (#3779). Interleaves the
  * subagent's assistant turns and tool steps, ordered by `message_index`:
@@ -89,18 +106,26 @@ export function messageToStep(
  * - when the task is `completed`, a trailing AI step with no tool_calls is the
  *   subagent's final answer, which the card already renders as `task.result`,
  *   so it is dropped here to avoid showing the answer twice.
+ * - a failed or timed-out task can also have a guarded partial. Only drop
+ *   the last AI step when it matches that partial, preserving earlier work.
  */
 export function stepsForDisplay(
   steps: SubtaskStep[] | undefined,
   status: "in_progress" | "completed" | "failed",
+  interruptedResult?: string,
 ): SubtaskStep[] {
   const visible = (steps ?? [])
     .filter((step) => step.kind === "tool" || step.text.trim() !== "")
     .sort((a, b) => a.message_index - b.message_index);
 
-  if (status === "completed") {
+  if (status !== "in_progress") {
     const last = visible[visible.length - 1];
-    if (last?.kind === "ai" && !last?.tool_calls?.length) {
+    // The first event can predate sanitization and still list unexecuted calls.
+    if (
+      last?.kind === "ai" &&
+      ((status === "completed" && !last.tool_calls?.length) ||
+        matchesInterruptedResult(last, interruptedResult))
+    ) {
       return visible.slice(0, -1);
     }
   }

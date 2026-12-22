@@ -115,7 +115,7 @@ The per-owner run cap `scheduler.max_concurrent_runs_per_user` is effective `min
 
 Recovery locks task/run pairs by task/run ID; restore `run_id`/`started_at`/errors before releasing claims. Bind takeover grants to candidate incarnation/revision; log unconfirmed publication without reauthorizing. Launch/failure/timeout writes lock parent first; queue timeout fails the occurrence and advances scheduled work. `stored_next_run_at` never raises (non-object specs included) and pauses the task; `run_once` isolates per-task failures.
 
-Single-instance polling also performs a non-destructive terminal-run reconciliation: a `running` occurrence whose durable `runs` row is already terminal is finalized from that row's status, error and goal verdict. Live runs are never taken over or interrupted; multi-instance reconciliation already covers terminal runs through lease ownership. This repairs a completion hook that failed after the run committed its terminal status.
+Recover missed completion hooks from terminal runs only. Single nodes poll and clusters use leases. For running occurrences, pass durable status, error, stop reason and verdict to `finalize_occurrence`. On Goal success or unmet, `model_stream_interrupted` forces unmet even with stale or missing verdicts. Preserve settled outcomes. Omit interrupted replies from history summaries.
 
 Expired-launch scans select candidates, not ownership. After taking the parent
 and occurrence locks, recheck launch status and lease expiry before recovery.

@@ -15,6 +15,10 @@ export interface CompanyApp {
   withdrawn?: boolean;
   switched_by?: string;
   switched_at?: string;
+  bot_name?: string;
+  open?: string;
+  find?: { en: string; zh: string };
+  guide?: Record<string, unknown>;
 }
 
 const KEYS = [
@@ -108,8 +112,15 @@ export async function companyApps(
   };
   await page.route("**/api/channels/providers", (route) => {
     state.calls.push("GET /api/channels/providers");
+    // Said to a person, of an app without keys that is left out.
+    const notSetUp =
+      !state.admin && state.apps.some((app) => !view(app).length);
     return route.fulfill({
-      json: { enabled: true, providers: state.apps.flatMap(view) },
+      json: {
+        enabled: true,
+        providers: state.apps.flatMap(view),
+        ...(notSetUp ? { not_set_up: true } : {}),
+      },
     });
   });
   await page.route("**/api/channels/connections", (route) =>

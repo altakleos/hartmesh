@@ -29,6 +29,7 @@ rs.mock("@/core/agent-instances/api", () => ({
   request: rs.fn(),
 }));
 
+import { WorkspaceDialogHistory } from "@/components/ui/dialog-history";
 import {
   ConnectionsReadOnly,
   OwnerConnections,
@@ -77,6 +78,7 @@ const service = (change: Partial<ManagedConnection> = {}): ManagedConnection =>
     limited: true,
     limit_note: mail.limit_notes?.company ?? null,
     description: "Sample Mail (company) Read and draft messages.",
+    service_description: mail.description,
     ...change,
   });
 const GIVEN = {
@@ -263,8 +265,10 @@ for (const locale of ["en-US", "zh-CN"] as const) {
         });
         const scope = () =>
           within(dialog).getByText(copy.giveScope("Nova"), { exact: true });
+        // In the reader's words, not in those written for the model.
+        expect(dialog.textContent).not.toContain("(company)");
         const top = [
-          "Sample Mail (company) Read and draft messages.",
+          mail.description![zh ? "zh" : "en"],
           (zh ? mail.limit_notes!.company!.zh : mail.limit_notes!.company!.en)
             .replaceAll("{service}", "Sample Mail")
             .replaceAll("{product}", (zh ? zhCN : enUS).pages.appName),
@@ -303,8 +307,120 @@ for (const locale of ["en-US", "zh-CN"] as const) {
         expect(writes()).toEqual([]);
       },
     );
+
+    it.each(["admin", "user"])(
+      "keep in Details what was asked and who switched them on, for an owner who is: %s",
+      async (role) => {
+        account.role = role;
+        rows = [
+          service({ account_label: "accounts@company.example", ...GIVEN }),
+          byAddress({ ...GIVEN, reason: "switched-off" }),
+          byAddress({ id: "stock", name: "stock" }),
+        ];
+        await show();
+        const details = say("Details", "详情");
+        // What is off is read in the question that switches it on.
+        expect(
+          within(await row("stock")).queryByRole("button", { name: /./ }),
+        ).toBeNull();
+        const link = within(await row("Sample Mail")).getByRole("button", {
+          name: `${details}${say(": ", "：")}Sample Mail`,
+        });
+        expect(link.textContent).toBe(details);
+        link.focus();
+        fireEvent.click(link);
+        let window = screen.getByRole("dialog", { name: "Sample Mail" });
+        for (const said of [
+          mail.description![zh ? "zh" : "en"],
+          copy.giveScope("Nova"),
+          copy.giveData("Nova"),
+          copy.giveAccount,
+          copy.brief("Nova"),
+          copy.members(3, "Nova"),
+          copy.givenBy("Kim", say("Nov 2, 2026", "2026年11月2日")),
+        ])
+          text(window, said);
+        expect(window.textContent).not.toContain("(company)");
+        expect(window.textContent).not.toContain("service.example");
+        expect(window.textContent?.includes("accounts@company.example")).toBe(
+          role === "admin",
+        );
+        // Done, and the cross that every window has.
+        expect(
+          within(window)
+            .getAllByRole("button")
+            .map((button) => button.textContent),
+        ).toEqual([say("Done", "完成"), say("Close", "关闭")]);
+        fireEvent.click(
+          within(window).getByRole("button", { name: say("Done", "完成") }),
+        );
+        await waitFor(() => expect(window.isConnected).toBe(false));
+        await waitFor(() => expect(document.activeElement).toBe(link));
+
+        fireEvent.click(
+          within(await row("parts")).getByRole("button", {
+            name: `${details}${say(": ", "：")}parts`,
+          }),
+        );
+        window = screen.getByRole("dialog", { name: "parts" });
+        text(window, HOST);
+        text(window, "Orders and deliveries");
+        expect(writes()).toEqual([]);
+      },
+    );
   });
 }
+
+it("closes Details by Back, and where the connection was switched off elsewhere", async () => {
+  rows = [byAddress(GIVEN)];
+  const { client } = renderSynth(
+    <WorkspaceDialogHistory>
+      <OwnerConnections instance={synthView()} />
+    </WorkspaceDialogHistory>,
+  );
+  const item = await row("parts");
+  const link = within(item).getByRole("button", { name: "Details: parts" });
+  link.focus();
+  fireEvent.click(link);
+  await screen.findByRole("dialog", { name: "parts" });
+  act(() => window.history.back());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(link));
+
+  fireEvent.click(link);
+  await screen.findByRole("dialog", { name: "parts" });
+  rows = [byAddress()];
+  await act(() => client.invalidateQueries());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() =>
+    expect(document.activeElement).toBe(within(item).getByRole("switch")),
+  );
+});
+
+it.each<[string, ManagedConnection[]]>([
+  ["has left the list", []],
+  ["can no longer be switched", [byAddress({ can_give: false })]],
+])(
+  "keeps the focus on the page where the one in Details %s",
+  async (_, next) => {
+    rows = [byAddress(GIVEN)];
+    const { client } = renderSynth(<OwnerConnections instance={synthView()} />);
+    const link = within(await row("parts")).getByRole("button", {
+      name: "Details: parts",
+    });
+    link.focus();
+    fireEvent.click(link);
+    await screen.findByRole("dialog", { name: "parts" });
+    rows = next;
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByText(enUS.agentInstances.connections.intro("Nova")),
+      ),
+    );
+  },
+);
 
 const copy = enUS.agentInstances.connections;
 const owner = () => renderSynth(<OwnerConnections instance={synthView()} />);
@@ -441,8 +557,10 @@ describe("the list after a change", () => {
     await waitFor(async () =>
       expect((await flip()).getAttribute("aria-checked")).toBe("true"),
     );
-    // Who and when is known to the server alone.
-    text(await row("parts"), HOST);
+    // Who and when stands there without waiting for the server's own time.
+    within(await row("parts")).getByText(
+      new RegExp(`^${HOST.replaceAll(".", "\\.")} · Switched on by you, `),
+    );
     await row("Sample Mail");
     if (told) await above();
     else expect(screen.queryByRole("alert")).toBeNull();

@@ -3,6 +3,7 @@ import { expect, rs, test } from "@rstest/core";
 import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
 
 import {
+  getMessageGroups,
   UPLOAD_PLACEHOLDER_ELEMENT,
   UPLOAD_PLACEHOLDER_ID_PREFIX,
 } from "@/core/messages/utils";
@@ -273,6 +274,394 @@ test("mergeMessages deduplicates tool messages by tool_call_id", () => {
   } as Message;
 
   expect(mergeMessages([oldTool], [liveTool], [])).toEqual([liveTool]);
+});
+
+test("task results survive reused call ids and replace their own live copies", () => {
+  const result = (id: string): Message => ({
+    id,
+    type: "tool",
+    name: "task",
+    tool_call_id: "shared",
+    content: "Task failed.",
+    additional_kwargs: {
+      subagent_status: "failed",
+      subagent_stop_reason: "model_stream_interrupted",
+      subagent_result_brief: id,
+    },
+  });
+  const history = buildVisibleHistoryMessages(
+    [
+      { ...runMessage(1), content: result("first") },
+      { ...runMessage(2), content: result("second"), run_id: "run-2" },
+    ],
+    new Set(),
+  );
+  expect(history.map((message) => message.id)).toEqual(["first", "second"]);
+  const live = { ...result("second"), content: "Updated" };
+  expect(mergeMessages(history, [live], [])).toEqual([
+    history[0],
+    { ...live, run_id: "run-2" },
+  ]);
+});
+
+test("a deferred task result stays with its dispatch across steering and paging", () => {
+  const dispatch: Message = {
+    type: "ai",
+    id: "dispatch",
+    content: "",
+    tool_calls: [
+      { name: "task", id: "check", args: { prompt: "Check receipts" } },
+    ],
+  };
+  const pending: Message = {
+    type: "tool",
+    name: "task",
+    id: "result",
+    tool_call_id: "check",
+    content: "Pending",
+    additional_kwargs: { subagent_pending: true },
+  };
+  const final: Message = {
+    ...pending,
+    content: "Interrupted",
+    additional_kwargs: {
+      subagent_status: "failed",
+      subagent_stop_reason: "model_stream_interrupted",
+      subagent_result_brief: "One receipt matched.",
+    },
+  };
+  const steer: Message = {
+    type: "human",
+    id: "steer",
+    content: "Check dates too",
+  };
+  const answer: Message = {
+    type: "ai",
+    id: "answer",
+    content: "Checking dates",
+  };
+  const checkpoint = [dispatch, pending, steer, answer];
+  const rows = [...checkpoint, final].map((content, i) => ({
+    ...runMessage(i + 1),
+    content,
+  }));
+  const pages = flattenThreadHistoryPages([
+    { data: rows.slice(2), has_more: true, next_before_seq: 3 },
+    { data: rows.slice(0, 2), has_more: false, next_before_seq: null },
+  ]);
+  for (const feed of [rows, reconcileThreadHistoryRows([], pages, true)]) {
+    const history = buildVisibleHistoryMessages(feed, new Set());
+    expect(history[1]?.additional_kwargs?.deerflow_seq).toBe(2);
+    for (const live of [[], checkpoint, [...checkpoint, final]]) {
+      const groups = getMessageGroups(mergeMessages(history, live, []));
+      expect(groups.map((group) => group.type)).toEqual([
+        "assistant:subagent",
+        "human",
+        "assistant",
+      ]);
+      expect(groups[0]?.messages.map((message) => message.id)).toEqual([
+        "dispatch",
+        "result",
+      ]);
+      expect(groups[0]?.messages[1]).toMatchObject(final);
+      expect(groups[2]?.messages).toHaveLength(1);
+    }
+  }
+});
+
+// A subtask starts, an instruction arrives while it runs, and the result is
+// saved later. The checkpoint keeps the receipt; only the feed has the result.
+function steeredSubtaskFeed({ marked = true } = {}) {
+  const kwargs = (input: Record<string, unknown> = {}) => ({
+    additional_kwargs: { ...input, run_id: "run-1" },
+  });
+  const pending = {
+    type: "tool",
+    name: "task",
+    id: "result",
+    tool_call_id: "check",
+    content: "Pending",
+    ...kwargs({ subagent_pending: true }),
+  };
+  const contents = [
+    { type: "human", id: "start", content: "Check the receipts" },
+    {
+      type: "ai",
+      id: "dispatch",
+      content: "",
+      tool_calls: [
+        { name: "task", id: "check", args: { prompt: "Check receipts" } },
+      ],
+    },
+    pending,
+    {
+      type: "human",
+      id: "steer",
+      content: "Check dates too",
+      ...(marked
+        ? kwargs({ run_input_id: "input-1", run_input_source: "user" })
+        : {}),
+    },
+    {
+      type: "ai",
+      id: "search",
+      content: "",
+      tool_calls: [{ name: "web_search", id: "dates", args: {} }],
+    },
+    { type: "tool", id: "dates-result", tool_call_id: "dates", content: "ok" },
+    {
+      ...pending,
+      content: "Task failed.",
+      additional_kwargs: {
+        subagent_status: "failed",
+        subagent_stop_reason: "model_stream_interrupted",
+        subagent_result_brief: "One receipt matched.",
+      },
+    },
+    { type: "ai", id: "answer", content: "Dates checked" },
+  ] as Message[];
+  const rows = contents.map((content, i) => ({
+    ...runMessage(i + 1),
+    content,
+  }));
+  return { rows, checkpoint: contents.filter((_, i) => i !== 6) };
+}
+
+const steeredGroups = [
+  ["start"],
+  ["dispatch", "result"],
+  ["steer"],
+  ["search", "dates-result"],
+  ["answer"],
+];
+
+// What the checkpoint says about each message differs by how it arrived.
+const checkpointMetadata: Record<string, (message: Message) => Message> = {
+  // A reopened conversation: feed positions, and run ids on replies only.
+  "saved state": (message) =>
+    message.type === "ai"
+      ? ({ ...message, run_id: "run-1" } as Message)
+      : message,
+  // A stream frame: feed positions without run ids.
+  "live frame": (message) => message,
+  // An incremental update: neither.
+  "live update": (message) => ({
+    ...message,
+    additional_kwargs: {
+      ...message.additional_kwargs,
+      deerflow_seq: undefined,
+    },
+  }),
+};
+
+test.each(Object.keys(checkpointMetadata))(
+  "a reopened steered conversation keeps a late task result with its dispatch (%s)",
+  (kind) => {
+    const { rows, checkpoint } = steeredSubtaskFeed();
+    const live = checkpoint.map((message) => {
+      const row = rows.find(({ content }) => content === message)!;
+      return checkpointMetadata[kind]!({
+        ...message,
+        additional_kwargs: {
+          ...message.additional_kwargs,
+          deerflow_seq: row.seq,
+        },
+      } as Message);
+    });
+    // The newest page can start at or after the instruction. Each older page
+    // then arrives: first without the turn's opening message, then with it.
+    for (const starts of [
+      [4, 2, 1],
+      [5, 4, 3, 1],
+      [7, 3, 1],
+    ]) {
+      let loaded: RunMessage[] = [];
+      for (const start of starts) {
+        loaded = reconcileThreadHistoryRows(
+          loaded,
+          rows.filter((row) => row.seq >= start),
+          start === 1,
+        );
+        const shown = restoreReconnectedTurnMessageOrder(
+          mergeMessages(
+            buildVisibleHistoryMessages(loaded, new Set()),
+            live,
+            [],
+          ),
+        );
+        expect(
+          getMessageGroups(shown).map((group) =>
+            group.messages.map((message) => message.id),
+          ),
+        ).toEqual(steeredGroups);
+        const result = shown.find((message) => message.id === "result");
+        expect(result).toMatchObject({
+          content: "Task failed.",
+          additional_kwargs: { subagent_status: "failed" },
+        });
+        // The result takes over the receipt's place in the feed. Its own
+        // later position must never sit above an earlier one.
+        if (kind !== "live update" || start <= 3)
+          expect(result?.additional_kwargs?.deerflow_seq).toBe(3);
+        const seqs = shown.flatMap((message) =>
+          typeof message.additional_kwargs?.deerflow_seq === "number"
+            ? [message.additional_kwargs.deerflow_seq]
+            : [],
+        );
+        expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
+      }
+    }
+  },
+);
+
+test("a reopened steered conversation keeps a card in place while its result is pending", () => {
+  const { rows, checkpoint } = steeredSubtaskFeed();
+  const newest = rows.filter((row) => row.seq > 3 && row.seq < 7);
+  const streaming = { type: "ai", id: "next", content: "" } as Message;
+  const shown = restoreReconnectedTurnMessageOrder(
+    mergeMessages(
+      buildVisibleHistoryMessages(newest, new Set()),
+      [...checkpoint.slice(0, 6), streaming],
+      [],
+    ),
+  );
+  expect(shown.map((message) => message.id)).toEqual([
+    "start",
+    "dispatch",
+    "result",
+    "steer",
+    "search",
+    "dates-result",
+    "next",
+  ]);
+});
+
+test("feed positions keep a steered card in place without the instruction's marker", () => {
+  const { rows } = steeredSubtaskFeed({ marked: false });
+  // The page boundary leaves out the message that opened the turn, so every
+  // loaded row names the same run and only positions tell them apart.
+  const shown = restoreReconnectedTurnMessageOrder(
+    buildVisibleHistoryMessages(rows.slice(1), new Set()),
+  );
+  expect(shown.map((message) => message.id)).toEqual([
+    "dispatch",
+    "result",
+    "steer",
+    "search",
+    "dates-result",
+    "answer",
+  ]);
+});
+
+test.each([true, false])(
+  "a receipt and its result match by message id when their runs differ (stamped: %s)",
+  (stamped) => {
+    // A branched conversation reads its rows under a new run, while the
+    // checkpoint still names the run that wrote the receipt.
+    const { rows, checkpoint } = steeredSubtaskFeed();
+    const seeded = rows.map((row) => ({ ...row, run_id: "branch-seed" }));
+    const live = checkpoint.map((message, i) => ({
+      ...message,
+      additional_kwargs: {
+        ...message.additional_kwargs,
+        ...(stamped ? { deerflow_seq: i < 6 ? i + 1 : i + 2 } : {}),
+      },
+    })) as Message[];
+    const merged = mergeMessages(
+      buildVisibleHistoryMessages(seeded.slice(3), new Set()),
+      live,
+      [],
+    );
+    expect(merged.map((message) => message.id)).toEqual([
+      "start",
+      "dispatch",
+      "result",
+      "steer",
+      "search",
+      "dates-result",
+      "answer",
+    ]);
+  },
+);
+
+test("a late opening message in the live order does not pull a result off its dispatch", () => {
+  // Replayed steps can reach the live list before the message they answer.
+  const { rows, checkpoint } = steeredSubtaskFeed();
+  const [start, dispatch, receipt, ...rest] = checkpoint;
+  const history = buildVisibleHistoryMessages(rows, new Set());
+  expect(
+    mergeMessages(history, [dispatch!, receipt!, start!, ...rest], []).map(
+      (message) => message.id,
+    ),
+  ).toEqual(history.map((message) => message.id));
+});
+
+test.each([true, false])(
+  "a turn rescued from compaction keeps its late result (receipt still buffered: %s)",
+  (buffered) => {
+    const { rows, checkpoint } = steeredSubtaskFeed();
+    const order = checkpoint.map((message) => `message:${message.id}`);
+    order[5] = "tool:dates";
+    // History absorbs the receipt's id with the result, which drops the
+    // receipt from the buffer while its dispatch is still on an older page.
+    const rescued = checkpoint
+      .slice(0, 5)
+      .filter((message) => buffered || message.id !== "result");
+    const bridged = resolveTransientHistoryBridge(
+      buildVisibleHistoryMessages(rows.slice(3), new Set()),
+      rescued,
+      order,
+      order,
+    );
+    const shown = mergeMessages(bridged, checkpoint.slice(6), []);
+    expect(shown.map((message) => message.id)).toEqual([
+      "start",
+      "dispatch",
+      "result",
+      "steer",
+      "search",
+      "dates-result",
+      "answer",
+    ]);
+    expect(shown[2]?.content).toBe("Task failed.");
+  },
+);
+
+test("a pending receipt cannot replace a final result from the same execution", () => {
+  const pending: Message = {
+    id: "result",
+    type: "tool",
+    name: "task",
+    tool_call_id: "check",
+    content: "Pending",
+    additional_kwargs: { subagent_pending: true },
+  };
+  const final = {
+    ...pending,
+    content: "Done",
+    additional_kwargs: { subagent_status: "completed" },
+  };
+  expect(mergeMessages([final, pending], [], [])).toEqual([final]);
+  const failed = {
+    ...pending,
+    content: "Interrupted",
+    additional_kwargs: {
+      subagent_status: "failed",
+      subagent_stop_reason: "model_stream_interrupted",
+      subagent_result_brief: "One receipt matched.",
+    },
+  };
+  const history = buildVisibleHistoryMessages(
+    [
+      { ...runMessage(3), content: pending },
+      { ...runMessage(9), content: failed },
+    ],
+    new Set(),
+  );
+  expect(history).toHaveLength(1);
+  expect(history[0]).toMatchObject(failed);
+  expect(mergeMessages(history, [pending], [])).toEqual(history);
+  expect(mergeMessages([pending], [failed], [])).toEqual([failed]);
 });
 
 test("mergeMessages keeps a visible history message when a hidden live message reuses its id", () => {

@@ -212,3 +212,41 @@ for (const theme of ["light", "dark"]) {
     },
   );
 }
+
+for (const width of [360, 1280]) {
+  test(
+    `a chat's title gives way to its channel's name at ${width}px`,
+    { tag: width === 360 ? "@phone" : [] },
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 360 ? 640 : 800 });
+      const title = "Delivery windows agreed with the northern warehouse";
+      mockLangGraphAPI(page, {
+        threads: [
+          {
+            thread_id: MOCK_THREAD_ID,
+            title,
+            metadata: {
+              channel_source: { type: "im_channel", provider: "telegram" },
+            },
+          },
+        ],
+      });
+      await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+      if (width === 360)
+        await page.getByRole("button", { name: "Open the menu" }).click();
+      const row = page
+        .getByRole("list", { name: "Recent chats" })
+        .getByRole("link");
+      const name = row.getByText("Telegram", { exact: true });
+      await expect(name).toBeVisible();
+      expect(
+        await name.evaluate((node) => node.scrollWidth - node.clientWidth),
+      ).toBe(0);
+      const box = (await name.boundingBox())!;
+      const link = (await row.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(link.x + link.width);
+      const words = (await row.getByText(title).boundingBox())!;
+      expect(words.x + words.width).toBeLessThanOrEqual(box.x);
+    },
+  );
+}

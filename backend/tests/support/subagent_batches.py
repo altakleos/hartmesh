@@ -44,12 +44,12 @@ async def batch_repository(tmp_path, request):
                 await engine.dispose()
 
 
-async def create_batch(repo, *, count=4, max_live=2, max_running=1, max_attempts=2, continuation=None):
+async def create_batch(repo, *, run_id="run-1", count=4, max_live=2, max_running=1, max_attempts=2, continuation=None):
     return await repo.create_batch(
         batch_id="batch-1",
         user_id="user-1",
         thread_id="thread-1",
-        run_id="run-1",
+        run_id=run_id,
         tool_call_id="call-1",
         submission_key="run-1:call-1",
         title="Research records",

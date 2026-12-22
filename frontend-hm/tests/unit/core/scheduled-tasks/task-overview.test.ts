@@ -213,7 +213,7 @@ describe("task results across independent refreshes", () => {
         { ...task, last_run_at: next, latest_scheduled_run: summary },
         [],
       ),
-    ).toEqual({ failureTime: previous, latest: null });
+    ).toEqual({ failureTime: previous, failureThreadId: null, latest: null });
   });
   it("keeps a queue timeout separate from the last launch", () => {
     const failure = { ...summary, finished_at: next };
@@ -243,6 +243,7 @@ describe("task results across independent refreshes", () => {
       [row],
     );
     expect(result.latest).toEqual({
+      threadId: null,
       time: next,
       status: "failed",
       trigger: "scheduled",
@@ -254,6 +255,7 @@ describe("task results across independent refreshes", () => {
       { ...row, started_at: next, finished_at: next },
     ]);
     expect(result.latest).toEqual({
+      threadId: null,
       time: next,
       status: "success",
       trigger: "scheduled",

@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import pytest_asyncio
@@ -272,3 +272,70 @@ async def test_a_pause_and_resume_between_two_reads_keeps_what_was_written_after
         assert transport.accepts_message(datetime.now(UTC))
     finally:
         await service.stop()
+
+
+@pytest.mark.parametrize("arbitrated", [False, True])
+async def test_the_other_instance_follows_the_switch_by_itself(engine, sessions, tmp_path, monkeypatch, arbitrated):
+    """Nobody calls ``refresh_switch`` here: each instance looks again on its own, at least every 15 seconds."""
+    sleep, asked, following = asyncio.sleep, [], True
+
+    async def shortened(delay, *args):
+        if asyncio.current_task().get_name() != "channel-switches":
+            return await sleep(delay, *args)
+        asked.append(delay)
+        await sleep(0.02 if following else delay)
+
+    monkeypatch.setattr(asyncio, "sleep", shortened)
+    if arbitrated:
+        services = [_instance(engine, sessions, tmp_path, owner) for owner in "AB"]
+    else:
+        services = [_single(sessions, tmp_path) for _ in range(2)]
+    try:
+        for service in services:
+            await service.start()
+        running = [service for service in services if not arbitrated or service is services[0]]
+        await _until(lambda: all(_running(service) for service in running))
+        await _switch(sessions, False)
+        await _until(lambda: all(not service._channels and service._paused("slack") for service in services))
+        renew = services[0]._leadership.renew_interval if arbitrated else 15
+        assert set(asked) == {min(renew, 15)}
+    finally:
+        # Stopped in the middle of a read, a follower leaves a connection closing
+        # behind it, and the loop can then hang at teardown. Let each finish first.
+        following = False
+        await sleep(0.5)
+        for service in services:
+            await service.stop()
+
+
+async def test_a_scheduled_message_for_a_switched_off_app_is_not_sent(sessions, tmp_path):
+    from app.scheduler.notification_delivery import NotificationDeliveryWorker
+
+    # An app that sends unasked messages: for others the worker ends the row before it asks about the switch.
+    service = _single(sessions, tmp_path)
+    service.catalog_apps = frozenset({"feishu"})
+    repo, channel = AsyncMock(), Mock(is_running=True, send_notification_for_owner=AsyncMock())
+    repo.is_active_claim.return_value = True
+    worker = NotificationDeliveryWorker(delivery_repo=repo, resolve_channel=lambda _: channel, delivery_allowed=service.delivery_allowed)
+    queued = datetime.now(UTC)
+
+    async def deliver(created):
+        repo.reset_mock()
+        channel.reset_mock()
+        await worker._deliver({"provider": "feishu", "id": "queued", "claim_token": "claim", "created_at": created, "payload": {}})
+        return channel.send_notification_for_owner.await_count
+
+    async def switch(enabled):
+        return await set_switch(sessions, "feishu", enabled, "admin", configured=True)
+
+    assert await service.delivery_allowed("feishu", queued), "no stored switch: the app is on"
+    assert await deliver(queued) == 1
+    await switch(False)
+    assert await deliver(queued) == 0
+    assert repo.mark_failed.await_args.kwargs["terminal"] is True
+    state = await switch(True)
+    assert await deliver(queued) == 0, "what waited through the pause is not sent afterwards"
+    assert await service.delivery_allowed("feishu", state.changed_at)
+    assert await service.delivery_allowed("feishu", state.changed_at.replace(tzinfo=None)), "the outbox reads times without a zone from SQLite"
+    assert not await service.delivery_allowed("feishu", None)
+    assert await service.delivery_allowed("github", None), "apps without a switch are untouched"

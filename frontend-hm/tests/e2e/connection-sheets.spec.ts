@@ -754,13 +754,30 @@ for (const guideLength of [0, 3, 7]) {
 
         const body = dialog.getByRole("form");
         const clientSecret = dialog.getByLabel("Client secret");
+        // A phone opens at the top, the focus on the title.
+        if (viewport.width < 768) {
+          await expect(title).toBeFocused();
+          expect(await body.evaluate((element) => element.scrollTop)).toBe(0);
+        }
         if (guideLength === 7) {
           const link = dialog.getByRole("link");
           const returnAddress = dialog.getByRole("textbox", {
             name: "Return address",
           });
-          await expect(returnAddress).toBeFocused();
-          await page.keyboard.press("Shift+Tab");
+          if (viewport.width < 768) {
+            await page.keyboard.press("Tab");
+          } else {
+            await expect(returnAddress).toBeFocused();
+            expect(
+              await returnAddress.evaluate((element: HTMLInputElement) =>
+                element.value.slice(
+                  element.selectionStart!,
+                  element.selectionEnd!,
+                ),
+              ),
+            ).toBe(await returnAddress.inputValue());
+            await page.keyboard.press("Shift+Tab");
+          }
           await expect(link).toBeFocused();
           for (const target of [
             returnAddress,

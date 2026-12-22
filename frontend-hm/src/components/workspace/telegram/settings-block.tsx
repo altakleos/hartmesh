@@ -39,7 +39,7 @@ export function timeZonesWith(current: string): string[] {
 }
 
 /** "21:00" the way this browser writes times, on a day no clock change touches. */
-function timeInBrowser(time: string): string {
+export function timeInBrowser(time: string): string {
   const [hour, minute] = time.split(":").map(Number);
   return new Date(2026, 0, 1, hour, minute).toLocaleTimeString(undefined, {
     hour: "2-digit",
@@ -50,9 +50,9 @@ function timeInBrowser(time: string): string {
 /** The server sends a summary that falls inside the quiet hours when they end. */
 function summaryWaits(settings: Settings): boolean {
   const { quiet_start: start, quiet_end: end, summary_time: time } = settings;
-  return (
-    settings.quiet_enabled && (time < end || (start > end && time >= start))
-  );
+  const inside =
+    start > end ? time >= start || time < end : time >= start && time < end;
+  return settings.quiet_enabled && inside;
 }
 
 type Field = keyof Settings;
@@ -154,6 +154,9 @@ export const TelegramSettingsBlock = memo(function TelegramSettingsBlock({
     }
     if (value !== settings[field]) void save(field, value);
   };
+
+  // The sentences follow a change while it is being saved.
+  const next = { ...settings, ...pending };
 
   const result = (field: Field) =>
     failed?.field === field ? (
@@ -285,8 +288,9 @@ export const TelegramSettingsBlock = memo(function TelegramSettingsBlock({
               <>
                 <p className="text-muted-foreground text-xs">
                   {strings.prefs.quiet.body({
-                    start: timeInBrowser(settings.quiet_start),
-                    end: timeInBrowser(settings.quiet_end),
+                    start: timeInBrowser(next.quiet_start),
+                    end: timeInBrowser(next.quiet_end),
+                    summaryWaits: next.summary_enabled && summaryWaits(next),
                   })}
                 </p>
                 <div className="grid gap-3">
@@ -312,12 +316,12 @@ export const TelegramSettingsBlock = memo(function TelegramSettingsBlock({
             {(pending.summary_enabled ?? settings.summary_enabled) ? (
               <>
                 <p className="text-muted-foreground text-xs">
-                  {summaryWaits(settings)
+                  {summaryWaits(next)
                     ? strings.prefs.summary.afterQuiet({
-                        end: timeInBrowser(settings.quiet_end),
+                        end: timeInBrowser(next.quiet_end),
                       })
                     : strings.prefs.summary.body({
-                        time: timeInBrowser(settings.summary_time),
+                        time: timeInBrowser(next.summary_time),
                       })}
                 </p>
                 {timeField("summary_time", strings.prefs.summary.at)}

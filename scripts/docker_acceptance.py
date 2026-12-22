@@ -340,6 +340,15 @@ def file_browser_image_revision(
     return commit, version
 
 
+def verify_candidate_command(repository: str, component: str, version: str, image: str, revision: str, commit: str) -> list[str]:
+    """This commit's verifier, for a previous release too.
+
+    Which files count as build inputs can change, so an older revision lists its own.
+    """
+    command = [sys.executable, str(ROOT / "scripts/release_artifacts.py"), "verify-candidate", "--repository", repository, "--component", component, "--version", version, "--image", image, "--revision", revision]
+    return command + ["--inputs-of-revision"] if revision != commit else command
+
+
 def build_source_images(
     backend: str,
     frontend: str,
@@ -555,21 +564,7 @@ def run_profile(args: argparse.Namespace, source_build: dict | None = None) -> i
                         commit,
                     )
                 run(
-                    [
-                        sys.executable,
-                        str(ROOT / "scripts/release_artifacts.py"),
-                        "verify-candidate",
-                        "--repository",
-                        identity["repository"],
-                        "--component",
-                        name,
-                        "--version",
-                        expected_version,
-                        "--image",
-                        image["requested"],
-                        "--revision",
-                        expected_revision,
-                    ],
+                    verify_candidate_command(identity["repository"], name, expected_version, image["requested"], expected_revision, commit),
                     env=verifier_env,
                     log=artifacts / "provenance.log",
                     timeout=180,

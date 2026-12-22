@@ -195,3 +195,24 @@ def test_adopted_policy_tools_follow_latest_actual_human_despite_old_card_and_hi
     assert model.calls == 2 and result["messages"][-1].content == "The answer here"
     assert successful_assignment_proposal(result["messages"]) is None
     assert not next(message for message in result["messages"] if isinstance(message, ToolMessage) and message.id != old_card.id).artifact
+
+
+@pytest.mark.parametrize("clarify", [False, True])
+def test_interrupted_tool_reply_cannot_issue_a_card_or_question(clarify):
+    from deerflow.agents.middlewares.assignment_proposal_middleware import AssignmentProposalMiddleware
+    from deerflow.agents.middlewares.clarification_middleware import ClarificationMiddleware
+    from deerflow.agents.middlewares.model_length_finish_reason_middleware import ModelLengthFinishReasonMiddleware
+    from deerflow.tools.builtins.clarification_tool import ask_clarification_tool
+
+    calls = [proposal_call()]
+    if clarify:
+        calls.append({"name": "ask_clarification", "args": {"question": "Which guide?"}, "id": "clarify", "type": "tool_call"})
+    model = RecordedModel(responses=[AIMessage(content="", tool_calls=calls, response_metadata={"stream_truncated": True}), AIMessage(content="Unexpected followup")])
+    middleware = [ModelLengthFinishReasonMiddleware(), AssignmentProposalMiddleware(), ClarificationMiddleware()]
+    graph = create_agent(model, tools=[propose_assignment, ask_clarification_tool], middleware=middleware, context_schema=dict)
+    runtime = context("company")
+    result = graph.invoke({"messages": [HumanMessage(content="Review", additional_kwargs={"shows_cards": ["assignment_card"]})]}, context=runtime)
+    assert model.calls == 1
+    assert runtime["stop_reason"] == "model_stream_interrupted"
+    assert not any(isinstance(message, ToolMessage) for message in result["messages"])
+    assert not result["messages"][-1].tool_calls

@@ -219,6 +219,45 @@ async def test_first_keys_start_the_app_and_a_failed_save_stops_it_again(env, tm
         await service.stop()
 
 
+async def test_a_read_that_fails_after_the_first_keys_are_stored_leaves_the_app_running(env, tmp_path):
+    """The app is stored as on by then, so it must not be stopped."""
+    service = _single(env.sessions, tmp_path)
+    service._config.clear()
+    env.serve(service)
+    await service.start()
+    client = env.client()
+    read = routes._get_channels_config
+
+    async def fails_once_stored(request):
+        if env.store.get_provider_config("slack"):
+            raise ConnectionError("no database")
+        return await read(request)
+
+    try:
+        with env.monkeypatch.context() as broken:
+            broken.setattr(routes, "_get_channels_config", fails_once_stored)
+            with pytest.raises(ConnectionError):
+                await client.post(SLACK + "/runtime-config", json=KEYS)
+        assert (await env.switches())["slack"].switched_on
+        assert env.store.get_provider_config("slack")
+        assert service._channels["slack"].is_running and service._config["slack"]["enabled"]
+    finally:
+        await service.stop()
+
+
+async def test_keys_that_can_no_longer_be_read_cannot_be_switched(env):
+    """The credentials key was replaced: the list shows the app as not set up."""
+    client = env.client()
+    assert (await client.post(SLACK + "/runtime-config", json=KEYS)).status_code == 200
+    states = await env.switches()
+    env.cipher = _cipher()
+    client = env.client()
+    assert not (await _row(client))["configured"]
+    for value in (True, False):
+        assert (await _put(client, value)).status_code == 409
+    assert await env.switches() == states
+
+
 async def test_switching_on_what_is_on_already_touches_nothing(env, tmp_path):
     client = env.client(config=env.configured(**FILE_KEYS))
     service = _single(env.sessions, tmp_path)

@@ -9,6 +9,7 @@ import {
 import { I18nContext } from "@/core/i18n/context";
 import { createEnUS } from "@/core/i18n/locales/en-US";
 import { createZhCN } from "@/core/i18n/locales/zh-CN";
+import { taskOverview } from "@/core/scheduled-tasks/task-overview";
 import type {
   ScheduledTask,
   ScheduledTaskRun,
@@ -41,14 +42,17 @@ function detail(
   {
     administrator = false,
     history = [] as ScheduledTaskRun[],
+    stateOverride = "",
+    schedulerNotice = "",
     locale = "en-US" as "en-US" | "zh-CN",
   } = {},
 ) {
   const item = { ...task, ...overrides };
   const heading = createRef<HTMLHeadingElement>();
+  const overview = taskOverview(item, history);
   const actions = (
     <TaskOverviewActions
-      task={item}
+      overview={overview}
       runId={item.last_thread_id ?? null}
       schedulerAllows
       resumeLimit={null}
@@ -69,6 +73,9 @@ function detail(
       <ScheduledTaskDetails
         task={item}
         history={history}
+        overview={overview}
+        stateOverride={stateOverride || undefined}
+        schedulerNotice={schedulerNotice || undefined}
         hasOlder={false}
         showOlder={() => undefined}
         heading={heading}
@@ -340,4 +347,376 @@ describe("Scheduled task state blocks", () => {
       /You ran it yourself .* and it finished\./,
     );
   });
+});
+
+it.each([
+  [
+    "failed",
+    "the model's reply was interrupted before its tool calls could run, so the task stopped before it finished",
+  ],
+  ["unmet", "model_stream_interrupted"],
+] as const)(
+  "shows the reason for a %s interrupted run and directs the reader to earlier results",
+  (status, error) => {
+    detail(
+      { status: "failed", schedule_type: "once", last_error: error },
+      {
+        history: [
+          {
+            id: "run-1",
+            task_id: task.id,
+            trigger: "scheduled",
+            thread_id: "warehouse-chat",
+            run_id: "record",
+            status,
+            scheduled_for: last,
+            started_at: last,
+            finished_at: last,
+            created_at: last,
+            attempt_count: 1,
+            summary: "One receipt matched.",
+            error,
+          },
+        ],
+      },
+    );
+    const block = screen.getByRole("status").parentElement!;
+    expect(block.textContent).toContain(
+      "The actions in that reply did not run.",
+    );
+    expect(
+      within(block).queryByRole("button", {
+        name: /Run now|Schedule it again/,
+      }),
+    ).toBeNull();
+    expect(
+      within(block).getByRole("link", { name: "Open the conversation" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("listitem").textContent).toContain(
+      "One receipt matched.",
+    );
+    if (status === "unmet") {
+      const historyLink = within(screen.getByRole("listitem")).getByRole(
+        "link",
+        { name: /Interrupted, goal not reached/ },
+      );
+      expect(historyLink.textContent).not.toContain("Finished");
+      expect(historyLink.getAttribute("aria-describedby")).toBeTruthy();
+    }
+    expect(screen.getByRole("listitem").textContent).toContain(
+      "The actions in that reply did not run.",
+    );
+  },
+);
+
+it("keeps a prior scheduled success from hiding a newer interrupted goal", () => {
+  detail({
+    last_error: "model_stream_interrupted",
+    latest_scheduled_run: {
+      status: "success",
+      error: null,
+      finished_at: "2026-10-15T13:00:00Z",
+    },
+  });
+  expect(screen.getByRole("status").textContent).toContain(
+    "The actions in that reply did not run.",
+  );
+  expect(screen.getByRole("status").textContent).not.toContain(", done.");
+});
+
+it.each([
+  { status: "enabled", schedule_type: "cron" },
+  { status: "completed", schedule_type: "once" },
+  { status: "completed", schedule_type: "cron" },
+] as const)(
+  "opens the newer interrupted trial when the task summary still shows success (%j)",
+  (overrides) => {
+    detail(
+      {
+        ...overrides,
+        latest_scheduled_run: {
+          status: "success",
+          error: null,
+          finished_at: last,
+        },
+      },
+      {
+        history: [
+          {
+            id: "later",
+            task_id: task.id,
+            trigger: "manual",
+            thread_id: "interrupted-chat",
+            run_id: "trial",
+            status: "unmet",
+            summary:
+              "This reply was interrupted. Its planned actions did not run. Check earlier results before continuing.",
+            error: "model_stream_interrupted",
+            started_at: due,
+            scheduled_for: due,
+            finished_at: due,
+            created_at: due,
+            attempt_count: 1,
+          },
+        ],
+      },
+    );
+    const block = screen.getByRole("status").parentElement!;
+    expect(block.textContent).toContain(
+      "The actions in that reply did not run.",
+    );
+    expect(block.textContent).not.toMatch(/, done\.|Done\.|Finished\./);
+    expect(block.textContent).toContain("Oct 18");
+    expect(screen.getByRole("listitem").textContent).not.toContain(
+      "Its planned actions",
+    );
+    expect(
+      within(screen.getByRole("listitem")).getByRole("link", {
+        name: /Interrupted, goal not reached .*started by you/,
+      }),
+    ).toBeTruthy();
+    expect(
+      within(block)
+        .getByRole("link", { name: "Open the conversation" })
+        .getAttribute("href"),
+    ).toBe("/workspace/chats/interrupted-chat");
+  },
+);
+
+it("keeps an earlier interrupted occurrence from linking to a newer launch", () => {
+  detail({
+    latest_scheduled_run: {
+      status: "failed",
+      error:
+        "the model's reply was interrupted before its tool calls could run, so the task stopped before it finished",
+      finished_at: last,
+    },
+    last_run_at: due,
+    last_thread_id: "unconfirmed-manual-trial",
+  });
+  const block = screen.getByRole("status").parentElement!;
+  expect(block.textContent).toContain("The actions in that reply did not run.");
+  expect(
+    within(block).queryByRole("link", { name: "Open the conversation" }),
+  ).toBeNull();
+});
+
+it.each(["Saved.", "Scheduled. Try it now."])(
+  "replaces “%s” when the next scheduled goal is interrupted, even while history is pending",
+  (stateOverride) => {
+    detail(
+      {
+        last_error: "model_stream_interrupted",
+        last_run_at: due,
+        next_run_at: "2026-10-19T13:00:00Z",
+        latest_scheduled_run: {
+          status: "failed",
+          error: "prior failure",
+          finished_at: last,
+        },
+      },
+      { stateOverride },
+    );
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain(
+      "The actions in that reply did not run.",
+    );
+    expect(status.textContent).toContain("Oct 18");
+    expect(status.textContent).not.toContain("Oct 16");
+    expect(status.textContent).not.toContain(stateOverride);
+    expect(
+      within(status.parentElement!)
+        .getByRole("link", { name: "Open the conversation" })
+        .getAttribute("href"),
+    ).toBe("/workspace/chats/warehouse-chat");
+  },
+);
+
+it("uses the interrupted occurrence date when a previous failure was the last one in the scheduled summary", () => {
+  detail({
+    last_error: "model_stream_interrupted",
+    last_run_at: due,
+    next_run_at: "2026-10-19T13:00:00Z",
+    latest_scheduled_run: {
+      status: "failed",
+      error: "timed out",
+      finished_at: last,
+    },
+  });
+  expect(screen.getByRole("status").textContent).toContain("Oct 18");
+});
+
+const interruptedReplyError =
+  "the model's reply was interrupted before its tool calls could run, so the task stopped before it finished";
+
+it.each([
+  [{ end_at: "2026-10-16T13:01:00Z" }, "It reached the last day it was given."],
+  [
+    { max_runs: 4, automatic_runs_used: 4 },
+    "It has run the 4 times it was given.",
+  ],
+  [
+    { max_runs: 4, automatic_runs_used: 4, end_at: due },
+    "The schedule has ended.",
+  ],
+  [
+    { max_runs: 4, automatic_runs_used: 4, end_at: "2026-10-16T13:01:00Z" },
+    "The schedule has ended.",
+  ],
+] as const)(
+  "shows the finished schedule (%j) alongside the interrupted final run",
+  (bounds, explanation) => {
+    const finished = "2026-10-16T13:02:00Z";
+    detail(
+      {
+        ...bounds,
+        status: "completed",
+        next_run_at: null,
+        updated_at: finished,
+        last_error: interruptedReplyError,
+        latest_scheduled_run: {
+          status: "failed",
+          error: interruptedReplyError,
+          finished_at: finished,
+        },
+      },
+      { stateOverride: "Saved." },
+    );
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain(
+      "The actions in that reply did not run.",
+    );
+    expect(status.textContent).toContain(explanation);
+    expect(status.textContent).not.toMatch(
+      /Runs next|try again|Saved\.|Done\./,
+    );
+    const block = within(status.parentElement!);
+    expect(
+      block
+        .getByRole("link", { name: "Open the conversation" })
+        .getAttribute("href"),
+    ).toBe("/workspace/chats/warehouse-chat");
+    expect(block.queryByRole("button")).toBeNull();
+  },
+);
+
+it("keeps the run limit and scheduler warning when an interrupted goal has no scheduled summary", () => {
+  detail(
+    {
+      status: "completed",
+      next_run_at: null,
+      max_runs: 4,
+      automatic_runs_used: 4,
+      goal_objective: "Match the receipts",
+      last_error: "model_stream_interrupted",
+    },
+    { schedulerNotice: "Scheduled tasks are switched off here." },
+  );
+  expect(
+    screen.getByText("Scheduled tasks are switched off here."),
+  ).toBeTruthy();
+  const status = screen.getByRole("status");
+  expect(status.textContent).toContain(
+    "The actions in that reply did not run.",
+  );
+  expect(status.textContent).toContain("It has run the 4 times it was given.");
+  expect(status.textContent).not.toContain("last day");
+});
+
+it.each([
+  ["stopped by the agent in run record", "Stopped itself", ["Resume"]],
+  [
+    "schedule can no longer be computed: time zone",
+    "it can no longer work out when to run it",
+    ["Edit"],
+  ],
+  [
+    "paused after 3 unmet scheduled goal runs",
+    "It missed its goal three times",
+    ["Edit", "Resume"],
+  ],
+  [null, "It will not run until you resume it.", ["Resume"]],
+] as const)(
+  "keeps the schedule pause (%s) alongside the interrupted occurrence",
+  (last_error, explanation, controls) => {
+    detail({
+      status: "paused",
+      last_error,
+      stop_condition: "All receipts match",
+      latest_scheduled_run: {
+        status: "failed",
+        error: interruptedReplyError,
+        finished_at: last,
+      },
+    });
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain(
+      "The actions in that reply did not run.",
+    );
+    expect(status.textContent).toContain(explanation);
+    expect(status.textContent).not.toMatch(
+      /Runs next|try again|stopped by the agent in run/,
+    );
+    if (last_error?.startsWith("stopped by the agent")) {
+      expect(status.textContent).toContain("All receipts match");
+      expect(status.textContent).not.toMatch(/stopped itself .* at/i);
+    }
+    const targets = [
+      ...status.parentElement!.querySelectorAll("a[href],button"),
+    ];
+    expect(targets.map((target) => target.textContent)).toEqual([
+      "Open the conversation",
+      ...controls,
+    ]);
+    expect(targets[0]?.getAttribute("href")).toBe(
+      "/workspace/chats/warehouse-chat",
+    );
+    expect(targets[0]?.getAttribute("data-variant")).toBe("default");
+    for (const control of targets.slice(1))
+      expect(control.getAttribute("data-variant")).toBe("outline");
+  },
+);
+
+it.each([
+  ["stopped by the agent in run record", "Stopped itself"],
+  ["paused after 3 unmet scheduled goal runs", "missed its goal three times"],
+] as const)("separates the later trial from %s", (last_error, reason) => {
+  detail(
+    {
+      status: "paused",
+      last_error,
+      last_run_id: "trial",
+      last_run_at: due,
+      stop_condition: "All receipts match",
+    },
+    {
+      history: [
+        {
+          id: "manual",
+          task_id: task.id,
+          trigger: "manual",
+          status: "unmet",
+          error: "model_stream_interrupted",
+          thread_id: "trial-chat",
+          run_id: "trial",
+          scheduled_for: due,
+          started_at: due,
+          finished_at: due,
+          created_at: due,
+          attempt_count: 1,
+        },
+      ],
+    },
+  );
+  const status = screen.getByRole("status");
+  expect(status.textContent).toContain(
+    "The actions in that reply did not run.",
+  );
+  expect(status.textContent).toContain(reason);
+  expect(status.textContent).not.toMatch(
+    /(stopped itself|paused this task) .*Oct 18/i,
+  );
+  expect(
+    within(status.parentElement!).getByRole("link").getAttribute("href"),
+  ).toBe("/workspace/chats/trial-chat");
 });

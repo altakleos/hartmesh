@@ -393,6 +393,9 @@ class RunRecord:
     # treats it as gone and the task's completion evicts it immediately instead
     # of waiting for ``cleanup()``'s delay.
     evicted: bool = field(default=False, repr=False)
+    # Carry the guard into the owned terminal write and batch completion hook
+    # when the public stop reason must describe a delivery failure.
+    source_hard_stop: str | None = field(default=None, repr=False)
 
 
 class RunStartOutcome(StrEnum):

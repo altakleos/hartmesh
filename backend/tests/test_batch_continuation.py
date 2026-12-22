@@ -112,6 +112,7 @@ async def test_goal_suppression_and_claim_do_not_deadlock(repo, monkeypatch):
 
     from sqlalchemy import text
     from sqlalchemy.ext.asyncio import AsyncSession
+    from test_batch_lease_lifecycle import _actor, start
 
     from deerflow.persistence.engine import get_engine
 
@@ -127,19 +128,19 @@ async def test_goal_suppression_and_claim_do_not_deadlock(repo, monkeypatch):
 
     async def execute(session, statement, *args, **kwargs):
         nonlocal suppression_pid
-        if asyncio.current_task() is suppression and suppression_pid is None:
+        if _actor.get() == "suppression" and suppression_pid is None:
             suppression_pid = (await original(session, text("SELECT pg_backend_pid()"))).scalar_one()
         result = await original(session, statement, *args, **kwargs)
-        if asyncio.current_task() is claim_task and getattr(statement, "is_update", False) and statement.table.name == "subagent_batches":
+        if _actor.get() == "claim" and getattr(statement, "is_update", False) and statement.table.name == "subagent_batches":
             locked.set()
             await release.wait()
         return result
 
     monkeypatch.setattr(AsyncSession, "execute", execute)
-    claim_task = asyncio.create_task(repo.claim_continuations(now=now, lease_owner="claim", lease_seconds=30))
+    claim_task = start("claim", repo.claim_continuations(now=now, lease_owner="claim", lease_seconds=30))
     try:
         await asyncio.wait_for(locked.wait(), 3)
-        suppression = asyncio.create_task(repo.suppress_thread_continuations("thread"))
+        suppression = start("suppression", repo.suppress_thread_continuations("thread"))
         waiting = False
         for _ in range(200):
             async with repo._sf() as session:

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_task_runs.notices import WebNoticeObserver, observe_web_notice, record_pause, record_scheduled_run_failure
 from deerflow.persistence.scheduled_task_runs.projection import account_launch, can_project, once_run_still_scheduled, pause_unschedulable
+from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.scheduler.schedules import UNSCHEDULABLE_ERROR_PREFIX, should_advance_schedule_cursor, stored_next_run_at
 from deerflow.utils.time import coerce_iso
 
@@ -55,6 +56,7 @@ STOPPED_EARLY_ERRORS: dict[str, str] = {
     "token_capped": "the task used up the amount of text it is allowed, so it stopped before it finished",
     "safety_capped": "the model declined to go on, so the task stopped before it finished",
     "model_length_capped": "the model's answer was cut off at its length limit, so the task stopped before it finished",
+    MODEL_STREAM_INTERRUPTED_STOP_REASON: "the model's reply was interrupted before its tool calls could run, so the task stopped before it finished",
     # The cap drops the extra delegations; the run may go on without them.
     "subagent_limit_capped": "the task asked for more helpers than it is allowed, so the work they would have done was not done",
 }
@@ -158,7 +160,22 @@ async def finalize_occurrence(
     # Copy and validate JSON before committing an evaluator result. Do not let
     # mutable in-memory evidence rewrite an already recorded occurrence.
     verdict = json.loads(json.dumps(goal_verdict)) if goal_verdict is not None else None
-    if status in {"success", "unmet"} and stop_reason:
+    if status in {"success", "unmet"} and occurrence.goal_objective is not None and stop_reason == MODEL_STREAM_INTERRUPTED_STOP_REASON:
+        # A failed checkpoint publication may leave an earlier verdict or no
+        # verdict. The run's durable stop rules out a satisfied occurrence.
+        continuations = verdict.get("continuations") if isinstance(verdict, dict) else None
+        status, error = "unmet", stop_reason
+        verdict = {
+            "satisfied": False,
+            "blocker": "run_failed",
+            "reason": "The model's reply was interrupted before its tool calls could run.",
+            "evidence_summary": "",
+            "relied_on_assumption": False,
+            "stand_down_reason": stop_reason,
+        }
+        if type(continuations) is int and continuations >= 0:
+            verdict["continuations"] = continuations
+    elif status in {"success", "unmet"} and stop_reason:
         from deerflow.mcp.service_questions import unattended_error
 
         # The scheduler can already have evaluated the goal when the completion

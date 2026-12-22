@@ -156,6 +156,10 @@ export class Installation {
         return json({
           enabled: true,
           providers: this.apps.flatMap((item) => this.view(item) ?? []),
+          // Said to a person, of an app without keys that is left out.
+          ...(!this.admin && this.apps.some((item) => !this.view(item))
+            ? { not_set_up: true }
+            : {}),
         });
       case "GET /api/channels/connections":
         return json({ connections: this.accounts });

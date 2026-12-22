@@ -249,8 +249,11 @@ for (const surface of [
         },
       }),
     );
+    // Only a program's entry calls for the notice with the support link.
     await page.route("**/api/mcp/config", (route) =>
-      route.fulfill({ json: { mcp_servers: {} } }),
+      route.fulfill({
+        json: { mcp_servers: { local: { enabled: true, command: "sample" } } },
+      }),
     );
     await page
       .context()

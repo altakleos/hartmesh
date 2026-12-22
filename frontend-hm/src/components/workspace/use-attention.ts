@@ -9,11 +9,19 @@ import {
   type FeaturesResponse,
   selectAIModelsAttention,
 } from "@/core/features/api";
-import { useFeatures, useTelegram } from "@/core/features/hooks";
+import {
+  useAgentInstances,
+  useFeatures,
+  useTelegram,
+} from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { useTelegramBots, useTelegramClock } from "@/core/telegram-bots/hooks";
 import { useTelegramInstanceDetails } from "@/core/telegram-bots/instance-hooks";
-import { needsAttention, rowOf } from "@/core/telegram-bots/rows";
+import {
+  needsAttention,
+  rowOf,
+  synthExecution,
+} from "@/core/telegram-bots/rows";
 
 /** How often a standing fault is read again, so that its mark goes by itself. */
 const AGAIN_MS = 15_000;
@@ -29,6 +37,7 @@ const servicesOf = (features?: FeaturesResponse) =>
 /** The person's own bots that wait for them. One that cannot be judged does not. */
 function useBotsToCheck(enabled: boolean): number {
   const feature = useTelegram(enabled);
+  const agents = useAgentInstances(enabled);
   // Every reason why Telegram does not run is the provider's to repair.
   const ready =
     enabled && feature.known && feature.enabled && feature.bots === "ready";
@@ -51,9 +60,9 @@ function useBotsToCheck(enabled: boolean): number {
     )
       return false;
     const instance = synth?.data;
-    return needsAttention(
-      rowOf({ name: "", bot, feature, reader: NOBODY, now, instance }).row,
-    );
+    const execution = synthExecution(agents, instance?.execution);
+    const input = { name: "", bot, feature, reader: NOBODY, now };
+    return needsAttention(rowOf({ ...input, instance, execution }).row);
   }).length;
   // Beside the first read, so that it goes on after an answer that failed.
   useTelegramBots({
@@ -118,9 +127,15 @@ export function useAttention({ enabled = true, shown = true } = {}) {
     ...useStoppedApps(enabled, shown, administrator),
   ];
   const faults = features.isError ? undefined : features.data;
+  const services = faults?.services ?? NO_NAMES;
+  // Slack, for example, can stand in both lists; then the section is added.
+  const apart = (list: string[], other: string[], section: string) =>
+    list.map((name) =>
+      other.includes(name) ? t.workspace.inSection(name, section) : name,
+    );
   const names = [
-    ...channels,
-    ...(faults?.services ?? []),
+    ...apart(channels, services, t.settings.sections.channels),
+    ...apart(services, channels, t.connections.section),
     ...(faults?.models ? [t.aiModels.section] : []),
   ];
   const say = (list: string[]) =>
@@ -131,6 +146,7 @@ export function useAttention({ enabled = true, shown = true } = {}) {
     count: names.length,
     names: say(names),
     channels: say(channels),
+    connections: say(services),
     bots,
   };
 }

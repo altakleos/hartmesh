@@ -1679,6 +1679,70 @@ def test_task_tool_returns_timed_out_message(monkeypatch):
     assert events[-1]["error"] == "timeout"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [FakeSubagentStatus.FAILED, FakeSubagentStatus.CANCELLED, FakeSubagentStatus.TIMED_OUT])
+@pytest.mark.parametrize("bound", [False, True], ids=["task", "bound-batch"])
+@pytest.mark.parametrize("late", [False, True], ids=["before-terminal", "after-terminal"])
+async def test_interrupted_cleanup_outcomes_keep_stop_reason(monkeypatch, status, bound, late):
+    result = _make_result(status, result="Partial report", error="Cleanup ended", stop_reason=None if late else "model_stream_interrupted")
+    result.stream_interrupted = late
+    if not bound:
+        # The observer failed before it could publish a step. Only the
+        # guard's visible text is suitable for display, even after timeout.
+        result.interrupted_partial = "One receipt matched."
+        result.result = "Unfiltered report"
+    monkeypatch.setattr(task_tool_module, "SubagentStatus", FakeSubagentStatus)
+    monkeypatch.setattr(task_tool_module, "SubagentExecutor", MagicMock(return_value=SimpleNamespace(execute_async=lambda prompt, task_id: task_id)))
+    monkeypatch.setattr(task_tool_module, "get_subagent_config", lambda _name, **_kwargs: _make_subagent_config())
+    monkeypatch.setattr(task_tool_module, "get_background_task_result", lambda _: result)
+    monkeypatch.setattr(task_tool_module, "get_stream_writer", lambda: lambda _: None)
+    monkeypatch.setattr("deerflow.tools.get_available_tools", lambda **kwargs: [])
+
+    # Bound jobs persist the fields passed to the result builder. Interactive
+    # tasks encode the same fields in the delegation ledger's ToolMessage.
+    outcome = await task_tool_module._execute_delegation(_make_runtime(), "Write sections", "general-purpose", "task-1", result_builder=dict if bound else None)
+    if bound:
+        assert outcome["status"] == status.value
+        assert outcome.get("stop_reason") == "model_stream_interrupted"
+        assert outcome.get("result") == (None if status is FakeSubagentStatus.CANCELLED else "Partial report")
+    else:
+        from langchain_core.messages import AIMessage
+
+        from deerflow.agents.middlewares.delegation_ledger import extract_delegations
+
+        message = _task_tool_message(outcome)
+        metadata = message.additional_kwargs
+        assert metadata[SUBAGENT_STATUS_KEY] == status.value
+        assert metadata.get(SUBAGENT_STOP_REASON_KEY) == "model_stream_interrupted"
+        assert metadata.get(SUBAGENT_RESULT_BRIEF_KEY) == (None if status is FakeSubagentStatus.CANCELLED else "One receipt matched.")
+        assert SUBAGENT_RESULT_SHA256_KEY not in metadata
+        assert "Unfiltered report" not in str(message)
+        assert "One receipt matched." not in message.content
+        dispatch = AIMessage(content="", tool_calls=[{"name": "task", "id": "task-1", "args": {}}])
+        assert extract_delegations([dispatch, message])[0]["result_brief"] == "Cleanup ended"
+
+
+@pytest.mark.asyncio
+async def test_batch_safety_cap_preserves_task_contract_and_interruption_precedence(monkeypatch):
+    result = _make_result(FakeSubagentStatus.COMPLETED, result="Filtered partial")
+    result.safety_capped = True
+    monkeypatch.setattr(task_tool_module, "SubagentStatus", FakeSubagentStatus)
+    monkeypatch.setattr(task_tool_module, "SubagentExecutor", MagicMock(return_value=SimpleNamespace(execute_async=lambda prompt, task_id: task_id)))
+    monkeypatch.setattr(task_tool_module, "get_subagent_config", lambda _name, **_kwargs: _make_subagent_config())
+    monkeypatch.setattr(task_tool_module, "get_background_task_result", lambda _: result)
+    monkeypatch.setattr(task_tool_module, "get_stream_writer", lambda: lambda _: None)
+    monkeypatch.setattr("deerflow.tools.get_available_tools", lambda **kwargs: [])
+
+    outcome = await task_tool_module._execute_delegation(_make_runtime(), "Write", "general-purpose", "task-1")
+    message = _task_tool_message(outcome)
+    assert message.additional_kwargs[SUBAGENT_STATUS_KEY] == "completed"
+    assert SUBAGENT_STOP_REASON_KEY not in message.additional_kwargs
+    assert "Filtered partial" in message.content
+    result.stream_interrupted = True
+    fields = await task_tool_module._execute_delegation(_make_runtime(), "Write", "general-purpose", "task-2", result_builder=dict)
+    assert fields["stop_reason"] == "model_stream_interrupted"
+
+
 def test_task_tool_surfaces_stop_reason_for_capped_run(monkeypatch):
     """#3875 Phase 2: a capped run keeps a normal status (``completed`` when it
     produced a final answer) and carries the cap on ``subagent_stop_reason``.
@@ -1781,7 +1845,8 @@ def test_pending_polls_do_not_exhaust_the_main_wait_budget(monkeypatch):
     assert message.content == "Task Succeeded. Result: done"
 
 
-def test_task_tool_polling_safety_timeout(monkeypatch):
+@pytest.mark.parametrize("stop_reason", [None, "model_stream_interrupted"])
+def test_task_tool_polling_safety_timeout(monkeypatch, stop_reason):
     config = _make_subagent_config()
     # Keep the main-wait budget small for test speed: (300 + 1 + 60) // 5 = 72
     config.timeout_seconds = 1
@@ -1807,11 +1872,9 @@ def test_task_tool_polling_safety_timeout(monkeypatch):
             "created_at": "2026-08-28T00:00:00+00:00",
         }
     ]
-    monkeypatch.setattr(
-        task_tool_module,
-        "get_background_task_result",
-        lambda _: _make_result(FakeSubagentStatus.RUNNING, ai_messages=[], tool_receipts=receipts),
-    )
+    holder = _make_result(FakeSubagentStatus.RUNNING, ai_messages=[], tool_receipts=receipts, stop_reason=stop_reason)
+    holder.interrupted_partial = "Partial report" * 300
+    monkeypatch.setattr(task_tool_module, "get_background_task_result", lambda _: holder)
     monkeypatch.setattr(task_tool_module, "get_stream_writer", lambda: events.append)
     monkeypatch.setattr(task_tool_module.asyncio, "sleep", _no_sleep)
     monkeypatch.setattr("deerflow.tools.get_available_tools", lambda **kwargs: [])
@@ -1828,6 +1891,12 @@ def test_task_tool_polling_safety_timeout(monkeypatch):
     assert isinstance(message.content, str)
     assert message.content.startswith("Task polling timed out after 6 minutes")
     assert message.additional_kwargs[SUBAGENT_STATUS_KEY] == "polling_timed_out"
+    assert message.additional_kwargs.get(SUBAGENT_STOP_REASON_KEY) == stop_reason
+    if stop_reason:
+        assert len(message.additional_kwargs[SUBAGENT_RESULT_BRIEF_KEY]) == 2000
+        assert "Partial report" not in message.content
+    else:
+        assert SUBAGENT_RESULT_BRIEF_KEY not in message.additional_kwargs
     assert message.additional_kwargs[SUBAGENT_ERROR_KEY] == message.content
     assert message.additional_kwargs[SUBAGENT_TOOL_RECEIPTS_KEY] == receipts
     assert events[0]["type"] == "task_started"
@@ -4203,3 +4272,149 @@ def test_task_tool_binds_the_preflight_config_on_the_happy_path(monkeypatch):
 
     assert message.additional_kwargs[SUBAGENT_STATUS_KEY] == "completed"
     assert captured["config"].model == "inherit"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_during_drain", [False, True])
+@pytest.mark.parametrize("ending", ["completed", "late-guard", "grace-expired"])
+async def test_bound_poll_error_before_first_observation_retains_draining_interruption(monkeypatch, cancel_during_drain, ending):
+    from test_bound_batch_execution import Repository, bound
+
+    job = bound(Repository(1))
+    holder = _make_result(FakeSubagentStatus.RUNNING)
+    holder.stream_interrupted = False
+    stopped = []
+    reads = 0
+
+    def read(_execution_id):
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            raise RuntimeError("initial lookup failed")
+        return holder
+
+    def complete():
+        if ending == "completed":
+            holder.status = FakeSubagentStatus.COMPLETED
+            holder.result = "Partial"
+            holder.stop_reason = "model_stream_interrupted"
+        holder.stream_interrupted = True
+
+    def cancel(execution_id):
+        stopped.append(execution_id)
+        if ending != "completed":
+            holder.status = SimpleNamespace(is_terminal=True, value="timed_out")
+            holder.execution_done_event = asyncio.Event()
+        if cancel_during_drain:
+            asyncio.get_running_loop().call_later(0.005, asyncio.current_task().cancel)
+        if ending != "grace-expired":
+            asyncio.get_running_loop().call_later(0.025, complete)
+
+    if ending == "grace-expired":
+        monkeypatch.setattr(task_tool_module, "_UNEXPECTED_EXIT_GRACE_SECONDS", 0.02)
+
+    monkeypatch.setattr(task_tool_module, "SubagentStatus", FakeSubagentStatus)
+    monkeypatch.setattr(task_tool_module, "SubagentExecutor", MagicMock(return_value=SimpleNamespace(execute_async=lambda prompt, task_id: task_id)))
+    monkeypatch.setattr(task_tool_module, "get_subagent_config", lambda _name, **_kwargs: _make_subagent_config())
+    monkeypatch.setattr(task_tool_module, "get_background_task_result", read)
+    monkeypatch.setattr(task_tool_module, "request_cancel_background_task", cancel)
+    monkeypatch.setattr(task_tool_module, "cleanup_background_task", lambda _id: None)
+    monkeypatch.setattr(task_tool_module, "get_stream_writer", lambda: lambda _: None)
+    monkeypatch.setattr(task_tool_module, "_SUBAGENT_POLL_INTERVAL_SECONDS", 0.01)
+    monkeypatch.setattr("deerflow.tools.get_available_tools", lambda **kwargs: [])
+
+    async def execute(item):
+        return await task_tool_module._execute_delegation(
+            _make_runtime(), "Write", "general-purpose", item["id"], result_builder=dict, observe_background_result=lambda result, model_name, **kwargs: job.observe_background_result(item["id"], result, **kwargs)
+        )
+
+    with pytest.raises(asyncio.CancelledError if cancel_during_drain else RuntimeError):
+        await asyncio.wait_for(job.run_items(execute, stopped=lambda: False), timeout=1)
+    assert stopped == ["0"]
+    assert job.unsettled_interruption is (ending != "grace-expired")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("bound", "grace", "max_polls", "interval", "delays"),
+    [
+        (False, 5, 12, 5, [5]),
+        (True, None, 3, 5, [5, 5]),
+        (True, 5, 4, 5, [0.05, 2.475, 2.475]),
+        (True, 0.14, 12, 5, [0.05, 0.05, 0.04]),
+        (True, 5, 3, 0.01, [0.01, 0.01]),
+        (True, 0, 12, 5, []),
+    ],
+)
+async def test_only_bound_cleanup_polls_early_within_both_limits(monkeypatch, bound, grace, max_polls, interval, delays):
+    elapsed = 0.0
+    waited = []
+    lookup = MagicMock(return_value=_make_result(FakeSubagentStatus.RUNNING))
+
+    async def sleep(delay):
+        nonlocal elapsed
+        waited.append(delay)
+        elapsed += delay
+
+    monkeypatch.setattr(task_tool_module, "time", SimpleNamespace(monotonic=lambda: elapsed))
+    monkeypatch.setattr(task_tool_module, "asyncio", SimpleNamespace(sleep=sleep))
+    monkeypatch.setattr(task_tool_module, "get_background_task_result", lookup)
+    monkeypatch.setattr(task_tool_module, "_SUBAGENT_POLL_INTERVAL_SECONDS", interval)
+    assert await task_tool_module._await_subagent_terminal("helper", max_polls, grace_seconds=grace, bound_cleanup=bound) is None
+    assert waited == pytest.approx(delays)
+    assert lookup.call_count == len(delays) + 1 <= max_polls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [FakeSubagentStatus.RUNNING, FakeSubagentStatus.COMPLETED])
+async def test_bound_cleanup_returns_the_recovered_holder_but_defers_removal(monkeypatch, status):
+    holder = _make_result(status)
+    holder.stream_interrupted = True
+    lookup = MagicMock(side_effect=[RuntimeError("temporary registry error"), holder])
+    deferred, cleanup = MagicMock(), MagicMock()
+    monkeypatch.setattr(task_tool_module, "get_background_task_result", lookup)
+    monkeypatch.setattr(task_tool_module, "_schedule_deferred_subagent_cleanup", deferred)
+    monkeypatch.setattr(task_tool_module, "cleanup_background_task", cleanup)
+
+    observed = await task_tool_module._finalize_interrupted_subagent(_make_runtime(), "helper", "trace", 3, grace_seconds=5, bound_cleanup=True)
+    assert observed is holder
+    deferred.assert_called_once()
+    cleanup.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bound", [True, False])
+async def test_only_bound_cleanup_returns_a_guarded_live_holder_early_and_supervises_final_usage(monkeypatch, bound):
+    holder = _make_result(FakeSubagentStatus.RUNNING, token_usage_records=[{"source_run_id": "first", "total_tokens": 1}])
+    holder.stream_interrupted = True
+    holder.execution_done_event = threading.Event()
+    lookup, cleanup = MagicMock(return_value=holder), MagicMock()
+    reads_before_deferral = []
+    deferred = []
+    usage = []
+
+    class Recorder:
+        def record_external_llm_usage_records(self, records):
+            usage.append([record["total_tokens"] for record in records])
+
+    def schedule(coro):
+        reads_before_deferral.append(lookup.call_count)
+        deferred.append(asyncio.create_task(coro))
+        return deferred[-1]
+
+    monkeypatch.setattr(task_tool_module, "get_background_task_result", lookup)
+    monkeypatch.setattr(task_tool_module, "cleanup_background_task", cleanup)
+    monkeypatch.setattr(task_tool_module, "run_on_isolated_subagent_loop", schedule)
+    monkeypatch.setattr(task_tool_module, "_SUBAGENT_POLL_INTERVAL_SECONDS", 0.001)
+    runtime = SimpleNamespace(config={"callbacks": [Recorder()]})
+    observed = await task_tool_module._finalize_interrupted_subagent(runtime, "helper", "trace", 3, grace_seconds=5, bound_cleanup=bound)
+    cleanup.assert_not_called()
+    holder.token_usage_records.append({"source_run_id": "last", "total_tokens": 40})
+    holder.status = FakeSubagentStatus.CANCELLED
+    holder.execution_done_event.set()
+    await asyncio.gather(*deferred)
+    await asyncio.sleep(0)
+    assert observed is holder
+    assert reads_before_deferral == [1 if bound else 4]
+    assert usage == [[1], [1, 40]]
+    cleanup.assert_called_once_with("helper")

@@ -22,7 +22,7 @@ def root(tmp_path):
 
 def check_other_areas(root):
     assert read_identity(root).name == "Example Assist"
-    assert "offered: slack: 2026-12-01" in load_channels(root).lines()
+    assert "offered: slack: 2026-12-01, no guide" in load_channels(root).lines()
     assert "harbor" in load_providers(root).providers
     assert load_themes(root).state == "ready"
 

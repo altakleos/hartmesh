@@ -59,7 +59,7 @@ class Repository:
         assert (thread_id, user_id, limit) == ("thread-1", "user-1", 20)
         return [self.batch]
 
-    async def list_items(self, batch_id, *, user_id, offset=0, limit=100, status=None, include_result=False):
+    async def list_items(self, batch_id, *, user_id, offset=0, limit=100, status=None, include_result=False, include_retry_token=False):
         assert batch_id == "batch-1" and user_id == "user-1"
         self.include_result_calls.append(include_result)
         self.limits.append(limit)
@@ -401,6 +401,7 @@ async def test_stale_retry_returns_conflict_and_only_fresh_retry_launches_again(
     await create_batch(api.repo, count=1, max_attempts=1)
     item = await fail_first_item(api.repo, datetime.now(UTC))
     url = f"/api/threads/thread-1/subagent-batches/batch-1/items/{item['id']}/retry"
+    (old_failure,) = (await api.client.get("/api/threads/thread-1/subagent-batches/batch-1/items")).json()
     before = {}
 
     async def execute(*, succeeded):
@@ -425,7 +426,9 @@ async def test_stale_retry_returns_conflict_and_only_fresh_retry_launches_again(
     monkeypatch.setattr(api.app.state, "subagent_batch_repo", stale)
     response = await api.client.post(url)
     assert response.status_code == 409
-    assert response.json()["detail"] == "Only failed items of a batch that is not cancelled can be retried"
+    assert response.json()["detail"] == "Only failed items of a batch that is not cancelled can be retried. An interrupted item also needs its retry token and a confirmation"
+    # A later request can also come from a tab that still shows the first failure.
+    assert (await api.client.post(url, json={"retry_token": old_failure["retry_token"]})).status_code == 409
     assert await item_state(api.repo._sf, item["id"]) == before
     assert api.starts == 1
     assert api.output.read_text(encoding="utf-8") == "fixed-work\n"
@@ -440,3 +443,56 @@ async def test_stale_retry_returns_conflict_and_only_fresh_retry_launches_again(
     assert exported.status_code == 200
     assert "retry_generation" not in exported.text
     assert [(row["status"], row["result"]) for row in map(json.loads, exported.text.splitlines())] == [("succeeded", "fixed report")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_retry_from_an_older_tab_cannot_repeat_interrupted_work(retry_api, legacy):
+    api = retry_api
+    await create_batch(api.repo, count=1, max_attempts=1)
+    item = await fail_first_item(api.repo, datetime.now(UTC))
+    base = "/api/threads/thread-1/subagent-batches/batch-1"
+    url = f"{base}/items/{item['id']}/retry"
+    (older,) = (await api.client.get(f"{base}/items")).json()
+
+    # Another tab retries the same item. Its new attempt reaches the stream guard.
+    assert (await api.client.post(url, json={"retry_token": older["retry_token"]})).status_code == 200
+    (running,) = await api.repo.claim_items(now=datetime.now(UTC), lease_owner="second", lease_seconds=60, limit=1)
+    assert await api.repo.finalize_item(
+        running["id"],
+        lease_owner="second",
+        succeeded=False,
+        result=None,
+        result_preview=None,
+        result_truncated=False,
+        error="Timed out",
+        stop_reason="model_stream_interrupted",
+        token_usage={"total_tokens": 7},
+        model_name="model-a",
+        completed_at=datetime.now(UTC),
+    )
+    before = await item_state(api.repo._sf, item["id"])
+    stale = {"retry_token": older["retry_token"], "confirm_interruption": False}
+    response = await api.client.post(url, **({} if legacy else {"json": stale}))
+    assert response.status_code == 409
+    if not legacy:
+        assert response.json()["detail"]["code"] == "batch_item_retry_conflict"
+    (current,) = (await api.client.get(f"{base}/items")).json()
+    assert current["stop_reason"] == "model_stream_interrupted"
+    assert current["retry_token"] != older["retry_token"]
+    assert (await api.client.get(f"{base}/items/0")).json()["retry_token"] == current["retry_token"]
+    assert "retry_generation" not in current
+    assert "retry_token" not in (await api.client.get(f"{base}/results.jsonl")).text
+    confirmed = {"retry_token": current["retry_token"], "confirm_interruption": True}
+    assert (await api.client.post(url, json={**stale, "confirm_interruption": True})).status_code == 409
+    assert (await api.client.post(url, json={"retry_token": current["retry_token"]})).status_code == 409
+    assert (await api.client.post(url, json={**confirmed, "confirm_interruption": "yes"})).status_code == 422
+    assert await item_state(api.repo._sf, item["id"]) == before
+    assert not await api.repo.claim_items(now=datetime.now(UTC), lease_owner="unexpected", lease_seconds=60, limit=1)
+
+    assert (await api.client.post(url, json=confirmed)).status_code == 200
+    assert (await api.client.post(url, json=confirmed)).status_code == 409
+    (next_item,) = await api.repo.claim_items(now=datetime.now(UTC), lease_owner="confirmed", lease_seconds=60, limit=1)
+    assert next_item["id"] == item["id"]
+    assert next_item["stop_reason"] is None
+    assert next_item["token_usage"]["total_tokens"] == 7

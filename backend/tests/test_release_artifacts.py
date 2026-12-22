@@ -568,3 +568,39 @@ def test_manifest_requires_all_final_commit_aliases(checkout: Path, registry: tu
         assert result.returncode == 0, result.stderr
         output = (checkout / "manifest-output").read_text(encoding="utf-8")
         assert output.count("_revision_check=verified") == 5
+
+
+def test_a_revision_older_than_a_change_of_the_input_list_is_checked_by_its_own_list(checkout: Path, registry: tuple[dict[str, str], Path]) -> None:
+    env, calls = registry
+    listed = '"scripts/release_tag_spellings.sh",\n)'
+    source = SCRIPT.read_text(encoding="utf-8")
+    assert listed in source
+    # The candidate's release did not yet count a file that the dispatched list counts.
+    older = commit(checkout, {"scripts/release_artifacts.py": source.replace(listed, ")")})
+    built = subprocess.run([sys.executable, str(checkout / "scripts/release_artifacts.py"), "inputs", "--component", "backend", "--revision", older], cwd=checkout, check=True, text=True, capture_output=True)
+    fingerprint_then = built.stdout.strip()
+    assert fingerprint_then != fingerprint(checkout, "backend")
+    image = f"ghcr.io/{REPOSITORY}-backend@{DIGEST}"
+    env = {**env, "TEST_LABELS": json.dumps({**labels(checkout), "io.hartmesh.build-inputs": fingerprint_then})}
+    arguments = ["verify-candidate", "--repository", REPOSITORY, "--component", "backend", "--version", VERSION, "--image", image, "--revision", older]
+    refused = run_script(checkout, *arguments, env=env)
+    assert refused.returncode and "fingerprint" in refused.stderr
+    accepted = run_script(checkout, *arguments, "--inputs-of-revision", env=env)
+    assert accepted.returncode == 0, accepted.stderr
+    # Only the list is the revision's: the signature is checked as before.
+    (attested,) = {tuple(call) for call in recorded(calls) if call[0] == "gh"}
+    assert attested[1:3] == ("attestation", "verify") and {"--signer-workflow", "--source-digest", "--signer-digest", "--deny-self-hosted-runners"} <= set(attested)
+    failed = run_script(checkout, *arguments, "--inputs-of-revision", env={**env, "TEST_ATTESTATION_EXIT": "1"})
+    assert failed.returncode
+
+
+def test_a_revision_whose_input_list_cannot_be_read_is_refused(checkout: Path, registry: tuple[dict[str, str], Path]) -> None:
+    env, _calls = registry
+    broken = commit(checkout, {"scripts/release_artifacts.py": "COMMON_INPUTS = tuple(open('x'))\n"})
+    result = run_script(
+        checkout,
+        *["verify-candidate", "--repository", REPOSITORY, "--component", "backend", "--version", VERSION],
+        *["--image", f"ghcr.io/{REPOSITORY}-backend@{DIGEST}", "--revision", broken, "--inputs-of-revision"],
+        env=env,
+    )
+    assert result.returncode and "build input list" in result.stderr

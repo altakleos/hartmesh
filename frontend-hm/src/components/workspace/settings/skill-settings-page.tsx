@@ -43,10 +43,11 @@ import type { Skill } from "@/core/skills/type";
 import { env } from "@/env";
 
 import { ProviderEnablementNotice } from "./provider-enablement-notice";
+import { leaveSettingsThen } from "./settings-dialog-store";
 import { SettingsSection } from "./settings-section";
 import { SkillCloneDialog } from "./skill-clone-dialog";
 
-export function SkillSettingsPage({ onClose }: { onClose?: () => void } = {}) {
+export function SkillSettingsPage() {
   const { t } = useI18n();
   const { user } = useAuth();
   const { skills, isLoading, error } = useSkills(true);
@@ -74,7 +75,6 @@ export function SkillSettingsPage({ onClose }: { onClose?: () => void } = {}) {
             user.id !== AUTH_DISABLED_USER.id &&
             user.id !== STATIC_WEBSITE_USER.id
           }
-          onClose={onClose}
         />
       )}
     </SettingsSection>
@@ -84,11 +84,9 @@ export function SkillSettingsPage({ onClose }: { onClose?: () => void } = {}) {
 function SkillSettingsList({
   skills,
   canTogglePublic,
-  onClose,
 }: {
   skills: Skill[];
   canTogglePublic: boolean;
-  onClose?: () => void;
 }) {
   const { t } = useI18n();
   const { administrator: providerDetailsVisible } = usePublicProvider();
@@ -122,8 +120,7 @@ function SkillSettingsList({
     [skills, filter],
   );
   const handleCreateSkill = () => {
-    onClose?.();
-    router.push("/workspace/chats/new?mode=skill");
+    leaveSettingsThen(() => router.push("/workspace/chats/new?mode=skill"));
   };
   const handleSkillArchive = async (event: ChangeEvent<HTMLInputElement>) => {
     if (isArchiveUploadDisabled) {

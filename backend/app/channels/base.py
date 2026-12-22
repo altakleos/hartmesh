@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from app.channels.commands import extract_connect_code
+from app.channels.commands import extract_connect_code, posted_connect_codes
 from app.channels.message_bus import (
     HUMAN_INPUT_REQUEST_METADATA_KEY,
     PENDING_CLARIFICATION_METADATA_KEY,
@@ -34,6 +34,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+
+# Between the attempts to tie a posted code, in seconds.
+POSTED_CODE_RETRY_PAUSES = (0.1, 0.3, 1.0)
 
 # When a request was written, kept in its metadata up to the answer.
 _WRITTEN_KEY = "_channel_written"
@@ -90,7 +93,11 @@ def attachment_delivery_text(msg: OutboundMessage, failed: list[ResolvedAttachme
 
 
 class ChannelRefused(Exception):
-    """The remote application rejected its credentials."""
+    """The remote application rejected its credentials; ``reason`` where it is known which and why."""
+
+    def __init__(self, reason: str | None = None) -> None:
+        super().__init__()
+        self.reason = reason
 
 
 class ChannelUnavailable(Exception):
@@ -100,6 +107,14 @@ class ChannelUnavailable(Exception):
     park outbox rows with ``count_attempt=False`` on this error so a transport
     outage cannot exhaust the retry budget.
     """
+
+
+class ChannelNoConnection(ChannelUnavailable):
+    """The service answered and refused no key, yet gave no connection in time."""
+
+
+class ChannelStartRefused(ChannelUnavailable):
+    """The service answered with a refusal that names no key; starting is tried again."""
 
 
 class ChannelStopTimeout(RuntimeError):
@@ -180,6 +195,8 @@ class Channel(ABC):
         self._connection_repo: Any = config.get("connection_repo")
         # Language of the /connect replies (a ReplyLocaleResolver); ChannelService injects it.
         self._reply_locale: Any = config.get("reply_locale")
+        # Whether the manager refuses senders without a connection; ChannelService injects it.
+        self._requires_connection = bool(config.get("requires_connection"))
         # Provider SDK callbacks often run on a dedicated thread and submit
         # preparation work to the Gateway loop. Submission and shutdown share
         # this lock so stop() cannot miss a future created concurrently.
@@ -537,7 +554,49 @@ class Channel(ABC):
             return None
         return extract_connect_code(text, direct=direct)
 
-    async def _connect_reply_text(self, key: str, *, owner_user_id: str | None = None, direct: bool = False) -> str:
+    def _serves(self, msg: InboundMessage) -> bool:
+        """Whether work begins on *msg*: only then may anything say that it has."""
+        return not self._requires_connection or bool(msg.connection_id and msg.owner_user_id)
+
+    def _posted_codes(self, text: str) -> tuple[list[str], bool]:
+        """``posted_connect_codes`` of a message that others can read."""
+        if self._connection_repo is None:
+            return [], False
+        return posted_connect_codes(text)
+
+    async def _tie_posted_codes(self, codes: list[str], *, account: str, workspace_id: str | None) -> None:
+        """Keep codes others have read for their sender alone.
+
+        Until this commits, a reader of a code could use it, so it precedes
+        everything else and a failing store is asked again.
+        """
+        for code in codes:
+            for pause in (*POSTED_CODE_RETRY_PAUSES, None):
+                try:
+                    await self._connection_repo.reserve_binding_code(provider=self.name, state=code, external_account_id=account, workspace_id=workspace_id)
+                    break
+                except Exception as exc:
+                    # The exception's own text may carry statement parameters.
+                    if pause is None:
+                        logger.error("[%s] could not tie a posted connection code to its sender; it stays usable until it expires: %s", self.name, type(exc).__name__)
+                    else:
+                        await asyncio.sleep(pause)
+
+    async def _posted_code_refusal(self, *, account: str, workspace_id: str | None) -> str:
+        """The reply to a connecting message others can read.
+
+        The same whether or not a code was ever good, and in the sender's own
+        language, never that of whoever made a code.
+        """
+        owner = None
+        try:
+            connection = await self._connection_repo.find_connection_by_external_identity(provider=self.name, external_account_id=account, workspace_id=workspace_id)
+            owner = connection["owner_user_id"] if connection else None
+        except Exception as exc:
+            logger.warning("[%s] could not look up the sender of a posted code: %s", self.name, type(exc).__name__)
+        return await self._connect_reply_text("direct_only", owner_user_id=owner)
+
+    async def _connect_reply_text(self, key: str, *, owner_user_id: str | None = None, direct: bool = False, bot: str | None = None) -> str:
         """A ``/connect`` (Telegram ``/start``) reply in its reader's language.
 
         Once the code is consumed, pass its ``owner_user_id``: the reply follows
@@ -550,7 +609,7 @@ class Channel(ABC):
 
         resolver = self._reply_locale or ReplyLocaleResolver()
         person = await resolver.maker(owner_user_id, direct=direct) if key == "connected" else None
-        return connect_reply_text(key, provider=self.name, locale=await resolver.locale_for(owner_user_id), person=person, product=self.config.get("product_name"))
+        return connect_reply_text(key, provider=self.name, locale=await resolver.locale_for(owner_user_id), person=person, product=self.config.get("product_name"), bot=bot)
 
     def _make_inbound(
         self,

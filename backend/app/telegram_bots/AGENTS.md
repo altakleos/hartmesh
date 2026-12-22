@@ -15,6 +15,7 @@ Keep startup out of config loading. Use socket-free fakes and test credentials.
 The installation pause is not a bot's policy; watch it even when no bot polls.
 Call `require_telegram` in the writer, before code rows. `company_pause.py`
 judges a late answer by its message or press; `resume_backlog.py` drops old updates.
+Answer a dropped press; never carry it out.
 Recheck access and connection names for replies, profile writes and notices.
 Hide inaccessible synth IDs. Paused synths allow retained-file reads.
 Use `authority.internal_request` only after live owner ceilings and bot-scope checks.
@@ -67,7 +68,7 @@ Space READ checks; comment publication uses that proof too. Multipart recovery
 preserves the original operation and ACKs.
 
 The optional `work_callbacks.py` dispatcher composes existing Work owners; the
-runtime installs it. The Work guide has result notices, events and repair. Stale callbacks refresh only
+runtime installs it. Stale callbacks refresh only
 unreserved controls or exact conclusive conflicts; retained input has its own owner. Known
 non-effect confirmation refusals use `work_refusal_recovery.py` before retry.
 Explicit Retry validates the whole shown

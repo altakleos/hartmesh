@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { synthDetail } from "../fixtures/synth";
 
+import { pictureLetters } from "./utils/low-rows";
 import { expectPressableTarget, pressControl } from "./utils/pressable-target";
 import {
   OWN,
@@ -13,6 +14,8 @@ import {
 } from "./utils/telegram-page";
 
 const LONG = "Conversations of the workshop, warehouse and office together";
+/** As long as Telegram lets an address be: one word that no window can hold. */
+const ADDRESS = "workshop_warehouse_office_a1_bot";
 const synths = [
   synthDetail({ id: OWN, name: LONG, owner_id: "default" }),
   synthDetail({
@@ -116,6 +119,24 @@ for (const [width, height] of [
       }
     });
 
+test("@workspace-smoke large text leaves a bot's initials whole in their circle", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "A phone's screen");
+  await page.setViewportSize({ width: 320, height: 568 });
+  await telegramPage(page, { synths, bots: [telegramBot()] });
+  await page.goto(TELEGRAM_PAGE);
+  const row = telegramRow(page, `agent.${OWN}`);
+  const usual = await pictureLetters(row);
+  await page.addStyleTag({ content: "html{font-size:200%!important}" });
+  expect(await pictureLetters(row)).toEqual({
+    ...usual,
+    lines: 1,
+    inside: true,
+  });
+});
+
 test("@workspace-smoke the keyboard goes from Open to Change setup and back to it", async ({
   page,
   browserName,
@@ -171,6 +192,7 @@ for (const [width, height] of [
           agent_kind: "instance",
           agent_ref: OWN,
           agent_name: LONG,
+          bot_username: ADDRESS,
           last_update_at: "2026-01-02T03:04:05Z",
         }),
       ],
@@ -210,6 +232,7 @@ for (const [width, height] of [
     ["the other account", "Connect a different Telegram account"],
     ["the removal", "Remove bot"],
     ["every bot at once", "Disconnect all bots"],
+    ["the other program", "That was me"],
   ] as const)
     test(`@workspace-smoke the window for ${label} fits large text at ${width} px`, async ({
       page,
@@ -221,15 +244,23 @@ for (const [width, height] of [
         agent_kind: "instance",
         agent_ref: OWN,
         agent_name: LONG,
+        bot_username: ADDRESS,
+        // Only a bot paused after another program asks whose it was.
+        ...(act === "That was me"
+          ? { acts_paused_since: "2026-01-02T03:04:05Z" }
+          : {}),
       });
       await telegramPage(page, { synths, bots: act ? [bot] : [] });
       await page.goto(TELEGRAM_PAGE);
-      const own = telegramRow(page, `agent.${OWN}`).getByRole("button");
+      // Under the row or under the list, and not behind Change setup.
+      const direct = act === "Disconnect all bots" || act === "That was me";
+      const own = telegramRow(page, `agent.${OWN}`).getByRole("button", {
+        name: direct ? /^Change setup/ : undefined,
+      });
       await expect(own).toBeEnabled();
-      if (act === "Disconnect all bots")
-        await page.getByRole("button", { name: act }).click();
+      if (direct) await page.getByRole("button", { name: act }).click();
       else await own.click();
-      if (act && act !== "Disconnect all bots")
+      if (act && !direct)
         await page
           .getByRole("dialog", { name: `${LONG}'s bot` })
           .getByRole("button", { name: act })
@@ -292,6 +323,46 @@ for (const [width, height] of [
         await box.evaluate((dialog) => dialog.scrollWidth - dialog.clientWidth),
       ).toBeLessThanOrEqual(1);
     });
+
+// The act stands after the name in these titles unless it is written first.
+for (const [label, act, words] of [
+  ["the set-up", null, "连接到 Telegram"],
+  ["the new token", "粘贴新令牌", "粘贴新令牌"],
+] as const)
+  test(`@workspace-smoke the title of the window for ${label} keeps its act in Chinese`, async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(!isMobile, "The narrowest screen cuts first");
+    await page.setViewportSize({ width: 320, height: 568 });
+    const bot = telegramBot({
+      agent_kind: "instance",
+      agent_ref: OWN,
+      agent_name: LONG,
+    });
+    await telegramPage(page, { zh: true, synths, bots: act ? [bot] : [] });
+    await page.goto(TELEGRAM_PAGE);
+    const own = telegramRow(page, `agent.${OWN}`).getByRole("button");
+    await expect(own).toBeEnabled();
+    await own.click();
+    if (act) await page.getByRole("button", { name: act }).click();
+    const title = page.locator('[data-slot="dialog-title"]').last();
+    await expect(title).toContainText(words);
+    await page.addStyleTag({ content: "html{font-size:200%!important}" });
+    const cut = () =>
+      title.evaluate((element, wanted) => {
+        const text = element.firstChild as Text;
+        const at = text.data.indexOf(wanted);
+        const range = document.createRange();
+        range.setStart(text, at);
+        range.setEnd(text, at + wanted.length);
+        const { bottom } = element.getBoundingClientRect();
+        return [...range.getClientRects()].some(
+          (line) => line.bottom > bottom + 1,
+        );
+      }, words);
+    await expect.poll(cut).toBe(false);
+  });
 
 test("@workspace-smoke nothing moves when a synth's access has been read", async ({
   page,

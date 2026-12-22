@@ -269,14 +269,20 @@ function HeaderContent({
       <p className="text-muted-foreground text-[13px] leading-5 wrap-anywhere">
         {!shared
           ? synths.privateNotice(instance.name)
-          : owner
-            ? synths.memoryNoticeForOwner(instance.name)
-            : ownerName === null
-              ? synths.memoryNoticeOwnerless(instance.name)
-              : synths.memoryNotice(
-                  instance.name,
-                  names.get(instance.owner_id ?? "", "sentence") ?? ownerName,
-                )}
+          : instance.memory_enabled === false
+            ? owner
+              ? synths.memoryOffForOwner(instance.name)
+              : ownerName === null
+                ? synths.memoryOffOwnerless(instance.name)
+                : synths.memoryOff(instance.name)
+            : owner
+              ? synths.memoryNoticeForOwner(instance.name)
+              : ownerName === null
+                ? synths.memoryNoticeOwnerless(instance.name)
+                : synths.memoryNotice(
+                    instance.name,
+                    names.get(instance.owner_id ?? "", "sentence") ?? ownerName,
+                  )}
       </p>
       {createdWithoutConversation && owner && (
         <StatusBlock

@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
 from deerflow.agent_instances import agent_access, conversation_people, upgrade_move
-from deerflow.persistence.agent_instances.model import AgentConversationRow
+from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentDefinitionRevisionRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.backings import BackingUnavailable
@@ -96,11 +96,19 @@ def working(service, instance) -> bool:
     return residents is not None and bool(residents.in_flight(instance.id))
 
 
+async def _memory_switches(session, instances) -> dict[str, bool]:
+    """Whether memory is on, by each current definition revision, read together."""
+    row = AgentDefinitionRevisionRow
+    found = await session.execute(select(row.revision, row.config).where(row.revision.in_({instance.definition_revision for instance in instances})))
+    return {revision: config.get("memory_enabled", True) is not False for revision, config in found}
+
+
 async def views(service, actor, instances):
     """Synths as the routes return them to this person, who has access to each."""
     async with service._sf() as session:
         shared = await agent_access.sharing(session, [instance.id for instance in instances], actor.subject_id)
-    return [_view(instance, shared[instance.id], earlier=await _earlier(service, instance), working=working(service, instance)) for instance in instances]
+        remembers = await _memory_switches(session, instances)
+    return [_view(instance, shared[instance.id], memory=remembers[instance.definition_revision], earlier=await _earlier(service, instance), working=working(service, instance)) for instance in instances]
 
 
 async def view(service, actor, instance):
@@ -120,8 +128,8 @@ async def _earlier(service, instance) -> bool:
         return False
 
 
-def _view(instance, shared, *, earlier, working):
-    document = jsonable_encoder(asdict(instance)) | {"before_upgrade": earlier, "working": working}
+def _view(instance, shared, *, memory, earlier, working):
+    document = jsonable_encoder(asdict(instance)) | {"memory_enabled": memory, "before_upgrade": earlier, "working": working}
     owns = agent_access.manages(instance.access)
     document |= {
         "shared_count": shared.count,

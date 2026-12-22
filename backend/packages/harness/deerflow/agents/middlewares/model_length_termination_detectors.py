@@ -13,6 +13,9 @@ from typing import Any, Protocol, runtime_checkable
 
 from langchain_core.messages import AIMessage
 
+from deerflow.agents.middlewares.model_response import has_tool_call_intent
+from deerflow.models.response_errors import STREAM_TRUNCATED_METADATA_KEY
+
 
 @dataclass(frozen=True)
 class ModelLengthTermination:
@@ -37,6 +40,11 @@ class ModelLengthTerminationDetector(Protocol):
 
 def _get_metadata_value(message: AIMessage, field_name: str) -> str | None:
     """Read a string metadata value from common LangChain provider fields."""
+    # The adapter marks streams with later tool deltas or conflicting endings.
+    # A finish reason retained by chunk aggregation cannot cap those calls.
+    metadata = getattr(message, "response_metadata", None)
+    if field_name == "finish_reason" and isinstance(metadata, dict) and metadata.get(STREAM_TRUNCATED_METADATA_KEY) is True:
+        return None
     for container_name in ("response_metadata", "additional_kwargs"):
         container = getattr(message, container_name, None) or {}
         if not isinstance(container, dict):
@@ -139,6 +147,28 @@ class GeminiMaxTokensDetector:
         )
 
 
+class StreamTruncatedToolCallDetector:
+    """Streamed tool-call reply that ended with no finish reason.
+
+    ``GuardedChatOpenAI`` sets the marker while consuming the stream; the
+    tool-call arguments may be cut off, so treat it like a length cap.
+    """
+
+    name = "stream_truncated_tool_call"
+
+    def detect(self, message: AIMessage) -> ModelLengthTermination | None:
+        metadata = getattr(message, "response_metadata", None)
+        if not isinstance(metadata, dict):
+            return None
+        if metadata.get(STREAM_TRUNCATED_METADATA_KEY) is True:
+            return ModelLengthTermination(detector=self.name, reason_field=STREAM_TRUNCATED_METADATA_KEY, reason_value="true")
+        # Native Responses can return unfinished calls even without streaming.
+        # A completed output item alone cannot authorize the response.
+        if metadata.get("object") == "response" and metadata.get("status") != "completed" and has_tool_call_intent(message):
+            return ModelLengthTermination(detector=self.name, reason_field="status", reason_value="not_completed")
+        return None
+
+
 def default_detectors() -> list[ModelLengthTerminationDetector]:
     """Built-in detector set used for provider length-cap signals."""
     return [
@@ -157,5 +187,6 @@ __all__ = [
     "OllamaLengthDetector",
     "OpenAICompatibleLengthDetector",
     "OpenAIResponsesLengthDetector",
+    "StreamTruncatedToolCallDetector",
     "default_detectors",
 ]

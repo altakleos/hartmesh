@@ -161,6 +161,7 @@ class PatchedChatMiniMax(GuardedChatOpenAI):
         if chunk.get("type") == "content.delta":
             return None
 
+        chunk, base_generation_info = self._normalize_chat_chunk(chunk, base_generation_info)
         token_usage = chunk.get("usage")
         choices = chunk.get("choices", []) or chunk.get("chunk", {}).get("choices", [])
         usage_metadata = _create_usage_metadata(token_usage, chunk.get("service_tier")) if token_usage else None

@@ -10,11 +10,21 @@ import {
   LoaderCircleIcon,
   RotateCcwIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
 import {
   Sheet,
@@ -39,6 +49,7 @@ import {
   useSubagentBatchItems,
   useSubagentBatches,
 } from "@/core/subagent-batches";
+import { interruptedResultText } from "@/core/tasks/presentation";
 
 export function useConversationJobs(
   threadId: string,
@@ -263,6 +274,15 @@ function UnavailableJobNotice({
   );
 }
 
+function isInterrupted(item: SubagentBatchItem, conversationJob: boolean) {
+  return (
+    (item.status === "succeeded" ||
+      item.status === "failed" ||
+      (conversationJob && item.status === "cancelled")) &&
+    item.stop_reason === "model_stream_interrupted"
+  );
+}
+
 function BatchCard({
   threadId,
   batch,
@@ -286,6 +306,15 @@ function BatchCard({
     ? workerRunning && batch.controls?.includes("cancel")
     : canControl;
   const labels = t.subagentBatches.status;
+  // The summary counts partial answers as successes. Keep the warning for
+  // known items when collapsed, without fetching unopened pages or polling.
+  const items = useSubagentBatchItems(threadId, batch.id, {
+    enabled: open,
+    polling: open && workerRunning,
+  });
+  const interrupted = items.data?.pages.some((page) =>
+    page.some((item) => isInterrupted(item, Boolean(followUp))),
+  );
 
   return (
     <article
@@ -320,6 +349,9 @@ function BatchCard({
           </span>
         )}
       </div>
+      {interrupted && (
+        <p className="mt-2 text-sm font-medium">{t.interruptedReply.batch}</p>
+      )}
       {followUp && (
         <p className="text-muted-foreground mt-2 text-xs">
           {t.subagentBatches.jobState[followUp.state] ??
@@ -349,6 +381,7 @@ function BatchCard({
           type="button"
           size="sm"
           variant="ghost"
+          aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
         >
           {open ? t.subagentBatches.hideItems : t.subagentBatches.viewItems}
@@ -394,6 +427,7 @@ function BatchCard({
       </div>
       {open && (
         <BatchItems
+          query={items}
           threadId={threadId}
           batch={batch}
           workerRunning={workerRunning}
@@ -404,18 +438,17 @@ function BatchCard({
 }
 
 function BatchItems({
+  query,
   threadId,
   batch,
   workerRunning,
 }: {
+  query: ReturnType<typeof useSubagentBatchItems>;
   threadId: string;
   batch: SubagentBatch;
   workerRunning: boolean;
 }) {
   const { t } = useI18n();
-  const query = useSubagentBatchItems(threadId, batch.id, {
-    polling: workerRunning,
-  });
   const retry = useRetrySubagentBatchItem(threadId, batch.id);
   if (query.isLoading) {
     return (
@@ -438,9 +471,22 @@ function BatchItems({
           key={item.id}
           item={item}
           conversationJob={!!batch.follow_up}
-          workerRunning={workerRunning && !batch.read_only}
-          retrying={retry.isPending && retry.variables === item.id}
-          onRetry={() => retry.mutate(item.id)}
+          retryable={
+            !batch.read_only &&
+            batch.status !== "cancelled" &&
+            !!item.retry_token
+          }
+          workerRunning={workerRunning}
+          retrying={retry.isPending && retry.variables?.itemId === item.id}
+          onRetry={(confirmInterruption) => {
+            if (item.retry_token) {
+              retry.mutate({
+                itemId: item.id,
+                retryToken: item.retry_token,
+                confirmInterruption,
+              });
+            }
+          }}
         />
       ))}
       {query.hasNextPage && (
@@ -465,45 +511,134 @@ function BatchItems({
 function BatchItemRow({
   item,
   conversationJob,
+  retryable,
   workerRunning,
   retrying,
   onRetry,
 }: {
   item: SubagentBatchItem;
   conversationJob: boolean;
+  retryable: boolean;
   workerRunning: boolean;
   retrying: boolean;
-  onRetry: () => void;
+  onRetry: (confirmInterruption: boolean) => void;
 }) {
   const { t } = useI18n();
+  const row = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const submitted = useRef(false);
+  const reasonId = useId();
+  const canRetry = retryable && workerRunning;
+  const needsWorker =
+    retryable && !workerRunning && !conversationJob && item.status === "failed";
+  const interrupted = isInterrupted(item, conversationJob);
+  const preview = interrupted
+    ? interruptedResultText(item.result_preview)
+    : item.result_preview;
   const error =
     conversationJob &&
     item.status === "cancelled" &&
-    item.stop_reason === "time_limit"
-      ? t.subagentBatches.itemDeadline
+    (item.stop_reason === "time_limit" || interrupted)
+      ? interrupted && item.timed_out === false
+        ? t.interruptedReply.jobEnded
+        : t.subagentBatches.itemDeadline
       : item.error;
   return (
-    <div className="bg-muted/40 rounded-lg p-2 text-xs">
+    <div
+      ref={row}
+      role="group"
+      aria-label={item.item_key}
+      tabIndex={-1}
+      className="bg-muted/40 rounded-lg p-2 text-xs focus-visible:-outline-offset-2!"
+    >
       <div className="flex items-center justify-between gap-2">
         <span className="min-w-0 truncate font-medium" title={item.item_key}>
           {item.item_key}
         </span>
-        <Badge variant="outline">{item.status}</Badge>
+        <Badge variant="outline">
+          {interrupted ? t.interruptedReply.label : item.status}
+        </Badge>
       </div>
-      {item.result_preview && (
-        <p className="mt-1 line-clamp-3 whitespace-pre-wrap">
-          {item.result_preview}
-        </p>
+      {interrupted && <p className="mt-1">{t.interruptedReply.reason}</p>}
+      {preview && (
+        <p className="mt-1 line-clamp-3 whitespace-pre-wrap">{preview}</p>
       )}
       {error && <p className="text-destructive mt-1 break-words">{error}</p>}
-      {!conversationJob && item.status === "failed" && (
+      {!conversationJob &&
+        interrupted &&
+        item.status === "failed" &&
+        retryable && (
+          <Dialog
+            // An open confirmation closes if the worker stops.
+            key={`${workerRunning}:${item.retry_token}`}
+            onOpenChange={(open) => {
+              if (open) submitted.current = false;
+            }}
+          >
+            <DialogTrigger asChild>
+              <Button
+                ref={trigger}
+                type="button"
+                size="sm"
+                variant="outline"
+                className="mt-2"
+                disabled={!canRetry || retrying}
+                aria-describedby={needsWorker ? reasonId : undefined}
+              >
+                {t.interruptedReply.reviewRetry}
+              </Button>
+            </DialogTrigger>
+            <DialogContent
+              onCloseAutoFocus={(event) => {
+                // A poll can replace the trigger before this tab submits a retry.
+                const target = submitted.current
+                  ? row.current
+                  : (trigger.current ?? row.current);
+                if (!target?.isConnected) return;
+                event.preventDefault();
+                target.focus({ preventScroll: true });
+              }}
+            >
+              <DialogHeader>
+                <DialogTitle className="wrap-anywhere">
+                  {t.interruptedReply.retryTitle(item.item_key)}
+                </DialogTitle>
+                <DialogDescription>
+                  {t.interruptedReply.retryWarning}
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <DialogClose asChild>
+                  <Button type="button" variant="outline">
+                    {t.common.cancel}
+                  </Button>
+                </DialogClose>
+                <DialogClose asChild>
+                  <Button
+                    type="button"
+                    disabled={retrying}
+                    onClick={() => {
+                      // The trigger disappears when this attempt starts.
+                      submitted.current = true;
+                      onRetry(true);
+                    }}
+                  >
+                    {t.subagentBatches.retryItem}
+                  </Button>
+                </DialogClose>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        )}
+      {!conversationJob && !interrupted && item.status === "failed" && (
         <Button
           type="button"
           size="sm"
           variant="ghost"
-          disabled={!workerRunning || retrying}
+          disabled={!canRetry || retrying}
+          aria-describedby={needsWorker ? reasonId : undefined}
           className="mt-1"
-          onClick={onRetry}
+          onClick={() => onRetry(false)}
         >
           {retrying ? (
             <LoaderCircleIcon className="animate-spin" />
@@ -512,6 +647,11 @@ function BatchItemRow({
           )}
           {t.subagentBatches.retryItem}
         </Button>
+      )}
+      {needsWorker && (
+        <p id={reasonId} className="text-muted-foreground mt-1">
+          {t.subagentBatches.retryNeedsWorker}
+        </p>
       )}
     </div>
   );

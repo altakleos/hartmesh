@@ -30,6 +30,22 @@ export function ScheduledMessage({
   const history = useQuery({
     queryKey: ["scheduled-tasks", "conversation-runs", origin.task_id],
     queryFn: () => fetchScheduledTaskRuns(origin.task_id, 20, 0),
+    // A new launch can arrive after the shared page stopped polling.
+    // Check once on mount if it is missing. Older runs outside that page
+    // must not keep the conversation polling.
+    refetchOnMount: ({ state }) =>
+      state.data?.some((row) => row.id === origin.task_run_id)
+        ? false
+        : "always",
+    refetchInterval: ({ state }) => {
+      // A failed refresh can retain the previous running row.
+      if (state.status === "error") return false;
+      const current = state.data?.find((row) => row.id === origin.task_run_id);
+      return current &&
+        ["queued", "launching", "running"].includes(current.status)
+        ? 15_000
+        : false;
+    },
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
@@ -41,7 +57,9 @@ export function ScheduledMessage({
     ? failure.kind === "not_accepted"
       ? t.chatModels.notAccepted(failure.model)
       : t.chatModels.scheduledFailure
-    : run && ["failed", "interrupted", "skipped"].includes(run.status)
+    : run &&
+        (["failed", "interrupted", "skipped"].includes(run.status) ||
+          (run.status === "unmet" && run.error === "model_stream_interrupted"))
       ? explainFailure(run.error, overview, t, undefined, locale).sentence
       : "";
   return (
@@ -75,7 +93,9 @@ export function ScheduledMessage({
           {origin.instructions}
         </p>
       </div>
-      {why && <p className="mt-2 text-sm">{copy.taskFailed(why)}</p>}
+      <div role="status">
+        {why && <p className="mt-2 text-sm">{copy.taskFailed(why)}</p>}
+      </div>
     </div>
   );
 }

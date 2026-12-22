@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from test_batch_dependencies import repo as _batch_repository
+from test_failed_model_call_privacy import real_executor as _real_executor
 
 from deerflow.config.subagent_batches_config import SubagentBatchesConfig
 from deerflow.config.subagent_runtime_config import SubagentRuntimeConfig
@@ -16,6 +18,8 @@ from deerflow.subagents.batch_service import SubagentBatchService
 from deerflow.subagents.capacity import SubagentExecutionCapacity
 from deerflow.utils import assembly_io
 
+batch_repository = _batch_repository
+real_executor = _real_executor
 _MISSING = object()
 
 
@@ -159,6 +163,7 @@ async def test_read_browser_batch_item_projects_report_and_captured_evidence() -
         offset=0,
         limit=1,
         include_result=True,
+        include_retry_token=True,
     )
 
 
@@ -558,12 +563,13 @@ async def test_execute_item_polls_completion_without_waiting_for_lease_renewal(m
 
 
 @pytest.mark.asyncio
-async def test_failed_finalize_keeps_the_attempts_token_usage(monkeypatch) -> None:
+@pytest.mark.parametrize("stop_reason", [None, "model_stream_interrupted"])
+async def test_failed_finalize_keeps_the_attempts_token_usage(monkeypatch, stop_reason) -> None:
     result = SimpleNamespace(
         status=FakeStatus.COMPLETED,
         result="done",
         error=None,
-        stop_reason=None,
+        stop_reason=stop_reason,
         token_usage_records=[{"input_tokens": 30, "output_tokens": 15, "total_tokens": 45}],
     )
 
@@ -625,7 +631,11 @@ async def test_failed_finalize_keeps_the_attempts_token_usage(monkeypatch) -> No
 
     assert len(repository.calls) == 2
     retry = repository.calls[1]
-    assert retry["succeeded"] is False
+    if stop_reason:
+        assert retry == repository.calls[0]
+    else:
+        assert retry["succeeded"] is False
+    assert retry["stop_reason"] == stop_reason
     assert retry["token_usage"] == {
         "input_tokens": 30,
         "output_tokens": 15,
@@ -804,6 +814,24 @@ async def test_item_error_cancels_and_releases_an_unfinished_execution(monkeypat
     assert registry.cancelled == ["execution-1"]
     await _wait_until(lambda: "execution-1" not in registry.results)
     assert registry.forced == []
+
+
+@pytest.mark.asyncio
+async def test_item_error_after_losing_its_lease_is_logged_without_settling(monkeypatch, caplog) -> None:
+    from deerflow.subagents.batch_lease import BatchItemLease
+
+    async def mark_item_running():
+        lease.valid = False
+        raise RuntimeError("database is locked")
+
+    service, finalized = _running_item_service(monkeypatch, _Registry(), mark_item_running=mark_item_running)
+    lease = BatchItemLease(service._repository, item_id="item-1", owner="worker", seconds=120)
+    (item,) = await service._repository.claim_items()
+    with caplog.at_level(logging.ERROR, logger=service_module.__name__):
+        await asyncio.wait_for(service._execute_leased_item(item, lease), 10)
+
+    assert finalized.kwargs is None
+    assert "item-1" in caplog.text and "database is locked" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -1398,3 +1426,430 @@ def test_usage_keeps_each_models_tokens_and_cache_hits() -> None:
         },
     }
     assert service_module._usage([], "model-a") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shutdown", [False, True], ids=["mark-failed", "shutdown"])
+async def test_guarded_running_batch_item_is_not_retryable_on_poller_exit(monkeypatch, isolated_assembly_pool, real_executor, shutdown):
+    registry = _Registry()
+    guarded = asyncio.Event()
+    result = real_executor.SubagentResult("execution-1", "trace", real_executor.SubagentStatus.RUNNING)
+
+    async def mark_item_running():
+        context = real_executor._SubagentContext(result._stream_interrupted)
+        context["stop_reason"] = "model_stream_interrupted"
+        guarded.set()
+        if shutdown:
+            return True
+        raise RuntimeError("mark failed")
+
+    service, finalized = _running_item_service(monkeypatch, registry, mark_item_running=mark_item_running)
+    registry.results["execution-1"] = result
+    monkeypatch.setattr(service_module, "SubagentStatus", real_executor.SubagentStatus)
+    await service.run_once(now=service_module.datetime.now(service_module.UTC))
+    await asyncio.wait_for(guarded.wait(), timeout=2)
+    if shutdown:
+        await asyncio.wait_for(service.stop(), timeout=2)
+    else:
+        await asyncio.wait_for(asyncio.gather(*list(service._executions.values())), timeout=2)
+    await _wait_until(lambda: not registry.results)
+    assert finalized.kwargs is not None
+    assert finalized.kwargs["stop_reason"] == "model_stream_interrupted"
+    assert not finalized.kwargs["succeeded"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exit_path", ["normal", "shutdown", "sibling-error"])
+async def test_batch_timeout_keeps_interruption_signalled_before_execution_cleanup(monkeypatch, isolated_assembly_pool, real_executor, exit_path):
+    registry = _Registry()
+    result = real_executor.SubagentResult("execution-1", "trace", real_executor.SubagentStatus.RUNNING)
+
+    async def mark_item_running():
+        assert result.try_set_terminal(real_executor.SubagentStatus.TIMED_OUT, error="deadline")
+
+        def close():
+            context = real_executor._SubagentContext(result._stream_interrupted)
+            context["stop_reason"] = "model_stream_interrupted"
+            result.execution_done_event.set()
+
+        asyncio.get_running_loop().call_later(0.025, close)
+        if exit_path == "shutdown":
+            raise asyncio.CancelledError
+        if exit_path == "sibling-error":
+            raise RuntimeError("mark failed")
+        return True
+
+    service, finalized = _running_item_service(monkeypatch, registry, mark_item_running=mark_item_running)
+    registry.results["execution-1"] = result
+    monkeypatch.setattr(service_module, "SubagentStatus", real_executor.SubagentStatus)
+    await service.run_once(now=service_module.datetime.now(service_module.UTC))
+    (done,) = await asyncio.wait_for(asyncio.gather(*list(service._executions.values()), return_exceptions=True), timeout=2)
+    assert isinstance(done, asyncio.CancelledError) == (exit_path == "shutdown")
+    assert result.status == real_executor.SubagentStatus.TIMED_OUT and result.stream_interrupted
+    assert finalized.kwargs["succeeded"] is False
+    if exit_path == "normal":
+        assert finalized.kwargs["error"] == "deadline"
+    assert finalized.kwargs["stop_reason"] == "model_stream_interrupted"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure,cleanup_error",
+    [
+        ("heartbeat", None),
+        ("shutdown", None),
+        ("partial-shutdown", None),
+        ("partial-mark", None),
+        ("acceptance", None),
+        ("reassigned", None),
+        ("cancelled", None),
+        ("rollback", None),
+        ("cancel-write", None),
+        ("lost-reply", None),
+        ("partial-shutdown", "rollback"),
+        ("partial-mark", "rollback"),
+        ("partial-mark", "cancel"),
+    ],
+)
+async def test_interrupted_settlement_retains_the_original_lease_and_evidence(batch_repository, monkeypatch, real_executor, failure, cleanup_error):
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import event
+    from test_batch_dependencies import claim, create
+
+    from deerflow.subagents.batch_lease import BatchItemLease
+
+    repo = batch_repository
+    await create(repo, [{"key": "first", "prompt": "Write", "acceptance_criteria": ["file:report.txt"]}], execution_spec=_request().execution_spec, max_attempts=3)
+    (item,) = await claim(repo)
+    lease = BatchItemLease(repo, item_id=item["id"], owner="worker", seconds=120)
+    registry = _Registry()
+    result = real_executor.SubagentResult("execution-1", "trace", real_executor.SubagentStatus.RUNNING)
+    mark = repo.mark_item_running
+    settle = repo.finalize_item
+    writes = []
+    partial = failure in {"acceptance", "partial-shutdown", "partial-mark", "rollback", "cancel-write", "lost-reply"}
+
+    def publish():
+        context = real_executor._SubagentContext(result._stream_interrupted)
+        context["stop_reason"] = "model_stream_interrupted"
+        status = real_executor.SubagentStatus.COMPLETED if partial else real_executor.SubagentStatus.TIMED_OUT
+        assert result.try_set_terminal(status, result="Partial", error=None if partial else "deadline", token_usage_records=[{"total_tokens": 11}])
+        result.execution_done_event.set()
+        if failure == "partial-shutdown":
+            service._stop.set()
+
+    async def running(*args, **kwargs):
+        if failure == "partial-mark":
+            if cleanup_error:
+                assert await mark(*args, **kwargs)
+            publish()
+            raise RuntimeError("mark rolled back")
+        assert await mark(*args, **kwargs)
+        if failure == "partial-shutdown":
+            asyncio.get_running_loop().call_soon(publish)
+            return True
+        publish()
+        if failure == "acceptance" or not partial:
+            monkeypatch.setattr(repo, "renew_item_lease", AsyncMock(side_effect=RuntimeError("renewal failed")))
+            if failure != "acceptance":
+                assert not await lease.renew()
+            if failure == "shutdown":
+                raise asyncio.CancelledError
+            if failure == "cancelled":
+                await repo.cancel_batch("batch", user_id="owner")
+            if failure == "reassigned":
+                (new_item,) = await repo.claim_items(now=datetime.now(UTC) + timedelta(days=1), lease_owner="new-owner", lease_seconds=120, limit=1)
+                assert new_item["attempt"] == 2
+        return True
+
+    async def finish(item_id, **fields):
+        writes.append(fields)
+        if cleanup_error and len(writes) == 1:
+            # Only the first cleanup write fails, after the real SQL updates.
+            def fail_commit(session):
+                session.flush()
+                if cleanup_error == "cancel":
+                    raise asyncio.CancelledError
+                raise RuntimeError("cleanup settlement rolled back")
+
+            session = repo._sf()
+            event.listen(session.sync_session, "before_commit", fail_commit)
+            with monkeypatch.context() as patch:
+                patch.setattr(repo, "_sf", lambda: session)
+                return await settle(item_id, **fields)
+        if len(writes) == 1 and failure in {"rollback", "cancel-write", "lost-reply"}:
+            if failure == "cancel-write":
+                raise asyncio.CancelledError
+            if failure == "lost-reply":
+                assert await settle(item_id, **fields)
+            raise RuntimeError("settlement failed")
+        return await settle(item_id, **fields)
+
+    service, _ = _running_item_service(monkeypatch, registry, mark_item_running=running)
+    service._repository = repo
+    registry.results["execution-1"] = result
+    monkeypatch.setattr(service_module, "SubagentStatus", real_executor.SubagentStatus)
+    monkeypatch.setattr(service_module, "check_batch_acceptance", AsyncMock(return_value=None))
+    monkeypatch.setattr(repo, "mark_item_running", running)
+    monkeypatch.setattr(repo, "finalize_item", finish)
+    if failure in {"shutdown", "partial-shutdown", "cancel-write"} or cleanup_error == "cancel":
+        with pytest.raises(asyncio.CancelledError):
+            await service._execute_leased_item(item, lease)
+    else:
+        await service._execute_leased_item(item, lease)
+
+    (row,) = await repo.list_items("batch", user_id="owner", include_result=True)
+    if failure in {"reassigned", "cancelled"}:
+        assert row["result"] is row["result_preview"] is row["result_artifact"] is None
+    if failure == "reassigned":
+        assert (row["status"], row["attempt"], row["stop_reason"]) == ("leased", 2, None)
+        return
+    if failure == "cancelled":
+        assert row["status"] == "cancelled"
+        return
+    assert not await claim(repo, now=datetime.now(UTC) + timedelta(days=1))
+    assert (row["attempt"], row["stop_reason"], row["status"]) == (1, "model_stream_interrupted", "succeeded" if partial else "failed")
+    assert row["token_usage"]["total_tokens"] == 11
+    assert row["result"] == row["result_preview"] == "Partial"
+    if failure in {"partial-shutdown", "partial-mark", "acceptance"}:
+        service_module.check_batch_acceptance.assert_not_awaited()
+    if cleanup_error or failure in {"rollback", "cancel-write", "lost-reply"}:
+        assert len(writes) == 2 and writes[0] == writes[1]
+        assert writes[0]["lease_owner"] == "worker"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exit_path", ["mark", "shutdown", "cancel-drain", "missing-first-read", "unguarded", "revoked"])
+async def test_poller_exit_drains_running_worker_before_releasing_lease(batch_repository, monkeypatch, real_executor, exit_path):
+    from datetime import UTC, datetime, timedelta
+
+    from test_batch_dependencies import claim, create
+
+    from deerflow.subagents.batch_lease import BatchItemLease
+
+    repo = batch_repository
+    await create(repo, [{"key": "first", "prompt": "Write"}], execution_spec=_request().execution_spec, max_attempts=3)
+    (item,) = await claim(repo)
+    lease = BatchItemLease(repo, item_id=item["id"], owner="worker", seconds=120)
+    result = real_executor.SubagentResult("execution-1", "trace", real_executor.SubagentStatus.RUNNING)
+    registry = _Registry()
+    writes = []
+    stopped = []
+    finish = repo.finalize_item
+
+    def complete():
+        stopped.append(result.cancel_event.is_set())
+        if exit_path != "unguarded":
+            context = real_executor._SubagentContext(result._stream_interrupted)
+            context["stop_reason"] = "model_stream_interrupted"
+        assert result.try_set_terminal(real_executor.SubagentStatus.COMPLETED, result="Partial", token_usage_records=[{"total_tokens": 11}])
+        result.execution_done_event.set()
+
+    async def mark(*args, **kwargs):
+        if exit_path == "revoked":
+            await repo.cancel_batch("batch", user_id="owner")
+            assert not await lease.renew()
+        loop = asyncio.get_running_loop()
+        loop.call_later(0.015, complete)
+        if exit_path == "cancel-drain":
+            loop.call_later(0.005, asyncio.current_task().cancel)
+        if exit_path == "shutdown":
+            raise asyncio.CancelledError
+        raise RuntimeError("mark rolled back")
+
+    async def finalize(item_id, **fields):
+        writes.append(fields)
+        await asyncio.sleep(0.03)
+        return await finish(item_id, **fields)
+
+    def cancel(execution_id):
+        registry.cancelled.append(execution_id)
+        result.cancel_event.set()
+
+    service, _ = _running_item_service(monkeypatch, registry, mark_item_running=mark)
+    service._repository = repo
+    registry.results["execution-1"] = result
+    monkeypatch.setattr(service_module, "SubagentStatus", real_executor.SubagentStatus)
+    monkeypatch.setattr(service_module, "request_cancel_background_task", cancel)
+    monkeypatch.setattr(repo, "mark_item_running", mark)
+    monkeypatch.setattr(repo, "finalize_item", finalize)
+    if exit_path == "missing-first-read":
+
+        def first_read(execution_id):
+            monkeypatch.setattr(service_module, "get_background_task_result", registry.get)
+            asyncio.get_running_loop().call_later(0.015, complete)
+            return None
+
+        monkeypatch.setattr(service_module, "get_background_task_result", first_read)
+
+    task = asyncio.create_task(service._execute_leased_item(item, lease))
+    if exit_path in {"shutdown", "cancel-drain"}:
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 2)
+    else:
+        await asyncio.wait_for(task, 2)
+    await _wait_until(lambda: not registry.results)
+    if exit_path == "revoked":
+        assert not writes
+        return
+    retried = await claim(repo, now=datetime.now(UTC) + timedelta(days=1))
+    if exit_path == "unguarded":
+        assert retried[0]["attempt"] == 2
+    else:
+        assert not retried
+        (row,) = await repo.list_items("batch", user_id="owner", include_result=True)
+        assert (row["attempt"], row["status"], row["stop_reason"]) == (1, "succeeded", "model_stream_interrupted")
+        assert row["result"] == "Partial" and row["token_usage"]["total_tokens"] == 11
+    assert stopped == [True]
+    assert len(writes) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "owner,point",
+    [
+        ("refused", "lookup"),
+        ("refused", "check"),
+        ("refused", "drain"),
+        ("allowed", "lookup"),
+        ("allowed", "check"),
+        ("cancelled", "check"),
+    ],
+)
+async def test_shutdown_during_acceptance_keeps_the_owner_decision(batch_repository, monkeypatch, real_executor, owner, point):
+    from datetime import UTC, datetime
+
+    from test_batch_dependencies import create
+
+    repo = batch_repository
+    await create(repo, [{"key": "first", "prompt": "Write", "acceptance_criteria": ["file:report.txt"]}], execution_spec=_request().execution_spec, max_attempts=3)
+    registry = _Registry()
+    result = registry.results["execution-1"] = real_executor.SubagentResult("execution-1", "trace", real_executor.SubagentStatus.RUNNING)
+    reached, never = asyncio.Event(), asyncio.Event()
+    mark, settle, wait = repo.mark_item_running, repo.finalize_item, asyncio.wait
+    writes = []
+    lookups = 0
+
+    async def running(*args, **kwargs):
+        assert await mark(*args, **kwargs)
+        real_executor._SubagentContext(result._stream_interrupted)["stop_reason"] = "model_stream_interrupted"
+        assert result.try_set_terminal(real_executor.SubagentStatus.COMPLETED, result="Partial")
+        result.execution_done_event.set()
+        return True
+
+    async def owner_access(_batch):
+        # Before assembly, before launch, before the check, then during it.
+        nonlocal lookups
+        lookups += 1
+        if lookups == 3 and (owner, point) == ("allowed", "lookup"):
+            reached.set()
+            await never.wait()
+        return owner != "refused" or lookups < (3 if point == "lookup" else 4)
+
+    async def check(*_args, **_kwargs):
+        try:
+            if owner != "refused":
+                reached.set()
+            await never.wait()
+        except asyncio.CancelledError:
+            if point == "drain":
+                reached.set()
+                await never.wait()
+            raise
+
+    async def hold_cancellation(*_args, **_kwargs):
+        reached.set()
+        await never.wait()
+
+    async def supervise_now(tasks, *, timeout=None, **kwargs):
+        # Reach the repeated owner lookup without waiting for its interval.
+        return await wait(tasks, timeout=0 if timeout is not None and owner == "refused" else timeout, **kwargs)
+
+    async def finish(item_id, **fields):
+        writes.append(fields)
+        return await settle(item_id, **fields)
+
+    service, _ = _running_item_service(monkeypatch, registry, mark_item_running=running)
+    service._repository = repo
+    service._owner_access = owner_access
+    registry.results["execution-1"] = result
+    monkeypatch.setattr(service_module, "SubagentStatus", real_executor.SubagentStatus)
+    monkeypatch.setattr(service_module, "request_cancel_background_task", registry.cancelled.append)
+    monkeypatch.setattr(service_module, "check_batch_acceptance", check)
+    monkeypatch.setattr(asyncio, "wait", supervise_now)
+    monkeypatch.setattr(repo, "mark_item_running", running)
+    monkeypatch.setattr(repo, "finalize_item", finish)
+    if owner == "refused":
+        monkeypatch.setattr(repo, "cancel_batch", hold_cancellation)
+
+    await service.run_once(now=datetime.now(UTC))
+    try:
+        await asyncio.wait_for(reached.wait(), 10)
+        if owner == "cancelled":
+            assert await service.cancel_batch(batch_id="batch", user_id="owner")
+    finally:
+        await asyncio.wait_for(service.stop(), 10)
+
+    (row,) = await repo.list_items("batch", user_id="owner", include_result=True)
+    if owner == "allowed":
+        assert [write["succeeded"] for write in writes] == [True]
+        assert (row["status"], row["result"], row["stop_reason"]) == ("succeeded", "Partial", "model_stream_interrupted")
+        return
+    if owner == "refused":
+        assert not [write for write in writes if write["succeeded"]]
+    assert (row["status"], row["result"], row["result_preview"]) == ("cancelled" if owner == "cancelled" else "running", None, None)
+
+
+@pytest.mark.asyncio
+async def test_owner_refusal_outlasts_an_uncertain_lease_renewal(monkeypatch):
+    from deerflow.subagents.batch_lease import BatchItemLease
+
+    registry = _Registry()
+
+    async def mark():
+        result = registry.results["execution-1"]
+        result.status, result.result, result.stop_reason = FakeStatus.COMPLETED, "Partial", "model_stream_interrupted"
+        return True
+
+    service, finalized = _running_item_service(monkeypatch, registry, mark_item_running=mark)
+    repo = service._repository
+    lease = BatchItemLease(repo, item_id="item-1", owner="worker", seconds=120)
+    # Allowed before assembly and before launch, then refused at acceptance.
+    service._owner_access = AsyncMock(side_effect=[True, True, False])
+
+    async def cancel(*_args, **_kwargs):
+        # The heartbeat fails while the refusal is still being saved.
+        monkeypatch.setattr(repo, "renew_item_lease", AsyncMock(side_effect=OSError("storage unavailable")))
+        assert not await lease.renew()
+
+    monkeypatch.setattr(repo, "cancel_batch", cancel, raising=False)
+    (item,) = await repo.claim_items()
+    await asyncio.wait_for(service._execute_leased_item({**item, "acceptance_criteria": ["file:report.txt"]}, lease), 10)
+    assert lease.renewal_uncertain
+    assert finalized.kwargs is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mark_failed,interrupted,expected_writes", [(True, False, 1), (True, True, 2), (False, True, 2)])
+async def test_failed_settlement_has_one_shared_retry_budget(monkeypatch, mark_failed, interrupted, expected_writes):
+    registry = _Registry()
+
+    async def mark():
+        result = registry.results["execution-1"]
+        result.status = FakeStatus.COMPLETED
+        result.result = "Partial"
+        result.stop_reason = "model_stream_interrupted" if interrupted else None
+        if mark_failed:
+            raise RuntimeError("mark failed")
+        return True
+
+    service, _ = _running_item_service(monkeypatch, registry, mark_item_running=mark)
+    writes = AsyncMock(side_effect=RuntimeError("storage unavailable"))
+    monkeypatch.setattr(service._repository, "finalize_item", writes)
+    await service.run_once(now=service_module.datetime.now(service_module.UTC))
+    with pytest.raises(RuntimeError, match="storage unavailable"):
+        await asyncio.gather(*list(service._executions.values()))
+    assert writes.await_count == expected_writes
+    if interrupted:
+        assert writes.await_args_list[0] == writes.await_args_list[1]

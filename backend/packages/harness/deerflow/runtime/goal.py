@@ -37,6 +37,7 @@ from deerflow.utils.goal_objective import MAX_GOAL_OBJECTIVE_CHARS as MAX_GOAL_O
 from deerflow.utils.goal_objective import normalize_goal_objective as normalize_goal_objective
 from deerflow.utils.messages import message_to_text
 from deerflow.utils.time import now_iso
+from deerflow.utils.visible_message import assistant_words, is_visible, visible_text
 
 logger = logging.getLogger(__name__)
 
@@ -235,9 +236,22 @@ def _is_visible_message(message: Any) -> bool:
     return _message_type(message) in {"human", "ai"}
 
 
+def visible_assistant_text(message: Any) -> str:
+    """Use only transcript words as Goal evidence, excluding reasoning and image URLs."""
+    content = _message_field(message, "content")
+    if isinstance(content, list):
+        # A reasoning tag may span adjacent text deltas.
+        content = message_to_text({"content": [part for part in content if isinstance(part, str) or (isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str))]})
+    if not isinstance(content, str):
+        return ""
+    content = assistant_words(content)
+    reply = {"type": "ai", "content": content, "name": _message_field(message, "name"), "additional_kwargs": _additional_kwargs(message)}
+    return visible_text(reply) if is_visible(reply) else ""
+
+
 def has_visible_assistant_evidence(messages: list[Any]) -> bool:
     """Return true when the evaluator can inspect at least one visible AI reply."""
-    return any(_is_visible_message(message) and _message_type(message) == "ai" and bool(message_to_text(message).strip()) for message in messages)
+    return any(_message_type(message) == "ai" and visible_assistant_text(message) for message in messages)
 
 
 def visible_conversation_signature(messages: list[Any]) -> str:
@@ -249,7 +263,7 @@ def visible_conversation_signature(messages: list[Any]) -> str:
         visible.append(
             {
                 "role": _message_type(message),
-                "text": message_to_text(message).strip(),
+                "text": visible_assistant_text(message) if _message_type(message) == "ai" else message_to_text(message).strip(),
             }
         )
     return json.dumps(visible[-MAX_GOAL_CONVERSATION_MESSAGES:], ensure_ascii=False, sort_keys=True)
@@ -414,7 +428,7 @@ def format_visible_conversation(messages: list[Any]) -> str:
                 lines.append(GOAL_CARD_ANSWER_PREFIX + _truncate(" ".join(answer["value"].split()), MAX_GOAL_REQUEST_CHARS))
             continue
         if message_type in {"human", "ai"}:
-            text = message_to_text(message).strip()
+            text = visible_assistant_text(message) if message_type == "ai" else message_to_text(message).strip()
             if text:
                 lines.append(f"{'User' if message_type == 'human' else 'Assistant'}: {text}")
             if message_type == "ai":
@@ -700,7 +714,7 @@ def _latest_visible_assistant_reply(messages: list[Any]) -> tuple[Any, str] | No
     for message in reversed(messages):
         if not _is_visible_message(message) or _message_type(message) != "ai":
             continue
-        text = message_to_text(message).strip()
+        text = visible_assistant_text(message)
         if text:
             return message, text
     return None

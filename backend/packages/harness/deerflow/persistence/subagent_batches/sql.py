@@ -5,7 +5,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import case, func, or_, select, text, update
+from sqlalchemy import case, func, inspect, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased, defer
@@ -15,10 +15,12 @@ from deerflow.mcp_scope import THREAD_INCARNATION_CONTEXT_KEY
 from deerflow.persistence.extension_leases.model import ExtensionExecutionLeaseRow
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.subagent_batches.bound import BoundBatchDispatch, carry, check_submission_replay, reconcile_unavailable_final, reserve_submission, unsettled_final
-from deerflow.persistence.subagent_batches.bound_items import BoundBatchItems
+from deerflow.persistence.subagent_batches.bound_items import BoundBatchItems, bound_deadline_item
+from deerflow.persistence.subagent_batches.cancellation import finish_before_cancelling, refuse_cancelled_commit, undo_before_cancelling
 from deerflow.persistence.subagent_batches.model import SubagentBatchDependencyRow, SubagentBatchItemRow, SubagentBatchRow
 from deerflow.persistence.subagent_batches.public import bound_followup_projection
 from deerflow.persistence.subagent_batches.scope import known_scope_candidate, ordinary_batch, startup_lock_budget
+from deerflow.runtime.runs.schemas import GOAL_RUN_HARD_STOP_REASONS, MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.subagents.acceptance_checks import AcceptanceVerdict, parse_file_criterion, validate_acceptance_verdict
 from deerflow.subagents.batch_dependencies import batch_dependencies
 from deerflow.subagents.batch_runtime import BATCH_CONTINUATION_NAMESPACE, BATCH_SUBMISSION_DIGEST_KEY, BATCH_SUBMISSION_KEY_PREFIX, BatchItemInput, batch_continuation_key
@@ -112,6 +114,11 @@ def _accumulate_token_usage(
     return total
 
 
+def _retry_token(item: SubagentBatchItemRow) -> str:
+    """A stable version for the displayed failure, independent of clocks and attempt resets."""
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"hartmesh:batch-retry:{item.id}:{item.retry_generation or 0}").hex
+
+
 def _item_usage_entries(model_name: str | None, token_usage: dict[str, Any], fallback_at: datetime | None) -> list[dict[str, Any]]:
     """Split one item's stored usage into (time, model) entries for the usage views.
 
@@ -137,6 +144,85 @@ def _item_usage_entries(model_name: str | None, token_usage: dict[str, Any], fal
     if any(rest[key] > 0 for key in ("input_tokens", "output_tokens", "total_tokens")):
         entries.append({"model_name": model_name, "at": fallback_at, **{key: max(value, 0) for key, value in rest.items()}})
     return entries
+
+
+async def _cancel_locked_batch(session: AsyncSession, batch: SubagentBatchRow, *, reason: str | None, now: datetime) -> None:
+    if batch.continuation_status is not None:
+        await session.execute(update(SubagentBatchRow).where(SubagentBatchRow.id == batch.id, SubagentBatchRow.user_id == batch.user_id).values(continuation_status="cancelled").execution_options(synchronize_session=False))
+        await session.refresh(batch)
+        await session.execute(
+            update(ExtensionExecutionLeaseRow).where(ExtensionExecutionLeaseRow.namespace == BATCH_CONTINUATION_NAMESPACE, ExtensionExecutionLeaseRow.resource_id == batch.id).values(expires_at=0, epoch=ExtensionExecutionLeaseRow.epoch + 1)
+        )
+    if batch.status not in BATCH_TERMINAL_STATUSES:
+        batch.status = "cancelled"
+        batch.completed_at = now
+        await session.execute(
+            update(SubagentBatchItemRow)
+            .where(
+                SubagentBatchItemRow.batch_id == batch.id,
+                SubagentBatchItemRow.status.not_in(ITEM_TERMINAL_STATUSES),
+            )
+            .values(
+                status="cancelled",
+                error=reason[:4000] if reason else None,
+                cancel_requested_at=now,
+                completed_at=now,
+                updated_at=now,
+                lease_owner=None,
+                lease_expires_at=None,
+            )
+            .execution_options(synchronize_session=False)
+        )
+
+
+def _source_hard_stopped(*, masked=False) -> ColumnElement[bool]:
+    """Match follow-up work whose own source run, in its thread and owner, hard-stopped.
+
+    ``masked`` is for the terminal writer, which knows that the saved delivery
+    error hides a hard stop. The follow-up state is tested inside EXISTS because
+    it is NULL for a batch without a follow-up: negating an outer test would
+    exclude that independent work from claims.
+    """
+    source = select(RunRow.run_id).where(
+        SubagentBatchRow.continuation_status.in_(("pending", "dispatching")),
+        RunRow.run_id == SubagentBatchRow.run_id,
+        RunRow.thread_id == SubagentBatchRow.thread_id,
+        RunRow.user_id == SubagentBatchRow.user_id,
+        RunRow.operation_kind == "run",
+        RunRow.status.in_(("success", "error", "timeout", "interrupted")),
+    )
+    if not masked:
+        source = source.where(RunRow.stop_reason.in_(GOAL_RUN_HARD_STOP_REASONS))
+    return source.exists()
+
+
+async def cancel_stopped_source_batches(session, *, now, run_id=None, delivery_hard_stop=False, batch_id=None, batch_statuses=None, skip_locked=False):
+    """Retire only ordinary follow-up work of the same terminal run, thread and owner.
+
+    The source's own terminal write waits for every row. A claim passes
+    ``skip_locked`` and excludes whatever it could not retire from its selection.
+    """
+    if run_id is not None:
+        # A standalone RunRepository may own just the run tables. Inspect the
+        # current transaction's schema before touching the optional batch store.
+        connection = await session.connection()
+        if not await connection.run_sync(lambda sync: inspect(sync).has_table(SubagentBatchRow.__tablename__)):
+            return
+    target = (ordinary_batch(session), SubagentBatchRow.continuation_status.in_(("pending", "dispatching")), _source_hard_stopped(masked=run_id is not None and delivery_hard_stop))
+    if run_id is not None:
+        target += (SubagentBatchRow.run_id == run_id,)
+    if batch_id is not None:
+        target += (SubagentBatchRow.id == batch_id,)
+    if batch_statuses is not None:
+        target += (SubagentBatchRow.status.in_(batch_statuses),)
+    identities = select(SubagentBatchRow.id).where(*target).order_by(SubagentBatchRow.id).with_for_update(skip_locked=skip_locked)
+    for identity in await session.scalars(identities):
+        # SQLite's SELECT does not lock. Recheck the complete source and scope
+        # at the first write before clearing leases or invalidating a follow-up.
+        changed = await session.execute(update(SubagentBatchRow).where(SubagentBatchRow.id == identity, *target).values(updated_at=now).execution_options(synchronize_session=False))
+        if changed.rowcount:
+            batch = await session.get(SubagentBatchRow, identity, populate_existing=True)
+            await _cancel_locked_batch(session, batch, reason=None, now=now)
 
 
 class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
@@ -173,6 +259,8 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
     def _item_dict(row: SubagentBatchItemRow, *, include_result: bool = False) -> dict[str, Any]:
         data = {key: getattr(row, key) for key in _ITEM_PUBLIC_FIELDS}
         data["acceptance_verdict"] = validate_acceptance_verdict(row.acceptance_verdict)
+        if row.status == "cancelled" and row.stop_reason == MODEL_STREAM_INTERRUPTED_STOP_REASON:
+            data["timed_out"] = row.cancel_requested_at is None
         if include_result:
             data["result"] = row.result
             data["result_artifact"] = row.result_artifact
@@ -308,7 +396,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
 
     async def _counts(self, session: AsyncSession, batch_id: str) -> Counter[str]:
         item = SubagentBatchItemRow
-        timed_out = func.count().filter(item.status == "cancelled", item.stop_reason == "time_limit")
+        timed_out = func.count().filter(bound_deadline_item())
         rows = await session.execute(select(item.status, func.count(), timed_out).where(item.batch_id == batch_id).group_by(item.status))
         counts = Counter()
         for status, total, missed_deadline in rows:
@@ -444,6 +532,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
         status: str | None = None,
         include_prompt: bool = False,
         include_result: bool = False,
+        include_retry_token: bool = False,
     ) -> list[dict[str, Any]] | None:
         async with self._sf() as session:
             batch = await session.get(SubagentBatchRow, batch_id)
@@ -460,9 +549,12 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                 stmt = stmt.where(SubagentBatchItemRow.status == status)
             stmt = stmt.order_by(SubagentBatchItemRow.position).offset(offset).limit(limit)
             rows = list((await session.execute(stmt)).scalars())
+            retryable = include_retry_token and batch.status != "cancelled" and is_ordinary_batch_spec(batch.execution_spec)
             values = []
             for row in rows:
                 value = self._item_dict(row, include_result=include_result)
+                if retryable and row.status == "failed":
+                    value["retry_token"] = _retry_token(row)
                 if include_prompt:
                     value["prompt"] = row.prompt
                 values.append(value)
@@ -573,6 +665,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
         )
         return changed.first() is not None
 
+    @undo_before_cancelling
     async def claim_continuations(self, *, now: datetime, lease_owner: str, lease_seconds: int, limit: int = 8, exclude_batch_ids: tuple[str, ...] = ()) -> list[dict]:
         """Claim one follow-up after terminal results commit; retries retain the batch ID."""
         live_claim = (
@@ -584,9 +677,10 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             )
             .exists()
         )
-        ready = or_(SubagentBatchRow.continuation_status == "pending", (SubagentBatchRow.continuation_status == "dispatching") & ~live_claim)
+        ready = or_(SubagentBatchRow.continuation_status == "pending", (SubagentBatchRow.continuation_status == "dispatching") & ~live_claim) & ~_source_hard_stopped()
         claimed = []
         async with self._sf() as session:
+            await cancel_stopped_source_batches(session, now=now, batch_statuses=("completed", "failed"), skip_locked=True)
             rows = (
                 (
                     await session.execute(
@@ -624,9 +718,11 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                             "execution_fence": {"namespace": BATCH_CONTINUATION_NAMESPACE, "resource_id": batch.id, "holder_id": lease_owner, "epoch": fence.epoch},
                         }
                     )
+            refuse_cancelled_commit()
             await session.commit()
         return claimed
 
+    @finish_before_cancelling
     async def finish_continuation(self, batch_id: str, *, lease_owner: str, status: str, run_id: str | None = None) -> bool:
         if status not in ("pending", "dispatched", "suppressed"):
             raise ValueError("Invalid continuation outcome")
@@ -650,9 +746,10 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             await session.commit()
             return changed.rowcount == 1
 
-    async def list_continuation_batches_for_run(self, run_id: str) -> list[dict]:
+    async def list_continuation_batches_for_run(self, run_id: str, *, include_cancelled: bool = False) -> list[dict]:
+        statuses = ("pending", "dispatching", "cancelled") if include_cancelled else ("pending", "dispatching")
         async with self._sf() as session:
-            rows = (await session.execute(select(SubagentBatchRow).where(ordinary_batch(session), SubagentBatchRow.run_id == run_id, SubagentBatchRow.continuation_status.in_(("pending", "dispatching"))))).scalars().all()
+            rows = (await session.execute(select(SubagentBatchRow).where(ordinary_batch(session), SubagentBatchRow.run_id == run_id, SubagentBatchRow.continuation_status.in_(statuses)))).scalars().all()
             return [self._execution_batch_dict(row) for row in rows]
 
     async def continuation_run_id(self, batch_id: str, *, user_id: str) -> str | None:
@@ -670,13 +767,15 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
         """Revoke follow-up leases and return the affected batch and owner IDs for reconciliation."""
         return await self._suppress_continuations(SubagentBatchRow.run_id == run_id)
 
+    @finish_before_cancelling
     async def _suppress_continuations(self, scope: ColumnElement[bool], *, teardown: bool = False) -> list[tuple[str, str]]:
         async with self._sf() as session:
             if not teardown:
                 scope = scope & ordinary_batch(session)
             batches = select(SubagentBatchRow.id).where(scope, SubagentBatchRow.continuation_status.in_(("pending", "dispatching")))
             # Match claim/cancel lock order: batch first, then execution fence.
-            ids = list((await session.scalars(batches.order_by(SubagentBatchRow.completed_at, SubagentBatchRow.id).with_for_update())).all())
+            # Batches go in ID order, as in a source's terminal write.
+            ids = list((await session.scalars(batches.order_by(SubagentBatchRow.id).with_for_update())).all())
             if not ids:
                 return []
             suppressed = await session.execute(
@@ -707,6 +806,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             )
             return dict(row) if row is not None else None
 
+    @undo_before_cancelling
     async def claim_items(
         self,
         *,
@@ -721,6 +821,11 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             return []
         claimed: list[dict[str, Any]] = []
         async with self._sf() as session:
+            # Reconcile rows left by an older writer that relied on a completion hook.
+            await cancel_stopped_source_batches(session, now=now, batch_statuses=BATCH_ACTIVE_STATUSES, skip_locked=True)
+            # A row that cleanup skipped can be unlocked by now. Exclude it here
+            # and at each write: SQLite does not lock what this pass selects.
+            source_live = ~_source_hard_stopped()
             expired_items = select(SubagentBatchItemRow.id).where(
                 SubagentBatchItemRow.batch_id == SubagentBatchRow.id,
                 SubagentBatchItemRow.status.in_(("leased", "running")),
@@ -731,7 +836,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                 (
                     await session.execute(
                         select(SubagentBatchRow)
-                        .where(ordinary_batch(session), or_(SubagentBatchRow.status.in_(("queued", "running")), (SubagentBatchRow.status == "paused") & expired_items.exists()))
+                        .where(ordinary_batch(session), source_live, or_(SubagentBatchRow.status.in_(("queued", "running")), (SubagentBatchRow.status == "paused") & expired_items.exists()))
                         .order_by(SubagentBatchRow.created_at, SubagentBatchRow.id)
                         .with_for_update(skip_locked=True)
                     )
@@ -740,7 +845,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             for batch in batches:
                 if len(claimed) >= limit:
                     break
-                runnable_batch = select(SubagentBatchRow.id).where(SubagentBatchRow.id == batch.id, ordinary_batch(session), SubagentBatchRow.status.in_(("queued", "running")))
+                runnable_batch = select(SubagentBatchRow.id).where(SubagentBatchRow.id == batch.id, ordinary_batch(session), source_live, SubagentBatchRow.status.in_(("queued", "running")))
 
                 expired = list(
                     (
@@ -881,6 +986,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                     await session.refresh(batch)
                     batch.status = "running"
                     batch.updated_at = now
+            refuse_cancelled_commit()
             await session.commit()
         return claimed
 
@@ -922,12 +1028,18 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
         )
         return result.rowcount == 1
 
+    @finish_before_cancelling
     async def renew_item_lease(self, item_id: str, *, lease_owner: str, lease_seconds: int, now: datetime) -> dict[str, bool]:
         async with self._sf() as session:
             item, batch = await self._owned_item_for_update(session, item_id, lease_owner)
             if item is None or batch is None:
                 cancel_requested = batch is not None and (batch.status == "cancelled" or await session.scalar(select(SubagentBatchItemRow.cancel_requested_at).where(SubagentBatchItemRow.id == item_id)) is not None)
                 return {"valid": False, "cancel_requested": cancel_requested}
+            if batch.continuation_status in ("pending", "dispatching"):
+                await cancel_stopped_source_batches(session, now=now, batch_id=batch.id)
+                if batch.continuation_status == "cancelled":
+                    await session.commit()
+                    return {"valid": False, "cancel_requested": True}
             if item.cancel_requested_at is not None or batch.status == "cancelled":
                 return {"valid": False, "cancel_requested": True}
             valid = await self._write_owned_item(session, item_id, lease_owner, {"lease_expires_at": now + timedelta(seconds=lease_seconds), "updated_at": now})
@@ -948,6 +1060,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             await session.commit()
             return valid
 
+    @finish_before_cancelling
     async def finalize_item(
         self,
         item_id: str,
@@ -993,10 +1106,12 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                     error=None,
                     completed_at=completed_at,
                 )
-            elif item.attempt < batch.max_attempts:
+            elif item.attempt < batch.max_attempts and stop_reason != MODEL_STREAM_INTERRUPTED_STOP_REASON:
                 values.update(status="queued", error=error, started_at=None)
             else:
                 values.update(status="failed", error=error, completed_at=completed_at)
+                if stop_reason == MODEL_STREAM_INTERRUPTED_STOP_REASON:
+                    values.update(result=result, result_preview=result_preview, result_truncated=result_truncated, result_artifact=result_artifact)
             if not await self._write_owned_item(session, item_id, lease_owner, values):
                 return False
             if batch is not None:
@@ -1011,6 +1126,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             await session.commit()
             return True
 
+    @finish_before_cancelling
     async def requeue_item_after_admission_failure(self, item_id: str, *, lease_owner: str, error: str | None, now: datetime) -> bool:
         """Release unadmitted work without consuming its execution attempt."""
         async with self._sf() as session:
@@ -1060,6 +1176,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
     async def cancel_batch(self, batch_id: str, *, user_id: str, reason: str = "Cancelled by user", teardown: bool = False, only_open: bool = False) -> dict[str, Any] | None:
         return await self._set_control(batch_id, user_id=user_id, action="cancel", reason=reason, teardown=teardown, only_open=only_open)
 
+    @finish_before_cancelling
     async def _set_control(self, batch_id: str, *, user_id: str, action: str, reason: str = "Cancelled by user", teardown: bool = False, only_open: bool = False) -> dict[str, Any] | None:
         now = datetime.now(UTC)
         async with self._sf() as session:
@@ -1082,43 +1199,18 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                 )
                 if live_id is None:
                     return None
-            if action == "cancel" and batch.continuation_status is not None:
-                await session.execute(update(SubagentBatchRow).where(SubagentBatchRow.id == batch.id, SubagentBatchRow.user_id == user_id).values(continuation_status="cancelled").execution_options(synchronize_session=False))
-                await session.refresh(batch)
-                await session.execute(
-                    update(ExtensionExecutionLeaseRow)
-                    .where(ExtensionExecutionLeaseRow.namespace == BATCH_CONTINUATION_NAMESPACE, ExtensionExecutionLeaseRow.resource_id == batch.id)
-                    .values(expires_at=0, epoch=ExtensionExecutionLeaseRow.epoch + 1)
-                )
             if action == "pause" and batch.status in ("queued", "running"):
                 batch.status = "paused"
             elif action == "resume" and batch.status == "paused":
                 await self._refresh_batch_status(session, batch, now=now, resuming=True)
-            elif action == "cancel" and batch.status not in BATCH_TERMINAL_STATUSES:
-                batch.status = "cancelled"
-                batch.completed_at = now
-                await session.execute(
-                    update(SubagentBatchItemRow)
-                    .where(
-                        SubagentBatchItemRow.batch_id == batch_id,
-                        SubagentBatchItemRow.status.not_in(ITEM_TERMINAL_STATUSES),
-                    )
-                    .values(
-                        status="cancelled",
-                        error=reason[:4000],
-                        cancel_requested_at=now,
-                        completed_at=now,
-                        updated_at=now,
-                        lease_owner=None,
-                        lease_expires_at=None,
-                    )
-                    .execution_options(synchronize_session=False)
-                )
+            elif action == "cancel":
+                await _cancel_locked_batch(session, batch, reason=reason, now=now)
             batch.updated_at = now
             await session.commit()
             return await self._with_counts(session, batch)
 
-    async def retry_item(self, batch_id: str, item_id: str, *, user_id: str) -> dict[str, Any] | None:
+    @finish_before_cancelling
+    async def retry_item(self, batch_id: str, item_id: str, *, user_id: str, retry_token: str | None = None, confirm_interruption: bool = False) -> dict[str, Any] | None:
         now = datetime.now(UTC)
         async with self._sf() as session:
             batch = await session.get(SubagentBatchRow, batch_id, with_for_update=True)
@@ -1128,6 +1220,12 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                 return None
             item = await session.get(SubagentBatchItemRow, item_id, with_for_update=True)
             if item is None or item.batch_id != batch_id or item.status != "failed":
+                return None
+            # Older clients can retry ordinary failures, but cannot acknowledge
+            # possible repeated actions without reviewing this exact failure.
+            if retry_token is not None and retry_token != _retry_token(item):
+                return None
+            if item.stop_reason == MODEL_STREAM_INTERRUPTED_STOP_REASON and (retry_token is None or confirm_interruption is not True):
                 return None
             # Older workers could leave waiting descendants behind, especially
             # during a pause. Record their failure while the prerequisite is
@@ -1143,6 +1241,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                     SubagentBatchItemRow.batch_id == batch_id,
                     SubagentBatchItemRow.status == "failed",
                     SubagentBatchItemRow.retry_generation == generation,
+                    SubagentBatchItemRow.stop_reason == item.stop_reason,
                     SubagentBatchItemRow.cancel_requested_at.is_(None),
                     SubagentBatchItemRow.lease_owner.is_(None),
                     SubagentBatchItemRow.lease_expires_at.is_(None),
@@ -1151,6 +1250,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                     status="pending",
                     attempt=0,
                     retry_generation=(generation or 0) + 1,
+                    stop_reason=None,
                     error=None,
                     result=None,
                     result_artifact=None,

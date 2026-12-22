@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "description": "When the Telegram morning summary comes, by the person's wall clock. Due from the first minute of the quiet hours until just before they are over, it waits until then. Read by the backend scheduler test and the web settings test.",
+  "cases": [
+    {
+      "quiet_start": "21:00",
+      "quiet_end": "07:00",
+      "summary_time": "20:59",
+      "comes": "20:59"
+    },
+    {
+      "quiet_start": "21:00",
+      "quiet_end": "07:00",
+      "summary_time": "21:00",
+      "comes": "07:00"
+    },
+    {
+      "quiet_start": "21:00",
+      "quiet_end": "07:00",
+      "summary_time": "23:30",
+      "comes": "07:00"
+    },
+    {
+      "quiet_start": "21:00",
+      "quiet_end": "07:00",
+      "summary_time": "06:59",
+      "comes": "07:00"
+    },
+    {
+      "quiet_start": "21:00",
+      "quiet_end": "07:00",
+      "summary_time": "07:00",
+      "comes": "07:00"
+    },
+    {
+      "quiet_start": "21:00",
+      "quiet_end": "07:00",
+      "summary_time": "08:00",
+      "comes": "08:00"
+    },
+    {
+      "quiet_start": "21:00",
+      "quiet_end": "09:00",
+      "summary_time": "08:00",
+      "comes": "09:00"
+    },
+    {
+      "quiet_start": "21:00",
+      "quiet_end": "08:00",
+      "summary_time": "08:00",
+      "comes": "08:00"
+    },
+    {
+      "quiet_start": "01:00",
+      "quiet_end": "09:00",
+      "summary_time": "00:30",
+      "comes": "00:30"
+    },
+    {
+      "quiet_start": "01:00",
+      "quiet_end": "09:00",
+      "summary_time": "08:00",
+      "comes": "09:00"
+    },
+    {
+      "quiet_start": "12:00",
+      "quiet_end": "14:00",
+      "summary_time": "08:00",
+      "comes": "08:00"
+    },
+    {
+      "quiet_start": "12:00",
+      "quiet_end": "14:00",
+      "summary_time": "11:59",
+      "comes": "11:59"
+    },
+    {
+      "quiet_start": "12:00",
+      "quiet_end": "14:00",
+      "summary_time": "12:00",
+      "comes": "14:00"
+    },
+    {
+      "quiet_start": "12:00",
+      "quiet_end": "14:00",
+      "summary_time": "13:00",
+      "comes": "14:00"
+    },
+    {
+      "quiet_start": "12:00",
+      "quiet_end": "14:00",
+      "summary_time": "14:00",
+      "comes": "14:00"
+    },
+    {
+      "quiet_start": "12:00",
+      "quiet_end": "14:00",
+      "summary_time": "15:00",
+      "comes": "15:00"
+    }
+  ]
+}

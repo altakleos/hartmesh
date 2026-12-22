@@ -18,6 +18,7 @@ from app.connections.probes import _check_target
 from app.connections.service import ConnectionRefusal, build_service
 from app.connections.sign_in import _entry
 from deerflow.agent_instances.connection_tools import ConnectionRefused
+from deerflow.agent_instances.connections import catalogue_binding
 from deerflow.mcp.service_connections import ServiceConnectionUnavailable
 from deerflow.mcp.service_host_binding import connection_hosts
 from deerflow.persistence.postgres_schema import dsn_with_search_path
@@ -133,6 +134,20 @@ def test_the_connections_of_each_service_are_counted_together(installation):
         _seed(session, "calendar-ana", service="sample-calendar", owner="ana")
     counts = {row["service_id"]: row["connection_count"] for row in read_connections(service, "admin", True)["services"]}
     assert (counts["sample-mail"], counts["sample-calendar"], counts["sample-crm"]) == (3, 1, 0)
+
+
+def test_a_company_connection_counts_only_shared_synths(installation):
+    """The number would otherwise tell that somebody has a private synth with this connection."""
+    build, sessions, raw = installation
+    service = build()
+    with sessions.begin() as session:
+        _seed(session, "company")
+        session.execute(sa.text("CREATE TABLE agent_instances (id TEXT PRIMARY KEY, status TEXT NOT NULL, sharing TEXT NOT NULL)"))
+        session.execute(sa.text("INSERT INTO agent_instances VALUES ('hers','active','private'),('ours','active','shared'),('sales','active','shared'),('gone','deleted','shared')"))
+    grant = {"given_by": "admin", "given_at": "2026-01-01T00:00:00Z"}
+    raw["agentConnections"] = {"agents": {synth: {catalogue_binding("company"): grant} for synth in ("hers", "ours", "sales", "gone")}}
+    rows = {row["service_id"]: row for row in read_connections(service, "admin", True)["services"]}
+    assert rows["sample-mail"]["company"]["agent_count"] == 2
 
 
 def test_unverified_removed_and_colliding_services_have_distinct_operator_outcomes(installation):

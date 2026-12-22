@@ -39,7 +39,8 @@ SPECIALIZED = {
     "e2e-tests": [
         "chromium-phone-1",
         "chromium-phone-2",
-        "webkit-desktop",
+        "webkit-desktop-1",
+        "webkit-desktop-2",
         "webkit-phone-1",
         "webkit-phone-2",
         "webkit-phone-3",

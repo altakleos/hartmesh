@@ -93,7 +93,7 @@ def test_english_connect_replies_are_unchanged(provider):
     assert connect_reply_text("invalid_code", provider=provider, locale="en-US") == f"{name} connection code is invalid or expired."
     assert connect_reply_text("incomplete", provider=provider, locale="en-US") == f"{name} connection could not be completed from this message."
     assert connect_reply_text("invalid_link", provider="telegram", locale="en-US") == "Telegram connection link is invalid or expired."
-    assert connect_reply_text("private_chat_only", provider="wechat", locale="en-US") == "Please send the connection code in a private chat with the bot."
+    assert connect_reply_text("direct_only", provider="wechat", locale="en-US") == "Nothing is connected. Send this to me as a direct message, not in a channel."
 
 
 def test_chinese_connect_replies_space_latin_names_only():
@@ -104,7 +104,7 @@ def test_chinese_connect_replies_space_latin_names_only():
     assert connect_reply_text("incomplete", provider="dingtalk", locale="zh-CN") == "无法通过这条消息完成钉钉绑定。"
     assert connect_reply_text("incomplete", provider="discord", locale="zh-CN") == "无法通过这条消息完成 Discord 绑定。"
     assert connect_reply_text("invalid_link", provider="telegram", locale="zh-CN") == "Telegram 绑定链接无效或已过期。"
-    assert connect_reply_text("private_chat_only", provider="wechat", locale="zh-CN") == "请在与机器人的私聊中发送绑定码。"
+    assert connect_reply_text("direct_only", provider="wechat", locale="zh-CN") == "未连接任何账号。请通过私信发送给我，不要发到频道中。"
 
 
 @pytest.mark.parametrize("table", [CONNECT_REPLY_TEXT, goal_status._TEXT], ids=["connect", "goal"])

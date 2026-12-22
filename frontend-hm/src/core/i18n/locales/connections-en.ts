@@ -210,8 +210,8 @@ export const connectionsEn = {
     continue: "Continue to {service}",
     disconnectBody:
       "{product} deletes the company's {service} connection. Nobody's chats can use it any more.",
-    disconnectAgents: "{count} synths lose it now.",
-    disconnectAgentsOne: "1 synth loses it now.",
+    disconnectAgents: "{count} shared synths lose it now.",
+    disconnectAgentsOne: "1 shared synth loses it now.",
   },
   key: {
     enter: "Enter key",

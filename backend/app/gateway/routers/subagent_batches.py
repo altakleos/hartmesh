@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.gateway.agent_conversations import require_conversation
 from app.gateway.authz import require_cancel_permission_if, require_permission
@@ -96,7 +97,7 @@ async def list_batch_items(
     if status is not None and status not in _ITEM_STATUSES:
         raise HTTPException(status_code=422, detail="Unknown batch item status")
     repo, user_id, _batch = await _owned_batch(request, thread_id, batch_id)
-    return [_as_read(request, item) for item in await repo.list_items(batch_id, user_id=user_id, offset=offset, limit=limit, status=status) or []]
+    return [_as_read(request, item) for item in await repo.list_items(batch_id, user_id=user_id, offset=offset, limit=limit, status=status, include_retry_token=True) or []]
 
 
 @router.get("/{batch_id}/items/{position}")
@@ -147,13 +148,22 @@ async def cancel_batch(thread_id: ThreadId, batch_id: str, request: Request) -> 
     return result
 
 
+class RetryBatchItem(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    retry_token: str = Field(min_length=1, max_length=128)
+    confirm_interruption: bool = False
+
+
 @router.post("/{batch_id}/items/{item_id}/retry")
 @require_permission("threads", "write", owner_check=True)
-async def retry_batch_item(thread_id: ThreadId, batch_id: str, item_id: str, request: Request) -> dict:
+async def retry_batch_item(thread_id: ThreadId, batch_id: str, item_id: str, request: Request, body: RetryBatchItem | None = None) -> dict:
     repo, user_id, _batch = await _owned_batch(request, thread_id, batch_id, action="retry")
-    item = await repo.retry_item(batch_id, item_id, user_id=user_id)
+    item = await repo.retry_item(batch_id, item_id, user_id=user_id, **(body.model_dump() if body else {}))
     if item is None:
-        raise HTTPException(status_code=409, detail="Only failed items of a batch that is not cancelled can be retried")
+        if body is not None:
+            raise HTTPException(status_code=409, detail={"code": "batch_item_retry_conflict", "message": "This item could not be retried. Check the latest result before trying again."})
+        raise HTTPException(status_code=409, detail="Only failed items of a batch that is not cancelled can be retried. An interrupted item also needs its retry token and a confirmation")
     return item
 
 

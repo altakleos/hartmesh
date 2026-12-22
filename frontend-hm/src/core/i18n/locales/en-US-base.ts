@@ -2,6 +2,7 @@ import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
 import { chatModelsEn } from "./chat-models-en";
 import { connectionsEn } from "./connections-en";
+import { interruptedReplyEn } from "./interrupted-reply";
 import { modelSummaryEn } from "./model-summary-en";
 import type { Translations } from "./types";
 
@@ -638,6 +639,12 @@ export function createEnUS(product: string): Translations {
         `${name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.`,
       memoryNoticeOwnerless: (name) =>
         `${name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. Its next owner will be able to see what it remembers.`,
+      memoryOff: (name) =>
+        `${name}'s memory is switched off: it neither learns nor uses what it remembered. Its owner can switch it on.`,
+      memoryOffForOwner: (name) =>
+        `${name}'s memory is switched off: it neither learns nor uses what it remembered. You can switch it on in its settings.`,
+      memoryOffOwnerless: (name) =>
+        `${name}'s memory is switched off: it neither learns nor uses what it remembered. Its next owner can switch it on.`,
       avatar: { label: "Synth" },
       sharing: { private: "Private", shared: "Shared" },
       firstOffer: {
@@ -933,6 +940,8 @@ export function createEnUS(product: string): Translations {
           "Something is still in progress in this conversation, so nothing was changed. Try again when it has finished.",
         privacy: (name) =>
           `Only the people in this conversation can read it. ${name} remembers what it learns here and may use it with anyone it is shared with, now or later.`,
+        privacyMemoryOff: (name) =>
+          `Only the people in this conversation can read it. ${name}'s memory is switched off: while it is, ${name} learns nothing here.`,
         unavailable: "This conversation is not available to you any more.",
         assignment:
           "This is the record of an assignment, and nobody writes here. To work on the assignment, use the Assignments tab.",
@@ -1444,6 +1453,9 @@ export function createEnUS(product: string): Translations {
       downloadSlides: "Download it to open it in your presentation program.",
       unshowableFile: "This file cannot be shown here.",
       downloadFile: "Download it to open it on this device.",
+      writeDropped: "This file was not written.",
+      writeDroppedDetail:
+        "The reply stopped before this step could run. If the file was already there, this step did not change it.",
     },
     artifactPreview: {
       limited: (previewSize, totalSize) =>
@@ -2098,17 +2110,19 @@ export function createEnUS(product: string): Translations {
       resume: "Resume",
       cancel: "Cancel",
       retryItem: "Retry",
+      retryNeedsWorker: "You can retry when the batch worker is running.",
       exportResults: "Export JSONL",
       viewItems: "View items",
       hideItems: "Hide items",
       itemsFailed: "Couldn't load batch items",
-      progress: (completed, total) => `${completed} of ${total} finished`,
-      limits: (live, running) => `Live ${live} · running ${running}`,
+      progress: (completed, total) => `${completed} of ${total} ended`,
+      limits: (live, running) =>
+        `Up to ${live} active · up to ${running} running`,
       status: {
         queued: "Queued",
         running: "Running",
         paused: "Paused",
-        completed: "Completed",
+        completed: "Ended",
         failed: "Failed",
         cancelled: "Cancelled",
       },
@@ -2254,6 +2268,7 @@ export function createEnUS(product: string): Translations {
             "The task ran out of its available text. Shorten the instructions before trying again.",
           safety_capped:
             "The model declined to continue. Review the instructions before trying again.",
+          model_stream_interrupted: interruptedReplyEn.reason,
           model_length_capped:
             "The answer exceeded its length limit. Ask for a shorter answer and try again.",
           subagent_limit_capped:
@@ -2488,6 +2503,7 @@ export function createEnUS(product: string): Translations {
       settingsSignedIn: (person) => `Signed in as ${person}. Settings and more`,
       countToCheck: (count) => `. ${count} to check`,
       toCheck: (names) => `To check: ${names}`,
+      inSection: (name, section) => `${name} (${section})`,
       signedInAs: (address) => `Signed in as ${address}`,
       skipToMessage: "Skip to the message box",
       skipToContent: "Skip to the content",
@@ -2994,8 +3010,10 @@ export function createEnUS(product: string): Translations {
         `${count} file${count === 1 ? " was" : "s were"} not added. Attachments can total up to ${maxTotalSize}.`,
     },
 
+    interruptedReply: interruptedReplyEn,
     subtasks: {
       subtask: "Subtask",
+      count: (count) => `${count} subtask${count === 1 ? "" : "s"}`,
       executing: (count: number) =>
         `Executing ${count === 1 ? "" : count + " "}subtask${count === 1 ? "" : "s in parallel"}`,
       in_progress: "Running subtask",
@@ -3227,7 +3245,9 @@ export function createEnUS(product: string): Translations {
       tools: {
         connection: {
           givenCount: (n) =>
-            `Switched on for ${n} ${n === 1 ? "synth" : "synths"}`,
+            `Switched on for ${n} shared ${n === 1 ? "synth" : "synths"}.`,
+          givenInLine: (n) =>
+            `Switched on for ${n} shared ${n === 1 ? "synth" : "synths"}`,
           changedFor: (n) =>
             n === 1
               ? "Your change applies to 1 synth from its next action."
@@ -3246,11 +3266,13 @@ export function createEnUS(product: string): Translations {
           switchOn: (name) => `Switch ${name} on for the company`,
           switchOffTitle: (name) => `Switch ${name} off?`,
           switchOffBody: (name, n) =>
-            `Nobody's chats can use ${name}${n ? `, and ${n} ${n === 1 ? "synth" : "synths"} cannot use it either` : ""}. It is kept: switching it on again brings it back.`,
+            `No chat and no synth can use ${name}.${n ? ` ${n} shared ${n === 1 ? "synth has" : "synths have"} it now.` : ""} It is kept: switching it on again brings it back.`,
           switchOff: "Switch off",
           switchingOff: "Switching off…",
           notSwitched: (name, on, why) =>
             `${name} could not be switched ${on ? "on" : "off"}. ${why ?? "Try again."}`,
+          savedNotApplied: (provider) =>
+            `Your change was saved, but it may not be in effect yet. Ask ${provider} to restart ${product} before you rely on it.`,
           formDescription: "Connect an outside service using its MCP address.",
           name: "Name",
           url: "Address",
@@ -3810,9 +3832,9 @@ export function createEnUS(product: string): Translations {
         notAllowedConnect: ({ name }) =>
           `Telegram is turned off for ${name} by ${name}'s owner.`,
         ownNotAllowed: ({ name }) =>
-          `You turned Telegram off for ${name}. Your bot is kept and works again when Telegram is turned on.`,
+          `Telegram is turned off for ${name}. Your bot is kept and works again when Telegram is turned on.`,
         ownNotAllowedConnect: ({ name }) =>
-          `You turned Telegram off for ${name}.`,
+          `Telegram is turned off for ${name}.`,
         noAccess: ({ name }) =>
           `You no longer have access to ${name}, so this bot no longer answers.`,
         paused: ({ name }) =>
@@ -3986,8 +4008,8 @@ export function createEnUS(product: string): Translations {
         },
         quiet: {
           label: "Quiet hours",
-          body: ({ start, end }) =>
-            `From ${start} to ${end} messages arrive without sound, except in a chat where you wrote or pressed a button in the last 30 minutes. Nothing is held back.`,
+          body: ({ start, end, summaryWaits }) =>
+            `From ${start} to ${end} messages arrive without sound, except in a chat where you wrote or pressed a button in the last 30 minutes. ${summaryWaits ? "Only the morning summary waits until they end." : "Nothing is held back."}`,
           from: "From",
           to: "To",
           same: "The two times must differ.",

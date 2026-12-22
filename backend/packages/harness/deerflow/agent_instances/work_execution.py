@@ -21,6 +21,7 @@ from deerflow.persistence.agent_instances.model import AgentConversationRow, Age
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.runtime.runs.capture_io import run_capture_io
+from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
@@ -685,10 +686,13 @@ class WorkExecution:
                         # host settlement may resolve withdrawn lifecycle scope.
                         return attempt.status
                     stale = row.assignment_revision != attempt.assignment_revision or lifecycle_stale
-                    cancelled = stale or status == "interrupted" or (attempt.status == "stopping" and status != "success")
-                    attempt.status = "cancelled" if cancelled else "succeeded" if status == "success" else "failed"
+                    # A successful run can deliver an interruption notice after
+                    # an earlier report. Keep that candidate as attempt evidence.
+                    succeeded = status == "success" and getattr(record, "stop_reason", None) != MODEL_STREAM_INTERRUPTED_STOP_REASON
+                    cancelled = stale or status == "interrupted" or (attempt.status == "stopping" and not succeeded)
+                    attempt.status = "cancelled" if cancelled else "succeeded" if succeeded else "failed"
                     attempt.settled_at = datetime.now(UTC)
-                    promote = not stale and status == "success" and attempt.candidate and row.status == "open"
+                    promote = attempt.status == "succeeded" and attempt.candidate and row.status == "open"
                     if promote:
                         try:
                             # Terminal bookkeeping survives revoked rights; publishing does not.

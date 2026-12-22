@@ -189,15 +189,17 @@ export function AccountRow({
   const [message, setMessage] = useState("");
   const [done, setDone] = useState("");
   // Another administrator can be first, or the answer was lost on its way.
-  const settled = connecting
-    ? !!error && row.company?.state === "connected"
-    : !!opened && !row.company;
+  const repaired =
+    (dialog === "company" || dialog === "key") &&
+    !!error &&
+    row.company?.state === "connected";
+  const settled = repaired || (!connecting && !!opened && !row.company);
   const over = company && !busy && (!!done || settled);
   const tell = useEffectEvent(() => {
     notify(
       done ||
         fmt(
-          connecting
+          repaired
             ? copy.return.connected
             : refusal(copy, "not-connected", admin),
         ),
@@ -299,7 +301,7 @@ export function AccountRow({
         <div>
           <p>{fmt(copy.company.connectedBy, args)}</p>
           {c.account_label && <p>{fmt(copy.agent.account, args)}</p>}
-          <p>{t.settings.tools.connection.givenCount(count)}</p>
+          {count > 0 && <p>{t.settings.tools.connection.givenCount(count)}</p>}
         </div>
       )}
       {c?.state === "needs-reconnect" ? (
@@ -378,13 +380,15 @@ export function AccountRow({
       {error && !dialog && <p role="alert">{error}</p>}
     </>
   );
+  // Asked from the window, a cancelled question leads back to its button.
+  const asker = connecting ? sheet.opener : primaryAction;
   const questions = (
     <>
       {dialog === "company" && (
         <CompanyWarning
           row={row}
           introduces={introduces}
-          returnFocus={sheet.opener}
+          returnFocus={asker}
           busy={busy}
           onClose={close}
           onConfirm={start}
@@ -458,7 +462,7 @@ export function AccountRow({
           confirm={copy.key.save}
           busy={busy}
           disabled={!row.key_fields?.length}
-          returnFocus={sheet.opener}
+          returnFocus={asker}
           onClose={close}
           onConfirm={() =>
             void run(
@@ -510,12 +514,12 @@ export function AccountRow({
     </>
   );
   if (connecting) return questions;
-  const canStart = !company && !keptOnly && (!c || reconnect);
+  const canStart = !keptOnly && (company ? reconnect : !c || reconnect);
   return (
     <Dialog open onOpenChange={(open) => !open && sheet.close()}>
       <DialogContent
-        // Room for the title and the last buttons, which cover what scrolls.
-        className="scroll-pt-24! scroll-pb-20! space-y-1 [overflow-wrap:anywhere] md:max-w-[520px]"
+        // Room for the last buttons, which cover what scrolls.
+        className="scroll-pb-20! space-y-1 [overflow-wrap:anywhere] md:max-w-[520px]"
         aria-describedby={undefined}
         returnFocus={sheet.opener}
         onOpenAutoFocus={(event) => {
@@ -531,8 +535,9 @@ export function AccountRow({
           action.focus();
         }}
       >
-        <DialogHeader className="border-b pb-3">
-          <DialogTitle ref={sheetTitle} tabIndex={-1} className="line-clamp-2">
+        {/* A long name in large text is taller than the window: it scrolls. */}
+        <DialogHeader className="static! border-b pb-3">
+          <DialogTitle ref={sheetTitle} tabIndex={-1}>
             {row.name}
           </DialogTitle>
         </DialogHeader>
@@ -564,10 +569,15 @@ export function AccountRow({
               }
               onClick={() => {
                 setMessage("");
-                start();
+                // The company's is asked about first, as from its row.
+                if (!company) start();
+                else {
+                  setError("");
+                  setDialog(method === "key" ? "key" : "company");
+                }
               }}
             >
-              {busy
+              {busy && !company
                 ? fmt(copy.sheets.opening)
                 : c
                   ? copy.reconnect

@@ -18,8 +18,8 @@ def due_date(now, settings, zone):
         start, end = settings.quiet_start_minute, settings.quiet_end_minute
         if start > end and minute >= start:
             day, minute = day - timedelta(days=1), end
-        else:
-            minute = max(minute, end)
+        elif minute < end and (start > end or minute >= start):
+            minute = end
     return day.isoformat() if local.hour * 60 + local.minute >= minute else None
 
 

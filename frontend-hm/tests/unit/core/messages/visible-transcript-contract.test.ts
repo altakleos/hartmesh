@@ -40,6 +40,20 @@ describe("visible transcript contract", () => {
     expect([...INTERNAL_MARKER_TAGS]).toEqual(CONTRACT.internal_marker_tags);
   });
 
+  it("no partial reply shows private text", () => {
+    const contents = CONTRACT.cases
+      .map(({ message }) => message.content)
+      .filter((content) => typeof content === "string")
+      .filter((content) => content.includes("PRIVATE"));
+    expect(contents.length).toBeGreaterThan(5);
+    for (const content of contents) {
+      for (let end = 0; end <= content.length; end++) {
+        const message: Message = { type: "ai", content: content.slice(0, end) };
+        expect(extractContentFromMessage(message)).not.toContain("PRIVATE");
+      }
+    }
+  });
+
   for (const testCase of CONTRACT.cases) {
     it(testCase.name, () => {
       const { message } = testCase;

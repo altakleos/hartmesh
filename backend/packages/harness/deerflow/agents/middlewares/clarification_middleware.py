@@ -96,6 +96,10 @@ class ClarificationMiddleware(AgentMiddleware[ClarificationMiddlewareState]):
 
     state_schema = ClarificationMiddlewareState
 
+    def __init__(self, *, suppresses_tool_calls: Callable[[AIMessage], bool] | None = None) -> None:
+        super().__init__()
+        self._suppresses_tool_calls = suppresses_tool_calls
+
     def _stable_message_id(self, tool_call_id: str, formatted_message: str, issuing_message_id: str | None = None) -> str:
         """Build a deterministic message ID so retried clarification calls replace, not append.
 
@@ -465,6 +469,10 @@ class ClarificationMiddleware(AgentMiddleware[ClarificationMiddlewareState]):
 
         sibling_calls = [tc for tc in tool_calls if tc.get("name") != ASK_CLARIFICATION_TOOL_NAME]
         if not sibling_calls:
+            return None
+        # A registered termination guard needs the original calls for its
+        # suppression record. Standalone chains still isolate the question.
+        if self._suppresses_tool_calls is not None and self._suppresses_tool_calls(last):
             return None
 
         dropped_names = [str(tc.get("name") or "unknown") for tc in sibling_calls]

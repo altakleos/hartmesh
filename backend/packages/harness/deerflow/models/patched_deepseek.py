@@ -21,7 +21,7 @@ from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_deepseek import ChatDeepSeek
 
 from deerflow.models.assistant_payload_replay import restore_assistant_payloads, restore_reasoning_content
-from deerflow.models.openai_response import OpenAIEmptyChoicesMixin
+from deerflow.models.openai_response import OpenAIEmptyChoicesMixin, OpenAIStreamTruncationMixin
 
 # Kimi K3.1 models, which supply their own sampling and take no thinking switch
 # at the address of a model provider whose entry lists them.
@@ -133,7 +133,7 @@ def _native_cache_read(usage: Any) -> int | None:
     return None
 
 
-class GuardedChatDeepSeek(OpenAIEmptyChoicesMixin, ChatDeepSeek):
+class GuardedChatDeepSeek(OpenAIEmptyChoicesMixin, OpenAIStreamTruncationMixin, ChatDeepSeek):
     """DeepSeek response guards and native prompt-cache usage normalization."""
 
     def _create_chat_result(self, response: dict | openai.BaseModel, generation_info: dict | None = None) -> ChatResult:

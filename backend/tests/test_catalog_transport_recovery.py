@@ -122,7 +122,7 @@ async def test_no_network_wait_at_boot_or_on_page_reads(monkeypatch, service, st
         await service.stop()
 
 
-@pytest.mark.parametrize("event", ["close", "disconnect"])
+@pytest.mark.parametrize("event", ["close", "disconnect", "link_disabled"])
 async def test_only_service_reconnects_catalog_socket(service, monkeypatch, event):
     from slack_sdk.socket_mode.builtin import client
 
@@ -145,9 +145,14 @@ async def test_only_service_reconnects_catalog_socket(service, monkeypatch, even
             socket._on_close(1001)
             socket._monitor_current_session()
             connection.return_value.is_active.return_value = True
-        else:
+        elif event == "disconnect":
             socket.enqueue_message('{"type":"disconnect"}')
             socket.process_message()
+        else:
+            # The SDK's own receive path, which is where the reason can be read.
+            socket._on_message('{"type":"disconnect","reason":"link_disabled"}')
+            socket.process_message()
+            assert service.not_running_reason("slack") == "link-disabled"
         issue.assert_not_called()
         assert not channel.is_running
         async with asyncio.timeout(5):

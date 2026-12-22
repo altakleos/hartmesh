@@ -30,18 +30,21 @@ import {
 import { DialogHistory } from "@/components/ui/dialog-history";
 import { useAIModelsAttention } from "@/core/ai-models/hooks";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { useStartingApps } from "@/core/channels/hooks";
 import { fill } from "@/core/connections/presentation";
 import {
   useAgentInstances,
   useDeveloperSurfacesVisible,
   useWorkspacePresentation,
 } from "@/core/features";
-import { useCustomerAdministration } from "@/core/features/hooks";
+import { useCustomerAdministration, useTelegram } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { useNotification } from "@/core/notification/hooks";
+import { useTelegramBots } from "@/core/telegram-bots/hooks";
+import { telegramPaused } from "@/core/telegram-bots/rows";
 import { cn } from "@/lib/utils";
 
-import { accountCount, channelHeading } from "../channels/labels";
+import { accountSummary, channelHeading } from "../channels/labels";
 import { ChannelMark } from "../channels/parts";
 import { useAttention } from "../use-attention";
 
@@ -204,13 +207,23 @@ export function SettingsDialog({
   const agents = useAgentInstances();
   const notification = useNotification();
   const needs = useAttention();
-  const rowValues = useSettingsRowValues(notification, needs.bots);
+  const telegram = useTelegram();
+  const bots = useTelegramBots();
+  const { isStarting } = useStartingApps();
+  const rowValues = useSettingsRowValues(
+    notification,
+    needs.bots,
+    needs.connections,
+  );
   const copy = t.settings.navigation;
   const labels = t.settings.sections;
   const { telegramOnly } = channels;
   const channelLabel = telegramOnly
     ? t.telegramBots.sectionLabel
     : labels.channels;
+  const ownBots = channels.telegramKnown ? (bots.data?.bots ?? []) : [];
+  const botsReady =
+    telegram.enabled && telegram.bots === "ready" && !telegramPaused(telegram);
   // A bot count or status says nothing about other personal channel bindings.
   const values = telegramOnly
     ? rowValues
@@ -219,7 +232,19 @@ export function SettingsDialog({
         channels:
           needs.channels ??
           (channels.shared && !channels.loading && !channels.error
-            ? accountCount(channels.count, locale === "zh-CN")
+            ? accountSummary(channels.groups, locale, isStarting, {
+                managed: channels.telegramKnown,
+                ready: botsReady,
+                connected: ownBots.filter((bot) => bot.state === "connected")
+                  .length,
+                waiting:
+                  botsReady &&
+                  ownBots.some((bot) => bot.state === "waiting_connect")
+                    ? copy.telegramWaiting
+                    : undefined,
+                unread:
+                  telegram.unread || (channels.telegramKnown && !bots.data),
+              })
             : undefined),
       };
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -323,8 +348,10 @@ export function SettingsDialog({
               ? t.aiModels.noModel.button
               : t.aiModels.lead[aiLayer]
       : undefined;
+  // A page of one of the company's apps carries that app's picture.
+  const path = sub?.split("/");
   const channel =
-    sub?.split("/")[0] ??
+    (path?.[2] ? path[1] : path?.[0]) ??
     (active === "channels" && telegramOnly ? "telegram" : undefined);
   const channelProvider = channel
     ? channels.groups.get(channel)?.provider
@@ -414,7 +441,8 @@ export function SettingsDialog({
                       className={cn(
                         "block text-xs",
                         // The names of what to check are read whole.
-                        id === "channels" && needs.channels
+                        (id === "channels" && needs.channels) ||
+                          (id === "connections" && needs.connections)
                           ? "text-warn [overflow-wrap:anywhere]"
                           : id === "aiModels" && attention
                             ? "text-warn truncate"
@@ -490,9 +518,12 @@ export function SettingsDialog({
               <ArrowLeftIcon />
             </Button>
           )}
-          {!desktop && !showList && channelMark}
+          {!desktop && !showList && !path?.[1] && channelMark}
           {/* The step moves under a title that needs the whole line. */}
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
+            {/* An app's long title takes the line under its picture rather than
+                break inside a word. */}
+            {!desktop && path?.[1] && channelMark}
             {/* On phones, the active model view takes over the dialog heading. */}
             <DialogTitle
               ref={titleRef}
@@ -501,6 +532,10 @@ export function SettingsDialog({
               className={cn(
                 "min-w-0 flex-auto focus:outline-none",
                 aiLayer && !desktop ? "[overflow-wrap:anywhere]" : "truncate",
+                // An app's page has a long title: it breaks between words.
+                path?.[1] &&
+                  !desktop &&
+                  "basis-[7em] [overflow-wrap:break-word] break-keep whitespace-normal",
               )}
             >
               {aiModels && !desktop && !showList ? (
@@ -584,24 +619,19 @@ export function SettingsDialog({
                     {active === "memory" && <MemorySettingsPage />}
                     {active === "connections" && <ConnectionsSettingsPage />}
                     {active === "subagents" && <SubagentSettingsPage />}
-                    {active === "skills" && (
-                      <SkillSettingsPage
-                        onClose={() => dialogProps.onOpenChange?.(false)}
-                      />
-                    )}
+                    {active === "skills" && <SkillSettingsPage />}
                     {active === "notification" && (
                       <NotificationSettingsPage notification={notification} />
                     )}
-                    {active === "customAgents" && (
-                      <CustomAgentsSettingsPage
-                        onClose={() => dialogProps.onOpenChange?.(false)}
-                      />
-                    )}
+                    {active === "customAgents" && <CustomAgentsSettingsPage />}
                     {active === "channels" && (
                       <ChannelsSettingsPage
                         {...channels}
                         app={sub}
                         telegramSummary={rowValues.channels}
+                        telegramWarns={
+                          needs.bots > 0 && !telegramPaused(telegram)
+                        }
                         focusTitle={() =>
                           (desktop ? innerRef : titleRef).current?.focus({
                             preventScroll: true,

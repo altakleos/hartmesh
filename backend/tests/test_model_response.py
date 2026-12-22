@@ -2,7 +2,7 @@
 
 from langchain_core.messages import AIMessage
 
-from deerflow.agents.middlewares.model_response import has_visible_content
+from deerflow.agents.middlewares.model_response import append_visible_text, has_visible_content
 
 
 def test_has_visible_content_reads_plain_string_content() -> None:
@@ -36,3 +36,9 @@ def test_has_visible_content_keeps_visible_text_around_an_unhashable_block_type(
 def test_has_visible_content_skips_unhashable_block_types_without_other_text() -> None:
     message = AIMessage(content=[{"type": {}, "text": "ignored"}])
     assert has_visible_content(message) is False
+
+
+def test_appending_a_notice_only_closes_unfinished_inline_reasoning() -> None:
+    for content in ("Read `<think>` literally.", "<think>done</think>Answer.", "Answer."):
+        assert append_visible_text(AIMessage(content=content), "Notice.") == content + "\n\nNotice."
+    assert append_visible_text(AIMessage(content="Answer.<think>pending"), "Notice.") == "Answer.<think>pending</think>\n\nNotice."

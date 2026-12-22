@@ -1,5 +1,8 @@
 import type { SynthDetail, SynthView } from "@/core/agent-instances/synths";
-import type { TelegramFeature } from "@/core/features/api";
+import type {
+  AgentInstancesFeature,
+  TelegramFeature,
+} from "@/core/features/api";
 
 import type { Bot, Connect } from "./api";
 import type { TelegramKey, TelegramReader, TelegramValues } from "./text";
@@ -17,6 +20,8 @@ export interface RowInput {
   replaced?: boolean;
   instance?: SynthView | null;
   execution?: SynthDetail["execution"];
+  /** Telegram is switched off for this synth. */
+  offByPolicy?: boolean;
 }
 
 export interface RowLine {
@@ -207,6 +212,16 @@ function connectedRow(
   return view(29, ["state.connected"], ["action.open"], values);
 }
 
+/** Whether this synth can work: an outage of all of them comes first. */
+export function synthExecution(
+  feature: Pick<AgentInstancesFeature, "execution" | "reason">,
+  own: SynthDetail["execution"] | undefined,
+): SynthDetail["execution"] | undefined {
+  return feature.execution === "unavailable"
+    ? { execution: "unavailable", reason: feature.reason }
+    : own;
+}
+
 /** What a target's row shows: the first row of the design's table that matches. */
 export function rowOf(input: RowInput): RowView {
   const { bot, feature, name, reader } = input;
@@ -216,7 +231,10 @@ export function rowOf(input: RowInput): RowView {
     telegramName: bot?.connected_as ?? "",
   };
   if (bot === null) {
-    return view(2, ["state.none"], ["action.connect"], values);
+    // Its owner reaches the choice that stops Connect.
+    const own = input.offByPolicy && input.instance?.access === "owner";
+    const button = own ? "action.changePolicy" : "action.connect";
+    return view(2, ["state.none"], [button], values);
   }
   const unreadable =
     feature.reason !== null && UNREADABLE_SECRET.has(feature.reason);

@@ -11,6 +11,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,13 +32,31 @@ from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_INT
 from app.gateway.deps import is_admin_user, require_admin_user
 from app.gateway.persistent_writes import run_drained_write
 from deerflow.config.channel_connections_config import ChannelConnectionsConfig
+from deerflow.config.channel_guide import ChannelGuide
 from deerflow.config.deployment_config import multi_instance_declaration
+from deerflow.mcp.service_catalog import LocalizedText
 from deerflow.persistence.channel_connections import ChannelConnectionRepository
 from deerflow.persistence.channel_runtime_configs import switches
 from deerflow.persistence.engine import get_session_factory
 from deerflow.utils.file_io import await_drained
 
-router = APIRouter(prefix="/api/channels", tags=["channel-connections"])
+
+class ChannelRoute(APIRoute):
+    """Default request-validation responses echo the body, which may hold keys."""
+
+    def get_route_handler(self):
+        original = super().get_route_handler()
+
+        async def handler(request: Request):
+            try:
+                return await original(request)
+            except RequestValidationError:
+                raise HTTPException(422, "Invalid channel settings.") from None
+
+        return handler
+
+
+router = APIRouter(prefix="/api/channels", tags=["channel-connections"], route_class=ChannelRoute)
 logger = logging.getLogger(__name__)
 
 _STATE_TTL_SECONDS = 600
@@ -71,6 +91,9 @@ class ChannelProviderResponse(BaseModel):
     bot_name: str | None = None
     requires_connection: bool = True
     unavailable_reason: str | None = None
+    # Why a set-up app is not running, as a code of the guide's ``refusals``.
+    # Administrators only; absent when not known for certain.
+    reason: str | None = None
     auth_mode: str
     connection_status: str
     credential_fields: list[ChannelCredentialFieldResponse] = Field(default_factory=list)
@@ -79,11 +102,18 @@ class ChannelProviderResponse(BaseModel):
     # implements proactive push); Settings labels each provider card with it.
     proactive_notifications: bool = False
     proactive_group_notifications: bool = False
+    # From the pack. Only an administrator receives ``guide``; whoever can connect
+    # receives ``open`` and ``find``. Absent when not known.
+    guide: ChannelGuide | None = None
+    open: str | None = None
+    find: LocalizedText | None = None
 
 
 class ChannelProvidersResponse(BaseModel):
     enabled: bool
     providers: list[ChannelProviderResponse]
+    # Some app has no keys yet, and so is missing from a person's list.
+    not_set_up: bool = False
 
 
 class ChannelConnectionResponse(BaseModel):
@@ -532,6 +562,78 @@ def _provider_response(
     )
 
 
+def _add_guide(item: ChannelProviderResponse, config: ChannelConnectionsConfig, *, admin: bool = True) -> None:
+    catalog = config._catalog
+    if not catalog or item.provider not in catalog.offered or item.provider not in catalog.guides:
+        return
+    from app.channels.brand import channel_product, channel_provider
+    from app.channels.service import get_channel_service
+
+    service = get_channel_service()
+    channel = service.get_channel(item.provider) if service and hasattr(service, "get_channel") else None
+    product = channel_product()
+    # Until the service has named the bot it goes by the product's name.
+    bot = getattr(channel, "bot_name", None)
+    values = {"product": product, "app": item.display_name, "provider": channel_provider(), "bot": bot if isinstance(bot, str) and bot else product}
+    if admin:
+        item.guide = catalog.guides[item.provider].render(values)
+    if item.connectable:
+        learned = getattr(channel, "link_values", None)
+        if url := catalog.open_link(item.provider, learned if isinstance(learned, dict) else {}):
+            item.open = url
+        if find := catalog.find_text(item.provider, values):
+            item.find = find
+
+
+# The field a refusal reason is about.
+_REASON_FIELDS = {"bot-token-refused": "bot_token", "app-token-refused": "app_token", "app-token-scope": "app_token"}
+
+
+def _key_fault(code: str, fields: list[str], message: str) -> HTTPException:
+    return HTTPException(status_code=400, detail={"code": code, "message": message, "params": {"fields": fields}})
+
+
+def _start_failed(provider: str) -> str:
+    return f"Failed to start {_PROVIDER_META[provider]['display_name']} channel. Check the values and try again."
+
+
+def _check_pasted_keys(config: ChannelConnectionsConfig, provider: str, values: dict[str, str], existing: dict[str, Any]) -> None:
+    """Refuse keys that cannot be right, where the guide says how each begins.
+
+    Nothing is sent to the service, and the answer names fields, never a value.
+    """
+    catalog = config._catalog
+    if not catalog or provider not in catalog.offered or provider not in catalog.guides:
+        return
+    begins = {name: key.begins for name, key in catalog.guides[provider].page.keys.items() if key.begins}
+    if not begins:
+        return
+    fields = _credential_fields(provider)
+    keys, kept = {}, set()
+    for field in fields:
+        value = str(values.get(field.name) or "").strip()
+        stored = str(existing.get(field.name) or "").strip()
+        if field.type == "password" and value == _MASKED_CREDENTIAL_VALUE and stored:
+            value = stored
+            kept.add(field.name)
+        elif field.type != "password" and value == stored:
+            kept.add(field.name)  # Shown filled in, and left as it was.
+        keys[field.name] = value
+    if empty := [field.name for field in fields if field.required and not keys[field.name]]:
+        labels = ", ".join(field.label for field in fields if field.name in empty)
+        raise _key_fault("keys-missing", empty, f"Missing required channel configuration: {labels}")
+    # A key that is kept was accepted before; only what was pasted is judged.
+    wrong = [name for name in keys if name in begins and name not in kept and not keys[name].startswith(begins[name])]
+    if not wrong:
+        return
+    looks = {name: next((other for other in begins if other != name and keys[name].startswith(begins[other])), None) for name in wrong}
+    if len(wrong) == 2 and [looks[name] for name in wrong] == wrong[::-1] and keys[wrong[0]] != keys[wrong[1]]:
+        raise _key_fault("keys-swapped", wrong, _start_failed(provider))
+    if repeated := [name for name in wrong if looks[name] and keys[looks[name]] == keys[name]]:
+        raise _key_fault("key-repeated", repeated, _start_failed(provider))
+    raise _key_fault("key-wrong", wrong, _start_failed(provider))
+
+
 def _required_runtime_values(
     provider: str,
     values: dict[str, str],
@@ -542,13 +644,12 @@ def _required_runtime_values(
     missing: list[str] = []
     existing_config = existing_config or {}
     for field in fields:
-        raw_value = values.get(field.name, "")
-        if field.type == "password" and raw_value == _MASKED_CREDENTIAL_VALUE:
+        value = str(values.get(field.name) or "").strip()
+        if field.type == "password" and value == _MASKED_CREDENTIAL_VALUE:
             existing_value = str(existing_config.get(field.name) or "").strip()
             if existing_value:
                 cleaned[field.name] = existing_value
                 continue
-        value = raw_value.strip() if isinstance(raw_value, str) else str(raw_value or "").strip()
         if field.required and not value:
             missing.append(field.label)
         cleaned[field.name] = value
@@ -568,11 +669,12 @@ async def _change_runtime_channel(
     """Apply the change and commit it before releasing the provider lifecycle lock."""
     from app.channels.service import get_channel_service
 
-    live: dict[str, Any] | None = None
+    stored = False
 
     async def persist() -> None:
-        nonlocal live
-        live = await _commit_runtime_channel_config(request, provider, runtime_config, removal_repo=removal_repo, new_keys=new_keys)
+        nonlocal stored
+        await _commit_runtime_channel_config(request, provider, runtime_config, removal_repo=removal_repo, new_keys=new_keys)
+        stored = True
 
     service = get_channel_service()
     if service is None:
@@ -581,17 +683,25 @@ async def _change_runtime_channel(
         if not await service.remove_channel(provider, persist=persist):
             raise HTTPException(status_code=400, detail=f"Failed to stop {_PROVIDER_META[provider]['display_name']} channel. Try again.")
     else:
-        from app.channels.base import ChannelUnavailable
+        from app.channels.base import ChannelNoConnection, ChannelRefused, ChannelUnavailable
 
         try:
             options = {"new_keys": True} if new_keys else {}
             if not await service.configure_channel(provider, runtime_config, persist=persist, **options):
-                raise HTTPException(status_code=400, detail=f"Failed to start {_PROVIDER_META[provider]['display_name']} channel. Check the values and try again.")
+                raise HTTPException(status_code=400, detail=_start_failed(provider))
+        except ChannelRefused as exc:
+            field = _REASON_FIELDS.get(exc.reason)
+            raise _key_fault(exc.reason, [field] if field else [], _start_failed(provider)) from None
+        except ChannelNoConnection:
+            raise _key_fault("no-connection", [], _start_failed(provider)) from None
         except ChannelUnavailable:
             raise HTTPException(status_code=424, detail="Chat service unavailable during setup.") from None
-    if live is None:
+    if not stored:
         raise RuntimeError("Channel service did not persist the runtime change")
-    return live
+    # Read back, so the response also reflects sibling providers saved meanwhile
+    # (on this or another instance). Only after the service has taken the change:
+    # a read that fails must not stop an app whose keys are already stored.
+    return await _get_channels_config(request)
 
 
 @router.get("/{provider:path}/picture")
@@ -652,10 +762,12 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
         enabled_providers = [name for name in dict.fromkeys([*catalogue.days, *_PROVIDER_META]) if name in visible and name in _PROVIDER_META]
     states = await switches.current(repo.session_factory) if catalogue and repo else {}
     providers: list[ChannelProviderResponse] = []
+    not_set_up = False
     for provider in enabled_providers:
         item = _provider_response(config, channels_config, provider, _PROVIDER_META[provider], binding_statuses.get(provider, ()))
         if catalogue:
             if not admin and not item.configured and provider not in ours:
+                not_set_up = not_set_up or item.enabled
                 continue
             state = states.get(provider)
             item.switched_on = item.configured and (state is None or state.switched_on)
@@ -672,12 +784,26 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
                 item.configured = provider in saved
             if admin:
                 item.unverified = provider in catalogue.offered and not catalogue.days[provider]
+        _add_guide(item, config, admin=admin)
+        if admin and item.configured and item.switched_on and not item.running:
+            _add_reason(item)
         if admin:
             item.connected_count = counts.get(provider, 0)
         else:
-            item = ChannelProviderResponse.model_validate(item.model_dump(exclude={"credential_values", "credential_fields", "unavailable_reason", "connected_count", "unverified", "switched_by", "switched_at"}))
+            hidden = {"reason", "credential_values", "credential_fields", "unavailable_reason", "connected_count", "unverified", "switched_by", "switched_at", "guide"}
+            hidden.update(name for name in ("open", "find") if getattr(item, name) is None)
+            item = ChannelProviderResponse.model_validate(item.model_dump(exclude=hidden))
         providers.append(item)
-    return ChannelProvidersResponse(enabled=config.enabled, providers=providers)
+    return ChannelProvidersResponse(enabled=config.enabled, providers=providers, **({"not_set_up": True} if not_set_up else {}))
+
+
+def _add_reason(item: ChannelProviderResponse) -> None:
+    from app.channels.service import get_channel_service
+
+    ask = getattr(get_channel_service(), "not_running_reason", None)
+    reason = ask(item.provider) if ask else None
+    if isinstance(reason, str):
+        item.reason = reason
 
 
 def _describe_pause(item: ChannelProviderResponse) -> None:
@@ -704,8 +830,10 @@ async def switch_channel(provider: str, body: ChannelSwitchRequest, request: Req
 
     async def apply():
         try:
-            configured = _runtime_channel_configured(provider, await _get_channels_config(request))
-            state = await switches.set_switch(repo.session_factory, provider, body.switched_on, str(actor.id), configured=configured)
+            # A stored row whose key was replaced holds nothing usable.
+            if not _runtime_channel_configured(provider, await _get_channels_config(request)):
+                raise switches.MissingConfiguration
+            state = await switches.set_switch(repo.session_factory, provider, body.switched_on, str(actor.id), configured=True)
         except switches.MissingConfiguration:
             raise HTTPException(409, "Set up this channel before changing its availability.") from None
         if service := get_channel_service():
@@ -788,6 +916,7 @@ async def _disconnect_channel_provider_runtime(provider: str, request: Request) 
     result = _provider_response(config, live_channels_config, provider, _PROVIDER_META[provider])
     if config._catalog:
         result.switched_on = False
+    _add_guide(result, config)
     return result
 
 
@@ -903,6 +1032,7 @@ async def _configure_channel_provider_runtime(provider: str, body: ChannelRuntim
     channels_config = await _get_channels_config(request)
     existing = channels_config.get(provider)
     runtime_config = dict(existing) if isinstance(existing, dict) else {}
+    _check_pasted_keys(config, provider, body.values, runtime_config)
     values = _required_runtime_values(provider, body.values, runtime_config)
     runtime_config["enabled"] = True
 
@@ -926,15 +1056,15 @@ async def _commit_runtime_channel_config(
     *,
     removal_repo: ChannelConnectionRepository | None = None,
     new_keys: Callable[[], Awaitable[None]] | None = None,
-) -> dict[str, Any]:
-    """Persist one runtime config change, owned across cancellation, and return the config as now stored.
+) -> None:
+    """Persist one runtime config change, owned across cancellation.
 
     The write bumps the provider's version in a database store, which is how
     the instance holding the provider's leader lease learns about it.
     ``new_keys`` stores the credentials itself, together with the switch.
     """
 
-    async def _commit() -> dict[str, Any]:
+    async def _commit() -> None:
         store = await _get_runtime_config_store(request)
         if runtime_config is None:
 
@@ -956,11 +1086,8 @@ async def _commit_runtime_channel_config(
             await new_keys()
         else:
             await run_drained_write("Save channel runtime config", store.set_provider_config, (), provider, runtime_config)
-        # Read back, so the response also reflects sibling providers saved
-        # meanwhile (on this or another instance).
-        return await _get_channels_config(request)
 
-    return await await_drained(_commit())
+    await await_drained(_commit())
 
 
 async def _new_keys_writer(request: Request, config: ChannelConnectionsConfig, provider: str, runtime_config: dict[str, Any]) -> Callable[[], Awaitable[None]] | None:
@@ -1009,6 +1136,7 @@ async def _apply_runtime_channel_config(request: Request, config: ChannelConnect
             result.switched_at = state.changed_at
             if not state.switched_on:
                 _describe_pause(result)
+    _add_guide(result, config)
     return result
 
 

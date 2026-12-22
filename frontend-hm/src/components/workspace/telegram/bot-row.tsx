@@ -52,9 +52,10 @@ import { cn } from "@/lib/utils";
 import { LowRow, type LowRowLink } from "../settings/low-row";
 
 import { BotPicture } from "./bot-picture";
-import { BELOW_TITLE, type TelegramRowDialogState, WRAPS } from "./row-dialogs";
+import { BELOW_TITLE, type TelegramRowDialogState } from "./row-dialogs";
 import { openTelegramSetup, useTelegramPageState } from "./setup-dialog-store";
 import { useTelegramConnect, useTelegramFailure } from "./use-telegram-failure";
+import { WRAPS } from "./wraps";
 
 const NAME_MAX = 64;
 const MENU_HIDDEN_ROWS = new Set([1, 5]);
@@ -119,6 +120,16 @@ export function TelegramBotRow({
     if (!link || !focusRenewedLink.current) return;
     focusRenewedLink.current = false;
     link.focus();
+  }, []);
+
+  // A synth read late can take Connect away; the focus then stays on its row.
+  const item = useRef<HTMLLIElement>(null);
+  const connectLink = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (document.activeElement === button)
+        queueMicrotask(() => item.current?.focus({ preventScroll: true }));
+    };
   }, []);
 
   const liveConnect = liveConnectOf(
@@ -238,6 +249,7 @@ export function TelegramBotRow({
       held,
       onClick: (button) => void run("action.connect", button),
       marks: { "data-telegram-connect": "" },
+      buttonRef: connectLink,
     });
 
   const kind = row.instance ? (
@@ -256,6 +268,7 @@ export function TelegramBotRow({
   return (
     <>
       <LowRow
+        ref={item}
         name={name}
         picture={target ? <BotPicture target={target} /> : undefined}
         state={

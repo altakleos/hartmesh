@@ -30,6 +30,7 @@ from typing import Any, get_args
 
 from deerflow.config.channel_connections_config import NotificationLocale
 from deerflow.persistence.scheduled_task_runs.sql import run_summary
+from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
 
 # One source of truth: the config type that ``/preferences`` also accepts.
 NOTIFICATION_LOCALES: tuple[str, ...] = get_args(NotificationLocale)
@@ -134,6 +135,7 @@ _GOAL_REASON_TEXT: dict[str, dict[str, str]] = {
         "no_progress_detected": "no progress was made between turns",
         "token_capped": "the token budget was reached",
         "loop_capped": "repeated tool calls reached the safety limit",
+        "model_stream_interrupted": "the reply was interrupted and its planned actions did not run",
         "recursion_capped": "the run reached its step limit",
         "no_durable_end_of_turn": "no final reply was saved",
         "thread_changed_after_evaluation": "the conversation changed during the goal check",
@@ -153,6 +155,7 @@ _GOAL_REASON_TEXT: dict[str, dict[str, str]] = {
         "no_progress_detected": "多轮之间没有进展",
         "token_capped": "已达到 token 预算",
         "loop_capped": "重复工具调用触发了安全停止",
+        "model_stream_interrupted": "回复中断了，回复中计划的操作没有执行",
         "recursion_capped": "运行达到了步数上限",
         "no_durable_end_of_turn": "没有保存最终回复",
         "thread_changed_after_evaluation": "目标检查期间对话发生了变化",
@@ -268,6 +271,11 @@ def _run_status(delivery: dict[str, Any]) -> str | None:
 
 def wants_result_summary(delivery: dict[str, Any]) -> bool:
     """Whether the notice carries a result line, so the worker resolves the run's reply."""
+    # A scheduled Goal miss can also be folded into a pause or finish.
+    # Its interrupted reply may have left only a preamble in last_ai_message.
+    payload = _payload(delivery)
+    if (payload.get("latest_reason_code") or payload.get("reason_code")) == MODEL_STREAM_INTERRUPTED_STOP_REASON:
+        return False
     return bool(delivery.get("run_id")) and delivery.get("event") in _SUMMARY_EVENTS and _run_status(delivery) in _SUMMARY_RUN_STATUSES
 
 

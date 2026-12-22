@@ -728,6 +728,32 @@ describe("conversation reconnect cards", () => {
     expect(mock.start).not.toHaveBeenCalled();
     expect(screen.queryByText(/Forged name/)).toBeNull();
   });
+  it("frees Cancel after a refused sign-in while the list is still being read", async () => {
+    mock.role = "admin";
+    mock.load.mockResolvedValue(
+      catalog([
+        {
+          ...sampleMail,
+          company: {
+            ...c,
+            state: "needs-reconnect",
+            state_reason: "token-refused",
+          },
+        },
+      ]),
+    );
+    mount(<ReconnectCards cards={[{ ...card, service_id: "sample-mail" }]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Reconnect" }));
+    mock.start.mockRejectedValue(new Error("refused"));
+    mock.load.mockReturnValue(new Promise(() => undefined));
+    const question = within(screen.getByRole("dialog"));
+    fireEvent.click(question.getByRole("button", { name: /Continue/ }));
+    await question.findByRole("alert");
+    const cancel = question.getByRole<HTMLButtonElement>("button", {
+      name: "Cancel",
+    });
+    await waitFor(() => expect(cancel.disabled).toBe(false));
+  });
   it("does not load or display another person's private card", () => {
     mount(
       <ReconnectCards

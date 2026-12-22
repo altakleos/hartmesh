@@ -120,7 +120,20 @@ function Page({ id, role }: { id: string; role: string }) {
   const failed = q.isError && (
     <div role="alert">
       {copy.loadFailed}{" "}
-      <Button variant="outline" onClick={() => void q.refetch()}>
+      <Button
+        variant="outline"
+        onClick={({ currentTarget: button }) => {
+          const list = button.closest('[role="dialog"]');
+          void q.refetch().then(({ isError }) => {
+            // The button goes with the message, and would take the focus along.
+            const held = [button, list, document.body];
+            if (!isError && held.includes(document.activeElement))
+              list
+                ?.querySelector<HTMLElement>('[data-slot="dialog-title"]')
+                ?.focus({ preventScroll: true });
+          });
+        }}
+      >
         {copy.retry}
       </Button>
     </div>
@@ -288,6 +301,13 @@ function Catalogue({
       (s.company?.state === "connected" ||
         s.company?.state === "needs-reconnect"),
   );
+  // What the dot at the account name counts for a set-up: a refused one.
+  const toRepair = ordered
+    .filter(
+      (row) => row.status === "being-set-up" && row.setup?.state === "refused",
+    )
+    .map((row) => row.name)
+    .sort();
   const company = serviceGroups(
     ordered,
     "company",
@@ -296,9 +316,9 @@ function Catalogue({
   const switchedOn = ordered.filter(
     (row) => row.status === "on" || row.status === "being-set-up",
   ).length;
-  const connected = company.filter(
-    (row) => row.company?.state === "connected",
-  ).length;
+  const held = company.flatMap((row) => row.company?.state ?? []);
+  const connected = held.filter((state) => state === "connected").length;
+  const broken = held.filter((state) => state === "needs-reconnect").length;
   const shown = new Set(
     [...own, ...available, ...readonlyCompany].map((item) => item.service_id),
   );
@@ -393,12 +413,18 @@ function Catalogue({
     );
   }
 
-  function groupButton(key: Group, label: string, detail?: string) {
+  function groupButton(
+    key: Group,
+    label: string,
+    detail?: string,
+    warning = false,
+  ) {
     return (
       <li>
         <NavigationRow
           label={label}
           detail={detail}
+          warning={warning}
           buttonRef={key === "company" ? companyButton : undefined}
           onClick={(element) => {
             openedBy.current = element;
@@ -414,9 +440,12 @@ function Catalogue({
       ? groupButton(
           "company",
           copy.company.heading,
-          connected
-            ? fmt(copy.sheets.connected, { n: connected })
-            : copy.sheets.none,
+          broken
+            ? t.settings.navigation.reconnect(broken)
+            : held.length
+              ? fmt(copy.sheets.connected, { n: connected })
+              : copy.sheets.none,
+          broken > 0,
         )
       : null,
     admin &&
@@ -427,12 +456,17 @@ function Catalogue({
           copy.services.heading,
           issue
             ? copy.services.noneAvailable
-            : switchedOn
-              ? fmt(copy.sheets.switchedOn, {
-                  n: switchedOn,
-                  m: ordered.length,
-                })
-              : copy.sheets.noneSwitchedOn,
+            : toRepair.length
+              ? t.workspace.toCheck(
+                  new Intl.ListFormat(locale).format(toRepair),
+                )
+              : switchedOn
+                ? fmt(copy.sheets.switchedOn, {
+                    n: switchedOn,
+                    m: ordered.length,
+                  })
+                : copy.sheets.noneSwitchedOn,
+          !issue && toRepair.length > 0,
         )
       : null,
     toolSettings ? groupButton("address", copy.byAddress.heading) : null,

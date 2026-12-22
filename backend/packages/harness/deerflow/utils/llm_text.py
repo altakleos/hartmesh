@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 # A word boundary also accepts punctuation in unrelated XML/HTML tag names.
 # Keep the exact unfinished prefix for leading-summary cleanup.
@@ -26,17 +27,6 @@ def _find_tag_end(text: str, start: int) -> int:
     return -1
 
 
-def _find_think_open(text: str, start: int) -> tuple[int, int] | None:
-    """Find the next complete opening tag without retrying its suffix at each prefix."""
-    match = _THINK_OPEN_PREFIX_RE.search(text, start)
-    if match is None:
-        return None
-    end = _find_tag_end(text, match.end())
-    if end < 0:
-        return None
-    return match.start(), end + 1
-
-
 def _is_self_closing_think_tag(text: str, start: int, end: int) -> bool:
     """Recognize a terminal slash only when it is outside quoted attributes."""
     if text[end - 2] != "/":
@@ -51,19 +41,56 @@ def _is_self_closing_think_tag(text: str, start: int, end: int) -> bool:
     return not quote
 
 
+def ends_quoted_pair(text: str, start: int, closing: int, end: int) -> bool:
+    """Whether a closing tag ends a `<think>...</think>` example in inline code.
+
+    Reasoning can quote the whole pair. Its closing tag must not release the
+    private text after it. ``start`` is where the reasoning begins.
+    """
+    if text[end : end + 1] != "`":
+        return False
+    quote = text.rfind("`", start, closing)
+    body = text[quote + 1 : closing]
+    return quote >= 0 and body[:7].lower() == "<think>" and "\n" not in body and "\r" not in body
+
+
 def _find_think_close(text: str, start: int) -> tuple[int, int] | None:
     """Find the first closing tag, allowing whitespace before its final ``>``."""
+    opening = start
     while match := _THINK_CLOSE_PREFIX_RE.search(text, start):
         end = match.end()
         while end < len(text) and text[end].isspace():
             end += 1
-        if end < len(text) and text[end] == ">":
+        if end < len(text) and text[end] == ">" and not ends_quoted_pair(text, opening, match.start(), end + 1):
             return match.start(), end + 1
         start = match.end()
     return None
 
 
-def strip_think_blocks(text: str, *, truncate_unclosed: bool = True) -> str:
+def reasoning_spans(text: str, *, transcript: bool, truncate_unclosed: bool = True) -> Iterator[tuple[int, int]]:
+    """Locate reasoning in a single scan, including tags split across text deltas."""
+    start = 0
+    while match := _THINK_OPEN_PREFIX_RE.search(text, start):
+        if transcript and match.start() and text[match.start() - 1] == "`":
+            start = match.end()
+            continue
+        end = _find_tag_end(text, match.end())
+        if end < 0:
+            if transcript and truncate_unclosed:
+                yield match.start(), len(text)
+            return
+        start = end + 1
+        if not _is_self_closing_think_tag(text, match.start(), start):
+            closing = _find_think_close(text, start)
+            if closing is None:
+                if truncate_unclosed:
+                    yield match.start(), len(text)
+                return
+            start = closing[1]
+        yield match.start(), start
+
+
+def strip_think_blocks(text: str, *, truncate_unclosed: bool = True, transcript: bool = False) -> str:
     """Remove inline reasoning ``<think>`` blocks from a model response.
 
     Complete ``<think>...</think>`` blocks are always removed. Self-closing
@@ -75,21 +102,15 @@ def strip_think_blocks(text: str, *, truncate_unclosed: bool = True) -> str:
     ``<think>`` substring in their output (e.g. the input polisher rewriting a
     draft that mentions the tag) pass ``truncate_unclosed=False`` so the tag is
     preserved instead of silently discarding the rest of the text.
+
+    For transcript evidence also suppress a truncated opening tag, but keep a
+    literal example immediately after a backtick, as the page does.
     """
     parts: list[str] = []
     start = 0
-    while (opening := _find_think_open(text, start)) is not None:
-        if _is_self_closing_think_tag(text, *opening):
-            parts.append(text[start : opening[0]])
-            start = opening[1]
-            continue
-        closing = _find_think_close(text, opening[1])
-        if closing is None:
-            if truncate_unclosed:
-                return ("".join(parts) + text[start : opening[0]]).strip()
-            break
-        parts.append(text[start : opening[0]])
-        start = closing[1]
+    for left, right in reasoning_spans(text, transcript=transcript, truncate_unclosed=truncate_unclosed):
+        parts.append(text[start:left])
+        start = right
     parts.append(text[start:])
     return "".join(parts).strip()
 
@@ -105,7 +126,7 @@ def strip_leading_think_blocks(text: str) -> str:
     start = 0
     while True:
         whitespace_start = start
-        while start < len(text) and text[start].isspace():
+        while start < len(text) and (text[start].isspace() or text[start] == "\ufeff"):
             start += 1
         newline = text.rfind("\n", whitespace_start, start)
         indent = text[max(newline + 1, whitespace_start) : start]

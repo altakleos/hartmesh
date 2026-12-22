@@ -165,9 +165,12 @@ jobs:
           git archive "$commit:deploy/compose" | sudo tar -x -C "$REHEARSAL_OLDER_DIR"
           sudo find "$REHEARSAL_OLDER_DIR" -type d -exec chmod 0755 {} +
           sudo find "$REHEARSAL_OLDER_DIR" -type f -exec chmod 0644 {} +
+          # Which files count as an image's build inputs can change. The older release is checked by its own list.
+          older_rules=$(mktemp -d)
+          git archive "$commit" scripts | tar -x -C "$older_rules"
           for component in backend frontend; do
             image=$(grep -Ex "ghcr\.io/altakleos/hartmesh-${component}@sha256:[0-9a-f]{64}" "$REHEARSAL_OLDER_DIR/images.txt")
-            python3 scripts/release_artifacts.py verify-candidate --repository "$GITHUB_REPOSITORY" \
+            python3 "$older_rules/scripts/release_artifacts.py" verify-candidate --repository "$GITHUB_REPOSITORY" \
               --component "$component" --version "${REHEARSAL_FROM_RELEASE#v}" --image "$image" --revision "$commit"
             echo "$component $image" >> "$EVIDENCE/older-images.txt"
           done
@@ -178,14 +181,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # The candidate pair must come from one commit whose build inputs match the candidate commit's.
-          # The rehearsal itself may come from a later commit that corrected it.
+          # The rehearsal itself may come from a later commit that corrected it, so the candidate's commit says
+          # which files are build inputs; the checks are the dispatched commit's.
           candidate="${REHEARSAL_CANDIDATE_COMMIT:-$GITHUB_SHA}"
           git cat-file -e "$candidate^{commit}" 2>/dev/null || git fetch --no-tags origin "$candidate"
           version=$(git show "$candidate:frontend-hm/package.json" | jq -r .version)
           for component in backend frontend; do
             case "$component" in backend) image="$REHEARSAL_BACKEND_IMAGE" ;; frontend) image="$REHEARSAL_FRONTEND_IMAGE" ;; esac
             python3 scripts/release_artifacts.py verify-candidate --repository "$GITHUB_REPOSITORY" \
-              --component "$component" --version "$version" --image "$image" --revision "$candidate"
+              --component "$component" --version "$version" --image "$image" --revision "$candidate" --inputs-of-revision
             revision=$(crane config --platform linux/amd64 "$image" | jq -er '.config.Labels["org.opencontainers.image.revision"]')
             if [ "$component" = backend ]; then common="$revision"; else test "$revision" = "$common"; fi
           done

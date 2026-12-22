@@ -23,3 +23,9 @@ def test_goal_reply_text_known_zh_locale():
 def test_goal_status_text_unknown_locale_falls_back_to_default():
     """The status reply also falls back for an unsupported locale."""
     assert goal_status_text(None, None, running=False, locale="ja-JP") == "No active goal."
+
+
+def test_interrupted_tool_reply_reports_a_stopped_goal():
+    goal = {"status": "active", "objective": "Prepare the report", "last_evaluation": {"stand_down_reason": "model_stream_interrupted"}}
+    assert goal_status_text(goal, None, running=False, locale="en-US").splitlines()[-1] == "Stopped: the reply was interrupted and its planned actions did not run."
+    assert goal_status_text(goal, None, running=False, locale="zh-CN").splitlines()[-1] == "已停止：回复中断了，回复中计划的操作没有执行。"

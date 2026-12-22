@@ -160,6 +160,23 @@ function ConnectionControls({
   // The switch that was pressed, and the sentence that stands in for its row.
   const opener = useRef<HTMLButtonElement>(null);
   const farewell = useRef<HTMLParagraphElement>(null);
+  // The connection whose Details are open, and the link that opened them.
+  const [shownId, setShownId] = useState<string | null>(null);
+  const shown = items.find((row) => row.id === shownId && row.given);
+  if (shownId && !shown) setShownId(null);
+  const detailsLink = useRef<HTMLButtonElement>(null);
+  const detailsRow = useRef<HTMLElement>(null);
+  const intro = useRef<HTMLParagraphElement>(null);
+  const detailsReturn = {
+    // A connection switched off elsewhere takes the link with it, and its
+    // switch can be gone or disabled too.
+    get current() {
+      if (detailsLink.current?.isConnected) return detailsLink.current;
+      const flip =
+        detailsRow.current?.querySelector<HTMLButtonElement>('[role="switch"]');
+      return flip?.isConnected && !flip.disabled ? flip : intro.current;
+    },
+  };
   const gone = !!error && !items.some(({ id }) => id === error.id);
   useLayoutEffect(() => {
     if (gone && document.activeElement?.contains(farewell.current))
@@ -176,23 +193,60 @@ function ConnectionControls({
   const unchanged =
     !!selected && JSON.stringify(selected) === JSON.stringify(choice);
   const chosen = choice?.service_name ?? choice?.name ?? "";
-  /** What the row leaves out, for the question before it is switched on. */
-  const about = choice
-    ? [
-        choice.service_name ? "" : choice.host,
-        choice.description,
-        choice.limited
-          ? fillEntry(
-              entryText(choice.limit_note, locale === "zh-CN" ? "zh" : "en") ??
-                t.connections.limit.company,
-              { service: chosen, product: t.pages.appName },
-            )
-          : "",
-        choice.account_label && user?.system_role === "admin"
-          ? fill(t.connections.agent.account, { account: choice.account_label })
-          : "",
-      ].filter(Boolean)
-    : [];
+  const language = locale === "zh-CN" ? "zh" : "en";
+  /** What is said before a connection is switched on, and again in its Details. */
+  function terms(row: ManagedConnection) {
+    // What the row leaves out stands first.
+    const about = [
+      row.service_name ? "" : row.host,
+      row.service_name
+        ? entryText(row.service_description, language)
+        : row.description,
+      row.limited
+        ? fillEntry(
+            entryText(row.limit_note, language) ?? t.connections.limit.company,
+            { service: row.service_name ?? row.name, product: t.pages.appName },
+          )
+        : "",
+      row.account_label && user?.system_role === "admin"
+        ? fill(t.connections.agent.account, { account: row.account_label })
+        : "",
+    ].filter(Boolean);
+    return (
+      <>
+        {about.length > 0 && (
+          <div className="text-muted-foreground space-y-1 text-sm">
+            {about.map((said) => (
+              <p key={said}>{said}</p>
+            ))}
+          </div>
+        )}
+        <DialogDescription className="text-foreground text-base">
+          {copy.giveScope(instance.name)}
+        </DialogDescription>
+        <p>{copy.giveData(instance.name)}</p>
+        <p>{copy.giveAccount}</p>
+        <p>{copy.brief(instance.name)}</p>
+        {instance.sharing === "shared" && (
+          <p>{copy.members(instance.shared_count + 1, instance.name)}</p>
+        )}
+      </>
+    );
+  }
+  /** "Switched on by {person} on {date}", as far as both are known. */
+  function switchedOn(row: ManagedConnection) {
+    const date = row.given_at ? dateText(row.given_at, locale) : null;
+    const person = row.given_by ? people.get(row.given_by)?.person : null;
+    const by =
+      row.given_by && row.given_by === user?.id
+        ? t.people.youInline
+        : person?.active
+          ? person.name?.trim()
+            ? person.name.trim()
+            : person.email
+          : null;
+    return date && (by ? copy.givenBy(by, date) : copy.givenOn(date));
+  }
   async function change(row: ManagedConnection, give: boolean) {
     if (!canWrite || owner.current || (give && (!row.can_give || !unchanged)))
       return;
@@ -205,7 +259,7 @@ function ConnectionControls({
       // A read that began before the change may still bring the old rows.
       await client.cancelQueries({ queryKey: access.key });
       if (!request.signal.aborted)
-        // Who and when is for the server to say, in the read that follows.
+        // The read that follows brings the server's own time.
         client.setQueryData<ConnectionList>(
           access.key,
           (known) =>
@@ -213,7 +267,12 @@ function ConnectionControls({
               ...known,
               connections: known.connections.map((item) =>
                 isManaged(item) && item.id === row.id
-                  ? { ...item, given: give, given_by: null, given_at: null }
+                  ? {
+                      ...item,
+                      given: give,
+                      given_by: give ? (user?.id ?? null) : null,
+                      given_at: give ? new Date().toISOString() : null,
+                    }
                   : item,
               ),
             },
@@ -243,7 +302,9 @@ function ConnectionControls({
   }
   return (
     <div className="space-y-3">
-      <p>{copy.intro(instance.name)}</p>
+      <p ref={intro} tabIndex={-1}>
+        {copy.intro(instance.name)}
+      </p>
       {query.isPending && <p role="status">{t.common.loading}</p>}
       {query.isError && (
         <p role="alert">
@@ -273,22 +334,10 @@ function ConnectionControls({
               const reason =
                 row.reason &&
                 (typeof why === "function" ? why(instance.name) : why);
-              const date = row.given_at ? dateText(row.given_at, locale) : null;
-              const person = row.given_by
-                ? people.get(row.given_by)?.person
-                : null;
-              const by =
-                row.given_by && row.given_by === user?.id
-                  ? t.people.youInline
-                  : person?.active
-                    ? person.name?.trim()
-                      ? person.name.trim()
-                      : person.email
-                    : null;
               // Without a service's name, only the host tells what is reached.
               const host = row.service_name ? "" : row.host;
               const state = row.given
-                ? date && (by ? copy.givenBy(by, date) : copy.givenOn(date))
+                ? switchedOn(row)
                 : (reason ?? (host ? null : copy.off));
               return (
                 <LowRow
@@ -302,6 +351,22 @@ function ConnectionControls({
                     />
                   }
                   state={[host, state].filter(Boolean).join(" · ")}
+                  linkSubject={name}
+                  separator={locale === "zh-CN" ? "：" : ": "}
+                  links={
+                    row.given
+                      ? [
+                          {
+                            label: t.connections.sheets.details,
+                            onClick: (button) => {
+                              detailsLink.current = button;
+                              detailsRow.current = button.closest("li");
+                              setShownId(row.id);
+                            },
+                          },
+                        ]
+                      : []
+                  }
                   control={
                     <Switch
                       aria-label={name}
@@ -358,22 +423,7 @@ function ConnectionControls({
           <DialogTitle className="static!">
             {copy.giveTitle(instance.name, chosen)}
           </DialogTitle>
-          {about.length > 0 && (
-            <div className="text-muted-foreground space-y-1 text-sm">
-              {about.map((said) => (
-                <p key={said}>{said}</p>
-              ))}
-            </div>
-          )}
-          <DialogDescription className="text-foreground text-base">
-            {copy.giveScope(instance.name)}
-          </DialogDescription>
-          <p>{copy.giveData(instance.name)}</p>
-          <p>{copy.giveAccount}</p>
-          <p>{copy.brief(instance.name)}</p>
-          {instance.sharing === "shared" && (
-            <p>{copy.members(instance.shared_count + 1, instance.name)}</p>
-          )}
+          {choice && terms(choice)}
           {!unchanged && <p role="alert">{copy.changed}</p>}
           <DialogFooter>
             <Button
@@ -392,6 +442,27 @@ function ConnectionControls({
               {copy.give}
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!shown} onOpenChange={(open) => !open && setShownId(null)}>
+        <DialogContent
+          className="max-h-[85dvh] overflow-y-auto [overflow-wrap:anywhere]"
+          returnFocus={detailsReturn}
+        >
+          {shown && (
+            <>
+              <DialogTitle className="static!">
+                {shown.service_name ?? shown.name}
+              </DialogTitle>
+              {terms(shown)}
+              <p>{switchedOn(shown)}</p>
+              <DialogFooter>
+                <Button onClick={() => setShownId(null)}>
+                  {t.connections.sheets.done}
+                </Button>
+              </DialogFooter>
+            </>
+          )}
         </DialogContent>
       </Dialog>
     </div>

@@ -79,8 +79,36 @@ export async function expectLowRow(row: Locator, touch: boolean) {
   }
   expect(parts.overlap).toBeLessThanOrEqual(0);
   const control = row.getByRole("switch");
+  // To the middle first: "if needed" leaves a control under a title that stays.
+  const reach = async (target: Locator, size: number) => {
+    await target.evaluate((element) =>
+      element.scrollIntoView({ block: "center" }),
+    );
+    await expectPressableTarget(target, size);
+  };
   for (const link of await row.getByRole("button").all())
-    await expectPressableTarget(link, touch ? 44 : 24);
-  if (await control.count())
-    await expectPressableTarget(control, touch ? 44 : 36);
+    await reach(link, touch ? 44 : 24);
+  if (await control.count()) await reach(control, touch ? 44 : 36);
 }
+
+/** The letters of a row's picture: their size, and whether they are one line in it. */
+export const pictureLetters = (row: Locator) =>
+  row
+    .locator(":scope > div:first-child > div:first-child > *")
+    .evaluate((picture) => {
+      const range = document.createRange();
+      range.selectNodeContents(picture);
+      const box = picture.getBoundingClientRect();
+      const text = range.getBoundingClientRect();
+      const { fontSize, lineHeight } = getComputedStyle(picture);
+      return {
+        fontSize,
+        lineHeight,
+        lines: range.getClientRects().length,
+        inside:
+          text.left >= box.left &&
+          text.right <= box.right &&
+          text.top >= box.top &&
+          text.bottom <= box.bottom,
+      };
+    });

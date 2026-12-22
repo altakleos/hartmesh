@@ -689,6 +689,7 @@ async def _start_scheduled_task_notification_delivery(app: FastAPI, startup_conf
         from app.scheduler.notification_delivery import NotificationDeliveryWorker
         from deerflow.persistence.engine import get_session_factory
         from deerflow.persistence.run import RunRepository
+        from deerflow.persistence.scheduled_task_runs.sql import run_reply_for_summary
         from deerflow.persistence.user.im_notifications import ImNotificationPreferencesRepository
 
         run_repo = RunRepository(get_session_factory())
@@ -697,7 +698,7 @@ async def _start_scheduled_task_notification_delivery(app: FastAPI, startup_conf
             # Scoped to the outbox row's owner so a stale row
             # can never pull another user's run content.
             row = await run_repo.get(run_id, user_id=user_id)
-            return row.get("last_ai_message") if row else None
+            return run_reply_for_summary(row.get("last_ai_message"), row.get("stop_reason")) if row else None
 
         async def resolve_human_input_pending(delivery: dict[str, Any]) -> bool | None:
             payload = delivery.get("payload") or {}

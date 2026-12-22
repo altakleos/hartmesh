@@ -111,6 +111,55 @@ for (const zh of [false, true]) {
   }
 
   describe(`the company's own connections, Chinese ${zh}`, () => {
+    const broke = connection({
+      state: "needs-reconnect",
+      state_reason: "token-refused",
+    });
+    it.each<[string, (Connection | null)[], string, boolean?]>([
+      ["there is none", [null, null], say("None", "无")],
+      ["one works", [connection(), null], say("1 connected", "已连接 1 个")],
+      [
+        "one is refused",
+        [broke, null],
+        say("1 needs reconnecting", "1 个连接需要重新连接"),
+        true,
+      ],
+      [
+        "two are refused beside none that works",
+        [broke, broke],
+        say("2 need reconnecting", "2 个连接需要重新连接"),
+        true,
+      ],
+      [
+        "one is refused beside one that works",
+        [connection(), broke],
+        say("1 needs reconnecting", "1 个连接需要重新连接"),
+        true,
+      ],
+      [
+        "one is switched off",
+        [connection({ state: "switched-off" }), null],
+        say("0 connected", "已连接 0 个"),
+      ],
+    ])(
+      "says on the row of the list what there is where %s",
+      async (_, [mail, pay], line, warns = false) => {
+        mock.load.mockResolvedValue(
+          answer([
+            withCompany("sample-mail", mail ?? null),
+            withCompany("sample-pay", pay ?? null),
+          ]),
+        );
+        await mount(<ConnectionsSettingsPage />, zh);
+        const entry = await screen.findByRole("button", { name: title });
+        const said = document.getElementById(
+          entry.getAttribute("aria-describedby")!,
+        )!;
+        expect(said.textContent).toBe(line);
+        expect(said.classList.contains("text-warn")).toBe(warns);
+      },
+    );
+
     it.each<[string, ServiceView, string, (string | null)[][], string?]>([
       [
         "none, by signing in",
@@ -400,7 +449,7 @@ for (const zh of [false, true]) {
         ),
         say("Connected by you on Dec 3, 2026.", "你 于 2026年12月3日 连接。"),
         say(`Company account: ${OFFICE}`, `公司账号：${OFFICE}`),
-        say("Switched on for 2 synths", "已为 2 个 Synth 开启"),
+        say("Switched on for 2 shared synths.", "已为 2 个共享 Synth 开启。"),
       ])
         expect(text).toContain(sentence);
       // What only a person's own connection says.
@@ -466,7 +515,7 @@ for (const zh of [false, true]) {
       const { window } = await open(row);
       expect(window.textContent).toContain(why);
       expect(window.textContent).toContain(
-        say("Switched on for 2 synths", "已为 2 个 Synth 开启"),
+        say("Switched on for 2 shared synths.", "已为 2 个共享 Synth 开启。"),
       );
       // What signing in again keeps is said only where one can.
       const again = say(
@@ -484,10 +533,63 @@ for (const zh of [false, true]) {
       expect(
         within(window).queryByRole("button", { name: say("Check", "检查") }),
       ).toBeNull();
-      within(window).getByRole("button", { name: say("Done", "完成") });
+      // The broken one is repaired from here; the others are only closed.
+      expect(
+        !!within(window).queryByRole("button", {
+          name: say("Reconnect", "重新连接"),
+        }),
+      ).toBe(kind === "broken");
+      expect(
+        !!within(window).queryByRole("button", { name: say("Done", "完成") }),
+      ).toBe(kind !== "broken");
       within(window).getByRole("button", {
         name: say("Disconnect", "断开连接"),
       });
+    });
+
+    it.each<[string, ServiceView, string]>([
+      [
+        "signing in",
+        withCompany("sample-mail", broke),
+        say("Connect Sample Mail for the company?", "为公司连接 Sample Mail？"),
+      ],
+      [
+        "a key",
+        withCompany(
+          "sample-pay",
+          byKey({ state: "needs-reconnect", state_reason: "key-refused" }),
+        ),
+        say(
+          "Connect Sample Pay for the company with a key",
+          "使用密钥为公司连接 Sample Pay",
+        ),
+      ],
+    ])(
+      "asks from Details what the row's Reconnect asks, for %s",
+      async (_, row, name) => {
+        const { window } = await open(row);
+        const main = within(window).getByRole("button", {
+          name: say("Reconnect", "重新连接"),
+        });
+        fireEvent.click(main);
+        const question = await screen.findByRole("dialog", { name });
+        expect(mock.start).not.toHaveBeenCalled();
+        press(question, say("Cancel", "取消"));
+        await waitFor(() => expect(question.isConnected).toBe(false));
+        expect(window.isConnected).toBe(true);
+        await waitFor(() => expect(document.activeElement).toBe(main));
+      },
+    );
+
+    it("keeps Reconnect held where there is no address to come back to", async () => {
+      const { window } = await open(withCompany("sample-mail", broke), {
+        reason: "no-public-host",
+      });
+      expect(
+        within(window).getByRole<HTMLButtonElement>("button", {
+          name: say("Reconnect", "重新连接"),
+        }).disabled,
+      ).toBe(true);
     });
 
     it("checks from Details and says there what came of it", async () => {
@@ -594,6 +696,47 @@ for (const zh of [false, true]) {
       },
     );
 
+    it.each<[number, string | null, string | null]>([
+      [0, null, null],
+      [
+        1,
+        say("Switched on for 1 shared synth.", "已为 1 个共享 Synth 开启。"),
+        say(
+          "1 shared synth loses it now.",
+          "1 个共享 Synth 将立即失去此连接。",
+        ),
+      ],
+      [
+        2,
+        say("Switched on for 2 shared synths.", "已为 2 个共享 Synth 开启。"),
+        say(
+          "2 shared synths lose it now.",
+          "2 个共享 Synth 将立即失去此连接。",
+        ),
+      ],
+    ])(
+      "names %i shared synths in Details and before disconnecting",
+      async (count, on, lose) => {
+        const { window } = await open(
+          withCompany("sample-mail", connection({ agent_count: count })),
+        );
+        const counted = () =>
+          paragraphs(screen.getAllByRole("dialog").at(-1)!).filter(
+            (text) => text.includes("Synth") || text.includes("synth"),
+          );
+        expect(counted().filter((text) => /\d/.test(text))).toEqual(
+          on ? [on] : [],
+        );
+        press(window, say("Disconnect", "断开连接"));
+        await screen.findByRole("dialog", {
+          name: say("Disconnect Sample Mail?", "断开 Sample Mail？"),
+        });
+        expect(counted().filter((text) => /\d/.test(text))).toEqual(
+          lose ? [lose] : [],
+        );
+      },
+    );
+
     it("asks the service to cancel a sign-in, and says if that failed", async () => {
       const row = withCompany(
         "sample-mail",
@@ -605,7 +748,10 @@ for (const zh of [false, true]) {
         name: say("Disconnect Sample Mail?", "断开 Sample Mail？"),
       });
       expect(paragraphs(question).slice(1)).toEqual([
-        say("1 synth loses it now.", "1 个 Synth 将立即失去此连接。"),
+        say(
+          "1 shared synth loses it now.",
+          "1 个共享 Synth 将立即失去此连接。",
+        ),
         say(
           "Workbench also asks Sample Mail to cancel the access you gave it.",
           "Workbench 还会请求 Sample Mail 取消你授予的访问权限。",
@@ -807,6 +953,50 @@ it("says that a key was saved where only the answer to it was lost", async () =>
   expect(screen.queryByText(/nothing was changed/)).toBeNull();
   expect(screen.getAllByRole("dialog")).toEqual([panel]);
   expect(readRow(panel, "Sample Pay").state).toBe("Connected");
+});
+
+it.each<[string, "needs-reconnect" | "connected"]>([
+  ["closes it all and says so where the key was saved", "connected"],
+  ["keeps the refusal where the key was not saved", "needs-reconnect"],
+])("after an unanswered new key from Details %s", async (_, state) => {
+  const refused = byKey({
+    state: "needs-reconnect",
+    state_reason: "key-refused",
+  });
+  mock.load.mockResolvedValue(answer([withCompany("sample-pay", refused)]));
+  await mount(<ConnectionsSettingsPage />);
+  const panel = await openList("Company connections");
+  fireEvent.click(
+    within(panel).getByRole("button", { name: "Details: Sample Pay" }),
+  );
+  const details = await screen.findByRole("dialog", { name: "Sample Pay" });
+  fireEvent.click(within(details).getByRole("button", { name: "Reconnect" }));
+  const form = await screen.findByRole("dialog", { name: /with a key$/ });
+  fireEvent.change(form.querySelector("input")!, {
+    target: { value: "test-only" },
+  });
+  mock.saveKey.mockImplementation(async () => {
+    if (state === "connected")
+      mock.load.mockResolvedValue(answer([withCompany("sample-pay", byKey())]));
+    throw new Error("lost");
+  });
+  const reads = mock.load.mock.calls.length;
+  fireEvent.click(within(form).getByRole("button", { name: "Save and check" }));
+  if (state === "connected") {
+    await within(panel).findByText("Sample Pay is connected.");
+    await waitFor(() => expect(screen.getAllByRole("dialog")).toEqual([panel]));
+    expect(screen.queryByText(/nothing was changed/)).toBeNull();
+  } else {
+    await within(form).findByRole("alert");
+    await waitFor(() =>
+      expect(mock.load.mock.calls.length).toBeGreaterThan(reads),
+    );
+    // The list has been read again, and the refusal still holds.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(form.isConnected).toBe(true);
+    within(form).getByRole("alert");
+    expect(screen.queryByText("Sample Pay is connected.")).toBeNull();
+  }
 });
 
 describe.each<[string, () => Promise<never>]>([

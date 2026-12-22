@@ -6,7 +6,9 @@ and never restore it from stored roles or ambient ContextVars. Ordinary approved
 tool use continues.
 
 Batch `owner_access` is host-owned: check before assembly/launch, lease renewals
-and acceptance. On deny, cancel and drain. Personal workers and file checks accept
+and acceptance. On deny, cancel and drain. Record a refusal on the item lease
+before the next await: shutdown can interrupt the cancellation write, and the
+still-valid lease must not settle a report. Personal workers and file checks accept
 only specs without a `scope` key. The Gateway checks the conversation binding
 for every submission before persisting it. A session-bound job belongs to its
 employee conversation. Recheck the live principal and conversation at admission.
@@ -46,13 +48,16 @@ Direct returns use the compiled tool registry, including middleware tools. Match
 Durable batch specs store overlays as JSON and restore them before execution.
 `read_batch_item` projects only report/state/acceptance fields after owner and current-thread checks. Positions are immutable submission order; no status filtering. The bounded tool hashes that projection for continuation, detecting completion/retry/cancel changes. It does not persist snapshots, schedule work or expose execution specs; HTTP bulk export stays independent.
 
-Batch evidence uses nullable `result_artifact` (migration 0033), persisted with
-successful results under the same lease fence. Full-result exports and selected
+Batch evidence uses nullable `result_artifact` (migration 0033), persisted under
+the item's existing lease fence. Full-result exports and selected
 browser item reads expose bounded, cited RAG snapshots; compact `list_items`
 defers them. Browser reads recheck owner/thread, whitelist fields and bound legacy
 IDs/text without provider fetches or a running worker. Count read-time size/source
-limit omissions without changing stored evidence. Cancelled, failed and stale
-attempts cannot publish evidence; retry clears it. Cover the formatter/step capture
+limit omissions without changing stored evidence. Failed interrupted attempts and
+deadline-retired checks can retain cited evidence from a captured partial report,
+including while stream cleanup is still running during shutdown. Explicit
+cancellations and stale attempts cannot publish evidence. Retry clears it.
+Cover the formatter/step capture
 -> worker -> reopened SQLite -> authorized export chain in `tests/test_batch_rag_evidence.py`.
 Explicitly enabled nested tasks propagate report-bound omission IDs; filter and
 deduplicate at each forwarding boundary before publishing the durable count.
@@ -157,14 +162,27 @@ through additive `stop_reason`, never a new status enum.
   tool types with varying arguments. Token/loop hard stops strip tool calls,
   force `finish_reason="stop"`, and request a final answer without raising.
 
-`_aexecute` duck-types every middleware's per-run `consume_stop_reason(run_id)`
-and uses the first non-`None` reason. Usable final answers or turn-cap partials
+`_aexecute` checks all available `consume_stop_reason(run_id)` hooks. First
+reason wins unless a stream interruption supersedes it. Before yielding the
+raw reply, the wrapper signals `model_stream_interrupted` and saves only the
+current reply's visible words. Add one guard notice for completed reports
+and the matching step before ID deduplication. Keep only the partial on
+failure or timeout. Observers can abort before `after_model`. Respect installed safety and length
+checks. Pollers check `SubagentResult.stream_interrupted` through cancellation
+and cleanup. Neither batch type may retry automatically. Tools may have run.
+See `test_subagent_model_length_capped.py`. Usable final answers or turn-cap partials
 remain `completed` with `token_capped|turn_capped|loop_capped|model_length_capped`; a turn cap without
 usable work is `failed` with `turn_capped`. `SubagentResult.stop_reason` flows
 through `_task_result_command`, `format_subagent_result_message` (capped labels),
 and `make_subagent_additional_kwargs` (`subagent_stop_reason` alongside status).
 The durable ledger retains the reason and tells the lead to reuse partial work,
 retry tighter, or raise `max_turns`/`token_budget`.
+A completed child keeps the active safety guard's `safety_capped` signal
+separately. Ordinary and bound batch settlement use `batch_stop_reason` so
+filtered output cannot release dependent checks. An interruption takes
+precedence. Keep the interactive task's public stop reasons unchanged.
+A completed child with `model_stream_interrupted` has only a partial result.
+The ledger tells the lead to verify earlier actions before repeating work.
 Keep `contracts/subagent_status_contract.json` v2, `subagents/status_contract.py`
 and frontend `subtask-result.ts` aligned; `test_status_values_match_contract` and
 `test_stop_reason_values_match_contract` pin compatibility. Older consumers ignore

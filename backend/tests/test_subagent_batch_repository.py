@@ -1,22 +1,26 @@
 import asyncio
 import re
+from contextvars import ContextVar, copy_context
 from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
 from alembic import command
-from sqlalchemy import event, inspect, select, text
+from sqlalchemy import ARRAY, Integer, bindparam, column, event, inspect, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from support.subagent_batches import RetrySession, finalize_item, item_state
 from support.subagent_batches import batch_repository as batch_repository
 from support.subagent_batches import create_batch as _create
 from support.subagent_batches import fail_first_item as _fail_first_item
+from test_batch_dependencies import create as _create_named
 
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.mcp_scope import THREAD_INCARNATION_CONTEXT_KEY
 from deerflow.persistence import bootstrap
 from deerflow.persistence.engine import close_engine, get_engine, get_session_factory, init_engine_from_config
 from deerflow.persistence.extension_leases.model import ExtensionExecutionLeaseRow
+from deerflow.persistence.run.model import RunRow
+from deerflow.persistence.run.sql import RunRepository
 from deerflow.persistence.subagent_batches import SubagentBatchRepository
 from deerflow.persistence.subagent_batches.model import SubagentBatchItemRow, SubagentBatchRow
 
@@ -736,7 +740,7 @@ async def test_retry_serializes_at_parent_before_reading_item(batch_repository, 
     item = await _fail_first_item(repo, datetime.now(UTC))
     read, release, parent_read = asyncio.Event(), asyncio.Event(), asyncio.Event()
     tasks = []
-    peer = None
+    peer = ContextVar("peer", default=False)
     peer_pid = None
     lock_order = []
     original_get = AsyncSession.get
@@ -747,7 +751,7 @@ async def test_retry_serializes_at_parent_before_reading_item(batch_repository, 
 
     async def get(session, entity, ident, **kwargs):
         nonlocal peer_pid
-        if asyncio.current_task() is peer and kwargs.get("with_for_update"):
+        if peer.get() and kwargs.get("with_for_update"):
             lock_order.append(entity)
             if entity is SubagentBatchRow:
                 peer_pid = await session.scalar(text("SELECT pg_backend_pid()"))
@@ -759,8 +763,9 @@ async def test_retry_serializes_at_parent_before_reading_item(batch_repository, 
     try:
         tasks.append(asyncio.create_task(first.retry_item("batch-1", item["id"], user_id="user-1")))
         await asyncio.wait_for(read.wait(), 10)
-        peer = asyncio.create_task(repo.retry_item("batch-1", item["id"], user_id="user-1"))
-        tasks.append(peer)
+        context = copy_context()
+        context.run(peer.set, True)
+        tasks.append(asyncio.create_task(repo.retry_item("batch-1", item["id"], user_id="user-1"), context=context))
         await asyncio.wait_for(parent_read.wait(), 10)
         async with asyncio.timeout(10):
             while True:
@@ -850,3 +855,311 @@ async def test_item_usage_accepts_current_thread_visibility_for_console_reads(tm
     assert await repo.list_item_token_usage(user_id="user-1", thread_visibility=SubagentBatchRow.thread_id == "retained-but-unreadable") == []
     visible = await repo.list_item_token_usage(user_id="user-1", thread_visibility=SubagentBatchRow.thread_id == "thread-1")
     assert [row["total_tokens"] for row in visible] == [12]
+
+
+@pytest.mark.asyncio
+async def test_manual_retry_clears_the_interruption_even_if_the_next_lease_expires(batch_repository):
+    repo = batch_repository
+    await _create(repo, count=1, max_attempts=1)
+    now = datetime.now(UTC)
+    (first,) = await repo.claim_items(now=now, lease_owner="first", lease_seconds=30, limit=1)
+    assert await repo.finalize_item(
+        first["id"],
+        lease_owner="first",
+        succeeded=False,
+        result=None,
+        result_preview=None,
+        result_truncated=False,
+        error="Timed out",
+        stop_reason="model_stream_interrupted",
+        token_usage={"input_tokens": 5, "output_tokens": 2, "total_tokens": 7},
+        model_name="model-a",
+        completed_at=now,
+    )
+    assert await repo.retry_item("batch-1", first["id"], user_id="other") is None
+    (failed,) = await repo.list_items("batch-1", user_id="user-1", include_retry_token=True)
+    assert failed["stop_reason"] == "model_stream_interrupted"
+    assert await repo.retry_item("batch-1", first["id"], user_id="user-1") is None
+    assert await repo.retry_item("batch-1", first["id"], user_id="user-1", confirm_interruption=True) is None
+    assert await repo.retry_item("batch-1", first["id"], user_id="other", retry_token=failed["retry_token"], confirm_interruption=True) is None
+
+    reset = await repo.retry_item("batch-1", first["id"], user_id="user-1", retry_token=failed["retry_token"], confirm_interruption=True)
+    (next_attempt,) = await repo.claim_items(now=now + timedelta(seconds=1), lease_owner="second", lease_seconds=30, limit=1)
+    assert not await repo.claim_items(now=now + timedelta(minutes=1), lease_owner="third", lease_seconds=30, limit=1)
+    (expired,) = await repo.list_items("batch-1", user_id="user-1")
+    assert expired["status"] == "failed" and "lease expired" in expired["error"]
+    for row in (reset, next_attempt, expired):
+        assert row["stop_reason"] is None
+        assert row["token_usage"]["total_tokens"] == 7
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["restart", "failed_hook", "delivery", "ordinary_error", "ordinary_delivery", "no_followup", "older_row", "older_claim"])
+async def test_source_interruption_survives_missing_completion_hook(batch_repository, ending):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.subagent_batches.continuation import BatchContinuations
+    from deerflow.persistence.run.model import RunRow
+    from deerflow.persistence.run.sql import RunRepository
+    from deerflow.runtime import RunManager, RunStatus
+
+    repo = batch_repository
+    runs = RunRepository(repo._sf)
+    manager = RunManager(store=runs)
+    source = await manager.create("thread-1", user_id="user-1")
+    await manager.set_status(source.run_id, RunStatus.running)
+    await _create(repo, run_id=source.run_id, continuation=None if ending == "no_followup" else {"prompt": "Summarize the results"})
+    now = datetime.now(UTC)
+    existing = (await repo.claim_items(now=now, lease_owner="first", lease_seconds=60, limit=1))[0]
+    reason = "model_stream_interrupted"
+    status = RunStatus.success
+    if ending in ("delivery", "ordinary_delivery"):
+        if ending == "delivery":
+            source.source_hard_stop = reason
+        status, reason = RunStatus.error, "artifact_delivery_incomplete"
+    elif ending == "ordinary_error":
+        status, reason = RunStatus.error, None
+    if ending in ("older_row", "older_claim"):
+        # An earlier writer committed the source but never called its hook.
+        async with repo._sf.begin() as session:
+            row = await session.get(RunRow, source.run_id)
+            row.status, row.stop_reason = status.value, reason
+    else:
+        await manager.set_status(source.run_id, status, stop_reason=reason)
+    saved = await runs.get(source.run_id, user_id="user-1")
+    assert (saved["status"], saved["stop_reason"]) == (status.value, reason)
+    if ending == "failed_hook":
+        state = SimpleNamespace(subagent_batch_repo=repo, checkpointer=SimpleNamespace(aget_tuple=AsyncMock(return_value=None)), subagent_batch_service=SimpleNamespace(cancel_batch=AsyncMock(side_effect=OSError("temporary outage"))))
+        await BatchContinuations(SimpleNamespace(state=state)).source_finished(source)
+        state.subagent_batch_service.cancel_batch.assert_awaited_once()
+    # Another worker can own an item already leased before the source stopped.
+    fresh = SubagentBatchRepository(repo._sf)
+    stopped = ending in {"restart", "failed_hook", "delivery", "older_row", "older_claim"}
+    if ending != "older_claim":
+        renewed = await fresh.renew_item_lease(existing["id"], lease_owner="first", lease_seconds=60, now=now)
+        assert renewed["valid"] is not stopped
+    # Include expired work as well as queued work at the next scheduler pass.
+    claimed = await fresh.claim_items(now=now + timedelta(minutes=4), lease_owner="next", lease_seconds=60, limit=3)
+    batch = await fresh.get_batch("batch-1", user_id="user-1")
+    assert bool(claimed) is not stopped
+    if stopped:
+        assert (batch["status"], batch["continuation_status"], batch["counts"]["cancelled"]) == ("cancelled", "cancelled", 4)
+
+
+@pytest.mark.asyncio
+async def test_rejected_terminal_write_keeps_batch_and_source_together(batch_repository, monkeypatch):
+    from deerflow.persistence.run.sql import RunRepository
+    from deerflow.persistence.subagent_batches import sql
+    from deerflow.runtime.runs.terminal import TerminalWriteFailure
+
+    repo = batch_repository
+    runs = RunRepository(repo._sf)
+    await runs.put("run-1", thread_id="thread-1", user_id="user-1", status="running", owner_worker_id="gateway")
+    await _create(repo, continuation={"prompt": "Summarize"})
+    source = await runs.get("run-1", user_id="user-1")
+    terminal = dict(owner_worker_id="gateway", expected_change_seq=source["change_seq"], expected_status="running", expected_cancel_action=None, require_lease=False, status="success", stop_reason="model_stream_interrupted")
+    cancel = sql.cancel_stopped_source_batches
+
+    async def rolled_back(*args, **kwargs):
+        await cancel(*args, **kwargs)
+        raise OSError("temporary failure before commit")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sql, "cancel_stopped_source_batches", rolled_back)
+        with pytest.raises(TerminalWriteFailure):
+            await runs.finalize_owned("run-1", **terminal)
+    assert (await runs.get("run-1", user_id="user-1"))["status"] == "running"
+    pending = await repo.get_batch("batch-1", user_id="user-1")
+    assert (pending["continuation_status"], pending["counts"]["pending"]) == ("pending", 4)
+    assert await runs.finalize_owned("run-1", **terminal)
+    assert (await repo.get_batch("batch-1", user_id="user-1"))["counts"]["cancelled"] == 4
+
+
+async def _older_writer_stops(repo, *names):
+    """Commit only the source's hard stop, as a writer without the atomic cancellation did."""
+    async with repo._sf.begin() as session:
+        await session.execute(update(RunRow).where(RunRow.run_id.in_([f"run-{name}" for name in names])).values(status="success", stop_reason="model_stream_interrupted"))
+
+
+async def _follow_up_jobs(repo, claim, *names):
+    """Create one follow-up job per source, oldest first, ready for this kind of claim."""
+    runs = RunRepository(repo._sf)
+    for name in names:
+        await runs.put(f"run-{name}", thread_id=f"thread-{name}", user_id="owner", status="running", owner_worker_id="gateway")
+        await _create_named(repo, [{"key": "a", "prompt": "Read"}], batch_id=name, thread_id=f"thread-{name}", run_id=f"run-{name}", submission_key=name, continuation={"prompt": "Summarize"})
+    if claim == "continuations":
+        now = datetime.now(UTC)
+        items = await repo.claim_items(now=now, lease_owner="worker", lease_seconds=60, limit=len(names))
+        for offset, item in enumerate(items):
+            assert await finalize_item(repo, item["id"], owner="worker", succeeded=True, at=now + timedelta(milliseconds=offset))
+
+
+async def _claim(repo, claim, *, limit=1):
+    rows = await getattr(repo, f"claim_{claim}")(now=datetime.now(UTC), lease_owner="next", lease_seconds=60, limit=limit)
+    return [row["batch"]["id"] if claim == "items" else row["id"] for row in rows]
+
+
+async def _job_state(repo, name):
+    batch = await repo.get_batch(name, user_id="owner")
+    return batch["status"], batch["continuation_status"], [item["status"] for item in await repo.list_items(name, user_id="owner")]
+
+
+def _waiting_state(claim):
+    return ("queued", "pending", ["pending"]) if claim == "items" else ("completed", "pending", ["succeeded"])
+
+
+def _cancelled_state(claim):
+    return ("cancelled", "cancelled", ["cancelled"]) if claim == "items" else ("completed", "cancelled", ["succeeded"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch_repository", ["postgres"], indirect=True)
+@pytest.mark.parametrize("claim", ["items", "continuations"])
+@pytest.mark.parametrize("unlocked", ["after-claim", "before-selection"])
+async def test_locked_stopped_work_neither_stalls_nor_joins_a_claim(batch_repository, monkeypatch, claim, unlocked):
+    from deerflow.persistence.subagent_batches import sql
+
+    repo = batch_repository
+    await _follow_up_jobs(repo, claim, "stopped", "healthy")
+    await _older_writer_stops(repo, "stopped")
+    cancel = sql.cancel_stopped_source_batches
+    async with repo._sf() as peer:
+        await peer.get(SubagentBatchRow, "stopped", with_for_update=True)
+
+        async def cleanup(*args, **kwargs):
+            await cancel(*args, **kwargs)
+            if unlocked == "before-selection":
+                # Cleanup missed this row, but the selection can now lock it.
+                await peer.rollback()
+
+        with monkeypatch.context() as patch:
+            patch.setattr(sql, "cancel_stopped_source_batches", cleanup)
+            assert await asyncio.wait_for(_claim(repo, claim), 10) == ["healthy"]
+        assert await _job_state(repo, "stopped") == _waiting_state(claim)
+    assert await _claim(repo, claim, limit=2) == []
+    assert await _job_state(repo, "stopped") == _cancelled_state(claim)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("claim", ["items", "continuations"])
+async def test_source_stop_after_selection_refuses_the_claim_write(batch_repository, monkeypatch, claim):
+    repo = batch_repository
+    await _follow_up_jobs(repo, claim, "stopped", "healthy")
+    execute = AsyncSession.execute
+    table = "subagent_batch_items" if claim == "items" else "subagent_batches"
+    stopped = False
+
+    async def stop_before_first_write(session, statement, *args, **kwargs):
+        nonlocal stopped
+        if not stopped and getattr(statement, "is_update", False) and statement.table.name == table:
+            stopped = True
+            await _older_writer_stops(repo, "stopped")
+        return await execute(session, statement, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "execute", stop_before_first_write)
+    assert await asyncio.wait_for(_claim(repo, claim, limit=2), 10) == ["healthy"]
+    assert stopped
+    assert await _claim(repo, claim, limit=2) == []
+    assert await _job_state(repo, "stopped") == _cancelled_state(claim)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("claim", ["items", "continuations"])
+async def test_failed_claim_rolls_back_stopped_source_cleanup(batch_repository, claim):
+    repo = batch_repository
+    await _follow_up_jobs(repo, claim, "stopped", "healthy")
+    await _older_writer_stops(repo, "stopped")
+    session = repo._sf()
+
+    def fail_commit(sync_session):
+        sync_session.flush()
+        raise OSError("commit failed")
+
+    event.listen(session.sync_session, "before_commit", fail_commit)
+    with pytest.raises(OSError, match="commit failed"):
+        await _claim(SubagentBatchRepository(lambda: session), claim)
+    for name in ("stopped", "healthy"):
+        assert await _job_state(repo, name) == _waiting_state(claim)
+    assert await _claim(repo, claim, limit=2) == ["healthy"]
+    assert await _job_state(repo, "stopped") == _cancelled_state(claim)
+
+
+async def _wait_until_blocked(repo, task, *, by):
+    """Return the backend that waits for a row lock behind one of these backends."""
+    async with asyncio.timeout(10):
+        while True:
+            assert not task.done()
+            # Activity is cached for a transaction, so each look needs a new one.
+            async with repo._sf() as observer:
+                pid = await observer.scalar(select(column("pid")).select_from(text("pg_stat_activity")).where(text("pid <> ALL(:by) AND pg_blocking_pids(pid) && :by").bindparams(bindparam("by", by, ARRAY(Integer)))))
+            if pid is not None:
+                return pid
+            await asyncio.sleep(0.01)
+
+
+def _hard_stop(runs, source):
+    return runs.finalize_owned(
+        source["run_id"],
+        owner_worker_id="gateway",
+        expected_change_seq=source["change_seq"],
+        expected_status="running",
+        expected_cancel_action=None,
+        require_lease=False,
+        status="success",
+        stop_reason="model_stream_interrupted",
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch_repository", ["postgres"], indirect=True)
+async def test_terminal_write_waits_for_a_locked_follow_up(batch_repository):
+    repo = batch_repository
+    await _follow_up_jobs(repo, "items", "stopped")
+    runs = RunRepository(repo._sf)
+    source = await runs.get("run-stopped", user_id="owner")
+    async with repo._sf() as peer:
+        await peer.get(SubagentBatchRow, "stopped", with_for_update=True)
+        peer_pid = await peer.scalar(text("SELECT pg_backend_pid()"))
+        terminal = asyncio.create_task(_hard_stop(runs, source))
+        try:
+            await _wait_until_blocked(repo, terminal, by=[peer_pid])
+            assert (await runs.get("run-stopped", user_id="owner"))["status"] == "running"
+            await peer.rollback()
+            assert await asyncio.wait_for(terminal, 10)
+        finally:
+            await peer.rollback()
+            await asyncio.gather(terminal, return_exceptions=True)
+    assert (await runs.get("run-stopped", user_id="owner"))["stop_reason"] == "model_stream_interrupted"
+    assert await _job_state(repo, "stopped") == _cancelled_state("items")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch_repository", ["postgres"], indirect=True)
+async def test_suppression_and_terminal_write_lock_batches_in_one_order(batch_repository):
+    repo = batch_repository
+    runs = RunRepository(repo._sf)
+    await runs.put("run", thread_id="thread", user_id="owner", status="running", owner_worker_id="gateway")
+    for name in ("a", "b"):
+        await _create_named(repo, [{"key": "a", "prompt": "Read"}], batch_id=name, submission_key=name, continuation={"prompt": "Summarize"})
+    # Only the later ID has finished, so completion order reverses ID order.
+    async with repo._sf.begin() as session:
+        await session.execute(update(SubagentBatchRow).where(SubagentBatchRow.id == "b").values(status="completed", completed_at=datetime.now(UTC)))
+    source = await runs.get("run", user_id="owner")
+    tasks = []
+    async with repo._sf() as peer:
+        await peer.get(SubagentBatchRow, "b", with_for_update=True)
+        peer_pid = await peer.scalar(text("SELECT pg_backend_pid()"))
+        try:
+            tasks.append(asyncio.create_task(repo.suppress_thread_continuations("thread")))
+            suppression_pid = await _wait_until_blocked(repo, tasks[0], by=[peer_pid])
+            tasks.append(asyncio.create_task(_hard_stop(runs, source)))
+            await _wait_until_blocked(repo, tasks[1], by=[peer_pid, suppression_pid])
+            await peer.rollback()
+            assert await asyncio.wait_for(asyncio.gather(*tasks), 10) == [None, True]
+        finally:
+            await peer.rollback()
+            await asyncio.gather(*tasks, return_exceptions=True)
+    assert (await runs.get("run", user_id="owner"))["stop_reason"] == "model_stream_interrupted"
+    for name in ("a", "b"):
+        assert (await repo.get_batch(name, user_id="owner"))["continuation_status"] == "suppressed"

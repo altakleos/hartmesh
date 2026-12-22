@@ -1263,7 +1263,7 @@ class TestAfterModel:
         assert mw._pending_completion_reminders == {}
 
     @pytest.mark.parametrize("invoke_async", [False, True], ids=["sync", "async"])
-    @pytest.mark.parametrize("stop_reason", ["loop_capped", "token_capped", "safety_capped", "model_length_capped"])
+    @pytest.mark.parametrize("stop_reason", ["loop_capped", "token_capped", "safety_capped", "model_length_capped", "model_stream_interrupted"])
     def test_recognized_stop_reason_suppresses_completion_reminders(self, invoke_async, stop_reason):
         mw = TodoMiddleware()
         runtime = _make_runtime()
@@ -1278,7 +1278,7 @@ class TestAfterModel:
         assert state["todos"] == _incomplete_todos()
 
     @pytest.mark.parametrize("invoke_async", [False, True], ids=["sync", "async"])
-    @pytest.mark.parametrize("stop_reason", ["loop_capped", "token_capped", "safety_capped", "model_length_capped"])
+    @pytest.mark.parametrize("stop_reason", ["loop_capped", "token_capped", "safety_capped", "model_length_capped", "model_stream_interrupted"])
     def test_hard_stop_takes_precedence_over_base_jump(self, monkeypatch, invoke_async, stop_reason):
         base_hook = MagicMock(return_value={"jump_to": "model"})
         monkeypatch.setattr(TodoListMiddleware, "after_model", base_hook)

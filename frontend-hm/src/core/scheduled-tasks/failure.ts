@@ -40,6 +40,12 @@ export function explainFailure(
       return { sentence: why.token_capped, next: advice.less };
     case "safety_capped":
       return { sentence: why.safety_capped(product), next: advice.check };
+    case "model_stream_interrupted":
+      return {
+        sentence: copy.interruptedReply.reason,
+        next: copy.interruptedReply.review,
+        interrupted: true,
+      };
     case "model_length_capped":
       return { sentence: why.model_length_capped, next: advice.shorter };
     case "subagent_limit_capped":

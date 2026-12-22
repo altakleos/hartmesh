@@ -476,7 +476,9 @@ by adopted policy and awaits separate activation. No human authority is model-wr
 
 Candidate promotion follows durable terminal success and confirmed owned command
 cleanup, SDK closure and no unresolved transport/session evidence. Refresh locked
-Work rows after pre-lock snapshots. SDK close or a lease alone does not prove native
+Work rows after pre-lock snapshots. A `model_stream_interrupted` stop retains
+the candidate as attempt evidence and blocks its promotion, even with a
+successful run status. SDK close or a lease alone does not prove native
 containment. Late/reused terminal observations remain uncertain. Qualified recovery
 requires current ownership, exact completed lifecycle scope and captured IDs fenced;
 it preserves effects/candidates without success. Additive0040 owns candidate/settled
@@ -510,6 +512,10 @@ An admitted conversation job carries its item runner only in the lead run's
 execution environment. Before the first model call, the lead claims and stores
 items against its exact run and uses the normal isolated helper and Home
 acceptance checker. A persisted final-turn decision follows terminal items.
+Retry an interrupted helper's failed evidence write at most once under the same
+run and lease. An unsettled interruption must reach the lead run's stop reason
+on error so recovery cannot repeat the helper. Cancellation and loss of ownership
+still take precedence.
 Pass the bounded deadline summary to the lead per model call. Only trusted
 counts and item positions enter the summary, and it stays out of checkpoints.
 The helper's environment receives its own restricted authority and workspace.

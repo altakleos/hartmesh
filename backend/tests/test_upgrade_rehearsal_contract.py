@@ -338,6 +338,9 @@ def test_older_release_is_installed_unmodified_from_its_tag_and_its_images_are_v
     assert "sed" not in text and "cp -R" not in text
     assert '--version "${REHEARSAL_FROM_RELEASE#v}"' in text and '--revision "$commit"' in text
     assert "for component in backend frontend" in text
+    # The files an image is built from can change between two releases, so each release is checked by its own list.
+    assert text.index('git archive "$commit" scripts | tar -x -C "$older_rules"') < text.index("verify-candidate")
+    assert re.findall(r"python3 (\S+) verify-candidate", text) == ['"$older_rules/scripts/release_artifacts.py"']
     assert load(WORKFLOW)["jobs"]["rehearsal"]["steps"][[step.get("name") for step in steps()].index("Install the older release's bundle and verify its published images")]["env"] == {"GH_TOKEN": "${{ github.token }}"}
 
 
@@ -345,7 +348,9 @@ def test_candidate_bundle_takes_the_requested_pair_after_each_image_is_verified_
     text = script("Install the candidate bundle with the requested images")
     assert text.index("verify-candidate") < text.index('git archive "$candidate:deploy/compose"') < text.index("sed -i -E")
     assert 'candidate="${REHEARSAL_CANDIDATE_COMMIT:-$GITHUB_SHA}"' in text
-    assert '--revision "$candidate"' in text and '--version "$version"' in text
+    assert '--revision "$candidate" --inputs-of-revision' in text and '--version "$version"' in text
+    # A candidate older than a change of the input list is counted by its own list, and checked by the dispatched script.
+    assert re.findall(r"python3 (\S+) verify-candidate", text) == ["scripts/release_artifacts.py"]
     assert 'test "$revision" = "$common"' in text
     assert 'test "$(grep -c -F "$image" "$REHEARSAL_CANDIDATE_DIR/compose.yaml")" = "$expected"' in text
 

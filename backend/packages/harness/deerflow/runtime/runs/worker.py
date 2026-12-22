@@ -107,16 +107,17 @@ from deerflow.runtime.goal import (
     make_goal_continuation_message,
     read_thread_goal,
     should_continue_goal,
+    visible_assistant_text,
     visible_conversation_signature,
     wake_goal_after_external_wait,
     write_thread_goal,
 )
-from deerflow.runtime.goal_progress import observe_goal_operations
+from deerflow.runtime.goal_progress import observe_goal_operations, starts_goal_turn
 from deerflow.runtime.keyed_lock import AsyncKeyedLockTable
 from deerflow.runtime.presented_files import RUNTIME_PRESENTED_FILES_CONTEXT_KEY
 from deerflow.runtime.run_origin import origin_kind_of
 from deerflow.runtime.runs.capture_io import CaptureIOClosed, CaptureIOOwner, CaptureIOUnsupported, capture_io_scope, current_capture_io_owner, run_capture_io
-from deerflow.runtime.runs.schemas import GOAL_RUN_HARD_STOP_REASONS
+from deerflow.runtime.runs.schemas import GOAL_RUN_HARD_STOP_REASONS, MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.runtime.runs.stream_cleanup import close_agent_stream
 from deerflow.runtime.runs.terminal import MODEL_REFUSED_ERROR_REASONS, MODEL_REFUSED_STOP_REASON, failure_chain
 from deerflow.runtime.stream_bridge import StreamBridge
@@ -128,14 +129,14 @@ from deerflow.scheduler.runtime import SCHEDULER_CAPABILITY_CONTEXT_KEY, Schedul
 from deerflow.trace_context import DEERFLOW_TRACE_METADATA_KEY, ensure_trace_id, resolve_trace_id
 from deerflow.tracing import inject_langfuse_metadata
 from deerflow.utils.assembly_io import run_assembly
-from deerflow.utils.messages import message_to_text
+from deerflow.utils.messages import is_unfinished_tool_reply, message_to_text
 from deerflow.workspace_changes import capture_output_snapshot, capture_workspace_snapshot, get_changed_output_paths, record_workspace_changes
 from deerflow.workspace_changes.handoff import bind_output_snapshot
 from deerflow.workspace_changes.types import WorkspaceSnapshot
 
 from .delivery import DELIVERY_INCOMPLETE_STOP_REASON, DELIVERY_SCAN_INCOMPLETE_ERROR, output_scan_incomplete, publish_delivery_failure
 from .inventory_finalization import InventoryCleanupOutcome
-from .manager import ConflictError, RunManager, RunRecord, RunStartOutcome, RunStartupPhase
+from .manager import GATEWAY_STOP_REASON, ConflictError, RunManager, RunRecord, RunStartOutcome, RunStartupPhase
 from .naming import resolve_root_run_name
 from .output import OUTPUT_CAPTURE_KEY, OutputEvidenceError, TextOutputReceipt, capture_from_kwargs, receipt_from_kwargs, validate_receipt_status
 from .output_capture import OutputCaptureObserver
@@ -1733,10 +1734,17 @@ async def _run_agent(
                     exc_info=True,
                 )
         else:
+            # A gateway stop normally permits replacement of unfinished job
+            # items. Keep an observed interruption on the owned terminal write
+            # even when cancellation discarded the graph's runtime context.
+            shutdown_reason = None
+            if ctx.bound_batch_items is not None and record.stop_reason == GATEWAY_STOP_REASON:
+                shutdown_reason = MODEL_STREAM_INTERRUPTED_STOP_REASON if ctx.bound_batch_items.unsettled_interruption else GATEWAY_STOP_REASON
             await run_manager.set_status(
                 run_id,
                 RunStatus.interrupted,
                 error=cleanup_error,
+                stop_reason=shutdown_reason,
                 **terminal_status_kwargs,
             )
             logger.info("Run %s was cancelled", run_id)
@@ -2768,7 +2776,7 @@ async def _run_agent(
             #   token_budget        -> "token_capped"
             #   safety_finish_reason -> "safety_capped"
             #   subagent_limit       -> "subagent_limit_capped"
-            #   model_length_finish_reason -> "model_length_capped"
+            #   model_length_finish_reason -> "model_length_capped" / "model_stream_interrupted"
             #
             # If more guards grow stop_reason semantics, consider a publish/
             # collect pattern (e.g. each guard middleware publishes its cap
@@ -2812,15 +2820,24 @@ async def _run_agent(
                 pre_run_snapshot=pre_run_workspace_snapshot,
             )
             delivery_error = _delivery_error(delivery_content)
+            terminal_error = delivery_error
             if delivery_error is not None:
                 # The terminal status being reported is the delivery error, so
                 # the reason has to explain that one; without it a client that
                 # reloads cannot tell this run from any other failed run.
+                if stop_reason in GOAL_RUN_HARD_STOP_REASONS:
+                    record.source_hard_stop = stop_reason
                 stop_reason = DELIVERY_INCOMPLETE_STOP_REASON
+            elif stop_reason == MODEL_STREAM_INTERRUPTED_STOP_REASON and ctx.agent_execution is not None and ctx.agent_execution.work is not None:
+                # Work settlement and failure notices require a matching failed
+                # run. The guard has already delivered the interruption notice.
+                from deerflow.agents.middlewares.model_length_finish_reason_middleware import interrupted_reply_notice
+
+                terminal_error = interrupted_reply_notice(runtime_ctx.get("locale"))
             cancel_action = await run_manager.set_status_if_not_cancelled(
                 run_id,
-                RunStatus.error if delivery_error else RunStatus.success,
-                error=delivery_error,
+                RunStatus.error if terminal_error else RunStatus.success,
+                error=terminal_error,
                 stop_reason=stop_reason,
                 goal_verdict=record.goal_verdict,
                 **terminal_status_kwargs,
@@ -3746,13 +3763,17 @@ def _has_durable_goal_turn_receipt(checkpoint_tuple: Any, messages: list[Any]) -
         return False
     if getattr(checkpoint_tuple, "pending_writes", None):
         return False
-    visible_messages = []
-    for message in messages:
+    for message in reversed(messages):
+        # A tool result, a pending call or an empty final message must not
+        # let an earlier assistant preamble stand in for a finished reply.
+        kind = _message_type(message)
+        if starts_goal_turn(message) or kind == "tool":
+            return False
+        if kind == "ai":
+            return not is_unfinished_tool_reply(message) and bool(visible_assistant_text(message))
         if _is_visible_message(message) and message_to_text(message).strip():
-            visible_messages.append(message)
-    if not visible_messages:
-        return False
-    return _message_type(visible_messages[-1]) == "ai"
+            return False
+    return False
 
 
 def _ends_on_human_input_request(messages: list[Any]) -> bool:
@@ -3942,6 +3963,19 @@ async def _prepare_goal_continuation_input(
         conversation_signature_before = visible_conversation_signature(messages)
         evidence_signature = latest_visible_assistant_signature(messages)
         operation_progress = observe_goal_operations(goal, messages)
+
+        if run_stop_reason == MODEL_STREAM_INTERRUPTED_STOP_REASON:
+            # Even a plausible partial answer cannot prove that the dropped
+            # actions ran. Do not let a critic approve or retry the work.
+            evaluation = GoalEvaluation(
+                satisfied=False,
+                blocker="run_failed",
+                reason="The model's reply was interrupted before its tool calls could run.",
+                evidence_summary="",
+            )
+            no_progress_count = compute_no_progress_count(goal, evaluation, evidence_signature=evidence_signature, operation_progress=operation_progress)
+            await _persist(goal, evaluation, no_progress_count, stand_down_reason=run_stop_reason)
+            return None
 
         if run_stop_reason in _GOAL_RUN_ERROR_STOP_REASONS:
             # Checked first: otherwise the stop would read as a missing receipt

@@ -88,6 +88,50 @@ def extract_connect_code(text: str, *, direct: bool = False) -> str | None:
     return None
 
 
+# How many codes of one message are followed; a message has at most a few.
+MAX_POSTED_CODES = 8
+
+_CODE_RUN = re.compile(r"[A-Za-z0-9_-]+")
+_CODE_LENGTH = 22
+_MENTION = re.compile(r"<[^>]*>|@[\w.-]+")
+_CONNECT_BEFORE = re.compile(r"(?i)(?<![a-z0-9])connect[^a-z0-9]*$")
+
+
+def _codes_in_run(word: str) -> dict[str, int]:
+    """The parts of *word* that may be a code, with where each begins.
+
+    A few fixed places only, so reading a message costs time linear in it.
+    "_" and "-" are formatting around a code or characters of it: no code ends
+    with either (its last character carries two bits), so the last place holds
+    one that begins with them. A code is random bytes, and about one in 70
+    million has neither a digit nor a capital: words without both are not one.
+    """
+    if len(word) < _CODE_LENGTH:
+        return {}
+    bare = word.strip("_-")
+    places = [(word, 0), (bare, len(word) - len(word.lstrip("_-"))), (word[:_CODE_LENGTH], 0)]
+    places += [(end[-_CODE_LENGTH:], len(end) - _CODE_LENGTH) for end in (word, word.rstrip("_-")) if len(end) >= _CODE_LENGTH]
+    return {part: start for part, start in places if len(part) == _CODE_LENGTH and any(char.isdigit() or char.isupper() for char in part)}
+
+
+def posted_connect_codes(text: str) -> tuple[list[str], bool]:
+    """Every word of a code's form in *text*, and whether *text* asks to connect.
+
+    For messages that others can read, so it looks anywhere: around the code may
+    stand words, mentions, punctuation or the marks of formatting. Codes that
+    follow "connect" come first, and at most ``MAX_POSTED_CODES`` are returned.
+    """
+    asked: list[str] = []
+    others: list[str] = []
+    for run in _CODE_RUN.finditer(text):
+        for code, start in _codes_in_run(run.group()).items():
+            before = text[max(0, run.start() + start - 200) : run.start() + start]
+            (asked if _CONNECT_BEFORE.search(_MENTION.sub(" ", before)) else others).append(code)
+    codes = list(dict.fromkeys([*asked, *others]))[:MAX_POSTED_CODES]
+    # The slash command is a connecting message whatever follows it.
+    return codes, bool(asked) or extract_connect_code(text) is not None
+
+
 def is_known_channel_command(text: str) -> bool:
     """Return whether text starts with a registered channel control command."""
     if not text.startswith("/"):

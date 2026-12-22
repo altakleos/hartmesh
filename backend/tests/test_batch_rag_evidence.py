@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import uuid
+from concurrent.futures import Future
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from enum import Enum
@@ -15,8 +16,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from support.postgres import asyncpg_test_url
+from test_failed_model_call_privacy import real_executor as _real_executor
 
 from deerflow.community.ragflow.formatting import format_retrieval_sources
 from deerflow.config.database_config import DatabaseConfig
@@ -27,6 +29,8 @@ from deerflow.persistence.subagent_batches import SubagentBatchRepository
 from deerflow.subagents import batch_service
 from deerflow.subagents.batch_runtime import BatchSubmitRequest
 from deerflow.subagents.step_events import capture_step_message
+
+real_executor = _real_executor
 
 
 class Status(Enum):
@@ -110,8 +114,8 @@ async def env(monkeypatch, tmp_path, request):
                         await engine.dispose()
 
 
-async def execute(env):
-    batch = await env.service.submit(
+async def submit(env, *, items=None):
+    return await env.service.submit(
         BatchSubmitRequest(
             user_id="user-1",
             thread_id="thread-1",
@@ -120,12 +124,16 @@ async def execute(env):
             submission_key="submission",
             title="Research",
             subagent_type="general-purpose",
-            items=[{"key": "one", "prompt": "Research the selected knowledge base"}],
+            items=items if items is not None else [{"key": "one", "prompt": "Research the selected knowledge base"}],
             max_live_items=None,
             max_running_items=None,
             execution_spec={"subagent_config": {"name": "general-purpose", "description": "Researcher", "system_prompt": "Research"}, "knowledge_scope": {"version": 1, "mode": "selected", "dataset_ids": ["kb"]}},
         )
     )
+
+
+async def execute(env):
+    batch = await submit(env)
     await env.service.run_once(now=datetime.now(UTC))
     await asyncio.gather(*list(env.service._executions.values()))
     return batch
@@ -133,10 +141,15 @@ async def execute(env):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool_name", ["knowledge_search", "task"])
-async def test_cited_evidence_survives_worker_database_reopen_and_export(env, monkeypatch, tool_name):
+@pytest.mark.parametrize("interrupted", [False, True])
+async def test_cited_evidence_survives_worker_database_reopen_and_export(env, monkeypatch, tool_name, interrupted):
     from app.gateway.routers import subagent_batches as router
 
     env.result.result, env.result.ai_messages = retrieval(name=tool_name)
+    if interrupted:
+        env.result.status = Status.FAILED
+        env.result.stop_reason = "model_stream_interrupted"
+        env.result.error = "stream close failed"
     source = env.result.ai_messages[0]["artifact"]["knowledge_sources"]["sources"][0]
     expected_source = deepcopy(source)
     batch = await execute(env)
@@ -148,6 +161,14 @@ async def test_cited_evidence_survives_worker_database_reopen_and_export(env, mo
     repo = SubagentBatchRepository(get_session_factory())
     source["text"] = "Provider content changed after retrieval"
     env.result.ai_messages = []
+    reader = batch_service.SubagentBatchService(repository=repo, config=SubagentBatchesConfig(), runtime_config=SubagentRuntimeConfig())
+    assert await reader.read_browser_batch_item(batch_id=batch["id"], user_id="other", thread_id="thread-1", position=0) is None
+    assert await reader.read_browser_batch_item(batch_id=batch["id"], user_id="user-1", thread_id="other", position=0) is None
+    detail = await reader.read_browser_batch_item(batch_id=batch["id"], user_id="user-1", thread_id="thread-1", position=0)
+    assert detail["report"] == env.result.result and detail["stop_reason"] == env.result.stop_reason
+    assert detail["evidence"]["sources"][0]["text"] == expected_source["text"]
+    assert bool(detail.get("retry_token")) is interrupted
+    await reader.stop()
     assert "result_artifact" not in (await repo.list_items(batch["id"], user_id="user-1"))[0]
     assert await repo.list_items(batch["id"], user_id="other", include_result=True) is None
     monkeypatch.setattr(router, "get_current_user", AsyncMock(return_value="user-1"))
@@ -155,10 +176,105 @@ async def test_cited_evidence_survives_worker_database_reopen_and_export(env, mo
     response = await router.export_batch_results.__wrapped__(thread_id="thread-1", batch_id=batch["id"], request=request)
     rows = [json.loads(line) async for line in response.body_iterator]
     row = rows[0]
+    assert row["status"] == ("failed" if interrupted else "succeeded")
+    assert row["stop_reason"] == env.result.stop_reason
     assert row["result"] == env.result.result
     assert row["result_artifact"]["knowledge_sources"]["sources"] == [expected_source]
     assert "Original evidence" in row["result_artifact"]["knowledge_sources"]["sources"][0]["text"]
     assert "execution_spec" not in row and "prompt" not in row
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ownership", ["retained", "cancelled", "reclaimed"])
+@pytest.mark.parametrize("acknowledged", [False, True])
+async def test_shutdown_persists_interrupted_evidence_while_stream_still_closes(env, real_executor, monkeypatch, ownership, acknowledged):
+    report, messages = retrieval()
+    report = report.strip() + "\n\n" + "x" * 1_000
+    source = messages[0]["artifact"]["knowledge_sources"]["sources"][0]
+    env.result = real_executor.SubagentResult("running", "trace", real_executor.SubagentStatus.RUNNING, ai_messages=messages)
+    env.service._config = SubagentBatchesConfig(max_result_chars=1_000, result_preview_max_chars=64)
+    monkeypatch.setattr(batch_service, "SubagentStatus", real_executor.SubagentStatus)
+    ready = asyncio.Event()
+    captured = asyncio.Event()
+    mark_running = env.repo.mark_item_running
+
+    async def mark(*args, **kwargs):
+        assert await mark_running(*args, **kwargs)
+        ready.set()
+        return True
+
+    def request_cancel(_):
+        if not captured.is_set():
+            env.result.cancel_event.set()
+            env.result.capture_interrupted_reply(AIMessage(content=report), "The stream stopped during shutdown.")
+            env.result.update_token_usage_records([{"input_tokens": 31, "output_tokens": 10, "total_tokens": 41}])
+            if acknowledged:
+                assert env.result.try_set_terminal(real_executor.SubagentStatus.CANCELLED, error="Cancelled by user")
+                env.result.execution_done_event.set()
+            captured.set()
+
+    def release_background(coro):
+        coro.close()
+        pending = Future()
+        pending.set_result(None)
+        return pending
+
+    # In the supersession cases, let the competing owner commit before the
+    # worker checks its lease, even when the helper acknowledges immediately.
+    release_write = asyncio.Event()
+    if ownership != "retained":
+        finalize = env.repo.finalize_item
+
+        async def finalize_after_supersession(*args, **kwargs):
+            await release_write.wait()
+            return await finalize(*args, **kwargs)
+
+        monkeypatch.setattr(env.repo, "finalize_item", finalize_after_supersession)
+
+    monkeypatch.setattr(env.repo, "mark_item_running", mark)
+    monkeypatch.setattr(batch_service, "request_cancel_background_task", request_cancel)
+    monkeypatch.setattr(batch_service, "run_on_isolated_subagent_loop", release_background)
+    batch = await submit(env, items=[{"key": "one", "prompt": "Research"}, {"key": "two", "prompt": "Verify", "depends_on": ["one"]}])
+    await env.service.run_once(now=datetime.now(UTC))
+    await asyncio.wait_for(ready.wait(), timeout=5)
+    stop = asyncio.create_task(env.service.stop())
+    try:
+        await asyncio.wait_for(captured.wait(), timeout=5)
+        if ownership == "cancelled":
+            assert (await env.repo.cancel_batch(batch["id"], user_id="user-1"))["status"] == "cancelled"
+        elif ownership == "reclaimed":
+            expired = datetime.now(UTC) + timedelta(seconds=env.service._config.lease_seconds + 1)
+            (claimed,) = await env.repo.claim_items(now=expired, lease_owner="peer", lease_seconds=60, limit=1)
+            assert (claimed["item_key"], claimed["attempt"]) == ("one", 2)
+        if ownership != "retained":
+            before = await env.repo.list_items(batch["id"], user_id="user-1", include_result=True)
+    finally:
+        release_write.set()
+        await asyncio.wait_for(stop, timeout=10)
+    assert env.result.status is (real_executor.SubagentStatus.CANCELLED if acknowledged else real_executor.SubagentStatus.RUNNING)
+    assert env.result.execution_done_event.is_set() is acknowledged
+    assert env.result.interrupted_partial == report and env.result.result is None
+
+    await close_engine()
+    await init_engine_from_config(env.db)
+    repo = SubagentBatchRepository(get_session_factory())
+    stored = await repo.list_items(batch["id"], user_id="user-1", include_result=True)
+    assert await repo.list_items(batch["id"], user_id="other", include_result=True) is None
+    first, dependent = stored
+    if ownership == "retained":
+        assert (first["status"], first["stop_reason"], first["attempt"]) == ("failed", "model_stream_interrupted", 1)
+        assert first["error"] == "The model stream was interrupted."
+        assert first["result"] == report[:1_000] and first["result_preview"] == report[:64] and first["result_truncated"]
+        assert first["result_artifact"]["knowledge_sources"]["sources"] == [source]
+        counters = {"input_tokens": 31, "output_tokens": 10, "total_tokens": 41}
+        assert {key: first["token_usage"][key] for key in counters} == counters
+        (attempt,) = first["token_usage"]["attempts"]
+        assert attempt["by_model"] == {"offline-model": counters}
+        assert (dependent["status"], dependent["attempt"]) == ("failed", 0)
+        assert not await repo.claim_items(now=datetime.now(UTC), lease_owner="peer", lease_seconds=60, limit=1)
+    else:
+        assert stored == before
+        assert first["result"] is first["result_preview"] is first["result_artifact"] is None
 
 
 @pytest.mark.asyncio

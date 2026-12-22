@@ -8,6 +8,7 @@ verified acceptance pointer; retagging belongs to the admitted workflow.
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -119,6 +120,23 @@ def resolve_revision(revision: str) -> str:
     if not SHA.fullmatch(resolved):
         raise ReleaseError("Expected a complete Git commit SHA")
     return resolved
+
+
+def use_inputs_of(revision: str) -> None:
+    """Take the lists of build inputs from *revision*'s copy of this script.
+
+    The files an image is built from change between commits. Only those three
+    literal lists are read, never run: every check stays this script's own.
+    """
+    names = {"COMPONENT_INPUTS", "BUILD_CONTEXTS", "COMMON_INPUTS"}
+    source = run("git", "show", f"{resolve_revision(revision)}:scripts/release_artifacts.py")
+    try:
+        found = {node.targets[0].id: ast.literal_eval(node.value) for node in ast.parse(source).body if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id in names}
+    except (SyntaxError, ValueError) as error:
+        raise ReleaseError(f"Cannot read the build input list of {revision}") from error
+    if found.keys() != names:
+        raise ReleaseError(f"Cannot read the build input list of {revision}")
+    globals().update(found)
 
 
 def input_fingerprint(component: str, revision: str) -> str:
@@ -299,6 +317,7 @@ def main() -> int:
     for command in (inputs, candidate, release, record):
         command.add_argument("--revision", default="HEAD")
     candidate.add_argument("--image", required=True)
+    candidate.add_argument("--inputs-of-revision", action="store_true", help="count the build inputs that --revision listed")
     args = parser.parse_args()
     try:
         if args.command == "check-unpublished":
@@ -306,6 +325,8 @@ def main() -> int:
         elif args.command == "inputs":
             print(input_fingerprint(args.component, args.revision))
         elif args.command == "verify-candidate":
+            if args.inputs_of_revision:
+                use_inputs_of(args.revision)
             verify_candidate(args.repository, args.component, args.version, args.image, args.revision)
         elif args.command == "record-acceptance":
             write_acceptance_record(args.repository, args.version, args.revision, args.run_id)

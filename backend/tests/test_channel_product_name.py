@@ -6,6 +6,7 @@ import asyncio
 from types import SimpleNamespace
 
 from app.channels import manager
+from app.channels.reply_locale import connect_reply_text
 from app.channels.service import ChannelService
 from deerflow.config.ui_config import UiConfig
 
@@ -41,9 +42,10 @@ def test_a_service_without_a_ui_section_hands_the_default(monkeypatch) -> None:
 def test_the_binding_replies_name_no_product() -> None:
     # Sent into a chat by whichever deployment runs the bridge: they point at
     # the web app's Settings and the administrator, not at a framework's name.
-    for message in (manager.BOUND_IDENTITY_REQUIRED_MESSAGE, manager.BOUND_IDENTITY_UNAVAILABLE_MESSAGE):
+    not_connected = connect_reply_text("not_connected", provider="slack", locale="en-US", product="Acme Assist")
+    for message in (not_connected, manager.BOUND_IDENTITY_UNAVAILABLE_MESSAGE):
         assert "DeerFlow" not in message
-    assert "Settings" in manager.BOUND_IDENTITY_REQUIRED_MESSAGE
+    assert "Acme Assist" in not_connected and "Settings" in not_connected
     assert "administrator" in manager.BOUND_IDENTITY_UNAVAILABLE_MESSAGE
 
 

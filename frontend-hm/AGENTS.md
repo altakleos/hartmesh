@@ -393,7 +393,7 @@ To reach a dev server on anything other than localhost — a LAN address, or a p
 
 Follow the existing `src/` structure, type and handle errors, and update guidance
 when architecture or commands change. Run `pnpm check` before committing.
-Unit tests live in `tests/unit/` (`pnpm test`), E2E in `tests/e2e/` (`pnpm test:e2e`).
+Tests: `tests/unit/` (`pnpm test`), `tests/e2e/` (`pnpm test:e2e`).
 
 `pnpm perf:check` checks `/login`, New chat and static-demo JS/CSS sizes in
 `.next/performance-results.json` against `performance-budgets.json`. Fix route
@@ -406,7 +406,8 @@ access. Open WorkPanel in place, keep the list mounted, and mark the addressed
 revision read once. Preserve draft revisions and retry identity. Saving an answer
 never runs work. Resume requires a separate command.
 
-Telegram screens: [the client guide](src/core/telegram-bots/AGENTS.md).
+Guides: [chat apps](src/components/workspace/channels/AGENTS.md),
+[Telegram](src/core/telegram-bots/AGENTS.md).
 
 Managed storage UX uses the existing account-and-role-scoped features query:
 `useStorage` fails closed for absent/malformed/failed answers and polls personal
@@ -448,11 +449,11 @@ before still opens and continues. Undo sends the exact receipt and created IDs. 
 turns by verified thread seed IDs. Bind continued upload paths to account, thread and confirmed
 answerer. Retry the same transport request. A new answerer needs a new click.
 
-Pop the active workspace dialog on successful navigation. Settings tracks URL
-and export histories separately. Connections shares plain service tiles across
+Pop the active dialog on successful navigation. Settings keeps URL
+and export histories apart; leave via `leaveSettingsThen`. Connections shares plain service tiles across
 catalogue rows. Legacy providerKeys links open settings/ai-models for admins.
 Use settings/low-row.tsx for switches with inline errors and grouped links.
-Text lives in core/i18n/locales/ai-models-{en,zh}.ts. Scroll forms between fixed dialog headers and footers.
+Text: core/i18n/locales/ai-models-{en,zh}.ts. Scroll forms between fixed dialog headers and footers.
 Key actions use the displayed version. Match model choices by company source
 and model ID. Keep replacements in component state until the stream ends or
 the administrator leaves. Never cache drafts in query data or history.

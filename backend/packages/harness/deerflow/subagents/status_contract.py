@@ -7,7 +7,7 @@ consumers read the structured facts carried inside
 - ``subagent_status``: one of ``SUBAGENT_STATUS_VALUES``.
 - ``subagent_stop_reason`` (optional): when a guardrail cap ended the run
   early, one of ``SUBAGENT_STOP_REASON_VALUES`` (``token_capped`` /
-  ``turn_capped`` / ``loop_capped`` / ``model_length_capped``). Additive (#3875 Phase 2): a capped run
+  ``turn_capped`` / ``loop_capped`` / ``model_length_capped`` / ``model_stream_interrupted``). Additive (#3875 Phase 2): a capped run
   that still produced a final answer stays ``status=completed`` and carries
   the cap here; a capped run with no usable output is ``status=failed`` +
   ``stop_reason``. Old frontends ignore the unknown field.
@@ -15,6 +15,8 @@ consumers read the structured facts carried inside
   backend recorded.
 - ``subagent_result_brief`` / ``subagent_result_sha256`` (optional):
   bounded completed-result metadata plus a digest of the full result.
+  On failure or timeout after a guarded interruption, only the brief
+  carries the visible partial reply, for the chat card alone.
 - ``subagent_model_name`` (optional): effective DeerFlow model identifier used
   by this delegated run.
 - ``subagent_token_usage`` (optional): final cumulative ``input_tokens`` /
@@ -90,14 +92,50 @@ SUBAGENT_STATUS_VALUES: tuple[SubagentStatusValue, ...] = (
 
 #: Why a guardrail cap ended a run early. Carried on the additive
 #: ``subagent_stop_reason`` field, never as a status enum value.
-SubagentStopReasonValue = Literal["token_capped", "turn_capped", "loop_capped", "model_length_capped"]
+SubagentStopReasonValue = Literal["token_capped", "turn_capped", "loop_capped", "model_length_capped", "model_stream_interrupted"]
 
 SUBAGENT_STOP_REASON_VALUES: tuple[SubagentStopReasonValue, ...] = (
     "token_capped",
     "turn_capped",
     "loop_capped",
     "model_length_capped",
+    "model_stream_interrupted",
 )
+
+
+def effective_stop_reason(result: Any) -> SubagentStopReasonValue | None:
+    """A timeout can win terminal publication before the guard finishes draining."""
+    if getattr(result, "stream_interrupted", False) is True:
+        return "model_stream_interrupted"
+    return getattr(result, "stop_reason", None)
+
+
+def interrupted_batch_report(result: Any, *, supervised: bool = False) -> str | None:
+    """Read independently captured evidence while stream cleanup is still running."""
+    if effective_stop_reason(result) != "model_stream_interrupted":
+        return None
+    status = result.status.value
+    partial = getattr(result, "interrupted_partial", None)
+    # A helper may acknowledge the supervisor's shutdown before settlement.
+    # Only a fenced batch write can retain the guarded partial in that case.
+    # Never read a cancelled helper's ordinary result.
+    if status == "running" or (supervised and status == "cancelled"):
+        return partial or None
+    if status in ("failed", "timed_out"):
+        return (partial if partial is not None else getattr(result, "result", None)) or None
+    return None
+
+
+def batch_stop_reason(result: Any) -> str | None:
+    """Include safety stops in dependency checks without changing task metadata."""
+    reason = effective_stop_reason(result)
+    if reason is not None or getattr(result, "safety_capped", False) is not True:
+        return reason
+    # The middleware imports the task status contract through the event catalog.
+    from deerflow.agents.middlewares.safety_finish_reason_middleware import SAFETY_CAPPED_STOP_REASON
+
+    return SAFETY_CAPPED_STOP_REASON
+
 
 #: Human-readable label folded into the model-visible result text when a cap
 #: fired, e.g. ``Task Succeeded (capped: token budget). Result: ...``.
@@ -106,13 +144,11 @@ _STOP_REASON_LABELS: dict[SubagentStopReasonValue, str] = {
     "turn_capped": "turn budget",
     "loop_capped": "repeated tool-call loop",
     "model_length_capped": "model output length limit",
+    "model_stream_interrupted": "model reply interrupted",
 }
 
-#: Statuses that carry a recoverable result in ``subagent_result_brief`` /
-#: ``subagent_result_sha256``. Only ``completed`` — and a capped run that
-#: produced usable partial work surfaces as ``completed`` (+ ``stop_reason``),
-#: so its work survives on the wire the same way a clean success does. Other
-#: non-completed statuses carry only ``subagent_error``.
+#: Only completed results carry a digest and supply the ledger's result text.
+#: A display-only partial must never replace the error in the parent's context.
 _RESULT_BEARING_STATUSES: frozenset[SubagentStatusValue] = frozenset({"completed"})
 
 #: Read-side normalization for status values that previously appeared in
@@ -186,6 +222,8 @@ def make_subagent_additional_kwargs(
     if status in _RESULT_BEARING_STATUSES and isinstance(result, str) and result.strip():
         payload[SUBAGENT_RESULT_BRIEF_KEY] = _bound_metadata_text(result)
         payload[SUBAGENT_RESULT_SHA256_KEY] = hashlib.sha256(result.encode("utf-8")).hexdigest()
+    elif status in ("failed", "timed_out", "polling_timed_out") and stop_reason == "model_stream_interrupted" and isinstance(result, str) and result.strip():
+        payload[SUBAGENT_RESULT_BRIEF_KEY] = _bound_metadata_text(result)
     # Only ``completed`` (a clean success, or a capped run whose partial work
     # survived) suppresses the error blob; every other status carries it.
     if status != "completed" and isinstance(error, str) and error.strip():
@@ -252,6 +290,8 @@ def format_subagent_result_message(
     capped = _STOP_REASON_LABELS.get(stop_reason) if stop_reason is not None else None
 
     if status == "completed":
+        if stop_reason == "model_stream_interrupted":
+            return f"Task interrupted. Verify earlier actions before repeating any work. Partial result: {result_text}", None
         if capped:
             return f"Task Succeeded (capped: {capped}). Result: {result_text}", None
         return f"Task Succeeded. Result: {result_text}", None

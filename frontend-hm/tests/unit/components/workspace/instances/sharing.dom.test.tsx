@@ -105,7 +105,9 @@ beforeEach(() => {
 });
 afterEach(cleanSynth);
 
-function openShare(list = [{ id: SYNTH_ID, name: "Nova" }]) {
+function openShare(
+  list = [{ id: SYNTH_ID, name: "Nova", memory_enabled: true }],
+) {
   return renderSynth(
     <ShareDialog synths={list} onClose={onClose} changed={changed} />,
   );
@@ -143,8 +145,8 @@ test("adds and removes people and reports each of them by name", async () => {
     ],
   });
   openShare([
-    { id: SYNTH_ID, name: "Nova" },
-    { id: OTHER, name: "Orion" },
+    { id: SYNTH_ID, name: "Nova", memory_enabled: true },
+    { id: OTHER, name: "Orion", memory_enabled: true },
   ]);
   fireEvent.click(await screen.findByRole("checkbox", { name: "Kim" }));
   expect(screen.getByText(copy.share.removes)).toBeDefined();
@@ -184,8 +186,8 @@ test("several synths are reported one by one, with a refusal for each that has o
     ],
   });
   openShare([
-    { id: SYNTH_ID, name: "Nova" },
-    { id: OTHER, name: "Orion" },
+    { id: SYNTH_ID, name: "Nova", memory_enabled: true },
+    { id: OTHER, name: "Orion", memory_enabled: true },
   ]);
   expect(screen.getByText(copy.share.titleMany(2))).toBeDefined();
   await screen.findByText(copy.share.onSome(2, 2));
@@ -359,7 +361,7 @@ test("a sharing dialog opened with a way back has separate cancel, done and retu
   });
   renderSynth(
     <ShareDialog
-      synths={[{ id: SYNTH_ID, name: "Nova" }]}
+      synths={[{ id: SYNTH_ID, name: "Nova", memory_enabled: true }]}
       onClose={onClose}
       changed={changed}
       onCancel={cancel}

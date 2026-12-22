@@ -376,13 +376,14 @@ async def test_every_way_of_finishing_an_occurrence_reads_the_same_run_the_same_
         ("token_capped", "the task used up the amount of text it is allowed, so it stopped before it finished"),
         ("safety_capped", "the model declined to go on, so the task stopped before it finished"),
         ("model_length_capped", "the model's answer was cut off at its length limit, so the task stopped before it finished"),
+        ("model_stream_interrupted", "the model's reply was interrupted before its tool calls could run, so the task stopped before it finished"),
         # The cap drops the extra delegations and the run may go on: the words say only what is true either way.
         ("subagent_limit_capped", "the task asked for more helpers than it is allowed, so the work they would have done was not done"),
         ("extension_guard_capped", "the task stopped before it finished"),
         # A service asked a person, and a scheduled run has nobody there: the vendor rides in the reason.
         ("service_asks:Sample Mail", "Sample Mail asks a person to approve this, and nobody was there to answer, so it was not done."),
     ],
-    ids=["capacity", "loop", "token", "safety", "model-length", "subagent-limit", "unnamed", "service-asked-nobody"],
+    ids=["capacity", "loop", "token", "safety", "model-length", "interrupted-stream", "subagent-limit", "unnamed", "service-asked-nobody"],
 )
 async def test_an_occurrence_that_did_not_do_the_task_says_why_in_words(stores, stop_reason, words):
     run = await _finished_run(stores, stop_reason=stop_reason)
@@ -455,6 +456,27 @@ async def test_a_goal_occurrence_capped_by_a_guard_is_still_judged_by_its_verdic
     await _by_the_hook(stores, run, "loop_capped", goal_verdict={"satisfied": satisfied, "stand_down_reason": None if satisfied else "loop_capped"})
 
     assert (await _outcome(stores, run)).status == expected_status
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finish", ["preclassified-unmet", "poller", "startup"])
+async def test_a_goal_stream_interruption_takes_precedence_over_stale_verdict(stores, finish):
+    reason = "model_stream_interrupted"
+    stale_verdict = {"satisfied": True, "evidence_summary": "Earlier report", "continuations": 2}
+    run = await _finished_run(stores, stop_reason=reason, goal_objective="The report is in outputs", verdict=stale_verdict)
+    if finish == "preclassified-unmet":
+        assert await stores.schedules.complete_run(run.task_id, user_id=OWNER, task_run_id=run.occurrence_id, run_id=run.run_id, status="unmet", error="no_verdict", finished_at=datetime.now(UTC), only_if_active=True, stop_reason=reason)
+    elif finish == "poller":
+        await _by_the_poller(stores, run, reason)
+    else:
+        await _at_startup(stores, run, reason)
+    (occurrence,) = await stores.occurrences.list_by_task(run.task_id)
+    assert (occurrence["status"], occurrence["error"]) == ("unmet", reason)
+    verdict = occurrence["goal_verdict"]
+    assert (verdict["satisfied"], verdict["blocker"], verdict["stand_down_reason"], verdict["evidence_summary"]) == (False, "run_failed", reason, "")
+    assert verdict.get("continuations") == (None if finish == "preclassified-unmet" else 2)
+    durable = await stores.runs.get(run.run_id, user_id=OWNER)
+    assert (durable["status"], durable["stop_reason"], durable["goal_verdict"]) == ("success", reason, stale_verdict)
 
 
 def test_the_store_names_the_refusal_by_the_reason_the_run_carries():

@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -297,3 +298,34 @@ async def test_a_pack_entry_is_listed_with_its_picture(env, tmp_path):
     assert {offer["id"]: offer["picture"] for offer in (await service.describe())["offers"]}["coast"] == address
     saved = await service.change(AUTHOR, "add", "coast", 0, "company-test")
     assert (saved["rows"][-1]["id"], saved["rows"][-1]["picture"]) == ("company:coast", address)
+
+
+@pytest.mark.asyncio
+async def test_chooser_stays_named_when_somebody_else_only_maintains_keys(env):
+    colleague = replace(AUTHOR, id="colleague", label="colleague@example.test")
+    service = await start(env)
+    added = await service.change(AUTHOR, "add", "exa", 0, "example-company-key-1234")
+    chosen = (added["by"], added["at"])
+    assert chosen[0] == AUTHOR.label
+    data = await service.change(colleague, "replace", "company:exa", added["version"], "example-company-key-5678")
+    assert (data["by"], data["at"]) == chosen
+    data = await service.change(colleague, "add", "tavily", data["version"], "example-company-key-9012")
+    data = await service.change(AUTHOR, "choose", "company:exa", data["version"])
+    chosen = (data["by"], data["at"])
+    data = await service.change(colleague, "remove", "company:tavily", data["version"])
+    assert (data["by"], data["at"]) == chosen
+    data = await (await start(env)).describe()
+    assert (data["by"], data["at"]) == chosen
+    # With the chosen key gone, nobody chose what is used now.
+    data = await service.change(colleague, "remove", "company:exa", data["version"])
+    assert (data["chosen"], data["by"], data["at"]) == ("builtin", None, None)
+
+
+@pytest.mark.asyncio
+async def test_nobody_is_named_for_a_search_used_in_place_of_the_chosen_one(env):
+    env.environ.update(EXA_API_KEY="operator-test")
+    service = await start(env)
+    assert (await service.change(AUTHOR, "choose", "provider:exa", 0))["by"] == AUTHOR.label
+    del env.environ["EXA_API_KEY"]
+    data = await (await start(env)).describe()
+    assert (data["chosen"], data["by"], data["at"]) == ("builtin", None, None)

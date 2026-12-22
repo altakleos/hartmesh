@@ -192,9 +192,16 @@ jobs:
             browser: webkit
             workers: 2
             minutes: 40
-          - name: webkit-desktop
+          # The desktop smoke and file dock tests, in two parts for the same reason.
+          - name: webkit-desktop-1
             project: webkit-desktop
-            shard: 1/1
+            shard: 1/2
+            browser: webkit
+            workers: 2
+            minutes: 40
+          - name: webkit-desktop-2
+            project: webkit-desktop
+            shard: 2/2
             browser: webkit
             workers: 2
             minutes: 40

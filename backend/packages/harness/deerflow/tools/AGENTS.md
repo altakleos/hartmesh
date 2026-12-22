@@ -163,5 +163,13 @@ Task delegation validates context mode, host Bash policy and registry membership
 in a read-only preflight on the assembly pool before constructing an executor,
 assembling tools or capturing history. Config and registry fallback reads stay
 off-loop. Invalid delegation never consumes or supersedes source work.
+For bound items, share the live executor result with the job before waiting
+between polls or checking acceptance. Retain it until settlement so cancellation
+of the poller cannot hide a terminal model interruption from recovery.
+Read the effective stop reason at result construction. A late guard signal
+can add interruption evidence while the original timeout status stays fixed.
+When a batch poller fails, stop its running child and join the bounded cleanup
+before releasing work for recovery. Retain results first seen during cleanup
+and propagate shutdown cancellation after recording guarded evidence.
 
 Run inspection uses the requesting run and thread scope. The ACP adapter selects the configured model through the agent protocol before sending its first prompt.

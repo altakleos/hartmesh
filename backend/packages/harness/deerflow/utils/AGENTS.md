@@ -131,6 +131,13 @@ Keep exact unfinished `<think` prefixes hidden in leading summaries. Coverage:
 
 Display summaries use `strip_leading_think_blocks` before limiting text;
 `test_run_journal_visible_summary.py` preserves literal tags in the answer.
+Transcripts and interrupted replies keep an opening tag right after a backtick,
+as the page does. A closing tag that ends a quoted `<think>...</think>` pair in
+inline code never ends the reasoning around it. Do not read other Markdown here:
+a stray backtick or an unfinished fence pairs with code in the answer, which then
+hides the answer or shows the reasoning. Slice the original so split tags and
+citation offsets survive a journal round trip. Keep the web client's
+`messages/utils.ts` and `contracts/visible_transcript_contract.json` in step.
 
 ### Agent / Tool Assembly Off-Load
 

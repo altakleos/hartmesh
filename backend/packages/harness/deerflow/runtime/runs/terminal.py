@@ -300,6 +300,7 @@ async def _persist_terminal(manager, record, status, *, error=None, stop_reason=
                             status=status.value,
                             error=saved_error,
                             stop_reason=saved_reason,
+                            **({"source_hard_stop": record.source_hard_stop} if record.source_hard_stop is not None and getattr(store, "supports_source_batch_cancellation", False) is True else {}),
                             **({"output_receipt": wanted} if wanted is not None else {}),
                             **({"inventory_evidence": inventory_evidence} if wants_inventory else {}),
                             # Upstream records a scheduled goal's verdict in the same

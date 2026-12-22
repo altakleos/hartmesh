@@ -26,18 +26,40 @@ const row = (change: Partial<Parameters<typeof rowOf>[0]> = {}) =>
   });
 describe("instance Telegram rows", () => {
   it.each([
-    [15, "policy_off", "active", "state.notAllowed", []],
-    [19, "agent_unavailable", "suspended", "state.paused", ["action.open"]],
+    [15, "policy_off", "shared", "active", "state.notAllowed", []],
+    [
+      19,
+      "agent_unavailable",
+      "owner",
+      "suspended",
+      "state.paused",
+      ["action.open"],
+    ],
   ] as const)(
     "row %s follows current health and status",
-    (number, health, status, key, buttons) => {
+    (number, health, access, status, key, buttons) => {
       const view = row({
         bot: { ...linked(), health },
-        instance: { ...instance, access: "shared", status },
+        instance: { ...instance, access, status },
       });
       expect(view.row).toBe(number);
       expect(view.lines.map((l) => l.key)).toEqual([key]);
       expect(view.buttons).toEqual(buttons);
+    },
+  );
+  it.each([
+    ["owner", "action.changePolicy"],
+    ["shared", "action.connect"],
+  ] as const)(
+    "without a bot, the choice that stops Connect is offered to the %s",
+    (access, button) => {
+      const view = row({
+        bot: null,
+        instance: { ...instance, access },
+        offByPolicy: true,
+      });
+      expect(view.row).toBe(2);
+      expect(view.buttons).toEqual([button]);
     },
   );
   it("shows lost access without the synth and permits a cleared health to recover", () => {

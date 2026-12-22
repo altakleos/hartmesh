@@ -20,6 +20,15 @@ type SettingsHistory = {
   layers?: string[];
 };
 
+/** Pages with this prefix are drawn from history, so their entries stay open. */
+export const HISTORY_PAGE = "ai-models-";
+/**
+ * The entry of each window that is open now, and the window's name. A name
+ * comes up again, so each opening has an entry no other one can stand for.
+ */
+const windows = new Map<string, string>();
+let openings = 0;
+
 const KEY = "workspaceSettings";
 const PHONE = "(width < 768px)";
 const CLOSED: SettingsDialogState = {
@@ -37,6 +46,27 @@ const listeners = new Set<() => void>();
 function settingsHistory(): SettingsHistory | undefined {
   return window.history.state?.[KEY] as SettingsHistory | undefined;
 }
+
+/** The layers in history, one for each entry that was pushed. */
+function historyLayers(): string[] {
+  return settingsHistory()?.layers ?? [];
+}
+
+/** What an entry holds open: nothing once its window has closed. */
+const layerOf = (entry: string) =>
+  entry.startsWith(HISTORY_PAGE) ? entry : windows.get(entry);
+
+const openLayers = () =>
+  historyLayers().flatMap((entry) => layerOf(entry) ?? []);
+
+// A window whose entry history went below has closed. Forward does not bring
+// it back. Added before any window listens.
+if (typeof window !== "undefined")
+  window.addEventListener("popstate", () => {
+    const layers = historyLayers();
+    for (const entry of windows.keys())
+      if (!layers.includes(entry)) windows.delete(entry);
+  });
 
 function write(
   method: "pushState" | "replaceState",
@@ -101,8 +131,12 @@ export function syncSettingsLocation() {
     section === "channels"
       ? (search
           .get("chat_app")
-          // The company's page of one app gave way to the list of all of them.
-          ?.replace(/^company\/(?!telegram$).*$/, "company") ??
+          // Of one app the company has a set-up and what follows it. Every
+          // other address of the kind leads to the list of all of them.
+          ?.replace(
+            /^company\/(?!telegram$|[^/]+\/(?:setup|ready)$).*$/,
+            "company",
+          ) ??
         (search.has("telegram") || search.has("telegram_setup")
           ? "telegram"
           : undefined))
@@ -179,6 +213,10 @@ export function openChatApp(app: string) {
     app,
   );
 }
+/** Another page in the place of this one, so that Back does not return here. */
+export function replaceChatApp(app: string) {
+  write("replaceState", "channels", settingsHistory(), app);
+}
 export function backFromChatApp() {
   const marker = settingsHistory();
   if (marker?.appDepth) window.history.back();
@@ -203,10 +241,26 @@ export function backToSettingsList() {
   }
 }
 
+/** A move out of Settings that has not arrived yet. */
+let closing = false;
+
 export function setSettingsDialogOpen(open: boolean) {
-  if (open || !snapshot.open) return;
+  // A second move would go past the page that Settings was opened on.
+  if (open || !snapshot.open || closing) return;
   const marker = settingsHistory();
   if (marker && marker.depth > 0) {
+    closing = true;
+    // A page that the browser keeps and shows again does not wait.
+    const wait = new AbortController();
+    for (const type of ["popstate", "pagehide"])
+      window.addEventListener(
+        type,
+        () => {
+          wait.abort();
+          closing = false;
+        },
+        { signal: wait.signal },
+      );
     stripLinkOnReturn = marker.fromLink;
     window.history.go(-marker.depth);
   } else {
@@ -214,19 +268,61 @@ export function setSettingsDialogOpen(open: boolean) {
   }
 }
 
+let leaving = false;
+
+/**
+ * Close Settings for another page of the product. Closing gives back the
+ * window's history entries later than a navigation begins, which would undo
+ * it: go on only once they are given back.
+ */
+export function leaveSettingsThen(navigate: () => void) {
+  if (leaving || !snapshot.open) return;
+  if (!settingsHistory()?.depth) {
+    setSettingsDialogOpen(false);
+    navigate();
+    return;
+  }
+  leaving = true;
+  // The wait ends with the page too. One that the browser keeps and shows
+  // again must not hold it, nor move on a later Back.
+  const wait = new AbortController();
+  const settle = () => {
+    wait.abort();
+    leaving = false;
+  };
+  window.addEventListener(
+    "popstate",
+    () => {
+      settle();
+      navigate();
+    },
+    { signal: wait.signal },
+  );
+  window.addEventListener("pagehide", settle, { signal: wait.signal });
+  setSettingsDialogOpen(false);
+}
+
 export function pushSettingsLayer(layer: string) {
   const marker = settingsHistory() ?? { depth: 0, fromLink: true };
+  // A closed window keeps its place, so positions still count the entries.
+  const below = historyLayers().map((entry) => (layerOf(entry) ? entry : ""));
+  let entry = layer;
+  if (!layer.startsWith(HISTORY_PAGE)) {
+    // The time of the load keeps an earlier load's entries apart.
+    entry = `${performance.timeOrigin}:${++openings}:${layer}`;
+    windows.set(entry, layer);
+  }
   write("pushState", snapshot.section, {
     ...marker,
     depth: marker.depth + 1,
-    layers: [...(marker.layers ?? []), layer],
+    layers: [...below, entry],
   });
 }
 
 /** Go back to an open layer, closing those above it. False if it is not open. */
 export function returnToSettingsLayer(layer: string) {
-  const layers = settingsHistory()?.layers ?? [];
-  const at = layers.lastIndexOf(layer);
+  const layers = historyLayers();
+  const at = layers.map(layerOf).lastIndexOf(layer);
   if (at < 0) return false;
   if (at < layers.length - 1 && !returningLayer) {
     // Name the destination at once. Otherwise a confirmation that unmounts
@@ -279,8 +375,11 @@ export function closeSettingsLayers(after?: () => void, keep = 0) {
       );
     return;
   }
-  const count = (settingsHistory()?.layers?.length ?? 0) - keep;
-  if (count <= 0) {
+  const layers = historyLayers();
+  const open = layers.flatMap((entry, at) => (layerOf(entry) ? [at] : []));
+  // The entry of the first layer to close, and all above it.
+  const first = open[keep];
+  if (first === undefined) {
     after?.();
     return;
   }
@@ -294,17 +393,15 @@ export function closeSettingsLayers(after?: () => void, keep = 0) {
     },
     { once: true },
   );
-  window.history.go(-count);
+  window.history.go(first - layers.length);
 }
 
 export function isSettingsLayerActive(layer: string) {
-  return settingsHistory()?.layers?.includes(layer) ?? false;
+  return openLayers().includes(layer);
 }
 
 export function activeSettingsLayer() {
-  return closingLayers
-    ? undefined
-    : (returningLayer ?? settingsHistory()?.layers?.at(-1));
+  return closingLayers ? undefined : (returningLayer ?? openLayers().at(-1));
 }
 
 export function useSettingsDialog() {

@@ -1,5 +1,6 @@
 import type { ChatModelsTranslations } from "./chat-models-en";
 import type { connectionsEn } from "./connections-en";
+import type { interruptedReplyEn } from "./interrupted-reply";
 import type { modelSummaryEn } from "./model-summary-en";
 
 export interface StorageUnavailableTranslations {
@@ -532,6 +533,9 @@ export interface Translations {
     memoryNotice: (name: string, owner: string) => string;
     memoryNoticeForOwner: (name: string) => string;
     memoryNoticeOwnerless: (name: string) => string;
+    memoryOff: (name: string) => string;
+    memoryOffForOwner: (name: string) => string;
+    memoryOffOwnerless: (name: string) => string;
     avatar: { label: string };
     sharing: { private: string; shared: string };
     firstOffer: {
@@ -765,6 +769,7 @@ export interface Translations {
       removeBodyLast: string;
       removeBusy: string;
       privacy: (name: string) => string;
+      privacyMemoryOff: (name: string) => string;
       unavailable: string;
       assignment: string;
       usedCompany: (connection: string) => string;
@@ -1161,6 +1166,8 @@ export interface Translations {
     downloadSlides: string;
     unshowableFile: string;
     downloadFile: string;
+    writeDropped: string;
+    writeDroppedDetail: string;
   };
   artifactPreview: {
     limited: (previewSize: string, totalSize?: string) => string;
@@ -1638,6 +1645,7 @@ export interface Translations {
     resume: string;
     cancel: string;
     retryItem: string;
+    retryNeedsWorker: string;
     exportResults: string;
     viewItems: string;
     hideItems: string;
@@ -1887,6 +1895,8 @@ export interface Translations {
     /** Follows the words of the button with the account name. */
     countToCheck: (count: number) => string;
     toCheck: (names: string) => string;
+    /** A name that also stands for something in another section. */
+    inSection: (name: string, section: string) => string;
     signedInAs: (address: string) => string;
     skipToMessage: string;
     skipToContent: string;
@@ -2319,8 +2329,10 @@ export interface Translations {
   };
 
   // Subtasks
+  interruptedReply: typeof interruptedReplyEn;
   subtasks: {
     subtask: string;
+    count: (count: number) => string;
     executing: (count: number) => string;
     in_progress: string;
     completed: string;
@@ -2530,7 +2542,10 @@ export interface Translations {
     };
     tools: {
       connection: {
+        /** A sentence of its own. */
         givenCount: (n: number) => string;
+        /** The same inside a row's line, without a full stop. */
+        givenInLine: (n: number) => string;
         changedFor: (n: number) => string;
         removeGiven: (name: string, n: number) => string;
         discardJson: string;
@@ -2546,6 +2561,7 @@ export interface Translations {
         switchingOff: string;
         /** `why` is the server's own sentence, where it gave one. */
         notSwitched: (name: string, on: boolean, why?: string) => string;
+        savedNotApplied: (provider: string) => string;
         formDescription: string;
         name: string;
         url: string;
@@ -3107,7 +3123,11 @@ export interface Translations {
       notify: { label: string; all: string; questions: string; none: string };
       quiet: {
         label: string;
-        body: (values: { start: string; end: string }) => string;
+        body: (values: {
+          start: string;
+          end: string;
+          summaryWaits: boolean;
+        }) => string;
         from: string;
         to: string;
         same: string;

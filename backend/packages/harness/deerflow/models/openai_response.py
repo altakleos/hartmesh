@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Mapping
-from contextlib import aclosing
+import json
+from collections.abc import AsyncIterator, Iterator, Mapping
+from concurrent.futures import CancelledError as FutureCancelledError
+from contextlib import aclosing, asynccontextmanager, closing, contextmanager
+from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
 
 from langchain_core.language_models import LanguageModelInput
+from langchain_core.messages import AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
-from langchain_openai import ChatOpenAI
+from langchain_openai import AzureChatOpenAI, ChatOpenAI
 from pydantic import PrivateAttr, TypeAdapter, ValidationError
 
-from deerflow.models.response_errors import EmptyModelResponseError
+from deerflow.models.response_errors import STREAM_TERMINAL_INVALIDATED, STREAM_TERMINAL_SIGNALS, STREAM_TRUNCATED_METADATA_KEY, EmptyModelResponseError
 from deerflow.models.sampling import SamplingFilter
 
 # GPT-6 models that refuse sampling settings through the Responses API at the
@@ -67,6 +72,19 @@ def _filter_responses_sampling(payload: dict, client: Any) -> None:
         payload["extra_body"] = {key: value for key, value in overrides.items() if key not in sampling}
 
 
+def _complete_arguments(parts: list[str]) -> bool:
+    """LangChain repairs partial JSON. A repair cannot authorize an action."""
+    if not parts or not all(isinstance(part, str) for part in parts):
+        return False
+    raw = "".join(parts)
+    if not raw:
+        return True  # An empty argument string is the SDK's no-argument convention.
+    try:
+        return isinstance(json.loads(raw), dict)
+    except (ValueError, RecursionError):
+        return False
+
+
 class OpenAIEmptyChoicesMixin(SamplingFilter):
     """Raise a typed error before LangChain indexes an empty choices list."""
 
@@ -77,8 +95,511 @@ class OpenAIEmptyChoicesMixin(SamplingFilter):
         return super()._create_chat_result(response, generation_info=generation_info)
 
 
-class GuardedChatOpenAI(OpenAIEmptyChoicesMixin, ChatOpenAI):
-    """ChatOpenAI with typed handling for valid HTTP responses with no choices."""
+@dataclass
+class _ResponseCall:
+    """The exact input the SDK deltas supplied to LangChain for one function."""
+
+    item_id: str | None
+    call_id: str
+    name: str
+    fragments: list[str]
+    done: bool = False
+    arguments_done: bool = False
+    incomplete: bool = False
+    converted_index: int | None = None
+
+    def matches(self, item: Any) -> bool:
+        return self.item_id == getattr(item, "id", None) and self.call_id == getattr(item, "call_id", None) and self.name == getattr(item, "name", None) and "".join(self.fragments) == getattr(item, "arguments", None)
+
+
+def _custom_call(item: Any) -> tuple:
+    return tuple(getattr(item, key, None) for key in ("id", "call_id", "name", "input"))
+
+
+_CUSTOM_INPUT_EVENTS = ("response.custom_tool_call_input.delta", "response.custom_tool_call_input.done")
+
+
+@dataclass
+class _CustomInput:
+    """LangChain dispatches the item snapshot. Check any earlier input against it."""
+
+    item_id: str | None
+    added: tuple | None = None
+    fragments: list[str] = field(default_factory=list)
+    final_input: str | None = None
+
+    def observe(self, event: Any) -> bool:
+        if self.final_input is not None or not self.item_id or self.item_id != getattr(event, "item_id", None):
+            return False
+        if event.type == "response.custom_tool_call_input.delta":
+            if not isinstance(getattr(event, "delta", None), str):
+                return False
+            self.fragments.append(event.delta)
+            return True
+        self.final_input = getattr(event, "input", None)
+        return isinstance(self.final_input, str)
+
+    def matches(self, snapshot: tuple) -> bool:
+        item_id, _, _, value = snapshot
+        if self.item_id != item_id or not isinstance(value, str):
+            return False
+        if self.added is not None and (self.added[:3] != snapshot[:3] or self.added[3] not in ("", value)):
+            return False
+        return self.final_input in (None, value) and (not self.fragments or "".join(self.fragments) == value)
+
+
+_NO_INDEX = -1  # Stands for the index of a Chat call that came without one.
+
+
+class _StreamEndTracker:
+    """Track whether a streamed reply carried tool calls and whether it finished."""
+
+    def __init__(self) -> None:
+        self.saw_tool_call = False
+        self.terminals: list[dict[str, Any]] = []
+        self.invalidated = False
+        self.finished = False
+        self.calls: dict[int, _ResponseCall] = {}
+        self.custom_calls: dict[int, tuple] = {}
+        self.custom_inputs: dict[int, _CustomInput] = {}
+        self.response_id: str | None = None
+        self.pending_call: _ResponseCall | None = None
+        self.arguments: dict[int | None, list[str]] = {}
+        self.chat_tools = False
+        self.choice: int | None = None
+        self.call_ids: dict[int, str] = {}
+        self.named: set[int | None] = set()
+        self.custom_payload = False
+        self.unindexed = 0
+
+    def observe_chat(self, source: dict, choice: dict) -> None:
+        """Keep the selected choice and completion local to one stream."""
+        identity = source.get("id")
+        index = choice.get("index")
+        if identity not in (None, ""):  # Some gateways leave the first ones empty.
+            if not isinstance(identity, str) or self.response_id not in (None, identity):
+                self.invalidated = True
+            self.response_id = identity
+        if index is not None:
+            if type(index) is not int or self.choice not in (None, index):
+                self.invalidated = True
+            self.choice = index
+        delta = choice.get("delta")
+        if isinstance(delta, dict) and (delta.get("tool_calls") or delta.get("function_call")):
+            # Conversion can itself fail. A previous terminal cannot cover a
+            # new fragment, even when no generation reaches the tracker.
+            self.saw_tool_call = True
+            self.chat_tools |= bool(delta.get("tool_calls"))
+            # The converter reads just the function payload. A call that also
+            # says it is a custom one has input that never reaches the tool.
+            self.custom_payload |= any(isinstance(call, dict) and (call.get("type") == "custom" or call.get("custom") is not None) for call in delta.get("tool_calls") or [])
+            if self.terminals:
+                self.invalidated = True
+
+    def _consistent_calls(self, event: Any) -> bool:
+        kind = getattr(event, "type", None)
+        index = getattr(event, "output_index", None)
+        item = getattr(event, "item", None)
+        call = self.calls.get(index)
+        if kind in _CUSTOM_INPUT_EVENTS:
+            if self.terminals or call is not None or index in self.custom_calls:
+                return False
+            pending = self.custom_inputs.setdefault(index, _CustomInput(getattr(event, "item_id", None)))
+            return pending.observe(event)
+        if kind in ("response.output_item.added", "response.output_item.done") and getattr(item, "type", None) == "custom_tool_call":
+            if index in self.custom_calls or self.terminals or call is not None:
+                return False
+            snapshot = _custom_call(item)
+            if kind == "response.output_item.added":
+                if index in self.custom_inputs:
+                    return False
+                self.custom_inputs[index] = _CustomInput(snapshot[0], added=snapshot)
+                return True
+            pending = self.custom_inputs.pop(index, _CustomInput(snapshot[0]))
+            self.custom_calls[index] = snapshot
+            return pending.matches(snapshot)
+        if kind in ("response.output_item.added", "response.output_item.done") and (index in self.custom_inputs or index in self.custom_calls):
+            return False
+        if kind == "response.completed":
+            # Only deltas reach the tool parser. The final snapshot may have
+            # more arguments if a transport dropped a delta along the way.
+            output = getattr(getattr(event, "response", None), "output", None) or []
+            # Results are addressed by call ID, even across different tool
+            # types. Distinct output indices alone cannot disambiguate them.
+            ids = [getattr(entry, "call_id", None) for entry in output if getattr(entry, "type", None) in ("function_call", "custom_tool_call")]
+            if any(not isinstance(identity, str) or not identity.strip() for identity in ids) or len(set(ids)) != len(ids):
+                return False
+            if self.custom_inputs or self.custom_calls != {i: _custom_call(entry) for i, entry in enumerate(output) if getattr(entry, "type", None) == "custom_tool_call"}:
+                return False
+            functions = {i: entry for i, entry in enumerate(output) if getattr(entry, "type", None) == "function_call"}
+            return self.calls.keys() == functions.keys() and all(not self.calls[i].incomplete and getattr(entry, "status", None) in (None, "completed") and self.calls[i].matches(entry) for i, entry in functions.items())
+        if kind == "response.output_item.added" and getattr(item, "type", None) == "function_call":
+            if call is not None or self.terminals:
+                return False
+            self.pending_call = self.calls[index] = _ResponseCall(getattr(item, "id", None), item.call_id, item.name, [])
+        elif kind in ("response.function_call_arguments.delta", "response.function_call_arguments.done"):
+            if call is None or call.done or call.arguments_done or self.terminals or (call.item_id and event.item_id != call.item_id):
+                return False
+            if kind == "response.function_call_arguments.delta":
+                self.pending_call = call
+            else:
+                call.arguments_done = True
+                return getattr(event, "name", None) in (None, call.name) and "".join(call.fragments) == event.arguments
+        elif kind == "response.output_item.done" and (call is not None or getattr(item, "type", None) == "function_call"):
+            if call is None or call.done or self.terminals:
+                return False
+            call.done = True
+            # A normal cap can legitimately leave the item incomplete. It
+            # contradicts a later response.completed, never a length cap.
+            call.incomplete = getattr(item, "status", None) not in (None, "completed")
+            return call.matches(item)
+        return True
+
+    def observe_envelope(self, event: Any) -> None:
+        """Preserve negative evidence the Responses converter would discard."""
+        kind = getattr(event, "type", None)
+        response = getattr(event, "response", None)
+        # Some SDK terminal events have no LangChain generation. The
+        # presence of a call there still forbids an automatic retry.
+        if getattr(getattr(event, "item", None), "type", None) in ("function_call", "custom_tool_call") or kind in (*_CUSTOM_INPUT_EVENTS, "response.function_call_arguments.delta", "response.function_call_arguments.done"):
+            self.saw_tool_call = True
+        if any(getattr(item, "type", None) in ("function_call", "custom_tool_call") for item in getattr(response, "output", None) or []):
+            self.saw_tool_call = True
+        if self.pending_call is not None:
+            self.invalidated = True  # An expected delta did not reach the converter.
+        if response is not None:
+            identity = getattr(response, "id", None)
+            if self.response_id is not None and identity and self.response_id != identity:
+                self.invalidated = True
+            self.response_id = self.response_id or identity
+        if not self.invalidated and not self._consistent_calls(event):
+            self.invalidated = True
+        if kind in ("response.failed", "response.cancelled", "error"):
+            self.invalidated = True
+        elif kind in ("response.completed", "response.incomplete"):
+            status = getattr(response, "status", None)
+            if kind != f"response.{status}" or (status == "completed" and (getattr(response, "error", None) or getattr(response, "incomplete_details", None))):
+                self.invalidated = True
+        elif kind in ("response.in_progress", "response.queued", "response.created") and (self.terminals or getattr(response, "status", None) not in (None, "in_progress", "queued")):
+            self.invalidated = True
+
+    def track(self, chunk: ChatGenerationChunk) -> ChatGenerationChunk:
+        """Keep ill-typed Responses metadata out of LangChain's chunk merge."""
+        metadata = getattr(getattr(chunk, "message", None), "response_metadata", None) or {}
+        details = metadata.get("incomplete_details")
+        if (metadata.get("status") is not None and not isinstance(metadata["status"], str)) or (details is not None and (not isinstance(details, dict) or not isinstance(details.get("reason"), str))):
+            self.invalidated = True
+            clean = {k: v for k, v in metadata.items() if k not in ("status", "incomplete_details")}
+            chunk = chunk.model_copy(update={"message": chunk.message.model_copy(update={"response_metadata": clean})})
+        chunk = self._without_repeated_reason(chunk)
+        self.observe(chunk)
+        return chunk
+
+    def _without_repeated_reason(self, chunk: ChatGenerationChunk) -> ChatGenerationChunk:
+        """Count one ending sent twice as one. LangChain would join ``length`` into ``lengthlength``."""
+        if not self.terminals:
+            return chunk
+        seen = {str(terminal["finish_reason"]).lower() for terminal in self.terminals if "finish_reason" in terminal}
+
+        def clean(metadata: dict | None) -> dict | None:
+            reason = (metadata or {}).get("finish_reason")
+            return {k: v for k, v in metadata.items() if k != "finish_reason"} if isinstance(reason, str) and reason.lower() in seen else metadata
+
+        info, metadata = clean(chunk.generation_info), clean(getattr(chunk.message, "response_metadata", None))
+        if info is chunk.generation_info and metadata is getattr(chunk.message, "response_metadata", None):
+            return chunk
+        return chunk.model_copy(update={"generation_info": info, "message": chunk.message.model_copy(update={"response_metadata": metadata})})
+
+    def observe(self, chunk: ChatGenerationChunk) -> None:
+        message = getattr(chunk, "message", None)
+        if message is None:
+            return
+        # The converter assigns its own indices. Returning to an earlier
+        # output after an interleaved delta can split one call into two.
+        chunks = getattr(message, "tool_call_chunks", None) or []
+        # LangChain can retain separate calls for an absent index, two
+        # entries in one delta or different IDs at the same index. Never
+        # validate their concatenation as if it were one argument string.
+        frame_indices: set[int] = set()
+        for part in chunks:
+            index = part.get("index")
+            if index is None and self.chat_tools:
+                self.unindexed += 1
+                index = _NO_INDEX
+            elif type(index) is not int or index < 0 or index in frame_indices:
+                self.invalidated = True
+                continue
+            frame_indices.add(index)
+            call_id = part.get("id")
+            if call_id not in (None, ""):
+                if not isinstance(call_id, str) or not call_id.strip() or self.call_ids.setdefault(index, call_id) != call_id:
+                    self.invalidated = True
+            self._observe_name(index, part.get("name"))
+            args = self.arguments.setdefault(index, [])
+            if part.get("args") is not None:
+                args.append(part["args"])
+            if self.pending_call is not None:
+                call = self.pending_call
+                self.pending_call = None
+                if call.converted_index is None:
+                    call.converted_index = index
+                    call.fragments = args
+                elif call.converted_index != index:
+                    self.invalidated = True
+        if legacy := message.additional_kwargs.get("function_call"):
+            if isinstance(legacy, dict):
+                self._observe_name(None, legacy.get("name"))
+                args = self.arguments.setdefault(None, [])
+                if legacy.get("arguments") is not None:
+                    args.append(legacy["arguments"])
+        if chunks or message.additional_kwargs.get("function_call") or message.additional_kwargs.get("tool_calls"):
+            self.saw_tool_call = True
+            if self.terminals:
+                self.invalidated = True
+            # A finish signal must cover the last delta of the last call.
+            self.finished = False
+        for metadata in (chunk.generation_info, getattr(message, "response_metadata", None)):
+            if not isinstance(metadata, dict):
+                continue
+            if metadata.get(STREAM_TERMINAL_INVALIDATED) is True:
+                self.invalidated = True
+            if metadata.get("status") in ("in_progress", "queued"):
+                self.finished = False
+                if self.terminals:
+                    self.invalidated = True
+                continue
+            # Keep only the terminal fields. LangChain concatenates repeated
+            # string values, which can both hide and invent a safety signal.
+            if (status := metadata.get("status")) is not None:
+                self.finished = status == "completed"
+                signal = {"status": status} if isinstance(status, str) else {}
+                details = metadata.get("incomplete_details")
+                if isinstance(details, dict) and isinstance(details.get("reason"), str):
+                    signal["incomplete_details"] = {"reason": details["reason"]}
+                self.terminals.append(signal)
+            elif (reason := metadata.get("finish_reason")) is not None:
+                # An unknown reason never confirms a call.
+                self.finished = isinstance(reason, str) and reason.lower() in ("length", "max_tokens", "stop", "tool_calls", "function_call", "end_turn", "tool_use")
+                self.terminals.append({"finish_reason": reason} if isinstance(reason, str) else {})
+
+    def _observe_name(self, index: int | None, name: Any) -> None:
+        if isinstance(name, str) and name.strip():
+            self.named.add(index)
+
+    @property
+    def interrupted(self) -> bool:
+        if not self.saw_tool_call:
+            return False
+        if self.invalidated or not self.finished or len(self.terminals) != 1:
+            return True
+        reason = self.terminals[0].get("finish_reason")
+        if isinstance(reason, str) and reason.lower() in ("length", "max_tokens"):
+            return False
+        if self.custom_payload or self.arguments.keys() != self.named:
+            return True  # Part of a call was lost, so none of them is confirmed.
+        if self.unindexed and (self.unindexed > 1 or len(self.arguments) > 1):
+            return True  # Without an index, fragments cannot be told from calls.
+        if self.chat_tools:
+            # Modern calls require a distinct ID for each result. Fragments
+            # of the same call can omit the ID after its first appearance.
+            if not self.call_ids or self.arguments.keys() != self.call_ids.keys() or len(set(self.call_ids.values())) != len(self.call_ids):
+                return True
+        # Some gateways send null, not an empty string, for a call without arguments.
+        return not all(_complete_arguments(parts) or (not parts and index is not None) for index, parts in self.arguments.items())
+
+    def preserve_guard_on_error(self, error: Exception) -> bool:
+        """A failed read must not hide a guard already reached by the stream."""
+        if isinstance(error, FutureCancelledError):
+            return False
+        if self.interrupted:
+            return True
+        if self.invalidated or len(self.terminals) != 1:
+            return False
+
+        # Preserve text-only caps too, but never let a custom safety detector
+        # hide a read failure following a successful reply.
+        from deerflow.agents.middlewares.model_length_termination_detectors import default_detectors as length_detectors
+        from deerflow.agents.middlewares.safety_finish_reason_middleware import detects_stream_safety
+
+        terminal = AIMessageChunk(content="", response_metadata=self.terminals[0])
+        if any(detector.detect(terminal) is not None for detector in length_detectors()):
+            return True
+        return not self.finished and detects_stream_safety(terminal)
+
+    def marker(self) -> ChatGenerationChunk | None:
+        if not self.interrupted:
+            return None
+        metadata: dict[str, Any] = {STREAM_TRUNCATED_METADATA_KEY: True}
+        if self.invalidated or len(self.terminals) > 1:
+            metadata[STREAM_TERMINAL_INVALIDATED] = True
+        if len(self.terminals) > 1:
+            metadata[STREAM_TERMINAL_SIGNALS] = self.terminals
+        return ChatGenerationChunk(message=AIMessageChunk(content="", response_metadata=metadata))
+
+
+class _ResponsesStreamClient:
+    """Observe SDK events on one request before LangChain drops envelope information."""
+
+    def __init__(self, client: Any, tracker: _StreamEndTracker, asynchronous: bool):
+        self._client = client
+        self._tracker = tracker
+        self._asynchronous = asynchronous
+
+    @property
+    def base_url(self):
+        return self._client.base_url
+
+    @property
+    def responses(self):
+        return SimpleNamespace(create=self._acreate if self._asynchronous else self._create)
+
+    @property
+    def with_raw_response(self):
+        return SimpleNamespace(responses=SimpleNamespace(create=self._araw if self._asynchronous else self._raw))
+
+    def _create(self, **kwargs):
+        return self._observe(self._client.responses.create(**kwargs))
+
+    async def _acreate(self, **kwargs):
+        return self._aobserve(await self._client.responses.create(**kwargs))
+
+    def _raw(self, **kwargs):
+        raw = self._client.with_raw_response.responses.create(**kwargs)
+        return SimpleNamespace(headers=raw.headers, parse=lambda: self._observe(raw.parse()))
+
+    async def _araw(self, **kwargs):
+        raw = await self._client.with_raw_response.responses.create(**kwargs)
+        return SimpleNamespace(headers=raw.headers, parse=lambda: self._aobserve(raw.parse()))
+
+    @contextmanager
+    def _observe(self, manager):
+        def events(stream):
+            for event in stream:
+                self._tracker.observe_envelope(event)
+                yield event
+
+        with manager as stream:
+            yield events(stream)
+
+    @asynccontextmanager
+    async def _aobserve(self, manager):
+        async def events(stream):
+            async for event in stream:
+                self._tracker.observe_envelope(event)
+                yield event
+
+        async with manager as stream:
+            yield events(stream)
+
+
+class OpenAIStreamTruncationMixin:
+    """Mark a streamed reply that ended mid tool call.
+
+    OpenAI-compatible streams close a reply with a chunk that carries
+    ``finish_reason`` (Chat Completions) or with a terminal ``response.*`` event
+    (Responses API). On silent EOF LangChain can complete partial JSON while
+    merging chunks. A read or decoding failure can instead trigger a retry
+    that repeats earlier actions. Give the same interruption marker to
+    ``ModelLengthFinishReasonMiddleware`` in both cases. Catch only failures
+    advancing the provider iterator, leaving consumer errors and cancellation
+    alone. See bytedance/deer-flow#8900.
+    """
+
+    def _normalize_chat_chunk(self, chunk: dict, info: dict | None) -> tuple[dict, dict | None]:
+        """Keep finish-only frames and classify malformed arguments before conversion."""
+        source = chunk if chunk.get("choices") else chunk.get("chunk") or {}
+        choices = source.get("choices")
+        if not choices:
+            return chunk, info
+        choice = choices[0]
+        tracker = getattr(self, "_chat_stream_tracker", None)
+        if tracker is not None:
+            tracker.observe_chat(source, choice)
+        reason = choice.get("finish_reason")
+        if reason is not None and not isinstance(reason, str):
+            # LangChain merges terminal metadata before it sees the guard.
+            # A type mismatch there must not turn an earlier write into a retry.
+            if tracker is not None:
+                tracker.invalidated = True
+            info = {**(info or {}), STREAM_TERMINAL_INVALIDATED: True}
+            choice = {**choice, "finish_reason": None}
+        delta = choice.get("delta")
+        if delta is None and choice.get("finish_reason"):
+            # The pinned converter drops null deltas before reading the reason.
+            delta = {}
+        elif isinstance(delta, dict):
+            # A rejected SDK chunk can otherwise turn an earlier write into a
+            # retry. Do not stringify invalid arguments or mutate the SDK input.
+            def checked(function):
+                nonlocal info
+                if not isinstance(function, dict):
+                    info = {**(info or {}), STREAM_TERMINAL_INVALIDATED: True}
+                    return {}
+                for key in ("name", "arguments"):
+                    if function.get(key) is not None and not isinstance(function[key], str):
+                        info = {**(info or {}), STREAM_TERMINAL_INVALIDATED: True}
+                        function = {**function, key: ""}
+                return function
+
+            if legacy := delta.get("function_call"):
+                delta = {**delta, "function_call": checked(legacy)}
+            if calls := delta.get("tool_calls"):
+                delta = {**delta, "tool_calls": [{**call, "function": checked(call["function"])} if isinstance(call, dict) and "function" in call else call for call in calls]}
+        if choice is choices[0] and delta is choice.get("delta"):
+            return chunk, info
+        normalized = {**source, "choices": [{**choice, "delta": delta}, *choices[1:]]}
+        return (normalized if source is chunk else {**chunk, "chunk": normalized}), info
+
+    def _convert_chunk_to_generation_chunk(self, chunk: dict, default_chunk_class: type, base_generation_info: dict | None) -> ChatGenerationChunk | None:
+        chunk, base_generation_info = self._normalize_chat_chunk(chunk, base_generation_info)
+        return super()._convert_chunk_to_generation_chunk(chunk, default_chunk_class, base_generation_info)
+
+    def _stream_parent(self, tracker: _StreamEndTracker, kwargs: dict, *, asynchronous: bool):
+        # LangChain calls a module-level Responses converter. Scope the SDK
+        # observer to this invocation so concurrent streams cannot share state.
+        if not self._use_responses_api({**kwargs, **self.model_kwargs}):
+            # The Chat converter drops the completion and choice identities.
+            # Observe them on the same per-invocation copy as the converter.
+            return super(OpenAIStreamTruncationMixin, self.model_copy(update={"_chat_stream_tracker": tracker}))
+        key = "root_async_client" if asynchronous else "root_client"
+        client = _ResponsesStreamClient(getattr(self, key), tracker, asynchronous)
+        return super(OpenAIStreamTruncationMixin, self.model_copy(update={key: client}))
+
+    def _stream(self, *args: Any, **kwargs: Any) -> Iterator[ChatGenerationChunk]:
+        tracker = _StreamEndTracker()
+        with closing(self._stream_parent(tracker, kwargs, asynchronous=False)._stream(*args, **kwargs)) as chunks:
+            while True:
+                try:
+                    chunk = next(chunks, None)
+                except Exception as exc:
+                    if not tracker.preserve_guard_on_error(exc):
+                        raise
+                    break
+                if chunk is None:
+                    break
+                yield tracker.track(chunk)
+        if (marker := tracker.marker()) is not None:
+            yield marker
+
+    async def _astream(self, *args: Any, **kwargs: Any) -> AsyncIterator[ChatGenerationChunk]:
+        tracker = _StreamEndTracker()
+        async with aclosing(self._stream_parent(tracker, kwargs, asynchronous=True)._astream(*args, **kwargs)) as chunks:
+            while True:
+                try:
+                    chunk = await anext(chunks, None)
+                except Exception as exc:
+                    if not tracker.preserve_guard_on_error(exc):
+                        raise
+                    break
+                if chunk is None:
+                    break
+                yield tracker.track(chunk)
+        if (marker := tracker.marker()) is not None:
+            yield marker
+
+
+class GuardedChatOpenAI(OpenAIEmptyChoicesMixin, OpenAIStreamTruncationMixin, ChatOpenAI):
+    """ChatOpenAI with typed handling for empty choices and truncated tool-call streams."""
 
     # The factory omits sampling from fixed Responses profiles. Retain their
     # defaults privately for bindings that switch model or disable reasoning.
@@ -115,3 +636,7 @@ class GuardedChatOpenAI(OpenAIEmptyChoicesMixin, ChatOpenAI):
         if "input" in payload and "messages" not in payload:
             _filter_responses_sampling(payload, self.root_async_client if _async_request else self.root_client)
         return payload
+
+
+class GuardedAzureChatOpenAI(OpenAIStreamTruncationMixin, AzureChatOpenAI):
+    """Azure uses a sibling of ChatOpenAI and its own response handling."""

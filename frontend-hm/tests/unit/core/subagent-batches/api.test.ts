@@ -55,10 +55,21 @@ describe("subagent batch API", () => {
       { method: "POST" },
     );
 
-    await retrySubagentBatchItem("thread-1", "batch-1", "item / 1");
+    await retrySubagentBatchItem("thread-1", "batch-1", {
+      itemId: "item / 1",
+      retryToken: "failure-1",
+      confirmInterruption: false,
+    });
     expect(mockedFetch).toHaveBeenLastCalledWith(
       "/api/threads/thread-1/subagent-batches/batch-1/items/item%20%2F%201/retry",
-      { method: "POST" },
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          retry_token: "failure-1",
+          confirm_interruption: false,
+        }),
+      },
     );
   });
 

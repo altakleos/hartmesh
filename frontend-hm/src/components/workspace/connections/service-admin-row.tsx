@@ -91,7 +91,8 @@ export function ServiceAdminRow({
   const companyOnly = !!row.offered.company && !row.offered.personal;
   let state = "";
   if (gone) state = kept;
-  else if (setup?.state === "needed") state = copy.services.notSetUp;
+  else if (setup?.state === "needed")
+    state = [copy.services.notSetUp, kept].filter(Boolean).join(" · ");
   else
     state = [
       companyOnly && copy.services.companyOnly,
@@ -177,7 +178,7 @@ export function ServiceAdminRow({
     );
   };
   // An answer can be lost although the change was made.
-  if (error && wanted === !off) {
+  if (error && !gone && wanted === !off) {
     setWanted(null);
     setError("");
   }
@@ -329,6 +330,7 @@ export function ServiceAdminRow({
           disabled={!address}
           busy={busy}
           returnFocus={opener}
+          topOnPhone
           onClose={close}
           onConfirm={() => {
             if (!secret && requiresSecret) {

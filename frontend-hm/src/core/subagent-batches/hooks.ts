@@ -7,6 +7,8 @@ import {
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 
+import { GatewayApiError } from "@/core/api/errors";
+import { useI18n } from "@/core/i18n/hooks";
 import { threadHistoryQueryKey } from "@/core/threads/hooks";
 import { runInputsKey } from "@/core/threads/run-inputs";
 import { threadTokenUsageQueryKey } from "@/core/threads/token-usage";
@@ -16,6 +18,7 @@ import {
   fetchSubagentBatchItems,
   fetchSubagentBatches,
   retrySubagentBatchItem,
+  type SubagentBatchRetry,
 } from "./api";
 import { isActiveSubagentBatch } from "./types";
 
@@ -129,18 +132,22 @@ export function useControlSubagentBatch(threadId: string) {
 }
 
 export function useRetrySubagentBatchItem(threadId: string, batchId: string) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (itemId: string) =>
-      retrySubagentBatchItem(threadId, batchId, itemId),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: subagentBatchesKey(threadId),
-      });
-      void queryClient.invalidateQueries({
-        queryKey: subagentBatchItemsKey(threadId, batchId),
-      });
-    },
-    onError: (error: Error) => toast.error(error.message),
+    mutationFn: (request: SubagentBatchRetry) =>
+      retrySubagentBatchItem(threadId, batchId, request),
+    retry: false,
+    // A conflict or lost response can mean another attempt already ran.
+    // This prefix refetches the summary and every loaded page of items.
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: subagentBatchesKey(threadId) }),
+    onError: (error: Error) =>
+      toast.error(
+        error instanceof GatewayApiError &&
+          error.code === "batch_item_retry_conflict"
+          ? t.interruptedReply.retryConflict
+          : error.message,
+      ),
   });
 }

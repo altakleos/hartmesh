@@ -60,6 +60,8 @@ export type SubagentBatchItem = {
   result_truncated: boolean;
   error: string | null;
   stop_reason: string | null;
+  retry_token?: string;
+  timed_out?: boolean;
   token_usage: Record<string, number> | null;
   started_at: string | null;
   completed_at: string | null;

@@ -2178,7 +2178,19 @@ entries include `picture_url` and `withdrawn`. Administrators also get
 
 Providers expose `running`, `bot_name` and `requires_connection`. Only admins
 receive `credential_fields`, `credential_values`, `connected_count` and
-`unavailable_reason`. Slack directory permissions are optional.
+`unavailable_reason`. Slack directory permissions are optional. An administrator's
+item also has `reason`, only while a set-up app is not running and the serving
+instance knows why: `link-disabled` (Slack's Socket Mode is switched off).
+
+A refused save that has a known cause answers `400` with an object,
+`detail: {"code", "message", "params": {"fields": [...]}}`. `fields` names
+credential fields, never values. Where the chat app's guide says how its keys
+begin, pasted keys are checked for any such app before anything is sent to the
+service: `keys-missing`, `keys-swapped`, `key-repeated` and `key-wrong`. Only
+Slack gives its own reasons: `bot-token-refused`, `app-token-refused`,
+`app-token-scope` and `no-connection` (empty `fields`).
+Every other refusal keeps a string `detail`. A save can take over 100 seconds to
+answer. A body of the wrong shape answers `422` without echoing it.
 
 **Runtime bot credentials.** `POST /api/channels/{provider}/runtime-config`
 (body `{"values": {...}}`, keyed by the provider's `credential_fields`) and
@@ -2215,6 +2227,15 @@ switches. While an app is off, `running` and `connectable` are false,
 `409`. Saving the first usable keys switches the app on in that administrator's
 name. Keys saved beside usable ones are checked and kept, and the switch stays as it
 was. Removing the keys forgets the switch.
+
+**An app's guide.** Where the pack has `channels/<id>.json` for an offered app
+([format](../../deploy/compose/README.md#an-apps-guide)), its item here carries,
+with every text as `{"en", "zh"}` and the placeholders filled: for administrators
+`guide` (`intro`, `steps` of `title`, `text`, `link`, `do`, `note`, `paste` and
+`key`; `keys` of `begins` and `again`; `refusals` by reason; `channel`), also in
+the answers to saving and removing keys; and, while the app is `connectable`,
+`open` (a string) and `find`. `open` is absent until the running app has learned
+what it needs, which this instance knows only for a transport it runs.
 
 ---
 

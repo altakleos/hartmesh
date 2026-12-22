@@ -175,7 +175,7 @@ it("disables Connect and hides the tip while the owner keeps Telegram off", asyn
       <TelegramInstanceTip instance={instance} />
     </>,
   );
-  await screen.findByText("You turned Telegram off for Mira.");
+  await screen.findByText("Telegram is turned off for Mira.");
   expect(
     screen.getByRole<HTMLButtonElement>("button", { name: "Connect Telegram" })
       .disabled,
@@ -188,7 +188,7 @@ it.each([
   [
     "owner",
     true,
-    "You turned Telegram off for Mira. Your bot is kept and works again when Telegram is turned on.",
+    "Telegram is turned off for Mira. Your bot is kept and works again when Telegram is turned on.",
   ],
   [
     "shared",

@@ -90,6 +90,32 @@ describe("fetchSubtaskSteps", () => {
     expect(mockedFetch).toHaveBeenCalledTimes(1);
   });
 
+  test("returns nothing when two dispatches of the run share the call id", async () => {
+    // Their rows carry the same run and task, so no step can be attributed.
+    const started = (seq: number) => ({
+      event_type: "subagent.start",
+      seq,
+      content: { task_id: "A", description: "Check" },
+      metadata: { task_id: "A" },
+    });
+    const first = [started(10), stepEvent(11, 1, "web_search")];
+    mockedFetch.mockResolvedValueOnce(jsonResponse(200, first));
+    expect(await fetchSubtaskSteps("t", "r", "A")).toHaveLength(1);
+
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse(200, first))
+      .mockResolvedValueOnce(
+        jsonResponse(200, [started(12), stepEvent(13, 1, "bash")]),
+      )
+      .mockResolvedValueOnce(jsonResponse(200, []));
+    expect(await fetchSubtaskSteps("t", "r", "A", 2)).toEqual([]);
+    expect(
+      new URLSearchParams(
+        (mockedFetch.mock.calls[0]![0] as string).split("?")[1],
+      ).get("event_types"),
+    ).toBe("subagent.step,subagent.start");
+  });
+
   test("throws when a page request fails", async () => {
     mockedFetch.mockResolvedValueOnce(jsonResponse(500, { detail: "boom" }));
 

@@ -294,6 +294,7 @@ export function TelegramTokenDialog({
             {strings.token.title({ name })}
           </DialogTitle>
         </DialogHeader>
+        <p className="text-muted-foreground text-sm">@{bot.bot_username}</p>
         <DialogDescription>{strings.token.body}</DialogDescription>
         <TelegramTokenField
           disabled={checking}

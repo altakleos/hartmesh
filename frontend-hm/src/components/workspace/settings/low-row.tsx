@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps, ReactNode, Ref } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -14,6 +14,8 @@ export interface LowRowLink {
   held?: boolean;
   onClick?: (button: HTMLButtonElement) => void;
   marks?: Record<`data-${string}`, string>;
+  /** For a link that is a button. */
+  buttonRef?: Ref<HTMLButtonElement>;
 }
 
 /**
@@ -55,7 +57,7 @@ export function LowRow({
     <li
       {...item}
       className={cn(
-        "border-border grid gap-x-3 border-b py-3 last:border-b-0",
+        "border-border grid gap-x-[12px] border-b py-3 last:border-b-0",
         picture
           ? "grid-cols-[auto_minmax(0,1fr)_auto]"
           : "grid-cols-[minmax(0,1fr)_auto]",
@@ -63,16 +65,22 @@ export function LowRow({
       )}
     >
       <div className="col-span-full grid grid-cols-subgrid items-center">
-        {picture && <div className="flex">{picture}</div>}
+        {/* In pixels, as the gaps are: large text keeps its room on a narrow screen,
+            and letters stay inside the picture. */}
+        {picture && (
+          <div className="flex text-[length:min(1em,16px)] [--spacing:4px]">
+            {picture}
+          </div>
+        )}
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <div className="flex flex-wrap items-center gap-x-[8px] gap-y-[4px]">
             <bdi className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">
               {name}
             </bdi>
             {mark}
           </div>
           {(Boolean(state) || links.length > 0) && (
-            <div className="flex flex-wrap items-center gap-x-3">
+            <div className="flex flex-wrap items-center gap-x-[12px]">
               {state && (
                 <span className="text-muted-foreground min-w-0 text-xs [overflow-wrap:anywhere]">
                   {state}
@@ -81,7 +89,7 @@ export function LowRow({
               {links.length > 0 && (
                 <span
                   className={cn(
-                    "flex max-w-full shrink-0 flex-wrap gap-x-3 gap-y-1",
+                    "flex max-w-full shrink-0 flex-wrap gap-x-[12px] gap-y-[4px]",
                     // The targets keep their height; only the row gets lower.
                     // In pixels like the targets, or large text would overlap.
                     linkSubject && "-my-[6px]",
@@ -123,6 +131,7 @@ export function LowRow({
                     ) : (
                       <button
                         key={key}
+                        ref={link.buttonRef}
                         type="button"
                         {...shared}
                         aria-disabled={link.held ? true : undefined}

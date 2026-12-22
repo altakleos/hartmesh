@@ -19,8 +19,9 @@ from deerflow.config.subagent_batches_config import SubagentBatchesConfig
 from deerflow.config.subagent_runtime_config import SubagentRuntimeConfig
 from deerflow.extensions import LoadedExtensions, get_loaded_extensions
 from deerflow.mcp_scope import THREAD_INCARNATION_CONTEXT_KEY
+from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.subagents.batch_acceptance import check_batch_acceptance
-from deerflow.subagents.batch_lease import BatchItemLease
+from deerflow.subagents.batch_lease import BatchItemLease, join_batch_cleanup, wait_for_terminal_cleanup
 from deerflow.subagents.batch_runtime import BATCH_SUBMISSION_DIGEST_KEY, BATCH_SUBMISSION_KEY_PREFIX, BatchSubmitRequest
 from deerflow.subagents.batch_scope import is_ordinary_batch_spec
 from deerflow.subagents.capacity import SubagentExecutionCapacity
@@ -34,6 +35,7 @@ from deerflow.subagents.executor import (
     request_cancel_background_task,
     run_on_isolated_subagent_loop,
 )
+from deerflow.subagents.status_contract import batch_stop_reason, effective_stop_reason, interrupted_batch_report
 from deerflow.utils.assembly_io import run_assembly
 
 logger = logging.getLogger(__name__)
@@ -147,6 +149,29 @@ def _usage(records: list[dict[str, Any]] | None, model_name: str | None = None) 
             del bucket["cache_read_tokens"]
     usage["by_model"] = by_model
     return usage
+
+
+async def _drain_failed_execution(execution_id, result):
+    """Stop a live child before taking the snapshot used to release its lease."""
+
+    def refresh():
+        try:
+            return get_background_task_result(execution_id)
+        except Exception:
+            # A registry read can itself be the reason the poller exited.
+            return None
+
+    if result is not None and result.status.is_terminal:
+        return await wait_for_terminal_cleanup(result, unwinding=True)
+    result = refresh() or result
+    if result is None or not result.status.is_terminal:
+        cancelled = getattr(result, "cancel_event", None)
+        if cancelled is None or not cancelled.is_set():
+            try:
+                request_cancel_background_task(execution_id)
+            except Exception:
+                logger.warning("Could not stop batch execution %s before settlement", execution_id, exc_info=True)
+    return await wait_for_terminal_cleanup(result, unwinding=True, refresh=refresh)
 
 
 async def _release_when_terminal(execution_id: str, *, poll_seconds: float, max_wait_seconds: float) -> None:
@@ -489,11 +514,12 @@ class SubagentBatchService:
             offset=position,
             limit=1,
             include_result=True,
+            include_retry_token=True,
         )
         if not items or items[0].get("position") != position:
             return None
         item = items[0]
-        return {
+        detail = {
             "id": item.get("id"),
             "item_key": item.get("item_key"),
             "position": item.get("position"),
@@ -511,6 +537,11 @@ class SubagentBatchService:
             "completed_at": item.get("completed_at"),
             "updated_at": item.get("updated_at"),
         }
+        if "retry_token" in item:
+            detail["retry_token"] = item["retry_token"]
+        if isinstance(item.get("timed_out"), bool):
+            detail["timed_out"] = item["timed_out"]
+        return detail
 
     async def cancel_batch(
         self,
@@ -593,13 +624,13 @@ class SubagentBatchService:
 
         item_id = item["id"]
         execution_id: str | None = None
-        owner_cancelled = False
+        settlement = None
         result = None
         effective_model: str | None = None
         try:
             batch = item["batch"]
             self._item_batches[item_id] = batch["id"]
-            if not await self._owner_allowed(batch):
+            if not await self._owner_allowed(batch, lease):
                 await self._cancel_for_owner(batch)
                 return
             spec = batch["execution_spec"]
@@ -663,7 +694,7 @@ class SubagentBatchService:
                 **executor_kwargs,
             )
             prompt = f"Durable batch item key: {item['item_key']}\nThis item may be retried after a worker crash. Keep side effects idempotent and use the item key as the idempotency identity.\n\n{item['prompt']}"
-            if not await self._owner_allowed(batch):
+            if not await self._owner_allowed(batch, lease):
                 await self._cancel_for_owner(batch)
                 return
             # Revalidate durable state last: cancel_batch may have terminalized
@@ -684,9 +715,10 @@ class SubagentBatchService:
             owner_check_every = max(1.0, self._config.lease_seconds / 3)
             next_owner_check_at = loop.time() + owner_check_every
             while True:
-                result = get_background_task_result(execution_id)
-                if result is None:
+                current = get_background_task_result(execution_id)
+                if current is None:
                     raise RuntimeError("Native subagent execution disappeared")
+                result = current
                 if result.status is SubagentStatus.RUNNING and not marked_running:
                     marked_running = await self._repository.mark_item_running(
                         item_id,
@@ -712,11 +744,10 @@ class SubagentBatchService:
                         )
                         break
                     status_wait = min(status_wait, remaining)
-                if not owner_cancelled and not result.status.is_terminal and loop.time() >= next_owner_check_at:
-                    if not await self._owner_allowed(batch):
+                if not lease.owner_refused and not result.status.is_terminal and loop.time() >= next_owner_check_at:
+                    if not await self._owner_allowed(batch, lease):
                         # Cancel first, then persist. A lookup/write outage
                         # must not abandon supervision of active execution.
-                        owner_cancelled = True
                         await self._cancel_for_owner(batch, execution_id)
                     next_owner_check_at = loop.time() + owner_check_every
                 if not lease.valid:
@@ -728,12 +759,12 @@ class SubagentBatchService:
                 except TimeoutError:
                     pass
 
-            if owner_cancelled or not lease.valid:
+            interrupted = effective_stop_reason(result) == MODEL_STREAM_INTERRUPTED_STOP_REASON
+            if lease.owner_refused or not (lease.valid or interrupted and lease.renewal_uncertain):
                 # ``_cancel_for_owner`` persisted the refusal: never turn a
                 # drained cancellation into an ordinary outcome or a retry.
                 return
-            raw_result = result.result or ""
-            if getattr(result, "admission_failure", False):
+            if getattr(result, "admission_failure", False) and not interrupted:
                 await self._repository.requeue_item_after_admission_failure(
                     item_id,
                     lease_owner=lease.owner,
@@ -741,79 +772,128 @@ class SubagentBatchService:
                     now=datetime.now(UTC),
                 )
                 return
-            truncated = len(raw_result) > self._config.max_result_chars
-            stored_result = raw_result[: self._config.max_result_chars] if raw_result else None
-            preview = raw_result[: self._config.result_preview_max_chars] if raw_result else None
-            result_artifact = durable_source_artifact(
-                getattr(result, "ai_messages", None) or [],
-                stored_result or "",
-                max_chars=self._config.max_result_chars,
-            )
             acceptance_verdict = None
-            if result.status is SubagentStatus.COMPLETED and item.get("acceptance_criteria"):
+            if lease.valid and result.status is SubagentStatus.COMPLETED and item.get("acceptance_criteria"):
                 try:
                     valid, acceptance_verdict = await self._check_acceptance_with_lease(item, result, app_config, lease)
                     if not valid:
-                        return
+                        if lease.owner_refused or not (lease.renewal_uncertain and effective_stop_reason(result) == MODEL_STREAM_INTERRUPTED_STOP_REASON):
+                            return
+                        acceptance_verdict = None
                 except Exception:
                     # Advisory like ordinary task acceptance: an unavailable
                     # checker must not discard useful work or trigger a retry.
                     logger.warning("Batch acceptance check failed; result remains unchecked (item_id=%s)", item_id, exc_info=True)
-            await self._repository.finalize_item(
-                item_id,
-                lease_owner=lease.owner,
-                succeeded=result.status is SubagentStatus.COMPLETED,
-                result=stored_result,
-                result_preview=preview,
-                result_truncated=truncated,
-                error=result.error,
-                stop_reason=result.stop_reason,
-                token_usage=_usage(result.token_usage_records, effective_model),
-                model_name=effective_model,
-                completed_at=datetime.now(UTC),
-                acceptance_verdict=acceptance_verdict,
-                result_artifact=result_artifact,
-            )
-        except asyncio.CancelledError:
-            # Do not finalize on process shutdown. The durable lease expires and
-            # another worker reclaims the same stable item key.
-            raise
-        except Exception as exc:
-            logger.exception(
-                "Durable subagent batch item failed (item_id=%s)",
-                item_id,
-            )
-            # Keep the tokens this attempt spent, e.g. when the finalize that
-            # carried them rolled back. If that finalize committed, the lease
-            # is gone and this call writes nothing, so nothing counts twice.
-            usage = _usage(getattr(result, "token_usage_records", None), effective_model)
-            await self._repository.finalize_item(
-                item_id,
-                lease_owner=lease.owner,
-                succeeded=False,
-                result=None,
-                result_preview=None,
-                result_truncated=False,
-                error=str(exc)[:4_000],
-                stop_reason=None,
-                token_usage=usage,
-                model_name=effective_model if usage else None,
-                completed_at=datetime.now(UTC),
-            )
+            settlement = self._result_settlement(result, lease, effective_model, acceptance_verdict)
+            await self._repository.finalize_item(item_id, **settlement)
+        except (Exception, asyncio.CancelledError) as exc:
+            cancellation = exc if isinstance(exc, asyncio.CancelledError) else None
+            if execution_id is not None and not lease.owner_refused and (lease.valid or lease.renewal_uncertain):
+                # A shutdown racing this drain must not discard evidence or
+                # restart the grace period. Preserve cancellation after settlement.
+                result, during_drain = await join_batch_cleanup(_drain_failed_execution(execution_id, result))
+                cancellation = cancellation or during_drain
+            interrupted = effective_stop_reason(result) == MODEL_STREAM_INTERRUPTED_STOP_REASON
+            # A refusal wins. Unguarded shutdown leaves ordinary work reclaimable.
+            may_settle = not lease.owner_refused and (lease.valid or interrupted and lease.renewal_uncertain)
+            if cancellation is not None and (not interrupted or not may_settle):
+                raise cancellation
+            if cancellation is None:
+                logger.exception("Durable subagent batch item failed (item_id=%s)", item_id)
+            if not may_settle:
+                return
+            # Keep one retry across both paths. A poll failure or shutdown
+            # can reach cleanup before the first attempt to save the evidence.
+            first_interrupted_write = interrupted and settlement is None
+            try:
+                if first_interrupted_write:
+                    # The guard can publish a partial reply before the stream
+                    # closes and the executor publishes its terminal state.
+                    pending_error = "The model stream was interrupted." if cancellation is not None else str(exc)[:4_000]
+                    settlement = self._result_settlement(result, lease, effective_model, pending_error=pending_error)
+                if interrupted and settlement is not None:
+                    # Retain the original partial, verdict, usage and timestamp.
+                    # A committed first write makes this owner check fail safely.
+                    settlement["stop_reason"] = MODEL_STREAM_INTERRUPTED_STOP_REASON
+                else:
+                    usage = _usage(getattr(result, "token_usage_records", None), effective_model)
+                    settlement = dict(
+                        lease_owner=lease.owner,
+                        succeeded=False,
+                        result=None,
+                        result_preview=None,
+                        result_truncated=False,
+                        error=str(exc)[:4_000],
+                        stop_reason=None,
+                        token_usage=usage,
+                        model_name=effective_model if usage else None,
+                        completed_at=datetime.now(UTC),
+                    )
+                try:
+                    await self._repository.finalize_item(item_id, **settlement)
+                except (Exception, asyncio.CancelledError) as write_error:
+                    if not first_interrupted_write or not (lease.valid or lease.renewal_uncertain):
+                        raise
+                    if isinstance(write_error, asyncio.CancelledError):
+                        cancellation = cancellation or write_error
+                    await self._repository.finalize_item(item_id, **settlement)
+            except Exception:
+                if cancellation is None:
+                    raise
+                logger.warning("Could not record interrupted item during shutdown (item_id=%s)", item_id, exc_info=True)
+            if cancellation is not None:
+                raise cancellation
         finally:
             self._execution_ids.pop(item_id, None)
             self._item_batches.pop(item_id, None)
             if execution_id is not None:
                 self._release_execution(execution_id)
 
-    async def _owner_allowed(self, batch: dict[str, Any]) -> bool:
+    def _result_settlement(self, result, lease, effective_model, acceptance_verdict=None, *, pending_error=None):
+        status = result.status
+        raw_result = (result.result if status is SubagentStatus.COMPLETED else interrupted_batch_report(result, supervised=True)) or ""
+        truncated = len(raw_result) > self._config.max_result_chars
+        stored_result = raw_result[: self._config.max_result_chars] if raw_result else None
+        preview = raw_result[: self._config.result_preview_max_chars] if raw_result else None
+        result_artifact = durable_source_artifact(
+            getattr(result, "ai_messages", None) or [],
+            stored_result or "",
+            max_chars=self._config.max_result_chars,
+        )
+        usage = _usage(result.token_usage_records, effective_model)
+        error = result.error if status.is_terminal else pending_error
+        if status.value == "cancelled" and effective_stop_reason(result) == MODEL_STREAM_INTERRUPTED_STOP_REASON:
+            # Worker cleanup also requests native cancellation. Only the
+            # repository can establish that the owner cancelled the item.
+            error = "The model stream was interrupted."
+        return dict(
+            lease_owner=lease.owner,
+            succeeded=status is SubagentStatus.COMPLETED,
+            result=stored_result,
+            result_preview=preview,
+            result_truncated=truncated,
+            error=error,
+            stop_reason=batch_stop_reason(result),
+            token_usage=usage,
+            model_name=effective_model if status.is_terminal or usage else None,
+            completed_at=datetime.now(UTC),
+            acceptance_verdict=acceptance_verdict,
+            result_artifact=result_artifact,
+        )
+
+    async def _owner_allowed(self, batch: dict[str, Any], lease: BatchItemLease | None = None) -> bool:
         if self._owner_access is None:
             return True
         try:
-            return await asyncio.wait_for(self._owner_access(batch), timeout=min(5.0, self._config.lease_seconds / 6)) is True
+            allowed = await asyncio.wait_for(self._owner_access(batch), timeout=min(5.0, self._config.lease_seconds / 6)) is True
         except Exception:
             logger.warning("Batch owner access could not be verified (batch_id=%s)", batch["id"], exc_info=True)
-            return False
+            allowed = False
+        if not allowed and lease is not None:
+            # Only this worker knows of the refusal until its cancellation
+            # commits. Shutdown can interrupt any later await, so record it now.
+            lease.owner_refused = True
+        return allowed
 
     async def _cancel_for_owner(self, batch: dict[str, Any], execution_id: str | None = None) -> None:
         if execution_id is not None:
@@ -871,7 +951,7 @@ class SubagentBatchService:
     async def _check_acceptance_with_lease(self, item, result, app_config, lease: BatchItemLease):
         """Keep a completed execution leased until its advisory check drains."""
 
-        if not await self._owner_allowed(item["batch"]):
+        if not await self._owner_allowed(item["batch"], lease):
             await self._cancel_for_owner(item["batch"])
             return False, None
         if not await lease.renew():
@@ -889,7 +969,7 @@ class SubagentBatchService:
                 done, _ = await asyncio.wait({check}, timeout=max(1.0, self._config.lease_seconds / 3))
                 if done:
                     return lease.valid, check.result()
-                if not await self._owner_allowed(item["batch"]):
+                if not await self._owner_allowed(item["batch"], lease):
                     check.cancel()
                     await asyncio.gather(check, return_exceptions=True)
                     await self._cancel_for_owner(item["batch"])

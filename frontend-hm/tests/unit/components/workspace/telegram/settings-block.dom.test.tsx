@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import {
   act,
@@ -249,35 +251,101 @@ describe("the times in the sentences", () => {
     },
   );
 
-  // The same table is pinned on the server, which decides when it is sent.
-  it.each([
-    ["21:00", "07:00", "08:00", null],
-    ["21:00", "09:00", "08:00", "09:00"],
-    ["21:00", "08:00", "08:00", null],
-    ["21:00", "07:00", "21:00", "07:00"],
-    ["21:00", "07:00", "20:59", null],
-    ["21:00", "07:00", "23:30", "07:00"],
-    ["01:00", "09:00", "08:00", "09:00"],
-    ["12:00", "14:00", "13:00", "14:00"],
-    ["12:00", "14:00", "08:00", "14:00"],
-    ["12:00", "14:00", "15:00", null],
-  ])(
-    "quiet from %s to %s, summary at %s: it comes at the end of them: %s",
-    (quiet_start, quiet_end, summary_time, end) => {
+  // The server, which decides when it is sent, reads the same cases.
+  const { cases } = JSON.parse(
+    readFileSync(
+      "../contracts/telegram_summary_quiet_hours_cases.json",
+      "utf8",
+    ),
+  ) as {
+    cases: (Pick<Settings, "quiet_start" | "quiet_end" | "summary_time"> & {
+      comes: string;
+    })[];
+  };
+  const summarySentence = (waits: boolean, at: string) =>
+    `At ${at}${waits ? ", when your quiet hours end" : ""}, each synth with something to report sends one message without sound: what was finished and what waits for you. Nothing is sent on a day with nothing to say.`;
+  const quietSentence = (from: string, to: string, held: string) =>
+    `From ${from} to ${to} messages arrive without sound, except in a chat where you wrote or pressed a button in the last 30 minutes. ${held}`;
+
+  it.each(cases)(
+    "quiet from $quiet_start to $quiet_end, summary at $summary_time: comes at $comes",
+    ({ comes, ...times }) => {
+      const waits = comes !== times.summary_time;
       browser("en-GB");
-      draw({ quiet_start, quiet_end, summary_time });
+      draw(times);
+      screen.getByText(summarySentence(waits, comes));
       screen.getByText(
-        `At ${end ? `${end}, when your quiet hours end` : summary_time}, each synth with something to report sends one message without sound: what was finished and what waits for you. Nothing is sent on a day with nothing to say.`,
+        quietSentence(
+          times.quiet_start,
+          times.quiet_end,
+          waits
+            ? "Only the morning summary waits until they end."
+            : "Nothing is held back.",
+        ),
       );
       cleanup();
 
       i18n.t = createZhCN("HartMesh");
-      draw({ quiet_start, quiet_end, summary_time });
+      draw(times);
       screen.getByText(
-        `每天 ${end ? `${end} 静音时段结束时` : summary_time}，有事要报告的 Synth 会静音发送一条摘要：已完成的工作和等待你处理的事项。没有内容时不会发送。`,
+        `每天 ${comes}${waits ? " 静音时段结束时" : ""}，有事要报告的 Synth 会静音发送一条摘要：已完成的工作和等待你处理的事项。没有内容时不会发送。`,
+      );
+      screen.getByText(
+        `从 ${times.quiet_start} 到 ${times.quiet_end}，消息会静音送达，但你在过去 30 分钟内发过消息或按过按钮的聊天除外。${waits ? "只有晨间摘要会等到静音时段结束后发送。" : "消息不会被延迟。"}`,
       );
     },
   );
+
+  it("holds nothing back while the summary is off, also while that is saved", () => {
+    browser("en-GB");
+    rs.mocked(fetch).mockImplementation(() => new Promise(() => undefined));
+    draw({ quiet_end: "09:00" });
+    screen.getByText(
+      quietSentence(
+        "21:00",
+        "09:00",
+        "Only the morning summary waits until they end.",
+      ),
+    );
+    fireEvent.click(screen.getByRole("switch", { name: "Morning summary" }));
+    screen.getByText(quietSentence("21:00", "09:00", "Nothing is held back."));
+  });
+
+  it("follows a quiet-hours switch while it is being saved", () => {
+    browser("en-GB");
+    rs.mocked(fetch).mockImplementation(() => new Promise(() => undefined));
+    draw({ quiet_end: "09:00" });
+    screen.getByText(/^At 09:00, when your quiet hours end,/);
+    fireEvent.click(screen.getByRole("switch", { name: "Quiet hours" }));
+    screen.getByText(/^At 08:00, each synth/);
+  });
+
+  it("keeps both sentences on one end of the quiet hours while it is saved, and after a refusal", async () => {
+    browser("en-GB");
+    let answer!: (response: Response) => void;
+    rs.mocked(fetch).mockImplementation(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    draw({});
+    const sentences = () => [
+      screen.getByText(/messages arrive without sound/).textContent,
+      screen.getByText(/each synth with something to report/).textContent,
+    ];
+    const to = screen.getByLabelText("To");
+    fireEvent.change(to, { target: { value: "09:00" } });
+    fireEvent.blur(to);
+    let [quiet, summary] = sentences();
+    expect(quiet).toContain("From 21:00 to 09:00");
+    expect(summary).toContain("At 09:00, when your quiet hours end");
+    await act(async () =>
+      answer(json({ detail: "no", reason: "invalid-time" }, 400)),
+    );
+    await waitFor(() =>
+      expect(sentences()[0]).toContain("From 21:00 to 07:00"),
+    );
+    [quiet, summary] = sentences();
+    expect(summary).toContain("At 08:00, each synth");
+  });
 
   it("names the summary's own time while there are no quiet hours", () => {
     browser("en-GB");

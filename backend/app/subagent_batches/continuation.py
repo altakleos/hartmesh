@@ -236,7 +236,7 @@ class BatchContinuations:
     async def source_finished(self, record):
         if record.stop_reason == "goal_wakeup_superseded":
             return
-        hard_stopped = record.stop_reason in GOAL_RUN_HARD_STOP_REASONS
+        hard_stopped = record.stop_reason in GOAL_RUN_HARD_STOP_REASONS or getattr(record, "source_hard_stop", None) in GOAL_RUN_HARD_STOP_REASONS
         if record.status == "success" and not hard_stopped:
             return
         repo = self.app.state.subagent_batch_repo
@@ -244,7 +244,9 @@ class BatchContinuations:
         if record.status == "error" and not (hard_stopped or rolled_back):
             await self._suppress_source_followups(record.run_id)
         else:
-            for batch in await repo.list_continuation_batches_for_run(record.run_id):
+            # SQL may already have cancelled the rows at terminal commit.
+            # Still stop a live helper or a follow-up whose admission reply was lost.
+            for batch in await repo.list_continuation_batches_for_run(record.run_id, include_cancelled=hard_stopped):
                 try:
                     await self.app.state.subagent_batch_service.cancel_batch(batch_id=batch["id"], user_id=batch["user_id"])
                 except Exception:

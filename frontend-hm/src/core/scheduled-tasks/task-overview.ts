@@ -1,4 +1,5 @@
 import { parseCron, WEEKDAYS, type Weekday } from "./cron";
+import { scheduledTaskErrorReason } from "./presentation";
 import type { ScheduledTask, ScheduledTaskRun } from "./types";
 
 // The list and history refresh independently. Some scheduling failures never
@@ -29,6 +30,7 @@ export function taskResults(task: ScheduledTask, history: ScheduledTaskRun[]) {
         : scheduledAt
       : null;
   const started = task.last_run_at;
+  const failureThreadId = matching ? matching.thread_id : null;
   const finishedAt =
     latest?.finished_at ?? latest?.started_at ?? latest?.scheduled_for;
   if (
@@ -39,10 +41,12 @@ export function taskResults(task: ScheduledTask, history: ScheduledTaskRun[]) {
   ) {
     return {
       failureTime,
+      failureThreadId,
       latest: {
         status: latest.status,
         trigger: latest.trigger,
         error: latest.error,
+        threadId: latest.thread_id,
         time: latest.started_at ?? latest.scheduled_for,
       },
     };
@@ -53,14 +57,16 @@ export function taskResults(task: ScheduledTask, history: ScheduledTaskRun[]) {
     !scheduledAt ||
     (started && Date.parse(started) > Date.parse(scheduledAt))
   ) {
-    return { failureTime, latest: null };
+    return { failureTime, failureThreadId, latest: null };
   }
   return {
     failureTime,
+    failureThreadId,
     latest: {
       status: scheduled.status,
       trigger: "scheduled",
       error: scheduled.error,
+      threadId: matching ? matching.thread_id : task.last_thread_id,
       // A failed queue entry may never have launched. last_run_at can
       // still be the time of an earlier successful attempt.
       time:
@@ -69,11 +75,74 @@ export function taskResults(task: ScheduledTask, history: ScheduledTaskRun[]) {
   };
 }
 
+// Derive the status and recovery action from the same occurrence. Task and
+// history reads can finish in either order.
+export function taskOverview(task: ScheduledTask, history: ScheduledTaskRun[]) {
+  const { latest, failureTime, failureThreadId } = taskResults(task, history);
+  const initialState = taskState(task);
+  const failed =
+    latest?.status === "failed" ||
+    latest?.status === "interrupted" ||
+    (latest?.status === "unmet" && latest.error === "model_stream_interrupted");
+  const recovered =
+    Boolean(failureTime) &&
+    latest?.trigger === "manual" &&
+    latest.status === "success";
+  const state =
+    initialState === "repeatFailure" && latest && !failed && !recovered
+      ? "next"
+      : initialState;
+  // Unmet Goals store their reason on the task and are omitted from the
+  // scheduled summary. A later history result can supersede that reason.
+  const scheduledFailure =
+    state === "repeatFailure" &&
+    (recovered || !isInterruptedReply(task.last_error));
+  const failure = failed
+    ? latest
+    : scheduledFailure
+      ? {
+          error: task.latest_scheduled_run?.error ?? null,
+          threadId: failureThreadId,
+          time: failureTime,
+        }
+      : {
+          error: task.last_error,
+          threadId: task.last_thread_id,
+          time: task.last_run_at,
+        };
+  const { error } = failure;
+  // A manual trial may arrive before the list stops showing Done. Keep its
+  // date, explanation and conversation together, even on a finished schedule.
+  const review =
+    state !== "waiting" &&
+    state !== "running" &&
+    (failed || !latest || scheduledFailure) &&
+    isInterruptedReply(error)
+      ? failure
+      : null;
+  return {
+    state,
+    latest,
+    failed,
+    recovered,
+    error,
+    failureTime,
+    review,
+  } as const;
+}
+
+function isInterruptedReply(error: string | null) {
+  return (
+    error && scheduledTaskErrorReason(error) === "model_stream_interrupted"
+  );
+}
+
 export function taskState(task: ScheduledTask) {
   if (task.active_run_status === "queued") return "waiting";
   if (task.status === "running" || task.active_run_status) return "running";
   switch (task.status) {
     case "enabled":
+      if (isInterruptedReply(task.last_error)) return "repeatFailure";
       return task.schedule_type !== "once" &&
         (task.latest_scheduled_run?.status === "failed" ||
           task.latest_scheduled_run?.status === "interrupted")

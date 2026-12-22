@@ -30,6 +30,7 @@ from deerflow.persistence.user.model import UserPreferenceRow
 from deerflow.runtime import ConflictError, RunRecord
 from deerflow.runtime.run_origin import origin_kind_of
 from deerflow.runtime.runs.capture_io import run_capture_io
+from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.scheduler.host_notes import RUN_ERROR_DELETED_WHILE_QUEUED, RUN_ERROR_INTERRUPTED, RUN_ERROR_LEASE_LOST, RUN_ERROR_PAUSED_WHILE_QUEUED, RUN_ERROR_QUEUE_TIMEOUT, RUN_ERROR_RESTARTED
 from deerflow.scheduler.runtime import ScheduledLaunchClaim
 from deerflow.scheduler.schedules import pauses_unschedulable, should_advance_schedule_cursor, stored_next_run_at
@@ -1175,14 +1176,10 @@ class ScheduledTaskService:
         if not isinstance(task_id, str) or not isinstance(task_run_id, str) or not user_id:
             return
 
-        terminal_status: Literal["success", "failed", "interrupted", "unmet"] | None
+        terminal_status: Literal["success", "failed", "interrupted"] | None
         if record.status.value == "success":
             terminal_status = "success"
             error = None
-            verdict = getattr(record, "goal_verdict", None)
-            if metadata.get("scheduled_goal_objective") is not None and (not isinstance(verdict, dict) or verdict.get("satisfied") is not True):
-                terminal_status = "unmet"
-                error = (verdict.get("stand_down_reason") if isinstance(verdict, dict) else None) or "no_verdict"
         elif record.status.value == "interrupted":
             # Distinct from "failed": an interrupt (user cancel, same-thread
             # takeover) carries no error and is not an execution failure.
@@ -1202,8 +1199,8 @@ class ScheduledTaskService:
             completion_kwargs["goal_verdict"] = getattr(record, "goal_verdict", None)
         stop_reason = getattr(record, "stop_reason", None)
         if stop_reason:
-            # A success run that did not do the task ends its occurrence failed
-            # (finalize_occurrence), on this path and on every recovery path.
+            # Finalization interprets the durable verdict and stop reason on
+            # this path and on every recovery path.
             completion_kwargs["stop_reason"] = stop_reason
         # The outcome and its notices (chat event, IM outbox row) commit in one
         # transaction: the finalization observer stages them. A completion
@@ -1266,7 +1263,9 @@ class ScheduledTaskService:
             verdict = getattr(record, "goal_verdict", None)
             if isinstance(verdict, Mapping) and verdict.get("satisfied") is not True:
                 return
-            event = "run_completed"
+            # A successful run can deliver an interruption notice. Its last
+            # recorded reply may be the preamble to actions that never ran.
+            event = "run_failed" if getattr(record, "stop_reason", None) == MODEL_STREAM_INTERRUPTED_STOP_REASON else "run_completed"
             source_kind = "run"
             source_key = record.run_id
             request_id = None
@@ -1353,7 +1352,7 @@ class ScheduledTaskService:
                 thread_title = thread_title.strip()
             locale = await self._owner_locale(session, user_id)
 
-        run_status = "success" if record.status.value == "success" else "failed"
+        run_status = "failed" if event == "run_failed" else "success"
         payload: dict[str, Any] = {
             "payload_version": NOTIFICATION_PAYLOAD_VERSION,
             "source_kind": source_kind,

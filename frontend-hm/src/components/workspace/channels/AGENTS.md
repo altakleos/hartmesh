@@ -4,14 +4,22 @@ This directory draws the chat apps of Settings > Channels: `personal-app.tsx` fo
 person's own accounts, `company-list.tsx` for the administrators' list. Telegram's own
 page and set-up live in `../telegram/`.
 
-`shared-apps.tsx` routes `chat_app=company` and `chat_app=company/telegram`; the store
-turns every other `company/...` address into the list. An installation with Telegram
+`shared-apps.tsx` routes `chat_app=company`, `company/telegram`, `company/{app}/setup`
+(`app-setup.tsx`) and `company/{app}/ready` (`app-ready.tsx`); the store turns every
+other `company/...` address into the list. An installation with Telegram
 alone has the same two pages, but keeps its Telegram section as the first page.
 `LocalChannels` stays the page of apps that configuration decides.
 
 - One list serves every app. `company-row.tsx` is the row, the switch and its question,
   driven by props; `company-app.tsx` adds the set-up of a shared app, and
   `telegram-details.tsx` the numbers of Telegram. Draw rows with `../settings/low-row.tsx`.
+- A set-up's steps, links and texts come from the pack's `guide`, never from code.
+  `key-checks.ts` repeats the server's check of pasted keys; change both together.
+  A key stays in its uncontrolled field: never in the address, history or storage.
+- `send-message.tsx` copies and opens within one press: await nothing in between, or a
+  browser blocks the new window.
+- `FootBar` keeps content clear of itself; a page scrolls only after a refused save, and
+  nothing moves under a press. A save under way is `useSavingApps`, not page state.
 - Only `connected_count` makes an app part of the list, because the server sends it to
   administrators alone. `useTelegramSummary` asks nothing for anybody else.
 - `isOn` in `core/channels/provider-state.ts` and `telegramSwitchOf` are the two readings of a switch.

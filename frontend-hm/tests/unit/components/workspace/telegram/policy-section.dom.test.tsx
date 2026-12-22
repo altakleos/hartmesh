@@ -129,6 +129,9 @@ describe("a synth's Telegram setting", () => {
       await screen.findByRole("dialog", {
         name: "Turn Telegram off for Mira?",
       });
+      expect(
+        screen.getByText("Turn Telegram off for Mira?").className,
+      ).toContain("line-clamp-2");
       expect(puts()).toHaveLength(0);
       expect(
         screen.getByText(

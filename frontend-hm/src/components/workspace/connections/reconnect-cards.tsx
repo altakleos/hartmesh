@@ -92,6 +92,8 @@ function Card({
     void run(
       (signal) => signIn(card.service_id, card.scope, false, signal),
       () => setConfirm(false),
+      // Nothing changes here yet, and nothing waits for the next read.
+      { update: (data) => data },
     );
   }
   return (

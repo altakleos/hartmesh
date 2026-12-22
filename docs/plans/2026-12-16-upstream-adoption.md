@@ -153,7 +153,7 @@ release versions, deployment defaults and merge checks.
     Only new batches record the literal name format. Keep these checks
     unverified for older queued items whose original spelling is unknown.
 
-14. **Resolve replay against visible run history.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-visible-replay-dec16).
+14. **Resolve replay against visible run history.** [Pull request and checks](https://github.com/altakleos/hartmesh/pull/892).
     Based on `f887fe938f54fb7e87e87d3a26200bc834224a57`, after [#888](https://github.com/altakleos/hartmesh/pull/888).
     Row 22 advances the checkpoint to `227010fe8720a58f35db866779266437ec8a2589`.
     A failed edit can leave a long hidden history. Look up the visible
@@ -171,6 +171,26 @@ release versions, deployment defaults and merge checks.
     replay marker cannot prove that replacement text differs. Keep the
     current client controls and defer broader retries until prior actions
     can be reconciled reliably.
+
+15. **Stop incomplete tool calls after an interrupted stream.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-interrupted-streams).
+    Based on `b801afe821966ba1e5f369b2caaa892939801e47`, after [#892](https://github.com/altakleos/hartmesh/pull/892).
+    Row 23 advances the checkpoint to `3ed609a87fa26c07fd983de25fa6bb485930a1be`.
+    A provider can stop sending data after a complete-looking tool argument.
+    Without a finish signal, drop pending calls before dispatch. Keep earlier
+    results, visible text and usage. Explain the interruption in the subtask,
+    batch and schedule views. Keep older receipts readable.
+    Remove the provider's own copies of a dropped call so the next request
+    cannot send it again. A `<think>` pair quoted in inline code does not end
+    the reasoning around it. Match each subtask result to its dispatch when a
+    provider reuses an ID. Close the preview of a file write that was cut.
+    Recheck the journal and client together at row 187.
+    Cancel pending batch follow-ups in the source transaction so a restart
+    cannot admit more work after the stop. A claim skips a locked batch and
+    still refuses its stopped work. An owner's refusal outlasts a shutdown.
+    A batch write that has started finishes before a shutdown cancels it.
+    Bring forward DeepSeek handling from row 39 and the Goal turn boundary
+    from row 196. A preamble before unfinished work cannot satisfy a Goal.
+    Check both ports again at their source commits.
 
 ## Local MCP behavior to preserve on sync
 

@@ -2819,3 +2819,11 @@ async def test_metadata_change_reuses_b_and_keeps_a_session(reconciler, monkeypa
     assert _entry(pool, "A")[0] is session_a
     assert log["created"]["cmd-A"] == 1  # A's stdio process was not respawned
     assert session_pool_module.get_session_pool() is pool
+
+
+def test_failed_response_after_a_committed_write_says_it_was_saved() -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        mcp_router._mcp_server_responses_from_committed_raw({"mcpServers": {"remote": "not an object"}})
+
+    assert exc_info.value.status_code == 500
+    assert exc_info.value.headers == {"X-MCP-Config-Saved": "true"}

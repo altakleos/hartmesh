@@ -8,6 +8,7 @@ from test_model_key_states import NOW, _no_states, seed, state  # noqa: F401 -- 
 from test_model_line import key, lists, row  # noqa: F401 -- fixture
 
 from deerflow.config import company_keys, key_states
+from deerflow.config.app_config import AppConfig
 from deerflow.config.company_keys import KeyRef
 
 SLOT = "SYNTHETIC_ROUTING_SLOT"
@@ -185,6 +186,14 @@ def test_single_primary_no_standin_still_requires_attention(lists):  # noqa: F81
     (item,) = overview["notices"]
     assert item["kind"] == "default_unanswered" and item["nobody_can_reply"]
     assert item["asks"] and overview["asks_for_administrator"]
+
+
+def test_a_configuration_without_a_model_policy_is_read(lists):  # noqa: F811
+    lists.configure()
+    config = AppConfig.model_validate({"sandbox": {"use": "test"}, "models": []})
+
+    assert not hasattr(config, "model_policy")
+    assert snapshot(config).managed is False
 
 
 def test_key_with_silent_default_and_no_other_choice(lists):  # noqa: F811

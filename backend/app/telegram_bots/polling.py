@@ -503,8 +503,13 @@ class PollTask:
                 if await self._current() is None:
                     return accepted
                 try:
-                    # What the pause left is let go here, without an answer.
-                    admitted = self._backlog is not None and not self._backlog.admits(self._pending[0]) or await self.channel.handle_update(self._pending[0])
+                    # What the pause left is let go here; only a press gets an answer.
+                    if self._backlog is not None and not self._backlog.admits(self._pending[0]):
+                        if self._pending[0].callback_query is not None:
+                            self.channel.answer_unheard_press(self._pending[0])
+                        admitted = True
+                    else:
+                        admitted = await self.channel.handle_update(self._pending[0])
                 except asyncio.CancelledError:
                     raise
                 except Exception as error:

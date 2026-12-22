@@ -58,10 +58,16 @@ export async function controlSubagentBatch(
   );
 }
 
+export type SubagentBatchRetry = {
+  itemId: string;
+  retryToken: string;
+  confirmInterruption: boolean;
+};
+
 export async function retrySubagentBatchItem(
   threadId: string,
   batchId: string,
-  itemId: string,
+  { itemId, retryToken, confirmInterruption }: SubagentBatchRetry,
 ): Promise<SubagentBatchItem> {
   return json(
     await fetch(
@@ -69,7 +75,14 @@ export async function retrySubagentBatchItem(
         threadId,
         `/${encodeURIComponent(batchId)}/items/${encodeURIComponent(itemId)}/retry`,
       ),
-      { method: "POST" },
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          retry_token: retryToken,
+          confirm_interruption: confirmInterruption,
+        }),
+      },
     ),
     "Failed to retry subagent batch item",
   );

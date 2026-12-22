@@ -3,6 +3,7 @@ import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 import { chatModelsZh } from "./chat-models-zh";
 import { connectionsZh } from "./connections-zh";
 import type { synthSettingsEnUS, workspaceFilesEnUS } from "./en-US";
+import { interruptedReplyZh } from "./interrupted-reply";
 import { modelSummaryZh } from "./model-summary-zh";
 import type { Translations } from "./types";
 
@@ -601,6 +602,12 @@ export function createZhCN(product: string): Translations {
         `${name} 会记住它在每个对话和任务中了解到的内容，并可能在与任何共享对象（无论现在还是以后）交谈时用到这些内容。你可以查看和修改这些记忆。`,
       memoryNoticeOwnerless: (name) =>
         `${name} 会记住它在每个对话和任务中了解到的内容，并可能在与任何共享对象（无论现在还是以后）交谈时用到这些内容。它的下一位所有者将能查看这些记忆。`,
+      memoryOff: (name) =>
+        `${name} 的记忆已关闭：它既不会学习新内容，也不会使用已记住的内容。它的所有者可以开启。`,
+      memoryOffForOwner: (name) =>
+        `${name} 的记忆已关闭：它既不会学习新内容，也不会使用已记住的内容。你可以在它的设置中开启。`,
+      memoryOffOwnerless: (name) =>
+        `${name} 的记忆已关闭：它既不会学习新内容，也不会使用已记住的内容。它的下一位所有者可以开启。`,
       avatar: { label: "Synth" },
       sharing: { private: "私有", shared: "共享" },
       firstOffer: {
@@ -878,6 +885,8 @@ export function createZhCN(product: string): Translations {
           "此对话中仍有工作在进行，因此未作任何更改。请在完成后再试。",
         privacy: (name) =>
           `只有本对话中的人可以阅读此对话。${name} 会记住在这里了解到的内容，并可能在与任何共享对象（无论现在还是以后）交谈时用到。`,
+        privacyMemoryOff: (name) =>
+          `只有本对话中的人可以阅读此对话。${name} 的记忆已关闭，关闭期间 ${name} 不会记住这里的内容。`,
         unavailable: "你已无法再使用此对话。",
         assignment:
           "这是一个任务的记录，任何人都不能在这里发言。要处理该任务，请使用任务标签页。",
@@ -1355,6 +1364,9 @@ export function createZhCN(product: string): Translations {
       downloadSlides: "请下载后使用演示文稿程序打开。",
       unshowableFile: "此文件无法在这里显示。",
       downloadFile: "请下载后在此设备上打开。",
+      writeDropped: "此文件未写入。",
+      writeDroppedDetail:
+        "回复在执行这一步之前就停止了。如果文件原本就存在，这一步没有更改它。",
     },
     artifactPreview: {
       limited: (previewSize, totalSize) =>
@@ -1935,17 +1947,19 @@ export function createZhCN(product: string): Translations {
       resume: "继续",
       cancel: "取消",
       retryItem: "重试",
+      retryNeedsWorker: "批处理 worker 运行后即可重试。",
       exportResults: "导出 JSONL",
       viewItems: "查看条目",
       hideItems: "收起条目",
       itemsFailed: "无法加载批处理条目",
       progress: (completed, total) => `${completed}/${total} 已结束`,
-      limits: (live, running) => `存活 ${live} · 运行 ${running}`,
+      limits: (live, running) =>
+        `最多 ${live} 项处于活动状态 · 最多同时运行 ${running} 项`,
       status: {
         queued: "排队中",
         running: "运行中",
         paused: "已暂停",
-        completed: "已完成",
+        completed: "已结束",
         failed: "已失败",
         cancelled: "已取消",
       },
@@ -2057,6 +2071,7 @@ export function createZhCN(product: string): Translations {
           loop_capped: "任务反复执行相同操作后停止。请修改指令后重试。",
           token_capped: "任务用完了可用的文本额度。请缩短指令后重试。",
           safety_capped: "模型拒绝继续。请检查指令后再试。",
+          model_stream_interrupted: interruptedReplyZh.reason,
           model_length_capped: "回答超过长度限制。请缩短回答要求后重试。",
           subagent_limit_capped:
             "任务需要的协作者超过可用数量。请将其拆成较小的任务后重试。",
@@ -2270,6 +2285,7 @@ export function createZhCN(product: string): Translations {
       settingsSignedIn: (person) => `已登录为 ${person}。设置及更多`,
       countToCheck: (count) => `。${count} 项需要处理`,
       toCheck: (names) => `需要处理：${names}`,
+      inSection: (name, section) => `${name}（${section}）`,
       signedInAs: (address) => `已登录为 ${address}`,
       skipToMessage: "跳到消息输入框",
       skipToContent: "跳到内容",
@@ -2747,8 +2763,10 @@ export function createZhCN(product: string): Translations {
         `有 ${count} 个文件未被添加；附件总大小不能超过 ${maxTotalSize}。`,
     },
 
+    interruptedReply: interruptedReplyZh,
     subtasks: {
       subtask: "子任务",
+      count: (count) => `${count} 个子任务`,
       executing: (count: number) =>
         `${count > 1 ? "并行" : ""}执行 ${count} 个子任务`,
       in_progress: "子任务运行中",
@@ -2969,7 +2987,8 @@ export function createZhCN(product: string): Translations {
       },
       tools: {
         connection: {
-          givenCount: (n) => `已为 ${n} 个 Synth 开启`,
+          givenCount: (n) => `已为 ${n} 个共享 Synth 开启。`,
+          givenInLine: (n) => `已为 ${n} 个共享 Synth 开启`,
           changedFor: (n) => `此更改将在这 ${n} 个 Synth 的下一次操作时生效。`,
           removeGiven: (name, n) =>
             `要移除「${name}」吗？聊天中将无法使用其工具，${n} 个 Synth 将失去此连接。日后即使添加同名连接，它们的所有者也需要重新开启。`,
@@ -2982,11 +3001,13 @@ export function createZhCN(product: string): Translations {
           switchOn: (name) => `为公司开启 ${name}`,
           switchOffTitle: (name) => `关闭 ${name}？`,
           switchOffBody: (name, n) =>
-            `任何人的聊天都将无法使用 ${name}${n ? `，${n} 个 Synth 也将无法使用它` : ""}。它会保留，重新开启后即可恢复。`,
+            `任何聊天和 Synth 都将无法使用 ${name}。${n ? `目前有 ${n} 个共享 Synth 在使用它。` : ""}它会保留，重新开启后即可恢复。`,
           switchOff: "关闭",
           switchingOff: "正在关闭…",
           notSwitched: (name, on, why) =>
             `无法${on ? "开启" : "关闭"} ${name}。${why ?? "请重试。"}`,
+          savedNotApplied: (provider) =>
+            `更改已保存，但可能尚未生效。请联系 ${provider} 重启 ${product}。在此之前，请不要依赖此项更改。`,
           formDescription: "使用外部服务的 MCP 地址建立连接。",
           name: "名称",
           url: "地址",
@@ -3306,7 +3327,7 @@ export function createZhCN(product: string): Translations {
         },
         save: "保存",
         offConfirm: {
-          title: ({ name }) => `为 ${name} 关闭 Telegram？`,
+          title: ({ name }) => `关闭 Telegram：${name}？`,
           none: "还没有人连接机器人。关闭后将无法连接。",
           some: ({ count }) =>
             `${count} 个机器人将立即停止回复，并在 Telegram 中通知各自的用户一次。重新开启 Telegram 后即可恢复，无需重新设置。`,
@@ -3394,7 +3415,7 @@ export function createZhCN(product: string): Translations {
       setup: {
         protected: ({ name }) =>
           `${name} 的所有者已为 ${name} 在 Telegram 上关闭转发和保存。${name} 主动发送的消息需要点按后才显示详情。`,
-        title: ({ name }) => `将 ${name} 连接到 Telegram`,
+        title: ({ name }) => `连接到 Telegram：${name}`,
         step: ({ number }) => `第 ${number} 步，共 3 步`,
         continue: "继续",
         intro: ({ name }) =>
@@ -3514,8 +3535,8 @@ export function createZhCN(product: string): Translations {
         notAllowedConnect: ({ name }) =>
           `${name} 的所有者已为 ${name} 关闭 Telegram。`,
         ownNotAllowed: ({ name }) =>
-          `你已为 ${name} 关闭 Telegram。你的机器人会保留，重新开启 Telegram 后即可恢复使用。`,
-        ownNotAllowedConnect: ({ name }) => `你已为 ${name} 关闭 Telegram。`,
+          `${name} 的 Telegram 已关闭。你的机器人会保留，重新开启 Telegram 后即可恢复使用。`,
+        ownNotAllowedConnect: ({ name }) => `${name} 的 Telegram 已关闭。`,
         noAccess: ({ name }) =>
           `你已失去对 ${name} 的访问权限，因此此机器人不再回复。`,
         paused: ({ name }) => `已连接。${name} 已暂停，恢复后会继续回复。`,
@@ -3571,7 +3592,7 @@ export function createZhCN(product: string): Translations {
           `Telegram 显示的名称最多 64 个字符；此机器人名为 ${shortened}。`,
       },
       token: {
-        title: ({ name }) => `为 ${name} 的机器人粘贴新令牌`,
+        title: ({ name }) => `粘贴新令牌：${name} 的机器人`,
         body: "如需新令牌，请向 BotFather 发送 /revoke 并选择此机器人。同一机器人的新令牌不会改变其他内容。其他机器人的令牌会在新连接保存后替换此机器人：之后你需要打开新聊天并按一次 Start。如果保存失败，你当前的机器人会保留。",
         retryPaste: "操作可能没有完成。请重新粘贴同一令牌，不会重复执行。",
         pasteOnceMore: "请再粘贴一次同一令牌，即可在这里使用此机器人。",
@@ -3678,8 +3699,8 @@ export function createZhCN(product: string): Translations {
         },
         quiet: {
           label: "静音时段",
-          body: ({ start, end }) =>
-            `从 ${start} 到 ${end}，消息会静音送达，但你在过去 30 分钟内发过消息或按过按钮的聊天除外。消息不会被延迟。`,
+          body: ({ start, end, summaryWaits }) =>
+            `从 ${start} 到 ${end}，消息会静音送达，但你在过去 30 分钟内发过消息或按过按钮的聊天除外。${summaryWaits ? "只有晨间摘要会等到静音时段结束后发送。" : "消息不会被延迟。"}`,
           from: "从",
           to: "到",
           same: "两个时间必须不同。",

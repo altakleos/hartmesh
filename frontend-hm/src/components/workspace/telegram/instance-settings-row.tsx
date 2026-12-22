@@ -10,7 +10,11 @@ import {
   instanceConnectBlock,
   type InstanceConnectBlock,
 } from "@/core/telegram-bots/instance-state";
-import { rowOf, type TargetRow } from "@/core/telegram-bots/rows";
+import {
+  rowOf,
+  synthExecution,
+  type TargetRow,
+} from "@/core/telegram-bots/rows";
 
 import { TelegramBotRow } from "./bot-row";
 import { TelegramConnectNotice } from "./instance-controls";
@@ -56,7 +60,9 @@ export function TelegramInstanceSettingsRow({
         },
       }
     : row;
-  const block: InstanceConnectBlock | null = detail.isError
+  // A later read that fails leaves what was read before.
+  const unread = detail.isError && detail.data === undefined;
+  const block: InstanceConnectBlock | null = unread
     ? { kind: "unreadable" }
     : row.instance && detail.isPending
       ? { kind: "loading" }
@@ -77,14 +83,9 @@ export function TelegramInstanceSettingsRow({
     now,
     replaced,
     instance: current,
-    execution:
-      feature.execution === "unavailable"
-        ? { execution: "unavailable", reason: feature.reason }
-        : detail.data?.execution,
+    execution: synthExecution(feature, detail.data?.execution),
+    offByPolicy: block?.kind === "policy",
   });
-  // Without a bot too, the owner reaches the choice that stops Connect.
-  if (!row.bot && block?.kind === "policy" && current?.access === "owner")
-    view.buttons = ["action.changePolicy"];
   return (
     <TelegramBotRow
       row={displayed}

@@ -40,6 +40,7 @@ REPOSITORY_READERS = (
     "test_telegram_ci",
     "test_telegram_instance_file_puts",
     "test_telegram_skills",
+    "test_telegram_summary_selection",
     "test_telegram_token_pattern",
 )
 

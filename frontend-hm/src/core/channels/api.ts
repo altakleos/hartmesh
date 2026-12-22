@@ -11,6 +11,7 @@ import type {
   ChannelProvider,
   ChannelProvidersResponse,
   ChannelRuntimeConfigValues,
+  ChannelSetupReason,
 } from "./types";
 
 function channelsUrl(path: string): string {
@@ -129,6 +130,30 @@ export async function getChannelConnectStatus(
   return response.json() as Promise<ChannelConnectStatus>;
 }
 
+/** The reason and fields of a refused save; the server's words are not kept. */
+async function setupRefusal(
+  response: Response,
+): Promise<{ reason?: ChannelSetupReason; fields?: string[] }> {
+  const body = (await response.json().catch(() => null)) as {
+    detail?: { code?: unknown; params?: { fields?: unknown } };
+  } | null;
+  const { code, params } = body?.detail ?? {};
+  if (typeof code !== "string") return {};
+  return {
+    reason: code as ChannelSetupReason,
+    fields: Array.isArray(params?.fields)
+      ? params.fields.filter((field) => typeof field === "string")
+      : [],
+  };
+}
+
+/**
+ * How long to wait for a save. The server checks the keys, stops the running
+ * transport and waits for the new one: about 50 s for a catalog app and more
+ * behind a reconnect already under way, about 110 s for Slack without one.
+ */
+export const CHANNEL_SAVE_TIMEOUT_MS = 120_000;
+
 export async function configureChannelProvider(
   provider: ChannelProviderId,
   values: ChannelRuntimeConfigValues,
@@ -154,7 +179,7 @@ export async function configureChannelProvider(
         ? "channel_setup_rejected"
         : "channel_setup_unavailable",
       "",
-      {},
+      response.status === 400 ? await setupRefusal(response) : {},
       response.status,
     );
   }

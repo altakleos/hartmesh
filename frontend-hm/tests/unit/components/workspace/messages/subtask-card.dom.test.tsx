@@ -18,6 +18,7 @@ import {
   useSubtaskContext,
   useUpdateSubtask,
 } from "@/core/tasks/context";
+import { parseSubtaskResult } from "@/core/tasks/subtask-result";
 import type { Subtask } from "@/core/tasks/types";
 
 import { FlipDisplay as StaticFlipDisplay } from "../../../helpers/flip-display";
@@ -33,7 +34,7 @@ afterEach(() => {
   rs.clearAllMocks();
 });
 
-function setup(history = false) {
+function setup(history = false, initial: Partial<Subtask> = {}) {
   let publish!: ReturnType<typeof useUpdateSubtask>;
   let read!: () => Subtask;
   function Messages() {
@@ -47,6 +48,7 @@ function setup(history = false) {
           prompt: "Find sources",
           subagent_type: "researcher",
           status: "in_progress",
+          ...initial,
         },
       });
     }, [setTasks]);
@@ -164,4 +166,136 @@ it("keeps full live steps when a delayed backfill contains truncated copies", as
   expect(view.read().steps).toEqual([historical, live]);
   expect(screen.getAllByText("read_file")).toHaveLength(1);
   expect(view.container.textContent).toContain("live reasoning tail");
+});
+
+it.each([
+  "This reply was interrupted. Its planned actions did not run. Check earlier results before continuing.",
+  "这条回复中断了，回复中计划的操作没有执行。继续前，请先检查此前的结果。",
+])(
+  "shows the interruption once and retains earlier findings when the saved brief includes %s",
+  (notice) => {
+    const view = setup(false, {
+      status: "completed",
+      stopReason: "model_stream_interrupted",
+      result: "Earlier finding: two receipts matched.\n\n" + notice,
+      modelName: "Model with an unusually long name",
+      usage: { inputTokens: 12340, outputTokens: 5, totalTokens: 12345 },
+    });
+    const trigger = screen.getByRole("button", { name: /Interrupted/ });
+    expect(view.container.textContent).not.toContain("Subtask completed");
+    fireEvent.click(trigger);
+    expect(view.container.textContent).not.toContain(notice);
+    expect(view.container.textContent).toContain(
+      "The actions in that reply did not run.",
+    );
+    expect(view.container.textContent).toContain(
+      "Earlier finding: two receipts matched.",
+    );
+    expect(view.container.textContent).not.toContain("Subtask completed");
+  },
+);
+
+it("keeps a notice quoted in an earlier finding intact", () => {
+  const quotation =
+    "This reply was interrupted. Its planned actions did not run. Check earlier results before continuing.";
+  const view = setup(false, {
+    status: "completed",
+    stopReason: "model_stream_interrupted",
+    result: quotation + "\n\nEarlier finding.\n\n" + quotation,
+  });
+  fireEvent.click(screen.getByRole("button"));
+  expect(view.container.textContent?.split(quotation)).toHaveLength(2);
+  expect(view.container.textContent).toContain("Earlier finding.");
+});
+
+it.each([
+  ["failed", "Task failed."],
+  ["cancelled", "Cancelled by user"],
+  ["timed_out", "Task timed out."],
+  ["polling_timed_out", "Polling timeout"],
+] as const)(
+  "keeps the interruption and the %s detail when the card opens",
+  (status, error) => {
+    setup(
+      false,
+      parseSubtaskResult("", {
+        subagent_status: status,
+        subagent_stop_reason: "model_stream_interrupted",
+        subagent_error: error,
+        subagent_result_brief: "One receipt matched.",
+      }),
+    );
+    const trigger = screen.getByRole("button", {
+      name: /Interrupted/,
+      expanded: false,
+    });
+    expect(screen.getByText("Interrupted").closest(".opacity-67")).toBeNull();
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getAllByText(enUS.interruptedReply.reason)).toHaveLength(1);
+    expect(screen.getAllByText(error)).toHaveLength(1);
+    expect(screen.queryAllByText("One receipt matched.")).toHaveLength(
+      status === "cancelled" ? 0 : 1,
+    );
+    expect(screen.queryByText(enUS.subtasks.completed)).toBeNull();
+  },
+);
+
+it.each([
+  undefined,
+  "model_stream_interrupted",
+  enUS.interruptedReply.reason,
+  "This reply was interrupted. Its planned actions did not run. Check earlier results before continuing.",
+])("explains an interruption once without a distinct error (%s)", (error) => {
+  setup(false, {
+    status: "failed",
+    stopReason: "model_stream_interrupted",
+    error,
+  });
+  fireEvent.click(screen.getByRole("button"));
+  expect(screen.getAllByText(enUS.interruptedReply.reason)).toHaveLength(1);
+  expect(
+    screen.queryByText(/Its planned actions|model_stream_interrupted/),
+  ).toBeNull();
+});
+
+it.each([undefined, "One receipt matched."])(
+  "shows a saved step once after timeout with brief %s",
+  (result) => {
+    const notice =
+      "This reply was interrupted. Its planned actions did not run. Check earlier results before continuing.";
+    setup(false, {
+      status: "failed",
+      stopReason: "model_stream_interrupted",
+      error: "Polling timeout",
+      result,
+      steps: [
+        {
+          message_index: 1,
+          kind: "ai",
+          text: "One receipt matched.\n\n" + notice,
+        },
+      ],
+    });
+    fireEvent.click(screen.getByRole("button"));
+    expect(screen.getAllByText("One receipt matched.")).toHaveLength(1);
+    expect(screen.getAllByText("Polling timeout")).toHaveLength(1);
+    expect(screen.getAllByText(enUS.interruptedReply.reason)).toHaveLength(1);
+    expect(screen.queryByText(notice)).toBeNull();
+  },
+);
+
+it("keeps an ordinary timeout separate from a reply interruption", () => {
+  setup(
+    false,
+    parseSubtaskResult("", {
+      subagent_status: "timed_out",
+      subagent_error: "Polling timeout",
+      subagent_result_brief: "Unconfirmed result",
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Subtask failed/ }));
+  expect(screen.getAllByText("Polling timeout")).toHaveLength(1);
+  expect(screen.queryByText(enUS.interruptedReply.reason)).toBeNull();
+  expect(screen.queryByText("Unconfirmed result")).toBeNull();
 });

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
 
 import {
   getSettingsDialogSnapshot,
+  leaveSettingsThen,
   openSettingsDialog,
   setSettingsDialogOpen,
   subscribeSettingsDialog,
@@ -68,4 +69,36 @@ test("resolves a legacy providerKeys URL to aiModels", () => {
     open: true,
     section: "aiModels",
   });
+});
+
+test("a wait to leave ends with the page", () => {
+  const go = rs.spyOn(window.history, "go").mockImplementation(() => undefined);
+  const navigate = rs.fn();
+  openSettingsDialog("customAgents");
+  leaveSettingsThen(navigate);
+  window.dispatchEvent(new Event("pagehide"));
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  expect(navigate).not.toHaveBeenCalled();
+
+  leaveSettingsThen(navigate);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  expect(navigate).toHaveBeenCalledTimes(1);
+  expect(go).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  ["a press that leaves Settings", () => leaveSettingsThen(() => undefined)],
+  ["a first press of the cross", () => setSettingsDialogOpen(false)],
+])("after %s, the cross moves nothing more", (_, first) => {
+  const go = rs.spyOn(window.history, "go").mockImplementation(() => undefined);
+  openSettingsDialog("customAgents");
+  first();
+  setSettingsDialogOpen(false);
+  expect(go).toHaveBeenCalledTimes(1);
+
+  // Once the move has arrived, the next one is made.
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  setSettingsDialogOpen(false);
+  expect(go).toHaveBeenCalledTimes(2);
+  window.dispatchEvent(new PopStateEvent("popstate"));
 });

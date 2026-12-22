@@ -64,7 +64,7 @@ import {
   useThreadScheduledTasks,
   useTriggerScheduledTask,
 } from "@/core/scheduled-tasks/hooks";
-import { taskState } from "@/core/scheduled-tasks/task-overview";
+import { taskOverview, taskState } from "@/core/scheduled-tasks/task-overview";
 import type {
   ScheduledTask,
   SchedulerState,
@@ -234,6 +234,7 @@ export default function ScheduledTasksPage() {
       : selected;
   const runs = useScheduledTaskRuns(task?.id);
   const history = runs.isRefetchError ? [] : (runs.data ?? []);
+  const overview = task && taskOverview(task, history);
   const target = newForm ? formSource : task;
   const destinationId =
     target?.context_mode === "reuse_thread" ? target.thread_id : null;
@@ -771,6 +772,7 @@ export default function ScheduledTasksPage() {
             <ScheduledTaskList
               tasks={query.data}
               selected={taskId}
+              selectedOverview={overview}
               onOpen={(item, element) =>
                 formBack.current
                   ? formBack.current(() => openTask(item, element))
@@ -849,6 +851,7 @@ export default function ScheduledTasksPage() {
                   </p>
                 ) : null
               ) : query.isPending && !task ? null : !task ||
+                !overview ||
                 (problem?.error instanceof GatewayApiError &&
                   problem.error.code === "task_not_found") ? (
                 missingTask
@@ -856,6 +859,7 @@ export default function ScheduledTasksPage() {
                 <ScheduledTaskDetails
                   key={task.id}
                   task={task}
+                  overview={overview}
                   history={history}
                   heading={heading}
                   focusStatus={focusStatus}
@@ -893,6 +897,7 @@ export default function ScheduledTasksPage() {
                     off && (
                       <SchedulerNotice details state={scheduler.data}>
                         {canRun &&
+                          !overview.review &&
                           taskState(task) !== "finished" &&
                           taskState(task) !== "running" &&
                           taskState(task) !== "waiting" && (
@@ -909,6 +914,7 @@ export default function ScheduledTasksPage() {
                   }
                   actions={
                     currentOutcome?.message === "scheduled" &&
+                    !overview.review &&
                     canRun &&
                     !off ? (
                       <Button disabled={pending} onClick={() => act("run")}>
@@ -916,7 +922,7 @@ export default function ScheduledTasksPage() {
                       </Button>
                     ) : (
                       <TaskOverviewActions
-                        task={task}
+                        overview={overview}
                         runId={
                           currentOutcome?.runThread ??
                           history.find((row) => row.status === "running")

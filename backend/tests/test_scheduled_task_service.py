@@ -1685,7 +1685,7 @@ async def _task(env, task_id="task-a", *, origin_thread_id=None, once=False, **e
     return task
 
 
-async def _occurrence(env, task_id="task-a", suffix="1", *, trigger="scheduled", stop=False, reply="Report is ready", durable_status="running"):
+async def _occurrence(env, task_id="task-a", suffix="1", *, trigger="scheduled", stop=False, reply="Report is ready", durable_status="running", stop_reason=None, goal_verdict=None):
     from deerflow.persistence.run.model import RunRow
     from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 
@@ -1699,6 +1699,8 @@ async def _occurrence(env, task_id="task-a", suffix="1", *, trigger="scheduled",
                 thread_id=f"thread-{task_id}-{suffix}",
                 user_id=NOTICE_OWNER,
                 status=durable_status,
+                stop_reason=stop_reason,
+                goal_verdict=goal_verdict,
                 last_ai_message=reply,
                 metadata_json={"scheduled_task_id": task_id, "scheduled_task_run_id": occurrence_id},
                 created_at=NOTICE_NOW,
@@ -1729,6 +1731,7 @@ async def _deliver_all(env, *, default_locale="en-US"):
     from app.channels.base import Channel as BaseChannel
     from app.scheduler.notification_delivery import NotificationDeliveryWorker
     from deerflow.persistence.run import RunRepository
+    from deerflow.persistence.scheduled_task_runs.sql import run_reply_for_summary
 
     sent = []
 
@@ -1743,7 +1746,7 @@ async def _deliver_all(env, *, default_locale="en-US"):
 
     async def resolve_run_summary(run_id, user_id):
         row = await run_repo.get(run_id, user_id=user_id)
-        return row.get("last_ai_message") if row else None
+        return run_reply_for_summary(row.get("last_ai_message"), row.get("stop_reason")) if row else None
 
     channel = Channel()
     worker = NotificationDeliveryWorker(delivery_repo=env.deliveries, resolve_channel=lambda _provider: channel, resolve_run_summary=resolve_run_summary, default_locale=default_locale)
@@ -1979,6 +1982,71 @@ async def test_locale_without_preference_follows_notification_locale(outbox):
     await _complete(outbox, occurrence_id, run_id)
     (text,) = await _deliver_all(outbox, default_locale="zh-CN")
     assert text.splitlines() == ["定时任务“Check the release checklist”", "完成了一次运行。", "结果：Done", "在 HartMesh 的定时任务页查看详情。"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finish", ["completion", "startup", "poller"])
+@pytest.mark.parametrize(
+    ("goal", "verdict", "event"),
+    [
+        (None, None, "run_failed"),
+        ("Check every item", None, "run_unmet"),
+        ("Check every item", {"satisfied": False, "blocker": "missing_evidence"}, "run_unmet"),
+        ("Check every item", {"satisfied": True, "evidence_summary": "Stale report", "relied_on_assumption": True}, "run_unmet"),
+        ("Check every item", {"satisfied": False, "blocker": "run_failed", "stand_down_reason": "model_stream_interrupted"}, "run_unmet"),
+    ],
+    ids=["ordinary", "no-verdict", "stale-unmet", "stale-success", "interrupted-verdict"],
+)
+async def test_interrupted_reply_never_delivers_a_partial_result(outbox, goal, verdict, event, finish):
+    await _task(outbox, goal_objective=goal)
+    await _bind(outbox)
+    reason = "model_stream_interrupted"
+    occurrence_id, run_id = await _occurrence(outbox, durable_status="success", stop_reason=reason, goal_verdict=verdict, reply="I will check the list.")
+    if finish == "completion":
+        await outbox.service.handle_run_completion(
+            RunRecord(
+                run_id=run_id,
+                thread_id="thread-task-a-1",
+                assistant_id="lead_agent",
+                status=RunStatus.success,
+                on_disconnect=DisconnectMode.continue_,
+                metadata={"scheduled_task_id": "task-a", "scheduled_task_run_id": occurrence_id, "scheduled_goal_objective": goal},
+                user_id=NOTICE_OWNER,
+                stop_reason=reason,
+                goal_verdict=verdict,
+            )
+        )
+    elif finish == "startup":
+        assert await outbox.runs.reconcile_active_runs(error="lease lost", now=NOTICE_NOW) == 1
+    else:
+        assert await outbox.tasks.reconcile_terminal_runs(now=NOTICE_NOW) == 1
+    assert [row["event"] for row in await _notices(outbox)] == [event]
+    (text,) = await _deliver_all(outbox)
+    assert ("the reply was interrupted" if goal else "A run failed.") in text
+    assert "Result:" not in text and "I will check the list." not in text
+    (occurrence,) = await outbox.runs.list_by_task("task-a")
+    assert occurrence["summary"] is None
+    if goal:
+        assert (occurrence["status"], occurrence["error"]) == ("unmet", reason)
+        stored = occurrence["goal_verdict"]
+        assert (stored["satisfied"], stored["blocker"], stored["stand_down_reason"]) == (False, "run_failed", reason)
+        assert not stored.get("evidence_summary") and not stored.get("relied_on_assumption")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["success", "unmet"])
+async def test_legacy_completed_occurrence_keeps_history_and_omits_interrupted_reply(outbox, status):
+    await _task(outbox, goal_objective="Check every item")
+    await _bind(outbox)
+    verdict = {"satisfied": True} if status == "success" else None
+    error = "no_verdict" if status == "unmet" else None
+    occurrence_id, run_id = await _occurrence(outbox, durable_status="success", stop_reason="model_stream_interrupted", goal_verdict=verdict, reply="I will check the list.")
+    assert await outbox.tasks.complete_run("task-a", user_id=NOTICE_OWNER, task_run_id=occurrence_id, run_id=run_id, status=status, error=error, finished_at=NOTICE_NOW, goal_verdict=verdict)
+    assert await outbox.tasks.reconcile_terminal_runs(now=NOTICE_NOW) == 0
+    (text,) = await _deliver_all(outbox)
+    assert "Result:" not in text and "I will check the list." not in text
+    (occurrence,) = await outbox.runs.list_by_task("task-a")
+    assert (occurrence["status"], occurrence["error"], occurrence["goal_verdict"], occurrence["summary"]) == (status, error, verdict, None)
 
 
 @pytest.mark.asyncio

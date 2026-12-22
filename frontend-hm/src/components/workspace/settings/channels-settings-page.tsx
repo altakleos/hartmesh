@@ -330,6 +330,7 @@ type PageProps = ReturnType<typeof useSettingsChannels> & {
   app?: string;
   focusTitle?: () => void;
   telegramSummary?: string;
+  telegramWarns?: boolean;
 };
 export function ChannelsSettingsPage(props: PageProps) {
   const { user } = useAuth();

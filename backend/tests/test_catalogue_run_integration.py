@@ -6,11 +6,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from support.service_examples import example_catalogue
 from test_agent_execution_runtime import execution
 from test_service_connection_runtime import installation as installation
 
 from deerflow.agent_instances import connection_tools, connections
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, ConnectionOrigin
+from deerflow.mcp import service_catalog
 from deerflow.mcp.service_host_binding import connection_hosts
 from deerflow.persistence.service_connections.model import ServiceConnectionRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
@@ -79,6 +81,12 @@ async def test_only_a_current_synth_grant_may_send_and_produce_a_catalogue_recei
         db.get(ServiceConnectionRow, env.id).account_label = "company-account"
     [row] = connections.list_connections(bound.instance.id, manager=True)
     assert row["account_label"] is None
+    # What a reader is shown of a listed service, apart from the model's text.
+    catalogue = example_catalogue()
+    monkeypatch.setattr(service_catalog, "_current", catalogue)
+    [row] = connections.list_connections(bound.instance.id, manager=True)
+    words = catalogue.entry("sample-mail").description.model_dump()
+    assert words["en"] and words["zh"] and row["service_description"] == words != row["description"]
     assert connections.list_connections(bound.instance.id, manager=True, administrator=True)[0]["account_label"] == "company-account"
     assert (await connection_tools.issue_connection_tools(bound))[0] == []
     connections.change_grant(bound.instance.id, row["id"], "owner", give=True)

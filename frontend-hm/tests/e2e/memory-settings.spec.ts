@@ -3,6 +3,11 @@ import { expect, test, type Page } from "@playwright/test";
 import type { MemoryFact, UserMemory } from "../../src/core/memory/types";
 
 import { mockLangGraphAPI } from "./utils/mock-api";
+import {
+  openSettingsFromMenu,
+  openSettingsSection,
+  threeSizes,
+} from "./utils/settings-menu";
 
 const route = "/workspace/chats/new?settings=memory";
 const source = "workshop-handover-2026";
@@ -416,3 +421,25 @@ test(
     }
   },
 );
+
+for (const [width, height] of threeSizes) {
+  const phone = width < 768;
+
+  test(`a fact's conversation opens from Settings at ${width}px${phone ? " @phone" : ""}`, async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(phone !== !!isMobile, "A phone size runs on the phones");
+    await page.setViewportSize({ width, height });
+    await mockMemory(page);
+    await page.goto("/workspace/files");
+    await openSettingsFromMenu(page);
+    await openSettingsSection(page, "Memory");
+    await page
+      .getByRole("button", { name: /Likes concise handover notes/ })
+      .click();
+    await page.getByRole("link", { name: "Open the conversation" }).click();
+    await expect(page).toHaveURL(new RegExp(`/workspace/chats/${source}$`));
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+}

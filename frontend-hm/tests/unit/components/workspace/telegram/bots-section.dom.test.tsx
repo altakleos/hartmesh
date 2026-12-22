@@ -1224,7 +1224,7 @@ describe.each([
     "English",
     createEnUS,
     {
-      off: "You turned Telegram off for Mira.",
+      off: "Telegram is turned off for Mira.",
       kept: "Your bot is kept and works again when Telegram is turned on.",
       change: "Change it",
     },
@@ -1233,7 +1233,7 @@ describe.each([
     "Chinese",
     createZhCN,
     {
-      off: "你已为 Mira 关闭 Telegram。",
+      off: "Mira 的 Telegram 已关闭。",
       kept: "你的机器人会保留，重新开启 Telegram 后即可恢复使用。",
       change: "更改",
     },
@@ -1402,4 +1402,150 @@ it("shows one deployment execution notice before the instance rows", async () =>
   expect(notice.nextElementSibling?.getAttribute("data-telegram-target")).toBe(
     `agent.${"a".repeat(32)}`,
   );
+});
+
+const MIRA = "a".repeat(32);
+
+/** One synth of the person's own, with whatever a test changes in its routes. */
+function miraRoutes(
+  read: () => Response | Promise<Response>,
+): Record<string, () => Response | Promise<Response>> {
+  return {
+    "GET /api/features": () =>
+      json({ telegram: READY, agent_instances: INSTANCE_FEATURE }),
+    "GET /api/agent-instances?limit=100&offset=0": () =>
+      json({ instances: [instance()] }),
+    [`GET /api/agent-instances/${MIRA}`]: read,
+  };
+}
+
+it("keeps Connect when a synth cannot be read again", async () => {
+  let reads = 0;
+  let fail = false;
+  start(
+    READY,
+    undefined,
+    miraRoutes(() => {
+      reads += 1;
+      return fail ? new Response("{}", { status: 500 }) : json(instance());
+    }),
+  );
+  const connect = await screen.findByRole("button", {
+    name: "Connect Telegram: Mira",
+  });
+  await waitFor(() =>
+    expect(connect.getAttribute("aria-disabled")).not.toBe("true"),
+  );
+  fail = true;
+  const before = reads;
+  await act(async () => {
+    await queries().invalidateQueries();
+  });
+  expect(reads).toBeGreaterThan(before);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  screen.getByRole("button", { name: "Connect Telegram: Mira" });
+});
+
+it("gives the focus to the row where a focused Connect turns out blocked", async () => {
+  let detailed!: (answer: Response) => void;
+  start(
+    READY,
+    undefined,
+    miraRoutes(
+      () =>
+        new Promise((resolve) => {
+          detailed = resolve;
+        }),
+    ),
+  );
+  const connect = await screen.findByRole("button", {
+    name: "Connect Telegram: Mira",
+  });
+  await waitFor(() => expect(detailed).toBeDefined());
+  const row = connect.closest("[data-telegram-row]");
+  connect.focus();
+  await act(async () =>
+    detailed(
+      json(
+        instance({
+          execution: { execution: "unavailable", reason: "operator-hold" },
+        }),
+      ),
+    ),
+  );
+  await waitFor(() => expect(connect.isConnected).toBe(false));
+  await waitFor(() => expect(document.activeElement).toBe(row));
+});
+
+it("leaves the focus where the person went when a removed bot is read late", async () => {
+  let list = listOf([bot()]);
+  let fail = false;
+  agents.list = [{ name: "alpha" }];
+  start(READY, undefined, {
+    [LIST]: () => (fail ? new Response("{}", { status: 500 }) : json(list)),
+    "DELETE /api/telegram-bots/link-a": () => {
+      fail = true;
+      list = listOf([]);
+      return new Response(null, { status: 204 });
+    },
+  });
+  await openRowAction("Remove bot");
+  const question = await screen.findByRole("alertdialog");
+  fireEvent.click(within(question).getByRole("button", { name: "Remove bot" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  const elsewhere = screen.getByRole("button", {
+    name: "Connect Telegram: alpha",
+  });
+  elsewhere.focus();
+  fail = false;
+  await act(async () => {
+    await queries().invalidateQueries({ queryKey: ["telegram-bots"] });
+  });
+  await screen.findByRole("button", { name: "Connect Telegram: HartMesh" });
+  expect(document.activeElement).toBe(elsewhere);
+});
+
+// On a wide screen the Settings window takes the focus when a question closes
+// over a list that could not be read.
+it("leads on to the row where the focus waits on the window around the list", async () => {
+  let list = listOf([bot()]);
+  let fail = false;
+  start(READY, undefined, {
+    [LIST]: () => (fail ? new Response("{}", { status: 500 }) : json(list)),
+    "DELETE /api/telegram-bots/link-a": () => {
+      fail = true;
+      list = listOf([]);
+      return new Response(null, { status: 204 });
+    },
+  });
+  await openRowAction("Remove bot");
+  const question = await screen.findByRole("alertdialog");
+  fireEvent.click(within(question).getByRole("button", { name: "Remove bot" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  const around = document.body.appendChild(document.createElement("div"));
+  around.setAttribute("role", "dialog");
+  around.tabIndex = -1;
+  around.focus();
+  fail = false;
+  await act(async () => {
+    await queries().invalidateQueries({ queryKey: ["telegram-bots"] });
+  });
+  const connect = await screen.findByRole("button", {
+    name: "Connect Telegram: HartMesh",
+  });
+  expect(document.activeElement).toBe(connect);
+  around.remove();
+});
+
+it.each([
+  ["Paste a new token", "Paste a new token for HartMesh's bot"],
+  [
+    "Connect a different Telegram account",
+    "Connect a different Telegram account?",
+  ],
+])("names the bot's address in the window of %s", async (act_, title) => {
+  start(READY, listOf([bot()]));
+  await openRowAction(act_);
+  const window_ = await screen.findByRole("dialog", { name: title });
+  within(window_).getByText("@chat_abc_bot");
 });

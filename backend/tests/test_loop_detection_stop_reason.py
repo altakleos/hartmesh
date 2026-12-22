@@ -222,9 +222,12 @@ async def test_worker_surfaces_stop_reason_from_safety_finish_reason():
 
 
 @pytest.mark.asyncio
-async def test_worker_surfaces_stop_reason_from_model_length_finish_reason():
-    """The worker persists ``stop_reason=model_length_capped`` when the
-    provider caps a terminal assistant response with ``finish_reason=length``."""
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [({"finish_reason": "length"}, "model_length_capped"), ({"stream_truncated": True}, "model_stream_interrupted")],
+)
+async def test_worker_surfaces_stop_reason_from_model_length_finish_reason(metadata, expected):
+    """The worker preserves the guard's reason on the terminal run record."""
     from deerflow.agents.middlewares.model_length_finish_reason_middleware import ModelLengthFinishReasonMiddleware
 
     mw = ModelLengthFinishReasonMiddleware()
@@ -240,13 +243,10 @@ async def test_worker_surfaces_stop_reason_from_model_length_finish_reason():
 
             msg = AIMessage(
                 content=('<tool_call><invoke name="write_file"><path>/mnt/user-data/outputs/report.md</path><content># partial'),
-                tool_calls=[],
-                invalid_tool_calls=[],
-                response_metadata={"finish_reason": "length"},
+                tool_calls=[{"name": "write_file", "args": {}, "id": "c1", "type": "tool_call"}] if "stream_truncated" in metadata else [],
+                response_metadata=metadata,
             )
-            mw._apply({"messages": [msg]}, runtime)
-
-            yield {"messages": [msg]}
+            yield mw._apply({"messages": [msg]}, runtime)
 
     run_manager = RunManager()
     record = await run_manager.create("thread-1")
@@ -266,12 +266,12 @@ async def test_worker_surfaces_stop_reason_from_model_length_finish_reason():
     )
 
     assert captured_runtime[0] is not None
-    assert captured_runtime[0].context.get("stop_reason") == "model_length_capped"
+    assert captured_runtime[0].context.get("stop_reason") == expected
 
     fetched = await run_manager.get(record.run_id)
     assert fetched is not None
     assert fetched.status == RunStatus.success
-    assert fetched.stop_reason == "model_length_capped"
+    assert fetched.stop_reason == expected
 
 
 @pytest.mark.asyncio

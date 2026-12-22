@@ -343,3 +343,16 @@ def test_length_cleanup_clears_every_tool_surface_and_preserves_non_call_blocks(
     assert middleware.after_model({"messages": [replacement]}, SimpleNamespace(context={})) is None
     completed = message.model_copy(update={"response_metadata": {"status": "completed"}})
     assert middleware.after_model({"messages": [completed]}, SimpleNamespace(context={})) is None
+
+
+@pytest.mark.parametrize("status", ["incomplete", "in_progress"])
+@pytest.mark.parametrize("streaming", [False, True])
+def test_unfinished_native_responses_cannot_authorize_tool_calls(responses_provider, status, streaming):
+    model, _, state = responses_provider
+    state.status, state.reason = status, None
+    message = _message(model, streaming)
+    assert message.tool_calls
+    context = {}
+    update = ModelLengthFinishReasonMiddleware().after_model({"messages": [message]}, SimpleNamespace(context=context))
+    assert context["stop_reason"] == "model_stream_interrupted"
+    assert not update["messages"][0].tool_calls

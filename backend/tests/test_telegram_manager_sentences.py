@@ -275,7 +275,6 @@ def test_every_selected_fixed_key_exists_in_both_catalogs_and_is_not_a_startup_c
 def test_upstream_literals_unchanged():
     expected = {
         "THREAD_BUSY_MESSAGE": "This conversation is already processing another request. Please wait for it to finish and try again.",
-        "BOUND_IDENTITY_REQUIRED_MESSAGE": "Connect this channel from Settings in the web app, complete the in-channel connect step, then send your message again.",
         "BOUND_IDENTITY_UNAVAILABLE_MESSAGE": "Channel connection verification is temporarily unavailable. Please try again later or contact your administrator.",
     }
     assert {name: getattr(manager, name) for name in expected} == expected

@@ -27,7 +27,9 @@ interface VisibleConnection extends ServiceMark {
 export interface ManagedConnection extends VisibleConnection {
   id: string;
   host: string;
+  /** Typed by an administrator, or for a listed service what the model reads. */
   description: string;
+  service_description?: Localized | null;
   service_id?: string | null;
   account_label?: string | null;
   given: boolean;

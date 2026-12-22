@@ -252,6 +252,8 @@ def list_connections(instance, *, manager, administrator=False):
                 host=host,
                 limited=bool(service and service.tools.company is not None),
                 limit_note=note.model_dump() if note else None,
+                # For the reader, from the catalogue. The model reads ``description`` below.
+                service_description=service.description.model_dump() if service else None,
                 id=item.selector,
                 service_id=item.catalogue["service_id"] if item.catalogue else None,
                 account_label=labels.get(item.catalogue["connection_id"]) if item.catalogue else None,

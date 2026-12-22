@@ -69,15 +69,22 @@ function MemorySwitch({
   const definition = useDefinition();
   const id = useId();
   const brief = definition.isError ? undefined : definition.data?.brief;
+  // Accepted, and the synth not read again yet: it still has the old value.
+  const applied = actions.lastApplied;
+  const unread =
+    applied?.purpose === "memory" &&
+    applied.body.generation >= instance.generation;
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-3">
         <label htmlFor={id}>{copy.memorySwitch(instance.name)}</label>
         <Switch
           id={id}
-          checked={instance.memory_enabled}
+          checked={instance.memory_enabled === true}
           disabled={
             disabled ||
+            unread ||
+            instance.memory_enabled === undefined ||
             brief === undefined ||
             instance.status !== "active" ||
             !actions.canManage
@@ -99,7 +106,7 @@ function MemorySwitch({
       <p className="text-muted-foreground text-sm">
         {copy.memorySwitchHelp(instance.name)}
       </p>
-      {!instance.memory_enabled && (
+      {instance.memory_enabled === false && (
         <p role="status">{t.synths.memory.off(instance.name)}</p>
       )}
     </div>

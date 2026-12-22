@@ -612,6 +612,13 @@ class TelegramBotChannel(TelegramChannel):
             purpose = "bound_message" if message.chat_id == link.chat_id else "stranger"
             self._spawn_ingress(self._ingress_notice("update.refused", self._context(link, message.chat_id, purpose), reply_to=message.message_id))
 
+    def answer_unheard_press(self, update: Update) -> None:
+        """Answer a press that is let go without knowing whether it is old or new."""
+        query, link = update.callback_query, self.link
+        key = "tap.failed" if query.from_user.id == link.telegram_user_id else "stale.other_person"
+        chat = query.message.chat.id if query.message is not None else None
+        self._spawn_ingress(self.answer_press(query.id, key, context=self._context(link, chat, "callback")))
+
     def _register_handlers(self) -> None:
         self.application.add_handler(TypeHandler(Update, self._gate), group=-1)
         new = filters.UpdateType.MESSAGE

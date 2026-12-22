@@ -250,3 +250,14 @@ def test_a_person_reads_no_stored_text_of_a_scheduled_runs_error(role):
     assert errors == [None, None, None, *KNOWN]
     for response in (task, listed, in_thread, runs):
         assert "sk-proj" not in response.text and "/srv/" not in response.text
+
+
+@pytest.mark.parametrize("kind", ["goal", "en-US", "zh-CN"])
+def test_interruption_notes_survive_only_as_exact_host_values(kind):
+    from app.gateway.person_view_of_errors import person_view_of_run_error
+    from deerflow.agents.middlewares.model_length_finish_reason_middleware import interrupted_reply_notice
+    from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
+
+    note = MODEL_STREAM_INTERRUPTED_STOP_REASON if kind == "goal" else interrupted_reply_notice(kind)
+    assert person_view_of_run_error(note, administrator=False) == note
+    assert person_view_of_run_error(f"{note} provider detail", administrator=False) is None

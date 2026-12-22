@@ -236,3 +236,12 @@ The task and conversation selection live in the URL. The task page pages the
 existing history endpoint and refreshes independently of history selection.
 Workspace navigation dialogs opt into `WorkspaceDialogHistory`. The task page
 accepts both previously issued addresses and the current URL parameters.
+
+When a reply stops midway through a tool call, its planned actions do not run.
+The conversation and task history show the interruption. Earlier actions may
+have finished. Review their results before deciding whether to continue.
+
+A terminal subtask can carry a partial result and the structured stop reason
+`model_stream_interrupted`. Use the reason for the interruption label and keep
+earlier results readable. Scheduled goal runs store the code on unmet receipts,
+while runs without a goal store the host's failure sentence.

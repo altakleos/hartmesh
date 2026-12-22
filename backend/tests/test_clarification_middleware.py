@@ -901,13 +901,16 @@ class TestDropParallelSiblingTools:
             kwargs["invalid_tool_calls"] = invalid_tool_calls
         return AIMessage(**kwargs)
 
-    def test_drops_siblings_when_clarification_is_first(self, middleware):
+    @pytest.mark.parametrize("metadata", [{}, {"stream_truncated": True}])
+    def test_drops_siblings_when_clarification_is_first(self, middleware, metadata):
+        """A standalone clarification middleware cannot rely on a later guard."""
         msg = self._ai(
             [
                 {"id": "c1", "name": "ask_clarification", "args": {"question": "Which dir?"}},
                 {"id": "b1", "name": "bash", "args": {"command": "rm -rf /tmp/foo"}},
             ]
         )
+        msg.response_metadata = metadata
         update = middleware.after_model({"messages": [msg]}, self._runtime())
         assert update is not None
         patched = update["messages"][0]

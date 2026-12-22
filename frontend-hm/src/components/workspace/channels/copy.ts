@@ -17,6 +17,8 @@ export function useAppText() {
   const stopped = say("Not working at the moment", "暂时无法使用");
   const gone = say("No longer offered", "不再提供");
   const group = (id: string) => ["feishu", "wecom", "qq"].includes(id);
+  /** Each thread there is a conversation, and a reply in it goes on. */
+  const threaded = (id: string) => id === "slack";
   function account(row: ChannelConnection, p: ChannelProvider) {
     const date = row.connected_at ? new Date(row.connected_at) : null;
     const day = date?.toLocaleDateString(locale, {
@@ -56,6 +58,7 @@ export function useAppText() {
     stopped,
     gone,
     group,
+    threaded,
     product,
     zh,
     common: t.common,

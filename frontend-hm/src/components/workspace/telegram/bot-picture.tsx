@@ -16,7 +16,7 @@ export function BotPicture({ target }: { target: AgentTarget }) {
   return (
     <span
       aria-hidden="true"
-      className="flex size-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white"
+      className="flex size-10 shrink-0 items-center justify-center rounded-full text-[15px] leading-[calc(1.25/0.875)] font-semibold text-white"
       style={{ backgroundColor: color }}
     >
       {initials || <MessageCircleIcon className="size-5" />}

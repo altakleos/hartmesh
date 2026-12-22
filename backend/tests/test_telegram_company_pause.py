@@ -501,6 +501,7 @@ async def test_the_first_fetches_after_a_pause_keep_only_what_is_new(polling):
     await asyncio.wait_for(last.started.wait(), 5)
     # A press says no time: it counts once a dated update proves it is new.
     assert e.channel.accepted == [13, 14, 15, 16, 17]
+    assert e.channel.unheard == [12]  # not carried out, and the person is told
     assert [call.parameters.get("offset") for call in e.updates.calls] == [None, 17, 18]
     assert [call.parameters["timeout"] for call in e.updates.calls] == [0, 0, 10]
     assert len(saved) == 1  # only after Telegram was told the old ones are done with
@@ -517,7 +518,46 @@ async def test_a_long_backlog_is_drained_before_a_press_counts(polling):
     running = asyncio.create_task(task.run())
     await asyncio.wait_for(last.started.wait(), 5)
     assert e.channel.accepted == [103] and len(saved) == 1
+    assert e.channel.unheard == [101, 102]
     await cancel(running)
+
+
+@pytest.mark.parametrize("presser, sentence", [(7_000_000_001, "That did not go through. Tap again."), (7_000_000_099, "These buttons work only for the person who connected this chat.")])
+async def test_a_press_in_the_first_fetch_after_a_pause_is_answered_and_not_carried_out(db, monkeypatch, presser, sentence):
+    records = {}
+    construct = per_link_factory(records)
+    press = _press(12)
+    press["callback_query"]["from"]["id"] = presser
+
+    def with_a_press(**kwargs):
+        channel = construct(**kwargs)
+        record = records[kwargs["link"].id]
+        record.updates.enqueue("getUpdates", result=[press])
+        record.updates.replies["getUpdates"].rotate(1)  # in the first fetch, before the one that is held
+        record.normal.enqueue("answerCallbackQuery", result=True)
+        return channel
+
+    env = build(db, monkeypatch, factory=with_a_press)
+    supervisor = env.supervisor
+    (link,) = await bots(db, env, 1)
+    await set_switch(db.sessions, "telegram", False, "admin")
+    await set_switch(db.sessions, "telegram", True, "admin")
+    try:
+        await supervisor.check()
+        await supervisor.start()
+
+        def answers():
+            return [call for call in records[link.id].normal.calls if call.endpoint == "answerCallbackQuery"]
+
+        await eventually(lambda: link.id in records and answers())
+        assert [call.parameters["text"] for call in answers()] == [sentence]
+        assert all(call.endpoint != "sendMessage" for call in records[link.id].normal.calls)
+    finally:
+        await supervisor.begin_shutdown()
+        # Stopping confirms the offset with one more fetch, which may be the one that is held.
+        for record in records.values():
+            record.held.release.set()
+        await supervisor.stop()
 
 
 async def test_a_drained_bot_keeps_presses_made_while_the_gateway_was_away(polling):

@@ -1550,6 +1550,7 @@ def _mcp_server_responses_from_committed_raw(raw_data: dict) -> dict[str, McpSer
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="MCP configuration was saved, but constructing the response failed; retry or inspect Gateway logs.",
+            headers={"X-MCP-Config-Saved": "true"},
         ) from exc
 
 

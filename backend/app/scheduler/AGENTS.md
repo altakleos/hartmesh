@@ -35,6 +35,17 @@ passes that reason on: `finalize_occurrence` decides, so recovery reads the run
 the same way ([lifecycle](../../packages/harness/deerflow/persistence/AGENTS.md#scheduled-task-lifecycle)).
 See test_scheduled_capacity_admission.py.
 
+Ordinary runs can deliver an interruption notice with status `success`. After
+the pending-input and unmet-goal checks, map `model_stream_interrupted` to
+`run_failed` with no result summary. Keep the stored run status intact.
+Scheduled Goal occurrences use `finalize_occurrence` to interpret the run's
+verdict and stop reason. A durable `model_stream_interrupted` makes a
+successful or preclassified unmet Goal occurrence `unmet` with that reason,
+even if a prior verdict said it was satisfied. Skip summary lookup for an
+interrupted reply even when the notice also reports a pause or finish.
+At delivery time, use the durable run's stop reason to omit summaries from
+older queued notices that have no interruption reason on the notice itself.
+
 A delayed launch carries the occurrence ID, lease owner and attempt generation
 through Gateway admission. Validate them in the transaction that creates the
 run. Serialize on the occurrence before the run change clock. Expired queued

@@ -96,7 +96,7 @@ async def test_retry_in_cancelled_batch_is_rejected_and_never_dispatched(api, ro
     retried = await client.post(f"{_URL}/items/{failed['id']}/retry")
 
     assert retried.status_code == 409
-    assert retried.json()["detail"] == "Only failed items of a batch that is not cancelled can be retried"
+    assert retried.json()["detail"] == "Only failed items of a batch that is not cancelled can be retried. An interrupted item also needs its retry token and a confirmation"
     await service.run_once(now=now + timedelta(seconds=1))
     service._execute_item.assert_not_awaited()
     batch = (await client.get(_URL)).json()

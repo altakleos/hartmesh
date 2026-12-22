@@ -817,7 +817,8 @@ def build_middlewares(
     # limit. Detector-matched caps stamp stop_reason=model_length_capped,
     # suppress that response's tool calls, and append a length notice when no
     # visible text was produced.
-    middlewares.append(ModelLengthFinishReasonMiddleware())
+    length_guard = ModelLengthFinishReasonMiddleware()
+    middlewares.append(length_guard)
 
     # SafetyFinishReasonMiddleware — suppress tool execution when the provider
     # safety-terminated the response. Registered after the terminal-response
@@ -828,13 +829,15 @@ def build_middlewares(
     if safety_config.enabled:
         middlewares.append(SafetyFinishReasonMiddleware.from_config(safety_config))
 
+    # Both interactive hooks run before the guard. Leave interrupted replies
+    # intact so the checkpoint and journal summarize the same suppressed calls.
     if assignment_proposals:
         from deerflow.agents.middlewares.assignment_proposal_middleware import AssignmentProposalMiddleware
 
-        middlewares.append(AssignmentProposalMiddleware())
+        middlewares.append(AssignmentProposalMiddleware(suppresses_tool_calls=length_guard.suppresses_tool_calls))
 
     # ClarificationMiddleware should always be last
-    middlewares.append(ClarificationMiddleware())
+    middlewares.append(ClarificationMiddleware(suppresses_tool_calls=length_guard.suppresses_tool_calls))
 
     from deerflow.runtime.runs.input_control import run_input_control
 

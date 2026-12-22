@@ -10,6 +10,7 @@ A second graph path covers malformed ``ask_clarification`` parked on
 
 from __future__ import annotations
 
+import pytest
 from langchain.agents import create_agent
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -184,3 +185,68 @@ def test_mixed_invalid_clarification_batch_does_not_execute_siblings_or_loop():
 
     tool_messages = [message for message in result["messages"] if isinstance(message, ToolMessage)]
     assert tool_messages == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("request_tool", ["ask_clarification", "propose_assignment"])
+@pytest.mark.parametrize(
+    ("metadata", "reason", "marker"),
+    [
+        ({"stream_truncated": True}, "model_stream_interrupted", "model_length_termination"),
+        ({"object": "response", "status": "in_progress"}, "model_stream_interrupted", "model_length_termination"),
+        ({"finish_reason": "length"}, "model_length_capped", "model_length_termination"),
+        ({"object": "response", "status": "incomplete", "incomplete_details": {"reason": "content_filter"}}, "safety_capped", "safety_termination"),
+    ],
+    ids=["interrupted", "unfinished-response", "length", "safety"],
+)
+async def test_guarded_mixed_reply_matches_journal_and_checkpoint(request_tool, metadata, reason, marker):
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from deerflow.agent_instances.chat_tools import propose_assignment
+    from deerflow.agents.lead_agent.agent import build_middlewares
+    from deerflow.agents.middlewares.model_length_finish_reason_middleware import ModelLengthFinishReasonMiddleware
+    from deerflow.config.app_config import AppConfig
+    from deerflow.runtime.events.store.memory import MemoryRunEventStore
+    from deerflow.runtime.journal import RunJournal
+
+    class MixedReply(FakeMessagesListChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+    @tool
+    def count() -> str:
+        """Record an unexpected sibling action."""
+        pytest.fail("A suppressed call ran")
+
+    reply = AIMessage(
+        id="mixed",
+        content="Partial reply.",
+        tool_calls=[{"id": "question", "name": request_tool, "args": {}}, {"id": "sibling", "name": "count", "args": {}}],
+        response_metadata=metadata,
+    )
+    # Use the lead builder's actual tail. LangChain calls after_model in reverse.
+    config = AppConfig.model_validate({"sandbox": {"use": "test"}, "summarization": {"enabled": False}})
+    chain = build_middlewares({}, None, app_config=config, memory_enabled=False, available_skills=set(), assignment_proposals=True)
+    guard = next(i for i, mw in enumerate(chain) if isinstance(mw, ModelLengthFinishReasonMiddleware))
+    graph = create_agent(MixedReply(responses=[reply]), tools=[ask_clarification_tool, propose_assignment, count], middleware=chain[guard:], checkpointer=InMemorySaver(), context_schema=dict)
+    store = MemoryRunEventStore()
+    journal = RunJournal("r", "t", store, flush_threshold=1)
+    context = {"run_id": "r", "thread_id": "t", "__run_journal": journal}
+    run_config = {"callbacks": [journal], "configurable": {"thread_id": "t"}}
+    try:
+        await graph.ainvoke({"messages": [HumanMessage("Review", additional_kwargs={"shows_cards": ["assignment_card"]})]}, context=context, config=run_config)
+        snapshot = await graph.aget_state(run_config)
+    finally:
+        await journal.close(flush=True)
+
+    assert context["stop_reason"] == reason
+    user, last = snapshot.values["messages"]
+    assert isinstance(user, HumanMessage) and isinstance(last, AIMessage)
+    assert not last.tool_calls and not last.invalid_tool_calls
+    rows = await store.list_messages("t")
+    (response,) = [row["content"] for row in rows if row["event_type"] == "llm.ai.response"]
+    assert response == last.model_dump()
+    suppression = last.additional_kwargs[marker]
+    assert suppression["suppressed_tool_call_count"] == 2
+    assert suppression["suppressed_tool_call_names"] == [request_tool, "count"]

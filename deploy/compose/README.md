@@ -5181,6 +5181,71 @@ Omit the date or use null until someone tests the integration. An optional
 a service picture. Telegram accepts a picture entry too. Its date has no
 effect and its own switch still applies.
 
+#### An app's guide
+
+`channels/<id>.json` beside `channels.json` may say how one app is set up and
+opened. Without it the app has the plain form, and nothing links to the bot.
+An older release ignores the file.
+
+```json
+{
+  "format": 1,
+  "intro": { "en": "…", "zh": "…" },
+  "steps": [
+    {
+      "title": { "en": "…", "zh": "…" },
+      "text": { "en": "…", "zh": "…" },
+      "link": { "label": { "en": "…", "zh": "…" }, "url": "https://chat.example.com/new?settings={settings}" },
+      "do": [{ "en": "…", "zh": "…" }],
+      "note": { "en": "…", "zh": "…" },
+      "paste": { "label": { "en": "…", "zh": "…" }, "text": { "en": "…", "zh": "…" } }
+    },
+    { "title": { "en": "…", "zh": "…" }, "do": [{ "en": "…", "zh": "…" }], "key": "bot_token" }
+  ],
+  "settings": { "name": "{product}" },
+  "keys": { "bot_token": { "begins": "abc-", "again": { "en": "…", "zh": "…" } } },
+  "refusals": { "bot-token-refused": { "en": "…", "zh": "…" } },
+  "open": "https://chat.example.com/go?app={app_id}&team={team}&bot={bot_user}",
+  "find": { "en": "…", "zh": "…" },
+  "channel": { "title": { "en": "…", "zh": "…" }, "text": { "en": "…", "zh": "…" } }
+}
+```
+
+- Only `format` (1) and `steps` (one to twelve) are needed. Beside its
+  `title`, a step needs `text`, a `link` or `do` (one to eight texts). The
+  page puts `text` first, then the link, `do`, `note`, `paste` and the input
+  for `key`.
+- A key name is a field of that app's form: `bot_token` and `app_token` for
+  Slack, `bot_token` for Discord and WeChat, `app_id` and `app_secret` for
+  Feishu, `app_id` and `client_secret` for QQ, `client_id` and `client_secret`
+  for DingTalk, `bot_id` and `bot_secret` for WeCom. `begins` is how that key
+  starts.
+- `refusals` may name `bot-token-refused`, `app-token-refused`,
+  `app-token-scope`, `no-connection` and `link-disabled`. For Slack, saving
+  keys answers with the first four, and an administrator's row says
+  `link-disabled` while Socket Mode is switched off. Keys that do not start as
+  `begins` says are refused before anything is sent to the service.
+- Every text has `en` and `zh`, on one line, with `**bold**` as the only mark.
+  `{product}`, `{app}`, `{provider}` and `{bot}` are filled in; before the
+  service has named the bot, `{bot}` is the product's name.
+- A step link's `{settings}` becomes `settings` as JSON, encoded, with its
+  texts filled. Only such a step may have `paste`, which offers the same JSON
+  to copy.
+  A link takes `{settings}` once. `settings` nests at most 20 deep, has finite
+  numbers and no placeholder in a name. A link that could pass 8000 characters
+  with the longest names is left out, and the copy stays.
+- Links are `https`. `open` may also use `slack:` for Slack. Its `{team}`,
+  `{bot_user}` and `{app_id}` are what the running app learned from the
+  service; while one it needs is unknown, there is no link.
+- `intro`, the steps, `keys`, `refusals` and `channel` go to administrators;
+  `open` and `find` also to people who connect an account.
+
+A wrong field is left out; where the guide cannot do without it, such as a
+step's title, the whole file is not used. The app is offered either way. The
+start log and `pack_report` name what was left out, and each app's line ends
+`with a guide` or `no guide`. They also name a file whose app `channels.json`
+leaves out; it has no effect.
+
 Restart the Gateway after changing files. Without the directory, existing
 channel switches work as usual. With it, the list determines which shared
 apps can run even if a switch disagrees. A broken file makes those apps

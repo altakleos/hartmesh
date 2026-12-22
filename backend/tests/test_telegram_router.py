@@ -770,6 +770,22 @@ async def test_company_pause_is_admin_only_and_disallows_add_or_connect(api, mon
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("role, status", [("user", 403), ("admin", 200)])
+async def test_only_an_administrator_reaches_the_switch_and_the_summary(api, monkeypatch, role, status):
+    """Through the Gateway's own administrator check, which the other cases replace."""
+    api.supervisor.refresh_switch = AsyncMock()
+    api.supervisor.status = lambda: {"bots": 0, "people": 0, "polling": 0, "failing": 0, "held": 0}
+    monkeypatch.setattr("app.gateway.deps.get_current_user_from_request", AsyncMock(return_value=SimpleNamespace(id="someone", system_role=role)))
+    monkeypatch.setattr(module, "get_app_config", lambda: SimpleNamespace(models=[], model_extra={}))
+    monkeypatch.setattr(module, "load_config", lambda config: api.supervisor.config)
+    switched = await api.client.put("/api/telegram-bots/admin/switch", json={"switched_on": False})
+    summary = await api.client.get("/api/telegram-bots/admin/summary")
+    assert (switched.status_code, summary.status_code) == (status, status)
+    assert ("telegram" in await current_switches(api.db.sessions)) == (role == "admin")
+    assert ("switched_by" in summary.json()) == (role == "admin")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("body", [{"switched_on": "false"}, {"switched_on": 0}, {"switched_on": 1}, {"switched_on": None}, {}, {"switched_on": False, "reason": "x"}])
 async def test_the_switch_takes_one_real_boolean_and_nothing_else(api, monkeypatch, body):
     api.supervisor.refresh_switch = AsyncMock()

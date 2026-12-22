@@ -783,33 +783,54 @@ describe("the set-up dialog", () => {
     expect(screen.queryByTestId("qr")).toBeNull();
   });
 
-  it("shows language and time zone on Done and quiet hours for a first bot", async () => {
-    let state = listOf([], { settings: null });
-    const { added } = start({
-      list: () => state,
-      routes: {
-        [ADD]: () => {
-          state = listOf([bot()], { settings });
-          return json({ bot: bot(), connect }, 201);
+  it.each([
+    ["en-US", "09:00 PM to 07:00 AM"],
+    ["en-GB", "21:00 to 07:00"],
+  ])(
+    "shows language and time zone on Done and quiet hours for a first bot, browser in %s",
+    async (language, hours) => {
+      const format = Object.getOwnPropertyDescriptor(
+        Date.prototype,
+        "toLocaleTimeString",
+      )!.value as Date["toLocaleTimeString"];
+      // A browser of this language: it answers where the page names none.
+      rs.spyOn(Date.prototype, "toLocaleTimeString").mockImplementation(
+        function (
+          this: Date,
+          locales?: Intl.LocalesArgument,
+          options?: Intl.DateTimeFormatOptions,
+        ) {
+          return format.call(this, locales ?? language, options);
         },
-      },
-    });
-    await paste(token);
-    await waitFor(() => expect(added()).toHaveLength(1));
-    await screen.findByText(
-      /Bot messages are in English; times are in Europe\/Lisbon\./,
-    );
-    expect(screen.getByText(/without sound from 21:00 to 07:00/)).toBeTruthy();
-    cleanup();
-    clearClients();
+      );
+      let state = listOf([], { settings: null });
+      const { added } = start({
+        list: () => state,
+        routes: {
+          [ADD]: () => {
+            state = listOf([bot()], { settings });
+            return json({ bot: bot(), connect }, 201);
+          },
+        },
+      });
+      await paste(token);
+      await waitFor(() => expect(added()).toHaveLength(1));
+      await screen.findByText(
+        /Bot messages are in English; times are in Europe\/Lisbon\./,
+      );
+      // As the fields in Settings show them, in the browser's own way.
+      screen.getByText(new RegExp(`without sound from ${hours}`));
+      cleanup();
+      clearClients();
 
-    start({ list: () => listOf([bot()], { settings }) });
-    await screen.findByText("HartMesh is on Telegram");
-    screen.getByText(
-      /Bot messages are in English; times are in Europe\/Lisbon/,
-    );
-    expect(screen.queryByText(/without sound from 21:00 to 07:00/)).toBeNull();
-  });
+      start({ list: () => listOf([bot()], { settings }) });
+      await screen.findByText("HartMesh is on Telegram");
+      screen.getByText(
+        /Bot messages are in English; times are in Europe\/Lisbon/,
+      );
+      expect(screen.queryByText(/without sound from/)).toBeNull();
+    },
+  );
 
   it("Change opens the settings over the page the dialog was opened on", async () => {
     start({ list: () => listOf([bot()], { settings }) });
@@ -1011,7 +1032,7 @@ it("does not offer a token field when the current employee policy is off", async
         ],
       }),
   });
-  await screen.findByText("You turned Telegram off for Mira.");
+  await screen.findByText("Telegram is turned off for Mira.");
   expect(screen.queryByLabelText("Bot token")).toBeNull();
 });
 

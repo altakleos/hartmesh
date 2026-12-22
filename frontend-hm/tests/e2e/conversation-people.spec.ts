@@ -564,3 +564,21 @@ for (const outcome of ["pending", "lost", "refused"] as const) {
     }
   });
 }
+
+test("removing the open chat from the list leads to a new one", async ({
+  page,
+}) => {
+  await setupAgents(page);
+  await page.goto("/workspace/files");
+  await page.goto(chat);
+  await page
+    .locator("[data-sidebar='menu-action']")
+    .filter({ hasText: "More" })
+    .click({ force: true });
+  await page.getByRole("menuitem", { name: "Remove from my list" }).click();
+  await button(page.getByRole("alertdialog"), "Remove from my list").click();
+  await expect(page).toHaveURL(/\/workspace\/chats\/new$/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/workspace\/files$/);
+});

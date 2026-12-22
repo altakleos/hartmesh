@@ -47,6 +47,10 @@ _UPSERT_MAX_ATTEMPTS = 3
 _BINDING_GENERATION = "_deerflow_binding_generation"
 _BINDING_EVENT = "_deerflow_binding_event"
 _BINDING_OWNER_VERSION = "_deerflow_binding_owner_version"
+# On a code that was posted where others could read it: the only identity it still works for.
+_POSTED_BY = "_posted_by"
+# On a connection: its account has read how to continue a conversation.
+_THREAD_HINT = "_thread_hint_said"
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +101,7 @@ async def retire_personal_binding_attempts(session: AsyncSession, owner_user_ids
 def _attempt_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
     public = dict(metadata or {})
     public.pop(_BINDING_OWNER_VERSION, None)
+    public.pop(_POSTED_BY, None)
     return public
 
 
@@ -192,6 +197,7 @@ class ChannelConnectionRepository:
         data["scopes"] = data.pop("scopes_json") or []
         data["capabilities"] = dict(data.pop("capabilities_json") or {})
         data["capabilities"].pop(_BINDING_GENERATION, None)
+        data["capabilities"].pop(_THREAD_HINT, None)
         data["metadata"] = dict(data.pop("metadata_json") or {})
         data["connected_at"] = data["metadata"].pop("_connected_at", None)
         for key in ("created_at", "updated_at", "last_seen_at", "last_error_at"):
@@ -302,6 +308,7 @@ class ChannelConnectionRepository:
         if row is None:
             row = ChannelConnectionRow(id=self._new_id(), owner_user_id=owner_user_id, provider=provider, external_account_id=account, workspace_id=workspace)
         current_generation = (row.capabilities_json or {}).get(_BINDING_GENERATION) if row.status == "connected" else None
+        said = (row.capabilities_json or {}).get(_THREAD_HINT)
         row.status = status
         row.external_account_name = external_account_name
         row.workspace_name = workspace_name
@@ -309,6 +316,8 @@ class ChannelConnectionRepository:
         row.scopes_json = list(scopes or [])
         row.capabilities_json = dict(capabilities or {})
         row.capabilities_json.pop(_BINDING_GENERATION, None)
+        if said:
+            row.capabilities_json[_THREAD_HINT] = said
         row.metadata_json = dict(metadata or {})
         if attempt is not None:
             generation = current_generation or self._new_id()
@@ -320,6 +329,29 @@ class ChannelConnectionRepository:
             }
         session.add(row)
         return row
+
+    async def claim_thread_hint(self, connection_id: str) -> bool:
+        """``True`` the first time for a connection, whichever Gateway asks."""
+        return await self._set_thread_hint(connection_id, True)
+
+    async def release_thread_hint(self, connection_id: str) -> None:
+        """Undo a claim whose sentence was not delivered."""
+        await self._set_thread_hint(connection_id, False)
+
+    async def _set_thread_hint(self, connection_id: str, said: bool) -> bool:
+        async def write(session: AsyncSession) -> bool:
+            row = await session.scalar(select(ChannelConnectionRow).where(ChannelConnectionRow.id == connection_id, ChannelConnectionRow.status == "connected").with_for_update())
+            if row is None or bool((row.capabilities_json or {}).get(_THREAD_HINT)) is said:
+                return False
+            await session.execute(
+                update(ChannelConnectionRow)
+                .where(ChannelConnectionRow.id == connection_id)
+                # Not a change of the connection: its place in the owner's list stays.
+                .values(capabilities_json={**(row.capabilities_json or {}), _THREAD_HINT: said}, updated_at=ChannelConnectionRow.updated_at)
+            )
+            return True
+
+        return await self._write_connection(write, reserve_sqlite_writer=True)
 
     async def save_names(self, connection_id: str, owner: str, person: str | None, workspace: str | None) -> None:
         async with self.session_factory.begin() as session:
@@ -760,6 +792,21 @@ class ChannelConnectionRepository:
                 return None
             return _attempt_metadata(row.metadata_json)
 
+    def _identity_hash(self, external_account_id: str | None, workspace_id: str | None) -> str:
+        return self.hash_state(json.dumps((self._normalize_optional_identity(external_account_id), self._normalize_optional_identity(workspace_id))))
+
+    async def reserve_binding_code(self, *, provider: str, state: str, external_account_id: str, workspace_id: str | None) -> None:
+        """Leave an unused code to the first account seen to post it where others read it."""
+
+        async def write(session: AsyncSession) -> None:
+            attempt = await session.scalar(
+                select(ChannelOAuthStateRow).where(ChannelOAuthStateRow.state_hash == self.hash_state(state), ChannelOAuthStateRow.provider == provider, ChannelOAuthStateRow.consumed_at.is_(None), _personal_code()).with_for_update()
+            )
+            if attempt is not None and _POSTED_BY not in (attempt.metadata_json or {}):
+                attempt.metadata_json = {**(attempt.metadata_json or {}), _POSTED_BY: self._identity_hash(external_account_id, workspace_id)}
+
+        await self._write_connection(write, reserve_sqlite_writer=True)
+
     async def confirm_binding(
         self,
         *,
@@ -794,6 +841,9 @@ class ChannelConnectionRepository:
             await session.execute(delete(ChannelOAuthStateRow).where(_expired(now or datetime.now(UTC))))
             attempt = await session.scalar(select(ChannelOAuthStateRow).where(ChannelOAuthStateRow.state_hash == state_hash, ChannelOAuthStateRow.provider == provider, _personal_code()).with_for_update())
             if attempt is None or not await _binding_owner_live(session, attempt):
+                return None
+            posted_by = (attempt.metadata_json or {}).get(_POSTED_BY)
+            if posted_by is not None and posted_by != self._identity_hash(external_account_id, workspace_id):
                 return None
             confirmed_at = now or datetime.now(UTC)
             expires_at = self._coerce_datetime(attempt.expires_at)

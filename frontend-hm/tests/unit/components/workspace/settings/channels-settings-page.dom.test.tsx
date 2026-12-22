@@ -117,7 +117,7 @@ describe("ChannelsSettingsPage", () => {
     expect(result.current.shared).toBe(true);
     expect(result.current.telegramOnly).toBe(false);
     expect(result.current.groups.get("slack")?.provider?.withdrawn).toBe(false);
-    expect(result.current.count).toBe(1);
+    expect(result.current.groups.get("slack")?.connections).toHaveLength(1);
   });
 
   it("marks the channel group as one card even with multiple accounts", () => {

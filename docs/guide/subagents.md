@@ -114,6 +114,11 @@ Web chats accept direct model choices such as “ask MODEL to handle this”, �
 
 When a sub-agent ends with `return_direct=True` tools, including tools contributed by extension middleware, their outputs are returned in tool-call order. A failed tool marks the task as failed while preserving the batch outputs.
 
+If a model stream ends before the sub-agent finishes requesting tools,
+the tools in that reply do not run. A result marked `model_stream_interrupted`
+is partial. Check earlier actions before repeating work. An interrupted
+batch item gets no automatic retry and cannot release dependent items.
+
 After its stream closes, a cancelled sub-agent keeps its execution slot until
 sandbox cleanup and extension task-stop notifications finish under their existing
 error and timeout policies. Repeated cancellation does not abandon this cleanup.
@@ -394,8 +399,9 @@ After an ordinary source run failure, including at the step limit, accepted
 batch items continue. The Gateway suppresses pending or dispatching automatic
 follow-ups and stops any run those follow-ups already launched.
 
-On source run interruption, user rollback, or a token or loop hard stop, the
-Gateway cancels batches with a pending or dispatching automatic follow-up. Each
+On source run interruption, user rollback, a token or loop hard stop, or an
+interrupted tool stream, the Gateway cancels batches with a pending or
+dispatching automatic follow-up. Each
 cancellation is attempted independently. Use the batch panel to stop batches
 submitted without a follow-up.
 
@@ -430,22 +436,49 @@ Durable knowledge-research results also export nullable `result_artifact.knowled
 
 Browser review keeps at most 100 sources, with 16,000 characters per excerpt and bounded identifiers/names. Sources excluded by these read limits increase the displayed omission count; the persisted snapshot and JSONL export retain their original contents.
 
-Snapshots preserve whole excerpts, not freshly fetched provider content. They inherit the 100-source/1,000,000-text-character forwarding limits; the serialized snapshot has a separate character budget equal to `subagent_batches.max_result_chars`, in addition to the report's existing budget. `knowledge_sources.omitted_count` reports referenced records omitted by forwarding, snapshot projection checks or snapshot budgeting; malformed or unsupported producer artifacts filtered before candidate selection are not counted. Report truncation limits selection to complete citations in the stored text. Old/plain results have no snapshot (`null`); no historical evidence is reconstructed. Gateway startup adds a nullable JSON column through migration `0033_batch_result_artifact`. Back up the database before migrating; downgrading drops evidence snapshots while preserving report text. Cancelled, failed and stale attempts do not publish evidence, and explicit retries clear previous snapshots.
+Snapshots preserve whole excerpts, not freshly fetched provider content. They inherit the 100-source/1,000,000-text-character forwarding limits; the serialized snapshot has a separate character budget equal to `subagent_batches.max_result_chars`, in addition to the report's existing budget. `knowledge_sources.omitted_count` reports referenced records omitted by forwarding, snapshot projection checks or snapshot budgeting; malformed or unsupported producer artifacts filtered before candidate selection are not counted. Report truncation limits selection to complete citations in the stored text. Old/plain results have no snapshot (`null`); no historical evidence is reconstructed. Gateway startup adds a nullable JSON column through migration `0033_batch_result_artifact`. Back up the database before migrating; downgrading drops evidence snapshots while preserving report text. Failed attempts with an interrupted model stream and deadline-retired checks with a captured interrupted report can retain cited evidence. A worker can save the captured report while stream cleanup continues during shutdown, subject to its existing ownership checks. Explicit cancellation and stale attempts cannot publish new evidence. Explicit retries clear previous snapshots.
 
 Explicitly enabled nested `task` delegation propagates omitted opaque source IDs in its captured artifact. Each outer report filters and deduplicates those IDs, and independently captured evidence can restore an omitted source. The durable snapshot publishes only the final count. Legacy task artifacts without omission IDs cannot reconstruct earlier forwarding losses; unknown prose citations are not treated as captured evidence.
 
 If an item's final lease expires after exhausting the retry budget, the item remains `failed` so partial results stay visible. Once all items are terminal, the batch normally ends as `failed` when none succeeded or `completed` when at least one succeeded.
 
+In the conversation menu, open **Subagent batches** and choose **View items**.
+**Ended** means the batch has stopped running. Check each item for
+**Interrupted** before relying on its result. In this example one receipt
+matched before the interruption. The remaining checks still need review.
+
+![An ended batch with an interrupted item and its partial receipt check](assets/interruptions/batch.png)
+
 Paused batches also reconcile expired attempts after a worker exits. Retryable items remain queued without starting new work until you explicitly resume the batch; exhausted attempts become failed and can be retried individually.
 
-If two retry requests read the same failed attempt, only one can restart it.
-The other returns HTTP 409 even if the new attempt has already failed again.
-The retry endpoint has no client idempotency key. Check the latest result
-before resending a request because a new request can retry a later failure.
+### Retrying a batch item
+
+For a failed, interrupted item in an ordinary batch, check the partial result
+and any earlier actions first. When the worker is running, the owner can
+choose **Review retry** and check the item name. **Cancel** leaves it alone.
+**Retry** starts that item over and may repeat earlier actions. Interruption
+never starts another attempt automatically. While the worker is stopped, the
+retry button stays visible but disabled, with the reason below it.
+
+If another tab already retried the item, the panel refreshes its result.
+Review it again before deciding whether to retry.
+
+For API clients, the owner's item list and detail include a `retry_token`
+for each failed item in an ordinary batch that has not been cancelled. Send
+that value in the JSON body of `POST …/items/{item_id}/retry`. Set
+`confirm_interruption` to `true` only after the owner confirms that earlier
+actions may run again. An outdated token or missing confirmation for an
+interrupted failure returns HTTP 409, even when the new attempt also
+failed. Fetch the latest result before asking the owner again. Older
+clients can still send an empty request body for other failures. Those
+requests act on the current failure, which may differ from the one shown.
+
 Retrying a failed prerequisite leaves blocked dependents failed. Retry each
 one you still want to run in dependency order. When a failed prerequisite
 blocks work in a paused batch, the batch stays paused even if every item
 is now terminal. Resume to run any retries or allow a requested follow-up.
+
+### Direct integrations
 
 Direct `create_deerflow_agent(...)` integrations can own the same boundary explicitly instead of relying on Gateway startup. Construct one `SubagentRuntime` and share it across every graph in that application; its `max_running`, ordinary per-run total, bound `task` tool, and optional durable-batch tools then use the same caller-owned snapshot and execution controller. A runtime with a batch repository owns a worker and must be started before graph construction and stopped during application shutdown:
 
@@ -483,20 +516,32 @@ For example, independent read-only research can run concurrently when the wall-c
 
 ### Upgrading batch workers
 
-Use a maintenance window when crossing `0067_batch_item_retry_generation`.
-An older worker can release a paused follow-up when a sibling finishes.
-An older retry handler can also bypass the new generation check.
+Use a maintenance window when introducing confirmation for interrupted
+retries, even if the database already has `0067_batch_item_retry_generation`
+or a later revision. The confirmation change requires no new migration.
+A previous Gateway can accept an interrupted retry without checking the
+failure token or asking for confirmation. Do not run mixed writer versions.
+
+The same procedure applies when crossing migration 0067. An older worker
+can release a paused follow-up when a sibling finishes.
 
 1. Stop submissions and control requests, including retries. Drain active
    work and stop every Gateway and SDK writer using the database. Verify
    that no old workers remain, including workers polling for follow-ups.
-2. Back up the database. Start one upgraded Gateway and verify the migration
-   succeeded. Check that paused batches remain paused.
+2. Back up the database. Start one upgraded Gateway and verify the database
+   revision. Check that paused batches remain paused. With a test batch,
+   verify that a retry without confirmation on an interrupted failure returns
+   HTTP 409 and leaves the item unchanged.
 3. Start the remaining writers on the same version before restoring traffic.
    The default Helm rolling update allows overlap, so drain the old replicas
    separately before starting the upgrade.
 
-For rollback, drain all writers again. Returning to `0066_brief_changed_at`
+For rollback, drain all writers again. Keep retries disabled while running
+a version that cannot enforce confirmation for existing interrupted failures.
+Review partial results and earlier actions with the owner before allowing
+any further attempts.
+
+Returning to `0066_brief_changed_at`
 removes retry counters and keeps dependency links. Migration 0067 refuses
 rollback if a paused batch has a failed item with an unmet prerequisite.
 An older Gateway could leave the batch queued forever on resume. Keep the

@@ -93,8 +93,9 @@ _PROVIDER_NAMES: dict[str, dict[str, str]] = {
     "zh-CN": {"dingtalk": "钉钉", "feishu": "飞书", "wechat": "微信", "wecom": "企业微信"},
 }
 
-# Replies to ``/connect <code>`` (Telegram: the ``/start <code>`` deep link).
-# ``{provider}`` is the platform's name. The English wording predates the table.
+# What a channel writes itself: replies to ``/connect <code>`` (Telegram: the
+# ``/start <code>`` deep link), the refusal of an unconnected sender,
+# and the words around an answer. ``{provider}`` is the platform's name.
 CONNECT_REPLY_TEXT: dict[str, dict[str, str]] = {
     "en-US": {
         "connected": "This account now writes to {product} as {person}. Is that not you? Tell an administrator.",
@@ -102,7 +103,11 @@ CONNECT_REPLY_TEXT: dict[str, dict[str, str]] = {
         "invalid_code": "{provider} connection code is invalid or expired.",
         "invalid_link": "{provider} connection link is invalid or expired.",
         "incomplete": "{provider} connection could not be completed from this message.",
-        "private_chat_only": "Please send the connection code in a private chat with the bot.",
+        "direct_only": "Nothing is connected. Send this to me as a direct message, not in a channel.",
+        "not_connected": "This {provider} account is not connected to {product} yet. In {product}, open Settings, then Channels, then {provider}, and press Connect. Then write to me again.",
+        "working": "Working on it...",
+        "reply_here": "Reply in this thread to go on. A new message starts a new conversation.",
+        "reply_here_channel": "To go on, reply in this thread and mention {bot} again. A new message starts a new conversation.",
     },
     "zh-CN": {
         "connected": "此账号现在以{person}的身份向 {product} 发送消息。不是你？请告诉管理员。",
@@ -110,14 +115,18 @@ CONNECT_REPLY_TEXT: dict[str, dict[str, str]] = {
         "invalid_code": "{provider} 绑定码无效或已过期。",
         "invalid_link": "{provider} 绑定链接无效或已过期。",
         "incomplete": "无法通过这条消息完成 {provider} 绑定。",
-        "private_chat_only": "请在与机器人的私聊中发送绑定码。",
+        "direct_only": "未连接任何账号。请通过私信发送给我，不要发到频道中。",
+        "not_connected": "此 {provider} 账号尚未连接到 {product}。请在 {product} 中依次打开“设置”、“渠道”、“{provider}”，然后按“连接”。完成后再给我发消息。",
+        "working": "正在处理…",
+        "reply_here": "在此消息列中回复即可继续。新消息会开始新的对话。",
+        "reply_here_channel": "要继续，请在此消息列中回复并再次提及 {bot}。新消息会开始新的对话。",
     },
 }
 
 _LATIN_NAME = re.compile(r"[A-Za-z0-9]")
 
 
-def connect_reply_text(key: str, *, provider: str, locale: str, person: str | None = None, product: str | None = None) -> str:
+def connect_reply_text(key: str, *, provider: str, locale: str, person: str | None = None, product: str | None = None, bot: str | None = None) -> str:
     """The ``key`` reply for ``provider`` (a channel name such as ``feishu``) in ``locale``."""
     locale = supported_locale(locale)
     name = _PROVIDER_NAMES[locale].get(provider) or _PROVIDER_NAMES[DEFAULT_NOTIFICATION_LOCALE].get(provider) or provider
@@ -128,4 +137,4 @@ def connect_reply_text(key: str, *, provider: str, locale: str, person: str | No
     from app.channels.brand import channel_product
 
     fallback = "生成此代码的人" if locale == "zh-CN" else "the person who made the code"
-    return template.format(provider=name, product=product or channel_product(), person=person or fallback)
+    return template.format(provider=name, product=product or channel_product(), person=person or fallback, bot=bot)

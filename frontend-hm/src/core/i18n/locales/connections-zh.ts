@@ -196,8 +196,8 @@ export const connectionsZh = {
     continue: "前往 {service}",
     disconnectBody:
       "{product} 会删除公司的 {service} 连接，任何人的对话都将无法再使用它。",
-    disconnectAgents: "{count} 个 Synth 将立即失去此连接。",
-    disconnectAgentsOne: "1 个 Synth 将立即失去此连接。",
+    disconnectAgents: "{count} 个共享 Synth 将立即失去此连接。",
+    disconnectAgentsOne: "1 个共享 Synth 将立即失去此连接。",
   },
   key: {
     enter: "输入密钥",

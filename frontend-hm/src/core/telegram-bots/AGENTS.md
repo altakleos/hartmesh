@@ -20,7 +20,7 @@ the starters off a laptop's screen.
 A bot's row is the shared `LowRow`: a short state beside its links, other sentences whole
 under it. `lineWarns` colours only what the person must act on, so late messages stay
 outside `needsAttention`. Links are keyed by act to keep the focus. `summaryWaits`
-mirrors the server's `due_date`; one table pins both.
+mirrors `due_date`; a table in `contracts/` pins both.
 
 Refusals are shown by `reason` through `telegramRefusalKey`, never by `detail`.
 Texts live under `telegramBots` as dotted keys, and `telegramText` resolves them. A
