@@ -29,7 +29,7 @@ from app.channels.service import ChannelService
 from app.channels.store import JsonChannelStore
 from deerflow import reflection
 from deerflow.persistence.base import Base
-from deerflow.persistence.channel_leases import ChannelLeaseRow, SqlChannelLeaseRepository, db_now
+from deerflow.persistence.channel_leases import ChannelLeaseRow, SqlChannelLeaseRepository
 
 pytestmark = pytest.mark.asyncio
 
@@ -447,31 +447,86 @@ async def test_an_active_lease_without_a_database_refuses_to_build(monkeypatch):
         _make_leadership(ChannelLeaderLeaseConfig(enabled=True), owner_id=None)
 
 
-async def test_a_crashed_holder_is_replaced_within_one_lease_period(engine, tmp_path):
-    """End to end with the real supervision loop: the holder dies without releasing (kill -9)."""
-    a = _service(engine, "A", tmp_path, channels={"telegram": {"enabled": True}}, lease_seconds=3, grace_seconds=1, supervise=True)
-    b = _service(engine, "B", tmp_path, channels={"telegram": {"enabled": True}}, lease_seconds=3, grace_seconds=1, supervise=True)
-    await a.start()
-    await b.start()
+class _SlowRepo(SqlChannelLeaseRepository):
+    """The next call of each kind in ``slow`` outlasts the 0.5 s limit; ``refused`` counts answered refusals."""
+
+    def __init__(self, engine) -> None:
+        super().__init__(async_sessionmaker(engine, expire_on_commit=False))
+        self.slow: set[str] = set()
+        self.refused = 0
+
+    async def _delay(self, call: str) -> None:
+        if call in self.slow:
+            self.slow.discard(call)
+            await asyncio.sleep(0.6)
+
+    async def acquire(self, *args, **kwargs):
+        await self._delay("acquire")
+        grant = await super().acquire(*args, **kwargs)
+        self.refused += grant is None
+        return grant
+
+    async def renew(self, *args, **kwargs):
+        await self._delay("renew")
+        return await super().renew(*args, **kwargs)
+
+
+@pytest.mark.parametrize("slow", [False, True])
+async def test_a_crashed_holder_is_replaced_within_one_lease_period(engine, tmp_path, monkeypatch, slow):
+    """End to end with the real supervision loop: the holder dies without releasing (kill -9).
+
+    Lease time passes only when the test says so, on both sides, and a call that
+    runs into its limit is tried again on the next tick, so the speed of the
+    machine decides nothing. ``slow`` makes one call of each kind run into it.
+    """
+    clock = Clock()
+    monkeypatch.setattr("deerflow.persistence.channel_leases.sql.db_now", lambda dialect: sa.literal(clock.now, sa.Double))
+    repos = [_SlowRepo(engine) for _ in range(2)]
+    a, b = (_service(engine, owner, tmp_path, channels={"telegram": {"enabled": True}}, repo=repo, clock=clock, lease_seconds=3, grace_seconds=1, supervise=True) for owner, repo in zip("AB", repos))
+
+    async def until(condition) -> None:
+        async with asyncio.timeout(60):  # only ends a hang
+            while not condition():
+                await asyncio.sleep(0.02)
+
+    async def refused_twice_more() -> None:
+        # The second of them was sent after this call.
+        seen = repos[1].refused
+        await until(lambda: repos[1].refused >= seen + 2 or "telegram" in b._channels)
+
+    def slow_down(repo, call) -> None:
+        if slow:
+            repo.slow.add(call)
+
     try:
+        slow_down(repos[0], "acquire")
+        await a.start()
+        await until(lambda: "telegram" in _running(a))
+        await b.start()
+        slow_down(repos[0], "renew")
+        for _ in range(4):  # past the first lease and its grace: B must not take a live lease
+            clock.now += 1
+            await until(lambda: a._leadership._held["telegram"].deadline == clock.now + 3)
+        await refused_twice_more()
         assert "telegram" in _running(a) and "telegram" not in b._channels
-        await asyncio.sleep(1.5)  # several renewals: B must not take a live lease
-        assert "telegram" not in b._channels
 
         # Crash A: its loop stops renewing and nothing is released.
         await a._stop_supervisor()
-        crashed_at = time.monotonic()
-        deadline = crashed_at + 3 + 1 + 3  # lease + grace + slack for B's tick and the SQLite round trips
-        while "telegram" not in _running(b) and time.monotonic() < deadline:
-            await asyncio.sleep(0.1)
-        assert "telegram" in _running(b)
-        async with engine.connect() as conn:
-            # The takeover respected the grace period on the database clock.
-            row = (await conn.execute(sa.select(ChannelLeaseRow.owner_id, ChannelLeaseRow.epoch, db_now("sqlite")).where(ChannelLeaseRow.provider == "telegram"))).one()
-        assert (row.owner_id, row.epoch) == ("B", 2)
-        assert time.monotonic() - crashed_at >= 1.0
+        held = await _lease(engine, "telegram")
+        assert held.owner_id == "A"
+        clock.now = held.lease_expires_at + 1
+        await refused_twice_more()  # the grace period is not over yet
+        assert "telegram" not in b._channels
+
+        slow_down(repos[1], "acquire")
+        clock.now += 0.01
+        await until(lambda: "telegram" in _running(b))
+        taken = await _lease(engine, "telegram")
+        assert taken.owner_id == "B" and taken.epoch > held.epoch
+        assert not any(repo.slow for repo in repos)
     finally:
         a._running = False
+        await a._stop_supervisor()
         a._channels.clear()
         await b.stop()
 
