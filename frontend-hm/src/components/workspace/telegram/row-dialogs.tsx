@@ -28,6 +28,7 @@ import {
   useTelegramDisconnect,
   useTelegramFailure,
 } from "./use-telegram-failure";
+import { WRAPS } from "./wraps";
 
 export type TelegramRowDialogState =
   | {
@@ -39,17 +40,15 @@ export type TelegramRowDialogState =
 
 /**
  * The title, two lines at most, and the last buttons stay in view: whatever
- * gets the focus stops between them, also where the text is large.
+ * gets the focus stops between them, also where the text is large. The one
+ * column never grows past the window for a long word, such as a bot's address.
  */
 export const BELOW_TITLE =
-  "scroll-pt-24! scroll-pb-20! [overflow-wrap:anywhere]";
-/** A button holds its words on one line, and large text or a name can need more. */
-export const WRAPS =
-  "h-auto min-h-[var(--control-target-size)] max-w-full py-1 whitespace-normal";
-
+  "grid-cols-[minmax(0,1fr)] scroll-pt-24! scroll-pb-20! [overflow-wrap:anywhere]";
 /** A destructive one is an alert: no way out by a stray press beside it. */
 function Confirm({
   title,
+  address,
   body,
   button,
   destructive = false,
@@ -58,6 +57,8 @@ function Confirm({
   extra,
 }: {
   title: string;
+  /** Tells apart two bots whose names look alike once cut. */
+  address?: string;
   body: string;
   button: string;
   destructive?: boolean;
@@ -91,6 +92,9 @@ function Confirm({
         <DialogHeader>
           <DialogTitle className="line-clamp-2">{title}</DialogTitle>
         </DialogHeader>
+        {address ? (
+          <p className="text-muted-foreground text-sm">{address}</p>
+        ) : null}
         <DialogDescription>{body}</DialogDescription>
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onClose}>
@@ -164,6 +168,7 @@ export function TelegramRowDialog({
       return (
         <Confirm
           title={strings.confirm.otherAccount.title}
+          address={`@${bot.bot_username}`}
           body={strings.confirm.otherAccount.body({
             telegramName: bot.connected_as ?? "",
           })}

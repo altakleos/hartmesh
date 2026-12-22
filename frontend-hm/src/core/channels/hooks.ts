@@ -274,6 +274,7 @@ export function useFollowDirectory(active: boolean, every = FOLLOW_MS) {
       const before = client.getQueryState(channelProviderQueryKey);
       if (Date.now() - (before?.dataUpdatedAt ?? 0) < every / 2) return;
       reading = true;
+      const started = Date.now();
       try {
         const answer = await withDeadline(listChannelProviders, 8_000);
         const now = client.getQueryState(channelProviderQueryKey);
@@ -283,7 +284,10 @@ export function useFollowDirectory(active: boolean, every = FOLLOW_MS) {
           now?.fetchStatus !== "fetching" &&
           now?.dataUpdatedAt === before?.dataUpdatedAt
         )
-          client.setQueryData(channelProviderQueryKey, answer);
+          // Its age counts from the question, or a slow one costs a turn.
+          client.setQueryData(channelProviderQueryKey, answer, {
+            updatedAt: started,
+          });
       } catch {
         // The next turn asks again.
         if (!ended) setFailedAt(Date.now());

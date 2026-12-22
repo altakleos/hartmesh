@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps, ReactNode, Ref } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -14,6 +14,8 @@ export interface LowRowLink {
   held?: boolean;
   onClick?: (button: HTMLButtonElement) => void;
   marks?: Record<`data-${string}`, string>;
+  /** For a link that is a button. */
+  buttonRef?: Ref<HTMLButtonElement>;
 }
 
 /**
@@ -123,6 +125,7 @@ export function LowRow({
                     ) : (
                       <button
                         key={key}
+                        ref={link.buttonRef}
                         type="button"
                         {...shared}
                         aria-disabled={link.held ? true : undefined}

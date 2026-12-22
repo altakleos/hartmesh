@@ -85,7 +85,7 @@ import { openSettingsDialog } from "../settings/settings-dialog-store";
 import { TelegramExecutionNotice } from "./bot-row";
 import { TelegramConnectNotice } from "./instance-controls";
 import { TelegramQrCode } from "./qr-code";
-import { timeZonesWith } from "./settings-block";
+import { timeInBrowser, timeZonesWith } from "./settings-block";
 import {
   closeTelegramSetup,
   holdTelegramConnect,
@@ -104,13 +104,11 @@ import {
   useTelegramFailure,
   useTelegramValues,
 } from "./use-telegram-failure";
+import { WRAPS } from "./wraps";
 
 const BOT_FATHER = "https://t.me/BotFather";
 const WAIT_POLL_MS = 2000;
 const HINT_AFTER_MS = 60_000;
-/** A button holds its words on one line, and a name can be long enough to leave the dialog. */
-const WRAPS = "h-auto max-w-full whitespace-normal";
-
 function browserTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
 }
@@ -839,8 +837,8 @@ function DoneScreen({
       settings.quiet_enabled ? (
         <p className="text-muted-foreground text-sm">
           {strings.setup.done.quiet({
-            start: settings.quiet_start,
-            end: settings.quiet_end,
+            start: timeInBrowser(settings.quiet_start),
+            end: timeInBrowser(settings.quiet_end),
           })}
         </p>
       ) : null}
