@@ -23,6 +23,7 @@ import {
   MAX_SHARED_PEOPLE,
   type ShareResult,
   type SynthPeople,
+  type SynthView,
 } from "@/core/agent-instances/synths";
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -30,10 +31,7 @@ import { useI18n } from "@/core/i18n/hooks";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import { cn } from "@/lib/utils";
 
-interface Named {
-  id: string;
-  name: string;
-}
+type Named = Pick<SynthView, "id" | "name" | "memory_enabled">;
 
 const READERS = 6;
 
@@ -400,7 +398,9 @@ export function ShareDialog({
               {remove.length > 0 && <p>{copy.removes}</p>}
               {synths.map((synth) => (
                 <p key={synth.id}>
-                  {t.synths.memoryNoticeForOwner(synth.name)}
+                  {synth.memory_enabled === false
+                    ? t.synths.memoryOffForOwner(synth.name)
+                    : t.synths.memoryNoticeForOwner(synth.name)}
                 </p>
               ))}
             </div>

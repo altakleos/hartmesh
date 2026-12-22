@@ -11,7 +11,7 @@ export function ConversationPrivacy({
   synth,
   kind,
 }: {
-  synth: Pick<SynthView, "name" | "sharing">;
+  synth: Pick<SynthView, "name" | "sharing" | "memory_enabled">;
   kind: ConversationKind | null;
 }) {
   const { t } = useI18n();
@@ -21,7 +21,9 @@ export function ConversationPrivacy({
     <p className="text-muted-foreground relative z-10 mt-2 text-center text-xs">
       {synth.sharing === "private"
         ? t.synths.privateNotice(synth.name)
-        : t.synths.conversation.privacy(synth.name)}
+        : synth.memory_enabled === false
+          ? t.synths.conversation.privacyMemoryOff(synth.name)
+          : t.synths.conversation.privacy(synth.name)}
     </p>
   );
 }

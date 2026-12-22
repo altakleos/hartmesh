@@ -461,7 +461,13 @@ export function SettingsTab({
                 {...sectionProps("memory")}
                 id="memory"
                 label={copy.memory}
-                value={instance.memory_enabled ? copy.on : copy.off}
+                value={
+                  instance.memory_enabled === undefined
+                    ? undefined
+                    : instance.memory_enabled
+                      ? copy.on
+                      : copy.off
+                }
               />
             )}
             {hasTelegram && (
