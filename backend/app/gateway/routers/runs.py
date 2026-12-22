@@ -7,31 +7,25 @@ is reused so that conversation history is preserved across calls.
 
 from __future__ import annotations
 
-import logging
-
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.gateway.agent_conversations import admit_run, offers_synths, require_conversation
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge
-from app.gateway.hidden_context import administrator_session, hide_context
+from app.gateway.hidden_context import hide_context
 from app.gateway.pagination import trim_run_message_page
-from app.gateway.person_view_of_errors import person_view_of_run_error
 from app.gateway.refusals import SynthUnavailable
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.services import (
-    abuild_checkpoint_state_accessor,
-    serialize_wait_run_status,
+    read_wait_run_result,
     sse_consumer,
     start_run_reporting_reuse,
     wait_for_run_completion,
 )
 from app.gateway.sse_headers import sse_response_headers
-from deerflow.runtime import RunStatus, serialize_channel_values_for_api
 from deerflow.utils.thread_id import resolve_thread_id
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/runs", tags=["runs"])
 
 
@@ -83,31 +77,7 @@ async def stateless_wait(body: RunCreateRequest, request: Request) -> dict:
     completed = True
     if record.task is not None:
         completed = await wait_for_run_completion(bridge, record, request, run_mgr, apply_on_disconnect=started.created)
-    # The caller may have left a synth's conversation while its reply ran.
-    await require_conversation(request, thread_id)
-
-    if completed and record.status == RunStatus.error:
-        return serialize_wait_run_status(record, administrator=administrator_session(request))
-
-    if completed:
-        state = None
-        try:
-            accessor, config = await abuild_checkpoint_state_accessor(
-                request,
-                thread_id=thread_id,
-                assistant_id=body.assistant_id,
-            )
-            snapshot = await accessor.aget(config)
-            snapshot_config = snapshot.config or {}
-            if snapshot_config.get("configurable", {}).get("checkpoint_id"):
-                state = serialize_channel_values_for_api(snapshot.values)
-        except Exception:
-            logger.exception("Failed to fetch final state for run %s", record.run_id)
-        await require_conversation(request, thread_id)
-        if state is not None:
-            return hide_context(request, thread_id, state)
-
-    return {"status": record.status.value, "error": person_view_of_run_error(record.error, administrator=administrator_session(request))}
+    return await read_wait_run_result(request, thread_id, record, run_mgr, read_checkpoint=completed and started.created)
 
 
 # ---------------------------------------------------------------------------

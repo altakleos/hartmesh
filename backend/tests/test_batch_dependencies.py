@@ -427,3 +427,38 @@ async def test_interrupted_attempt_cannot_be_requeued_or_release_dependents(repo
     parent, child = await repo.list_items("batch", user_id="owner")
     assert (parent["status"], parent["stop_reason"], parent["attempt"]) == ("failed", "model_stream_interrupted", 1)
     assert (child["status"], child["attempt"]) == ("failed", 0)
+
+
+@pytest.mark.asyncio
+async def test_provider_wait_keeps_descendants_pending_until_a_charged_failure(repo):
+    await create(
+        repo,
+        [
+            {"key": "a", "prompt": "Read A"},
+            {"key": "b", "prompt": "Use A", "depends_on": ["a"]},
+            {"key": "c", "prompt": "Use B", "depends_on": ["b"]},
+        ],
+        max_attempts=3,
+    )
+    now = datetime.now(UTC)
+    (item,) = await claim(repo, now=now)
+    assert await finish(repo, item, succeeded=False, provider_failure="outage", before_tool_dispatch=True, completed_at=now)
+    assert (await repo.get_batch("batch", user_id="owner"))["counts"]["pending"] == 3
+    assert await claim(repo, now=now) == []
+    due = now + timedelta(seconds=30)
+    (retry,) = await claim(repo, now=due)
+    assert retry["id"] == item["id"]
+    await repo.pause_batch("batch", user_id="owner")
+    assert await finish(repo, retry, succeeded=False, provider_failure="rate_limit", completed_at=due)
+    rows = await repo.list_items("batch", user_id="owner")
+    assert [(row["status"], row["attempt"]) for row in rows] == [("failed", 1), ("failed", 0), ("failed", 0)]
+    assert await repo.retry_item("batch", item["id"], user_id="owner")
+    assert (await repo.get_batch("batch", user_id="owner"))["status"] == "paused"
+    assert await claim(repo, now=due) == []
+
+
+@pytest.mark.asyncio
+async def test_caller_cannot_supply_markdown_writer_marker(repo):
+    await create(repo, [{"key": "a", "prompt": "Summarize"}], execution_spec={"_markdown_headings_format": "literal-v1"})
+    (item,) = await claim(repo)
+    assert "_markdown_headings_format" not in item["batch"]["execution_spec"]

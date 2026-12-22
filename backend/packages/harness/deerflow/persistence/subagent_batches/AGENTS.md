@@ -6,6 +6,10 @@ The admitted run owns helper claims, results and the single final turn. Keep the
 typed private execution projection separate from owner-visible controls and
 counts. Unknown scopes receive no worker or operator writes.
 
+Record `_markdown_headings_format` independently from `_json_keys_format`
+when the batch writer normalizes the original heading list. Older batches
+can carry the JSON marker alongside clipped or rewritten heading criteria.
+
 Submission locks the physical conversation before checking for an open job.
 Admission locks the batch before its execution fence. The run insert and the
 stored continuation run ID commit in the same transaction. Both the captured
@@ -18,6 +22,12 @@ use PostgreSQL row locks or SQLite's immediate write transaction.
 Use the last expired run lease to bound a replacement, falling back to the run
 update time only where leases were disabled. Replacement requires unfinished
 items, leaves terminal results intact and reuses the original item deadline.
+With durable cancellation, a shutdown replacement requires the first action
+`interrupt`, its timestamp and `gateway` actor, and an unrevoked run ending
+`interrupted` with `gateway_stopped`. An anonymous interrupt can win after
+shutdown's initial read. Never infer a gateway actor from a missing requester,
+operator ID or stop reason alone. Preserve legacy shutdown recovery for rows
+without any cancellation fields.
 Final model execution is claimed once in durable state. Monitor the admitted
 run after its items end. Confirm completion from its latest persisted lead
 reply, using the transcript visibility rules, before recording an outcome. Readers can reopen the
@@ -93,3 +103,13 @@ an existing batch with `finish_before_cancelling`. Mark claims with
 so that work which never started loses no attempt. `job_writer` makes that call
 for job writes. `create_batch`, `cancel_unavailable_bound_batch` and
 `mark_item_running` are not marked.
+
+Ordinary workers finalize provider failures under the existing item lease.
+Refund only a confirmed pre-tool failure without a stream interruption. Leave
+the item pending until its delay expires and a live slot opens. Charge and
+fail a possible tool dispatch even if attempts remain. Commit token usage,
+dependency failures and the parent outage streak together. Refresh the parent
+after the fenced write on SQLite. Three outages pause new claims and follow-ups
+until resume. Rate limits leave the streak unchanged. Resume clears the pause
+and streak but preserves each item's wait and budget. Keep provider markers
+private and expose only the fixed pause reason.

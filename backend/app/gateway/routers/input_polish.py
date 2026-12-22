@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -7,10 +8,14 @@ from pydantic import BaseModel, Field
 import deerflow.utils.llm_text as llm_text
 from app.gateway.authz import _is_internal_caller, authorize_model_use, require_permission
 from app.gateway.deps import get_config, get_current_user_from_request
+from deerflow.agents.middlewares.model_length_termination_detectors import (
+    OllamaLengthDetector,
+    default_detectors,
+)
 from deerflow.config.app_config import AppConfig
 from deerflow.models import offered_or_default
 from deerflow.models.call_failures import log_failed_call
-from deerflow.utils.oneshot_llm import run_oneshot_llm
+from deerflow.utils.oneshot_llm import run_oneshot_llm_detailed
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +31,12 @@ class InputPolishRequest(BaseModel):
 class InputPolishResponse(BaseModel):
     rewritten_text: str = Field(..., description="Polished draft text")
     changed: bool = Field(..., description="Whether the model changed the original draft")
+
+
+def _is_length_capped(message: Any) -> bool:
+    """Provider-normalized length-cap detection."""
+    detectors = (*default_detectors(), OllamaLengthDetector())
+    return any(detector.detect(message) is not None for detector in detectors)
 
 
 def _clean_rewritten_text(text: str) -> str:
@@ -95,7 +106,7 @@ async def polish_input(
         app_config=config,
     )
     try:
-        raw = await run_oneshot_llm(
+        result = await run_oneshot_llm_detailed(
             system_instruction=_build_system_instruction(),
             user_content=_build_user_content(text, body.locale),
             run_name="input_polish",
@@ -103,11 +114,15 @@ async def polish_input(
             model_name=model_name,
             thread_id=body.thread_id,
         )
-        rewritten = _clean_rewritten_text(raw)
+        rewritten = _clean_rewritten_text(result.text)
     except Exception as exc:
         # A provider's error is logged by its status and code alone: its text can quote the call's key.
         log_failed_call(logger, logging.ERROR, "Failed to polish input: thread_id=%s", exc, body.thread_id)
         raise HTTPException(status_code=503, detail="Failed to polish input") from exc
+
+    if _is_length_capped(result.message):
+        logger.warning("Input polish response was length-capped: thread_id=%s", body.thread_id)
+        raise HTTPException(status_code=503, detail="Failed to polish input")
 
     if not rewritten:
         raise HTTPException(status_code=503, detail="Failed to polish input")

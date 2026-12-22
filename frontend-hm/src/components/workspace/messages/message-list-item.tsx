@@ -61,6 +61,7 @@ import {
   extractContentFromMessage,
   extractReasoningContentFromMessage,
   getMessageCopyData,
+  getMessageEditText,
   isGuardedStreamInterruption,
   isUploadPlaceholderMessage,
   parseUploadedFiles,
@@ -217,19 +218,14 @@ export function MessageListItem({
   const isHuman = message.type === "human";
   const sender =
     isHuman && synthReader !== undefined ? senderOf(message) : null;
-  // One derivation serves both editing and the toolbar, and only runs when
-  // either consumer can use it: assistant rows never render this toolbar
-  // (the sole call site passes showCopyButton only for non-assistant rows)
-  // and the toolbar stays unrendered while loading — matching the guard the
-  // pre-memo call sat behind instead of deriving for every settled row.
   const copyData = useMemo(
-    () =>
-      isHuman || (!isLoading && showCopyButton)
-        ? (getMessageCopyData(message) ?? "")
-        : "",
-    [isHuman, isLoading, showCopyButton, message],
+    () => (!isLoading && showCopyButton ? getMessageCopyData(message) : ""),
+    [isLoading, showCopyButton, message],
   );
-  const editableText = isHuman ? copyData : "";
+  const editableText = useMemo(
+    () => (canEdit && isHuman ? getMessageEditText(message) : ""),
+    [canEdit, isHuman, message],
+  );
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [isSubmittingEdit, setIsSubmittingEdit] = useState(false);

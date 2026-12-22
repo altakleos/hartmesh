@@ -349,6 +349,13 @@ function BatchCard({
           </span>
         )}
       </div>
+      {!followUp &&
+        batch.status === "paused" &&
+        batch.pause_reason_code === "provider_unavailable" && (
+          <p role="status" className="mt-2 text-sm">
+            {t.subagentBatches.providerPause}
+          </p>
+        )}
       {interrupted && (
         <p className="mt-2 text-sm font-medium">{t.interruptedReply.batch}</p>
       )}

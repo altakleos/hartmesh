@@ -189,6 +189,9 @@ async def batch_task(
     reads return UNVERIFIED. No schema or business validation is performed.
     Use ``file:<path> json-keys:["summary","expectations"]`` for exact top-level
     names under the same limits. Extra keys and any values are allowed.
+    Use ``file:<path> markdown-headings:["Summary","Risks"]`` for exact ATX
+    headings in complete UTF-8 files up to 50,000 bytes. The check skips
+    opening YAML frontmatter, fenced code and HTML blocks.
 
     Args:
         title: Short batch name shown to the user.

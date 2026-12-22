@@ -365,13 +365,30 @@ Names containing control tags or input boundaries use JSON escapes in
 the stored list so they still match literally. Keep the criterion within
 500 characters after escaping. A longer file criterion or a path changed
 by control-tag filtering stays unverified. The parser reserves whitespace
-followed by `json-keys:` or `csv-columns:` inside file criteria, so avoid
-these sequences in filenames. A JSON key list can span lines. Keep the
-CSV column list on one line as before. The same read limits apply.
+followed by `json-keys:`, `csv-columns:` or `markdown-headings:` inside file
+criteria, so avoid these sequences in filenames. JSON key and Markdown
+heading lists can span lines. Keep the CSV column list on one line.
 
-Batches queued before this feature keep JSON key requirements unverified.
-Older records may have lost the original spelling. Other checks on those
-items still run. New batches record the name format at submission.
+Use `file:../outputs/report.md markdown-headings:["Executive Summary","Risks"]`
+with `task` or `batch_task` to require Markdown headings. Supply a nonempty JSON
+array of unique, nonempty strings. The check recognizes ATX headings with
+one to six `#` markers, up to three leading spaces, and a space or tab after
+the markers. It trims surrounding spaces, tabs and optional closing markers.
+Names match exactly, including case, internal whitespace and literal inline
+Markdown. Headings can appear at any level and in any order. The check skips
+opening YAML frontmatter, fenced code blocks (including fences in lists)
+and HTML blocks such as comments. It ignores Setext headings and section bodies.
+
+The file must be valid UTF-8, may include a BOM, and must be read completely
+within 50,000 bytes. Missing files, invalid UTF-8 or missing headings return
+`does not hold`. Invalid lists, out-of-scope paths, oversized files, incomplete
+reads and Markdown nesting limits leave headings `UNVERIFIED`. The verdict
+leaves execution status and retry policy unchanged.
+
+Each batch records which literal lists it supports at submission. Older
+batches may have lost the original spelling. A JSON key or Markdown heading
+requirement stays unverified if the batch predates support for that check.
+Other checks still run.
 
 Content-less sub-agent final messages report `No response generated` instead of the literal text `None`. A content-less provider-error fallback reports its structured error detail when available.
 
@@ -449,7 +466,38 @@ matched before the interruption. The remaining checks still need review.
 
 ![An ended batch with an interrupted item and its partial receipt check](assets/interruptions/batch.png)
 
+During orderly shutdown, a batch worker returns items it has not started
+without spending an attempt. Once execution may have started, the normal
+lease recovery and retry limits apply.
+
 Paused batches also reconcile expired attempts after a worker exits. Retryable items remain queued without starting new work until you explicitly resume the batch; exhausted attempts become failed and can be retried individually.
+
+### When the model is unavailable
+
+This applies to ordinary durable batches, not to jobs in a synth conversation.
+
+An outage or a rate limit does not use up an item's attempt if it comes before
+the item could have run a tool. The item returns to `pending` and waits 30
+seconds. Each further failure in a row doubles the wait, up to 30 minutes, and
+the wait survives a restart. Other ready items can start meanwhile. When its
+wait ends, the item needs a free place in `max_live_items` like any other. After
+12 waits, the next such failure ends the item as `failed`.
+
+If a tool could already have run, the item fails at once, even with attempts
+left, because another attempt could repeat what the tool did. Check its earlier
+actions before you retry it.
+
+Three outages in a row pause the batch. A rate limit neither adds to that count
+nor resets it. Any other result does reset it, including a used-up quota or a
+refused key. Items already running can finish, but nothing new starts, and a
+requested follow-up waits too. The batch reports
+`pause_reason_code: "provider_unavailable"` and a `pause_reason`, and stays
+paused after the model recovers or the Gateway restarts.
+
+Once the model works again, choose **Resume** in the batch panel, or call
+`POST /api/threads/{thread_id}/subagent-batches/{batch_id}/resume`. Items that
+are still waiting finish their wait first. Failed items stay failed until you
+retry them.
 
 ### Retrying a batch item
 
@@ -525,6 +573,10 @@ failure token or asking for confirmation. Do not run mixed writer versions.
 The same procedure applies when crossing migration 0067. An older worker
 can release a paused follow-up when a sibling finishes.
 
+It also applies when crossing migration 0079, which stores how long an item
+waits after a provider outage. An older worker ignores that wait, starts the
+item early and uses up its attempts.
+
 1. Stop submissions and control requests, including retries. Drain active
    work and stop every Gateway and SDK writer using the database. Verify
    that no old workers remain, including workers polling for follow-ups.
@@ -540,6 +592,13 @@ For rollback, drain all writers again. Keep retries disabled while running
 a version that cannot enforce confirmation for existing interrupted failures.
 Review partial results and earlier actions with the owner before allowing
 any further attempts.
+
+Migration 0079 refuses rollback while an item is waiting after a provider
+outage, while an unfinished item still has provider retries recorded, or
+while an outage keeps a batch paused. Resume or cancel those batches, let
+their items finish and drain all writers before you try again. The rollback
+discards the retry counts of finished items. Going back past 0067 passes
+through this check too.
 
 Returning to `0066_brief_changed_at`
 removes retry counters and keeps dependency links. Migration 0067 refuses

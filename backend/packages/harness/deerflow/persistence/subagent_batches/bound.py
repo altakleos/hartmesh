@@ -179,7 +179,13 @@ def attributed_stop(run):
 
 
 def run_was_lost(run):
-    return not run.cancel_requested_at and not run.cancel_action and (run.stop_reason in LOST or run.status == "error")
+    if run.stop_reason == "gateway_stopped" and (run.status != "interrupted" or run.producer_state == "revoked"):
+        return False
+    if run.cancel_requested_at is not None or run.cancel_action is not None or run.cancel_actor_kind is not None:
+        # A provisional gateway reason alone cannot identify an anonymous
+        # interrupt that won the race with the shutting-down worker.
+        return run.stop_reason == "gateway_stopped" and run.cancel_action == "interrupt" and run.cancel_actor_kind == "gateway" and run.cancel_requested_at is not None
+    return run.stop_reason in LOST or (run.status == "error" and run.stop_reason is None)
 
 
 async def reserve_submission(session, batch):

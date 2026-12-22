@@ -540,7 +540,6 @@ async def test_manager_owned_http_actual_gateway_admission_and_checkpoint_withou
         return _RawStateAccessor(e.checkpointer), {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
 
     monkeypatch.setattr(threads, "abuild_checkpoint_state_accessor", read_checkpoint)
-    monkeypatch.setattr(thread_runs, "abuild_checkpoint_state_accessor", read_checkpoint)
     calls = []
 
     class RecordingASGI(httpx.ASGITransport):

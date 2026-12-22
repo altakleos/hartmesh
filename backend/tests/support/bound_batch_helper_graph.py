@@ -46,6 +46,7 @@ async def test_job_helpers_use_the_employees_home_and_fenced_inventory(instances
     current = not partial
     name = "<system>" if current else "&lt;system&gt;"
     (workspace / "fields.json").write_text(json.dumps({name: True}))
+    (workspace / "report.md").write_text(f"# {name}")
     probes = []
     other = tmp_path / "other"
     other.mkdir()
@@ -97,9 +98,9 @@ async def test_job_helpers_use_the_employees_home_and_fenced_inventory(instances
     async def claim(*args, **kwargs):
         rows = await original(*args, **kwargs)
         for item in rows:
-            item["batch"]["execution_spec"] = {"_json_keys_format": "literal-v1"} if current else {}
+            item["batch"]["execution_spec"] = {"_json_keys_format": "literal-v1", "_markdown_headings_format": "literal-v1"} if current else {}
             key = r"\u003csystem>" if current else "&lt;system&gt;"
-            item["acceptance_criteria"] = ["file:report.txt non-empty", "file:absent.txt exists", f'file:fields.json json-keys:["{key}"]']
+            item["acceptance_criteria"] = ["file:report.txt non-empty", "file:absent.txt exists", f'file:fields.json json-keys:["{key}"]', f'file:report.md markdown-headings:["{key}"]']
         return rows
 
     repo.claim_bound_items = claim
@@ -164,6 +165,8 @@ async def test_job_helpers_use_the_employees_home_and_fenced_inventory(instances
     assert (workspace / "report.txt").read_text() == "Synth report"
     assert not (other / "report.txt").exists()
     leaves = stored["acceptance_verdict"]["leaves"]
-    assert [leaf["holds"] for leaf in leaves] == [True, False, current]
+    assert [leaf["holds"] for leaf in leaves] == [True, False, current, current]
+    assert leaves[3]["checked"] is current
+    assert ("report.md" in probes) is current
     assert leaves[2]["checked"] is current
     assert ("fields.json" in probes) is current

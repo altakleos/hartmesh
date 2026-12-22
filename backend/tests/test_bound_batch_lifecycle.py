@@ -248,6 +248,40 @@ async def test_replacement_uses_actual_lease_and_rechecks_expiry_while_waiting(r
         assert batch.continuation_status == "cancelled"
 
 
+@pytest.mark.parametrize(
+    ("action", "actor", "status", "reason"),
+    [
+        ("interrupt", None, "interrupted", "gateway_stopped"),
+        ("interrupt", "requester", "interrupted", "gateway_stopped"),
+        ("interrupt", "unknown", "interrupted", "gateway_stopped"),
+        ("rollback", "gateway", "interrupted", "gateway_stopped"),
+        ("interrupt", "gateway", "error", "gateway_stopped"),
+        ("interrupt", "gateway", "interrupted", "unknown"),
+        ("interrupt", "gateway", "error", "orphan_recovered"),
+        (None, None, "error", "unknown"),
+    ],
+)
+async def test_conflicting_shutdown_evidence_never_replaces(repo, action, actor, status, reason):
+    await start(repo)
+    if action:
+        async with repo._sf.begin() as session:
+            await session.execute(update(RunRow).where(RunRow.run_id == "first-run").values(cancel_action=action, cancel_actor_kind=actor, cancel_requested_at=datetime.now(UTC)))
+    await mark(repo, "first-run", status, reason)
+    assert not await claim(repo)
+
+
+async def test_revoked_gateway_shutdown_cannot_repeat_checks(repo):
+    await start(repo)
+    async with repo._sf.begin() as session:
+        run = await session.get(RunRow, "first-run")
+        run.cancel_action = "interrupt"
+        run.cancel_actor_kind = "gateway"
+        run.cancel_requested_at = datetime.now(UTC)
+        run.producer_state = "revoked"
+    await mark(repo, "first-run", "interrupted", "gateway_stopped")
+    assert not await claim(repo)
+
+
 async def test_second_lost_run_cannot_replace_and_no_final_before_checks_end(repo):
     await start(repo)
     assert not await repo.begin_bound_final("batch", **CTX, run_id="first-run", now=datetime.now(UTC))
@@ -666,11 +700,14 @@ async def test_interrupted_bound_item_cannot_be_requeued_or_release_dependents(r
 async def test_conversation_job_claim_retains_literal_key_format(repo):
     await seed_source(repo)
     criterion = 'file:report.json json-keys:["<system>"]'
-    await submit(repo, items=[{**ITEMS[0], "acceptance_criteria": [criterion]}])
+    heading = 'file:report.md markdown-headings:["<system>"]'
+    await submit(repo, items=[{**ITEMS[0], "acceptance_criteria": [criterion, heading]}])
     await mark(repo, "run", "success")
     await admit(repo, await claim(repo), "first-run")
     (item,) = await items(repo, "first-run")
     assert item["batch"]["execution_spec"]["_json_keys_format"] == "literal-v1"
+    assert item["batch"]["execution_spec"]["_markdown_headings_format"] == "literal-v1"
+    assert json.loads(item["acceptance_criteria"][1].split("markdown-headings:")[1]) == ["<system>"]
     assert json.loads(item["acceptance_criteria"][0].split("json-keys:")[1]) == ["<system>"]
 
 
@@ -916,6 +953,61 @@ async def test_interrupted_background_item_survives_poller_cancellation(repo, re
     assert runtime.context["stop_reason"] == "model_stream_interrupted"
 
 
+@pytest.mark.parametrize("admission_started", [False, True])
+async def test_shutdown_returns_only_unstarted_conversation_dispatch(repo, monkeypatch, admission_started):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.subagent_batches.continuation import BatchContinuations
+    from deerflow.config.subagent_batches_config import SubagentBatchesConfig
+    from deerflow.config.subagent_runtime_config import SubagentRuntimeConfig
+    from deerflow.subagents.batch_service import SubagentBatchService
+
+    await seed_source(repo)
+    await submit(repo)
+    await mark(repo, "run", "success")
+    ready, release = asyncio.Event(), asyncio.Event()
+    host = BatchContinuations(SimpleNamespace(state=SimpleNamespace(subagent_batch_repo=repo)), agent_enabled=True)
+    held = []
+
+    async def claim_jobs(**kwargs):
+        held.extend(await host.claim_agent_jobs(**kwargs))
+        if not admission_started:
+            ready.set()
+            await release.wait()
+        return held
+
+    async def dispatch(batch):
+        ready.set()
+        await release.wait()
+
+    service = SubagentBatchService(repository=repo, config=SubagentBatchesConfig(), runtime_config=SubagentRuntimeConfig(), claim_agent_jobs=claim_jobs, dispatch_continuation=AsyncMock(side_effect=dispatch))
+    monkeypatch.setattr(repo, "claim_items", AsyncMock(return_value=[]))
+    monkeypatch.setattr(repo, "finish_continuation", AsyncMock())
+    try:
+        await service.start()
+        await asyncio.wait_for(ready.wait(), timeout=5)
+        stop = asyncio.create_task(service.stop())
+        await asyncio.wait_for(service._stop.wait(), timeout=5)
+    finally:
+        release.set()
+        await asyncio.wait_for(service.stop(), timeout=5)
+    await stop
+    assert len(held) == 1
+    repo.finish_continuation.assert_not_awaited()
+    if admission_started:
+        service._dispatch_continuation.assert_awaited_once()
+        assert await claim(repo, owner="next") is None
+    else:
+        repo.claim_items.assert_not_awaited()
+        service._dispatch_continuation.assert_not_awaited()
+        replacement = await claim(repo, owner="next")
+        assert replacement is not None
+        # The waiting decision invalidates one epoch and the next claim advances it again.
+        assert replacement["execution_fence"]["epoch"] == held[0]["execution_fence"]["epoch"] + 2
+        assert not await repo.finish_bound_dispatch("batch", execution_fence=held[0]["execution_fence"], status="ended")
+
+
 @pytest.mark.parametrize("after_poll", [False, True], ids=["before-settlement", "during-cleanup"])
 async def test_bound_timeout_checks_the_live_interruption_before_releasing_the_item(repo, real_executor, after_poll):
     from app.subagent_batches.execution import BoundBatchItems
@@ -976,6 +1068,11 @@ async def test_bound_timeout_checks_the_live_interruption_before_releasing_the_i
         "revoked",
         "no-journal",
         "ordinary-no-journal",
+        "ordinary-before-peer",
+        "ordinary-lost-ack",
+        "peer-anonymous",
+        "peer-manager",
+        "peer-rollback",
     ],
 )
 async def test_bound_worker_shutdown_preserves_interruption_before_recovery(repo, real_executor, monkeypatch, ending):
@@ -1039,7 +1136,7 @@ async def test_bound_worker_shutdown_preserves_interruption_before_recovery(repo
         assert result.try_set_terminal(real_executor.SubagentStatus.TIMED_OUT, error="deadline")
 
         def close():
-            if not ending.startswith("ordinary"):
+            if not ending.startswith(("ordinary", "peer-")):
                 context = real_executor._SubagentContext(result._stream_interrupted)
                 context["stop_reason"] = "model_stream_interrupted"
             result.execution_done_event.set()
@@ -1112,6 +1209,7 @@ async def test_bound_worker_shutdown_preserves_interruption_before_recovery(repo
 
     ctx = RunContext(checkpointer=None, event_store=None if ending.endswith("no-journal") else MemoryRunEventStore(), app_config=config, agent_execution=employee, bound_batch_items=job)
     record.task = asyncio.create_task(run_agent(MemoryStreamBridge(), manager, record, ctx=ctx, agent_factory=factory, graph_input={"messages": [{"role": "user", "content": "Check files"}]}, config={}))
+    race_shutdown = ending.startswith("peer-") or ending in {"ordinary-before-peer", "ordinary-lost-ack"}
     try:
         await asyncio.wait_for(ready.wait(), timeout=5)
         if ending in {"requester", "slow-close-requester", "fast-close-requester"}:
@@ -1119,6 +1217,27 @@ async def test_bound_worker_shutdown_preserves_interruption_before_recovery(repo
             await asyncio.gather(record.task, return_exceptions=True)
         elif ending == "remote-requester":
             assert await runs.request_cancel(record.run_id, action="interrupt", requested_by=job.user_id) == "interrupt"
+        elif race_shutdown:
+            # Interleave an independent writer after shutdown's snapshot,
+            # immediately before or after the worker's first-action CAS.
+            peer = RunRepository(repo._sf)
+            request = runs.request_cancel
+            interleaved = []
+
+            async def race(run_id, **kwargs):
+                if ending.startswith("peer-"):
+                    action = "rollback" if ending == "peer-rollback" else "interrupt"
+                    actor = "manager" if ending == "peer-manager" else None
+                    interleaved.append(await peer.request_cancel(run_id, action=action, requested_by=actor))
+                winner = await request(run_id, **kwargs)
+                if ending == "ordinary-before-peer":
+                    interleaved.append(await peer.request_cancel(run_id, action="rollback", requested_by=job.user_id))
+                if ending == "ordinary-lost-ack":
+                    interleaved.append(winner.action)
+                    raise OSError("lost shutdown response")
+                return winner
+
+            monkeypatch.setattr(runs, "request_cancel", race)
         elif ending == "revoked":
             # Another authority has already closed and revoked this producer.
             async with repo._sf.begin() as session:
@@ -1134,6 +1253,8 @@ async def test_bound_worker_shutdown_preserves_interruption_before_recovery(repo
     if not settled:
         await asyncio.gather(record.task, return_exceptions=True)
     assert settled, (row["status"], row.get("stop_reason"))
+    if race_shutdown:
+        assert interleaved == ["rollback" if ending == "peer-rollback" else "interrupt"]
     if partial_report:
         assert holder.stream_interrupted and holder.interrupted_partial == report
         if ending == "fast-close":
@@ -1145,10 +1266,19 @@ async def test_bound_worker_shutdown_preserves_interruption_before_recovery(repo
             cleanup.assert_not_called()
     replacement = await claim(repo)
     if ending.startswith("ordinary"):
+        assert (row["cancel_action"], row["cancel_actor_kind"]) == ("interrupt", "gateway")
         assert row["stop_reason"] == "gateway_stopped" and replacement
         await admit(repo, replacement, "second-run")
         (retried,) = await items(repo, "second-run")
         assert retried["attempt"] == 2
+        await mark(repo, "second-run", "interrupted", "gateway_stopped")
+        assert not await claim(repo)
+    elif ending.startswith("peer-"):
+        assert not replacement
+        assert row.get("stop_reason") is None
+        assert row["cancel_actor_kind"] == ("manager" if ending == "peer-manager" else None)
+        assert row["cancel_action"] == ("rollback" if ending == "peer-rollback" else "interrupt")
+        assert row["status"] == ("error" if ending == "peer-rollback" else "interrupted")
     elif ending in {"lost", "slow-close-lost", "fast-close-lost"}:
         assert not replacement
         assert row["owner_worker_id"] == "peer" and row["status"] == "running"

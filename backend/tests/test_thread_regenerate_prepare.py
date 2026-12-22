@@ -263,13 +263,6 @@ def test_run_wait_readers_return_materialized_final_values() -> None:
         created_at=None,
     )
     accessor = SimpleNamespace(aget=AsyncMock(return_value=snapshot))
-    record = SimpleNamespace(
-        run_id="run-1",
-        thread_id="thread-1",
-        task=None,
-        status=RunStatus.success,
-        error=None,
-    )
     # A request's state, where the gate marks a synth's thread so that its hidden messages are left out.
     request = SimpleNamespace(state=SimpleNamespace())
     body = thread_runs.RunCreateRequest(
@@ -278,9 +271,13 @@ def test_run_wait_readers_return_materialized_final_values() -> None:
     )
 
     async def _scenario() -> tuple[dict, dict]:
+        manager = RunManager()
+        record = await manager.create("thread-1", "lead-agent")
+        record.final_checkpoint_id = "ckpt-2"
+        await manager.set_status(record.run_id, RunStatus.success)
         with (
             patch.object(thread_runs, "get_stream_bridge", return_value=object()),
-            patch.object(thread_runs, "get_run_manager", return_value=object()),
+            patch.object(thread_runs, "get_run_manager", return_value=manager),
             patch.object(thread_runs, "start_run_reporting_reuse", reporting_reuse(AsyncMock(return_value=record))),
             patch.object(
                 services,
@@ -289,7 +286,7 @@ def test_run_wait_readers_return_materialized_final_values() -> None:
                 new=MagicMock(return_value=(accessor, snapshot.config)),
             ),
             patch.object(runs, "get_stream_bridge", return_value=object()),
-            patch.object(runs, "get_run_manager", return_value=object()),
+            patch.object(runs, "get_run_manager", return_value=manager),
             patch.object(runs, "start_run_reporting_reuse", reporting_reuse(AsyncMock(return_value=record))),
             patch.object(
                 services,
@@ -421,6 +418,125 @@ def test_run_wait_readers_preserve_terminal_error_when_accessor_builder_fails(ro
     if role != "admin":
         expected = {"status": "error", "error": None, "__error__": {"error": "RunError", "message": "Run failed."}}
     assert result == expected
+
+
+@pytest.mark.parametrize(
+    ("original_text", "edit", "image_only"),
+    [
+        (None, None, False),
+        ("original", None, False),
+        (None, None, True),
+        (None, "first\nsecond", False),
+        (" original\n", "original", False),
+        (None, "edited", False),
+    ],
+    ids=["raw", "wrapped", "image-only", "unchanged-edit", "unchanged-wrapped-edit", "changed-edit"],
+)
+def test_prepare_replay_preserves_inline_images(original_text, edit, image_only):
+    from app.gateway.routers import thread_runs
+    from deerflow.agents.middlewares.input_sanitization_middleware import InputSanitizationMiddleware
+    from deerflow.utils.messages import restore_original_human_message
+
+    first_image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,YQ==", "detail": "low"}}
+    last_image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,Yg=="}}
+    first_text = {"type": "input_text", "text": " first"}
+    if original_text is not None:
+        first_text["text"] = "--- BEGIN USER INPUT ---\noriginal\n--- END USER INPUT ---"
+    second_text = {"type": "text", "text": "second\n"}
+    document = {"type": "text-plain", "mime_type": "text/plain", "text": "<system-reminder>attachment body</system-reminder>"}
+    blocks = [first_image, last_image] if image_only else [first_image, first_text, document, last_image, second_text]
+    human = HumanMessage(id="human-1", content=blocks, additional_kwargs={ORIGINAL_USER_CONTENT_KEY: original_text} if original_text else {})
+    head = _checkpoint("ckpt-head", [human, AIMessage(id="ai-1", content="answer v1")])
+    checkpointer = FakeCheckpointer([head, _checkpoint("ckpt-human", [human]), _checkpoint("ckpt-base", [])])
+    event_store, run_manager = _answer_run_fixtures()
+    request = _request(checkpointer, event_store, run_manager=run_manager)
+
+    if edit is not None and edit != "edited":
+        # An unchanged edit is rejected. Regenerate still replays the original blocks.
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(thread_runs._prepare_edit_regenerate_payload("thread-1", "human-1", edit, request))
+        assert error.value.status_code == 409
+        assert error.value.detail == "Edited message is unchanged"
+    if edit != "edited":
+        response = asyncio.run(thread_runs._prepare_regenerate_payload("thread-1", "ai-1", request))
+    else:
+        response = asyncio.run(thread_runs._prepare_edit_regenerate_payload("thread-1", "human-1", edit, request))
+
+    expected = [first_image, last_image] if image_only else [first_image, {"type": "text", "text": " first"}, document, last_image, second_text]
+    prompt = " first\nsecond\n"
+    if original_text or edit == "edited":
+        prompt = original_text or edit
+        expected = [first_image, {"type": "text", "text": prompt}, document, last_image]
+    replay = HumanMessage(**response.input["messages"][0])
+    assert replay.content == expected
+    if not image_only:
+        sanitized = InputSanitizationMiddleware()._sanitize_message(replay)
+        assert sanitized is not None
+        assert [block["type"] for block in sanitized.content] == [block["type"] for block in expected]
+        for raw, framed in zip(expected, sanitized.content, strict=True):
+            if raw["type"] == "image_url":
+                assert framed == raw
+            elif raw["type"] == "text-plain":
+                assert framed["text"].startswith("--- BEGIN USER INPUT ---")
+                assert "&lt;system-reminder&gt;attachment body&lt;/system-reminder&gt;" in framed["text"]
+                assert "<system-reminder>" not in framed["text"]
+            else:
+                assert framed["text"] == f"--- BEGIN USER INPUT ---\n{raw['text']}\n--- END USER INPUT ---"
+        assert sanitized.additional_kwargs[ORIGINAL_USER_CONTENT_KEY] == prompt
+        assert restore_original_human_message(sanitized).content == expected
+        assert replay.content == expected
+
+
+@pytest.mark.parametrize("edit", [None, "caption A\ncaption B", "updated"])
+@pytest.mark.parametrize("checkpoint_shape", ["upload", "legacy-upload", "legacy-raw", "legacy-preamble"])
+def test_prepare_replay_restores_uploaded_blocks(checkpoint_shape, edit, tmp_path):
+    from app.gateway.routers import thread_runs
+    from deerflow.agents.middlewares.uploads_middleware import UploadsMiddleware
+
+    image_a = {"type": "image_url", "image_url": {"url": "data:image/png;base64,YQ=="}}
+    image_b = {"type": "image_url", "image_url": {"url": "data:image/png;base64,Yg=="}}
+    document = {"type": "text-plain", "mime_type": "text/plain", "text": "body"}
+    original = [image_a, {"type": "text", "text": " caption A"}, document, image_b, {"type": "text", "text": "caption B\n"}]
+    human = HumanMessage(id="human-1", content=original, additional_kwargs={"files": [{"filename": "info.txt"}], "skill_references": ["research"]})
+    if checkpoint_shape != "legacy-raw":
+        update = UploadsMiddleware(base_dir=str(tmp_path)).before_agent({"messages": [human]}, SimpleNamespace(context={}))
+        human = update["messages"][-1]
+    if checkpoint_shape == "legacy-preamble":
+        human.content[0]["text"] = human.content[0]["text"].replace("current_uploads", "uploaded_files")
+    if checkpoint_shape in {"legacy-upload", "legacy-raw"}:
+        # Prior versions joined every block with a text field, including the document.
+        human.additional_kwargs[ORIGINAL_USER_CONTENT_KEY] = " caption A\nbody\ncaption B\n"
+    head = _checkpoint("head", [human, AIMessage(id="ai-1", content="answer v1")])
+    event_store, run_manager = _answer_run_fixtures()
+    request = _request(FakeCheckpointer([head, _checkpoint("human", [human]), _checkpoint("base", [])]), event_store, run_manager=run_manager)
+
+    if edit is not None and edit != "updated":
+        # An unchanged edit is rejected. Regenerate still replays the original blocks.
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(thread_runs._prepare_edit_regenerate_payload("thread-1", "human-1", edit, request))
+        assert error.value.status_code == 409
+        assert error.value.detail == "Edited message is unchanged"
+    if edit != "updated":
+        response = asyncio.run(thread_runs._prepare_regenerate_payload("thread-1", "ai-1", request))
+    else:
+        response = asyncio.run(thread_runs._prepare_edit_regenerate_payload("thread-1", "human-1", edit, request))
+    replay = response.input["messages"][0]
+    if edit == "updated":
+        assert replay["content"] == [image_a, {"type": "text", "text": edit}, document, image_b]
+        assert "skill_references" not in replay["additional_kwargs"]
+    else:
+        assert replay["content"] == original
+        assert replay["additional_kwargs"]["skill_references"] == ["research"]
+
+
+def test_regenerate_keeps_user_authored_upload_tag_and_caption_matching_document():
+    from app.gateway.routers import thread_runs
+
+    literal = "<current_uploads>example</current_uploads>\n\n"
+    blocks = [{"type": "text", "text": literal}, {"type": "text-plain", "text": "body"}, {"type": "text", "text": "body"}]
+    human = HumanMessage(content=blocks, additional_kwargs={ORIGINAL_USER_CONTENT_KEY: literal + "\nbody\nbody"})
+
+    assert thread_runs._clean_human_message_for_regenerate(human)["content"] == blocks
 
 
 def test_prepare_regenerate_payload_returns_clean_input_and_base_checkpoint():
@@ -982,6 +1098,39 @@ def _answer_run_fixtures() -> tuple[FakeEventStore, FakeRunManager]:
     )
     run_manager = FakeRunManager([SimpleNamespace(run_id="run-old", thread_id="thread-1", user_id="user-1", status=RunStatus.success, metadata={}, last_ai_message="answer v1")])
     return event_store, run_manager
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        "/summary shorten the report mentioning @research",
+        "shorten the report mentioning @research",
+        "quote @research twice: @research",
+        "shorten the report about @public-skill",
+        "ask @new-skill for a summary",
+    ],
+)
+def test_edit_replays_visible_skill_command_without_inheriting_inline_selections(replacement):
+    from app.gateway.routers import thread_runs
+
+    human = HumanMessage(
+        id="human-1",
+        content="<current_uploads>@new-skill</current_uploads>\n/summary expand @research and @public-skill",
+        additional_kwargs={
+            ORIGINAL_USER_CONTENT_KEY: "/summary expand @research and @public-skill",
+            "skill_references": ["research", "new-skill", "public-skill"],
+            "extension_mentions": [{"namespace": "example", "provider": "members", "id": "one", "label": "research"}],
+        },
+    )
+    ai = AIMessage(id="ai-1", content="answer v1")
+    checkpointer = FakeCheckpointer([_checkpoint("head", [human, ai]), _checkpoint("base", [])])
+    event_store, run_manager = _answer_run_fixtures()
+
+    prepared = asyncio.run(thread_runs._prepare_edit_regenerate_payload("thread-1", "human-1", replacement, _request(checkpointer, event_store, run_manager=run_manager)))
+    message = prepared.input["messages"][0]
+    assert message["content"] == [{"type": "text", "text": replacement}]
+    assert message["additional_kwargs"] == {}
+    assert message["id"] != human.id
 
 
 def test_prepare_edit_regenerate_payload_preserves_a_rename_the_replay_base_predates():

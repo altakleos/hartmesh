@@ -72,6 +72,7 @@ _NOTES = frozenset(
         "Run prestart output could not be confirmed.",
         "Run startup authority could not be confirmed.",
         "Scheduled run terminal status could not be confirmed after goal cleanup.",
+        "Shutdown cancellation could not be confirmed.",
         "Successful completion could not be confirmed in the durable run store.",
         "The active admission lease is missing or expired.",
         "The durable store rejected owned completion metadata.",

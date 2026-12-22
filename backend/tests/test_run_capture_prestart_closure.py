@@ -8,7 +8,7 @@ import pytest
 from _run_output_store_test_support import RAW_OWNER
 from _run_output_store_test_support import output_store as output_store
 
-from deerflow.runtime.runs.manager import CancelOutcome, RunManager, RunStartOutcome, RunStartupPhase
+from deerflow.runtime.runs.manager import CancelOutcome, RollbackRejection, RunManager, RunStartOutcome, RunStartupPhase
 from deerflow.runtime.runs.output import OutputEvidenceError, UnavailableOutputReceipt, receipt_from_kwargs, validate_receipt_status
 from deerflow.runtime.runs.schemas import RunStatus
 from deerflow.runtime.runs.store.memory import MemoryRunStore
@@ -402,3 +402,119 @@ async def test_closed_prestart_outcome_retains_attached_worker_finalizing_barrie
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("capture", [False, True])
+@pytest.mark.parametrize("start", [False, True])
+@pytest.mark.parametrize("commit", [False, True])
+async def test_cancel_write_loss_never_invents_a_rollback(output_store, monkeypatch, capture, start, commit):
+    manager, record = await pending(output_store, capture=capture)
+    if start:
+        assert await manager.try_start(record.run_id) == RunStartOutcome.started
+    store = output_store.repository
+    original = store.request_cancel
+    calls = 0
+
+    async def lost_response(run_id, **kwargs):
+        nonlocal calls
+        calls += 1
+        if commit:
+            await original(run_id, action="interrupt", requested_by="other")
+        raise OSError("cancel write outcome unknown")
+
+    monkeypatch.setattr(store, "request_cancel", lost_response)
+    result = await manager.cancel(record.run_id, action="rollback", requested_by=RAW_OWNER)
+    assert calls == 1
+    row = await store.get(record.run_id, user_id=RAW_OWNER)
+    if commit:
+        assert result == CancelOutcome.not_cancellable
+        assert record.abort_event.is_set() and record.abort_action == "interrupt"
+        assert (row["cancel_action"], row["cancel_actor_kind"]) == ("interrupt", "manager")
+        if capture and not start:
+            assert_seal(row, record, status="interrupted", reason="cancelled")
+            assert await manager.cancel(record.run_id, action="rollback", requested_by=RAW_OWNER) == CancelOutcome.not_cancellable
+            assert await manager.cancel(record.run_id) == CancelOutcome.cancelled
+    else:
+        assert result == CancelOutcome.unknown
+        assert not record.abort_event.is_set()
+        assert row["status"] == ("running" if start else "pending")
+        assert row["cancel_action"] is None and record.prestart_outcome is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("capture", [False, True])
+async def test_a_rollback_after_an_unrecorded_stop_is_refused_and_not_stored(output_store, monkeypatch, capture):
+    manager, record = await pending(output_store, capture=capture)
+    assert await manager.try_start(record.run_id) == RunStartOutcome.started
+    release = asyncio.Event()
+
+    async def worker():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await release.wait()
+
+    record.task = asyncio.create_task(worker())
+    await asyncio.sleep(0)
+    store = output_store.repository
+    try:
+        with monkeypatch.context() as outage:
+
+            async def refused(*_args, **_kwargs):
+                raise OSError("storage unavailable")
+
+            outage.setattr(store, "request_cancel", refused)
+            assert await manager.cancel(record.run_id) == CancelOutcome.cancelled
+        assert record.abort_action == "interrupt"
+        assert await manager.cancel_with_reason(record.run_id, action="rollback", requested_by=RAW_OWNER) == RollbackRejection.not_accepted
+        assert (await store.get(record.run_id, user_id=RAW_OWNER))["cancel_action"] is None
+    finally:
+        release.set()
+        await asyncio.gather(record.task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_a_rollback_during_shutdown_is_still_recorded(output_store):
+    """A shutdown only interrupts provisionally, so the first request of a person still wins."""
+    manager, record = await pending(output_store)
+    assert await manager.try_start(record.run_id) == RunStartOutcome.started
+    record.shutdown_interrupt_pending = True
+    record.abort_action = "interrupt"
+    record.abort_event.set()
+    assert await manager.cancel(record.run_id, action="rollback", requested_by=RAW_OWNER) == CancelOutcome.cancelled
+    assert (await output_store.repository.get(record.run_id, user_id=RAW_OWNER))["cancel_action"] == "rollback"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["interrupt", "rollback"])
+async def test_capture_prestart_observes_peer_cancellation_before_start(output_store, first):
+    manager, record = await pending(output_store)
+    store = output_store.repository
+    assert await store.request_cancel(record.run_id, action=first, requested_by=RAW_OWNER) == first
+    assert await manager.try_start(record.run_id) == RunStartOutcome.cancelled
+    assert (record.abort_action, record.cancel_actor_kind) == (first, "requester")
+    row = await store.get(record.run_id, user_id=RAW_OWNER)
+    assert_seal(row, record, status="interrupted", reason="cancelled")
+    expected = CancelOutcome.cancelled if first == "rollback" else CancelOutcome.not_cancellable
+    assert await manager.cancel(record.run_id, action="rollback") == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["interrupt", "rollback"])
+async def test_heartbeat_delivery_keeps_capture_retries_idempotent(output_store, first):
+    from deerflow.config.run_ownership_config import RunOwnershipConfig
+
+    store = output_store.repository
+    owner = RunManager(store, run_ownership_config=RunOwnershipConfig(heartbeat_enabled=True))
+    record = await owner.create_or_reject("capture-retry", user_id=RAW_OWNER, kwargs={"output_capture": {"version": 1}})
+    assert await owner.try_start(record.run_id) == RunStartOutcome.started
+    assert await store.request_cancel(record.run_id, action=first, requested_by=RAW_OWNER) == first
+    await owner._renew_leases()
+    assert record.abort_event.is_set()
+    expected = CancelOutcome.cancelled if first == "rollback" else CancelOutcome.not_cancellable
+    assert await owner.cancel(record.run_id, action="rollback") == expected
+    assert await owner.cancel(record.run_id) == CancelOutcome.cancelled
+    assert (record.abort_action, record.cancel_actor_kind) == (first, "requester")
+    row = await store.get(record.run_id, user_id=RAW_OWNER)
+    assert row["status"] == "running" and "output_evidence" not in row["kwargs"]

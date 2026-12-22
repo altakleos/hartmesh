@@ -186,6 +186,8 @@ async def _run_goal_delivery(
     return SimpleNamespace(
         record=record,
         durable_run=await run_store.get(record.run_id),
+        wait_checkpoint_id=manager.wait_checkpoint_id(record),
+        accessor=accessor,
         original_goal=goal,
         goal=await read_thread_goal(checkpointer, thread_id),
         goal_outcome=(await accessor.aget({"configurable": {"thread_id": thread_id}})).values.get("goal_outcome"),
@@ -270,8 +272,9 @@ async def test_goal_completion_waits_for_durable_delivery_receipt(tmp_path, monk
 
 
 @pytest.mark.asyncio
-async def test_unmet_goal_can_still_continue_and_deliver(tmp_path, monkeypatch):
-    result = await _run_goal_delivery(tmp_path, monkeypatch, present_on_turn=2, verdicts=(False, True))
+@pytest.mark.parametrize("mode", ["full", "delta"])
+async def test_unmet_goal_can_still_continue_and_deliver(tmp_path, monkeypatch, mode):
+    result = await _run_goal_delivery(tmp_path, monkeypatch, present_on_turn=2, verdicts=(False, True), checkpoint_mode=mode)
 
     assert result.model_calls == [False, True]
     assert result.turns == [1, 2]
@@ -282,6 +285,10 @@ async def test_unmet_goal_can_still_continue_and_deliver(tmp_path, monkeypatch):
     assert result.goals_at_receipt[0]["continuation_count"] == 1
     assert result.goal_outcome["continuation_count"] == 1
     assert result.goal_outcome["reply_message_id"] == "reply-2"
+    assert result.wait_checkpoint_id
+    pinned = await result.accessor.aget({"configurable": {"thread_id": result.record.thread_id, "checkpoint_ns": "", "checkpoint_id": result.wait_checkpoint_id}})
+    assert pinned.values.get("goal") is None
+    assert pinned.values["goal_outcome"] == result.goal_outcome
     # The continuation moved updated_at; the record still names the goal instance.
     assert result.goals_at_receipt[0]["updated_at"] != result.original_goal["created_at"]
     assert result.goal_outcome["goal_created_at"] == result.original_goal["created_at"]

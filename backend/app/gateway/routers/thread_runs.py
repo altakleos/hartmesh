@@ -84,10 +84,9 @@ from app.gateway.pagination import trim_run_message_page
 from app.gateway.run_inputs import RunInputRequest, change_run_input, list_thread_inputs, submit_http_run_input
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.services import (
-    abuild_checkpoint_state_accessor,
     build_thread_checkpoint_state_accessor,
+    read_wait_run_result,
     retired_memory_stream_frame,
-    serialize_wait_run_status,
     sse_consumer,
     start_run,
     start_run_reporting_reuse,
@@ -99,9 +98,10 @@ from deerflow.agents.human_input import extract_unanswered_human_input_request, 
 from deerflow.agents.middlewares.dynamic_context_middleware import strip_injected_user_message_id_suffix
 from deerflow.authz.sandbox_authz import safe_app_config_async
 from deerflow.config.paths import get_paths, make_safe_user_id
-from deerflow.runtime import CancelOutcome, ConflictError, RunManager, RunRecord, RunStatus, StreamBridge, ThreadOperationKind, serialize_channel_values_for_api
+from deerflow.runtime import CancelOutcome, ConflictError, RunManager, RunRecord, RunStatus, StreamBridge, ThreadOperationKind
 from deerflow.runtime.events.message_identity import message_identity
 from deerflow.runtime.goal import is_active_goal
+from deerflow.runtime.runs import RollbackRejection
 from deerflow.runtime.runs.capture_io import run_capture_io
 from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.runtime.runs.store.base import format_run_cursor_created_at, normalize_run_created_at_iso
@@ -110,7 +110,7 @@ from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.sandbox.exceptions import SandboxAuthorizationError
 from deerflow.utils.file_io import await_drained
 from deerflow.utils.llm_text import strip_leading_think_blocks
-from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, get_original_user_content_text, message_to_text, without_imported_history
+from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, get_original_user_content_text, message_to_text, prompt_block_text, replace_content_blocks_text, resolve_original_user_content, without_imported_history
 from deerflow.utils.thread_id import ThreadId
 from deerflow.workspace_changes import get_workspace_changes_response
 
@@ -495,7 +495,15 @@ def require_cancel_permission_when_action(request: Request, action: str | None) 
     require_cancel_permission_if(request, action is not None)
 
 
-def _cancel_conflict_detail(run_id: str, record: RunRecord) -> str:
+def _cancel_conflict_detail(run_id: str, record: RunRecord, action: str, outcome: CancelOutcome | RollbackRejection) -> str:
+    if outcome == RollbackRejection.executor_unavailable:
+        return f"Run {run_id} has an accepted rollback but its executor's lease has expired or is missing. Rollback is no longer available."
+    if outcome == RollbackRejection.no_executor:
+        return f"Run {run_id} has no live executor. Rollback is no longer available."
+    if outcome == RollbackRejection.not_accepted:
+        return f"Run {run_id} has a cancellation request without an accepted rollback. Rollback is no longer possible."
+    if outcome == CancelOutcome.unknown:
+        return f"Could not confirm whether {action} was accepted for run {run_id}. Check the run and thread state before retrying."
     if record.status in (RunStatus.pending, RunStatus.running):
         return f"Run {run_id} is not active on this worker and cannot be cancelled"
     return f"Run {run_id} is not cancellable (status: {record.status.value})"
@@ -704,9 +712,27 @@ def _checkpoint_response(checkpoint_tuple: Any) -> dict[str, Any]:
     }
 
 
+def _replay_source(message: Any) -> tuple[Any, str]:
+    """Resolve the checkpoint content and original editable text together."""
+    return resolve_original_user_content(_message_content(message), _message_additional_kwargs(message).get(ORIGINAL_USER_CONTENT_KEY))
+
+
+def _replay_content(content: Any, text: str) -> list:
+    if not isinstance(content, list):
+        return [{"type": "text", "text": text}]
+    if get_original_user_content_text(content) != text:
+        content = replace_content_blocks_text(content, text)
+    blocks = deepcopy(content)
+    # Send provider text aliases back through the graph as canonical text.
+    for block in blocks:
+        if isinstance(block, dict) and prompt_block_text(block) is not None:
+            block["type"] = "text"
+    return blocks
+
+
 def _clean_human_message_for_regenerate(message: Any) -> dict[str, Any]:
     additional_kwargs = _message_additional_kwargs(message)
-    content = get_original_user_content_text(_message_content(message), additional_kwargs)
+    content, text = _replay_source(message)
     additional_kwargs.pop(ORIGINAL_USER_CONTENT_KEY, None)
     # The original send's conversation chips do not grant access on replay.
     additional_kwargs.pop("conversation_references", None)
@@ -719,7 +745,7 @@ def _clean_human_message_for_regenerate(message: Any) -> dict[str, Any]:
 
     clean_message: dict[str, Any] = {
         "type": "human",
-        "content": [{"type": "text", "text": content}],
+        "content": _replay_content(content, text),
         "additional_kwargs": additional_kwargs,
     }
     # Replay the id the client originally sent. The dynamic-context reminder
@@ -746,7 +772,7 @@ def _clean_human_message_for_edit(message: Any, *, replacement_id: str, replacem
     clean_message: dict[str, Any] = {
         "type": "human",
         "id": replacement_id,
-        "content": [{"type": "text", "text": replacement_text}],
+        "content": _replay_content(_replay_source(message)[0], replacement_text),
         "additional_kwargs": additional_kwargs,
     }
     name = _message_name(message)
@@ -1278,7 +1304,7 @@ async def _prepare_edit_regenerate_payload(
     if edited is not None:
         await _require_own_turns(thread_id, messages, edited, request)
     source_human, source_ai, source_message_ids = _latest_editable_turn(messages, human_message_id)
-    source_text = get_original_user_content_text(_message_content(source_human), _message_additional_kwargs(source_human)).strip()
+    source_text = _replay_source(source_human)[1].strip()
     if normalized_text == source_text:
         raise HTTPException(status_code=409, detail="Edited message is unchanged")
 
@@ -1611,7 +1637,7 @@ async def wait_run(
         request,
         idempotency_key=_scope_http_run_idempotency_key(request, thread_id, idempotency_key, channel_execution=body.channel_execution is not None),
     )
-    record, reused = started.record, started.reused
+    record = started.record
     response.headers["Content-Location"] = f"/api/threads/{thread_id}/runs/{record.run_id}"
 
     # Reused/hydrated records have no local task. Wait on the bridge when this
@@ -1619,8 +1645,7 @@ async def wait_run(
     # serializing whatever checkpoint happens to exist.
     if getattr(record, "store_only", False) and not getattr(bridge, "supports_cross_process", False):
         record = await _refresh_store_backed_run(run_mgr, record)
-        await require_conversation(request, thread_id)
-        return serialize_wait_run_status(record, administrator=administrator_session(request))
+        return await read_wait_run_result(request, thread_id, record, run_mgr, read_checkpoint=False)
 
     if record.task is not None or getattr(record, "store_only", False):
         # Only the creating request may cancel on disconnect; a retry that
@@ -1630,32 +1655,7 @@ async def wait_run(
         completed = True
     if completed:
         record = await _refresh_store_backed_run(run_mgr, record)
-    # Membership can change while the run or its durable status is being read.
-    await require_conversation(request, thread_id)
-    if completed and record.status == RunStatus.error:
-        return serialize_wait_run_status(record, administrator=administrator_session(request))
-
-    # Idempotent reuse is not bound to a run-specific checkpoint id. The latest
-    # thread head may be a later run, so do not claim it as this run's result.
-    if completed and not reused:
-        state = None
-        try:
-            accessor, config = await abuild_checkpoint_state_accessor(
-                request,
-                thread_id=thread_id,
-                assistant_id=body.assistant_id,
-            )
-            snapshot = await accessor.aget(config)
-            snapshot_config = snapshot.config or {}
-            if snapshot_config.get("configurable", {}).get("checkpoint_id"):
-                state = serialize_channel_values_for_api(snapshot.values)
-        except Exception:
-            logger.exception("Failed to fetch final state for run %s", record.run_id)
-        await require_conversation(request, thread_id)
-        if state is not None:
-            return hide_context(request, thread_id, state)
-
-    return serialize_wait_run_status(record, administrator=administrator_session(request))
+    return await read_wait_run_result(request, thread_id, record, run_mgr, read_checkpoint=completed and started.created)
 
 
 def _parse_run_page_created_at(value: str) -> str:
@@ -1923,13 +1923,13 @@ async def cancel_run(
     """Cancel a running or pending run.
 
     - action=interrupt: Stop execution, keep current checkpoint (can be resumed)
-    - action=rollback: Stop execution, revert to pre-run checkpoint state
-    - wait=true: Block until the run fully stops, return 204
-    - wait=false: Return immediately with 202
+    - action=rollback: Ask the worker to restore the pre-run checkpoint
+    - wait=true: Return 204 when completion is observed
+    - wait=false: Return 202 on acceptance
 
-    In multi-worker deployments, a cancel landing on a non-owning worker
-    durably notifies the owner when its lease is live, or takes over and
-    terminalizes the run when that lease has expired.
+    The first accepted action wins. A rollback after an interrupt returns
+    409. A peer unable to observe completion can return 202 even with
+    wait=true. Verify restoration by checking the thread state.
     """
     run_mgr = get_run_manager(request)
     record = await _scoped_run_record(request, run_mgr, thread_id, run_id)
@@ -1937,7 +1937,7 @@ async def cancel_run(
     from app.gateway.agent_conversations import require_run_cancellation
 
     requested_by = await require_run_cancellation(request, record, action=action)
-    outcome = await run_mgr.cancel(run_id, action=action, requested_by=requested_by or get_effective_user_id())
+    outcome = await run_mgr.cancel_with_reason(run_id, action=action, requested_by=requested_by or get_effective_user_id(), expected=record)
 
     # Success paths — the run was cancelled locally, durably requested from
     # a live owner, or taken over from a dead worker.
@@ -1971,7 +1971,7 @@ async def cancel_run(
         await _raise_lease_valid_elsewhere(run_id, run_mgr, record)
 
     # not_cancellable, not_active_locally, unknown
-    raise HTTPException(status_code=409, detail=_cancel_conflict_detail(run_id, record))
+    raise HTTPException(status_code=409, detail=_cancel_conflict_detail(run_id, record, action, outcome))
 
 
 async def _store_only_observer_response(request: Request, bridge: StreamBridge, record: RunRecord) -> StreamingResponse:
@@ -2048,7 +2048,7 @@ async def _stream_existing_run(
         from app.gateway.agent_conversations import require_run_cancellation
 
         requested_by = await require_run_cancellation(request, record, action=action)
-        outcome = await run_mgr.cancel(run_id, action=action, requested_by=requested_by or get_effective_user_id())
+        outcome = await run_mgr.cancel_with_reason(run_id, action=action, requested_by=requested_by or get_effective_user_id(), expected=record)
         if outcome == CancelOutcome.taken_over:
             # The run was on another worker and is now marked ``error`` in the
             # store.  There is no local stream to drain — return immediately so
@@ -2058,7 +2058,7 @@ async def _stream_existing_run(
         if outcome not in (CancelOutcome.cancelled, CancelOutcome.requested):
             if outcome == CancelOutcome.lease_valid_elsewhere:
                 await _raise_lease_valid_elsewhere(run_id, run_mgr, record)
-            raise HTTPException(status_code=409, detail=_cancel_conflict_detail(run_id, record))
+            raise HTTPException(status_code=409, detail=_cancel_conflict_detail(run_id, record, action, outcome))
         if outcome == CancelOutcome.requested and record.store_only and not bridge.supports_cross_process:
             # The request is durable, but this bridge cannot observe the
             # owner's stream. Returning 202 is safer than hanging forever on

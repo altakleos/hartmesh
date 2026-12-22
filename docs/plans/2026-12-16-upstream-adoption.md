@@ -172,7 +172,7 @@ release versions, deployment defaults and merge checks.
     current client controls and defer broader retries until prior actions
     can be reconciled reliably.
 
-15. **Stop incomplete tool calls after an interrupted stream.** [#966](https://github.com/altakleos/hartmesh/pull/966).
+15. **Stop incomplete tool calls after an interrupted stream.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-interrupted-streams).
     Based on `b801afe821966ba1e5f369b2caaa892939801e47`, after [#892](https://github.com/altakleos/hartmesh/pull/892).
     Row 23 advances the checkpoint to `3ed609a87fa26c07fd983de25fa6bb485930a1be`.
     A provider can stop sending data after a complete-looking tool argument.
@@ -193,7 +193,7 @@ release versions, deployment defaults and merge checks.
     Check both ports again at their source commits.
 
 16. **Replan steered work and refuse unreadable files.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-steer-sandbox-reads).
-    Based on `170592323facea7a1e9d0940affa36216a4d7926`, the head of [#966](https://github.com/altakleos/hartmesh/pull/966).
+    Based on `170592323facea7a1e9d0940affa36216a4d7926`, the head of [the row 23 change](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-interrupted-streams).
     Rows 24 through 37 advance the checkpoint to `d4359068ac35dd701c82c07cece1e1cebf0d4fb9`.
     An instruction sent into a running reply replans before the guards check
     the next actions, and discarded delegations give their places back.
@@ -203,11 +203,26 @@ release versions, deployment defaults and merge checks.
     call from `recursion_limit`; keep that count unchanged on later syncs.
     Charge a delegation's usage once to the message that started it. Reading
     a file that is not UTF-8 fails instead of returning damaged text, and a
-    write stops when the existing file cannot be checked. Only the client
-    that started a run cancels it by disconnecting. Accept a Goal verdict
-    followed by prose, but keep its strict validation.
+    write stops when the existing file cannot be checked. A question or card
+    stops subtasks still running and keeps their results. The disconnect rule
+    of row 27 was already present and gained tests. Accept a Goal verdict
+    followed by prose, but keep its strict validation. The `cross-spawn`
+    7.1.1 pin of row 89 came with this change.
     The coordination task list and index, the Cua desktop teardown, the issue
     scorer and the veFaaS changes stay out with rows 25, 31, 34 and 36.
+17. **Pause batches when a provider is down.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-batch-outages).
+    Based on `ad596fb920e220a233afd5f824f423d6b39c7cab`, the head of [the change for rows 24 through 37](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-steer-sandbox-reads).
+    Rows 38 through 60 advance the checkpoint to `c91576fead144d83f80edeeb25538a01bfe60f33`.
+    Three provider outages in a row pause a batch until its owner resumes it.
+    An item waits before its next try and keeps its attempt when the provider
+    failed before any tool ran. Migration 0079 stores the wait. A rollback
+    needs a live run or a durable record, and a waiting client receives only
+    its own run's reply. Edits and retries keep attached images.
+    The code of rows 39, 44 and 57 was already present and was checked again;
+    row 44 adds a paragraph to the guide.
+    The tutorials, shared skill views for batch items, computer-session close
+    handling, linked-issue protection and nightly images stay out with rows
+    41, 46, 55, 58 and 60.
 
 ## Local MCP behavior to preserve on sync
 
@@ -583,7 +598,7 @@ revocation, cancellation and settlement before enabling them.
 | 35 | `8e209dc14` | Adapt | Allow literal bracketed words in ordinary prompts while retaining the existing guard for known incomplete suggestion prompts. The product has no upstream template picker. |
 | 36 | `a00454e09` | Defer | The veFaaS readiness, startup and error changes require its missing provider. Revisit with the provider and its ownership and teardown tests. |
 | 37 | `d4359068a` | Adopt | Use the patched MiniMax preset so reasoning survives tool turns without changing ordinary response whitespace. |
-| 38 | `c94f2c481` | Adapt | Reject rollback without durable acceptance or a live executor. Carry the authorized cancelling actor through both APIs and keep uncertain results distinct. |
+| 38 | `c94f2c481` | Adapt | Reject rollback without durable acceptance or a live executor. Carry the authorized cancelling actor through both APIs and keep uncertain results distinct. An interrupt still stops the local worker when its write fails. |
 | 39 | `ad3a71279` | Adopt | Apply the interrupted tool-call stream guard to DeepSeek-family adapters as well. |
 | 40 | `13d093adf` | Adapt | Return only a run's own checkpoint to wait callers, falling back to status after pruning and rechecking membership before delivery. |
 | 41 | `b30e5019c` | Defer | The tutorials describe the separate upstream Compose stack. Revisit if HartMesh ships the tutorial site or equivalent commands. |
@@ -592,7 +607,7 @@ revocation, cancellation and settlement before enabling them.
 | 44 | `55dea39d9` | Adapt | Check the resolved actor and final runtime name before shared setup. Preserve personal named setup, instance restrictions and internal owner checks. |
 | 45 | `2b864c30e` | Adopt | Center bounded LightRAG excerpts on matching terms while keeping the original head fallback for sparse matches. |
 | 46 | `79448fc35` | Defer | Sharing a pinned lead projection with durable items changes view isolation and teardown. Revisit with row 98 after revocation, ownership and stale-pin recovery are demonstrated for supported providers. |
-| 47 | `8dcc2bf64` | Adapt | Retain unambiguous skill and extension mentions still present after edits and revalidate current access before dispatch. |
+| 47 | `8dcc2bf64` | Adapt | Keep a visible `/skill-name` command on edits and resolve it under current access. The product has no `@` picker, so drop API skill and extension selections that the sender cannot see in the edited text. |
 | 48 | `67251896c` | Adopt | Skip scans for absent run-event rows and empty histories during in-memory deletion. |
 | 49 | `7565dec44` | Adopt | Keep destructive-command detection linear on repeated input without losing existing matches. |
 | 50 | `3e6ccdc56` | Adopt | Keep Feishu mentions from rich-text posts using text or a user identifier. |
@@ -634,7 +649,7 @@ revocation, cancellation and settlement before enabling them.
 | 86 | `591d1af78` | Adapt | Preserve literal text in Markdown table exports and verify the rendered values against the product parser. |
 | 87 | `8a9cb50ba` | Adopt | Strip hidden upload and activation blocks in linear time for memory and workspace search. |
 | 88 | `da57678ad` | Adapt | Validate DingTalk delivery keys and recipient failures without logging bodies. Keep uncertain delivery distinct from confirmed rejection before retry. |
-| 89 | `dfce44edb` | Adopt | Pin cross-spawn 7.1.1 in the product workspace and frozen lockfile, replacing the interim override from row 33. |
+| 89 | `dfce44edb` | Adopt | Pin cross-spawn 7.1.1 in the product workspace and frozen lockfile, brought forward with row 33. |
 | 90 | `872faafee` | Adopt | Report Redis replay gaps for valid cursors even if cleanup races the initial read. |
 | 91 | `d0c0d6875` | Defer | Grant rotation is specific to the deferred coordination worker runtime. Reconsider with live revocation, cancellation and delivery authority integrated into current work execution. |
 | 92 | `6da3fc1f1` | Adopt | Construct inbound attachment clients off the event loop and drain late construction on cancellation. |

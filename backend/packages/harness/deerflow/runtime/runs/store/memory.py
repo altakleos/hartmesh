@@ -12,6 +12,8 @@ from itertools import islice
 from typing import Any
 
 from deerflow.runtime.runs.store.base import (
+    CancelRequest,
+    CancelTarget,
     LeaseRenewal,
     RunIdempotencyConflict,
     RunStore,
@@ -23,6 +25,8 @@ from deerflow.runtime.runs.store.base import (
 
 
 class MemoryRunStore(RunStore):
+    supports_cancel_details = True
+    supports_cancel_attribution = True
     supports_run_inputs = True
     supports_queued_files = True
 
@@ -145,6 +149,7 @@ class MemoryRunStore(RunStore):
             "idempotency_request": copy.deepcopy(idempotency_request),
             # ``put`` is an idempotent snapshot write. Preserve a cancellation
             # request that may have raced a retry of an earlier snapshot.
+            "cancel_actor_kind": existing.get("cancel_actor_kind") if existing else None,
             "cancel_action": existing.get("cancel_action") if existing else None,
             "cancel_requested_at": existing.get("cancel_requested_at") if existing else None,
             "run_inputs": copy.deepcopy(existing.get("run_inputs")) if existing else None,
@@ -287,7 +292,7 @@ class MemoryRunStore(RunStore):
 
     async def start_run(self, run_id) -> bool:
         run = self._runs.get(run_id)
-        if run is None or run["status"] != "pending":
+        if run is None or run["status"] != "pending" or run.get("cancel_action") is not None:
             return False
         run["status"] = "running"
         run["updated_at"] = datetime.now(UTC).isoformat()
@@ -483,19 +488,34 @@ class MemoryRunStore(RunStore):
         return LeaseRenewal(
             renewed=True,
             cancel_action=run.get("cancel_action") if run is not None else None,
+            cancel_actor_kind=run.get("cancel_actor_kind") if run is not None else None,
         )
 
-    async def request_cancel(self, run_id: str, *, action: str) -> str | None:
+    async def request_cancel(
+        self, run_id: str, *, action: str, requested_by: str | None = None, return_details: bool = False, require_live_lease: bool = False, target: CancelTarget | None = None, batch_shutdown: bool = False
+    ) -> str | CancelRequest | None:
         if action not in ("interrupt", "rollback"):
             raise ValueError(f"Unsupported cancellation action: {action}")
+        if batch_shutdown and (action != "interrupt" or requested_by is not None or not require_live_lease or target is None):
+            raise ValueError("Batch shutdown requires an owner-fenced interrupt")
         run = self._runs.get(run_id)
         if run is None or run["status"] not in ("pending", "running"):
             return None
+        if target is not None and not target.matches(run):
+            return None
+        if require_live_lease and (not run.get("owner_worker_id") or not self._live_owner(run, run["owner_worker_id"])):
+            return None
         if run.get("cancel_action") is None:
+            if batch_shutdown and run.get("cancel_requested_at") is None:
+                run["cancel_actor_kind"] = "gateway"
+            elif requested_by is not None and run.get("cancel_requested_at") is None:
+                run["cancel_actor_kind"] = "requester" if requested_by == run.get("user_id") else "manager"
             run["cancel_action"] = action
-            run["cancel_requested_at"] = datetime.now(UTC).isoformat()
-        run["updated_at"] = datetime.now(UTC).isoformat()
-        self._mark_changed(run)
+            run["updated_at"] = datetime.now(UTC).isoformat()
+            run["cancel_requested_at"] = run.get("cancel_requested_at") or run["updated_at"]
+            self._mark_changed(run)
+        if return_details:
+            return CancelRequest(run["cancel_action"], run.get("cancel_actor_kind"))
         return run["cancel_action"]
 
     async def finalize_if_not_cancelled(
@@ -517,6 +537,7 @@ class MemoryRunStore(RunStore):
             return StatusFinalization(
                 finalized=False,
                 cancel_action=run["cancel_action"],
+                cancel_actor_kind=run.get("cancel_actor_kind"),
             )
         if run["status"] not in ("pending", "running"):
             return StatusFinalization(finalized=False)
@@ -538,11 +559,12 @@ class MemoryRunStore(RunStore):
         grace_seconds: int,
         error: str,
         stop_reason: str | None = None,
+        target: CancelTarget | None = None,
     ) -> bool:
         from deerflow.utils.time import is_lease_expired
 
         run = self._runs.get(run_id)
-        if run is None:
+        if run is None or target is not None and not target.matches(run):
             return False
         if run["status"] not in ("pending", "running"):
             return False
@@ -675,6 +697,8 @@ class MemoryRunStore(RunStore):
                         pass
                 if r.get("operation_kind", "run") != "run" and not lease_expired:
                     raise ConflictError(f"Thread {thread_id} has an active checkpoint write")
+                if multitask_strategy == "rollback" and r.get("owner_worker_id") == owner_worker_id and r.get("user_id") != user_id:
+                    raise ConflictError("Only the sender can roll back this run")
                 candidates.append(r)
             # One position covers this atomic set of changes, with ``run_id``
             # ordering ties. The SQL store allocates the same single value for
@@ -687,6 +711,10 @@ class MemoryRunStore(RunStore):
             for r in candidates:
                 r["status"] = "interrupted"
                 r["error"] = "Cancelled by newer run"
+                if r.get("cancel_action") is None:
+                    # Only the original executor can restore its checkpoint.
+                    r["cancel_action"] = multitask_strategy if r.get("owner_worker_id") == owner_worker_id else "interrupt"
+                    r["cancel_requested_at"] = r.get("cancel_requested_at") or now
                 r["owner_worker_id"] = owner_worker_id
                 r["updated_at"] = now
                 r["change_seq"] = change_seq
@@ -711,6 +739,7 @@ class MemoryRunStore(RunStore):
             "idempotency_key": idempotency_key,
             "idempotency_request": copy.deepcopy(idempotency_request),
             "cancel_action": None,
+            "cancel_actor_kind": None,
             "cancel_requested_at": None,
             "created_at": created_at or now,
             "updated_at": now,

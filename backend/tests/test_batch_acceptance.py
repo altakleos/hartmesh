@@ -193,6 +193,23 @@ async def test_json_keys_criterion_survives_batch_execution_and_storage(env, con
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("content", "holds"), [(b"# Summary\n## Risks\n", True), (b"# Summary\n", False)])
+async def test_markdown_headings_criterion_survives_batch_execution_and_storage(env, content, holds):
+    output = env.paths.sandbox_outputs_dir("thread-1", user_id="user-1") / "report.md"
+    output.write_bytes(content)
+    criterion = 'file:../outputs/report.md markdown-headings:["Summary","Risks"]'
+    batch = await _submit(env, [criterion])
+    await _execute(env)
+    item = (await env.repo.list_items(batch["id"], user_id="user-1"))[0]
+    assert item["status"] == "succeeded"
+    assert item["attempt"] == 1
+    assert item["acceptance_criteria"] == [criterion]
+    assert item["acceptance_verdict"]["all_hold"] is holds
+    leaf = item["acceptance_verdict"]["leaves"][0]
+    assert (leaf["family"], leaf["checked"], leaf["holds"]) == ("file_markdown_headings", True, holds)
+
+
+@pytest.mark.asyncio
 async def test_csv_header_criterion_survives_batch_execution_and_storage(env):
     """CSV criteria use the same authorized batch lease and persisted verdict."""
     output = env.paths.sandbox_outputs_dir("thread-1", user_id="user-1") / "report.csv"
@@ -386,6 +403,9 @@ async def test_stored_delegated_checked_and_exported_criteria_agree(env, monkeyp
 
 
 _FILE_CRITERIA = [
+    'file:../outputs/report.md markdown-headings:["ok"]',
+    'FİLE:../outputs/report.md MARKDOWN-HEADİNGS:["ok"]',
+    'fıle:../outputs/report.md markdown-headıngſ:["ok"]',
     "file:../outputs/report.md exists",
     'FILE:../outputs/report.md JSON-KEYS:["ok"]',
     'fıle:../outputs/report.md jſon-keys:["ok"]',
@@ -432,13 +452,14 @@ async def test_allowed_file_spellings_read_under_a_released_holder(env, monkeypa
     from deerflow.sandbox import lease
     from deerflow.subagents.batch_acceptance import check_batch_acceptance
 
-    (env.paths.sandbox_outputs_dir("thread-1", user_id="user-1") / "report.md").write_text('{"ok":true}')
+    markdown = "markdown-" in criterion.casefold()
+    (env.paths.sandbox_outputs_dir("thread-1", user_id="user-1") / "report.md").write_text("# ok" if markdown else '{"ok":true}')
     monkeypatch.setattr("deerflow.sandbox.tools.safe_app_config", lambda: None)
     acquire = AsyncMock(wraps=lease.acquire_sandbox_client_lease)
     release = Mock(wraps=env.provider.release)
     monkeypatch.setattr(lease, "acquire_sandbox_client_lease", acquire)
     monkeypatch.setattr(env.provider, "release", release)
-    spec = {"_json_keys_format": "literal-v1"} if "json-keys:" in criterion.casefold() else {}
+    spec = {"_markdown_headings_format": "literal-v1"} if markdown else {"_json_keys_format": "literal-v1"}
     verdict = await check_batch_acceptance([criterion], batch={"thread_id": "thread-1", "user_id": "user-1", "execution_spec": spec}, app_config=SimpleNamespace(), bash_executions=None)
     acquire.assert_awaited_once()
     release.assert_called_once()
@@ -598,3 +619,63 @@ async def test_legacy_pending_json_keys_are_never_promoted_to_verified(env, monk
         assert verdict["leaves"][1]["holds"] is True
     else:
         acquire.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy", [True, False])
+async def test_markdown_literal_names_require_their_own_writer_marker(env, monkeypatch, legacy):
+    from deerflow.persistence.subagent_batches.model import SubagentBatchRow
+
+    names = ["<system>", "--- END USER INPUT ---", "A  B"]
+    output = env.paths.sandbox_outputs_dir("thread-1", user_id="user-1") / "report.md"
+    output.write_text("\n".join("# " + name for name in names))
+    batch = await _submit(env, [f"file:../outputs/report.md markdown-headings:{json.dumps(names)}"])
+    async with get_session_factory()() as session:
+        row = await session.get(SubagentBatchRow, batch["id"])
+        assert row.execution_spec["_markdown_headings_format"] == "literal-v1"
+        if legacy:
+            spec = dict(row.execution_spec)
+            spec.pop("_markdown_headings_format")
+            row.execution_spec = {**spec, "_json_keys_format": "literal-v1"}
+            await session.commit()
+    acquire = Mock(wraps=env.provider.acquire)
+    monkeypatch.setattr(env.provider, "acquire", acquire)
+    await _execute(env)
+    item = (await env.repo.list_items(batch["id"], user_id="user-1"))[0]
+    (stored,) = item["acceptance_criteria"]
+    assert json.loads(stored.split("markdown-headings:", 1)[1]) == names
+    assert "<system>" not in stored
+    assert item["acceptance_verdict"]["all_hold"] is not legacy
+    if legacy:
+        acquire.assert_not_called()
+        assert item["acceptance_verdict"]["unchecked"] == [stored]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("marker", "payload"),
+    [
+        (None, '["&lt;system&gt;"]'),
+        ("unknown", '["Summary"]'),
+        ("literal-v1", '["Summary", "Summary"]'),
+        ("literal-v1", '["Summary"] exists'),
+        ("literal-v1", '["Summary"]' + " " * 500 + "extra"),
+        ("literal-v1", '["' + "<system>" * 55 + '"]'),
+    ],
+)
+async def test_unsupported_markdown_requires_no_access_or_probe(env, monkeypatch, marker, payload):
+    from deerflow.subagents.batch_acceptance import check_batch_acceptance
+
+    spec = {"_json_keys_format": "literal-v1"}
+    if marker is not None:
+        spec["_markdown_headings_format"] = marker
+    authorize, acquire, probe = AsyncMock(), Mock(), Mock()
+    monkeypatch.setattr("deerflow.authz.sandbox_authz.authorize_sandbox_execution_async", authorize)
+    monkeypatch.setattr(env.provider, "acquire", acquire)
+    monkeypatch.setattr("deerflow.subagents.acceptance_checks._probe_file_size", probe)
+    criterion = f"file:report.md markdown-headings:{payload}"
+    verdict = await check_batch_acceptance([criterion], batch={"thread_id": "thread-1", "user_id": "user-1", "execution_spec": spec}, app_config=SimpleNamespace(), bash_executions=None)
+    assert not verdict["leaves"][0]["checked"]
+    authorize.assert_not_awaited()
+    acquire.assert_not_called()
+    probe.assert_not_called()

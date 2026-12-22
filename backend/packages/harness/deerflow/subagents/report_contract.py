@@ -42,9 +42,12 @@ MAX_CRITERION_CHARS = 500
 # suffixes. Only the writer that normalized the original list can vouch for it.
 JSON_KEYS_FORMAT_KEY = "_json_keys_format"
 JSON_KEYS_FORMAT = "literal-v1"
+# JSON key support predates literal Markdown heading requirements.
+MARKDOWN_HEADINGS_FORMAT_KEY = "_markdown_headings_format"
+MARKDOWN_HEADINGS_FORMAT = "literal-v1"
 
 FILE_NAME_LIST_LEAF_RE = re.compile(
-    r"^file:(?P<path>[^\r\n]+?)\s+(?P<op>json-keys|csv-columns):(?P<payload>[\s\S]*)$",
+    r"^file:(?P<path>[^\r\n]+?)\s+(?P<op>json-keys|csv-columns|markdown-headings):(?P<payload>[\s\S]*)$",
     re.IGNORECASE,
 )
 

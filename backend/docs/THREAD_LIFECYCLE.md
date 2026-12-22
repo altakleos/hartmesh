@@ -45,6 +45,15 @@ An unlinked legacy head uses the bounded chronological lookup. When a linked
 root already contains only the first human message, a branch can copy its
 selected turn without a pre-user checkpoint. Regeneration still requires one.
 
+Regenerate preserves inline images, document blocks and the original caption
+order. Edit and rerun replaces the captions at the first prompt position.
+An unchanged draft is rejected with HTTP 409. The editor compares only the
+editable prompt, excluding document bodies and generated image links.
+Use the saved original text to distinguish an injected upload preamble
+from literal text. Rebuild upload context under current access checks.
+Frame each caption and plaintext document in the model request and restore
+the originals in the journal without modifying the checkpoint.
+
 A branch reserves the child thread and creates its ownership record before
 writing its replay base and head. The gateway checks the child reservation
 before each write, including each step of rollback. If a peer takes over,
@@ -53,6 +62,37 @@ when it detects the loss. If a checkpoint write fails while the gateway still
 holds the reservation, it removes the child checkpoints before removing the
 ownership row. If cleanup stops early, the owner can delete the incomplete
 branch through the regular thread deletion endpoint.
+
+### Stopping a reply
+
+Both `POST /api/threads/{thread_id}/runs/{run_id}/cancel` and the existing run's
+`POST /stream` accept `action=interrupt` or `action=rollback`. The first accepted
+action wins. An interrupt keeps the checkpoint. A rollback asks the executing
+worker to restore the checkpoint from before the run. External actions and files
+can still reflect work already performed. Check the resulting thread state
+before starting work that depends on a rollback.
+
+A member with stop permission may interrupt another person's reply in a shared
+conversation. Only the sender may roll back their message. Assignment replies
+also require the starter or assignment owner to stop them. Both routes check
+current access and bind the request to the selected run. Retries retain the
+original actor.
+
+An interrupt retry on an interrupted run is harmless. A rollback after an
+interrupt returns 409, including when an older row has no recorded rollback.
+With heartbeat enabled, a rollback retry during finalization requires a live
+executor lease. An expired lease can lead to recovery as an error, which cannot
+restore a checkpoint.
+
+A failed database write is retried. If it still fails, the worker running the
+reply stops it anyway for an interrupt. It refuses a rollback with 409, as does
+any worker that cannot confirm a request for a reply running elsewhere. The
+caller then checks the run and thread before retrying.
+
+A 202 response acknowledges a request. With `wait=true`, the cancel route can
+return 204 once it observes completion. The stream route can send the remaining
+events. A peer that cannot observe the worker's stream returns an empty 202
+even when asked to wait.
 
 ### Replay sources
 
@@ -63,6 +103,15 @@ takes precedence over a human message’s earlier run stamp, including after a
 resume. A hidden answer or stamp cannot be replaced by guessing from text.
 An interrupted stream without a checkpointed answer still requires a visible,
 interrupted run in this thread.
+
+The web composer sends a selected skill as a leading `/skill-name` command.
+Editing the text of the latest completed turn keeps that command visible and
+lets the sender remove or change it. The new run resolves the command using
+the current user’s skills, the agent’s allowlist and the current activation
+grant. The replacement inherits uploaded files and quoted-message context.
+An inline `@name` is ordinary text in this editor. A source message’s API
+`skill_references` can be independent of its text, so edit preparation drops
+those selections even when the edited text contains the same name.
 
 Only a lookup scoped to one user can recover a legacy turn by text alone. The
 newest visible run must have succeeded and its stored summary must match the

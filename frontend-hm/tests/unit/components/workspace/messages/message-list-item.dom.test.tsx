@@ -1,6 +1,6 @@
 import type { Message } from "@langchain/langgraph-sdk";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 
 import { MessageListItem } from "@/components/workspace/messages/message-list-item";
 import { I18nContext } from "@/core/i18n/context";
@@ -109,8 +109,6 @@ describe("MessageListItem copy-data derivation guard", () => {
     const message = makeMessage("human");
 
     const view = renderRow(message, { showCopyButton: true });
-    // One memo serves both editing and the toolbar — not one derivation per
-    // consumer.
     expect(copyDataCalls).toHaveBeenCalledTimes(1);
 
     view.rerender(
@@ -126,12 +124,12 @@ describe("MessageListItem copy-data derivation guard", () => {
     expect(copyDataCalls).toHaveBeenCalledTimes(1);
   });
 
-  it("still derives for a human row while loading (editing needs it)", () => {
+  it("skips clipboard formatting while the toolbar is hidden", () => {
     const message = makeMessage("human");
 
     renderRow(message, { showCopyButton: true, isLoading: true });
 
-    expect(copyDataCalls.mock.calls.length).toBeGreaterThan(0);
+    expect(copyDataCalls).toHaveBeenCalledTimes(0);
   });
 });
 
@@ -221,4 +219,42 @@ it("attributes only an employee human row bound to the same current run receipt"
     } as Message),
   );
   expect(authority.read).not.toHaveBeenCalled();
+});
+
+it("edits only captions and rejects an unchanged draft with an inline image", async () => {
+  const message = {
+    ...makeMessage("human"),
+    content: [
+      { type: "text-plain", text: "attachment body" },
+      {
+        type: "text",
+        text: "<current_uploads>example</current_uploads> compare",
+      },
+      { type: "image_url", image_url: { url: "data:image/png;base64,YQ==" } },
+      { type: "input_text", text: "these images" },
+    ],
+  } as unknown as Message;
+  const submit = rs.fn();
+  const view = render(
+    withI18n(
+      <MessageListItem
+        threadId="thread-1"
+        message={message}
+        canEdit
+        editRequest={1}
+        onEditAndRegenerate={submit}
+      />,
+    ),
+  );
+  const box = (await view.findByRole("textbox")) as HTMLTextAreaElement;
+  expect(box.value).toBe(
+    "<current_uploads>example</current_uploads> compare\nthese images",
+  );
+  const button = view.getByRole("button", {
+    name: enUS.common.updateAndRerun,
+  }) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  fireEvent.change(box, { target: { value: "Compare totals" } });
+  fireEvent.click(button);
+  expect(submit).toHaveBeenCalledWith("Compare totals");
 });

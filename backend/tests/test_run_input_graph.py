@@ -1219,6 +1219,70 @@ async def test_an_ordinary_turn_fits_the_default_step_limit(tmp_path, monkeypatc
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("host", ["subagent-limit", "loop-detection", "title"])
+async def test_the_lead_agent_replans_before_its_own_hooks_see_the_old_actions(tmp_path, monkeypatch, host):
+    """The outer admission check would replan too, but only after these hooks counted the old actions."""
+    from deerflow_extension_api import ExtensionData
+
+    from deerflow.agents.lead_agent.agent import build_middlewares
+    from deerflow.agents.middlewares.loop_detection_middleware import LoopDetectionMiddleware
+    from deerflow.agents.middlewares.subagent_limit_middleware import SubagentLimitMiddleware
+    from deerflow.agents.middlewares.title_middleware import TitleMiddleware
+    from deerflow.config.app_config import AppConfig
+    from deerflow.config.paths import Paths
+    from deerflow.config.sandbox_config import SandboxConfig
+    from deerflow.extensions.registry import LoadedExtensions
+
+    monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path))
+    monkeypatch.setattr("deerflow.config.paths._paths", Paths(str(tmp_path)))
+    inputs, saver, control = await _run_controller()
+    seen = {SubagentLimitMiddleware: [], LoopDetectionMiddleware: [], TitleMiddleware: []}
+    monkeypatch.setattr(SubagentLimitMiddleware, "_truncate_task_calls", lambda _self, state, _runtime: seen[SubagentLimitMiddleware].append(state["messages"][-1].id))
+    monkeypatch.setattr(LoopDetectionMiddleware, "_apply", lambda _self, state, _runtime: seen[LoopDetectionMiddleware].append(state["messages"][-1].id))
+
+    async def title(_self, state, **_kwargs):
+        seen[TitleMiddleware].append(state["messages"][-1].id)
+
+    monkeypatch.setattr(TitleMiddleware, "_agenerate_title_result", title)
+
+    @tool
+    async def lookup() -> str:
+        """An action the steer replaces."""
+        pytest.fail("The old action ran")
+
+    class SteeredModel(InputModel):
+        async def _agenerate(self, messages, **kwargs):
+            self.observed.append(messages)
+            if len(self.observed) == 1:
+                await inputs.submit("update", "Do something else", "steer")
+                message = AIMessage(id="obsolete", content="", tool_calls=[{"id": "old", "name": "lookup", "args": {}}])
+            else:
+                message = AIMessage(id="final", content="Done")
+            return ChatResult(generations=[ChatGeneration(message=message)])
+
+    app_config = AppConfig(sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider"))
+    app_config.memory.enabled = False
+    app_config.loop_detection.enabled = host != "title"
+    context = {INPUT_CONTEXT_KEY: control, "thread_id": "thread", "run_id": "run"}
+    stack = build_middlewares(
+        config={"configurable": {"subagent_enabled": host == "subagent-limit"}, "context": context},
+        model_name="offline",
+        app_config=app_config,
+        extensions=LoadedExtensions(app_store=ExtensionData("test")),
+    )
+    active = [kind for kind in seen if any(isinstance(mw, kind) for mw in stack)]
+    assert len(active) == {"subagent-limit": 3, "loop-detection": 2, "title": 1}[host]
+    graph = create_agent(SteeredModel(observed=[]), tools=[lookup], middleware=stack, state_schema=ThreadState, context_schema=dict, checkpointer=saver)
+    try:
+        result = await asyncio.wait_for(graph.ainvoke({"messages": [HumanMessage(content="Look it up")]}, {"configurable": {"thread_id": "thread"}}, context=context), 20)
+        assert result["messages"][-1].id == "final"
+        for kind in active:
+            assert set(seen[kind]) == {"final"}, kind.__name__
+    finally:
+        await control.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("placement", ["standard", "tool_visible"])
 async def test_late_steer_replans_after_extension_before_dispatch(tmp_path, monkeypatch, placement):
     import json

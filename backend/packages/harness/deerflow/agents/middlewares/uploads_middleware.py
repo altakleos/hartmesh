@@ -23,7 +23,7 @@ from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.sandbox.search import is_binary_file
 from deerflow.uploads.manager import is_upload_staging_file
 from deerflow.utils.file_outline import extract_outline_for_file
-from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, message_content_to_text
+from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, get_original_user_content_text
 
 logger = logging.getLogger(__name__)
 
@@ -364,7 +364,7 @@ class UploadsMiddleware(AgentMiddleware[UploadsMiddlewareState]):
                     ORIGINAL_USER_CONTENT_KEY,
                     type(original_user_content).__name__,
                 )
-            additional_kwargs[ORIGINAL_USER_CONTENT_KEY] = message_content_to_text(original_content)
+            additional_kwargs[ORIGINAL_USER_CONTENT_KEY] = get_original_user_content_text(original_content)
         if isinstance(original_content, str):
             updated_content = f"{files_message}\n\n{original_content}"
         elif isinstance(original_content, list):

@@ -62,7 +62,7 @@ from langchain_core.messages import AIMessage
 from langchain_core.runnables.config import var_child_runnable_config
 from langgraph.errors import GraphBubbleUp
 
-from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware, _extract_retry_after_ms, _extract_status_code
+from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware, _extract_error_code, _extract_retry_after_ms, _extract_status_code, _is_transport_error
 from deerflow.agents.middlewares.model_content_compatibility_middleware import PICTURES_LEFT_OUT
 from deerflow.agents.middlewares.model_response import last_ai_message
 from deerflow.config import key_states
@@ -101,6 +101,7 @@ from deerflow.models.response_errors import EmptyModelResponseError
 from deerflow.models.run_findings import RunFindings, findings_for, reading, was_released
 from deerflow.models.unanswered import ModelUnanswered, unanswered_model
 from deerflow.runtime.events.catalog import LLM_STAND_IN_EVENT
+from deerflow.subagents.provider_failures import ProviderFailure, ProviderObservation, classify_provider_failure
 from deerflow.utils.custom_events import aemit_custom_event, emit_custom_event
 from deerflow.utils.messages import is_failure_notice
 
@@ -153,6 +154,9 @@ class _Line:
     # The position last read; the asked entry is -1, so a first read past it shows a place passed over.
     last: int = -2
     asked: str | None = None
+    current_failure: ProviderFailure | None = None
+    asked_failure: ProviderFailure | None = None
+    observation: ProviderObservation | None = None
 
 
 _LINE: ContextVar[_Line | None] = ContextVar("model_switch_line", default=None)
@@ -276,9 +280,15 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
     @contextmanager
     def _switch_call(self, request: ModelRequest, answered: list[tuple[int | None, str | None]], pictures: list[bool]) -> Iterator[None]:
         """What one model call keeps for its hooks, the run's findings pinned while it lasts."""
+        line = _Line()
+        context = getattr(getattr(request, "runtime", None), "context", None)
+        observation = getattr(context, "_provider_observation", None)
+        if isinstance(observation, ProviderObservation):
+            observation.begin_call()
+            line.observation = observation
         tokens = (
             (answer_caption.streamed, answer_caption.streamed.set(None if self._switch_subagent(request) else set())),
-            (_LINE, _LINE.set(_Line())),
+            (_LINE, _LINE.set(line)),
             (_ANSWERED, _ANSWERED.set(answered)),
             (PICTURES_LEFT_OUT, PICTURES_LEFT_OUT.set(pictures)),
             (_LAST_FAILED, _LAST_FAILED.set([])),
@@ -422,17 +432,31 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             detail=text,
             response_message=exc.response_message if isinstance(exc, EmptyModelResponseError) else None,
         )
+        line = _LINE.get()
+        if line and line.observation and isinstance(exc, ModelCallFailed) and cls == "did_not_answer":
+            # If a stand-in rejected the request after the asked model failed,
+            # follow the same precedence as the sentence. An earlier run's
+            # public class alone cannot establish an outage in this attempt.
+            if reason == _REJECTED_BY_STAND_IN:
+                line.observation.failure = line.asked_failure
+            elif exc.deerflow[0]:
+                line.observation.failure = line.current_failure
+            line.observation.fallback = message
         if named:
             # The model the sentence names, for readers that tell it in their own words (a chat app).
             message.additional_kwargs[ERROR_MODEL_KEY] = named
         return message
 
     def _build_error_fallback_message(self, content: str, *, error_type: str, reason: str, detail: str, response_message: AIMessage | None = None) -> AIMessage:
+        circuit_open = reason == "circuit_open"
         if reason not in CLASSES:
             # DeerFlow's own paths, such as an open circuit: the model did not answer.
             reason, content = "did_not_answer", UNANSWERED
         message = super()._build_error_fallback_message(content, error_type=ERROR_TYPE, reason=reason, detail=content, response_message=response_message)
         message.id = f"lc_run--{uuid.uuid4()}"
+        if circuit_open and (line := _LINE.get()) and line.observation:
+            line.observation.fallback = message
+            line.observation.failure = ProviderFailure.OUTAGE
         return message
 
     # --- The product's own ----------------------------------------------------
@@ -468,6 +492,15 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
         if asked:
             # The asked model's own call, its listed provider's; a same_as key is treated like another model.
             findings.asked_failed(row, public_class(failure, deerflow))
+        if (line := _LINE.get()) and line.observation:
+            line.current_failure = classify_provider_failure(
+                reason=deerflow[1],
+                status=failure.status,
+                codes=(failure.code, _extract_error_code(exc)),
+                transport_error=_is_transport_error(exc),
+            )
+            if asked:
+                line.asked_failure = line.current_failure
         left = self._switch_left(findings, position)
         if is_provider_failure(failure):
             told, frames = describe(failure), ""

@@ -145,6 +145,60 @@ def test_empty_selection_preserves_ordinary_and_legacy_paths(catalog, metadata, 
     assert ("skill_usage" in result.additional_kwargs) == text.startswith("/")
 
 
+@pytest.mark.parametrize(
+    ("replacement", "revoke"),
+    [
+        pytest.param("/skill-0 shorten the report", False, id="still-allowed"),
+        pytest.param("/skill-0 shorten the report", True, id="revoked-after-preparation"),
+        pytest.param("shorten the report about @skill-0", False, id="removed-slash-command"),
+    ],
+)
+def test_edited_slash_command_checks_current_activation_grant(catalog, replacement, revoke):
+    from app.gateway.routers.thread_runs import _clean_human_message_for_edit
+    from deerflow.authz.provider import AuthzDecision
+    from deerflow.authz.skill_filter import ResolvedSkillAuthorization
+
+    middleware, _, _ = catalog
+    authorize = Mock(return_value=AuthzDecision(allow=True))
+    middleware._skill_authorization = ResolvedSkillAuthorization(provider=SimpleNamespace(authorize=authorize), principal=None, fail_closed=True)
+    handler = Mock(return_value=AIMessage(content="done"))
+    original_context = {"secrets": {"KEY_0": "first"}}
+    original = request("/skill-0 write a report", {}, original_context)
+    middleware.wrap_model_call(original, handler)
+    assert original_context[ACTIVE_SECRETS_CONTEXT_KEY] == {"KEY_0": "first"}
+
+    edited = _clean_human_message_for_edit(original.messages[0], replacement_id="edited", replacement_text=replacement)
+    authorize.reset_mock()
+    authorize.return_value = AuthzDecision(allow=not revoke)
+    handler = Mock(return_value=AIMessage(content="edited answer"))
+    replay_context = {"secrets": {"KEY_0": "second"}}
+    replay_message = HumanMessage(**edited)
+    replay = ModelRequest(model=object(), messages=[replay_message], state={"messages": [replay_message]}, runtime=SimpleNamespace(context=replay_context))
+    response = middleware.wrap_model_call(replay, handler)
+
+    if not replacement.startswith("/"):
+        authorize.assert_not_called()
+        handler.assert_called_once_with(replay)
+        assert "skill_usage" not in response.additional_kwargs
+        assert ACTIVE_SECRETS_CONTEXT_KEY not in replay_context
+        assert _SLASH_SECRET_SOURCE_KEY not in replay_context
+        return
+
+    assert authorize.called
+    assert all(call.args[0].target == "skill-0" for call in authorize.call_args_list)
+    if revoke:
+        handler.assert_not_called()
+        assert "not available" in response.content
+        assert not response.tool_calls
+        assert "skill_usage" not in response.additional_kwargs
+        assert ACTIVE_SECRETS_CONTEXT_KEY not in replay_context
+        assert _SLASH_SECRET_SOURCE_KEY not in replay_context
+    else:
+        handler.assert_called_once()
+        assert response.additional_kwargs["skill_usage"]["name"] == "skill-0"
+        assert replay_context[ACTIVE_SECRETS_CONTEXT_KEY] == {"KEY_0": "second"}
+
+
 def test_idless_activation_identity_includes_selected_skills():
     key = SkillActivationMiddleware._activation_run_key
     first = HumanMessage(content="same text", additional_kwargs={"skill_references": ["skill-0"]})

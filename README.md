@@ -257,8 +257,10 @@ After a Gateway restart, idle sandbox checks leave recovered chat sandboxes
 available for startup accounting once their previous ownership leases and
 recovery grace periods expire.
 The run API distinguishes a Gateway shutdown from a human Stop. Shutdown records
-its reason before cancelling active runs; a run that finishes during shutdown
-keeps its outcome.
+its reason before cancelling active runs. A run that finishes during shutdown
+keeps its outcome. If shutdown interrupts unfinished checks in a conversation
+job, the Gateway can start one replacement run. A Stop that wins the race
+with shutdown or an interrupted model stream prevents that retry.
 
 Synths and their helpers use the tools authorized for each
 run. Installed or configured middleware keeps its hooks. Its tool declarations
@@ -1871,6 +1873,11 @@ Participants can rename a synth conversation even while the synth is paused.
 The web client sends the title to `PATCH /api/threads/{thread_id}`. The title
 changes for everyone in the conversation. Pins and archive choices are personal.
 
+When you start a run with `/runs/wait`, the response belongs to that run even
+if someone finishes another turn first. If the Gateway cannot verify the run’s
+checkpoint, it returns the run status and error fields. A same-key retry also
+returns status. See the [run API](backend/docs/API.md#create-run).
+
 To continue a thread paused at a static `interrupt_before` or `interrupt_after`
 breakpoint, submit `input: null` (or omit `input`) to its `/runs`, `/runs/wait`,
 or `/runs/stream` endpoint. This continues pending graph work with the source
@@ -2374,8 +2381,12 @@ Scheduled runs, Work assignments and other autonomous runs keep their usual wait
 
 In an ordinary chat, choose **Steer** to send a text update to the current
 task. Active tool calls finish first, and native subagents pause at a safe
-boundary while the main agent handles the update. **Stop current task** keeps
-the Goal. Explicitly replacing the work can clear it.
+boundary while the main agent handles the update. If an update arrives before
+the agent's next actions run, the agent plans again with it. If the agent then
+asks a question or shows a card, running subagents stop. Their results so far
+appear above the question, and updates the model has not read are marked as
+not applied. **Stop current task** keeps the Goal. Explicitly replacing the
+work can clear it.
 
 These controls require a Gateway that stores run inputs. If the connection
 drops during submission, retry the retained draft to reconcile the original
@@ -3324,6 +3335,11 @@ Existing-run SSE joins are observation-only on `GET`: supplying
 `POST`-only and requires the `runs:cancel` permission. Accordingly, the OpenAPI
 contract exposes `action` and `wait` only on `POST`; the `GET` operation exposes
 only its path parameters.
+
+The first accepted stop action wins. If you interrupted a reply, a later
+rollback request returns 409. A 202 means the server accepted a request.
+Check the thread before relying on restored state. Rollback cannot undo
+changes to files or external services. See [cancellation and recovery](docs/guide/api-and-client.md#cancellation-and-recovery).
 
 #### Personal Access Tokens
 
@@ -4710,13 +4726,30 @@ Names containing control tags or input boundaries use JSON escapes in
 the stored list so they still match literally. Keep the criterion within
 500 characters after escaping. A longer file criterion or a path changed
 by control-tag filtering stays unverified. The parser reserves whitespace
-followed by `json-keys:` or `csv-columns:` inside file criteria, so avoid
-these sequences in filenames. A JSON key list can span lines. Keep the
-CSV column list on one line as before. The same read limits apply.
+followed by `json-keys:`, `csv-columns:` or `markdown-headings:` inside file
+criteria, so avoid these sequences in filenames. JSON key and Markdown
+heading lists can span lines. Keep the CSV column list on one line.
 
-Batches queued before this feature keep JSON key requirements unverified.
-Older records may have lost the original spelling. Other checks on those
-items still run. New batches record the name format at submission.
+Use `file:../outputs/report.md markdown-headings:["Executive Summary","Risks"]`
+with `task` or `batch_task` to require Markdown headings. Supply a nonempty JSON
+array of unique, nonempty strings. The check recognizes ATX headings with
+one to six `#` markers, up to three leading spaces, and a space or tab after
+the markers. It trims surrounding spaces, tabs and optional closing markers.
+Names match exactly, including case, internal whitespace and literal inline
+Markdown. Headings can appear at any level and in any order. The check skips
+opening YAML frontmatter, fenced code blocks (including fences in lists)
+and HTML blocks such as comments. It ignores Setext headings and section bodies.
+
+The file must be valid UTF-8, may include a BOM, and must be read completely
+within 50,000 bytes. Missing files, invalid UTF-8 or missing headings return
+`does not hold`. Invalid lists, out-of-scope paths, oversized files, incomplete
+reads and Markdown nesting limits leave headings `UNVERIFIED`. The verdict
+leaves execution status and retry policy unchanged.
+
+Each batch records which literal lists it supports at submission. Older
+batches may have lost the original spelling. A JSON key or Markdown heading
+requirement stays unverified if the batch predates support for that check.
+Other checks still run.
 
 Content-less sub-agent final messages report `No response generated` instead of the literal text `None`. A content-less provider-error fallback reports its structured error detail when available.
 
@@ -4753,6 +4786,11 @@ When a source run fails or hits a hard stop, the Gateway attempts each batch
 cancellation independently. A failed cancellation logs the batch and run IDs.
 
 Ordinary `task` delegation and explicit durable `batch_task` execution share the startup-scoped `subagent_runtime` process capacity. Batch mode keeps large independent item sets in SQL with separate total, live, and running limits, restart recovery, bounded results, and a thread-scoped Web UI panel. The panel pages through bounded previews on demand and opens a selected item’s stored report and captured evidence for review. Citations open the matching saved excerpt without contacting the provider, and an open result refreshes until the item finishes and when the item list observes a later retry. Closed result dialogs do not fetch full details. Bulk stored results remain available through the owner-scoped JSONL export, while internal execution and authorization context never enters owner-facing responses. If the batch worker is later stopped or disabled, threads with persisted batches retain read-only item inspection and JSONL export; execution controls remain disabled until the worker is running again. See `config.example.yaml` and [the implementation contract](docs/plans/2026-08-24-subagent-batch-capacity-implementation.md) for limits and recovery semantics.
+
+When the model provider is down, the items of a durable batch wait and try again
+without using up an attempt. Three outages in a row pause the batch until someone
+chooses **Resume**. Jobs in a synth conversation do not wait or pause this way. See
+[When the model is unavailable](docs/guide/subagents.md#when-the-model-is-unavailable).
 
 Queued requests finish removing their queue entry and returning any transferred
 slot before cancellation propagates. The cleanup waits for the capacity lock
@@ -4794,6 +4832,10 @@ command cannot prove execution cleanup or external side effects stopped.
 Remote background MCP tasks are separate and must be cancelled at their server.
 
 If an item's final lease expires after exhausting the retry budget, the batch reaches a terminal state once all items are terminal: `failed` when none succeeded, or `completed` when at least one succeeded. The item remains `failed` in both cases so partial results stay visible.
+
+During orderly shutdown, a batch worker returns items it has not started
+without spending an attempt. Once execution may have started, the normal
+lease recovery and retry limits apply.
 
 Paused batches also reconcile expired attempts after a worker exits. Retryable items remain queued without starting new work until you explicitly resume the batch; exhausted attempts become failed and can be retried individually.
 

@@ -1889,6 +1889,7 @@ export function createZhCN(product: string): Translations {
     },
 
     subagentBatches: {
+      providerPause: "模型暂时不可用，已导致三次尝试失败。请在模型恢复后继续。",
       jobState: {
         waiting: "正在等待启动。",
         working: "正在此对话中处理。",

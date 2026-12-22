@@ -24,6 +24,8 @@ from sqlalchemy.sql.elements import ColumnElement
 from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunModelAnswerRow, RunRow
 from deerflow.runtime.run_origin import origin_kind_of
 from deerflow.runtime.runs.store.base import (
+    CancelRequest,
+    CancelTarget,
     LeaseRenewal,
     RunIdempotencyConflict,
     RunStore,
@@ -65,6 +67,7 @@ class RunRepository(RunStore):
     supports_terminal_recovery = True
     supports_source_batch_cancellation = True
     supports_cancel_attribution = True
+    supports_cancel_details = True
     supports_output_receipts = True
     supports_output_inventory = True
     supports_event_producer_fencing = True
@@ -818,6 +821,7 @@ class RunRepository(RunStore):
                 .where(
                     RunRow.run_id == run_id,
                     RunRow.status == "pending",
+                    RunRow.cancel_action.is_(None),
                 )
                 .values(status="running", updated_at=datetime.now(UTC), change_seq=change_seq)
             )
@@ -1286,18 +1290,28 @@ class RunRepository(RunStore):
                     lease_expires_at=lease_dt,
                     updated_at=datetime.now(UTC),
                 )
-                .returning(RunRow.run_id, RunRow.cancel_action)
+                .returning(RunRow.run_id, RunRow.cancel_action, RunRow.cancel_actor_kind)
             )
             row = result.first()
             await session.commit()
         if row is None:
             return LeaseRenewal(renewed=False)
-        return LeaseRenewal(renewed=True, cancel_action=row.cancel_action)
+        return LeaseRenewal(renewed=True, cancel_action=row.cancel_action, cancel_actor_kind=row.cancel_actor_kind)
 
-    async def request_cancel(self, run_id: str, *, action: str, execution_fence=None, user_id=None, requested_by: str | None = None) -> str | None:
+    @staticmethod
+    def _cancel_scope(target: CancelTarget | None):
+        if target is None:
+            return ()
+        return (RunRow.operation_kind == "run", RunRow.thread_id == target.thread_id, RunRow.user_id == target.user_id, RunRow.run_incarnation == target.run_incarnation, RunRow.owner_worker_id == target.owner_worker_id)
+
+    async def request_cancel(
+        self, run_id: str, *, action: str, execution_fence=None, user_id=None, requested_by: str | None = None, return_details: bool = False, require_live_lease: bool = False, target: CancelTarget | None = None, batch_shutdown: bool = False
+    ) -> str | CancelRequest | None:
         """Atomically persist the first cancellation action on an active run."""
         if action not in ("interrupt", "rollback"):
             raise ValueError(f"Unsupported cancellation action: {action}")
+        if batch_shutdown and (action != "interrupt" or requested_by is not None or not require_live_lease or target is None):
+            raise ValueError("Batch shutdown requires an owner-fenced interrupt")
         now = datetime.now(UTC)
         async with self._sf() as session:
             change_seq = await self._next_change_seq(session)
@@ -1305,40 +1319,35 @@ class RunRepository(RunStore):
                 from deerflow.persistence.extension_leases.fence import lock_execution_fence
 
                 await lock_execution_fence(session, execution_fence, user_id)
+            conditions = [RunRow.run_id == run_id, RunRow.status.in_(("pending", "running")), *self._cancel_scope(target)]
+            if execution_fence is not None:
+                conditions.append(RunRow.user_id == user_id)
+            if require_live_lease:
+                await self._lock_owned_row(session, run_id)
+                conditions.extend((RunRow.owner_worker_id.is_not(None), self._live_lease_predicate(session)))
             attribution = {}
-            if requested_by is not None:
+            if batch_shutdown or requested_by is not None:
+                actor = "gateway" if batch_shutdown else case((RunRow.user_id == requested_by, "requester"), else_="manager")
                 attribution["cancel_actor_kind"] = case(
-                    (
-                        RunRow.cancel_action.is_(None) & RunRow.cancel_requested_at.is_(None),
-                        case((RunRow.user_id == requested_by, "requester"), else_="manager"),
-                    ),
+                    (RunRow.cancel_requested_at.is_(None), actor),
                     else_=RunRow.cancel_actor_kind,
                 )
+            # A duplicate must not advance the version under a worker's
+            # terminal CAS. Return the original action and actor unchanged.
+            fields = (RunRow.cancel_action, RunRow.cancel_actor_kind)
             result = await session.execute(
                 update(RunRow)
-                .where(
-                    RunRow.run_id == run_id,
-                    *([RunRow.user_id == user_id] if execution_fence is not None else []),
-                    RunRow.status.in_(("pending", "running")),
-                )
-                .values(
-                    cancel_action=case(
-                        (RunRow.cancel_action.is_(None), action),
-                        else_=RunRow.cancel_action,
-                    ),
-                    cancel_requested_at=case(
-                        (RunRow.cancel_requested_at.is_(None), now),
-                        else_=RunRow.cancel_requested_at,
-                    ),
-                    updated_at=now,
-                    change_seq=change_seq,
-                    **attribution,
-                )
-                .returning(RunRow.cancel_action)
+                .where(*conditions, RunRow.cancel_action.is_(None))
+                .values(cancel_action=action, cancel_requested_at=func.coalesce(RunRow.cancel_requested_at, now), updated_at=now, change_seq=change_seq, **attribution)
+                .returning(*fields)
             )
             row = result.first()
+            if row is None:
+                row = (await session.execute(select(*fields).where(*conditions))).first()
             await session.commit()
-        return row.cancel_action if row is not None else None
+        if row is None or row.cancel_action is None:
+            return None
+        return CancelRequest(row.cancel_action, row.cancel_actor_kind) if return_details else row.cancel_action
 
     async def finalize_if_not_cancelled(
         self,
@@ -1384,12 +1393,13 @@ class RunRepository(RunStore):
             cancellation_conditions = [RunRow.run_id == run_id]
             if owner_worker_id is not None:
                 cancellation_conditions.extend([RunRow.owner_worker_id == owner_worker_id, RunRow.status.in_(("pending", "running")), self._live_lease_predicate(session)])
-            current = await session.execute(select(RunRow.cancel_action).where(*cancellation_conditions))
-            cancel_action = current.scalar_one_or_none()
+            current = await session.execute(select(RunRow.cancel_action, RunRow.cancel_actor_kind).where(*cancellation_conditions))
+            cancellation = current.first()
             await session.commit()
             return StatusFinalization(
                 finalized=False,
-                cancel_action=cancel_action,
+                cancel_action=cancellation.cancel_action if cancellation else None,
+                cancel_actor_kind=cancellation.cancel_actor_kind if cancellation else None,
             )
 
     async def merge_owned_metadata(self, run_id: str, metadata: dict[str, Any], *, owner_worker_id: str) -> bool:
@@ -1422,10 +1432,11 @@ class RunRepository(RunStore):
         grace_seconds: int,
         error: str,
         stop_reason: str | None = None,
+        target: CancelTarget | None = None,
     ) -> bool:
         # Scope includes the actual SQL operation, commit response and session
         # exit. Cancellation cannot detach a cursor/commit from its owner.
-        return await await_drained(self._claim_for_takeover_owned(run_id, grace_seconds=grace_seconds, error=error, stop_reason=stop_reason))
+        return await await_drained(self._claim_for_takeover_owned(run_id, grace_seconds=grace_seconds, error=error, stop_reason=stop_reason, target=target))
 
     @staticmethod
     def _failed_capture_kwargs(row: RunRow, *, inventory_reason: str) -> dict[str, Any] | None:
@@ -1455,7 +1466,7 @@ class RunRepository(RunStore):
         except Exception:
             raise OutputEvidenceError() from None
 
-    async def _claim_for_takeover_owned(self, run_id, *, grace_seconds, error, stop_reason):
+    async def _claim_for_takeover_owned(self, run_id, *, grace_seconds, error, stop_reason, target):
         values: dict[str, Any] = {
             "status": "error",
             "producer_state": "revoked",
@@ -1469,7 +1480,7 @@ class RunRepository(RunStore):
             values["stop_reason"] = stop_reason
         async with self._terminal_session() as session:
             values["change_seq"] = await self._next_change_seq(session)
-            row = await session.scalar(select(RunRow).where(RunRow.run_id == run_id).with_for_update())
+            row = await session.scalar(select(RunRow).where(RunRow.run_id == run_id, *self._cancel_scope(target)).with_for_update())
             if row is None or row.status not in {"pending", "running"}:
                 return False
             failed_kwargs = self._failed_capture_kwargs(row, inventory_reason="lease_takeover_not_enumerated")
@@ -1788,6 +1799,12 @@ class RunRepository(RunStore):
                     else:
                         row.status = "interrupted"
                         row.error = "Cancelled by newer run"
+                        if multitask_strategy == "rollback" and row.owner_worker_id == owner_worker_id and row.user_id != user_id:
+                            raise ConflictError("Only the sender can roll back this run")
+                        if row.cancel_action is None:
+                            # A foreign, expired executor cannot restore its checkpoint.
+                            row.cancel_action = multitask_strategy if row.owner_worker_id == owner_worker_id else "interrupt"
+                            row.cancel_requested_at = row.cancel_requested_at or now
                         row.owner_worker_id = owner_worker_id
                     row.updated_at = now
                     row.change_seq = change_seq

@@ -45,6 +45,8 @@ from .output import (
 from .output_inventory import INVENTORY_EVIDENCE_KEY, EventInventoryEvidence, build_unavailable_inventory_evidence, inventory_evidence_from_kwargs, validate_inventory_pair
 from .schemas import EVIDENCE_ORIGINS, DisconnectMode, RunStatus, ThreadOperationKind
 from .store.base import (
+    CancelRequest,
+    CancelTarget,
     EditReplayVisibility,
     RunIdempotencyConflict,
     RunStore,
@@ -337,6 +339,8 @@ class RunRecord:
     error: str | None = None
     model_name: str | None = None
     store_only: bool = False
+    # Process-local, for the creating /wait request only. Never hydrate a pin from a retry.
+    final_checkpoint_id: str | None = field(default=None, kw_only=True)
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     total_tokens: int = 0
@@ -396,6 +400,10 @@ class RunRecord:
     # Carry the guard into the owned terminal write and batch completion hook
     # when the public stop reason must describe a delivery failure.
     source_hard_stop: str | None = field(default=None, repr=False)
+    shutdown_interrupt_pending: bool = field(default=False, repr=False)
+
+    def cancel_target(self) -> CancelTarget:
+        return CancelTarget(self.thread_id, self.user_id, self.run_incarnation, self.owner_worker_id)
 
 
 class RunStartOutcome(StrEnum):
@@ -525,6 +533,7 @@ class RunManager:
         self._capture_records: dict[int, tuple[RunRecord, _CaptureLifetime]] = {}
         self._capture_admissions_sealed = False
         self._capture_shutdown_task: asyncio.Task | None = None
+        self._shutdown_reads: set[asyncio.Task] = set()
 
     def seal_capture_io_admissions(self) -> None:
         """Close new provisional lifetimes without waiting for the SQL lock."""
@@ -875,6 +884,14 @@ class RunManager:
     def _has_final_terminal_ack(self, record: RunRecord) -> bool:
         return not record.rollback_finalization_pending and self._has_terminal_ack(record)
 
+    def wait_checkpoint_id(self, record: RunRecord) -> str | None:
+        """A creator may outlive stream cleanup, but still needs this worker's final ACK."""
+        if record.store_only or record.owner_worker_id != self._worker_id or record.status not in (RunStatus.success, RunStatus.interrupted):
+            return None
+        if not record.terminal_status_persisted or record.terminal_write_unconfirmed or record.terminal_commit_pending or not self._has_final_terminal_ack(record):
+            return None
+        return record.final_checkpoint_id
+
     def terminal_event_status(self, record: RunRecord) -> str | None:
         """Return an attributable final outcome for this local worker only."""
         if self._runs.get(record.run_id) is not record or record.store_only or record.owner_worker_id != self._worker_id or record.status in (RunStatus.pending, RunStatus.running) or not self._has_final_terminal_ack(record):
@@ -953,10 +970,13 @@ class RunManager:
                 if record.terminal_commit_proof is not None and record.terminal_commit_proof.status != RunStatus.interrupted:
                     continue
                 task_active = record.task is not None and not record.task.done()
-                record.rollback_finalization_pending = action == "rollback" and task_active
+                # A peer request can win before the replacement acquires the row.
+                winner = row.get("cancel_action") or action
+                record.cancel_actor_kind = row.get("cancel_actor_kind")
+                record.rollback_finalization_pending = winner == "rollback" and task_active
                 outcome = TerminalCommitProof(RunStatus.interrupted, row.get("error"), row.get("stop_reason"), copy.deepcopy(row.get("goal_verdict")))
                 self._acknowledge_terminal(record, outcome, revision)
-                record.abort_action = action
+                record.abort_action = winner
                 record.abort_event.set()
                 if task_active and not record.finalizing:
                     record.task.cancel()
@@ -2003,6 +2023,7 @@ class RunManager:
                         await self._mark_ownership_lost(record, reason="Run startup authority could not be confirmed.", require_active=False)
                         return RunStartOutcome.cancelled
                     record.abort_action = row["cancel_action"]
+                    record.cancel_actor_kind = row.get("cancel_actor_kind")
                     record.abort_event.set()
             async with self._lock:
                 if not record.abort_event.is_set() and record.status == RunStatus.pending:
@@ -2039,8 +2060,14 @@ class RunManager:
                 except Exception as exc:
                     raise RunStartupError(f"Failed to start run {run_id}: {exc}") from exc
                 if updated is False:
+                    # A peer may have cancelled the pending row before its
+                    # worker started. Preserve that choice on the owner too.
+                    row = await self._read_cancel_row(run_id, record)
                     async with self._run_registry_lock(run_id):
                         if record.status == RunStatus.pending:
+                            if row and row.get("cancel_action") in ("interrupt", "rollback"):
+                                record.abort_action = row["cancel_action"]
+                                record.cancel_actor_kind = row.get("cancel_actor_kind")
                             record.status = RunStatus.interrupted
                             record.terminal_status_persisted = False
                             record.abort_event.set()
@@ -2298,6 +2325,7 @@ class RunManager:
             return None
         if result.cancel_action is not None:
             record.abort_action = result.cancel_action
+            record.cancel_actor_kind = getattr(result, "cancel_actor_kind", None)
             record.abort_event.set()
             return result.cancel_action
         # Rejected CAS is never retried through a weaker status/completion path.
@@ -2479,68 +2507,175 @@ class RunManager:
         await self._persist_model_name(run_id, model_name)
         logger.info("Run %s model_name=%s", run_id, model_name)
 
+    def _uses_durable_cancel(self) -> bool:
+        return self._store is not None and (self.heartbeat_enabled or getattr(self._store, "supports_terminal_recovery", False) is True or getattr(self._store, "supports_cancel_details", False) is True)
+
+    @staticmethod
+    def _interrupted_outcome(action: str, row: Mapping[str, Any]) -> CancelOutcome | RollbackRejection:
+        if action == "rollback":
+            if row.get("cancel_action") != "rollback":
+                return RollbackRejection.not_accepted
+            # The grace period delays takeover. It never extends a worker's
+            # authority, and interrupted rows are never taken over.
+            if not row.get("owner_worker_id") or is_lease_expired(row.get("lease_expires_at"), grace_seconds=0):
+                return RollbackRejection.executor_unavailable
+        return CancelOutcome.requested
+
+    def _local_cancel_outcome(self, action: str, record: RunRecord) -> CancelOutcome | RollbackRejection:
+        if action == "rollback":
+            if record.abort_action != "rollback":
+                return RollbackRejection.not_accepted
+            if record.ownership_lost or (self.heartbeat_enabled and is_lease_expired(record.lease_expires_at, grace_seconds=0)):
+                return RollbackRejection.executor_unavailable
+        return CancelOutcome.cancelled
+
+    async def _owned_cancel_row(self, record: RunRecord) -> Mapping[str, Any] | None:
+        row = await run_capture_io(lambda: self._store.get(record.run_id, user_id=record.user_id))
+        if row and row.get("run_id") == record.run_id and record.owner_worker_id == self.worker_id and record.cancel_target().matches(row):
+            return row
+        return None
+
+    async def _read_cancel_row(self, run_id: str, local: RunRecord | None = None, *, target: CancelTarget | None = None) -> Mapping[str, Any] | None:
+        try:
+            if local is not None:
+                return await self._owned_cancel_row(local)
+            if target is None:
+                return await run_capture_io(lambda: self._store.get(run_id))
+            # A conversation member may stop another sender's reply. Keep
+            # that sender's scope through the write and any reconciliation.
+            row = await run_capture_io(lambda: self._store.get(run_id, user_id=target.user_id))
+            return row if row and row.get("run_id") == run_id and target.matches(row) else None
+        except CaptureIOClosed:
+            raise
+        except Exception as exc:
+            logger.warning("Could not read cancellation for run %s (%s)", run_id, type(exc).__name__)
+        return None
+
+    async def _claim_local_cancel(self, record: RunRecord, action: str) -> tuple[CancelOutcome, CancelRequest | None]:
+        """A legacy owner may still claim interruption if no request won.
+
+        Only the owner-fenced terminal CAS proves the task may be stopped.
+        Its ACK is intermediate for rollback. SQL and capture workers must
+        retain the active row through cleanup and cannot take this shortcut.
+        """
+        if record.ownership_lost or record.abort_event.is_set() or record.task is None or record.task.done() or record.status != RunStatus.running or record.scheduled_goal_cleanup_pending:
+            return CancelOutcome.unknown, None
+        outcome = self._terminal_outcome(record, RunStatus.interrupted)
+
+        async def claim():
+            result = await run_capture_io(lambda: self._store.finalize_if_not_cancelled(record.run_id, status="interrupted", owner_worker_id=self.worker_id))
+            if result.finalized is True and self._runs.get(record.run_id) is record and not record.ownership_lost:
+                record.rollback_finalization_pending = action == "rollback"
+                record.abort_action = action
+                record.abort_event.set()
+                record.finalizing = True
+                record.task.cancel()
+            return result
+
+        try:
+            result = await self._terminal_operation(record, outcome, claim, cas=True)
+        except CaptureIOClosed:
+            raise
+        except Exception as exc:
+            logger.warning("Unconfirmed local interruption for run %s (%s)", record.run_id, type(exc).__name__)
+            return CancelOutcome.unknown, None
+        if result.finalized is True and self._has_terminal_ack(record, outcome):
+            return CancelOutcome.cancelled, None
+        if result.cancel_action is not None:
+            row = await self._read_cancel_row(record.run_id, record)
+            if row and row.get("status") in ("pending", "running") and row.get("cancel_action") == result.cancel_action and not is_lease_expired(row.get("lease_expires_at"), grace_seconds=0):
+                return CancelOutcome.requested, CancelRequest(result.cancel_action, row.get("cancel_actor_kind"))
+        return CancelOutcome.unknown, None
+
     async def _request_durable_cancel(
         self,
         run_id: str,
         *,
         action: str,
         requested_by: str | None = None,
-    ) -> tuple[CancelOutcome, str | None]:
-        """Record cancellation and return the first action that won."""
+        local: RunRecord | None = None,
+        target: CancelTarget | None = None,
+        batch_shutdown: bool = False,
+    ) -> tuple[CancelOutcome | RollbackRejection, CancelRequest | None]:
+        """Return the first action and actor, reconciling a lost write response.
+
+        An interrupt of a run this worker executes is returned even when the
+        store could not record it, so that the caller still stops the worker.
+        """
         if self._store is None:
             return CancelOutcome.unknown, None
-        attribution = {}
+        options = {}
         if requested_by is not None and getattr(self._store, "supports_cancel_attribution", False) is True:
-            attribution["requested_by"] = requested_by
+            options["requested_by"] = requested_by
+        if local is not None:
+            target = local.cancel_target()
+        shutdown = local is not None and local.shutdown_interrupt_pending
+        require_lease = self.heartbeat_enabled and (action == "rollback" or shutdown)
+        if getattr(self._store, "supports_cancel_details", False) is True:
+            # An older subclass can override only the original method.
+            method = inspect.signature(self._store.request_cancel).parameters
+            accepts_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in method.values())
+            if "return_details" in method or accepts_kwargs:
+                options.update(return_details=True, require_live_lease=require_lease, target=target)
+                if batch_shutdown and ("batch_shutdown" in method or accepts_kwargs):
+                    options["batch_shutdown"] = True
+            elif "requested_by" not in method:
+                options.clear()
+        # An old store can serve its original callers, but cannot safely
+        # extend a member's stop authority to a different sender's row.
+        shared = target is not None and requested_by is not None and target.user_id != requested_by
+        if (shared or shutdown) and "target" not in options:
+            return CancelOutcome.unknown, None
+        uncertain = False
+
+        def request():
+            return self._store.request_cancel(run_id, action=action, **options)
+
         try:
-            winning_action = await self._call_store_with_retry(
-                "request_cancel",
-                run_id,
-                lambda: self._store.request_cancel(run_id, action=action, **attribution),
-            )
+            # The first recorded action wins, so repeating the request is safe.
+            # Shutdown has its own deadline and recovery.
+            result = await (run_capture_io(request) if shutdown or batch_shutdown else self._call_store_with_retry("request_cancel", run_id, request))
         except NotImplementedError:
-            # Keep third-party stores that predate durable cancellation on the
-            # old safe behavior instead of pretending the owner was notified.
-            logger.info(
-                "Run store does not support cross-worker cancellation for run %s",
-                run_id,
-            )
             return CancelOutcome.lease_valid_elsewhere, None
         except CaptureIOClosed:
             raise
-        except Exception:
-            logger.warning(
-                "Failed to persist cancellation request for run %s",
-                run_id,
-                exc_info=True,
-            )
-            return CancelOutcome.unknown, None
+        except Exception as exc:
+            logger.warning("Unconfirmed cancellation request for run %s (%s)", run_id, type(exc).__name__)
+            uncertain = True
+        else:
+            if isinstance(result, CancelRequest):
+                return CancelOutcome.requested, result
+            if result in ("interrupt", "rollback"):
+                return CancelOutcome.requested, CancelRequest(result)
 
-        if winning_action is not None:
-            logger.info(
-                "Run %s cancellation requested (requested=%s,winner=%s)",
-                run_id,
-                action,
-                winning_action,
-            )
-            return CancelOutcome.requested, winning_action
-
-        # Completion may have won the race between the caller's read and the
-        # guarded cancellation UPDATE. Re-read so the API reports that precise
-        # terminal result rather than claiming the request was accepted.
+        # An interrupt changes nothing the owning worker cannot do by itself.
+        # A failed write must not keep a reply running after someone stopped it.
+        stops_locally = uncertain and local is not None and action == "interrupt" and not shutdown and not batch_shutdown
+        actor_kind = None if requested_by is None or local is None else "requester" if requested_by == local.user_id else "manager"
         try:
-            fresh = await run_capture_io(lambda: self._store.get(run_id))
+            fresh = await (self._owned_cancel_row(local) if local is not None else self._read_cancel_row(run_id, target=target))
         except CaptureIOClosed:
             raise
-        except Exception:
-            fresh = None
+        except Exception as exc:
+            logger.warning("Could not read cancellation for run %s (%s)", run_id, type(exc).__name__)
+            if stops_locally and not local.ownership_lost:
+                return CancelOutcome.unknown, CancelRequest(action, actor_kind)
+            return CancelOutcome.unknown, None
         if fresh is None:
             return CancelOutcome.unknown, None
+        if fresh.get("status") == "interrupted":
+            return self._interrupted_outcome(action, fresh), None
         if fresh.get("status") not in ("pending", "running"):
             return CancelOutcome.not_cancellable, None
-        # A legacy/partial store implementation may decline the request while
-        # the owner is still live. Preserve the former lease-conflict signal.
-        return CancelOutcome.lease_valid_elsewhere, None
+        if require_lease and (not fresh.get("owner_worker_id") or is_lease_expired(fresh.get("lease_expires_at"), grace_seconds=0)):
+            return RollbackRejection.no_executor, None
+        if fresh.get("cancel_action") in ("interrupt", "rollback"):
+            return CancelOutcome.requested, CancelRequest(fresh["cancel_action"], fresh.get("cancel_actor_kind"))
+        if uncertain and local is not None and requested_by is None and self.heartbeat_enabled and not self._captures_output(local) and getattr(self._store, "supports_terminal_recovery", False) is not True:
+            return await self._claim_local_cancel(local, action)
+        if stops_locally and not local.ownership_lost:
+            return CancelOutcome.unknown, CancelRequest(action, actor_kind)
+        return (CancelOutcome.unknown if uncertain else CancelOutcome.lease_valid_elsewhere), None
 
     async def _request_remote_cancel(
         self,
@@ -2548,13 +2683,12 @@ class RunManager:
         *,
         action: str,
         requested_by: str | None = None,
-    ) -> CancelOutcome:
+        target: CancelTarget,
+    ) -> CancelOutcome | RollbackRejection:
         """Record cancellation for a run whose task belongs to another worker."""
-        outcome, _ = await self._request_durable_cancel(
-            run_id,
-            action=action,
-            requested_by=requested_by,
-        )
+        outcome, winner = await self._request_durable_cancel(run_id, action=action, requested_by=requested_by, target=target)
+        if winner is not None and action == "rollback" and winner.action != action:
+            return RollbackRejection.not_accepted
         return outcome
 
     async def _signal_local_cancel(
@@ -2578,26 +2712,41 @@ class RunManager:
                 record.task.cancel()
         logger.info("Run %s cancellation signalled locally (action=%s)", run_id, action)
 
-    async def _cancel_capture(self, record: RunRecord, *, action: str, requested_by: str | None) -> CancelOutcome:
+    async def _cancel_capture(self, record: RunRecord, *, action: str, requested_by: str | None) -> CancelOutcome | RollbackRejection:
         if type(action) is not str or action not in {"interrupt", "rollback"}:
             raise ValueError("Unsupported cancellation action")
         if record.startup_phase is RunStartupPhase.closed:
             saved = record.prestart_outcome
-            return CancelOutcome.cancelled if saved is not None and saved.confirmed and saved.reason == "cancelled" else CancelOutcome.not_cancellable
+            return self._local_cancel_outcome(action, record) if saved is not None and saved.confirmed and saved.reason == "cancelled" else CancelOutcome.not_cancellable
         if record.terminal_confirmed and record.status.value in TERMINAL_STATUSES:
-            return CancelOutcome.cancelled if record.status is RunStatus.interrupted else CancelOutcome.not_cancellable
+            return self._local_cancel_outcome(action, record) if record.status is RunStatus.interrupted else CancelOutcome.not_cancellable
         with self._capture_control(record):
             return await self._cancel_capture_owned(record, action=action, requested_by=requested_by)
 
-    async def _cancel_capture_owned(self, record: RunRecord, *, action: str, requested_by: str | None) -> CancelOutcome:
-        outcome, winning = await self._request_durable_cancel(record.run_id, action=action, requested_by=requested_by)
-        if outcome not in {CancelOutcome.requested, CancelOutcome.unknown}:
+    async def _cancel_capture_owned(self, record: RunRecord, *, action: str, requested_by: str | None) -> CancelOutcome | RollbackRejection:
+        if action == "rollback" and record.abort_event.is_set() and record.abort_action != action and not record.shutdown_interrupt_pending and not record.ownership_lost:
+            # The worker already stops as an interrupt, perhaps with no record
+            # of it. A stored rollback would claim work that nobody does.
+            return RollbackRejection.not_accepted
+        outcome, winner = await self._request_durable_cancel(record.run_id, action=action, requested_by=requested_by, local=record)
+        if winner is None:
             return outcome
         task_to_cancel = None
         async with self._lock:
             if self._runs.get(record.run_id) is not record:
                 return CancelOutcome.unknown
-            record.abort_action = winning or action
+            if record.abort_event.is_set() and record.startup_phase is not RunStartupPhase.unstarted:
+                # Heartbeat signals the worker without advancing durable status.
+                # During cleanup the same winner is still an accepted request.
+                if record.ownership_lost:
+                    return CancelOutcome.unknown
+                if record.shutdown_interrupt_pending:
+                    return RollbackRejection.not_accepted if action == "rollback" and winner.action != action else CancelOutcome.cancelled
+                if record.abort_action != winner.action:
+                    return CancelOutcome.unknown
+                return self._local_cancel_outcome(action, record)
+            record.abort_action = winner.action
+            record.cancel_actor_kind = winner.actor_kind
             record.abort_event.set()
             unstarted = record.startup_phase is RunStartupPhase.unstarted
             if not unstarted:
@@ -2612,9 +2761,9 @@ class RunManager:
             task_to_cancel.cancel()
         if not unstarted:
             # Missing/done tasks do not establish actual execution cleanup.
-            return CancelOutcome.cancelled
+            return self._local_cancel_outcome(action, record)
         confirmed = await self._close_unstarted_capture(record, PrestartOutcome(RunStatus.interrupted, "cancelled", stop_reason=record.stop_reason))
-        return CancelOutcome.cancelled if confirmed else CancelOutcome.unknown
+        return self._local_cancel_outcome(action, record) if confirmed else CancelOutcome.unknown
 
     async def request_fenced_cancel(self, run_id, *, execution_fence, user_id):
         """Persist cancellation under the extension epoch; the run owner consumes it."""
@@ -2628,14 +2777,22 @@ class RunManager:
         await self._store.request_cancel(run_id, action="interrupt", execution_fence=execution_fence, user_id=user_id)
 
     async def cancel(self, run_id: str, *, action: str = "interrupt", requested_by: str | None = None) -> CancelOutcome:
-        """Cancel under the original local owner or a finite host lifetime."""
+        """Preserve the coarse cancellation outcome for existing callers."""
+        outcome = await self.cancel_with_reason(run_id, action=action, requested_by=requested_by)
+        return CancelOutcome.not_cancellable if isinstance(outcome, RollbackRejection) else outcome
+
+    async def cancel_with_reason(self, run_id: str, *, action: str = "interrupt", requested_by: str | None = None, expected: RunRecord | None = None) -> CancelOutcome | RollbackRejection:
+        """Keep the Gateway's authorized run separate from the actor requesting cancellation."""
+        if expected is not None and (expected.run_id != run_id or expected.operation_kind != ThreadOperationKind.run or expected.evicted):
+            return CancelOutcome.unknown
+        target = expected.cancel_target() if expected is not None else None
         record = self._runs.get(run_id)
         if record is not None and self._capture_lifetime(record) is not None:
-            return await self._cancel_with_local_authority(run_id, action=action, requested_by=requested_by)
+            return await self._cancel_with_local_authority(run_id, action=action, requested_by=requested_by, target=target)
         async with self._maintenance_control():
-            return await self._cancel_with_local_authority(run_id, action=action, requested_by=requested_by)
+            return await self._cancel_with_local_authority(run_id, action=action, requested_by=requested_by, target=target)
 
-    async def _cancel_with_local_authority(self, run_id: str, *, action: str, requested_by: str | None) -> CancelOutcome:
+    async def _cancel_with_local_authority(self, run_id: str, *, action: str, requested_by: str | None, target: CancelTarget | None) -> CancelOutcome | RollbackRejection:
         """Request cancellation of a run.
 
         When the call lands on the owning worker the run is cancelled
@@ -2663,51 +2820,58 @@ class RunManager:
                     reverts to pre-run state.
 
         Returns:
-            A :class:`CancelOutcome` enum describing what happened.
+            The cancellation outcome or the reason rollback is unavailable.
         """
         # ------------------------------------------------------------------
         # Local path — this worker owns the run in-memory.
         # ------------------------------------------------------------------
         async with self._run_registry_lock(run_id):
             captured = self._runs.get(run_id)
+            if captured is not None and target is not None and captured.cancel_target() != target:
+                return CancelOutcome.unknown
         if captured is not None and self._captures_output(captured):
             return await await_drained(self._cancel_capture(captured, action=action, requested_by=requested_by))
-        durable_owner = self._store is not None and (self.heartbeat_enabled or getattr(self._store, "supports_terminal_recovery", False) is True)
+        durable_owner = self._uses_durable_cancel()
         async with self._run_registry_lock(run_id):
             record = self._runs.get(run_id)
+            if record is not captured:
+                return CancelOutcome.unknown
             if record is not None:
                 if record.status == RunStatus.interrupted:
-                    return CancelOutcome.cancelled  # idempotent
+                    return self._local_cancel_outcome(action, record)
                 if record.status not in (RunStatus.pending, RunStatus.running) and not record.scheduled_goal_cleanup_pending and not durable_owner:
                     return CancelOutcome.not_cancellable
 
-        durable_cancel_won = False
+        winner = None
+        requested_action = action
+        accepted = CancelOutcome.cancelled
         if record is not None and durable_owner:
-            outcome, winning_action = await self._request_durable_cancel(
-                run_id,
-                action=action,
-                requested_by=requested_by,
-            )
-            if outcome == CancelOutcome.requested:
-                action = winning_action or action
-                durable_cancel_won = True
-            elif outcome == CancelOutcome.unknown:
-                logger.warning(
-                    "Proceeding with local cancellation for run %s after durable cancel persistence failed",
-                    run_id,
-                )
-            elif outcome != CancelOutcome.lease_valid_elsewhere:
-                return outcome
+            outcome, winner = await self._request_durable_cancel(run_id, action=action, requested_by=requested_by, local=record)
+            if winner is None:
+                if outcome != CancelOutcome.lease_valid_elsewhere or action == "rollback":
+                    return outcome
+            elif action == "rollback" and winner.action != action:
+                # Deliver a prior interrupt to this worker while refusing the
+                # later request to restore a checkpoint.
+                accepted = RollbackRejection.not_accepted
 
         worker_finalizes = False
         async with self._run_registry_lock(run_id):
-            record = self._runs.get(run_id)
+            if self._runs.get(run_id) is not record:
+                return CancelOutcome.unknown
             if record is not None:
+                if record.shutdown_interrupt_pending:
+                    # The provisional shutdown signal has no vote until the
+                    # worker competes for the same first-action slot.
+                    return accepted if winner is not None and not record.ownership_lost else CancelOutcome.unknown
                 if record.status == RunStatus.interrupted or record.abort_event.is_set():
-                    return CancelOutcome.cancelled
+                    return self._local_cancel_outcome(action, record)
                 if record.status not in (RunStatus.pending, RunStatus.running) and not record.scheduled_goal_cleanup_pending:
-                    return CancelOutcome.cancelled if durable_cancel_won else CancelOutcome.not_cancellable
-                if not durable_owner and requested_by is not None:
+                    return accepted if winner is not None else CancelOutcome.not_cancellable
+                if winner is not None:
+                    action = winner.action
+                    record.cancel_actor_kind = winner.actor_kind
+                elif not durable_owner and requested_by is not None:
                     record.cancel_actor_kind = "requester" if requested_by == record.user_id else "manager"
                 record.abort_action = action
                 record.abort_event.set()
@@ -2729,12 +2893,12 @@ class RunManager:
                 # writes; an eager interrupted acknowledgement would race and
                 # overwrite the worker's staged rollback outcome.
                 logger.info("Run %s cancellation signalled; live worker owns terminal settlement (action=%s)", run_id, action)
-                return CancelOutcome.cancelled
+                return accepted
             if record.scheduled_goal_cleanup_pending:
                 # The worker must remove its scheduled goal before releasing
                 # the real durable slot. Abort/request state already records
                 # cancellation; ordinary runs retain immediate persistence.
-                return CancelOutcome.cancelled
+                return accepted
             persisted = await self._persist_status(record, RunStatus.interrupted)
             async with self._run_registry_lock(run_id):
                 if self._runs.get(run_id) is record:
@@ -2759,12 +2923,12 @@ class RunManager:
                     # write from overwriting the takeover, and the store is the
                     # authoritative source for subsequent reads.
                     logger.info("Run %s local cancel superseded by peer takeover", run_id)
-                    return CancelOutcome.taken_over
+                    return RollbackRejection.no_executor if requested_action == "rollback" else CancelOutcome.taken_over
             logger.info("Run %s cancelled (action=%s)", run_id, action)
-            return CancelOutcome.cancelled
+            return accepted
 
-        if durable_cancel_won:
-            return CancelOutcome.cancelled
+        if winner is not None:
+            return accepted
 
         # ------------------------------------------------------------------
         # Non-local path — no in-memory record, must consult the store.
@@ -2776,20 +2940,15 @@ class RunManager:
         if self._store is None:
             return CancelOutcome.unknown
 
-        try:
-            row = await run_capture_io(lambda: self._store.get(run_id))
-        except CaptureIOClosed:
-            raise
-        except Exception:
-            logger.warning("Failed to fetch run %s from store during cancel", run_id, exc_info=True)
+        row = await self._read_cancel_row(run_id, target=target)
+        if row is None or row.get("run_id") != run_id or row.get("operation_kind", "run") != "run":
             return CancelOutcome.unknown
-
-        if row is None:
-            return CancelOutcome.unknown
+        if target is None:
+            target = CancelTarget(row["thread_id"], row.get("user_id"), row.get("run_incarnation"), row.get("owner_worker_id"))
 
         store_status = row.get("status")
         if store_status == "interrupted":
-            return CancelOutcome.requested
+            return self._interrupted_outcome(action, row)
         if store_status not in ("pending", "running"):
             return CancelOutcome.not_cancellable
 
@@ -2797,10 +2956,19 @@ class RunManager:
         lease_expires_at: str | None = row.get("lease_expires_at")
 
         if not is_lease_expired(lease_expires_at, grace_seconds=grace_seconds):
-            return await self._request_remote_cancel(run_id, action=action, requested_by=requested_by)
+            if action == "rollback" and (not row.get("owner_worker_id") or is_lease_expired(lease_expires_at, grace_seconds=0)):
+                return RollbackRejection.no_executor
+            return await self._request_remote_cancel(run_id, action=action, requested_by=requested_by, target=target)
 
         take_over_msg = f"Run reclaimed by worker {self._worker_id}: the owning worker ({row.get('owner_worker_id') or 'unknown'}) stopped renewing its lease and is presumed dead."
         try:
+            scope = {}
+            if getattr(self._store, "supports_cancel_details", False) is True:
+                method = inspect.signature(self._store.claim_for_takeover).parameters
+                if "target" in method or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in method.values()):
+                    scope["target"] = target
+            if requested_by is not None and requested_by != target.user_id and "target" not in scope:
+                return CancelOutcome.unknown
             taken = await self._call_store_with_retry(
                 "claim_for_takeover",
                 run_id,
@@ -2814,12 +2982,13 @@ class RunManager:
                     # SSE/`wait` subscribers that outlive the crashed owner
                     # loop on heartbeats forever (their fallback requires it).
                     stop_reason=ORPHAN_RECOVERY_STOP_REASON,
+                    **scope,
                 ),
             )
         except CaptureIOClosed:
             raise
-        except Exception:
-            logger.warning("Take-over claim for run %s failed with exception", run_id, exc_info=True)
+        except Exception as exc:
+            logger.warning("Take-over claim for run %s failed (%s)", run_id, type(exc).__name__)
             return CancelOutcome.unknown
 
         if taken:
@@ -2836,7 +3005,7 @@ class RunManager:
                 if target is not None:
                     await self._recovery_terminal_publisher.publish(target)
             logger.warning("Run %s taken over by worker %s (action=%s)", run_id, self._worker_id, action)
-            return CancelOutcome.taken_over
+            return RollbackRejection.no_executor if action == "rollback" else CancelOutcome.taken_over
 
         # The conditional UPDATE matched 0 rows. Two causes:
         #   (a) the owner renewed the lease → persist a cancellation request.
@@ -2844,23 +3013,20 @@ class RunManager:
         #       (run finished, or another worker already took it over)
         #       → not_cancellable or taken_over.
         # Re-read to distinguish.
-        try:
-            fresh = await run_capture_io(lambda: self._store.get(run_id))
-        except CaptureIOClosed:
-            raise
-        except Exception:
-            fresh = None
+        fresh = await self._read_cancel_row(run_id, target=target)
         if fresh is None:
             return CancelOutcome.unknown
         fresh_status = fresh.get("status")
         if fresh_status not in ("pending", "running"):
+            if fresh_status == "interrupted":
+                return self._interrupted_outcome(action, fresh)
             if fresh_status == "error":
                 logger.info("Run %s takeover lost to another worker already at error", run_id)
-                return CancelOutcome.taken_over
+                return RollbackRejection.no_executor if action == "rollback" else CancelOutcome.taken_over
             return CancelOutcome.not_cancellable
         # Row is still active — lease was renewed by the owner while the
         # takeover raced. Notify that owner instead of exposing routing as 409.
-        return await self._request_remote_cancel(run_id, action=action, requested_by=requested_by)
+        return await self._request_remote_cancel(run_id, action=action, requested_by=requested_by, target=target)
 
     def _compute_lease_expires_at(self) -> str | None:
         """Return the lease expiry ISO timestamp for a freshly created run.
@@ -3302,6 +3468,9 @@ class RunManager:
 
                 if multitask_strategy in ("interrupt", "rollback") and any(record.operation_kind != ThreadOperationKind.run for record in local_inflight):
                     raise ConflictError(f"Thread {thread_id} has an active checkpoint write")
+
+                if self._store is None and multitask_strategy == "rollback" and any(record.user_id != user_id for record in local_inflight):
+                    raise ConflictError("Only the sender can roll back this run")
 
                 if multitask_strategy == "reject" and local_inflight:
                     raise ConflictError(f"Thread {thread_id} already has an active run")
@@ -4384,6 +4553,7 @@ class RunManager:
                     record.lease_expires_at = new_expiry
                     self._arm_lease_deadline(record)
                     if renewal.cancel_action is not None:
+                        record.cancel_actor_kind = getattr(renewal, "cancel_actor_kind", None)
                         action = renewal.cancel_action if renewal.cancel_action in ("interrupt", "rollback") else "interrupt"
                         # Signal here, before joining any other run's decision.
                         return action
@@ -4535,6 +4705,66 @@ class RunManager:
                     raise CaptureIOCleanupError() from None
                 raise result
 
+    async def resolve_shutdown_interrupt(self, record: RunRecord, *, bound_batch: bool = False) -> None:
+        """Close the read-to-signal gap only once a worker starts cancellation.
+
+        Staged completion must still be able to win while shutdown is reading.
+        Once the worker is actually stopping, compete with any late peer on
+        the same row. An unconfirmed claim cannot attest either cleanup.
+        """
+        if self._runs.get(record.run_id) is not record or record.ownership_lost:
+            return
+        _, winner = await self._request_durable_cancel(record.run_id, action="interrupt", local=record, batch_shutdown=bound_batch)
+        if winner is None:
+            await self._mark_ownership_lost(record, reason="Shutdown cancellation could not be confirmed.", require_active=False)
+            return
+        record.shutdown_interrupt_pending = False
+        record.abort_action = winner.action
+        record.cancel_actor_kind = winner.actor_kind
+        # A peer can win even without an actor ID. A bound job needs positive
+        # evidence of our own claim before shutdown can permit a replacement.
+        shutdown_actor = "gateway" if bound_batch else None
+        if record.stop_reason == GATEWAY_STOP_REASON and (winner.action != "interrupt" or winner.actor_kind != shutdown_actor):
+            record.stop_reason = None
+
+    async def _shutdown_winner(self, record: RunRecord) -> CancelRequest | None:
+        # Captured I/O still belongs to the original finite owner. Shutdown
+        # has sealed admission and cannot open a new maintenance lifetime.
+        with self._capture_control(record):
+            row = await self._owned_cancel_row(record)
+        if row and row.get("cancel_action") in ("interrupt", "rollback"):
+            return CancelRequest(row["cancel_action"], row.get("cancel_actor_kind"))
+        return None
+
+    def _observe_shutdown_read(self, task: asyncio.Task) -> None:
+        self._shutdown_reads.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.warning("Shutdown winner read failed during drain (%s)", type(error).__name__)
+
+    async def _shutdown_winners(self, records: list[RunRecord], deadline: float) -> tuple[dict[str, CancelRequest], set[asyncio.Task]]:
+        """Observe accepted cancels without claiming the slot or blocking completion."""
+        if not records or not self._uses_durable_cancel():
+            return {}, set()
+        reads = {record.run_id: asyncio.create_task(self._shutdown_winner(record)) for record in records}
+        self._shutdown_reads.update(reads.values())
+        for task in reads.values():
+            task.add_done_callback(self._observe_shutdown_read)
+        try:
+            # Reserve at least half the remaining budget for signalling and
+            # persistence. One slow row cannot discard the other winners.
+            done, pending = await asyncio.wait(reads.values(), timeout=max(0.0, deadline - asyncio.get_running_loop().time()) / 2)
+        except BaseException:
+            for task in reads.values():
+                task.cancel()
+            raise
+        for task in pending:
+            task.cancel()
+        winners = {}
+        for run_id, task in reads.items():
+            if task in done and not task.cancelled() and task.exception() is None and (winner := task.result()) is not None:
+                winners[run_id] = winner
+        return winners, pending
+
     async def _shutdown_tasks(self, *, deadline: float, timeout: float) -> None:
         """Cancel and bounded-await all in-flight runs on process shutdown.
 
@@ -4573,34 +4803,34 @@ class RunManager:
         loop = asyncio.get_running_loop()
 
         async with self._lock:
-            inflight = [
-                record
-                for record in self._runs.values()
-                if (record.status in (RunStatus.pending, RunStatus.running) or (record.finalizing and not record.terminal_confirmed) or self._capture_lifetime(record) is not None) and record.task is not None and not record.task.done()
-            ]
-            # Terminal workers still own finalization, including after the
-            # durable commit (hooks, END and journal/sandbox cleanup). Await them
-            # without cancellation so resource teardown cannot overtake a worker
-            # that settles within this drain's budget.
-            finalizing = [record for record in self._runs.values() if record.status not in (RunStatus.pending, RunStatus.running) and record.task is not None and not record.task.done()]
-            finalizing_ids = {record.run_id for record in finalizing}
-            # HartMesh's inflight already keeps captured/finalizing workers; RunRecord
-            # compares by value, so de-duplicate by identity before appending.
-            inflight_identities = {id(record) for record in inflight}
-            finalizing = [record for record in finalizing if id(record) not in inflight_identities]
+            inflight = [record for record in self._runs.values() if record.task is not None and not record.task.done()]
+            unsignalled = [record for record in inflight if record.status in (RunStatus.pending, RunStatus.running) and not record.abort_event.is_set()]
+
+        winners, pending_reads = await self._shutdown_winners(unsignalled, deadline)
+        async with self._lock:
+            # Reclassify after the read. A worker can have staged a terminal
+            # result or finished a failing tail while the lookup awaited I/O.
+            finalizing_ids = set()
             for record in inflight:
-                if record.status not in (RunStatus.pending, RunStatus.running):
-                    # Its graph has ended; drain staged finalization without
-                    # changing its outcome or cancelling an uncertain commit.
+                # A heartbeat may have already cancelled a running worker.
+                # Its sandbox and rollback cleanup still own the active row.
+                cleaning = record.status == RunStatus.running and record.abort_event.is_set() and record.finalizing
+                if record.task.done() or record.status not in (RunStatus.pending, RunStatus.running) or cleaning:
+                    finalizing_ids.add(record.run_id)
                     continue
-                record.abort_action = "interrupt"
-                record.abort_event.set()
-                if record.stop_reason is None:
-                    record.stop_reason = GATEWAY_STOP_REASON
+                if not record.abort_event.is_set():
+                    winner = winners.get(record.run_id)
+                    if winner is not None:
+                        record.abort_action = winner.action
+                        record.cancel_actor_kind = winner.actor_kind
+                    else:
+                        record.abort_action = "interrupt"
+                        record.shutdown_interrupt_pending = self.heartbeat_enabled and getattr(self._store, "supports_cancel_details", False) is True
+                        if record.stop_reason is None:
+                            record.stop_reason = GATEWAY_STOP_REASON
+                    record.abort_event.set()
                 record.task.cancel()  # type: ignore[union-attr]  # filtered above
-                # Status is decided AFTER the drain (below), not here: a run that
-                # completes on its own during the drain must keep its real status.
-            inflight += finalizing
+                # Only a worker that fails to settle needs forced persistence.
 
         await self.stop_heartbeat(timeout=max(0.0, deadline - loop.time()))
 
@@ -4675,6 +4905,12 @@ class RunManager:
         if pending:
             logger.warning("Run drain exceeded %.1fs on shutdown; %d run task(s) still active and may race checkpointer teardown", timeout, len(pending))
         logger.info("Drained %d in-flight run(s) on shutdown (%d settled within %.1fs)", len(inflight), len(inflight) - len(pending), timeout)
+        if pending_reads:
+            # A cancelled read may still own a closing SQL session. Give it
+            # the remaining grace only after workers and terminal writes.
+            _, outstanding = await asyncio.wait(pending_reads, timeout=max(0.0, deadline - loop.time()))
+            if outstanding:
+                logger.warning("%d shutdown winner read(s) still active after the drain budget", len(outstanding))
         await self._drain_orphan_recovery_task(timeout=max(0.0, deadline - loop.time()))
 
 
@@ -4688,6 +4924,14 @@ class CancelOutcome(StrEnum):
     not_cancellable = "not_cancellable"
     not_active_locally = "not_active_locally"
     unknown = "unknown"
+
+
+class RollbackRejection(StrEnum):
+    """A confirmed reason that a rollback request cannot proceed."""
+
+    not_accepted = "not_accepted"
+    executor_unavailable = "executor_unavailable"
+    no_executor = "no_executor"
 
 
 class ConflictError(Exception):

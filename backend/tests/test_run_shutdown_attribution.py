@@ -109,3 +109,37 @@ async def test_human_stop_is_not_attributed_to_gateway_shutdown():
         assert (await store.get(record.run_id)).get("stop_reason") is None
     finally:
         await close_task(record.task)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("local_stop", [False, True])
+async def test_bound_shutdown_distinguishes_anonymous_local_stop_after_signal(local_stop):
+    from deerflow.config.run_ownership_config import RunOwnershipConfig
+
+    store = MemoryRunStore()
+    manager = RunManager(store=store, run_ownership_config=RunOwnershipConfig(heartbeat_enabled=True))
+    record = await manager.create_or_reject("conversation")
+    await manager.try_start(record.run_id)
+    started = asyncio.Event()
+
+    async def worker():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            if local_stop:
+                assert await manager.cancel(record.run_id) == CancelOutcome.cancelled
+            await manager.resolve_shutdown_interrupt(record, bound_batch=True)
+            await manager.set_status(record.run_id, RunStatus.interrupted, stop_reason=record.stop_reason)
+
+    record.task = asyncio.create_task(worker())
+    try:
+        await started.wait()
+        await manager.shutdown(timeout=2)
+        await record.task
+        row = await store.get(record.run_id)
+        expected = (None, None) if local_stop else ("gateway", "gateway_stopped")
+        assert (row["cancel_actor_kind"], row.get("stop_reason")) == expected
+        assert row["cancel_action"] == "interrupt"
+    finally:
+        await close_task(record.task)

@@ -2180,6 +2180,71 @@ async def test_owner_cancel_retry_on_peer_is_accepted():
 
 
 @pytest.mark.anyio
+async def test_peer_rollback_after_owner_interrupt_is_rejected():
+    """A store-only rollback request must not report a durable acceptance that
+    never happened: the run was already cancelled with interrupt."""
+    store = MemoryRunStore()
+    config = _lease_config(heartbeat_enabled=True, lease_seconds=30)
+    owner = _make_manager(store=store, worker_id="worker-a", run_ownership_config=config)
+    peer = _make_manager(store=store, worker_id="worker-b", run_ownership_config=config)
+
+    record = await owner.create_or_reject("thread-1")
+    await owner.set_status(record.run_id, RunStatus.running)
+
+    assert await owner.cancel(record.run_id) == CancelOutcome.cancelled
+    assert await peer.cancel(record.run_id, action="rollback") == CancelOutcome.not_cancellable
+
+    stored = await store.get(record.run_id)
+    assert stored is not None
+    assert stored["status"] == "interrupted"
+    assert stored["cancel_action"] == "interrupt"
+
+
+@pytest.mark.anyio
+async def test_peer_rollback_retry_after_owner_rollback_stays_accepted():
+    """A rollback retry while the owner's rollback is finalizing keeps the
+    idempotent acceptance — the terminal error commit may still be pending."""
+    store = MemoryRunStore()
+    config = _lease_config(heartbeat_enabled=True, lease_seconds=30)
+    owner = _make_manager(store=store, worker_id="worker-a", run_ownership_config=config)
+    peer = _make_manager(store=store, worker_id="worker-b", run_ownership_config=config)
+
+    record = await owner.create_or_reject("thread-1")
+    await owner.set_status(record.run_id, RunStatus.running)
+
+    assert await owner.cancel(record.run_id, action="rollback") == CancelOutcome.cancelled
+    assert await peer.cancel(record.run_id, action="rollback") == CancelOutcome.requested
+
+    stored = await store.get(record.run_id)
+    assert stored is not None
+    assert stored["cancel_action"] == "rollback"
+
+
+@pytest.mark.anyio
+async def test_peer_rollback_on_interrupted_row_without_cancel_action_is_rejected():
+    """Interrupted rows with no recorded cancel action (graceful shutdown,
+    failed durable-write fallback) were not rollback-cancelled; fail closed."""
+    store = MemoryRunStore()
+    valid_lease = (datetime.now(UTC) + timedelta(seconds=60)).isoformat()
+    await store.put(
+        "run-shutdown",
+        thread_id="t1",
+        status="interrupted",
+        created_at=datetime.now(UTC).isoformat(),
+        owner_worker_id="alive-worker",
+        lease_expires_at=valid_lease,
+    )
+
+    manager = _make_manager(store=store, run_ownership_config=_lease_config(heartbeat_enabled=True))
+    assert await manager.cancel("run-shutdown", action="rollback") == CancelOutcome.not_cancellable
+    assert await manager.cancel("run-shutdown") == CancelOutcome.requested
+
+    stored = await store.get("run-shutdown")
+    assert stored is not None
+    assert stored["cancel_action"] is None
+
+
+@pytest.mark.anyio
 async def test_owner_cancel_uses_store_while_terminal_status_is_staged_locally():
     """A staged local terminal status must not bypass the durable cancel CAS."""
     store = MemoryRunStore()
@@ -2983,3 +3048,66 @@ async def test_assembly_evidence_is_refused_after_local_fence():
 
     with pytest.raises(RuntimeError, match="lost lease ownership"):
         await manager.record_assembly_evidence(record.run_id, _evidence(record))
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("race", ["peer_interrupt", "unreadable", "expired"])
+async def test_local_fallback_requires_conclusive_authority_and_no_competing_winner(race, monkeypatch):
+    store = MemoryRunStore()
+    manager = _make_manager(store=store, worker_id="owner", run_ownership_config=_lease_config(heartbeat_enabled=True))
+    record = await manager.create_or_reject("thread")
+    await manager.try_start(record.run_id)
+    record.task = asyncio.create_task(asyncio.Event().wait())
+    original_request, original_get = store.request_cancel, store.get
+    original_finalize = store.finalize_if_not_cancelled
+
+    async def race_read(run_id, **kwargs):
+        if race == "unreadable":
+            raise OSError("unavailable")
+        if race == "expired":
+            store._runs[run_id]["lease_expires_at"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+        return await original_get(run_id, **kwargs)
+
+    async def before_finalize(run_id, **kwargs):
+        assert race == "peer_interrupt"
+        await original_request(run_id, action="interrupt", requested_by="other")
+        return await original_finalize(run_id, **kwargs)
+
+    monkeypatch.setattr(store, "request_cancel", AsyncMock(side_effect=OSError("unconfirmed")))
+    monkeypatch.setattr(store, "get", race_read)
+    monkeypatch.setattr(store, "finalize_if_not_cancelled", before_finalize)
+    try:
+        result = await manager.cancel(record.run_id, action="rollback")
+        row = await original_get(record.run_id)
+        assert record.abort_action != "rollback"
+        if race == "peer_interrupt":
+            assert result == CancelOutcome.not_cancellable
+            assert record.abort_event.is_set() and record.cancel_actor_kind == "manager"
+            assert row["cancel_action"] == "interrupt"
+        else:
+            assert result == (CancelOutcome.unknown if race == "unreadable" else CancelOutcome.not_cancellable)
+            assert not record.abort_event.is_set() and row["status"] == "running"
+    finally:
+        record.task.cancel()
+        await asyncio.gather(record.task, return_exceptions=True)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("expired", [True, False])
+async def test_legacy_peer_cannot_apply_shared_stop_without_the_selected_run_scope(expired):
+    class LegacyStore(MemoryRunStore):
+        async def request_cancel(self, run_id, *, action):
+            return await super().request_cancel(run_id, action=action)
+
+        async def claim_for_takeover(self, run_id, *, grace_seconds, error, stop_reason=None):
+            return await super().claim_for_takeover(run_id, grace_seconds=grace_seconds, error=error, stop_reason=stop_reason)
+
+    store = LegacyStore()
+    manager = _make_manager(store=store, worker_id="peer", run_ownership_config=_lease_config(heartbeat_enabled=True))
+    lease = (datetime.now(UTC) + timedelta(seconds=-90 if expired else 90)).isoformat()
+    await store.put("reply", thread_id="shared", user_id="sender", owner_worker_id="worker", lease_expires_at=lease)
+    reply = await manager.get("reply", user_id="sender")
+    outcome = await manager.cancel_with_reason("reply", requested_by="member", expected=reply)
+    saved = await store.get("reply", user_id="sender")
+    assert saved["status"] == "pending" and saved["cancel_action"] is None
+    assert outcome == CancelOutcome.unknown

@@ -38,7 +38,8 @@ actions remain visible beside the compact sidebar on narrow screens.
 Screen readers announce the main chat button as **Send** when composing a
 message and **Stop current task** while a response is streaming, in the
 workspace language. Use the separate **Send update** button to queue or steer
-a running task when those controls are available.
+a running task when those controls are available. If an update arrives before
+the agent's next actions run, the agent plans again with it.
 
 If a chat cannot reconnect to a running task's live output, it keeps checking
 the task's status. When the task ends, the chat stops showing it as running and

@@ -1,24 +1,29 @@
 import asyncio
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from test_batch_dependencies import repo as _batch_repository
+from sqlalchemy import event
+from sqlalchemy.orm import Session
+from support.subagent_batches import batch_repository as batch_repository
+from support.subagent_batches import create_batch, finalize_item, item_state
 from test_failed_model_call_privacy import real_executor as _real_executor
 
 from deerflow.config.subagent_batches_config import SubagentBatchesConfig
 from deerflow.config.subagent_runtime_config import SubagentRuntimeConfig
 from deerflow.mcp_scope import THREAD_INCARNATION_CONTEXT_KEY
+from deerflow.persistence.engine import get_session_factory
 from deerflow.subagents import batch_service as service_module
 from deerflow.subagents.batch_runtime import BatchSubmitRequest
 from deerflow.subagents.batch_service import SubagentBatchService
 from deerflow.subagents.capacity import SubagentExecutionCapacity
+from deerflow.subagents.provider_failures import ProviderFailure
 from deerflow.utils import assembly_io
 
-batch_repository = _batch_repository
 real_executor = _real_executor
 _MISSING = object()
 
@@ -563,13 +568,31 @@ async def test_execute_item_polls_completion_without_waiting_for_lease_renewal(m
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stop_reason", [None, "model_stream_interrupted"])
-async def test_failed_finalize_keeps_the_attempts_token_usage(monkeypatch, stop_reason) -> None:
+@pytest.mark.parametrize(
+    ("stop_reason", "failure", "before_tools", "drained", "expected", "may_wait"),
+    [
+        (None, None, False, False, None, False),
+        ("model_stream_interrupted", None, False, False, None, False),
+        (None, ProviderFailure.OUTAGE, True, True, "outage", True),
+        (None, ProviderFailure.RATE_LIMIT, True, True, "rate_limit", True),
+        (None, ProviderFailure.OUTAGE, False, True, "outage", False),
+        (None, ProviderFailure.OUTAGE, True, False, "outage", False),
+        (None, ProviderFailure.OUTAGE, "true", True, "outage", False),
+        ("model_stream_interrupted", ProviderFailure.OUTAGE, True, True, None, False),
+        (None, "outage", True, True, None, False),
+    ],
+)
+async def test_failed_finalize_keeps_the_attempts_token_usage(monkeypatch, stop_reason, failure, before_tools, drained, expected, may_wait) -> None:
+    done = asyncio.Event()
+    done.set()
     result = SimpleNamespace(
-        status=FakeStatus.COMPLETED,
-        result="done",
-        error=None,
+        status=FakeStatus.FAILED if failure else FakeStatus.COMPLETED,
+        result=None if failure else "done",
+        error="provider details" if failure else None,
         stop_reason=stop_reason,
+        provider_failure=failure,
+        before_tool_dispatch=before_tools,
+        execution_done_event=done if drained else None,
         token_usage_records=[{"input_tokens": 30, "output_tokens": 15, "total_tokens": 45}],
     )
 
@@ -630,6 +653,12 @@ async def test_failed_finalize_keeps_the_attempts_token_usage(monkeypatch, stop_
     await asyncio.wait_for(asyncio.gather(*list(service._executions.values())), timeout=1)
 
     assert len(repository.calls) == 2
+    for attempt in repository.calls:
+        assert attempt.get("provider_failure") == expected
+        assert attempt.get("before_tool_dispatch", False) is may_wait
+        if expected:
+            assert "provider details" not in attempt["error"]
+            assert "commit rolled back" not in attempt["error"]
     retry = repository.calls[1]
     if stop_reason:
         assert retry == repository.calls[0]
@@ -1429,6 +1458,548 @@ def test_usage_keeps_each_models_tokens_and_cache_hits() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["item", "continuation"])
+async def test_stop_drains_work_registered_after_initial_snapshot(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    poller_entered = asyncio.Event()
+    late_entered = asyncio.Event()
+    late_cancelled = asyncio.Event()
+    release_late = asyncio.Event()
+    requested: list[str] = []
+
+    service = SubagentBatchService(
+        repository=SimpleNamespace(),
+        config=SubagentBatchesConfig(),
+        runtime_config=SubagentRuntimeConfig(),
+    )
+
+    async def late_work() -> None:
+        late_entered.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            late_cancelled.set()
+            await release_late.wait()
+            raise
+
+    late_task: asyncio.Task[None] | None = None
+
+    async def poller_spawning_during_cancel() -> None:
+        nonlocal late_task
+        poller_entered.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            late_task = asyncio.create_task(late_work())
+            if kind == "item":
+                service._executions["late-item"] = late_task
+                service._execution_ids["late-item"] = "late-exec"
+            else:
+                service._continuations["late-batch"] = late_task
+            await asyncio.wait_for(late_entered.wait(), timeout=1)
+            raise
+
+    monkeypatch.setattr(service, "_run", poller_spawning_during_cancel)
+    monkeypatch.setattr(service_module, "request_cancel_background_task", requested.append)
+
+    await service.start()
+    await asyncio.wait_for(poller_entered.wait(), timeout=1)
+
+    stop_task = asyncio.create_task(service.stop())
+    try:
+        await asyncio.wait_for(late_cancelled.wait(), timeout=1)
+        assert not stop_task.done()
+        assert requested == (["late-exec"] if kind == "item" else [])
+    finally:
+        release_late.set()
+        if late_task is not None and not late_cancelled.is_set():
+            late_task.cancel()
+        if late_task is not None:
+            await asyncio.wait_for(asyncio.gather(late_task, return_exceptions=True), timeout=2)
+        await asyncio.wait_for(stop_task, timeout=2)
+
+    assert late_task is not None and late_task.cancelled()
+    assert service._executions == {}
+    assert service._execution_ids == {}
+    assert service._continuations == {}
+
+
+@pytest.mark.asyncio
+async def test_check_acceptance_with_lease_drains_check_across_repeated_cancellation(monkeypatch: pytest.MonkeyPatch) -> None:
+    started = asyncio.Event()
+    draining = asyncio.Event()
+    release_drain = asyncio.Event()
+    drained = asyncio.Event()
+
+    async def slow_draining_check(*_args, **_kwargs):
+        started.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            draining.set()
+            await release_drain.wait()
+            drained.set()
+            raise
+
+    class _ValidLease:
+        valid = True
+
+        async def renew(self) -> bool:
+            return True
+
+    service = SubagentBatchService(
+        repository=SimpleNamespace(),
+        config=SubagentBatchesConfig(lease_seconds=30),
+        runtime_config=SubagentRuntimeConfig(),
+        app_config=SimpleNamespace(),
+    )
+    monkeypatch.setattr(service_module, "check_batch_acceptance", slow_draining_check)
+
+    item = {"acceptance_criteria": ["file:../outputs/report.md exists"], "batch": {"id": "b1", "thread_id": "t1", "user_id": "u1"}}
+    runner = asyncio.create_task(
+        service._check_acceptance_with_lease(item, SimpleNamespace(bash_executions=None), SimpleNamespace(), _ValidLease())  # type: ignore[arg-type]
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        runner.cancel()
+        await asyncio.wait_for(draining.wait(), timeout=1)
+        runner.cancel()
+        await asyncio.sleep(0)
+        assert not runner.done(), "acceptance check returned before sandbox offload finished draining"
+        assert not drained.is_set()
+    finally:
+        release_drain.set()
+        if not runner.cancelling() and not runner.done():
+            runner.cancel()
+        await asyncio.wait_for(asyncio.gather(runner, return_exceptions=True), timeout=1)
+    assert runner.cancelled()
+    assert drained.is_set()
+
+
+@pytest.mark.asyncio
+async def test_run_once_does_not_spawn_continuations_when_stop_starts_during_claim(monkeypatch: pytest.MonkeyPatch) -> None:
+    claim_entered = asyncio.Event()
+    release_claim = asyncio.Event()
+    spawned: list[str] = []
+    claim_items_called = False
+
+    class _SlowContinuationClaimRepo:
+        async def claim_continuations(self, **_kwargs):
+            claim_entered.set()
+            await release_claim.wait()
+            return [{"id": "late-batch", "user_id": "user-1"}]
+
+        async def claim_items(self, **_kwargs):
+            nonlocal claim_items_called
+            claim_items_called = True
+            return []
+
+    async def fake_dispatch(_batch):
+        return {"status": "dispatched"}
+
+    service = SubagentBatchService(
+        repository=_SlowContinuationClaimRepo(),
+        config=SubagentBatchesConfig(),
+        runtime_config=SubagentRuntimeConfig(max_running=2),
+        dispatch_continuation=fake_dispatch,
+    )
+
+    async def fake_continue(batch, owner):
+        spawned.append(batch["id"])
+
+    monkeypatch.setattr(service, "_continue_batch", fake_continue)
+
+    poll_task = asyncio.create_task(service.run_once(now=service_module.datetime.now(service_module.UTC)))
+    await asyncio.wait_for(claim_entered.wait(), timeout=1)
+
+    stop_task = asyncio.create_task(service.stop())
+    await asyncio.sleep(0)
+    release_claim.set()
+
+    await asyncio.wait_for(poll_task, timeout=1)
+    await asyncio.wait_for(stop_task, timeout=1)
+    await asyncio.sleep(0)
+
+    assert spawned == []
+    assert claim_items_called is False
+    assert service._continuations == {}
+
+
+async def _assert_unstarted_item_requeued(repo, *, now: datetime) -> None:
+    # A shutdown before launch must return the lease and leave the only attempt available.
+    (item,) = await repo.list_items("batch-1", user_id="user-1")
+    state = await item_state(get_session_factory(), item["id"])
+    assert state["status"] == "queued"
+    assert state["attempt"] == 0
+    assert state["lease_owner"] is None
+    assert state["lease_expires_at"] is None
+
+    (reclaimed,) = await repo.claim_items(now=now + timedelta(seconds=60), lease_owner="worker-2", lease_seconds=30, limit=1)
+    assert reclaimed["id"] == item["id"]
+    assert reclaimed["attempt"] == 1
+
+
+@pytest.fixture
+def recorded_launches(monkeypatch):
+    launched: list[str] = []
+
+    class RecordingExecutor:
+        def __init__(self, **_kwargs):
+            pass
+
+        def execute_async(self, _prompt, *, task_id):
+            launched.append(task_id)
+            pytest.fail("executor launched after shutdown")
+
+    async def fake_run_assembly(fn, *args, **kwargs):
+        return [] if fn.__name__ == "get_available_tools" else None
+
+    monkeypatch.setattr(service_module, "run_assembly", fake_run_assembly)
+    monkeypatch.setattr(service_module, "SubagentExecutor", RecordingExecutor)
+    return launched
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch_repository", ["sqlite"], indirect=True)
+async def test_execute_leased_item_shutdown_fence_requeues_unstarted_sqlite_claim(batch_repository, recorded_launches) -> None:
+    repo = batch_repository
+    await create_batch(repo, count=1, max_live=1, max_running=1, max_attempts=1)
+    t0 = datetime.now(UTC)
+    claimed = await repo.claim_items(now=t0, lease_owner="worker-1", lease_seconds=30, limit=1)
+    assert len(claimed) == 1
+    item = claimed[0]
+
+    class _StopDuringRenewLease:
+        owner = "worker-1"
+        valid = True
+        owner_refused = False
+
+        def __init__(self, svc: SubagentBatchService) -> None:
+            self._svc = svc
+
+        async def renew(self) -> bool:
+            self._svc._stop.set()
+            return True
+
+    service = SubagentBatchService(
+        repository=repo,
+        config=SubagentBatchesConfig(lease_seconds=30),
+        runtime_config=SubagentRuntimeConfig(),
+        app_config=SimpleNamespace(models=[SimpleNamespace(name="test-model")]),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await service._execute_leased_item(item, _StopDuringRenewLease(service))  # type: ignore[arg-type]
+
+    assert recorded_launches == []
+    await _assert_unstarted_item_requeued(repo, now=t0)
+
+
+async def _stop_poller_after_claim_commit(service: SubagentBatchService) -> None:
+    # Trigger poller cancellation before the committed claim returns to run_once.
+    stop_task: asyncio.Task[None] | None = None
+    stop_scheduled = asyncio.Event()
+
+    def on_after_commit(_session) -> None:
+        nonlocal stop_task
+        if stop_task is None:
+            stop_task = asyncio.create_task(service.stop())
+            stop_scheduled.set()
+
+    event.listen(Session, "after_commit", on_after_commit)
+    try:
+        await service.start()
+        await asyncio.wait_for(stop_scheduled.wait(), timeout=2)
+        assert stop_task is not None
+        await asyncio.wait_for(stop_task, timeout=2)
+    finally:
+        event.remove(Session, "after_commit", on_after_commit)
+        if stop_task is None or not stop_task.done():
+            await asyncio.wait_for(service.stop(), timeout=2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch_repository", ["sqlite"], indirect=True)
+async def test_start_stop_after_commit_requeues_unstarted_sqlite_claims_preserving_attempt_budget(batch_repository, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = batch_repository
+    await create_batch(repo, count=1, max_live=1, max_running=1, max_attempts=1)
+    spawned: list[str] = []
+    service = SubagentBatchService(
+        repository=repo,
+        config=SubagentBatchesConfig(lease_seconds=30, poll_interval_seconds=60),
+        runtime_config=SubagentRuntimeConfig(max_running=1),
+    )
+
+    async def fake_execute(item, *, lease_owner):
+        spawned.append(item["id"])
+
+    monkeypatch.setattr(service, "_execute_item", fake_execute)
+
+    await _stop_poller_after_claim_commit(service)
+    assert spawned == []
+    assert service._executions == {}
+    await _assert_unstarted_item_requeued(repo, now=datetime.now(UTC))
+
+
+@pytest.mark.asyncio
+async def test_stop_before_first_item_turn_preserves_attempt(batch_repository) -> None:
+    await create_batch(batch_repository, count=1, max_live=1, max_running=1, max_attempts=1)
+    service = SubagentBatchService(repository=batch_repository, config=SubagentBatchesConfig(lease_seconds=30), runtime_config=SubagentRuntimeConfig())
+    service._execute_item = AsyncMock(wraps=service._execute_item)
+    now = datetime.now(UTC)
+    await service.run_once(now=now)
+    # Stop in this turn. Scheduling stop() separately would let the item start.
+    await service.stop()
+    service._execute_item.assert_called_once()
+    service._execute_item.assert_not_awaited()
+    await _assert_unstarted_item_requeued(batch_repository, now=now)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch_repository", ["sqlite"], indirect=True)
+async def test_start_stop_after_commit_releases_unstarted_sqlite_continuation(batch_repository) -> None:
+    repo = batch_repository
+    dispatched: list[str] = []
+    await create_batch(
+        repo,
+        count=1,
+        max_live=1,
+        max_running=1,
+        max_attempts=1,
+        continuation={"mode": "auto"},
+    )
+    claimed = await repo.claim_items(now=datetime.now(UTC), lease_owner="worker-0", lease_seconds=30, limit=1)
+    assert len(claimed) == 1
+    assert await finalize_item(repo, claimed[0]["id"], owner="worker-0", succeeded=True)
+
+    async def fake_dispatch(batch):
+        dispatched.append(batch["id"])
+        return {"status": "dispatched"}
+
+    service = SubagentBatchService(
+        repository=repo,
+        config=SubagentBatchesConfig(lease_seconds=30, poll_interval_seconds=60),
+        runtime_config=SubagentRuntimeConfig(max_running=1),
+        dispatch_continuation=fake_dispatch,
+    )
+
+    await _stop_poller_after_claim_commit(service)
+    assert dispatched == []
+    assert service._continuations == {}
+    batch = await repo.get_batch("batch-1", user_id="user-1")
+    assert batch is not None
+    assert batch["continuation_status"] == "pending"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch_repository", ["sqlite"], indirect=True)
+async def test_stop_drains_direct_run_once_claim_and_fences_stale_pass_across_restart(batch_repository, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = batch_repository
+    await create_batch(repo, count=1, max_live=1, max_running=1, max_attempts=1)
+
+    claim_committed = asyncio.Event()
+    release_claim = asyncio.Event()
+    real_claim_items = repo.claim_items
+    spawned: list[str] = []
+
+    async def slow_claim_items(**kwargs):
+        claimed = await real_claim_items(**kwargs)
+        claim_committed.set()
+        await release_claim.wait()
+        return claimed
+
+    monkeypatch.setattr(repo, "claim_items", slow_claim_items)
+
+    service = SubagentBatchService(
+        repository=repo,
+        config=SubagentBatchesConfig(lease_seconds=30, poll_interval_seconds=60),
+        runtime_config=SubagentRuntimeConfig(max_running=1),
+    )
+
+    async def fake_execute(item, *, lease_owner):
+        spawned.append(item["id"])
+
+    monkeypatch.setattr(service, "_execute_item", fake_execute)
+
+    t0 = datetime.now(UTC)
+    poll_task = asyncio.create_task(service.run_once(now=t0))
+    stop_task = None
+    try:
+        await asyncio.wait_for(claim_committed.wait(), timeout=2)
+        stop_task = asyncio.create_task(service.stop())
+        await asyncio.wait_for(service._stop.wait(), timeout=2)
+        # Allow a cleanup that ignored the direct pass to finish before checking restart.
+        await asyncio.sleep(0)
+        assert not stop_task.done(), "stop() returned while direct run_once() claim was still active"
+        with pytest.raises(RuntimeError, match="before stop completes"):
+            await service.start()
+    finally:
+        release_claim.set()
+        await asyncio.wait_for(poll_task, timeout=2)
+        if stop_task is not None:
+            await asyncio.wait_for(stop_task, timeout=2)
+
+    assert spawned == []
+    assert service._executions == {}
+
+    await _assert_unstarted_item_requeued(repo, now=t0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch_repository", ["sqlite"], indirect=True)
+@pytest.mark.parametrize("block_on_call", [1, 2], ids=["lease_aenter", "prelaunch_renew"])
+async def test_stop_while_prelaunch_lease_renew_blocked_requeues_unstarted_sqlite_claim(
+    block_on_call: int,
+    batch_repository,
+    recorded_launches,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = batch_repository
+    await create_batch(repo, count=1, max_live=1, max_running=1, max_attempts=1)
+    t0 = datetime.now(UTC)
+    claimed = await repo.claim_items(now=t0, lease_owner="worker-1", lease_seconds=30, limit=1)
+    assert len(claimed) == 1
+    item = claimed[0]
+
+    renew_entered = asyncio.Event()
+    renew_calls = 0
+    real_renew = repo.renew_item_lease
+
+    async def blocking_renew_item_lease(*args, **kwargs):
+        nonlocal renew_calls
+        renew_calls += 1
+        if renew_calls == block_on_call:
+            renew_entered.set()
+            await asyncio.Future()
+        return await real_renew(*args, **kwargs)
+
+    monkeypatch.setattr(repo, "renew_item_lease", blocking_renew_item_lease)
+
+    service = SubagentBatchService(
+        repository=repo,
+        config=SubagentBatchesConfig(lease_seconds=30),
+        runtime_config=SubagentRuntimeConfig(),
+        app_config=SimpleNamespace(models=[SimpleNamespace(name="test-model")]),
+    )
+
+    item_task = asyncio.create_task(service._execute_item(item, lease_owner="worker-1"))
+    service._executions[item["id"]] = item_task
+
+    try:
+        await asyncio.wait_for(renew_entered.wait(), timeout=2)
+    finally:
+        await asyncio.wait_for(service.stop(), timeout=2)
+
+    assert item_task.done()
+    assert recorded_launches == []
+
+    await _assert_unstarted_item_requeued(repo, now=t0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["refusal", "admission"])
+async def test_shutdown_never_returns_a_refused_or_uncertain_claim(monkeypatch, stage):
+    # A refusal awaiting persistence and a launch with no returned ID are
+    # both outside the window where the worker may undo its claim.
+    registry = _Registry()
+    service, finalized = _running_item_service(monkeypatch, registry, mark_item_running=AsyncMock())
+    service._repository.requeue_item_after_admission_failure = AsyncMock()
+    if stage == "refusal":
+        service._owner_access = AsyncMock(return_value=False)
+        service._cancel_for_owner = AsyncMock(side_effect=asyncio.CancelledError)
+    else:
+
+        def launch(*args, **kwargs):
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(service_module.SubagentExecutor, "execute_async", launch)
+    await service.run_once(now=datetime.now(UTC))
+    (task,) = service._executions.values()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await service.stop()
+    if stage == "refusal":
+        service._cancel_for_owner.assert_awaited_once()
+    service._repository.requeue_item_after_admission_failure.assert_not_awaited()
+    assert finalized.kwargs is None
+
+
+@pytest.mark.asyncio
+async def test_cancelled_pass_drains_both_claims_without_releasing_unknown_scope():
+    held, finish = asyncio.Event(), asyncio.Event()
+    repo = AsyncMock()
+    repo.claim_continuations.return_value = [{"id": "ordinary", "execution_spec": {}}, {"id": "unknown", "execution_spec": {"scope": None}}]
+
+    async def claim_jobs(**kwargs):
+        held.set()
+        await finish.wait()
+        return []
+
+    service = SubagentBatchService(repository=repo, config=SubagentBatchesConfig(), runtime_config=SubagentRuntimeConfig(), claim_agent_jobs=claim_jobs, dispatch_continuation=AsyncMock())
+    poll = asyncio.create_task(service.run_once(now=datetime.now(UTC)))
+    try:
+        await asyncio.wait_for(held.wait(), timeout=2)
+        for _ in range(2):
+            poll.cancel()
+            await asyncio.sleep(0)
+            assert not poll.done()
+    finally:
+        finish.set()
+        await asyncio.gather(poll, return_exceptions=True)
+        await service.stop()
+    assert poll.cancelled()
+    owner = repo.claim_continuations.await_args.kwargs["lease_owner"]
+    repo.finish_continuation.assert_awaited_once_with("ordinary", lease_owner=owner, status="pending")
+    repo.finish_bound_dispatch.assert_not_awaited()
+    repo.claim_items.assert_not_awaited()
+    service._dispatch_continuation.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_shutdown_preserves_paid_attempt_and_pause_on_unstarted_retry(batch_repository, monkeypatch):
+    repo = batch_repository
+    await create_batch(repo, count=1, max_live=1, max_running=1, max_attempts=2)
+    now = datetime.now(UTC)
+    (item,) = await repo.claim_items(now=now, lease_owner="first", lease_seconds=30, limit=1)
+    assert await repo.finalize_item(
+        item["id"],
+        lease_owner="first",
+        succeeded=False,
+        result=None,
+        result_preview=None,
+        result_truncated=False,
+        error="incomplete",
+        stop_reason=None,
+        token_usage={"total_tokens": 12},
+        model_name="model-a",
+        completed_at=now,
+    )
+    before = await item_state(get_session_factory(), item["id"])
+    assert before["attempt"] == 1 and before["token_usage"]["total_tokens"] == 12
+
+    service = SubagentBatchService(repository=repo, config=SubagentBatchesConfig(), runtime_config=SubagentRuntimeConfig())
+    held = asyncio.Event()
+
+    async def hold_renew(*args, **kwargs):
+        held.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(repo, "renew_item_lease", hold_renew)
+    try:
+        await service.run_once(now=now)
+        await asyncio.wait_for(held.wait(), 2)
+        assert await repo.pause_batch("batch-1", user_id="user-1")
+    finally:
+        await service.stop()
+
+    after = await item_state(get_session_factory(), item["id"])
+    assert after["attempt"] == before["attempt"]
+    assert after["token_usage"] == before["token_usage"]
+    assert after["status"] == "queued" and after["lease_owner"] is None and after["lease_expires_at"] is None
+    assert (await repo.get_batch("batch-1", user_id="user-1"))["status"] == "paused"
+    assert not await repo.claim_items(now=now, lease_owner="second", lease_seconds=30, limit=1)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("shutdown", [False, True], ids=["mark-failed", "shutdown"])
 async def test_guarded_running_batch_item_is_not_retryable_on_poller_exit(monkeypatch, isolated_assembly_pool, real_executor, shutdown):
     registry = _Registry()
@@ -1789,7 +2360,13 @@ async def test_shutdown_during_acceptance_keeps_the_owner_decision(batch_reposit
         if owner == "cancelled":
             assert await service.cancel_batch(batch_id="batch", user_id="owner")
     finally:
-        await asyncio.wait_for(service.stop(), 10)
+        stopping = asyncio.create_task(service.stop())
+        if point == "drain":
+            # Shutdown waits for the check's own cleanup instead of cancelling it twice.
+            await asyncio.wait_for(service._stop.wait(), 10)
+            assert not stopping.done()
+            never.set()
+        await asyncio.wait_for(stopping, 10)
 
     (row,) = await repo.list_items("batch", user_id="owner", include_result=True)
     if owner == "allowed":
@@ -1828,6 +2405,32 @@ async def test_owner_refusal_outlasts_an_uncertain_lease_renewal(monkeypatch):
     await asyncio.wait_for(service._execute_leased_item({**item, "acceptance_criteria": ["file:report.txt"]}, lease), 10)
     assert lease.renewal_uncertain
     assert finalized.kwargs is None
+
+
+@pytest.mark.asyncio
+async def test_a_provider_outage_is_saved_when_the_lease_renewal_was_uncertain(monkeypatch):
+    from deerflow.subagents.batch_lease import BatchItemLease
+
+    registry = _Registry()
+    done = asyncio.Event()
+    done.set()
+
+    async def mark():
+        # The storage and the provider fail together, then only the storage recovers.
+        monkeypatch.setattr(repo, "renew_item_lease", AsyncMock(side_effect=OSError("storage unavailable")))
+        assert not await lease.renew()
+        result = registry.results["execution-1"]
+        result.status, result.error = FakeStatus.FAILED, "The provider is unavailable"
+        result.provider_failure, result.before_tool_dispatch, result.execution_done_event = ProviderFailure.OUTAGE, True, done
+        return True
+
+    service, finalized = _running_item_service(monkeypatch, registry, mark_item_running=mark)
+    repo = service._repository
+    lease = BatchItemLease(repo, item_id="item-1", owner="worker", seconds=120)
+    (item,) = await repo.claim_items()
+    await asyncio.wait_for(service._execute_leased_item(item, lease), 10)
+    assert lease.renewal_uncertain
+    assert (finalized.kwargs["provider_failure"], finalized.kwargs["before_tool_dispatch"]) == ("outage", True)
 
 
 @pytest.mark.asyncio

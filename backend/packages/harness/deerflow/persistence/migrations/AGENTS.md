@@ -1,12 +1,13 @@
+`0079_batch_item_backoff`: item waits and provider retries. Active ones block downgrade.
+
 `0078_channel_switches` adds an empty table; no row means on. Any row blocks downgrade.
 Older releases reject Telegram presses saved since; restore the backup to roll back.
 
 `0076_search_keys` defaults to model keys. Search keys or history block downgrade.
 
-`0067_batch_item_retry_generation` follows `0066_brief_changed_at`. A nullable
-BIGINT tracks explicit item retries. Drain old writers before upgrading.
-Downgrade refuses paused dependency failures, then drops the column natively
-to preserve edges.
+`0067_batch_item_retry_generation`: explicit retries. Paused dependency failures
+block downgrade. For 0067 and 0079, drain old writers and drop columns natively
+to keep edges.
 
 `0062_user_display_name` adds a nullable `users.display_name` without a
 backfill. Downgrade drops the column directly to preserve referencing rows.

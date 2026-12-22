@@ -25,7 +25,7 @@ from deerflow.runtime.runs.worker import RunContext, run_agent
 from deerflow.runtime.user_context import reset_current_user, set_current_user
 
 
-async def _environment(environment, monkeypatch):
+async def _environment(environment, monkeypatch, *, ownership=None, capture=True, metadata=None):
     async with environment.engine.begin() as connection:
         if environment.dialect == "sqlite":
             await connection.execute(text("BEGIN"))
@@ -34,9 +34,9 @@ async def _environment(environment, monkeypatch):
     monkeypatch.setattr("deerflow.runtime.runs.worker.capture_output_snapshot", AsyncMock(return_value=None))
     monkeypatch.setattr("deerflow.runtime.runs.worker.capture_workspace_snapshot", AsyncMock(return_value=None))
     events = DbRunEventStore(environment.sf)
-    manager = RunManager(environment.repository, event_store=events)
+    manager = RunManager(environment.repository, event_store=events, run_ownership_config=ownership)
     human = HumanMessage("  Original question\n", additional_kwargs={"channel_turn_id": "host-publication"})
-    record = await manager.create_or_reject(uuid4().hex, "lead_agent", user_id=RAW_OWNER, kwargs={"output_capture": {"version": 1}})
+    record = await manager.create_or_reject(uuid4().hex, "lead_agent", user_id=RAW_OWNER, metadata=metadata, kwargs={"output_capture": {"version": 1}} if capture else {})
     model = FakeMessagesListChatModel(responses=[AIMessage("  Exact answer\nα", id="genuine-model-id")])
     calls = []
 
@@ -432,6 +432,50 @@ async def test_direct_execution_task_cancellation_seals_real_cancelled_outcome(o
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("capture", [False, True], ids=["ordinary", "output-capture"])
+@pytest.mark.parametrize("restore", [True, False], ids=["restored", "failed"])
+async def test_interrupted_edit_wait_only_pins_a_confirmed_restoration(output_store, monkeypatch, capture, restore):
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    env = await _environment(output_store, monkeypatch, capture=capture, metadata={"replay_kind": "edit"})
+    env.checkpointer = OwnedCheckpointSaver(InMemorySaver(), profile="memory", loop=asyncio.get_running_loop())
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def node(state, config):
+        entered.set()
+        await release.wait()
+        return {"messages": [await env.model.ainvoke(state["messages"], config)]}
+
+    env.graph = _graph(node, checkpointer=env.checkpointer)
+    config = {"configurable": {"thread_id": env.record.thread_id, "checkpoint_ns": ""}}
+    initial = await env.graph.aupdate_state(config, {"messages": [HumanMessage("Original turn")]}, as_node="model")
+    task = asyncio.create_task(_execute(env))
+    env.record.task = task
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        if not restore:
+            failed = AsyncMock(side_effect=OSError("restore unavailable"))
+            monkeypatch.setattr("deerflow.runtime.runs.worker._rollback_to_pre_run_checkpoint", failed)
+        task.cancel()
+        await task
+        if not restore:
+            failed.assert_awaited_once()
+            assert env.record.final_checkpoint_id is None
+            assert env.manager.wait_checkpoint_id(env.record) is None
+            return
+
+        assert env.record.status == RunStatus.interrupted
+        restored = await env.graph.aget_state(config)
+        restored_id = restored.config["configurable"]["checkpoint_id"]
+        assert restored_id != initial["configurable"]["checkpoint_id"]
+        assert env.manager.wait_checkpoint_id(env.record) == restored_id
+        assert [message.content for message in restored.values["messages"]] == ["Original turn"]
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_real_agent_input_middleware_retains_genuine_human_identity(output_store, monkeypatch):
     from langchain.agents import create_agent
 
@@ -635,3 +679,60 @@ async def test_goal_clearing_requires_confirmed_output_without_second_status_wri
         assert saved is None
         assert hook_facts == [(True, True, True)]
     assert len(env.calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("late", ["rollback", "shutdown", "unknown"])
+async def test_capture_worker_resolves_cancellation_after_shutdown_snapshot(output_store, monkeypatch, late, caplog):
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from deerflow.config.run_ownership_config import RunOwnershipConfig
+
+    env = await _environment(output_store, monkeypatch, ownership=RunOwnershipConfig(heartbeat_enabled=True))
+    env.checkpointer = OwnedCheckpointSaver(InMemorySaver(), profile="memory", loop=asyncio.get_running_loop())
+    entered, release = asyncio.Event(), asyncio.Event()
+    snapshot = env.manager._shutdown_winner
+    calls = []
+
+    async def node(state, config):
+        answer = await env.model.ainvoke(state["messages"], config)
+        entered.set()
+        await release.wait()
+        return {"messages": [answer]}
+
+    async def lose_ack(*args, **kwargs):
+        calls.append(kwargs["action"])
+        raise OSError("sensitive cancellation diagnostic")
+
+    async def race(record):
+        winner = await snapshot(record)
+        assert winner is None
+        if late == "rollback":
+            assert await output_store.repository.request_cancel(record.run_id, action=late, requested_by=RAW_OWNER) == late
+        elif late == "unknown":
+            monkeypatch.setattr(output_store.repository, "request_cancel", lose_ack)
+        return winner
+
+    monkeypatch.setattr(env.manager, "_shutdown_winner", race)
+    env.graph = _graph(node, checkpointer=env.checkpointer)
+    env.record.task = task = asyncio.create_task(_execute(env))
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        await env.manager.shutdown(timeout=5)
+        assert task.done()
+        await task
+        row = await output_store.repository.get(env.record.run_id, user_id=RAW_OWNER)
+        if late == "unknown":
+            assert calls == ["interrupt"] and "sensitive cancellation diagnostic" not in caplog.text
+            assert env.record.ownership_lost
+            assert row["status"] == "running" and "output_evidence" not in row["kwargs"]
+            return
+        assert row["kwargs"]["output_evidence"]["reason"] == "cancelled"
+        if late == "rollback":
+            assert (row["cancel_action"], row["cancel_actor_kind"], row["status"], row["stop_reason"]) == ("rollback", "requester", "error", None)
+            assert await env.checkpointer.aget_tuple({"configurable": {"thread_id": env.record.thread_id}}) is None
+        else:
+            assert (row["cancel_action"], row["cancel_actor_kind"], row["status"], row["stop_reason"]) == ("interrupt", None, "interrupted", "gateway_stopped")
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)

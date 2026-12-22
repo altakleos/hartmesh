@@ -225,10 +225,13 @@ async def test_a_reply_is_stopped_by_anyone_in_the_conversation_and_not_by_the_o
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("requester", [ALICE, BOB])
-async def test_http_conversation_stop_records_authorized_actor_kind(instances, monkeypatch, requester):
+@pytest.mark.parametrize("peer", [False, True])
+async def test_http_conversation_stop_records_authorized_actor_kind(instances, monkeypatch, requester, peer):
+    from deerflow.config.run_ownership_config import RunOwnershipConfig
     from deerflow.persistence.base import Base
     from deerflow.persistence.run.model import RunChangeClockRow, RunRow
     from deerflow.persistence.run.sql import RunRepository
+    from deerflow.runtime.stream_bridge.memory import MemoryStreamBridge
 
     agents, authority, threads, sf = await conversations(instances)
     async with sf.kw["bind"].begin() as connection:
@@ -237,11 +240,18 @@ async def test_http_conversation_stop_records_authorized_actor_kind(instances, m
     chat = await authority.create(actor=requester, instance_id=employee.id, creation_id=operation())
     await join(sf, chat, ALICE)
     app = app_for(agents, authority, threads, monkeypatch, actor=ALICE)
+    app.state.stream_bridge = MemoryStreamBridge()
     app.state.run_store = RunRepository(sf)
-    app.state.run_manager = RunManager(store=app.state.run_store)
-    run = await app.state.run_manager.create(chat["thread_id"], user_id=requester.subject_id)
+    ownership = RunOwnershipConfig(heartbeat_enabled=peer)
+    owner = RunManager(store=app.state.run_store, run_ownership_config=ownership)
+    app.state.run_manager = RunManager(store=app.state.run_store, run_ownership_config=ownership) if peer else owner
+    run = await owner.create(chat["thread_id"], user_id=requester.subject_id)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
-        stopped = await client.post(f"/api/threads/{chat['thread_id']}/runs/{run.run_id}/cancel")
+        prefix = f"/api/threads/{chat['thread_id']}/runs/{run.run_id}"
+        stopped = await client.post(prefix + "/cancel")
+        for route in ("/stream", "/cancel"):
+            retry = await client.post(prefix + route, params={"action": "rollback"})
+            assert retry.status_code == (409 if requester == ALICE else 403), retry.text
     assert stopped.status_code in (202, 204), stopped.text
     async with sf() as session:
         row = await session.get(RunRow, run.run_id)
@@ -412,3 +422,38 @@ async def test_a_shared_requester_can_only_cancel_a_bound_job_and_only_while_the
         prefix = f"/api/threads/{thread_id}/subagent-batches"
         assert {(await client.get(f"{prefix}/mine")).status_code, (await client.post(f"{prefix}/mine/cancel")).status_code} == {404}
         assert app.state.subagent_batch_service.cancel_batch.await_count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["cancel", "stream"])
+async def test_revoked_conversation_member_cannot_stop_a_peer_run_after_its_lookup(instances, monkeypatch, route):
+    from deerflow.config.run_ownership_config import RunOwnershipConfig
+    from deerflow.runtime.stream_bridge.memory import MemoryStreamBridge
+
+    agents, authority, threads, sf = await conversations(instances)
+    agent = await create(agents, custody="company", shared_with=BOB)
+    chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
+    await join(sf, chat, BOB)
+    app = app_for(agents, authority, threads, monkeypatch)
+    app.state.stream_bridge = MemoryStreamBridge()
+    ownership = RunOwnershipConfig(heartbeat_enabled=True)
+    owner = RunManager(store=app.state.run_store, run_ownership_config=ownership)
+    app.state.run_manager = peer = RunManager(store=app.state.run_store, run_ownership_config=ownership)
+    run = await owner.create(chat["thread_id"], user_id=ALICE.subject_id)
+    get = peer.get
+    observed = False
+
+    async def revoke_after_read(*args, **kwargs):
+        nonlocal observed
+        selected = await get(*args, **kwargs)
+        assert selected.run_id == run.run_id and selected.store_only
+        observed = True
+        await join(sf, chat, BOB, left=True)
+        return selected
+
+    monkeypatch.setattr(peer, "get", revoke_after_read)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        response = await client.post(f"/api/threads/{chat['thread_id']}/runs/{run.run_id}/{route}?action=interrupt")
+    assert observed
+    assert response.status_code == 404, response.text
+    assert (await app.state.run_store.get(run.run_id))["cancel_action"] is None
