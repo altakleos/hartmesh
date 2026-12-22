@@ -4,6 +4,9 @@ The databases are built by Alembic at the preceding revision and filled through
 their reflected tables, so the rows have the shape that release left.
 """
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
 import pytest
 import sqlalchemy as sa
 from alembic import command
@@ -110,6 +113,37 @@ def test_going_back_restores_the_rows_while_nobody_used_the_providers_app(before
     assert before.contents() == contents
     before.upgrade(REVISION)
     assert [row["client_origin"] for row in before.rows("service_connections")] == ["own"] * 3
+
+
+def test_a_sign_in_of_the_release_before_ends_while_the_upgrade_waits(before):
+    """That release locks the pending sign-in, then the connection, then writes the outcome."""
+    if before.backend != "postgres":
+        pytest.skip("SQLite has one writer at a time")
+    holding, go_on = Event(), Event()
+
+    def finish(connection):
+        connection.execute(sa.text("SELECT 1 FROM service_sign_ins FOR UPDATE"))
+        holding.set()
+        assert go_on.wait(60)
+        connection.execute(sa.text("UPDATE service_connections SET access_token_enc = 'fresh' WHERE id = 'of-ana'"))
+        connection.execute(sa.text("UPDATE service_sign_ins SET outcome = 'reconnected'"))
+
+    waiting = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    with ThreadPoolExecutor(2) as workers:
+        finishing = workers.submit(before.run, finish)
+        try:
+            assert holding.wait(30)
+            upgrading = workers.submit(before.upgrade, REVISION)
+            pause = Event()
+            while not upgrading.done() and before.execute(waiting) == [(0,)]:
+                pause.wait(0.05)
+        finally:
+            go_on.set()
+        finishing.result(timeout=30)
+        upgrading.result(timeout=60)
+    assert before.version() == [(REVISION,)]
+    assert before.rows("service_connections", id="of-ana")[0]["access_token_enc"] == "fresh"
+    assert before.rows("service_sign_ins")[0]["outcome"] == "reconnected"
 
 
 @pytest.mark.parametrize(

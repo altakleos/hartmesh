@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import sessionmaker
-from support.provider_app import ADDRESS, NOW, SERVICE_ID, SERVICE_SECRET, SETTINGS, SHARED, build, seed, write_pack
+from support.provider_app import ADDRESS, NOW, SERVICE_ID, SERVICE_SECRET, SETTINGS, SHARED, WRAPPING, build, seed, write_pack
 
 from app.connections import sign_in
 from app.connections.accounts import cancellation_for
@@ -340,6 +340,45 @@ def test_only_connections_of_the_own_app_are_bound_to_the_vendors_hosts(company)
         assert session.get(ServiceConnectionRow, "fern-mail-ana").issued_hosts == ["fennel.example.test", "fern-mail.example.test"]
 
 
+def test_an_unreadable_secret_of_the_own_app_is_no_fault_of_the_providers(company):
+    here = company()
+    with here.sessions.begin() as session:
+        client = session.get(ConnectionClientRow, KEY)
+        # Even where both happen to have one ID.
+        client.client_id, client.client_secret_enc = SERVICE_ID, "not readable"
+    assert (_view(here)["state"], _view(here)["state_reason"]) == ("connected", None)
+    definition = _definition()
+    assert (definition.enabled, definition.service_connection["unusable"]) == (True, None)
+
+
+def test_a_missing_own_app_does_not_send_a_person_of_the_providers_to_an_administrator(company):
+    here = company()
+    with here.sessions.begin() as session:
+        session.delete(session.get(ConnectionClientRow, KEY))
+        row = session.get(ServiceConnectionRow, CONNECTION)
+        row.state, row.state_reason = "needs-reconnect", "renewal-refused"
+    assert ("Moss CRM", "personal", False) in service_connections.needing_reconnect("ana")
+
+
+def test_a_connection_of_the_provider_does_not_renew_the_registration_of_the_own_app(company):
+    here = company()
+    with here.sessions.begin() as session:
+        row = session.get(ServiceConnectionRow, "larch-notes-ana")
+        row.client_origin, row.issued_hosts = "provider", ["sign-in.example.test"]
+    url = asyncio.run(sign_in.start(here.service, "larch-notes", scope="personal", user="ana", administrator=False, return_to="/workspace", product="Test"))
+    assert "client_id=larch-app" in url and here.sent == []
+
+
+def test_a_secret_read_for_use_is_rewrapped_and_one_only_looked_at_is_not(company):
+    here = company(settings={"HARTMESH_PROVIDER_KEYS_SECRET": "y" * 40, "HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS": WRAPPING["HARTMESH_PROVIDER_KEYS_SECRET"]})
+    store = here.service.store
+    for for_use in (False, True):
+        with store.transaction(write=True) as session:
+            assert store.registration(session, KEY, "own", for_use=for_use).secret == "moss-app-secret"
+        with here.sessions() as session:
+            assert store.inspect_client(session.get(ConnectionClientRow, KEY)).under_previous is not for_use
+
+
 # These read what an entry says about the service itself: its name, tools, texts and MCP address. They send nothing to a token address.
 READS_THE_SERVICE_ONLY = {
     "app/connections/accounts.py:read_connections",
@@ -372,6 +411,6 @@ def _entries_without_an_app():
 
 
 def test_no_reader_of_a_connection_asks_for_an_entry_without_its_app():
-    found = dict(_entries_without_an_app())
-    assert not {place for place, argument in found.items() if argument.endswith("row.service_id")}
-    assert found.keys() == READS_THE_SERVICE_ONLY, "Pass the connection's client_origin, or list the function if it reads no connection's addresses."
+    found = set(_entries_without_an_app())
+    assert not {place for place, argument in found if argument.endswith(".service_id")}
+    assert {place for place, _ in found} == READS_THE_SERVICE_ONLY, "Pass the connection's client_origin, or list the function if it reads no connection's addresses."

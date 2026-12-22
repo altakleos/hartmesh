@@ -152,7 +152,8 @@ def _start(service, service_id, scope, user, administrator, return_to, registrat
             winner = ServiceConnectionRepository(session).register_client(entry.client_key, client_id=new, redirect_uri=service.return_address, set_at=now, expected_client_id=previous)
             if winner is None:
                 raise _setup_needed(entry)
-            row = session.get(ConnectionClientRow, entry.client_key, populate_existing=True)
+            # The session still holds the row as it was before this write; reading it for use does not refresh it.
+            session.get(ConnectionClientRow, entry.client_key, populate_existing=True)
         if registration is None and entry.client == "registered" and (row is None or row.redirect_uri != service.return_address or row.refused_at is not None or _registered_connection_moved(session, entry, row, scope, user)):
             return NeedRegistration(entry, row.client_id if row else None)
         client = _client(service, entry, service.store.registration(session, entry.client_key, "own", for_use=True))

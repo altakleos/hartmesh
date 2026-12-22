@@ -39,6 +39,8 @@ class ConnectionStore(Protocol):
 
     def open_client_secret(self, row, *, session=None): ...
 
+    def registration(self, session, client_key: str, origin: str, *, for_use: bool = False): ...
+
 
 _store: ConnectionStore | None = None
 _generation = 0

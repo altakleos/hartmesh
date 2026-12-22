@@ -18,7 +18,7 @@ from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, de
 from deerflow.mcp.service_http import ServiceTransportError, access_expiry, post_service_json
 from deerflow.mcp.service_questions import catalogue_account
 from deerflow.persistence.channel_leases.sql import db_now
-from deerflow.persistence.service_connections.model import ConnectionServiceRow, ServiceConnectionRow
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 from deerflow.persistence.user.access import holds_admin_role
 from deerflow.persistence.user.model import UserRow
@@ -115,13 +115,17 @@ def _repository(store, operation, *args, **kwargs):
 def _reject(store, access, reason, lease=None, *, refused_client=False):
     """Reconnect/delete invalidates both the version and the token-holder's authority."""
     now = datetime.now(UTC)
+    refused_client = refused_client and access.client_origin == "own"
     with store.transaction(write=True) as db:
+        if refused_client:
+            # The client before the connection, as a finishing sign-in locks them.
+            db.get(ConnectionClientRow, access.entry.client_key, with_for_update=True)
         row = ServiceConnectionRow.__table__
         predicate = (row.c.id == access.id, row.c.version == access.version)
         if lease:
             predicate += (row.c.refresh_lease_owner == lease,)
         changed = db.execute(update(row).where(*predicate).values(state="needs-reconnect", state_reason=reason, state_since=now, last_error_at=now, version=row.c.version + 1, refresh_lease_owner=None, refresh_lease_until=None)).rowcount
-        if changed and refused_client and access.client_origin == "own":
+        if changed and refused_client:
             ServiceConnectionRepository(db).mark_client_refused(access.entry.client_key, access.client_id, now)
     if changed:
         logger.info("connections: %s %s needs reconnecting (%s)", access.entry.id, access.scope, reason)

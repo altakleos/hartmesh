@@ -16,7 +16,8 @@ down_revision = "0079_batch_item_backoff"
 branch_labels = None
 depends_on = None
 
-_ADDED = {"service_connections": ("client_origin", "private_account"), "service_sign_ins": ("client_origin", "outcome_account")}
+# Sign-ins first: a finishing sign-in of an older Gateway locks its own row before the connection.
+_ADDED = {"service_sign_ins": ("client_origin", "outcome_account"), "service_connections": ("client_origin", "private_account")}
 
 
 def _writer():
@@ -32,8 +33,8 @@ def upgrade() -> None:
     # Synths' switches cascade from service_connections, so neither table may be rebuilt.
     for table in _ADDED:
         safe_add_column(table, sa.Column("client_origin", sa.String(16), nullable=False, server_default="own"))
-    safe_add_column("service_connections", sa.Column("private_account", sa.Boolean(), nullable=True))
     safe_add_column("service_sign_ins", sa.Column("outcome_account", sa.String(200), nullable=True))
+    safe_add_column("service_connections", sa.Column("private_account", sa.Boolean(), nullable=True))
     if not sa.inspect(connection).has_table("provider_apps"):
         op.create_table(
             "provider_apps",

@@ -154,17 +154,17 @@ class ConnectionStore:
         if self.sessions is None:
             return 0, 0
         connection_count = client_count = 0
-        provided = {}
+        entries = self.catalog.valid_entries()
+        provided = {entry.client_key: client_hosts(entry) for entry in entries if entry.client == "provided"}
         with self.transaction(write=True) as session:
-            for entry in self.catalog.valid_entries():
-                connection_count += session.execute(
-                    update(ServiceConnectionRow).where(ServiceConnectionRow.service_id == entry.id, ServiceConnectionRow.client_origin == "own", ServiceConnectionRow.issued_hosts.is_(None)).values(issued_hosts=connection_hosts(entry))
-                ).rowcount
-                if entry.client == "provided":
-                    provided[entry.client_key] = client_hosts(entry)
+            # Clients before connections, as everywhere.
             for client_key, hosts in provided.items():
                 client_count += session.execute(
                     update(ConnectionClientRow).where(ConnectionClientRow.client_key == client_key, ConnectionClientRow.source == "provided", ConnectionClientRow.issued_hosts.is_(None)).values(issued_hosts=hosts)
+                ).rowcount
+            for entry in entries:
+                connection_count += session.execute(
+                    update(ServiceConnectionRow).where(ServiceConnectionRow.service_id == entry.id, ServiceConnectionRow.client_origin == "own", ServiceConnectionRow.issued_hosts.is_(None)).values(issued_hosts=connection_hosts(entry))
                 ).rowcount
         return connection_count, client_count
 
