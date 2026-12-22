@@ -70,7 +70,8 @@ export function CompanyApp({
   const title = p.configured
     ? say(`Change setup: ${name}`, `更改设置：${name}`)
     : say(`Set up ${name}`, `设置 ${name}`);
-  const support = providerName ?? say("your provider", "你的服务提供方");
+  const support =
+    providerName ?? say("your service provider", "你的服务提供方");
   const { user } = useAuth();
   const { t } = useI18n();
   // Looked up with the list, so the line does not push an open form about.

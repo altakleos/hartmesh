@@ -94,6 +94,12 @@ for (const zh of [false, true])
       });
     /** Nobody who can switch an app on is sent to somebody else. */
     const ends = (ask: string) => {
+      // Who is told to ask nobody is not left with an empty line instead.
+      expect(
+        [...document.querySelectorAll(".bg-warn-bg p")].filter(
+          (line) => !line.textContent,
+        ),
+      ).toEqual([]);
       if (admin) {
         expect(text()).not.toMatch(
           /Ask an administrator|管理员开启|咨询管理员/,
@@ -387,23 +393,54 @@ it("does not lose an account that connected just before the switch", async () =>
   expect(text()).not.toContain("Nothing was connected");
 });
 
-it("does not claim that nothing was connected when that is unknown", async () => {
+it("does not say no app is available while the accounts are still read", async () => {
   as(false);
-  ticket();
-  place.apps = [app()];
-  openChannels("slack/connect", { admin: false });
-  await screen.findByText(/connect Ab_-0123456789abcdefgh/);
-  place.answers["GET /api/channels/slack/connect/receipt"] = () =>
-    new Response("{}", { status: 500 });
-  pause();
-  await act(() => queries().refetchQueries({ queryKey: ["channelProviders"] }));
-  await screen.findAllByText("Slack was switched off for your company.");
+  place.telegram = null;
+  place.apps = [app(OFF)];
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  place.answers["GET /api/channels/connections"] = async () => {
+    await held;
+    return Response.json({ connections: [] });
+  };
+  openChannels("", { admin: false });
   await waitFor(() =>
-    expect(sessionStorage.getItem("pendingChatCodes")).toBeNull(),
+    expect(queries().getQueryData(["channelProviders"])).toBeTruthy(),
   );
-  expect(text()).not.toContain("Nothing was connected");
-  expect(text()).toContain("Ask an administrator.");
+  await act(() => Promise.resolve());
+  expect(text()).not.toContain("No chat app is available");
+  release();
+  await screen.findByText(/No chat app is available/);
 });
+
+it.each([false, true])(
+  "does not claim that nothing was connected when that is unknown, administrator %s",
+  async (admin) => {
+    as(admin);
+    ticket();
+    place.apps = [app()];
+    openChannels("slack/connect", { admin });
+    await screen.findByText(/connect Ab_-0123456789abcdefgh/);
+    place.answers["GET /api/channels/slack/connect/receipt"] = () =>
+      new Response("{}", { status: 500 });
+    pause();
+    await act(() =>
+      queries().refetchQueries({ queryKey: ["channelProviders"] }),
+    );
+    await screen.findAllByText("Slack was switched off for your company.");
+    await waitFor(() =>
+      expect(sessionStorage.getItem("pendingChatCodes")).toBeNull(),
+    );
+    expect(text()).not.toContain("Nothing was connected");
+    expect(text().includes("Ask an administrator.")).toBe(!admin);
+    // Nothing to say to an administrator, so no empty line stands there.
+    expect(
+      [...document.querySelectorAll(".bg-warn-bg p")].filter(
+        (line) => !line.textContent,
+      ),
+    ).toEqual([]);
+  },
+);
 
 it("keeps the texts of a Telegram the provider switched off", async () => {
   as(true);
@@ -432,3 +469,27 @@ it("follows the pause that the list of bots reports first", async () => {
   await act(() => queries().refetchQueries({ queryKey: ["telegram-bots"] }));
   await screen.findByText(/Telegram is switched off for your company/);
 });
+
+it("does not call every app unavailable when the accounts cannot be read", async () => {
+  as(false);
+  place.telegram = null;
+  place.apps = [app(OFF)];
+  place.answers["GET /api/channels/connections"] = () =>
+    new Response("{}", { status: 500 });
+  openChannels("", { admin: false });
+  await screen.findByText("The apps could not be loaded.");
+  expect(text()).not.toMatch(/No chat app is available|is switched off/);
+});
+
+it.each(["constructor", "toString"])(
+  "shows the apps for an address that names no app, %s",
+  async (path) => {
+    as(false);
+    place.apps = [app()];
+    openChannels(path, { admin: false });
+    await screen.findByRole("button", { name: /^Slack/ });
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
+      "Settings",
+    );
+  },
+);

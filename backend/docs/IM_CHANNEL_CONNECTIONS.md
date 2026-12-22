@@ -422,9 +422,12 @@ aliases before reopening legacy routing.
 In **Settings → Channels**, **Connect another account** starts a new binding when
 another workspace is already connected. Each account or workspace has its own
 row. **Disconnect** revokes the selected connection for its owner,
-including when the owner is an administrator. **Turn off … for everyone** is a separate
-administrator action that stops the deployment's bot and revokes all its
-connections after confirmation. In auth-disabled local mode, a configured bot
+including when the owner is an administrator. Shared bots are administered
+separately. Where a product pack lists the apps, **Apps for the company** switches
+each one off and on, keeping its keys and accounts; **Change setup** →
+**Remove the keys** stops the deployment's bot and revokes all its connections
+after confirmation. Where configuration alone decides the apps, **Turn off … for
+everyone** does that removal. In auth-disabled local mode, a configured bot
 can run without any personal binding. Managed Telegram bots keep their own
 controls and binding codes.
 

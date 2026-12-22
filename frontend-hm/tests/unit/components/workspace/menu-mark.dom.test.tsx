@@ -444,6 +444,29 @@ for (const zh of [false, true]) {
   });
 }
 
+describe("the row Channels beside an app that is switched off", () => {
+  const off = { switched_on: false, running: false, connectable: false };
+  const qq = () => account({ id: "second", provider: "qq" });
+  it.each([
+    [false, [account(), qq()], "1 account connected"],
+    [false, [account()], "1 account kept"],
+    [false, [account(), account({ id: "third" })], "2 accounts kept"],
+    [true, [account()], "保留 1 个账号"],
+    [true, [account(), account({ id: "third" })], "保留 2 个账号"],
+  ])("says what works or is kept, Chinese %s, case %#", async (...row) => {
+    const [zh, accounts, words] = row;
+    place.apps = [app(off), app({ provider: "qq" })];
+    place.accounts = accounts;
+    place.telegram = null;
+    show({ zh });
+    await settled();
+    fireEvent.click(openWindow());
+    const name = zh ? "渠道" : "Channels";
+    await screen.findByRole("button", { name });
+    await waitFor(() => expect(rowValue(name)?.textContent).toBe(words));
+  });
+});
+
 describe("what is not marked", () => {
   const waiting = {
     state: "waiting_connect",

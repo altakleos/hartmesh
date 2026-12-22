@@ -568,11 +568,12 @@ async def _change_runtime_channel(
     """Apply the change and commit it before releasing the provider lifecycle lock."""
     from app.channels.service import get_channel_service
 
-    live: dict[str, Any] | None = None
+    stored = False
 
     async def persist() -> None:
-        nonlocal live
-        live = await _commit_runtime_channel_config(request, provider, runtime_config, removal_repo=removal_repo, new_keys=new_keys)
+        nonlocal stored
+        await _commit_runtime_channel_config(request, provider, runtime_config, removal_repo=removal_repo, new_keys=new_keys)
+        stored = True
 
     service = get_channel_service()
     if service is None:
@@ -589,9 +590,12 @@ async def _change_runtime_channel(
                 raise HTTPException(status_code=400, detail=f"Failed to start {_PROVIDER_META[provider]['display_name']} channel. Check the values and try again.")
         except ChannelUnavailable:
             raise HTTPException(status_code=424, detail="Chat service unavailable during setup.") from None
-    if live is None:
+    if not stored:
         raise RuntimeError("Channel service did not persist the runtime change")
-    return live
+    # Read back, so the response also reflects sibling providers saved meanwhile
+    # (on this or another instance). Only after the service has taken the change:
+    # a read that fails must not stop an app whose keys are already stored.
+    return await _get_channels_config(request)
 
 
 @router.get("/{provider:path}/picture")
@@ -704,8 +708,10 @@ async def switch_channel(provider: str, body: ChannelSwitchRequest, request: Req
 
     async def apply():
         try:
-            configured = _runtime_channel_configured(provider, await _get_channels_config(request))
-            state = await switches.set_switch(repo.session_factory, provider, body.switched_on, str(actor.id), configured=configured)
+            # A stored row whose key was replaced holds nothing usable.
+            if not _runtime_channel_configured(provider, await _get_channels_config(request)):
+                raise switches.MissingConfiguration
+            state = await switches.set_switch(repo.session_factory, provider, body.switched_on, str(actor.id), configured=True)
         except switches.MissingConfiguration:
             raise HTTPException(409, "Set up this channel before changing its availability.") from None
         if service := get_channel_service():
@@ -926,15 +932,15 @@ async def _commit_runtime_channel_config(
     *,
     removal_repo: ChannelConnectionRepository | None = None,
     new_keys: Callable[[], Awaitable[None]] | None = None,
-) -> dict[str, Any]:
-    """Persist one runtime config change, owned across cancellation, and return the config as now stored.
+) -> None:
+    """Persist one runtime config change, owned across cancellation.
 
     The write bumps the provider's version in a database store, which is how
     the instance holding the provider's leader lease learns about it.
     ``new_keys`` stores the credentials itself, together with the switch.
     """
 
-    async def _commit() -> dict[str, Any]:
+    async def _commit() -> None:
         store = await _get_runtime_config_store(request)
         if runtime_config is None:
 
@@ -956,11 +962,8 @@ async def _commit_runtime_channel_config(
             await new_keys()
         else:
             await run_drained_write("Save channel runtime config", store.set_provider_config, (), provider, runtime_config)
-        # Read back, so the response also reflects sibling providers saved
-        # meanwhile (on this or another instance).
-        return await _get_channels_config(request)
 
-    return await await_drained(_commit())
+    await await_drained(_commit())
 
 
 async def _new_keys_writer(request: Request, config: ChannelConnectionsConfig, provider: str, runtime_config: dict[str, Any]) -> Callable[[], Awaitable[None]] | None:

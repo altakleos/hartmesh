@@ -52,6 +52,12 @@ export function CompanyRow({
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState("");
+  // What was refused says nothing once the switch stands elsewhere.
+  const [refusedAt, setRefusedAt] = useState(on);
+  if (refusedAt !== on) {
+    setRefusedAt(on);
+    setRefusal("");
+  }
   const { isStarting, begin, end } = useStartingApps();
   const control = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
