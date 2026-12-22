@@ -11,6 +11,7 @@ from app.gateway import storage_spaces as ss
 from app.gateway.resident_runtime import ResidentRuntime
 from deerflow.agent_instances.bootstrap import BootstrapResult
 from deerflow.agent_instances.residents import ResidentRegistry
+from deerflow.runtime.runs.manager import RunManager
 from deerflow.sandbox.admission import ProviderAdmission
 from deerflow.sandbox.exceptions import SandboxRuntimeAdmissionError
 
@@ -21,7 +22,7 @@ def runtime(monkeypatch, *, qualified=True):
     admission.bind(provider)
     provider._runtime_admission = admission
     files = SimpleNamespace(catalog=SimpleNamespace(volumes={}))
-    registry = ResidentRegistry(attachments=SimpleNamespace(), provider=provider, run_manager=SimpleNamespace(_runs={}), settle=AsyncMock(), owner_of=AsyncMock(), replicas=3, idle_timeout=60)
+    registry = ResidentRegistry(attachments=SimpleNamespace(), provider=provider, run_manager=RunManager(), settle=AsyncMock(), owner_of=AsyncMock(), replicas=3, idle_timeout=60)
     app = SimpleNamespace(state=SimpleNamespace(storage_spaces=files, agent_execution=ss.ExecutionStatus(), chat_storage_host=SimpleNamespace(admission=admission)))
     host = ResidentRuntime(app, registry=registry, admission=admission, entered=0)
     app.state.resident_runtime = host

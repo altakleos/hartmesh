@@ -20,6 +20,7 @@ from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow, StorageHostReplacementRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.runtime.assembly_evidence import EVIDENCE_KEY
+from deerflow.runtime.runs.schemas import RunStatus
 from deerflow.sandbox.lease import run_sync_lifecycle_operation
 from deerflow.spaces.attachments import AttachmentPending, ResourceMount
 from deerflow.spaces.chat_paths import ChatStoragePaths
@@ -513,13 +514,27 @@ class ResidentRuntime:
             raise ValueError("Ambiguous durable run inventory")
 
     @staticmethod
-    def _run_mismatch(local, row):
+    def _has_ended(local):
+        return local is None or (local.task is not None and local.task.done()) or local.status not in (RunStatus.pending, RunStatus.running)
+
+    @staticmethod
+    def _only_lacks_evidence(local, row):
+        durable = row.get("metadata", {})
+        return EVIDENCE_KEY not in durable and {k: v for k, v in local.metadata.items() if k != EVIDENCE_KEY} == durable
+
+    @staticmethod
+    def _run_mismatch(local, row, *, held=False):
+        """``held``: the row names this worker, and this process held the run during the census.
+
+        Such a run may have no record or live task yet, or no longer have them.
+        """
         if local is None:
-            return "local-missing"
-        if local.task is None:
-            return "task-missing"
-        if local.task.done():
-            return "task-done"
+            return None if held else "local-missing"
+        if not held:
+            if local.task is None:
+                return "task-missing"
+            if local.task.done():
+                return "task-done"
         if local.ownership_lost:
             return "ownership-lost"
         if row.get("owner_worker_id") != local.owner_worker_id:
@@ -534,7 +549,19 @@ class ResidentRuntime:
 
     async def inventory_runs(self):
         """Read all durable inflight rows; a census grants no lease takeover."""
+        # The watch opens before the store is read and closes after memory is compared.
+        with self.registry.run_manager.watch_held_runs() as held:
+            return await self._inventory_runs(held)
+
+    async def _inventory_runs(self, held):
         manager = self.registry.run_manager
+
+        def is_held(row):
+            return row["run_id"] in held and row.get("owner_worker_id") == manager.worker_id
+
+        def mismatch_of(local, row):
+            return self._run_mismatch(local, row, held=is_held(row))
+
         refreshed = {}
         try:
             store = self.app.state.run_store
@@ -542,7 +569,7 @@ class ResidentRuntime:
             self._validate_run_snapshot(rows)
             for index, row in enumerate(rows):
                 local = manager._runs.get(row["run_id"])
-                if self._run_mismatch(local, row) != "metadata":
+                if mismatch_of(local, row) != "metadata":
                     continue
                 durable = row.get("metadata", {})
                 current = local.metadata
@@ -566,7 +593,7 @@ class ResidentRuntime:
         # Compare every local holder in one event-loop turn after all durable I/O.
         for index, row in enumerate(rows):
             local = manager._runs.get(row["run_id"])
-            if index in refreshed:
+            if index in refreshed and not self._has_ended(local):
                 original, task, captured_metadata, fresh = refreshed[index]
                 if (
                     local is not original
@@ -578,11 +605,14 @@ class ResidentRuntime:
                 ):
                     mismatch = "snapshot-changed"
                 else:
-                    mismatch = self._run_mismatch(local, fresh)
+                    mismatch = mismatch_of(local, fresh)
                     if mismatch is None:
                         rows[index] = fresh
             else:
-                mismatch = self._run_mismatch(local, row)
+                mismatch = mismatch_of(local, row)
+                # A held run can publish its evidence after its row was read, also during another run's reread.
+                if mismatch == "metadata" and is_held(row) and self._only_lacks_evidence(local, row):
+                    mismatch = None
             if mismatch is not None:
                 foreign.add(row["run_id"])
                 mismatches.add(mismatch)

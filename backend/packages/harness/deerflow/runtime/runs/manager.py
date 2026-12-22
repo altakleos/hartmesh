@@ -9,7 +9,7 @@ import logging
 import socket
 import sqlite3
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -495,6 +495,8 @@ class RunManager:
         self._admission_locks = AsyncKeyedLockTable[str]()
         self._snapshot_locks = AsyncKeyedLockTable[str]()
         self._pending_admissions: dict[str, dict[str, int]] = {}
+        self._starting: set[str] = set()
+        self._held_watches: dict[object, set[str]] = {}
         # Only operations whose bodies have exited enter this ledger. Retain
         # their captured owner without retaining the completed request task.
         # A later same-thread admission retries release under its existing gate.
@@ -647,6 +649,36 @@ class RunManager:
             sleeping.cancel()
             retired.cancel()
             await asyncio.gather(sleeping, retired, return_exceptions=True)
+
+    @asynccontextmanager
+    async def starting(self, run_id: str) -> AsyncIterator[None]:
+        """Name a run this process is starting.
+
+        Enter before its row can be committed. Leave once its task is attached
+        or the start has ended. Neither step suspends.
+        """
+        self._starting.add(run_id)
+        for held in self._held_watches.values():
+            held.add(run_id)
+        try:
+            yield
+        finally:
+            self._starting.discard(run_id)
+
+    @contextmanager
+    def watch_held_runs(self) -> Iterator[set[str]]:
+        """Collect every run this process holds at any moment of the block.
+
+        It holds a run while starting it and while its task is live. Read the
+        store inside the block: a run that ends after that is still in the set.
+        """
+        watch = object()
+        held = self._starting | {run_id for run_id, record in self._runs.items() if record.task is not None and not record.task.done()}
+        self._held_watches[watch] = held
+        try:
+            yield held
+        finally:
+            del self._held_watches[watch]
 
     @asynccontextmanager
     async def _admission_scope(self, thread_id: str, run_id: str) -> AsyncIterator[None]:
@@ -3557,44 +3589,47 @@ class RunManager:
             owner.register_resource(release)
         record = None
         try:
-            try:
-                record = await self._admit_thread_operation(
-                    thread_id,
-                    operation_kind=kind,
-                    multitask_strategy="reject",
-                    user_id=user_id,
-                    finalizing_run=finalizing_run,
-                )
-                if release is not None:
-                    row = await run_capture_io(lambda: self._store.get(record.run_id, user_id=record.user_id))
-                    owner.check_open()
-                    if (
-                        not isinstance(row, dict)
-                        or (row.get("run_id"), row.get("user_id"), row.get("thread_id"), row.get("operation_kind"), row.get("owner_worker_id"), row.get("status"), row.get("cancel_action"))
-                        != (record.run_id, record.user_id, thread_id, "checkpoint_write", self.worker_id, "pending", None)
-                        or type(row.get("change_seq")) is not int
-                        or row["change_seq"] < 0
-                    ):
-                        raise CaptureIOCleanupError() from None
-                    release.scope = _ReservationScope(record.run_id, record.user_id, thread_id, self.worker_id, row["change_seq"])
-            except ConflictError:
-                # The atomic admission refused without constructing a row.
-                raise
-            except BaseException:
-                if release is not None:
-                    release.uncertain = True
-                raise
-            finally:
-                if release is not None:
-                    release.ready.set()
-            reservation_task = asyncio.current_task()
-            if reservation_task is None:
-                raise RuntimeError("Thread operation reservation requires an active asyncio task")
-            lease_lost = True
-            async with self._run_registry_lock(record.run_id):
-                if self._runs.get(record.run_id) is record:
-                    record.task = reservation_task
-                    lease_lost = record.abort_event.is_set()
+            run_id = str(uuid.uuid4())
+            async with self.starting(run_id):
+                try:
+                    record = await self._admit_thread_operation(
+                        thread_id,
+                        operation_kind=kind,
+                        multitask_strategy="reject",
+                        user_id=user_id,
+                        finalizing_run=finalizing_run,
+                        run_id=run_id,
+                    )
+                    if release is not None:
+                        row = await run_capture_io(lambda: self._store.get(record.run_id, user_id=record.user_id))
+                        owner.check_open()
+                        if (
+                            not isinstance(row, dict)
+                            or (row.get("run_id"), row.get("user_id"), row.get("thread_id"), row.get("operation_kind"), row.get("owner_worker_id"), row.get("status"), row.get("cancel_action"))
+                            != (record.run_id, record.user_id, thread_id, "checkpoint_write", self.worker_id, "pending", None)
+                            or type(row.get("change_seq")) is not int
+                            or row["change_seq"] < 0
+                        ):
+                            raise CaptureIOCleanupError() from None
+                        release.scope = _ReservationScope(record.run_id, record.user_id, thread_id, self.worker_id, row["change_seq"])
+                except ConflictError:
+                    # The atomic admission refused without constructing a row.
+                    raise
+                except BaseException:
+                    if release is not None:
+                        release.uncertain = True
+                    raise
+                finally:
+                    if release is not None:
+                        release.ready.set()
+                reservation_task = asyncio.current_task()
+                if reservation_task is None:
+                    raise RuntimeError("Thread operation reservation requires an active asyncio task")
+                lease_lost = True
+                async with self._run_registry_lock(record.run_id):
+                    if self._runs.get(record.run_id) is record:
+                        record.task = reservation_task
+                        lease_lost = record.abort_event.is_set()
             if lease_lost:
                 raise asyncio.CancelledError()
             yield record
