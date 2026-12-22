@@ -27,6 +27,12 @@ const buttons = [
   },
 ] as const;
 type Destination = (typeof buttons)[number];
+const newChat = { address: /\/workspace\/chats\/new$/ };
+const planning = {
+  thread_id: "planning",
+  title: "Planning notes",
+  messages: [],
+};
 
 const settings = (page: Page) =>
   page.getByRole("dialog", { name: "Settings", exact: true });
@@ -52,7 +58,7 @@ async function fromPalette(page: Page) {
 const control = (page: Page, to: Destination) =>
   page.getByRole("dialog").getByRole(to.role, { name: to.name, exact: true });
 
-async function expectArrived(page: Page, to: Destination) {
+async function expectArrived(page: Page, to: { address: RegExp }) {
   await expect(page).toHaveURL(to.address);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 }
@@ -60,7 +66,7 @@ async function expectArrived(page: Page, to: Destination) {
 /** Back is one step to Files without Settings, Forward returns to it. */
 async function expectOneStepFromFiles(
   page: Page,
-  to: Destination,
+  to: { address: RegExp },
   before: number,
 ) {
   await expectArrived(page, to);
@@ -83,6 +89,92 @@ for (const [width, height] of threeSizes) {
       test.skip(phone !== !!isMobile, "A phone size runs on the phones");
       mockLangGraphAPI(page, { threads: [] });
       await page.setViewportSize({ width, height });
+    });
+
+    test(`Ctrl+, over a rename keeps the typed name`, async ({ page }) => {
+      // A phone's Settings has a step of its own, which holds no dialog open.
+      test.skip(phone, "The keys of a wide window");
+      mockLangGraphAPI(page, { threads: [planning] });
+      await page.goto("/workspace/chats");
+      await page
+        .getByRole("button", { name: `More for ${planning.title}` })
+        .click();
+      await page
+        .getByRole("dialog", { name: planning.title })
+        .getByRole("button", { name: "Rename", exact: true })
+        .click();
+      const rename = page.getByRole("dialog", { name: "Rename this chat" });
+      const name = rename.getByRole("textbox", { name: "Name" });
+      await name.fill("Half a new name");
+      await rename.getByRole("button", { name: "Cancel" }).focus();
+      await page.keyboard.press("ControlOrMeta+,");
+      const appearance = page.getByRole("radio", { name: "Dark" });
+      await expect(appearance).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(appearance).toHaveCount(0);
+      await expect(settings(page)).toHaveCount(0);
+      await expect(name).toHaveValue("Half a new name");
+    });
+
+    test(`Settings from the palette returns the focus${tag}`, async ({
+      page,
+    }) => {
+      mockLangGraphAPI(page, { threads: [planning] });
+      await page.goto("/workspace/chats");
+      const more = page.getByRole("button", {
+        name: `More for ${planning.title}`,
+      });
+      await more.focus();
+      await fromPalette(page);
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(more).toBeFocused();
+    });
+
+    test(`New chat from the palette and its shortcut arrive${tag}`, async ({
+      page,
+    }) => {
+      await openFiles(page);
+      const before = await steps(page);
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.getByRole("option", { name: /^New chat/ }).click();
+      await expectOneStepFromFiles(page, newChat, before);
+
+      await page.keyboard.press("ControlOrMeta+Shift+n");
+      await expectOneStepFromFiles(page, newChat, before);
+    });
+
+    test(`New chat from the palette leaves Settings${tag}`, async ({
+      page,
+    }) => {
+      await openFiles(page);
+      const before = await steps(page);
+      await openSettingsFromMenu(page);
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.getByRole("option", { name: /^New chat/ }).click();
+      await expectOneStepFromFiles(page, newChat, before);
+    });
+
+    test(`the New chat shortcut keeps a dialog's draft`, async ({ page }) => {
+      test.skip(
+        width < 1024,
+        "Only a wide window keeps the list beside the page",
+      );
+      mockLangGraphAPI(page, { threads: [planning] });
+      await openFiles(page);
+      await page
+        .locator("[data-sidebar='menu-action']")
+        .filter({ hasText: "More" })
+        .click({ force: true });
+      await page.getByRole("menuitem", { name: "Rename" }).click();
+      const rename = page.getByRole("dialog").filter({
+        has: page.getByRole("button", { name: "Save" }),
+      });
+      await rename.getByRole("textbox").fill("Half a new name");
+      await rename.getByRole("button", { name: "Cancel" }).focus();
+      await page.keyboard.press("ControlOrMeta+Shift+n");
+      await expect(page).toHaveURL(newChat.address);
+      await expect(rename.getByRole("textbox")).toHaveValue("Half a new name");
     });
 
     for (const to of buttons) {

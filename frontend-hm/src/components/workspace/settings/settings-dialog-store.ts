@@ -259,14 +259,22 @@ export function leaveSettingsThen(navigate: () => void) {
     return;
   }
   leaving = true;
+  // The wait ends with the page too. One that the browser keeps and shows
+  // again must not hold it, nor move on a later Back.
+  const wait = new AbortController();
+  const settle = () => {
+    wait.abort();
+    leaving = false;
+  };
   window.addEventListener(
     "popstate",
     () => {
-      leaving = false;
+      settle();
       navigate();
     },
-    { once: true },
+    { signal: wait.signal },
   );
+  window.addEventListener("pagehide", settle, { signal: wait.signal });
   setSettingsDialogOpen(false);
 }
 
