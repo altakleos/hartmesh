@@ -590,6 +590,15 @@ class SlackChannel(Channel):
             return
         if event.get("bot_id"):
             return
+        if event.get("subtype") == "message_changed":
+            # An edit can put a code where others read it: tie it, answer nothing.
+            edited = event.get("message") or {}
+            if not edited.get("bot_id") and not self._is_direct(event):
+                codes, _ = self._posted_codes(_unescape_slack_text(edited.get("text") or ""))
+                if codes and self._loop and self._loop.is_running():
+                    tie = self._tie_posted_codes(codes, account=str(edited.get("user") or ""), workspace_id=team_id)
+                    self._submit_threadsafe_coroutine(tie, self._loop, name="tie_edited_codes", msg_id=event.get("ts"))
+            return
 
         text = event.get("text", "").strip()
         if event.get("type") == "app_mention":

@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -540,7 +541,7 @@ async def test_a_code_in_a_message_nobody_handles_is_still_tied(repo, dropped):
     assert await _confirm(repo, "slack", "U-other") is None
 
 
-@pytest.mark.parametrize("code", ["-" + "a" * 20 + "_", "_" + "b" * 21, "c" * 21 + "-"])
+@pytest.mark.parametrize("code", ["-" + "a" * 20 + "A", "_" + "b" * 20 + "Q", "C" * 21 + "g"])
 def test_a_code_may_begin_or_end_with_a_formatting_character(code):
     from app.channels.commands import posted_connect_codes
 
@@ -555,6 +556,47 @@ def test_only_a_few_codes_of_one_message_are_followed():
     codes, connecting = posted_connect_codes(f"{decoys} connect {CODE}")
 
     assert connecting and len(codes) == MAX_POSTED_CODES and CODE in codes
+
+
+@pytest.mark.parametrize("unit", ["_", "-", "a", "A1", "_a-B", "a" * 21 + "_", "A" * 22 + " ", "<"], ids=["underscores", "dashes", "letters", "mixed", "mixture", "joined", "many-runs", "brackets"])
+def test_reading_a_long_message_for_codes_is_quick(unit):
+    from app.channels.commands import posted_connect_codes
+
+    text = (unit * (200_000 // len(unit) + 1))[:200_000]
+    began = time.process_time()
+
+    posted_connect_codes(f"connect {text} {CODE}")
+
+    assert time.process_time() - began < 5
+
+
+@pytest.mark.parametrize("text", ["how do we connect\n" + "-" * 40, "connect my-service-to-database"], ids=["ruled-line", "service-name"])
+def test_words_that_cannot_be_a_code_are_not_a_connecting_message(text):
+    from app.channels.commands import posted_connect_codes
+
+    assert posted_connect_codes(text) == ([], False)
+
+
+@pytest.mark.parametrize("text", [f"connect_{CODE}", f"%20{CODE}", f"{CODE}_please", f"https://x.test/?c%3D{CODE}"], ids=["underscore", "encoded", "trailing", "address"])
+def test_a_code_glued_to_other_characters_is_still_found(text):
+    from app.channels.commands import posted_connect_codes
+
+    assert CODE in posted_connect_codes(text)[0]
+
+
+@pytest.mark.anyio
+async def test_a_code_edited_into_a_message_is_tied_silently(repo):
+    await _issue(repo, "slack")
+    channel = _slack(repo)
+    event = {"type": "message", "subtype": "message_changed", "channel": "C1", "channel_type": "channel", "ts": "1710000000.000200", "message": {"type": "message", "user": "U-poster", "ts": "1710000000.000100", "text": f"connect {CODE}"}}
+
+    channel._handle_message_event(event, team_id="T1")
+    await asyncio.sleep(0.3)
+
+    channel._web_client.chat_postMessage.assert_not_called()
+    assert channel.bus.inbound_queue.empty()
+    assert await _confirm(repo, "slack", "U-other") is None
+    assert await _confirm(repo, "slack", "U-poster") is not None
 
 
 class _FailingStore:
