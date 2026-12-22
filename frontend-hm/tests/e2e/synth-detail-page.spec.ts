@@ -11,6 +11,8 @@ import {
   setupAgents,
 } from "../e2e-real-backend/utils/compose-agents";
 
+import { expectSeenWhole } from "./utils/seen-whole";
+
 const detail = `/workspace/instances?instance=${AGENT_ID}`;
 const heading = "Inventory checker";
 const longName =
@@ -171,20 +173,7 @@ for (const [locale, names] of [
       await page.goto(address);
       await page.addStyleTag({ content: "html{font-size:200%!important}" });
       const back = page.locator("header").getByRole("link", { name });
-      await expect(back).toBeVisible();
-      await expect
-        .poll(() =>
-          back.evaluate((link) => {
-            const label = link.querySelector("span")!;
-            const { left, right } = link.getBoundingClientRect();
-            return (
-              label.scrollWidth - label.clientWidth <= 0 &&
-              left >= 0 &&
-              right <= window.innerWidth
-            );
-          }),
-        )
-        .toBe(true);
+      await expectSeenWhole(back.locator("span"));
     }
   });
 }
