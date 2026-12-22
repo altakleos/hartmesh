@@ -223,6 +223,30 @@ for (const locale of ["en-US", "zh-CN"]) {
             { message: `${width} ${address}` },
           )
           .toBeLessThanOrEqual(0);
+        if (address) continue;
+        const tabs = page.getByRole("tab");
+        for (const tab of await tabs.all()) await expectSeenWhole(tab);
+        expect(
+          await tabs.evaluateAll((all) => {
+            const labels = all.map((tab) => {
+              const range = document.createRange();
+              range.selectNodeContents(tab);
+              return range.getBoundingClientRect();
+            });
+            return labels.flatMap((a, i) =>
+              labels
+                .slice(i + 1)
+                .filter(
+                  (b) =>
+                    a.left < b.right &&
+                    b.left < a.right &&
+                    a.top < b.bottom &&
+                    b.top < a.bottom,
+                )
+                .map(() => all[i]!.textContent),
+            );
+          }),
+        ).toEqual([]);
       }
     }
   });

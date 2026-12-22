@@ -528,7 +528,7 @@ function InstanceTabs({
       <nav
         role="tablist"
         aria-label={instance.name}
-        className="grid grid-cols-2 border-b px-2 min-[360px]:flex min-[360px]:justify-between sm:px-0 md:justify-start md:gap-2 @max-[13rem]:flex-wrap"
+        className="grid grid-cols-2 border-b px-2 min-[360px]:flex min-[360px]:justify-between sm:px-0 md:justify-start md:gap-2 @max-[13rem]:flex @max-[13rem]:flex-wrap"
       >
         {SYNTH_TABS.map((tab, index) => {
           const active = tab === selected;

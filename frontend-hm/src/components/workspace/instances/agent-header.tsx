@@ -391,7 +391,7 @@ function HeaderContent({
               ref={startButton}
               type="button"
               className={cn(
-                "min-w-fit flex-[1.08] aria-disabled:opacity-50 md:flex-none",
+                "min-w-fit flex-[1.08] aria-disabled:opacity-50 md:flex-none @max-[13rem]:basis-full",
                 NARROW_BUTTON,
               )}
               aria-disabled={disabled || undefined}
@@ -407,7 +407,10 @@ function HeaderContent({
                 <Button
                   type="button"
                   variant="outline"
-                  className={cn("min-w-fit flex-1 md:flex-none", NARROW_BUTTON)}
+                  className={cn(
+                    "min-w-fit flex-1 md:flex-none @max-[13rem]:basis-full",
+                    NARROW_BUTTON,
+                  )}
                   ref={shareTrigger}
                   onClick={() => setSharing(true)}
                 >
