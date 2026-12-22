@@ -513,13 +513,20 @@ class ResidentRuntime:
             raise ValueError("Ambiguous durable run inventory")
 
     @staticmethod
-    def _run_mismatch(local, row):
+    def _run_mismatch(local, row, *, starter=None):
+        """``starter`` is this process's worker ID if it was starting the run during the census.
+
+        Such a run may have no record or task yet, or no longer have them.
+        """
+        if starter is not None and row.get("owner_worker_id") != starter:
+            return "worker"
         if local is None:
-            return "local-missing"
-        if local.task is None:
-            return "task-missing"
-        if local.task.done():
-            return "task-done"
+            return "local-missing" if starter is None else None
+        if starter is None:
+            if local.task is None:
+                return "task-missing"
+            if local.task.done():
+                return "task-done"
         if local.ownership_lost:
             return "ownership-lost"
         if row.get("owner_worker_id") != local.owner_worker_id:
@@ -528,13 +535,25 @@ class ResidentRuntime:
             return "thread"
         if row.get("user_id") != local.user_id:
             return "user"
-        if local.metadata != row.get("metadata", {}):
-            return "metadata"
+        durable = row.get("metadata", {})
+        if local.metadata != durable:
+            # The row was read while the run started, so it can predate the assembly evidence.
+            if starter is None or EVIDENCE_KEY in durable or {k: v for k, v in local.metadata.items() if k != EVIDENCE_KEY} != durable:
+                return "metadata"
         return None
 
     async def inventory_runs(self):
         """Read all durable inflight rows; a census grants no lease takeover."""
+        # The watch opens before the store is read and closes after memory is compared.
+        with self.registry.run_manager.watch_starts() as started:
+            return await self._inventory_runs(started)
+
+    async def _inventory_runs(self, started):
         manager = self.registry.run_manager
+
+        def mismatch_of(local, row):
+            return self._run_mismatch(local, row, starter=manager.worker_id if row["run_id"] in started else None)
+
         refreshed = {}
         try:
             store = self.app.state.run_store
@@ -542,7 +561,7 @@ class ResidentRuntime:
             self._validate_run_snapshot(rows)
             for index, row in enumerate(rows):
                 local = manager._runs.get(row["run_id"])
-                if self._run_mismatch(local, row) != "metadata":
+                if mismatch_of(local, row) != "metadata":
                     continue
                 durable = row.get("metadata", {})
                 current = local.metadata
@@ -578,11 +597,11 @@ class ResidentRuntime:
                 ):
                     mismatch = "snapshot-changed"
                 else:
-                    mismatch = self._run_mismatch(local, fresh)
+                    mismatch = mismatch_of(local, fresh)
                     if mismatch is None:
                         rows[index] = fresh
             else:
-                mismatch = self._run_mismatch(local, row)
+                mismatch = mismatch_of(local, row)
             if mismatch is not None:
                 foreign.add(row["run_id"])
                 mismatches.add(mismatch)

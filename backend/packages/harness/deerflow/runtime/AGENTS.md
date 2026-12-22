@@ -588,6 +588,9 @@ metadata only under a live owner lease; a full snapshot must not revive a peer's
 reclaimed row. A resident census rereads an assembly-only discrepancy under the
 same snapshot gate.
 
+Hold `RunManager.starting(run_id)` from before the row can commit until the task is
+attached; the census counts such runs as its own (`test_resident_inventory_starting_runs.py`).
+
 HartMesh keeps the specialized `artifact_delivery_incomplete` stream verdict and
 durable stop reason. A terminal delivery-receipt persistence failure emits the
 ordinary `RunError` frame after terminal confirmation and before END.
