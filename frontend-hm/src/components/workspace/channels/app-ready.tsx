@@ -1,10 +1,7 @@
 import { Button } from "@/components/ui/button";
 import type { ChannelProvider } from "@/core/channels/types";
 
-import {
-  backFromChatApp,
-  openChatApp,
-} from "../settings/settings-dialog-store";
+import { backFromChatApp } from "../settings/settings-dialog-store";
 
 import { useAppText } from "./copy";
 import { BOX, Copyable, FootBar, PackText } from "./guide-parts";
@@ -15,12 +12,15 @@ export function AppReady({
   p,
   connected,
   starting,
+  connect,
 }: {
   p: ChannelProvider;
   /** The reader has an account in this app already. */
   connected: boolean;
   /** Just switched on: it has its time to sign in before this is a fault. */
   starting: boolean;
+  /** Leads to the connecting and starts it. */
+  connect: () => void;
 }) {
   const { say, product, stopped } = useAppText();
   const name = p.display_name;
@@ -58,7 +58,7 @@ export function AppReady({
           <Button
             type="button"
             className="h-auto w-full whitespace-normal"
-            onClick={() => openChatApp(p.provider)}
+            onClick={connect}
           >
             {say("Connect my account", "连接我的账号")}
           </Button>

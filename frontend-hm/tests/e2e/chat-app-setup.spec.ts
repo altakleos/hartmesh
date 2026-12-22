@@ -204,10 +204,23 @@ for (const [width, height, zh] of [
     const tell = button(say("Tell the others: Slack", "告诉其他人：Slack"));
     await tell.focus();
     await page.keyboard.press("Enter");
+    await page.route("**/api/channels/slack/connect", (route) =>
+      route.fulfill({
+        json: {
+          provider: "slack",
+          code: "made-up-code",
+          attempt_id: "receipt",
+          expires_in: 600,
+        },
+      }),
+    );
+    await page.route("**/api/channels/slack/connect/receipt", (route) =>
+      route.fulfill({ json: { connection_id: null } }),
+    );
     const connect = button(say("Connect my account", "连接我的账号"));
     await tabTo(page, connect, webkit);
     await page.keyboard.press("Enter");
-    await expect(button(say("Connect Slack", "连接 Slack"))).toBeVisible();
+    await expect(panel.getByText("connect made-up-code")).toBeVisible();
   });
 
 const LONG = "Conversations of the workshop and the warehouse";

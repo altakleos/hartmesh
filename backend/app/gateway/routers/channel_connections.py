@@ -112,6 +112,8 @@ class ChannelProviderResponse(BaseModel):
 class ChannelProvidersResponse(BaseModel):
     enabled: bool
     providers: list[ChannelProviderResponse]
+    # Some app has no keys yet, and so is missing from a person's list.
+    not_set_up: bool = False
 
 
 class ChannelConnectionResponse(BaseModel):
@@ -760,10 +762,12 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
         enabled_providers = [name for name in dict.fromkeys([*catalogue.days, *_PROVIDER_META]) if name in visible and name in _PROVIDER_META]
     states = await switches.current(repo.session_factory) if catalogue and repo else {}
     providers: list[ChannelProviderResponse] = []
+    not_set_up = False
     for provider in enabled_providers:
         item = _provider_response(config, channels_config, provider, _PROVIDER_META[provider], binding_statuses.get(provider, ()))
         if catalogue:
             if not admin and not item.configured and provider not in ours:
+                not_set_up = not_set_up or item.enabled
                 continue
             state = states.get(provider)
             item.switched_on = item.configured and (state is None or state.switched_on)
@@ -790,7 +794,7 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
             hidden.update(name for name in ("open", "find") if getattr(item, name) is None)
             item = ChannelProviderResponse.model_validate(item.model_dump(exclude=hidden))
         providers.append(item)
-    return ChannelProvidersResponse(enabled=config.enabled, providers=providers)
+    return ChannelProvidersResponse(enabled=config.enabled, providers=providers, **({"not_set_up": True} if not_set_up else {}))
 
 
 def _add_reason(item: ChannelProviderResponse) -> None:

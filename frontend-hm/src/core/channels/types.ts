@@ -90,6 +90,8 @@ export interface ChannelProvider {
 export interface ChannelProvidersResponse {
   enabled: boolean;
   providers: ChannelProvider[];
+  /** Some app has no keys yet, and so is missing from a person's list. */
+  not_set_up?: boolean;
 }
 
 export interface ChannelConnection {
