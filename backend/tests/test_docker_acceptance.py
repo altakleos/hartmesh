@@ -572,20 +572,10 @@ def test_file_browser_requires_the_components_own_published_pin(tmp_path, monkey
         runner.file_browser_image_revision(component, selected, "another/hartmesh", pair, tag, heads[1], "2.2.0+hartmesh.43")
 
 
-def test_a_previous_release_is_verified_by_its_own_script_and_the_candidate_by_this_one(tmp_path, monkeypatch):
+def test_a_previous_release_is_verified_by_this_script_with_its_own_input_lists():
     runner = load(ROOT / "scripts/docker_acceptance.py")
-    monkeypatch.setattr(runner, "ROOT", tmp_path)
-    subprocess.run(["git", "init", "--quiet", str(tmp_path)], check=True)
-    script = tmp_path / "scripts/release_artifacts.py"
-    script.parent.mkdir()
-    heads = []
-    for rules in ("previous rules", "current rules"):
-        script.write_text(f"# {rules}\n", encoding="utf-8")
-        subprocess.run(["git", "add", str(script)], cwd=tmp_path, check=True)
-        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.org", "commit", "-qm", "rules"], cwd=tmp_path, check=True)
-        heads.append(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True).strip())
-    with runner.release_verifier(heads[0], heads[1]) as selected:
-        assert selected != script and selected.read_text(encoding="utf-8") == "# previous rules\n"
-    assert not selected.exists()
-    with runner.release_verifier(heads[1], heads[1]) as selected:
-        assert selected == script
+    previous, current = "a" * 40, "b" * 40
+    for revision, lists in ((previous, ["--inputs-of-revision"]), (current, [])):
+        command = runner.verify_candidate_command("example/hartmesh", "backend", "2.2.0+hartmesh.42", "image", revision, current)
+        assert command[1:3] == [str(ROOT / "scripts/release_artifacts.py"), "verify-candidate"]
+        assert command[command.index("--revision") + 1 :] == [revision, *lists]
