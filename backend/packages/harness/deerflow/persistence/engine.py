@@ -11,6 +11,7 @@ None and fall back to in-memory implementations.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import sqlite3
 
@@ -35,10 +36,9 @@ class _SqliteConnection(sqlite3.Connection):
     """
 
     def close(self) -> None:
-        try:
+        with contextlib.suppress(sqlite3.Error):  # closed already, for one
             self.rollback()
-        finally:
-            super().close()
+        super().close()
 
 
 SQLITE_CONNECT_ARGS = {"factory": _SqliteConnection}
