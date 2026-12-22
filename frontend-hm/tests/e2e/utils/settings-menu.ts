@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
-/** Open Settings from the menu at the person's name. */
+/** Open Settings through the account menu. */
 export async function openSettingsFromMenu(page: Page) {
   if (page.viewportSize()!.width < 1024)
     await page.locator("[data-sidebar='trigger']:visible").first().click();

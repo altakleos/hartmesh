@@ -57,7 +57,7 @@ async function expectArrived(page: Page, to: Destination) {
   await expect(page.getByRole("dialog")).toHaveCount(0);
 }
 
-/** Back is one step to Files without Settings, Forward shows the page again. */
+/** Back is one step to Files without Settings, Forward returns to it. */
 async function expectOneStepFromFiles(
   page: Page,
   to: Destination,
