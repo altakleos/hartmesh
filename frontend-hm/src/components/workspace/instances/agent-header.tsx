@@ -32,9 +32,11 @@ import { useAgentInstances, useBranding, useStorage } from "@/core/features";
 import { EXECUTION_REASONS } from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
+import { cn } from "@/lib/utils";
 
 import { AgentAvatar } from "./agent-avatar";
 import { ExecutionNotice } from "./execution-notice";
+import { NARROW_BUTTON } from "./narrow-button";
 import { ShareDialog } from "./share-dialog";
 
 export function AgentAvailabilityNotice({
@@ -295,7 +297,7 @@ function HeaderContent({
         </StatusBlock>
       )}
       {(described || ownerName === null) && usable && (
-        <div id={hintId} className="space-y-2">
+        <div id={hintId} className="@container space-y-2">
           {status === "suspended" && (
             <StatusBlock
               kind="incomplete"
@@ -312,6 +314,7 @@ function HeaderContent({
                   <Button
                     type="button"
                     variant="outline"
+                    className={NARROW_BUTTON}
                     disabled={resumeUnavailable}
                     onClick={resume}
                   >
@@ -382,30 +385,40 @@ function HeaderContent({
           />
         ))}
       {usable && (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            ref={startButton}
-            type="button"
-            className="min-w-fit flex-[1.08] aria-disabled:opacity-50 md:flex-none"
-            aria-disabled={disabled || undefined}
-            aria-describedby={described ? hintId : undefined}
-            onClick={() => void start()}
-          >
-            <SquarePen aria-hidden />
-            {copy.start}
-          </Button>
-          {owner && shared && hasCeiling(user?.permissions, "agents:write") && (
+        <div className="@container">
+          <div className="flex flex-wrap gap-2">
             <Button
+              ref={startButton}
               type="button"
-              variant="outline"
-              className="min-w-fit flex-1 md:flex-none"
-              ref={shareTrigger}
-              onClick={() => setSharing(true)}
+              className={cn(
+                "min-w-fit flex-[1.08] aria-disabled:opacity-50 md:flex-none @max-[13rem]:basis-full",
+                NARROW_BUTTON,
+              )}
+              aria-disabled={disabled || undefined}
+              aria-describedby={described ? hintId : undefined}
+              onClick={() => void start()}
             >
-              <UserRoundPlus aria-hidden />
-              {synths.select.share}
+              <SquarePen aria-hidden />
+              {copy.start}
             </Button>
-          )}
+            {owner &&
+              shared &&
+              hasCeiling(user?.permissions, "agents:write") && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className={cn(
+                    "min-w-fit flex-1 md:flex-none @max-[13rem]:basis-full",
+                    NARROW_BUTTON,
+                  )}
+                  ref={shareTrigger}
+                  onClick={() => setSharing(true)}
+                >
+                  <UserRoundPlus aria-hidden />
+                  {synths.select.share}
+                </Button>
+              )}
+          </div>
         </div>
       )}
       {sharing && (

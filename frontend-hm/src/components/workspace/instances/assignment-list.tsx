@@ -12,6 +12,8 @@ import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 import { cn } from "@/lib/utils";
 
+import { NARROW_BUTTON } from "./narrow-button";
+
 export function AssignmentList({
   reader,
   records,
@@ -121,9 +123,9 @@ export function AssignmentList({
       data-assignment-list
     >
       {canCreate && (
-        <div className="space-y-2">
+        <div className="@container space-y-2">
           <Button
-            className="w-full lg:w-auto"
+            className={cn("w-full lg:w-auto", NARROW_BUTTON)}
             aria-disabled={!!creationRefusal}
             aria-describedby={creationRefusal ? `${id}-create` : undefined}
             onClick={() => {
