@@ -15,9 +15,9 @@ logger = logging.getLogger(__name__)
 
 
 def _create_langsmith_tracer(config) -> Any:
-    from langchain_core.tracers.langchain import LangChainTracer
+    from deerflow.tracing.langsmith_tracer import RedactingLangChainTracer
 
-    return LangChainTracer(project_name=config.project)
+    return RedactingLangChainTracer(project_name=config.project)
 
 
 def _create_langfuse_handler(config) -> Any:

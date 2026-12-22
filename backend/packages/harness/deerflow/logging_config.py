@@ -275,10 +275,11 @@ class UrlRedactionFilter(logging.Filter):
     (``msg`` set to the redacted formatted message, ``args`` cleared) so
     every downstream handler and formatter — text or JSON — sees the same
     redacted line, while the method/status/error observability is preserved.
-    Where a record's exception repeats a secret the message pass collapsed
-    (urllib3's header-parse warning logs with ``exc_info=True``), ``exc_text``
-    is produced through the same passes, because a formatter appends that text
-    to the output whatever the format string says.
+    A formatter appends a record's traceback and stack to the output whatever
+    the format string says, so ``exc_text`` (formatted here, once, and reused
+    by the formatters) and ``stack_info`` go through the same passes. The
+    exception object is not touched. Text that cannot be cleaned is withheld,
+    not emitted, and the record is still logged.
     The scheme-bearing patterns are attempted only at ``://``-anchored
     scheme starts, so filtering a record costs linear time in its message
     length. A URL is rewritten only when it carries something to hide
@@ -359,24 +360,43 @@ class UrlRedactionFilter(logging.Filter):
         return redacted
 
     def filter(self, record: logging.LogRecord) -> bool:
-        message = record.getMessage()
-        redacted = self._redact_message(message)
+        try:
+            message = record.getMessage()
+        except Exception:
+            # Arguments that do not fit the format string. The handler would
+            # print them raw in its own error report.
+            message = None
+        redacted = redact_urls(str(record.msg) if message is None else message)
         if redacted != message:
             record.msg = redacted
             record.args = None
-        if record.exc_info and _HEADER_DUMP_MARKER in message:
-            # urllib3 emits the header-parse warning with exc_info=True, and
-            # Formatter.format appends formatException() to any record carrying
-            # one — independently of the format string — so the traceback's last
-            # line is a second whole copy of the dump the message pass just
-            # collapsed. Pre-populating exc_text is what wins, because the
-            # Formatter recomputes it only when unset. The gate reads the
-            # already-formatted message rather than the exception: that warning
-            # interpolates the exception into it, so the marker is the same
-            # signal, and no other error record pays for formatting a traceback
-            # this filter would leave untouched anyway.
-            record.exc_text = self._redact_message(logging.Formatter().formatException(record.exc_info))
+        if record.exc_info or record.exc_text:
+            self._redact_exception(record)
+        if record.stack_info:
+            record.stack_info = redact_urls(record.stack_info)
         return True
+
+    def _redact_exception(self, record: logging.LogRecord) -> None:
+        # One filter sits on each root handler; the first one does the work.
+        if record.exc_text and record.exc_text is getattr(record, "_redacted_exc_text", None):
+            return
+        try:
+            text = record.exc_text or logging.Formatter().formatException(record.exc_info)
+            record.exc_text = self._redact_message(text)
+        except Exception:
+            # Set it all the same: unset, the formatter would write the
+            # uncleaned traceback.
+            kind = getattr(record.exc_info and record.exc_info[0], "__name__", "exception")
+            record.exc_text = f"<traceback withheld: {kind}>"
+        record._redacted_exc_text = record.exc_text
+
+
+def redact_urls(text: str) -> str:
+    """Cut every address in ``text`` down to scheme and host. Never raises."""
+    try:
+        return UrlRedactionFilter()._redact_message(text)
+    except Exception:
+        return "<withheld: address redaction failed>"
 
 
 # The filter class is generic over the formatted message, so it serves any

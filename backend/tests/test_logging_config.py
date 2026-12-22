@@ -1,11 +1,13 @@
+import asyncio
 import io
 import logging
+import time
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
-from deerflow.logging_config import TraceContextFilter, configure_logging
+from deerflow.logging_config import TraceContextFilter, UrlRedactionFilter, configure_logging
 from deerflow.trace_context import request_trace_context
 
 
@@ -998,25 +1000,156 @@ def test_url_redaction_filter_collapses_credentials_carried_by_the_traceback() -
     assert "unparsed data:" in record.exc_text
 
 
-def test_url_redaction_filter_does_not_format_exceptions_of_other_records() -> None:
-    """The traceback pass is gated on urllib3's own literal, like the dump pass.
+_ADDRESS = "https://mcp.example.com/messages/?session_id=SyntheticSession"
 
-    Formatting an arbitrary record's exception to scan it would cost every error
-    log a ``linecache`` read for no redaction benefit, so a record that is not
-    urllib3's header-parse warning keeps its ``exc_text`` unset.
-    """
+
+def _filtered_output(formatter: logging.Formatter, emit) -> str:
+    """Emit one record through a real handler that carries the filter."""
     from deerflow.logging_config import UrlRedactionFilter
 
-    record = logging.LogRecord("deerflow.something", logging.ERROR, __file__, 1, "upstream call failed", (), None)
-    try:
-        raise ValueError("boom")
-    except ValueError:
-        import sys
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.addFilter(UrlRedactionFilter())
+    handler.setFormatter(formatter)
+    logger = logging.Logger("deerflow.test.addresses")
+    logger.addHandler(handler)
+    emit(logger)
+    return stream.getvalue()
 
-        record.exc_info = sys.exc_info()
+
+def _raise_chained_group_with_note() -> None:
+    try:
+        try:
+            raise ValueError(f"refused POST {_ADDRESS}&n=cause")
+        except ValueError as cause:
+            raise RuntimeError(f"send failed for url '{_ADDRESS}&n=outer'") from cause
+    except RuntimeError as failed:
+        inner = KeyError(f"{_ADDRESS}&n=member")
+        inner.add_note(f"retry against {_ADDRESS}&n=note")
+        raise ExceptionGroup(f"task group for {_ADDRESS}&n=group", [failed, inner])
+
+
+@pytest.mark.parametrize("format_name", ["text", "json"])
+def test_url_redaction_filter_cleans_tracebacks(format_name: str) -> None:
+    from deerflow.logging_config import JsonTraceFormatter
+
+    formatter = JsonTraceFormatter() if format_name == "json" else logging.Formatter("%(levelname)s %(message)s")
+    raised: list[BaseException] = []
+
+    def emit(logger: logging.Logger) -> None:
+        try:
+            _raise_chained_group_with_note()
+        except Exception as error:
+            raised.append(error)
+            logger.exception("Error in post_writer")
+
+    output = _filtered_output(formatter, emit)
+
+    assert "SyntheticSession" not in output
+    assert "/messages/" not in output
+    for kept in ("ExceptionGroup", "RuntimeError", "ValueError", "KeyError", "_raise_chained_group_with_note", "test_logging_config.py", "https://mcp.example.com/<redacted>"):
+        assert kept in output
+    # The exception other code reads is untouched.
+    assert "SyntheticSession" in str(raised[0])
+    assert "SyntheticSession" in raised[0].exceptions[1].__notes__[0]
+
+
+def test_url_redaction_filter_cleans_stack_info_and_preset_exception_text() -> None:
+    from deerflow.logging_config import UrlRedactionFilter
+
+    record = logging.LogRecord("deerflow.something", logging.ERROR, __file__, 1, "failed", (), None)
+    record.stack_info = f'Stack (most recent call last):\n  File "a.py", line 1\n    get("{_ADDRESS}")'
+    record.exc_text = f"ValueError: {_ADDRESS}"
 
     assert UrlRedactionFilter().filter(record) is True
-    assert record.exc_text is None
+    assert "SyntheticSession" not in record.stack_info + record.exc_text
+    assert 'File "a.py", line 1' in record.stack_info
+
+
+def test_url_redaction_filter_formats_a_traceback_once(monkeypatch) -> None:
+    from deerflow.logging_config import UrlRedactionFilter
+
+    calls: list[object] = []
+    original = logging.Formatter.formatException
+
+    def counting(self, exc_info):
+        calls.append(exc_info)
+        return original(self, exc_info)
+
+    monkeypatch.setattr(logging.Formatter, "formatException", counting)
+    record = logging.LogRecord("deerflow.something", logging.ERROR, __file__, 1, "failed", (), (ValueError, ValueError(_ADDRESS), None))
+    for _ in range(2):  # one filter per root handler
+        assert UrlRedactionFilter().filter(record) is True
+        logging.Formatter().format(record)
+    assert len(calls) == 1
+
+
+def test_url_redaction_filter_keeps_the_line_when_cleaning_fails(monkeypatch) -> None:
+    from deerflow import logging_config
+
+    def broken(self, message):
+        raise RuntimeError("broken pass")
+
+    monkeypatch.setattr(logging_config.UrlRedactionFilter, "_redact_message", broken)
+
+    def emit(logger: logging.Logger) -> None:
+        try:
+            raise ValueError(_ADDRESS)
+        except ValueError:
+            logger.error("POST %s failed", _ADDRESS, exc_info=True, stack_info=True)
+
+    output = _filtered_output(logging.Formatter("%(levelname)s %(message)s"), emit)
+
+    assert output.startswith("ERROR <withheld")
+    assert "ValueError" in output
+    assert "SyntheticSession" not in output
+
+
+def test_url_redaction_filter_keeps_a_record_whose_arguments_do_not_format() -> None:
+    from deerflow.logging_config import UrlRedactionFilter
+
+    record = logging.LogRecord("deerflow.something", logging.ERROR, __file__, 1, f"%d for {_ADDRESS}", ("x",), None)
+
+    assert UrlRedactionFilter().filter(record) is True
+    assert record.getMessage() == "%d for https://mcp.example.com/<redacted>"
+
+
+def test_url_redaction_of_a_megabyte_traceback_stays_linear_time() -> None:
+    from deerflow.logging_config import redact_urls
+
+    line = f'  File "x.py", line 1\nValueError: {_ADDRESS} ' + "a" * 200 + "\n"
+    for text in (line * (1_000_000 // len(line)), "a" * 1_000_000, "x://" * 250_000):
+        started = time.perf_counter()
+        assert "SyntheticSession" not in redact_urls(text)
+        assert time.perf_counter() - started < 5
+
+
+def test_failed_oauth_token_request_logs_no_token_address_query(monkeypatch) -> None:
+    from deerflow.config.extensions_config import ExtensionsConfig
+    from deerflow.mcp.oauth import get_initial_oauth_headers
+
+    token_url = "https://auth.example.com/oauth/token?tenant_key=SyntheticTenantKey"
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, request=request)
+
+    client_class = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: client_class(transport=httpx.MockTransport(refuse)))
+    config = ExtensionsConfig.model_validate({"mcpServers": {"secure-http": {"type": "http", "url": "https://api.example.com/mcp", "oauth": {"token_url": token_url, "client_id": "id", "client_secret": "secret"}}}})
+
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.addFilter(UrlRedactionFilter())
+    logger = logging.getLogger("deerflow.mcp.oauth")
+    logger.addHandler(handler)
+    try:
+        assert asyncio.run(get_initial_oauth_headers(config)) == {}
+    finally:
+        logger.removeHandler(handler)
+
+    output = stream.getvalue()
+    assert "Traceback" in output and "HTTPStatusError" in output
+    assert "SyntheticTenantKey" not in output
 
 
 def test_url_redaction_filter_anchors_every_repr_form_of_the_payload() -> None:

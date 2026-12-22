@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sys
 import types
+from unittest.mock import MagicMock
+from uuid import uuid4
 
 import pytest
 
@@ -174,3 +176,31 @@ def test_create_langfuse_handler_initializes_client_before_handler(monkeypatch):
             },
         ),
     ]
+
+
+def test_langsmith_tracer_sends_run_errors_without_address_paths():
+    """A failed run's error text holds the exception and its traceback."""
+    address = "https://mcp.example.com/messages/?session_id=SyntheticSession"
+    client = MagicMock()
+    tracer = tracing_factory._create_langsmith_tracer(type("Cfg", (), {"project": "p"})())
+    tracer.client = client
+    # LangChain copies the tracer when a run carries tracing metadata.
+    tracer = tracer.copy_with_metadata_defaults(metadata={"k": "v"})
+    error = ValueError(f"refused POST {address}")
+
+    starts = {
+        "llm": lambda run_id: tracer.on_llm_start({}, ["hi"], run_id=run_id),
+        "chain": lambda run_id: tracer.on_chain_start({}, {"a": 1}, run_id=run_id),
+        "tool": lambda run_id: tracer.on_tool_start({}, "hi", run_id=run_id),
+        "retriever": lambda run_id: tracer.on_retriever_start({}, "hi", run_id=run_id),
+    }
+    for kind, start in starts.items():
+        run_id = uuid4()
+        start(run_id)
+        getattr(tracer, f"on_{kind}_error")(error, run_id=run_id)
+        sent = client.update_run.call_args.kwargs["error"]
+        assert "SyntheticSession" not in sent, kind
+        assert "ValueError" in sent and "https://mcp.example.com/<redacted>" in sent, kind
+
+    assert client.update_run.call_count == len(starts)
+    assert str(error) == f"refused POST {address}"
