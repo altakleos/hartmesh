@@ -90,3 +90,25 @@ export async function expectLowRow(row: Locator, touch: boolean) {
     await reach(link, touch ? 44 : 24);
   if (await control.count()) await reach(control, touch ? 44 : 36);
 }
+
+/** The letters of a row's picture: their size, and whether they are one line in it. */
+export const pictureLetters = (row: Locator) =>
+  row
+    .locator(":scope > div:first-child > div:first-child > *")
+    .evaluate((picture) => {
+      const range = document.createRange();
+      range.selectNodeContents(picture);
+      const box = picture.getBoundingClientRect();
+      const text = range.getBoundingClientRect();
+      const { fontSize, lineHeight } = getComputedStyle(picture);
+      return {
+        fontSize,
+        lineHeight,
+        lines: range.getClientRects().length,
+        inside:
+          text.left >= box.left &&
+          text.right <= box.right &&
+          text.top >= box.top &&
+          text.bottom <= box.bottom,
+      };
+    });

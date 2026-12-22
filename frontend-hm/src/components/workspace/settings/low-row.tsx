@@ -65,8 +65,13 @@ export function LowRow({
       )}
     >
       <div className="col-span-full grid grid-cols-subgrid items-center">
-        {/* In pixels, as the gaps are: large text keeps its room on a narrow screen. */}
-        {picture && <div className="flex [--spacing:4px]">{picture}</div>}
+        {/* In pixels, as the gaps are: large text keeps its room on a narrow screen,
+            and letters stay inside the picture. */}
+        {picture && (
+          <div className="flex text-[length:min(1em,16px)] [--spacing:4px]">
+            {picture}
+          </div>
+        )}
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-[8px] gap-y-[4px]">
             <bdi className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">

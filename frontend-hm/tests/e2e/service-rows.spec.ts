@@ -10,6 +10,7 @@ import { connections, CONNECTIONS } from "./utils/connections";
 import {
   expectLowRow,
   lowRow,
+  pictureLetters,
   settled,
   sideways,
   SIZES,
@@ -99,10 +100,20 @@ test("@workspace-smoke large text leaves a low row its picture and gaps", async 
 }) => {
   test.skip(!isMobile, "A phone's screen");
   await page.setViewportSize({ width: 320, height: 568 });
-  await connections(page, [adminService("sample-mail", 5)]);
+  // Without a picture or a sign of its own the tile holds a letter.
+  await connections(page, [
+    adminService("sample-mail", 5, { picture: null, glyph: null }),
+  ]);
   const list = await open(page);
+  const row = lowRow(list, page, "Sample Mail");
+  const usual = await pictureLetters(row);
   await page.addStyleTag({ content: "html{font-size:200%!important}" });
-  const sizes = await lowRow(list, page, "Sample Mail").evaluate((row) => {
+  expect(await pictureLetters(row)).toEqual({
+    ...usual,
+    lines: 1,
+    inside: true,
+  });
+  const sizes = await row.evaluate((row) => {
     const [picture, words, control] = [...row.firstElementChild!.children].map(
       (part) => part.getBoundingClientRect(),
     );
