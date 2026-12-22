@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.132] - 2026-12-22
+
+### Services
+
+- Tools of connected services load again. In v2.2.0+hartmesh.131, services that support the 2026-07-28 revision of the Model Context Protocol, among them Gmail, Linear and Notion, refused every tool listing and call, although they showed as connected. No one needs to reconnect.
+- For each HTTP service the Gateway now asks which form of the protocol it supports and uses only that form. Services of the 2026-07-28 revision need fewer requests per call.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.131.
+
 ## [2.2.0+hartmesh.131] - 2026-12-21
 
 **Before upgrading, back up the data disk and keep the snapshot.** To roll back, restore the snapshot with the previous version. Running the old version against the upgraded database can lose access to saved keys and answers.
