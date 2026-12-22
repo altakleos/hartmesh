@@ -103,6 +103,9 @@ export default function InstancesPage() {
   );
 }
 
+/** A way back in the bar: cut when it does not fit, so the page never moves sideways. */
+const BACK = "min-w-0 shrink";
+
 function SynthPageFrame({
   children,
   settingsHref,
@@ -123,6 +126,7 @@ function SynthPageFrame({
               asChild
               variant="ghost"
               className={cn(
+                BACK,
                 (!!settingsHref || assignmentBack?.mobileOnly) &&
                   "max-lg:hidden",
                 assignmentBack && !assignmentBack.mobileOnly && "hidden",
@@ -130,11 +134,11 @@ function SynthPageFrame({
             >
               <Link href="/workspace/synths">
                 <ChevronLeft aria-hidden />
-                {t.synths.list.title}
+                <span className="truncate">{t.synths.list.title}</span>
               </Link>
             </Button>
             {settingsHref && (
-              <Button asChild variant="ghost" className="lg:hidden">
+              <Button asChild variant="ghost" className={cn(BACK, "lg:hidden")}>
                 <Link
                   href={settingsHref}
                   replace
@@ -150,7 +154,9 @@ function SynthPageFrame({
                   }}
                 >
                   <ChevronLeft aria-hidden />
-                  {t.agentInstances.tabs.settings}
+                  <span className="truncate">
+                    {t.agentInstances.tabs.settings}
+                  </span>
                 </Link>
               </Button>
             )}
@@ -158,7 +164,7 @@ function SynthPageFrame({
               <Button
                 asChild
                 variant="ghost"
-                className={cn(assignmentBack.mobileOnly && "lg:hidden")}
+                className={cn(BACK, assignmentBack.mobileOnly && "lg:hidden")}
               >
                 <Link
                   href={assignmentBack.href}
@@ -186,7 +192,7 @@ function SynthPageFrame({
                   }}
                 >
                   <ChevronLeft aria-hidden />
-                  {assignmentBack.label}
+                  <span className="truncate">{assignmentBack.label}</span>
                 </Link>
               </Button>
             )}
