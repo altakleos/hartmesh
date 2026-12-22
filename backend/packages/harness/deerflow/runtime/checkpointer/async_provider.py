@@ -38,6 +38,29 @@ from deerflow.utils.file_io import await_drained
 logger = logging.getLogger(__name__)
 
 
+class _SqliteSaverLock(asyncio.Lock):
+    """The lock of an ``AsyncSqliteSaver``, which rolls back what its holder leaves unfinished.
+
+    All tasks share the saver's one connection. A failed or cancelled statement
+    leaves its transaction open there; the next read pins its snapshot, and once
+    somebody else commits every write fails until a rollback. Rolling back before
+    the lock is free cannot touch another holder's statements.
+    """
+
+    def __init__(self, connection) -> None:
+        super().__init__()
+        self._connection = connection
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        try:
+            if exc_type is not None:
+                await self._connection.rollback()
+        except Exception:
+            logger.warning("A failed checkpoint operation could not be rolled back", exc_info=True)
+        finally:
+            self.release()
+
+
 def _prepare_sqlite_checkpointer_path(raw: str) -> str:
     conn_str = resolve_sqlite_conn_str(raw)
     ensure_sqlite_parent_dir(conn_str)
@@ -127,6 +150,7 @@ async def _async_checkpointer(config) -> AsyncIterator[Checkpointer]:
 
         conn_str = await await_drained(asyncio.to_thread(_prepare_sqlite_checkpointer_path, config.connection_string or "store.db"))
         async with drained_async_context(AsyncSqliteSaver.from_conn_string(conn_str)) as saver:
+            saver.lock = _SqliteSaverLock(saver.conn)
             await saver.setup()
             yield saver
         return
@@ -169,6 +193,7 @@ async def _async_checkpointer_from_database(db_config) -> AsyncIterator[Checkpoi
 
         conn_str = await await_drained(asyncio.to_thread(_prepare_database_sqlite_checkpointer_path, db_config))
         async with drained_async_context(AsyncSqliteSaver.from_conn_string(conn_str)) as saver:
+            saver.lock = _SqliteSaverLock(saver.conn)
             await saver.setup()
             yield saver
         return

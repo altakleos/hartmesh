@@ -15,7 +15,8 @@ namespace/thread bounds, cursor iteration and outage/TTL fallback.
 
 `OwnedCheckpointSaver` finishes a SQLite write before a cancellation goes on: cut
 off, it would hold the database's write lock until the next checkpoint
-(`tests/test_checkpointer_cancelled_write.py`). Write through the facade.
+(`tests/test_checkpointer_cancelled_write.py`). Write through the facade. Code on
+the source saver's `conn` holds `saver.lock`, which rolls back on an error.
 
 ### Run Admission
 
