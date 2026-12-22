@@ -112,6 +112,7 @@ export const connectionsZh = {
   },
   sheets: {
     done: "完成",
+    details: "详情",
     add: "添加连接",
     notConnected: "未连接",
     opening: "正在打开 {service}…",
@@ -184,7 +185,7 @@ export const connectionsZh = {
     heading: "公司连接",
     help: "属于公司的账号。所有人的对话都可以使用，开启了这些连接的每个 Synth 也可以使用。",
     connect: "为公司连接",
-    connectedBy: "{person} 于 {date} 连接",
+    connectedBy: "{person} 于 {date} 连接。",
     empty: "尚未开启任何提供公司连接的服务。请在「服务」中开启。",
     warnTitle: "为公司连接 {service}？",
     warnEveryone:
@@ -204,6 +205,8 @@ export const connectionsZh = {
     intro:
       "{service} 的公司连接不支持登录方式。请在 {service} 中创建密钥并粘贴到此处。密钥会加密保存，之后不再显示。",
     save: "保存并检查",
+    staysThere:
+      "密钥本身在 {service} 仍然有效。如果没有其他用途，请在贵公司的 {service} 账号中将其删除。",
   },
   services: {
     heading: "服务",

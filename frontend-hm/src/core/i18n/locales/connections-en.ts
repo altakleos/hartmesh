@@ -119,6 +119,7 @@ export const connectionsEn = {
   },
   sheets: {
     done: "Done",
+    details: "Details",
     add: "Add a connection",
     notConnected: "Not connected",
     opening: "Opening {service}…",
@@ -197,7 +198,7 @@ export const connectionsEn = {
     heading: "Company connections",
     help: "Accounts that belong to the company. Everyone's chats can use them, and so can each synth they are switched on for.",
     connect: "Connect for the company",
-    connectedBy: "Connected by {person} on {date}",
+    connectedBy: "Connected by {person} on {date}.",
     empty:
       "No service that offers a company connection is switched on. Switch one on under Services.",
     warnTitle: "Connect {service} for the company?",
@@ -218,6 +219,8 @@ export const connectionsEn = {
     intro:
       "{service} does not offer sign-in for a company connection. Create a key in {service} and paste it here. It is stored encrypted and never shown again.",
     save: "Save and check",
+    staysThere:
+      "The key itself goes on working at {service}. If nothing else uses it, delete it in your company's {service} account.",
   },
   services: {
     heading: "Services",

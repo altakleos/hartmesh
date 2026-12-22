@@ -56,7 +56,7 @@ for (const [selection, scope] of journeys) {
     });
     const openService = (name: string) =>
       page.getByRole("button", { name, exact: true }).click();
-    const personalSheet = page.getByRole("dialog", {
+    const actions = page.getByRole("dialog", {
       name: profile.name,
       exact: true,
     });
@@ -65,16 +65,18 @@ for (const [selection, scope] of journeys) {
       .filter({ has: page.getByText(profile.name, { exact: true }) });
     if (scope === "company") await openService("Company connections");
     else await openService(profile.name);
-    const actions = scope === "company" ? companyRow : personalSheet;
-    const connect = actions.getByRole("button", {
-      name:
-        scope === "personal"
-          ? "Connect"
-          : profile.kind === "key"
-            ? "Enter key"
-            : "Connect for the company",
-      exact: true,
-    });
+    const connect = (scope === "company" ? companyRow : actions).getByRole(
+      "button",
+      {
+        name:
+          scope === "personal"
+            ? "Connect"
+            : profile.kind === "key"
+              ? "Enter key: " + profile.name
+              : "Connect for the company: " + profile.name,
+        exact: true,
+      },
+    );
     await connect.click();
     const modal = page.getByRole("dialog", {
       name: new RegExp("Connect " + profile.name + " for the company"),
@@ -89,18 +91,22 @@ for (const [selection, scope] of journeys) {
         .getByRole("button", { name: "Continue to " + profile.name })
         .click();
     }
-    if (profile.kind !== "key") {
-      await expect(
-        page
-          .getByRole("region", { name: "Connections", exact: true })
-          .getByRole("status")
-          .filter({
-            hasText: profile.name + " is connected",
-          }),
-      ).toBeVisible({ timeout: 30_000 });
-    }
+    // The company's list is open again, and says it itself.
+    await expect(
+      (scope === "company"
+        ? company
+        : page.getByRole("region", { name: "Connections", exact: true })
+      )
+        .getByRole("status")
+        .filter({
+          hasText: profile.name + " is connected",
+        }),
+    ).toBeVisible({ timeout: 30_000 });
     if (scope === "personal") await openService(profile.name);
-    else if (profile.kind !== "key") await openService("Company connections");
+    else
+      await companyRow
+        .getByRole("button", { name: "Details: " + profile.name, exact: true })
+        .click();
     await expect(
       actions.getByRole("button", { name: "Check", exact: true }),
     ).toBeVisible();

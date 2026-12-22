@@ -174,7 +174,7 @@ test("personal rows sort by name and company rows are read only @phone", async (
   ).toBeVisible();
   await expect(group(page, "Your connections").getByRole("button")).toHaveText([
     /Sample Calendar.*Needs reconnecting/,
-    /Sample Mail.*Connected as/,
+    /Sample Mail.*avery@example\.org/,
   ]);
   const company = group(page, "Company connections");
   await expect(company.getByRole("button")).toHaveCount(0);
@@ -311,7 +311,10 @@ test("company sign-in leaves both Settings panels before opening the service @ph
   await company
     .getByRole("listitem")
     .filter({ has: page.getByText("Sample Board", { exact: true }) })
-    .getByRole("button", { name: "Connect for the company", exact: true })
+    .getByRole("button", {
+      name: "Connect for the company: Sample Board",
+      exact: true,
+    })
     .click();
   await page
     .getByRole("button", { name: "Continue to Sample Board", exact: true })
@@ -417,7 +420,10 @@ test("where a vendor keeps what a person always allows, the own window, its disc
       .getByRole("dialog", { name: "Company connections", exact: true })
       .getByRole("listitem")
       .filter({ has: page.getByText(service, { exact: true }) })
-      .getByRole("button", { name: "Connect for the company", exact: true })
+      .getByRole("button", {
+        name: `Connect for the company: ${service}`,
+        exact: true,
+      })
       .click();
     const question = page.getByRole("dialog", {
       name: `Connect ${service} for the company?`,
@@ -562,9 +568,7 @@ test("an administrator opens three panels and switches a service after confirmat
     company.getByText("Not connected", { exact: true }).first(),
   ).toBeVisible();
   await expect(
-    company
-      .getByRole("button", { name: "Connect for the company", exact: true })
-      .first(),
+    company.getByRole("button", { name: /^Connect for the company: / }).first(),
   ).toBeVisible();
   await page.goBack();
   await expect(company).toHaveCount(0);
@@ -826,6 +830,10 @@ test("a long text-only confirmation can be scrolled by keyboard @phone", async (
     .click();
   await page
     .getByRole("dialog", { name: "Company connections", exact: true })
+    .getByRole("button", { name: "Details: Sample Calendar", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Sample Calendar", exact: true })
     .getByRole("button", { name: "Disconnect", exact: true })
     .click();
   const dialog = page.getByRole("dialog", {

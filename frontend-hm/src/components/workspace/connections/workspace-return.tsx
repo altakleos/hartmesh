@@ -14,12 +14,17 @@ import {
 import { signInReturnPath } from "@/core/connections/presentation";
 import type { Connections } from "@/core/connections/types";
 
-import { getSettingsDialogSnapshot } from "../settings/settings-dialog-store";
+import {
+  getSettingsDialogSnapshot,
+  rebuildConnectionsHistory,
+} from "../settings/settings-dialog-store";
 
 export type ConnectionNotice = {
   text: string;
   service?: string;
   connected?: boolean;
+  /** Told in the list of the company's connections. */
+  company?: boolean;
 };
 
 export const returnNoticeKey = (id: string, role: string) => [
@@ -64,7 +69,8 @@ function ConsumeReturn({
     async function consume() {
       let notice = "",
         success = false;
-      let personalService: string | undefined;
+      let service: string | undefined;
+      let company = false;
       if (marker === "invalid") notice = refusal(copy, "state-invalid", false);
       else {
         pending.current ??= loadConnections(undefined, true);
@@ -87,8 +93,9 @@ function ConsumeReturn({
             success =
               returned.outcome === "connected" ||
               returned.outcome === "reconnected";
-            if (success && returned.scope === "personal")
-              personalService = returned.service_id;
+            company = admin && returned.scope === "company";
+            if (company || (success && returned.scope === "personal"))
+              service = returned.service_id;
             if (success)
               notice = fmt(
                 returned.outcome === "reconnected"
@@ -125,18 +132,24 @@ function ConsumeReturn({
       handled.current = true;
       const settings = new URLSearchParams(search).get("settings");
       const dialog = getSettingsDialogSnapshot();
+      const address = signInReturnPath(pathname, search, false);
       if (notice) {
         if (
           settings === "connections" ||
           settings === "tools" ||
           (dialog.open && dialog.section === "connections")
-        )
+        ) {
           client.setQueryData<ConnectionNotice>(returnNoticeKey(id, role), {
             text: notice,
-            service: personalService,
+            service,
             connected: success,
+            company,
           });
-        else
+          if (company) {
+            rebuildConnectionsHistory(address);
+            return;
+          }
+        } else
           toast(
             notice +
               (success &&
@@ -145,9 +158,7 @@ function ConsumeReturn({
                 : ""),
           );
       }
-      router.replace(signInReturnPath(pathname, search, false), {
-        scroll: false,
-      });
+      router.replace(address, { scroll: false });
     }
     void consume();
     return () => {

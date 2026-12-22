@@ -1,8 +1,14 @@
 "use client";
 import { TriangleAlertIcon } from "lucide-react";
-import { useId, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -32,17 +38,19 @@ import {
 } from "@/core/connections/presentation";
 import type {
   Connection,
+  Connections,
   Scope,
   ServiceView,
   Unavailability,
 } from "@/core/connections/types";
 import type { Translations } from "@/core/i18n/locales/types";
 
+import { LowRow, type LowRowLink } from "../settings/low-row";
+
 import {
   ActionDialog,
   CompanyWarning,
   ServiceLimit,
-  ServiceName,
   ServiceTile,
 } from "./parts";
 import { ApprovalsSentence } from "./service-notices";
@@ -81,11 +89,74 @@ const stateKeys = {
   "switched-off": "switchedOff",
   "no-longer-offered": "noLongerOffered",
 } as const;
+
+/** One of the company's connections, as an administrator reads the list of them. */
+export function CompanyRow({
+  row,
+  reason,
+  open,
+}: {
+  row: ServiceView;
+  reason: Unavailability;
+  /** `connecting` goes straight to the question or the key. */
+  open: (button: HTMLButtonElement, connecting: boolean) => void;
+}) {
+  const { copy, fmt, locale } = useConnectionCopy(row.name);
+  const c = row.company;
+  if (c && !("method" in c)) return null;
+  const separator = locale === "zh-CN" ? "：" : ": ";
+  const method = c?.method ?? row.offered.company;
+  const links: LowRowLink[] = [];
+  if (reason !== "no-secret" && (!c || canReconnect(row, c, true)))
+    links.push({
+      label: c
+        ? copy.reconnect
+        : method === "key"
+          ? copy.key.enter
+          : copy.connect,
+      ...(!c &&
+        method === "sign-in" && {
+          spoken: copy.company.connect + separator + row.name,
+        }),
+      held: method === "sign-in" && reason === "no-public-host",
+      onClick: (button) => open(button, true),
+    });
+  if (c)
+    links.push({
+      label: copy.sheets.details,
+      onClick: (button) => open(button, false),
+    });
+  return (
+    <LowRow
+      data-service={row.service_id}
+      name={row.name}
+      picture={
+        <ServiceTile name={row.name} picture={row.picture} glyph={row.glyph} />
+      }
+      state={
+        c
+          ? c.state === "connected" && c.account_label
+            ? c.account_label
+            : copy.state[stateKeys[c.state]]
+          : copy.sheets.notConnected
+      }
+      linkSubject={row.name}
+      separator={separator}
+      links={links}
+      warning={
+        c?.state === "needs-reconnect" && fmt(stateHelp(copy, row, c, true))
+      }
+    />
+  );
+}
+
+/** The window of one account: a person's own, or the company's. */
 export function AccountRow({
   row,
   scope,
   reason,
   admin,
+  connecting = false,
   sheet,
   person,
   notify,
@@ -94,27 +165,80 @@ export function AccountRow({
   scope: Scope;
   reason: Unavailability;
   admin: boolean;
-  sheet?: { close: () => void; opener: RefObject<HTMLElement | null> };
+  /** Only the question or the key of a company connection, without its window. */
+  connecting?: boolean;
+  sheet: { close: () => void; opener: RefObject<HTMLElement | null> };
   person: (id: string | null) => string;
   notify: (s: string, focusService?: string) => void;
 }) {
   const { copy, fmt, locale, language, t } = useConnectionCopy(row.name);
   const { run, busy, error, setError } = useConnectionAction(row.name, admin);
+  const company = scope === "company";
+  const [opened] = useState<ServiceView["company"]>(row[scope]);
+  // Somebody else can disconnect the company while this window is open. It
+  // keeps what it showed until the list says so.
+  const c = (row[scope] ?? (company ? opened : null)) as ServiceView["company"];
+  const method = c && "method" in c ? c.method : row.offered[scope];
   const [dialog, setDialog] = useState<"company" | "key" | "disconnect" | null>(
-    null,
+    connecting ? (method === "key" ? "key" : "company") : null,
   );
   const fieldPrefix = useId();
   const primaryAction = useRef<HTMLButtonElement>(null);
   const sheetTitle = useRef<HTMLHeadingElement>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
-  const c = row[scope];
+  const [done, setDone] = useState("");
+  // Another administrator can be first, or the answer was lost on its way.
+  const settled = connecting
+    ? !!error && row.company?.state === "connected"
+    : !!opened && !row.company;
+  const over = company && !busy && (!!done || settled);
+  const tell = useEffectEvent(() => {
+    notify(
+      done ||
+        fmt(
+          connecting
+            ? copy.return.connected
+            : refusal(copy, "not-connected", admin),
+        ),
+      row.service_id,
+    );
+    closeSettingsLayers(sheet.close, 1);
+  });
+  useEffect(() => {
+    if (!over) return;
+    // The list shows a new state one timer later. The focus needs its links.
+    const timer = setTimeout(() => tell());
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- an effect event is no dependency
+  }, [over]);
   if (c && !("method" in c)) return null;
-  const method = c?.method ?? row.offered[scope];
+  /** Puts the answer to an act on this connection into the list. */
+  const keep =
+    <T,>(next: (answer: T) => ServiceView[Scope]) =>
+    (data: Connections, answer: T): Connections => ({
+      ...data,
+      services: data.services.map((item) => {
+        if (item.service_id !== row.service_id) return item;
+        const connection = next(answer);
+        const count = item.connection_count;
+        return {
+          ...item,
+          [scope]: connection,
+          ...(count !== undefined && {
+            connection_count: count + +!!connection - +!!item[scope],
+          }),
+        };
+      }),
+    });
   const keptOnly = reason === "no-secret";
   const canCheck = c?.state === "connected" && !keptOnly;
   const date = dateText(c?.connected_at ?? null, locale);
   function close() {
+    if (connecting) {
+      sheet.close();
+      return;
+    }
     setDialog(null);
     setFields({});
     setError("");
@@ -125,21 +249,12 @@ export function AccountRow({
     void run(
       (signal) => signIn(row.service_id, scope, true, signal, navigate),
       close,
+      // Nothing changes here yet, and nothing waits for the next read.
+      { update: (data) => data },
     );
-  }
-  function connect() {
-    setError("");
-    setMessage("");
-    if (method === "key") {
-      setFields({});
-      setDialog("key");
-    } else if (scope === "company") {
-      setDialog("company");
-    } else start();
   }
   const reconnect = c && canReconnect(row, c, admin);
   const help = c ? stateHelp(copy, row, c, admin) : "";
-  const connectHelp = c ? copy.reconnectHelp : copy.connectHelp;
   const values = { service: row.name, product: t.pages.appName };
   const sharedServices = new Intl.ListFormat(locale).format(
     row.shared?.services ?? [row.name],
@@ -147,20 +262,15 @@ export function AccountRow({
   const note = entryText(row.note, language);
   const removalGuidance = fillEntry(
     entryText(row.disconnect_note?.[scope], language) ??
-      copy.disconnect.removeThere,
+      (method === "key" ? copy.key.staysThere : copy.disconnect.removeThere),
     {
       ...values,
       vendor: row.shared?.vendor ?? row.name,
       services: sharedServices,
     },
   );
-  const label = c
-    ? copy.reconnect
-    : method === "key"
-      ? copy.key.enter
-      : scope === "company"
-        ? copy.company.connect
-        : copy.connect;
+  // Where only the company has it, no other screen says what the service does.
+  const introduces = !c && !row.offered.personal;
   const count = c?.agent_count ?? 0;
   const args = {
     date,
@@ -168,62 +278,31 @@ export function AccountRow({
     person: person(c?.connected_by ?? null),
     count,
   };
-  const connectionDate =
+  const status =
     c?.state === "connected"
       ? fmt(c.account_label ? copy.row.connectedAs : copy.row.connectedOn, args)
-      : null;
+      : c
+        ? copy.state[stateKeys[c.state]]
+        : copy.sheets.notConnected;
   const content = (
     <>
-      {!sheet && (
-        <div className="flex flex-wrap items-center gap-2">
-          <ServiceName row={row} />
-          {c ? (
-            <Badge
-              variant={
-                c.state === "connected"
-                  ? "secondary"
-                  : c.state === "needs-reconnect"
-                    ? "destructive"
-                    : "outline"
-              }
-            >
-              {copy.state[stateKeys[c.state]]}
-            </Badge>
-          ) : (
-            <span className="text-muted-foreground">
-              {copy.sheets.notConnected}
-            </span>
-          )}
-        </div>
-      )}
       {row.description && (
         <p className="[overflow-wrap:anywhere]">
           {entryText(row.description, language)}
         </p>
       )}
-      {sheet && note && (
+      {note && (
         <p className="[overflow-wrap:anywhere]">{fillEntry(note, values)}</p>
       )}
       <ServiceLimit row={row} scope={scope} />
-      {!sheet && c?.state === "connected" && (
-        <>
-          {scope === "personal" ? (
-            <p>
-              {fmt(
-                c.account_label ? copy.row.connectedAs : copy.row.connectedOn,
-                args,
-              )}
-            </p>
-          ) : (
-            <>
-              <p>{fmt(copy.company.connectedBy, args)}</p>
-              {c.account_label && <p>{fmt(copy.agent.account, args)}</p>}
-              <p>{t.settings.tools.connection.givenCount(count)}</p>
-            </>
-          )}
-        </>
+      {company && c && (
+        <div>
+          <p>{fmt(copy.company.connectedBy, args)}</p>
+          {c.account_label && <p>{fmt(copy.agent.account, args)}</p>}
+          <p>{t.settings.tools.connection.givenCount(count)}</p>
+        </div>
       )}
-      {sheet && c?.state === "needs-reconnect" ? (
+      {c?.state === "needs-reconnect" ? (
         <div className="border-warn/40 bg-warn-bg flex gap-2 rounded-lg border p-3">
           <TriangleAlertIcon
             className="text-warn mt-0.5 size-4 shrink-0"
@@ -231,28 +310,18 @@ export function AccountRow({
           />
           <div className="min-w-0 space-y-2">
             {help && <p>{fmt(help)}</p>}
-            {reconnect && <p>{fmt(copy.reconnectHelp)}</p>}
+            {reconnect && method === "sign-in" && (
+              <p>{fmt(copy.reconnectHelp)}</p>
+            )}
           </div>
         </div>
       ) : (
         help && <p>{fmt(help)}</p>
       )}
-      {sheet && !c && !keptOnly && method === "sign-in" && (
+      {!c && !keptOnly && method === "sign-in" && (
         <p>{fmt(copy.connectHelp)}</p>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        {!sheet && !keptOnly && (!c || reconnect) && (
-          <Button
-            size="sm"
-            disabled={
-              busy || (method === "sign-in" && reason === "no-public-host")
-            }
-            title={method === "sign-in" ? fmt(connectHelp) : undefined}
-            onClick={connect}
-          >
-            {busy ? t.common.loading : label}
-          </Button>
-        )}
         {canCheck && (
           <Button
             size="sm"
@@ -269,33 +338,30 @@ export function AccountRow({
                     setMessage(copy.checkOk);
                   }
                 },
+                {
+                  update: keep(({ state }) => ({
+                    ...c,
+                    state,
+                    // The answer gives no reason, and each asks for another act.
+                    ...(state === "needs-reconnect" &&
+                      c.method === "key" && { state_reason: "key-refused" }),
+                  })),
+                },
               );
             }}
           >
             {busy ? copy.checking : copy.check}
           </Button>
         )}
-        {!sheet && c && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              setError("");
-              setDialog("disconnect");
-            }}
-          >
-            {copy.disconnect.button}
-          </Button>
-        )}
-        {sheet && message && <p role="status">{message}</p>}
+        {message && <p role="status">{message}</p>}
       </div>
-      {!sheet && message && <p role="status">{message}</p>}
-      {sheet && scope === "personal" && c?.state === "connected" && (
-        <ApprovalsSentence row={row} sentence="approvalsWindow" />
+      {!company && c?.state === "connected" && (
+        <>
+          <ApprovalsSentence row={row} sentence="approvalsWindow" />
+          <p>{copy.sheets.useInSynth}</p>
+        </>
       )}
-      {sheet && c?.state === "connected" && <p>{copy.sheets.useInSynth}</p>}
-      {sheet && c && (
+      {c && (
         <div className="border-t pt-3">
           <Button
             variant="destructive"
@@ -310,9 +376,15 @@ export function AccountRow({
         </div>
       )}
       {error && !dialog && <p role="alert">{error}</p>}
+    </>
+  );
+  const questions = (
+    <>
       {dialog === "company" && (
         <CompanyWarning
           row={row}
+          introduces={introduces}
+          returnFocus={sheet.opener}
           busy={busy}
           onClose={close}
           onConfirm={start}
@@ -331,33 +403,32 @@ export function AccountRow({
             void run(
               (signal) => disconnect(row.service_id, scope, signal),
               ({ revoked }) => {
+                const text = [
+                  fmt(copy.disconnect.done),
+                  revoked === false
+                    ? fmt(copy.disconnect.notConfirmed)
+                    : revoked === null
+                      ? removalGuidance
+                      : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ");
+                if (company) {
+                  setDone(text);
+                  return;
+                }
                 close();
-                notify(
-                  [
-                    fmt(copy.disconnect.done),
-                    revoked === false
-                      ? fmt(copy.disconnect.notConfirmed)
-                      : revoked === null
-                        ? removalGuidance
-                        : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" "),
-                  sheet ? row.service_id : undefined,
-                );
-                if (sheet) closeSettingsLayers(sheet.close);
+                notify(text, row.service_id);
+                closeSettingsLayers(sheet.close);
               },
+              { update: keep(() => null) },
             )
           }
         >
           <p>
-            {fmt(
-              scope === "company"
-                ? copy.company.disconnectBody
-                : copy.disconnect.body,
-            )}
+            {fmt(company ? copy.company.disconnectBody : copy.disconnect.body)}
           </p>
-          {scope === "company" && count > 0 && (
+          {company && count > 0 && (
             <p>
               {fmt(
                 count === 1
@@ -369,12 +440,13 @@ export function AccountRow({
           )}
           <p>
             {fmt(
-              c.can_cancel_at_service
+              // A key belongs to the service's own account; nothing cancels it.
+              c.can_cancel_at_service && method !== "key"
                 ? copy.disconnect.revokes
                 : removalGuidance,
             )}
           </p>
-          {scope === "personal" && (
+          {!company && (
             <ApprovalsSentence row={row} sentence="approvalsDisconnect" />
           )}
           {error && <p role="alert">{error}</p>}
@@ -386,17 +458,22 @@ export function AccountRow({
           confirm={copy.key.save}
           busy={busy}
           disabled={!row.key_fields?.length}
+          returnFocus={sheet.opener}
           onClose={close}
           onConfirm={() =>
             void run(
               (signal) => saveKey(row.service_id, fields, signal),
-              () => {
-                close();
-                notify(fmt(copy.return.connected));
-              },
+              () => setDone(fmt(copy.return.connected)),
+              { update: keep((saved) => saved) },
             )
           }
         >
+          {introduces && (
+            <>
+              <p>{entryText(row.description, language)}</p>
+              <ServiceLimit row={row} scope="company" />
+            </>
+          )}
           <p>{fmt(copy.key.intro)}</p>
           {row.key_fields?.map((field) => {
             const hint = entryText(field.help, language);
@@ -432,55 +509,50 @@ export function AccountRow({
       )}
     </>
   );
-  if (!sheet) {
-    return (
-      <li
-        data-theme-part="card"
-        className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]"
-      >
-        {content}
-      </li>
-    );
-  }
-  const status =
-    connectionDate ??
-    (c ? copy.state[stateKeys[c.state]] : copy.sheets.notConnected);
-  const canStart = !keptOnly && (!c || reconnect);
+  if (connecting) return questions;
+  const canStart = !company && !keptOnly && (!c || reconnect);
   return (
     <Dialog open onOpenChange={(open) => !open && sheet.close()}>
       <DialogContent
-        className="space-y-1 [overflow-wrap:anywhere] md:max-w-[520px]"
+        // Room for the title and the last buttons, which cover what scrolls.
+        className="scroll-pt-24! scroll-pb-20! space-y-1 [overflow-wrap:anywhere] md:max-w-[520px]"
         aria-describedby={undefined}
         returnFocus={sheet.opener}
         onOpenAutoFocus={(event) => {
-          if (!c || canCheck) return;
+          if (!company && (!c || canCheck)) return;
           const primary = primaryAction.current;
+          // Much stands before the company's buttons: start at the top.
           const action =
-            primary && !primary.disabled ? primary : sheetTitle.current;
+            !company && primary && !primary.disabled
+              ? primary
+              : sheetTitle.current;
           if (!action) return;
           event.preventDefault();
           action.focus();
         }}
       >
         <DialogHeader className="border-b pb-3">
-          <DialogTitle ref={sheetTitle} tabIndex={-1}>
+          <DialogTitle ref={sheetTitle} tabIndex={-1} className="line-clamp-2">
             {row.name}
           </DialogTitle>
         </DialogHeader>
         <div className="min-w-0 space-y-4 text-sm">
-          <div className="flex items-center gap-3">
-            <ServiceTile
-              name={row.name}
-              picture={row.picture}
-              glyph={row.glyph}
-              large
-            />
-            <div className="min-w-0">
-              <p className="font-semibold">{row.name}</p>
-              <p className="text-muted-foreground">{status}</p>
+          {!company && (
+            <div className="flex items-center gap-3">
+              <ServiceTile
+                name={row.name}
+                picture={row.picture}
+                glyph={row.glyph}
+                large
+              />
+              <div className="min-w-0">
+                <p className="font-semibold">{row.name}</p>
+                <p className="text-muted-foreground">{status}</p>
+              </div>
             </div>
-          </div>
+          )}
           {content}
+          {questions}
         </div>
         <DialogFooter>
           {canStart ? (
@@ -490,9 +562,16 @@ export function AccountRow({
               disabled={
                 busy || (method === "sign-in" && reason === "no-public-host")
               }
-              onClick={connect}
+              onClick={() => {
+                setMessage("");
+                start();
+              }}
             >
-              {busy ? fmt(copy.sheets.opening) : label}
+              {busy
+                ? fmt(copy.sheets.opening)
+                : c
+                  ? copy.reconnect
+                  : copy.connect}
             </Button>
           ) : (
             <Button

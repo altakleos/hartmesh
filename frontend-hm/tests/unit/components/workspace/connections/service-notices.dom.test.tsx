@@ -407,15 +407,12 @@ describe("the company connect question", () => {
         scope="company"
         reason={null}
         admin
+        connecting
         person={(id) => id ?? ""}
         notify={() => undefined}
+        sheet={{ close: () => undefined, opener: { current: null } }}
       />,
       locale,
-    );
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: locale === "zh-CN" ? "为公司连接" : "Connect for the company",
-      }),
     );
     return [...(await screen.findByRole("dialog")).querySelectorAll("p")].map(
       (p) => p.textContent,

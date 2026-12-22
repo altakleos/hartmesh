@@ -3,7 +3,14 @@ import { getBackendBaseURL } from "@/core/config";
 import type { ServiceQuestionView } from "@/core/messages/service-question";
 
 import { signInReturnPath } from "./presentation";
-import type { ClientSetup, Connections, Scope, ServiceView } from "./types";
+import type {
+  ClientSetup,
+  Connection,
+  Connections,
+  ConnectionState,
+  Scope,
+  ServiceView,
+} from "./types";
 const base = () => getBackendBaseURL() + "/api/connections";
 const service = (id: string) => base() + "/" + encodeURIComponent(id);
 /** A service's question in a conversation, as the route lets this reader see it. */
@@ -48,7 +55,7 @@ export async function signIn(
 }
 export function checkConnection(id: string, scope: Scope, signal: AbortSignal) {
   return request<{
-    state: string;
+    state: ConnectionState;
     problem: "timeout" | "unreachable" | "not-mcp" | "refused" | null;
   }>(service(id) + "/check?scope=" + scope, { method: "POST", signal });
 }
@@ -62,7 +69,7 @@ export const saveKey = (
   id: string,
   fields: Record<string, string>,
   signal: AbortSignal,
-) => write(service(id) + "/key", "PUT", fields, signal);
+) => write<Connection | null>(service(id) + "/key", "PUT", fields, signal);
 export const switchService = (
   id: string,
   enabled: boolean,

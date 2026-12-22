@@ -41,6 +41,8 @@ export async function connections(
       const returned = url.searchParams.has("returned")
         ? state.view.returned
         : null;
+      // The outcome is told once.
+      if (returned) state.view.returned = null;
       await route.fulfill({ json: { ...state.view, returned } });
       return;
     }

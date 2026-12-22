@@ -240,8 +240,8 @@ describe("Connections settings", () => {
             ? "重新连接"
             : "Reconnect"
           : zh
-            ? "为公司连接"
-            : "Connect for the company";
+            ? "为公司连接：Sample Mail"
+            : "Connect for the company: Sample Mail";
         if (!fromConversation)
           await openListRow(zh ? "公司连接" : "Company connections");
         fireEvent.click(await screen.findByRole("button", { name: action }));
@@ -386,6 +386,10 @@ describe("Connections settings", () => {
             : "Company connections"
           : name,
       );
+      if (scope === "company")
+        await openListRow(
+          locale === "zh-CN" ? `详情：${name}` : `Details: ${name}`,
+        );
       fireEvent.click(await screen.findByRole("button", { name: button }));
       const dialog = screen.getByRole("dialog", {
         name: new RegExp(name + ".*[?？]$"),
@@ -498,7 +502,9 @@ describe("Connections settings", () => {
     mount();
     await openListRow("Company connections");
     fireEvent.click(
-      await screen.findByRole("button", { name: "Connect for the company" }),
+      await screen.findByRole("button", {
+        name: "Connect for the company: Sample Mail",
+      }),
     );
     expect(mock.start).not.toHaveBeenCalled();
     expect(screen.getByText(/also when nobody is watching/)).toBeDefined();
@@ -543,7 +549,9 @@ describe("Connections settings", () => {
     );
     mount();
     await openListRow("Company connections");
-    fireEvent.click(await screen.findByRole("button", { name: "Enter key" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Enter key: Sample Pay" }),
+    );
     const input = screen.getByLabelText<HTMLInputElement>(/API key/);
     expect(input.getAttribute("type")).toBe("password");
     fireEvent.change(input, { target: { value: "test-only" } });
@@ -556,9 +564,11 @@ describe("Connections settings", () => {
       ),
     );
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: /Enter.*key/ })).toBeNull(),
+      expect(screen.queryByRole("dialog", { name: /with a key$/ })).toBeNull(),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Enter key" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Enter key: Sample Pay" }),
+    );
     expect(screen.getByLabelText<HTMLInputElement>(/API key/).value).toBe("");
   });
   it("gives the shared setup guide, preserves the saved ID and requires a secret for a changed ID", async () => {
@@ -1010,7 +1020,9 @@ it("renders the fields and help supplied for a typed key", async () => {
   mock.load.mockResolvedValue(catalog([reach]));
   mount();
   await openListRow("Company connections");
-  fireEvent.click(await screen.findByRole("button", { name: "Enter key" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Enter key: Sample Reach" }),
+  );
   const dialog = screen.getByRole("dialog", {
     name: "Connect Sample Reach for the company with a key",
   });

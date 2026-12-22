@@ -30,6 +30,7 @@ const CLOSED: SettingsDialogState = {
 let snapshot = CLOSED;
 let stripLinkOnReturn = false;
 let closingLayers = false;
+let keptLayers = 0;
 let returningLayer: string | undefined;
 const listeners = new Set<() => void>();
 
@@ -42,8 +43,8 @@ function write(
   location: SettingsLocation | undefined,
   marker?: SettingsHistory,
   app = location === "channels" ? snapshot.app : undefined,
+  url = new URL(window.location.href),
 ) {
-  const url = new URL(window.location.href);
   if (snapshot.app === "telegram" && app !== "telegram") {
     url.searchParams.delete("telegram");
     url.searchParams.delete("telegram_setup");
@@ -243,15 +244,48 @@ export function returnToSettingsLayer(layer: string) {
   return true;
 }
 
-/** Return from nested sheets to the current section before leaving the page. */
-export function closeSettingsLayers(after?: () => void) {
-  const count = settingsHistory()?.layers?.length ?? 0;
-  if (!count) {
+/**
+ * Somebody comes back from another site to an address of Connections. Put the
+ * product's page under Settings again, as if Settings had been opened there.
+ * All at once: the router would write the address later, without these entries.
+ */
+export function rebuildConnectionsHistory(address: string) {
+  const target = () => new URL(address, window.location.href);
+  if (window.location.href === target().href) return;
+  const marker = settingsHistory();
+  if (marker) {
+    write("replaceState", "connections", marker, undefined, target());
+    return;
+  }
+  const phone = window.matchMedia(PHONE).matches;
+  const at = (depth: number) => ({ depth, fromLink: false });
+  write("replaceState", undefined, undefined, undefined, target());
+  if (phone) write("pushState", "list", at(1), undefined, target());
+  write("pushState", "connections", at(phone ? 2 : 1), undefined, target());
+}
+
+/**
+ * Return from nested sheets to the current section before leaving the page, or
+ * to the first `keep` of them.
+ */
+export function closeSettingsLayers(after?: () => void, keep = 0) {
+  if (closingLayers) {
+    // This call closes what the first one keeps.
+    if (keptLayers > keep)
+      window.addEventListener(
+        "popstate",
+        () => closeSettingsLayers(after, keep),
+        { once: true },
+      );
+    return;
+  }
+  const count = (settingsHistory()?.layers?.length ?? 0) - keep;
+  if (count <= 0) {
     after?.();
     return;
   }
-  if (closingLayers) return;
   closingLayers = true;
+  keptLayers = keep;
   window.addEventListener(
     "popstate",
     () => {
