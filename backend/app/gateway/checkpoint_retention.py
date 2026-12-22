@@ -260,10 +260,13 @@ async def _checkpoint_has_writes(saver: Any, key: tuple[str, str], thread_id: st
     if isinstance(saver, InMemorySaver):
         return bool(saver.writes.get((thread_id, ns, cp_id)))
     if isinstance(saver, AsyncSqliteSaver):
-        async with saver.conn.execute(
-            "SELECT 1 FROM writes WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ? LIMIT 1",
-            (thread_id, ns, cp_id),
-        ) as cursor:
+        async with (
+            saver.lock,
+            saver.conn.execute(
+                "SELECT 1 FROM writes WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ? LIMIT 1",
+                (thread_id, ns, cp_id),
+            ) as cursor,
+        ):
             return await cursor.fetchone() is not None
     async with saver._cursor() as cursor:
         await cursor.execute(
@@ -320,15 +323,17 @@ async def _delete_checkpoint_rows(saver: Any, thread_id: str, key: tuple[str, st
         saver.writes.pop((thread_id, ns, cp_id), None)
         return
     if isinstance(saver, AsyncSqliteSaver):
-        await saver.conn.execute(
-            "DELETE FROM checkpoints WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?",
-            (thread_id, ns, cp_id),
-        )
-        await saver.conn.execute(
-            "DELETE FROM writes WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?",
-            (thread_id, ns, cp_id),
-        )
-        await saver.conn.commit()
+        # The saver's lock rolls back if this fails or its run is stopped.
+        async with saver.lock:
+            await saver.conn.execute(
+                "DELETE FROM checkpoints WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?",
+                (thread_id, ns, cp_id),
+            )
+            await saver.conn.execute(
+                "DELETE FROM writes WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?",
+                (thread_id, ns, cp_id),
+            )
+            await saver.conn.commit()
         return
     # Reachable only for the allowlisted Postgres saver (see
     # ``_ensure_supported_saver``).

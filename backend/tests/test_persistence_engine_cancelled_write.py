@@ -16,9 +16,16 @@ import pytest
 
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.persistence.channel_leases import SqlChannelLeaseRepository
-from deerflow.persistence.engine import close_engine, get_session_factory, init_engine_from_config
+from deerflow.persistence.engine import SQLITE_CONNECT_ARGS, close_engine, get_session_factory, init_engine_from_config
 
 pytestmark = pytest.mark.asyncio
+
+
+async def test_a_connection_may_be_closed_twice():
+    """A repeated cancellation closes a connection that is closing already."""
+    connection = sqlite3.connect(":memory:", **SQLITE_CONNECT_ARGS)
+    connection.close()
+    connection.close()
 
 
 @pytest.mark.parametrize(

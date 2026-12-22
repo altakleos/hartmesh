@@ -27,6 +27,7 @@ class _BlockingAsyncContext:
 
 class _SetupResource:
     serde = object()
+    conn = object()
 
     async def setup(self) -> None:
         return None

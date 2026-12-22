@@ -13,6 +13,11 @@ errors preserve cache fallbacks and valid neighbors, including Redis outages/pur
 Escape literal stems for SCAN; recheck byte/string keys before UNLINK. Preserve
 namespace/thread bounds, cursor iteration and outage/TTL fallback.
 
+`OwnedCheckpointSaver` finishes a SQLite write before a cancellation goes on: cut
+off, it would hold the database's write lock until the next checkpoint
+(`tests/test_checkpointer_cancelled_write.py`). Write through the facade. Code on
+the source saver's `conn` holds `saver.lock`, which rolls back on an error.
+
 ### Run Admission
 
 Goal operation observation preserves producer artifacts when normalizing checkpoint results; page titles never establish failure.
