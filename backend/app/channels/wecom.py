@@ -132,7 +132,8 @@ class WeComChannel(Channel):
         self._ws_send_locks: dict[str, asyncio.Lock] = {}
         self._ws_send_lock_users: dict[str, int] = {}
         self._ws_send_locks_guard = asyncio.Lock()
-        self._working_message = "Working on it..."
+        # None: the reply locale's own words.
+        self._working_message: str | None = None
         raw_hosts = config.get("allowed_media_hosts")
         if isinstance(raw_hosts, str):
             host_values: list[Any] = [raw_hosts]
@@ -196,7 +197,7 @@ class WeComChannel(Channel):
 
             self._bot_id = bot_id if isinstance(bot_id, str) and bot_id else None
             self._bot_secret = bot_secret if isinstance(bot_secret, str) and bot_secret else None
-            self._working_message = working_message if isinstance(working_message, str) and working_message else "Working on it..."
+            self._working_message = working_message if isinstance(working_message, str) and working_message else None
 
             if not self._bot_id or not self._bot_secret:
                 logger.error("WeCom channel requires bot_id and bot_secret")
@@ -639,12 +640,13 @@ class WeComChannel(Channel):
             self._ws_stream_ids.pop(msg_id, None)
             return
         try:
-            try:
-                await self._ws_client.reply_stream(frame, stream_id, self._working_message, False)
-            except Exception:
-                pass
-
             inbound = await self._attach_connection_identity(inbound)
+            if self._serves(inbound):
+                try:
+                    working = self._working_message or await self._connect_reply_text("working", owner_user_id=inbound.owner_user_id)
+                    await self._ws_client.reply_stream(frame, stream_id, working, False)
+                except Exception:
+                    pass
             if group_chatid:
                 await self._carry_over_sender_keyed_group_thread(inbound, group_chatid)
             self._commit_reserved_inbound(reservation, inbound)

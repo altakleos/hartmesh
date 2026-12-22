@@ -601,7 +601,7 @@ def test_connect_attempt_reports_only_its_own_completed_slack_binding(tmp_path, 
     monkeypatch.setattr(slack._web_client, "_perform_urllib_http_request", post_reply)
 
     def bind(code, workspace, *, ts="1710000000.000100"):
-        slack._handle_message_event({"type": "message", "user": "U1", "channel": "C1", "ts": ts, "text": f"/connect {code}"}, team_id=workspace)
+        slack._handle_message_event({"type": "message", "user": "U1", "channel": "D1", "ts": ts, "text": f"/connect {code}"}, team_id=workspace)
         reply = replies.get(timeout=5)
         assert code not in reply
         return reply

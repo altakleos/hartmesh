@@ -22,6 +22,12 @@ acknowledgements, and `_retired` before every part, file and reaction. A paused 
 retains its credentials and user associations. First keys and the switch commit
 together (`_new_keys_writer`); keys saved beside usable ones leave the switch alone.
 
+Send "Working on it..." only after `Channel._serves` (Feishu's card is not that).
+Slack and WeChat connect only directly: tie every code others can read
+(`posted_connect_codes`) to its sender before anything else; one reply whatever
+the code; never log it. Slack says how to go on under the first real answer
+(`CHANNEL_ANSWER_METADATA_KEY`), once per connection.
+
 Slack snapshots outbound file bytes off the event loop and reuses them after a
 confirmed HTTP 429. Text and upload retries honor the bounded Retry-After
 budget. An ambiguous file completion goes through attachment failure feedback
