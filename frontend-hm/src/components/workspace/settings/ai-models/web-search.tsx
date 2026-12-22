@@ -134,9 +134,9 @@ function Settings({
     name,
     source,
     status,
+    still,
     history,
     title,
-    clock,
   } = useSearchCopy();
   const lifetime = useFileActionLifetime();
   const query = useWebSearch();
@@ -151,7 +151,8 @@ function Settings({
   // Both tell a result: `message` takes the focus, `outcome` leaves it alone.
   const [message, say] = useState("");
   const [outcome, report] = useState("");
-  const [low, sink] = useState(false);
+  // Where the button ended that `message` replaces, from the top of the page.
+  const [spot, place] = useState<number | null>(null);
   // What stood above the list before the first change of this visit.
   const [held, hold] = useState<{ warning: string; height: number } | null>(
     null,
@@ -191,7 +192,7 @@ function Settings({
     fail("");
     report("");
     ask(false);
-    sink(false);
+    place(null);
     hold(null);
     if (page !== "search") say("");
     return () => {
@@ -230,12 +231,15 @@ function Settings({
     if (page !== "search") setSelection(id);
     open(page);
   }
-  const warning = (now: Searches) =>
-    [now.chosen, status(now).sentence].join(" ");
+  const warning = (now: Searches) => {
+    const { chosen, issue } = status(now);
+    return [chosen.id, chosen.state, issue.id, issue.state].join(" ");
+  };
   /**
    * From the first change on, the space above the list keeps its height and
-   * shows only the warning that stood there, or that it ended. A press at the
-   * same point thus never reaches another search, whatever is told or read.
+   * shows only the warning that stood there, or that it ended. Nothing told or
+   * read here thus moves the list. Its rows still follow what others add or
+   * remove.
    */
   function fix(now: Searches) {
     const node = above.current;
@@ -245,7 +249,9 @@ function Settings({
     root.current.style.minHeight = `${root.current.getBoundingClientRect().height}px`;
   }
   function begin(action: SearchChange["action"]) {
-    if (!data || blocked || visit.current) return null;
+    // A check reads again, so that a failed read must not prevent it.
+    const shut = action === "check" ? query.isFetching : blocked;
+    if (!data || shut || visit.current) return null;
     fix(data);
     const current = {};
     visit.current = current;
@@ -338,9 +344,11 @@ function Settings({
       turn.end();
     }
   }
-  async function check(rows: SearchRow[]) {
+  async function check(rows: SearchRow[], button: HTMLElement) {
     const turn = begin("check");
     if (!turn) return;
+    const { bottom } = button.getBoundingClientRect();
+    const spot = bottom - root.current!.getBoundingClientRect().top;
     const first = held?.warning ?? warning(data!);
     const standsLow = (now: Searches) =>
       status(now).sentence ? warning(now) !== first : null;
@@ -355,7 +363,7 @@ function Settings({
           const refusal = refused(error);
           // The Gateway answers 422 when the search still fails.
           if (refusal?.status === 422) return { code: refusal.code };
-          const known = { stale: copy.stale, too_many: copy.too_many };
+          const known = { stale: words.changed, too_many: copy.too_many };
           return {
             problem:
               valueIn(known, refusal?.code ?? "") ?? words.notices.failed,
@@ -369,39 +377,44 @@ function Settings({
     if (!turn.live() || !latest) return turn.end();
     const unread =
       cache.getQueryState(searchCache(account))?.status === "error";
-    const n = words.notices;
     const lines = rows.flatMap((row, i) => {
       const { next, code, problem } = answers[i]!;
-      const state = latest.rows.find(({ id }) => id === row.id)?.state;
-      if (problem || !state || (unread && !next && !code)) return [];
+      const now = latest.rows.find(({ id }) => id === row.id)?.state;
+      if (problem || !now || (unread && !next && !code)) return [];
       if (next) return fill(copy.again, { name: name(row) });
-      const still = valueIn(
+      // Only this check can tell why it failed if the state ended before it.
+      const failed = valueIn(
         {
-          refused: n.stillRefused,
-          key_refused: n.stillRefused,
-          at_limit: n.stillLimit,
-          needs_replacing: n.stillBroken,
-          not_answering: n.stillSilent,
-          slow: n.stillSilent,
-        },
-        // Only this check can tell why it failed if the state ended before it.
-        state === "working" ? code : state,
+          key_refused: "refused",
+          at_limit: "at_limit",
+          not_answering: "not_answering",
+          slow: "not_answering",
+        } as const,
+        code,
       );
-      if (!still) return [];
-      const line = fill(still, { time: clock(new Date()) });
-      return rows.length > 1 ? `${name(row)} · ${line}` : line;
+      const state = now === "working" ? failed : now;
+      if (!state) return [];
+      return rows.length === 1
+        ? still()[state]
+        : state === "needs_replacing"
+          ? fill(words.lead.keyReplace, { modelProvider: name(row) })
+          : `${name(row)} · ${company.state[state]}`;
     });
-    const text = lines.join("\n");
     const problem =
-      answers.find((answer) => answer.problem)?.problem ??
-      (text || unread ? "" : copy.stale);
-    if (standsLow(latest) === before) {
-      report(text);
-      fail(problem);
+      unread && !lines.length
+        ? words.notices.failed
+        : (answers.find((answer) => answer.problem)?.problem ??
+          (lines.length ? "" : words.changed));
+    const { issue } = status(latest);
+    if (issue.state !== "working" && standsLow(latest) === before) {
+      // The warning names what fails, so that one sentence is enough.
+      if (problem)
+        fail(problem === words.changed ? words.notices.failed : problem);
+      else report(still()[issue.state]);
     } else {
-      // The pressed button is gone, so what is told instead takes the focus.
-      sink(!!before);
-      say([text, problem].filter(Boolean).join("\n"));
+      // The pressed button is gone. What is told in its place takes the focus.
+      place(spot);
+      say([...lines, problem].filter(Boolean).join("\n"));
     }
     turn.end();
   }
@@ -433,7 +446,7 @@ function Settings({
   );
   if (!data)
     return (
-      <div ref={root} tabIndex={-1} className="outline-none">
+      <div ref={root} tabIndex={-1}>
         {error || (
           <p role="status">{readSlow ? words.load.slow : words.load.search}</p>
         )}
@@ -482,38 +495,35 @@ function Settings({
   const id = chosen?.id;
   let screen;
   if (home) {
-    const told = (
-      <>
-        {outcome && (
-          <p role="status" className="whitespace-pre-line">
-            {outcome}
-          </p>
-        )}
-        {feedback}
-      </>
-    );
+    const checking = last === "check";
+    const top = held && spot;
+    const low = !!held && top !== null && top > held.height;
     const ended = message && (
       <p
         role="status"
         tabIndex={-1}
         ref={result}
-        className="whitespace-pre-line"
+        className={cn(
+          "whitespace-pre-line",
+          top !== null && "absolute inset-x-0 -translate-y-full",
+        )}
+        style={{ top: top ?? undefined }}
       >
         {message}
       </p>
     );
     const moved = !!held && held.warning !== warning(data);
-    // Under a notice's own button there is room only below the list.
-    const inside = moved && last === "check";
     const notice = (
       <SearchNotice
         data={data}
         busy={busy || blocked}
-        checking={busy && last === "check"}
-        check={(rows) => void check(rows)}
+        waiting={busy || query.isFetching}
+        checking={busy && checking}
+        check={(rows, button) => void check(rows, button)}
         replace={() => go("searchReplace", data.chosen)}
         add={add}
-        feedback={inside && told}
+        outcome={checking ? outcome || (slow ? words.acts.slow : "") : ""}
+        failure={checking ? failure : ""}
       />
     );
     screen = (
@@ -554,12 +564,15 @@ function Settings({
             </label>
           ))}
         </div>
-        <Steady held={!!held}>{!inside && told}</Steady>
+        <Steady held={!!held}>
+          {!checking && outcome && <p role="status">{outcome}</p>}
+          {!checking && feedback}
+        </Steady>
         <Steady held={!!held}>
           {low && ended}
           {moved && notice}
-          {error}
         </Steady>
+        <Steady held={!!held}>{error}</Steady>
         {data.by && data.at && (
           <p className="text-muted-foreground text-xs">
             {fill(copy.changed, {
@@ -776,7 +789,7 @@ function Settings({
       ref={root}
       tabIndex={-1}
       className={cn(
-        "text-sm [overflow-wrap:anywhere] outline-none [&_button]:h-auto [&_button]:max-w-full [&_button]:whitespace-normal",
+        "relative text-sm [overflow-wrap:anywhere] [&_button]:h-auto [&_button]:max-w-full [&_button]:whitespace-normal",
         replacing || page === "searchAdd"
           ? "flex min-h-0 flex-1 flex-col gap-4"
           : gap,

@@ -107,21 +107,29 @@ function Lead() {
   const { text, warning } = useSearchLead();
   return <p data-warning={warning}>{text}</p>;
 }
+let speak: (zh: boolean) => void;
+function Spoken({ first, lead }: { first: boolean; lead: boolean }) {
+  const [zh, setZh] = useState(first);
+  speak = setZh;
+  return (
+    <I18nContext.Provider
+      value={{
+        locale: zh ? "zh-CN" : "en-US",
+        t: zh ? zhCN : enUS,
+        setLocale: () => undefined,
+      }}
+    >
+      <FileActionLifetimeProvider>
+        {lead ? <Lead /> : <Settings />}
+      </FileActionLifetimeProvider>
+    </I18nContext.Provider>
+  );
+}
 function show(zh = false, lead = false) {
   const client = new QueryClient();
   render(
     <QueryClientProvider client={client}>
-      <I18nContext.Provider
-        value={{
-          locale: zh ? "zh-CN" : "en-US",
-          t: zh ? zhCN : enUS,
-          setLocale: () => undefined,
-        }}
-      >
-        <FileActionLifetimeProvider>
-          {lead ? <Lead /> : <Settings />}
-        </FileActionLifetimeProvider>
-      </I18nContext.Provider>
+      <Spoken first={zh} lead={lead} />
     </QueryClientProvider>,
   );
   return client;
@@ -505,6 +513,13 @@ const settle = () =>
   act(async () => {
     await new Promise((done) => setTimeout(done, 20));
   });
+/** The texts there is room for under the button of a notice. */
+const roomOf = (line: Element) =>
+  [...line.parentElement!.parentElement!.children].flatMap(
+    (node) => timeless(node.getAttribute("data-room") ?? "") || [],
+  );
+const timeless = (text: string | null) =>
+  text!.replace(/\d+:\d+( [AP]M)?/g, "TIME");
 const follows = (later: Element, earlier: Element) =>
   !!(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING);
 async function typeKey() {
@@ -602,8 +617,22 @@ describe("Checking again", () => {
       const button = await screen.findByRole("button", { name: "Check again" });
       refuse(code);
       answer(failing);
+      const status = within(screen.getByRole("group")).getByRole("status");
+      expect(status.textContent).toBe("");
+      expect(screen.getByText(/^Since /)).toBe(status.parentElement);
+      const room = roomOf(status);
       fireEvent.click(button);
-      expect(await screen.findByText(line)).toBeTruthy();
+      const told = await screen.findByText(line);
+      // The answer comes right above the button, where there was room for it.
+      expect(told).toBe(status);
+      expect(screen.queryByText(/^Since /)).toBeNull();
+      const places = [
+        ...status.closest("[role=group]")!.lastElementChild!.children,
+      ];
+      expect(places.at(-1)!.contains(button)).toBe(true);
+      expect(places.at(-2)!.contains(status)).toBe(true);
+      expect(room).toContain(timeless(told.textContent));
+      expect(roomOf(told)).toEqual(room);
       expect(screen.queryByRole("alert")).toBeNull();
       expect(gateway.fetch).toHaveBeenCalledTimes(3);
       expect(screen.getByRole("button", { name: "Check again" })).toBe(button);
@@ -618,10 +647,12 @@ describe("Checking again", () => {
     refuse("at_limit");
     answer(outage);
     await press("Check again");
-    const line = await screen.findByText(/still at its limit/);
-    expect(line.textContent).toMatch(
-      /^Built-in search · Checked at .*: still no answer\.\nMaple · Checked at .*: still at its limit\.$/,
-    );
+    const line = await screen.findByText(/^Checked at .*: still no answer\.$/);
+    expect(roomOf(line)).toContain(timeless(line.textContent));
+    // What to do about the second one stays beside it.
+    expect(
+      within(screen.getByRole("group")).getByText(/^Raise the limit .* Maple/),
+    ).toBeTruthy();
     expect(posts()).toEqual([
       { action: "check", id: "builtin", version: 8 },
       { action: "check", id: company.id, version: 8 },
@@ -636,7 +667,9 @@ describe("Checking again", () => {
     answer({ ...owned, rows: [silent, company] });
     await press("Check again");
     const line = await screen.findByText(/Maple works again\./);
-    expect(line.textContent).toMatch(/^Built-in search · .*still no answer\./);
+    expect(line.textContent).toBe(
+      "Built-in search · Not answering\nMaple works again.",
+    );
     expect(document.activeElement).toBe(line);
   });
   it("says that one of the two checks was turned away", async () => {
@@ -648,10 +681,33 @@ describe("Checking again", () => {
     refuse("too_many", 429);
     answer(outage);
     await press("Check again");
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      "Wait a minute, then try again.",
-    );
-    expect(screen.getByText(/still no answer/)).toBeTruthy();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Wait a minute, then try again.");
+    expect(roomOf(alert)).toContain(alert.textContent);
+    // Half a check is not called one.
+    expect(screen.queryByText(/^Checked at/)).toBeNull();
+  });
+  it("tells a long wait where the answer will come", async () => {
+    answer({ ...owned, rows: [builtin, limited] });
+    show();
+    const group = await screen.findByRole("group");
+    const { reply } = hold();
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fireEvent.click(within(group).getByRole("button"));
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(3500);
+      });
+    } finally {
+      rs.useRealTimers();
+    }
+    const line = within(group).getByRole("status");
+    expect(line.textContent).toMatch(/^Still waiting/);
+    expect(roomOf(line)).toContain(line.textContent);
+    reply({ detail: { code: "at_limit" } }, 422);
+    answer({ ...owned, rows: [builtin, limited] });
+    await screen.findByText(/still at its limit/);
+    expect(line.textContent).toMatch(/still at its limit/);
   });
   it("says that a check did not finish", async () => {
     answer({ ...owned, rows: [builtin, limited] });
@@ -660,9 +716,26 @@ describe("Checking again", () => {
     refuse("unavailable", 503);
     answer({ ...owned, rows: [builtin, limited] });
     await press("Check again");
-    expect((await screen.findByRole("alert")).textContent).toBe(
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
       "The check didn't finish. Try again in a minute.",
     );
+    expect(screen.getByRole("group").contains(alert)).toBe(true);
+    expect(roomOf(alert)).toContain(alert.textContent);
+  });
+  it("says that a check of older settings did not finish", async () => {
+    const failing = { ...owned, rows: [builtin, limited] };
+    answer(failing);
+    show();
+    await screen.findByText(/has reached its limit/);
+    refuse("stale", 409);
+    answer({ ...failing, version: 9 });
+    await press("Check again");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "The check didn't finish. Try again in a minute.",
+    );
+    expect(roomOf(alert)).toContain(alert.textContent);
   });
   it("does not call a refused check a recovery", async () => {
     answer({ ...owned, rows: [builtin, limited] });
@@ -688,7 +761,18 @@ describe("Checking again", () => {
     await screen.findByText("Web search could not be checked.");
     await settle();
     expect(screen.queryByText(/^Checked at/)).toBeNull();
-    expect(screen.queryByRole("alert")).toBeNull();
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe(
+      "The check didn't finish. Try again in a minute.",
+    );
+    const notice = screen.getByRole("group", { name: /needs replacing/ });
+    expect(notice.contains(alert)).toBe(true);
+    // It can be repeated right there.
+    answer({ ...owned, version: 9 });
+    fireEvent.click(within(notice).getByRole("button", { name: /Check/ }));
+    // Only someone else can have given it a key that can be read.
+    expect(await screen.findByText(/^This was changed a moment/)).toBeTruthy();
+    expect(screen.queryByText("Web search could not be checked.")).toBeNull();
   });
   it("reports a failed read below the list, and allows a retry", async () => {
     const failing = { ...owned, rows: [builtin, limited] };
@@ -964,7 +1048,9 @@ describe("The list during a visit", () => {
     await press("Check again");
     await screen.findByText(/^Checked at .*: still at its limit\.$/);
     page.still();
-    expect(page.below(/still at its limit/)).toBe(true);
+    const above = screen.getByRole("group");
+    expect(page.above.contains(above)).toBe(true);
+    expect(above.contains(screen.getByText(/still at its limit/))).toBe(true);
     answer(at(cedar.id, 9));
     page.pick(/Cedar/);
     await screen.findByText(text.cedar);
@@ -975,8 +1061,7 @@ describe("The list during a visit", () => {
     fireEvent.click(button);
     const line = await screen.findByText(/still at its limit/);
     page.still();
-    // Below the list an answer follows the button, so that this stays too.
-    expect(follows(line, button)).toBe(true);
+    expect(screen.getByRole("group").contains(line)).toBe(true);
     expect(button.isConnected).toBe(true);
     answer(at(limited.id, 10));
     page.pick(/Maple/);
@@ -1009,8 +1094,13 @@ describe("The list during a visit", () => {
     page.pick(/Maple/);
     await screen.findByText(text.maple);
     answer({ ...owned, version: 9 });
-    await press("Check again");
-    await screen.findByText("Maple works again.");
+    const button = screen.getByRole("button", { name: "Check again" });
+    rs.spyOn(button, "getBoundingClientRect").mockReturnValue({
+      bottom: 460,
+    } as DOMRect);
+    fireEvent.click(button);
+    const ended = await screen.findByText("Maple works again.");
+    expect(ended.style.top).toBe("460px");
     page.still();
     expect(page.below("Maple works again.")).toBe(true);
     expect(told!.childElementCount).toBe(0);
@@ -1028,11 +1118,26 @@ describe("The list during a visit", () => {
     expect(follows(list, line)).toBe(true);
     expect((list.previousElementSibling as HTMLElement).style.height).toBe("");
   });
-  it("tells in the place of the warning that it ended", async () => {
+  it("keeps still when the language changes", async () => {
+    const page = await visit(at(limited.id, 8));
+    refuse("at_limit");
+    answer(at(limited.id, 8));
+    await press("Check again");
+    await screen.findByText(/still at its limit/);
+    act(() => speak(true));
+    page.still();
+    expect(page.above.contains(screen.getByRole("group"))).toBe(true);
+  });
+  it("tells where the button was that the warning ended", async () => {
     const page = await visit(at(limited.id, 8));
     answer(at(limited.id, 8, { rows: [builtin, company, birch] }));
+    const button = screen.getByRole("button", { name: "Check again" });
+    rs.spyOn(button, "getBoundingClientRect").mockReturnValue({
+      bottom: 160,
+    } as DOMRect);
     await press("Check again");
     const line = await screen.findByText("Maple works again.");
+    expect(line.style.top).toBe("160px");
     page.still();
     expect(page.above.contains(line)).toBe(true);
     expect(document.activeElement).toBe(line);
@@ -1044,7 +1149,9 @@ describe("The list during a visit", () => {
     refuse("at_limit");
     answer(at(limited.id, 8));
     await press("Check again");
-    const line = await screen.findByText(/^Built-in search works again\./);
+    const line = await screen.findByText(
+      /^Built-in search works again\. Maple · At its limit$/,
+    );
     page.still();
     expect(document.activeElement).toBe(line);
     expect(page.below(text.maple)).toBe(true);
