@@ -52,7 +52,7 @@ import { cn } from "@/lib/utils";
 import { LowRow, type LowRowLink } from "../settings/low-row";
 
 import { BotPicture } from "./bot-picture";
-import type { TelegramRowDialogState } from "./row-dialogs";
+import { BELOW_TITLE, type TelegramRowDialogState, WRAPS } from "./row-dialogs";
 import { openTelegramSetup, useTelegramPageState } from "./setup-dialog-store";
 import { useTelegramConnect, useTelegramFailure } from "./use-telegram-failure";
 
@@ -71,9 +71,6 @@ const menuIcons = {
   "action.otherAccount": MessageSquareIcon,
   "action.remove": TrashIcon,
 };
-/** A button holds its words on one line, and a name can be long enough to leave the row. */
-export const WRAPS =
-  "h-auto min-h-[var(--control-target-size)] max-w-full py-1 whitespace-normal";
 
 function menuOf(bot: Bot, row: number): (keyof typeof menuIcons)[] {
   const live = !MENU_HIDDEN_ROWS.has(row);
@@ -375,14 +372,14 @@ export function TelegramBotRow({
       </LowRow>
       {bot && menuOpen ? (
         <Dialog open onOpenChange={setMenuOpen}>
-          <DialogContent returnFocus={menu}>
+          <DialogContent returnFocus={menu} className={BELOW_TITLE}>
             <DialogHeader>
-              <DialogTitle>{menuTitle}</DialogTitle>
-              <DialogDescription>
-                @{bot.bot_username}
-                {bot.state === "connected" ? ` · ${lastUsed}` : null}
-              </DialogDescription>
+              <DialogTitle className="line-clamp-2">{menuTitle}</DialogTitle>
             </DialogHeader>
+            <DialogDescription>
+              @{bot.bot_username}
+              {bot.state === "connected" ? ` · ${lastUsed}` : null}
+            </DialogDescription>
             <div className="grid gap-1">
               {menuOf(bot, view.row).map((key) => {
                 const Icon = menuIcons[key];
@@ -392,7 +389,7 @@ export function TelegramBotRow({
                     key={key}
                     type="button"
                     variant="ghost"
-                    className={`justify-start text-left whitespace-normal ${remove ? "text-destructive hover:text-destructive mt-2 rounded-t-none border-t" : ""}`}
+                    className={`${WRAPS} justify-start text-left ${remove ? "text-destructive hover:text-destructive mt-2 rounded-t-none border-t" : ""}`}
                     onClick={() => {
                       setMenuOpen(false);
                       void run(key);

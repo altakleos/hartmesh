@@ -200,6 +200,99 @@ for (const [width, height] of [
     ).toBeLessThanOrEqual(1);
   });
 
+for (const [width, height] of [
+  [320, 568],
+  [1280, 800],
+] as const)
+  for (const [label, act] of [
+    ["the set-up", null],
+    ["the new token", "Paste a new token"],
+    ["the other account", "Connect a different Telegram account"],
+    ["the removal", "Remove bot"],
+    ["every bot at once", "Disconnect all bots"],
+  ] as const)
+    test(`@workspace-smoke the window for ${label} fits large text at ${width} px`, async ({
+      page,
+      isMobile,
+    }) => {
+      test.skip(isMobile !== width < 768, "The other kind of screen");
+      await page.setViewportSize({ width, height });
+      const bot = telegramBot({
+        agent_kind: "instance",
+        agent_ref: OWN,
+        agent_name: LONG,
+      });
+      await telegramPage(page, { synths, bots: act ? [bot] : [] });
+      await page.goto(TELEGRAM_PAGE);
+      const own = telegramRow(page, `agent.${OWN}`).getByRole("button");
+      await expect(own).toBeEnabled();
+      if (act === "Disconnect all bots")
+        await page.getByRole("button", { name: act }).click();
+      else await own.click();
+      if (act && act !== "Disconnect all bots")
+        await page
+          .getByRole("dialog", { name: `${LONG}'s bot` })
+          .getByRole("button", { name: act })
+          .click();
+      const box = page.locator('[data-slot="dialog-content"]').last();
+      await expect(box).not.toHaveClass(/settings-navigation/);
+      if (act)
+        await expect(box.locator('[data-slot="dialog-title"]')).not.toHaveText(
+          `${LONG}'s bot`,
+        );
+      await page.addStyleTag({ content: "html{font-size:200%!important}" });
+      for (const button of await box.getByRole("button").all()) {
+        // As the focus does: clear of the title and of the last buttons.
+        await button.evaluate((element) =>
+          element.scrollIntoView({ block: "nearest" }),
+        );
+        await expectPressableTarget(button, width < 768 ? 44 : 36);
+      }
+      // Whoever scrolls can read each sentence from its first to its last word.
+      for (const text of await box.locator("p").all())
+        for (const end of ["start", "end"] as const)
+          await expect
+            .poll(() =>
+              text.evaluate((element, block) => {
+                element.scrollIntoView({ block });
+                const range = document.createRange();
+                range.selectNodeContents(element);
+                const lineNow = () => {
+                  const lines = range.getClientRects();
+                  return lines[block === "start" ? 0 : lines.length - 1]!;
+                };
+                // On to the middle between the title and the buttons, as far
+                // as there is anything to scroll.
+                for (let up = element.parentElement; up; up = up.parentElement)
+                  if (/auto|scroll/.test(getComputedStyle(up).overflowY)) {
+                    const view = up.getBoundingClientRect();
+                    const edge = (slot: string) =>
+                      up
+                        .querySelector(`:scope > [data-slot="dialog-${slot}"]`)
+                        ?.getBoundingClientRect();
+                    const top = edge("header")?.bottom ?? view.top;
+                    const bottom = edge("footer")?.top ?? view.bottom;
+                    const { top: from, bottom: to } = lineNow();
+                    up.scrollBy({
+                      top: (from + to - top - bottom) / 2,
+                      behavior: "instant",
+                    });
+                    break;
+                  }
+                const line = lineNow();
+                const hit = document.elementFromPoint(
+                  line.left + 2,
+                  (line.top + line.bottom) / 2,
+                );
+                return element.contains(hit) ? null : element.textContent;
+              }, end),
+            )
+            .toBeNull();
+      expect(
+        await box.evaluate((dialog) => dialog.scrollWidth - dialog.clientWidth),
+      ).toBeLessThanOrEqual(1);
+    });
+
 test("@workspace-smoke nothing moves when a synth's access has been read", async ({
   page,
 }) => {

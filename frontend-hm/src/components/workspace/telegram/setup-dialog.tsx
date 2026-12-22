@@ -1099,7 +1099,7 @@ export function TelegramSetupDialog({ target }: { target: AgentTarget }) {
       >
         <DialogHeader className="min-h-11 shrink-0 justify-center border-b">
           <DialogTitle
-            className="text-base focus:outline-none"
+            className="line-clamp-2 text-base focus:outline-none"
             data-telegram-step-title={step === "done" ? "" : undefined}
             tabIndex={step === "done" ? -1 : undefined}
           >

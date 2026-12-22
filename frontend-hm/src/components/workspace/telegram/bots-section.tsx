@@ -36,10 +36,14 @@ import { telegramText } from "@/core/telegram-bots/text";
 import { telegramTargetOf } from "@/core/telegram-bots/web-pages";
 
 import { TelegramAdminBlock } from "./admin-block";
-import { TelegramBotRow, TelegramExecutionNotice, WRAPS } from "./bot-row";
+import { TelegramBotRow, TelegramExecutionNotice } from "./bot-row";
 import { TelegramInstanceSettingsRow } from "./instance-settings-row";
 import { TelegramRemovedNotices } from "./removed-notices";
-import { TelegramRowDialog, type TelegramRowDialogState } from "./row-dialogs";
+import {
+  TelegramRowDialog,
+  type TelegramRowDialogState,
+  WRAPS,
+} from "./row-dialogs";
 import { TelegramSettingsBlock } from "./settings-block";
 import {
   openTelegramSetup,
