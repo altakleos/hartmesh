@@ -449,7 +449,7 @@ for (const zh of [false, true]) {
         ),
         say("Connected by you on Dec 3, 2026.", "你 于 2026年12月3日 连接。"),
         say(`Company account: ${OFFICE}`, `公司账号：${OFFICE}`),
-        say("Switched on for 2 synths", "已为 2 个 Synth 开启"),
+        say("Switched on for 2 shared synths.", "已为 2 个共享 Synth 开启。"),
       ])
         expect(text).toContain(sentence);
       // What only a person's own connection says.
@@ -515,7 +515,7 @@ for (const zh of [false, true]) {
       const { window } = await open(row);
       expect(window.textContent).toContain(why);
       expect(window.textContent).toContain(
-        say("Switched on for 2 synths", "已为 2 个 Synth 开启"),
+        say("Switched on for 2 shared synths.", "已为 2 个共享 Synth 开启。"),
       );
       // What signing in again keeps is said only where one can.
       const again = say(
@@ -643,6 +643,47 @@ for (const zh of [false, true]) {
       },
     );
 
+    it.each<[number, string | null, string | null]>([
+      [0, null, null],
+      [
+        1,
+        say("Switched on for 1 shared synth.", "已为 1 个共享 Synth 开启。"),
+        say(
+          "1 shared synth loses it now.",
+          "1 个共享 Synth 将立即失去此连接。",
+        ),
+      ],
+      [
+        2,
+        say("Switched on for 2 shared synths.", "已为 2 个共享 Synth 开启。"),
+        say(
+          "2 shared synths lose it now.",
+          "2 个共享 Synth 将立即失去此连接。",
+        ),
+      ],
+    ])(
+      "names %i shared synths in Details and before disconnecting",
+      async (count, on, lose) => {
+        const { window } = await open(
+          withCompany("sample-mail", connection({ agent_count: count })),
+        );
+        const counted = () =>
+          paragraphs(screen.getAllByRole("dialog").at(-1)!).filter(
+            (text) => text.includes("Synth") || text.includes("synth"),
+          );
+        expect(counted().filter((text) => /\d/.test(text))).toEqual(
+          on ? [on] : [],
+        );
+        press(window, say("Disconnect", "断开连接"));
+        await screen.findByRole("dialog", {
+          name: say("Disconnect Sample Mail?", "断开 Sample Mail？"),
+        });
+        expect(counted().filter((text) => /\d/.test(text))).toEqual(
+          lose ? [lose] : [],
+        );
+      },
+    );
+
     it("asks the service to cancel a sign-in, and says if that failed", async () => {
       const row = withCompany(
         "sample-mail",
@@ -654,7 +695,10 @@ for (const zh of [false, true]) {
         name: say("Disconnect Sample Mail?", "断开 Sample Mail？"),
       });
       expect(paragraphs(question).slice(1)).toEqual([
-        say("1 synth loses it now.", "1 个 Synth 将立即失去此连接。"),
+        say(
+          "1 shared synth loses it now.",
+          "1 个共享 Synth 将立即失去此连接。",
+        ),
         say(
           "Workbench also asks Sample Mail to cancel the access you gave it.",
           "Workbench 还会请求 Sample Mail 取消你授予的访问权限。",

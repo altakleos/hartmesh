@@ -300,8 +300,8 @@ async def test_settings_and_direct_removal_only_reveal_the_callers_personal_conn
     unrelated = catalogue_binding("another-row")
     raw = {"agentConnections": {"agents": {"first": {key: grant, unrelated: grant}, "second": {key: grant}, "elsewhere": {unrelated: grant}, "missing": {key: grant}}}}
     with install.sessions.begin() as db:
-        db.execute(sa.text("CREATE TABLE agent_instances (id TEXT PRIMARY KEY, status TEXT NOT NULL)"))
-        db.execute(sa.text("INSERT INTO agent_instances (id, status) VALUES ('first','suspended'),('second','deleted'),('elsewhere','active')"))
+        db.execute(sa.text("CREATE TABLE agent_instances (id TEXT PRIMARY KEY, status TEXT NOT NULL, sharing TEXT NOT NULL)"))
+        db.execute(sa.text("INSERT INTO agent_instances VALUES ('first','suspended','shared'),('second','deleted','shared'),('elsewhere','active','shared')"))
     path.write_text(json.dumps(raw), encoding="utf-8")
     svc.read_extensions = lambda: json.loads(path.read_text(encoding="utf-8"))
     assert read_connections(svc, "manager", True)["services"][0]["company"]["agent_count"] == 1

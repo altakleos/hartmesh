@@ -511,7 +511,7 @@ function MCPServerList({
           const more = localReadOnly
             ? [
                 config.description,
-                affected(name) ? copy.givenCount(affected(name)) : "",
+                affected(name) ? copy.givenInLine(affected(name)) : "",
               ]
             : [];
           const line = [place, ...more].filter(Boolean).join(" · ");

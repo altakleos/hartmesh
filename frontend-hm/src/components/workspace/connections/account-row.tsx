@@ -299,7 +299,7 @@ export function AccountRow({
         <div>
           <p>{fmt(copy.company.connectedBy, args)}</p>
           {c.account_label && <p>{fmt(copy.agent.account, args)}</p>}
-          <p>{t.settings.tools.connection.givenCount(count)}</p>
+          {count > 0 && <p>{t.settings.tools.connection.givenCount(count)}</p>}
         </div>
       )}
       {c?.state === "needs-reconnect" ? (

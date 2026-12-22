@@ -3227,7 +3227,9 @@ export function createEnUS(product: string): Translations {
       tools: {
         connection: {
           givenCount: (n) =>
-            `Switched on for ${n} ${n === 1 ? "synth" : "synths"}`,
+            `Switched on for ${n} shared ${n === 1 ? "synth" : "synths"}.`,
+          givenInLine: (n) =>
+            `Switched on for ${n} shared ${n === 1 ? "synth" : "synths"}`,
           changedFor: (n) =>
             n === 1
               ? "Your change applies to 1 synth from its next action."

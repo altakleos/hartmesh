@@ -715,7 +715,7 @@ it("shows affected agent counts on the correct connection and explains removal",
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   openEditDialog("remote");
   expect(screen.getByRole("dialog").textContent).toContain(
-    "Switched on for 2 synths",
+    "Switched on for 2 shared synths.",
   );
   fireEvent.click(
     screen.getByRole("button", { name: "Remove this connection" }),
@@ -735,7 +735,7 @@ it("withdraws cached counts and removal warnings when the deployment turns conne
       .getAllByRole("dialog")
       .map((item) => item.textContent)
       .join(" ");
-  expect(words()).toContain("Switched on for 2 synths");
+  expect(words()).toContain("Switched on for 2 shared synths.");
   mcpMockState.connections = false;
   view.rerender(<ToolSettingsPage />);
   expect(words()).not.toContain("Switched on");
