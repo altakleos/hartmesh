@@ -2546,6 +2546,7 @@ export interface Translations {
         switchingOff: string;
         /** `why` is the server's own sentence, where it gave one. */
         notSwitched: (name: string, on: boolean, why?: string) => string;
+        savedNotApplied: (provider: string) => string;
         formDescription: string;
         name: string;
         url: string;

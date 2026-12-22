@@ -2987,6 +2987,8 @@ export function createZhCN(product: string): Translations {
           switchingOff: "正在关闭…",
           notSwitched: (name, on, why) =>
             `无法${on ? "开启" : "关闭"} ${name}。${why ?? "请重试。"}`,
+          savedNotApplied: (provider) =>
+            `更改已保存，但可能尚未生效。请联系 ${provider} 重启 ${product}。在此之前，请不要依赖此项更改。`,
           formDescription: "使用外部服务的 MCP 地址建立连接。",
           name: "名称",
           url: "地址",

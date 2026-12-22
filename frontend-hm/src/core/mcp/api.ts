@@ -8,7 +8,7 @@ export class MCPConfigRequestError extends Error {
   constructor(
     status: number,
     message: string,
-    /** The change was made, and the message says what is left to do. */
+    /** The change was made; the page says in its own words what is left to do. */
     readonly saved = false,
   ) {
     super(message);
@@ -29,6 +29,10 @@ async function readErrorDetail(
   };
   return typeof error.detail === "string" ? error.detail : fallback;
 }
+
+/** A failure after the change was stored. */
+const wasSaved = (response: Response) =>
+  response.headers.get("X-MCP-Config-Saved") === "true";
 
 export async function loadMCPConfig() {
   const response = await fetch(`${getBackendBaseURL()}/api/mcp/config`);
@@ -76,6 +80,7 @@ async function mutateMCPServerConfig(
     throw new MCPConfigRequestError(
       response.status,
       await readErrorDetail(response, fallback),
+      wasSaved(response),
     );
   }
   return response.json() as Promise<MCPConfig>;
@@ -127,7 +132,7 @@ export async function updateMCPServerState(
       response.status,
       // Empty where the server gave no reason: the page has its own sentence.
       await readErrorDetail(response, ""),
-      response.headers.get("X-MCP-Config-Saved") === "true",
+      wasSaved(response),
     );
   }
   return response.json() as Promise<MCPConfig>;

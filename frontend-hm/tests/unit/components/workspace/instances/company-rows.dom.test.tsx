@@ -441,8 +441,10 @@ describe("the list after a change", () => {
     await waitFor(async () =>
       expect((await flip()).getAttribute("aria-checked")).toBe("true"),
     );
-    // Who and when is known to the server alone.
-    text(await row("parts"), HOST);
+    // Who and when stands there without waiting for the server's own time.
+    within(await row("parts")).getByText(
+      new RegExp(`^${HOST.replaceAll(".", "\\.")} · Switched on by you, `),
+    );
     await row("Sample Mail");
     if (told) await above();
     else expect(screen.queryByRole("alert")).toBeNull();

@@ -416,6 +416,21 @@ describe("ToolSettingsPage remove server", () => {
   });
 });
 
+it.each([
+  ["holds nothing", {}],
+  ["holds addresses only", { remote: DURABLE_TASK_SERVER }],
+])(
+  "says nothing of provider enablement where the list %s",
+  (_, servers: Record<string, unknown>) => {
+    setServers(servers);
+    mcpMockState.localMcpManagement = false;
+    render(<ToolSettingsPage />);
+    expect(
+      screen.queryByText("Customization requires provider enablement."),
+    ).toBeNull();
+  },
+);
+
 it("denies local controls without delegation while retaining remote owner preferences", () => {
   twoServers();
   mcpMockState.localMcpManagement = false;

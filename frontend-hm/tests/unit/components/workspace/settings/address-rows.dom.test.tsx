@@ -16,14 +16,19 @@ rs.mock("@/core/config", () => ({ getBackendBaseURL: () => "" }));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "admin-1", system_role: "admin" } }),
 }));
-const features = rs.hoisted(() => ({ connections: true, programs: true }));
+const features = rs.hoisted(() => ({
+  connections: true,
+  programs: true,
+  // What the product calls a provider without a name, in the page's language.
+  provider: "",
+}));
 rs.mock("@/core/features/hooks", () => ({
   useAgentInstances: () => ({ connections: features.connections }),
   useCustomerAdministration: () => ({ localMcpManagement: features.programs }),
   useBranding: () => ({
     administrator: true,
     providerName: null,
-    providerLabel: "your service provider",
+    providerLabel: features.provider,
     supportURL: null,
   }),
 }));
@@ -73,6 +78,8 @@ const program = (overrides: Partial<MCPServerConfig> = {}) =>
 type Answer = () => Response | Promise<Response>;
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), { status });
+/** The answer to a read of the list that fails. */
+const unread = () => json({ detail: "Internal words" }, 503);
 
 let servers: Record<string, MCPServerConfig>;
 let counts: Record<string, number>;
@@ -158,6 +165,7 @@ afterEach(() => {
 });
 
 async function open(zh = false) {
+  features.provider = (zh ? zhCN : enUS).agentInstances.providerFallback;
   client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -852,8 +860,6 @@ describe("the switch of an entry", () => {
 });
 
 describe("a change that was made, when the list cannot be read again", () => {
-  const unread = () => json({ detail: "Internal words" }, 503);
-
   it.each([
     ["fails", unread],
     ["does not end", () => new Promise<Response>(() => undefined)],
@@ -902,21 +908,146 @@ describe("a change that was made, when the list cannot be read again", () => {
 });
 
 describe("a refusal in a row", () => {
-  it("keeps the server's words when the change was saved all the same", async () => {
-    const detail =
-      "MCP configuration was saved, but local cache reconciliation failed; retry or restart DeerFlow before relying on the changed server.";
-    answers[SWITCH] = () => {
-      servers = { parts: entry({ enabled: false }) };
-      return new Response(JSON.stringify({ detail }), {
-        status: 500,
-        headers: { "X-MCP-Config-Saved": "true" },
+  describe.each([false, true])(
+    "when the change was saved all the same, Chinese %s",
+    (zh) => {
+      const say = (en: string, cn: string) => (zh ? cn : en);
+      const product = (zh ? zhCN : enUS).pages.appName;
+      const said = say(
+        `Your change was saved, but it may not be in effect yet. Ask your service provider to restart ${product} before you rely on it.`,
+        `更改已保存，但可能尚未生效。请联系 服务提供方 重启 ${product}。在此之前，请不要依赖此项更改。`,
+      );
+      const openSetup = () =>
+        fireEvent.click(
+          inRow().getByRole("button", {
+            name: say("Change setup: parts", "更改设置：parts"),
+          }),
+        );
+      const press = (en: string, cn: string) =>
+        fireEvent.click(dialog().getByRole("button", { name: say(en, cn) }));
+      const addButton = () =>
+        screen.getByRole("button", { name: say("Add connection", "添加连接") });
+      /** Makes the change and then says that not all of it took effect. */
+      const savedBut = (key: string, change: () => void) => {
+        answers[key] = () => {
+          change();
+          return new Response(
+            JSON.stringify({ detail: "DeerFlow words from the server" }),
+            { status: 500, headers: { "X-MCP-Config-Saved": "true" } },
+          );
+        };
+      };
+      const closed = () =>
+        waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      const save = () => {
+        openSetup();
+        fireEvent.change(dialog().getByLabelText(say("Address", "地址")), {
+          target: { value: "https://stock.example/mcp" },
+        });
+        press("Save and check", "保存并检查");
+      };
+      const removeParts = () => {
+        openSetup();
+        press("Remove this connection", "移除此连接");
+        press("Delete", "删除");
+      };
+
+      it("says so in the row after a switch", async () => {
+        savedBut(SWITCH, () => {
+          servers = { parts: entry({ enabled: false }) };
+        });
+        await open(zh);
+        fireEvent.click(flip());
+        press("Switch off", "关闭");
+        await waitFor(() => expect(isOn()).toBe("false"));
+        expect(inRow().getByRole("alert").textContent).toBe(said);
       });
-    };
+
+      it.each([
+        ["read again", false, "stock.example"],
+        ["not read again", true, "mcp.parts.example"],
+      ])(
+        "keeps it in the row after saving, with the list %s",
+        async (_, lost, host) => {
+          savedBut("PUT /api/mcp/config/server", () => {
+            servers = { parts: entry({ url: "https://stock.example/mcp" }) };
+            if (lost) answers[LIST] = unread;
+          });
+          await open(zh);
+          save();
+          await closed();
+          await inRow().findByText(host, { exact: true });
+          expect(inRow().getByRole("alert").textContent).toBe(said);
+          expect(toast.error).not.toHaveBeenCalled();
+        },
+      );
+
+      it("closes the JSON editor, and keeps it in the new row", async () => {
+        savedBut("POST /api/mcp/config/servers", () => {
+          servers = { ...servers, stock: entry() };
+        });
+        await open(zh);
+        fireEvent.click(addButton());
+        press("Paste a JSON definition instead", "改为粘贴 JSON 定义");
+        fireEvent.change(dialog().getByRole("textbox"), {
+          target: {
+            value: '{"stock": {"url": "https://stock.example/mcp"}}',
+          },
+        });
+        press("Save", "保存");
+        await closed();
+        await waitFor(() =>
+          expect(inRow("stock").getByRole("alert").textContent).toBe(said),
+        );
+        expect(toast.error).not.toHaveBeenCalled();
+      });
+
+      it("keeps it under the list after removing, with the focus on Add", async () => {
+        servers = { parts: entry(), stock: entry() };
+        savedBut("DELETE /api/mcp/config/servers/parts", () => {
+          servers = { stock: entry() };
+        });
+        await open(zh);
+        removeParts();
+        await closed();
+        await waitFor(() =>
+          expect(screen.getAllByRole("listitem")).toHaveLength(1),
+        );
+        const alert = screen.getByRole("alert");
+        expect(alert.textContent).toBe(said);
+        expect(alert.closest("li")).toBeNull();
+        await waitFor(() => expect(document.activeElement).toBe(addButton()));
+        expect(toast.error).not.toHaveBeenCalled();
+      });
+
+      it("keeps it in the row where a removal cannot be read back", async () => {
+        savedBut("DELETE /api/mcp/config/servers/parts", () => {
+          answers[LIST] = unread;
+        });
+        await open(zh);
+        removeParts();
+        await closed();
+        expect(inRow().getByRole("alert").textContent).toBe(said);
+        expect(toast.error).not.toHaveBeenCalled();
+      });
+    },
+  );
+
+  it("leaves the form and what was typed where nothing was saved", async () => {
+    answers["PUT /api/mcp/config/server"] = () =>
+      json({ detail: "Internal words" }, 500);
     await open();
-    fireEvent.click(flip());
-    fireEvent.click(dialog().getByRole("button", { name: "Switch off" }));
-    await waitFor(() => expect(isOn()).toBe("false"));
-    expect(inRow().getByRole("alert").textContent).toBe(detail);
+    press("Change setup");
+    fireEvent.change(dialog().getByLabelText("Address"), {
+      target: { value: "https://stock.example/mcp" },
+    });
+    fireEvent.click(dialog().getByRole("button", { name: "Save and check" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Internal words"),
+    );
+    expect(dialog().getByLabelText<HTMLInputElement>("Address").value).toBe(
+      "https://stock.example/mcp",
+    );
   });
 
   it("does not come back once the list has shown the change", async () => {

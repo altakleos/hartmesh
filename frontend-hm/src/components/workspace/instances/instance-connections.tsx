@@ -205,7 +205,7 @@ function ConnectionControls({
       // A read that began before the change may still bring the old rows.
       await client.cancelQueries({ queryKey: access.key });
       if (!request.signal.aborted)
-        // Who and when is for the server to say, in the read that follows.
+        // The read that follows brings the server's own time.
         client.setQueryData<ConnectionList>(
           access.key,
           (known) =>
@@ -213,7 +213,12 @@ function ConnectionControls({
               ...known,
               connections: known.connections.map((item) =>
                 isManaged(item) && item.id === row.id
-                  ? { ...item, given: give, given_by: null, given_at: null }
+                  ? {
+                      ...item,
+                      given: give,
+                      given_by: give ? (user?.id ?? null) : null,
+                      given_at: give ? new Date().toISOString() : null,
+                    }
                   : item,
               ),
             },

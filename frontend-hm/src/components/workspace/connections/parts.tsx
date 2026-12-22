@@ -158,9 +158,16 @@ export function ActionDialog({
   const { t } = useI18n();
   const formId = useId();
   const [textNeedsTabStop, setTextNeedsTabStop] = useState(false);
+  // A title that takes much of the screen leaves the form no room of its own.
+  // The whole window then scrolls, and nothing stays on top of the fields.
+  // Decided as the window opens: a change under somebody who types moves the
+  // field out of sight.
+  const [longTitle, setLongTitle] = useState(false);
   const formRef = useCallback((form: HTMLFormElement | null) => {
     const contents = form?.firstElementChild;
     if (!form || !contents) return;
+    const header = form.previousElementSibling as HTMLElement | null;
+    setLongTitle((header?.offsetHeight ?? 0) > window.innerHeight / 3);
 
     const measure = () => {
       setTextNeedsTabStop(
@@ -182,12 +189,16 @@ export function ActionDialog({
       }}
     >
       <DialogContent
-        className="connection-action-dialog grid-rows-[auto_minmax(0,1fr)_auto]"
+        className={
+          longTitle
+            ? undefined
+            : "connection-action-dialog grid-rows-[auto_minmax(0,1fr)_auto]"
+        }
         aria-describedby={undefined}
         returnFocus={returnFocus}
       >
-        <DialogHeader>
-          <DialogTitle className="line-clamp-2 [overflow-wrap:anywhere]">
+        <DialogHeader className={longTitle ? "static!" : undefined}>
+          <DialogTitle className="[overflow-wrap:anywhere]">
             {title}
           </DialogTitle>
         </DialogHeader>
@@ -213,7 +224,12 @@ export function ActionDialog({
         >
           <div className="space-y-4">{children}</div>
         </form>
-        <DialogFooter className="[&>button]:h-auto [&>button]:max-w-full [&>button]:whitespace-normal">
+        <DialogFooter
+          className={cn(
+            "[&>button]:h-auto [&>button]:max-w-full [&>button]:whitespace-normal",
+            longTitle && "static!",
+          )}
+        >
           <Button
             type="button"
             variant="outline"

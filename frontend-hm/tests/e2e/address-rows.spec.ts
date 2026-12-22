@@ -9,6 +9,7 @@ import {
 import { companyApps } from "./utils/company-apps";
 import { expectPressableTarget, pressControl } from "./utils/pressable-target";
 import { expectUncoveredFocus } from "./utils/uncovered-focus";
+import { expectWholeTitle } from "./utils/whole-title";
 
 /** 60 characters. */
 const LONG = "conversations-of-the-workshop-warehouse-and-the-head-offices";
@@ -273,6 +274,7 @@ for (const [width, height] of [
       await expect(remove).toBeVisible();
       await settled(page);
       await expectUncoveredFocus(form);
+      await expectWholeTitle(form);
       await expectPressableTarget(remove, touch ? 44 : 24);
       expect(await sideways(page)).toBeLessThanOrEqual(1);
       const cancel = form.getByRole("button", { name: zh ? "取消" : "Cancel" });
@@ -289,6 +291,7 @@ for (const [width, height] of [
       await expect(question).toBeVisible();
       await settled(page);
       await expectUncoveredFocus(question);
+      await expectWholeTitle(question);
       for (const act of await question.getByRole("button").all())
         await expectPressableTarget(act, touch ? 44 : 24);
       expect(await sideways(page)).toBeLessThanOrEqual(1);

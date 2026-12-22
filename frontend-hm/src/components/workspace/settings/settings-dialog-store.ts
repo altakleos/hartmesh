@@ -18,7 +18,11 @@ type SettingsHistory = {
   fromLink: boolean;
   appDepth?: number;
   layers?: string[];
+  /** The page load that opened `layers`. */
+  page?: number;
 };
+
+const PAGE = performance.timeOrigin;
 
 const KEY = "workspaceSettings";
 const PHONE = "(width < 768px)";
@@ -36,6 +40,15 @@ const listeners = new Set<() => void>();
 
 function settingsHistory(): SettingsHistory | undefined {
   return window.history.state?.[KEY] as SettingsHistory | undefined;
+}
+
+/**
+ * The layers that are open. The browser keeps its entries when the page is
+ * loaded again, but the windows that made them are gone.
+ */
+function openLayers(): string[] {
+  const marker = settingsHistory();
+  return marker?.page === PAGE ? (marker.layers ?? []) : [];
 }
 
 function write(
@@ -219,13 +232,14 @@ export function pushSettingsLayer(layer: string) {
   write("pushState", snapshot.section, {
     ...marker,
     depth: marker.depth + 1,
-    layers: [...(marker.layers ?? []), layer],
+    layers: [...openLayers(), layer],
+    page: PAGE,
   });
 }
 
 /** Go back to an open layer, closing those above it. False if it is not open. */
 export function returnToSettingsLayer(layer: string) {
-  const layers = settingsHistory()?.layers ?? [];
+  const layers = openLayers();
   const at = layers.lastIndexOf(layer);
   if (at < 0) return false;
   if (at < layers.length - 1 && !returningLayer) {
@@ -279,7 +293,7 @@ export function closeSettingsLayers(after?: () => void, keep = 0) {
       );
     return;
   }
-  const count = (settingsHistory()?.layers?.length ?? 0) - keep;
+  const count = openLayers().length - keep;
   if (count <= 0) {
     after?.();
     return;
@@ -298,13 +312,11 @@ export function closeSettingsLayers(after?: () => void, keep = 0) {
 }
 
 export function isSettingsLayerActive(layer: string) {
-  return settingsHistory()?.layers?.includes(layer) ?? false;
+  return openLayers().includes(layer);
 }
 
 export function activeSettingsLayer() {
-  return closingLayers
-    ? undefined
-    : (returningLayer ?? settingsHistory()?.layers?.at(-1));
+  return closingLayers ? undefined : (returningLayer ?? openLayers().at(-1));
 }
 
 export function useSettingsDialog() {

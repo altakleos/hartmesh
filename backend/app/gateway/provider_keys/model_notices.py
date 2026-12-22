@@ -79,7 +79,7 @@ class Overview:
             key = self.base.key_ref_of(entry.name)
             if key is not None:
                 self.served[key][self.base.row_of(entry.name)] = self.base.model_id_of(entry.name)
-        policy = config.model_policy or {}
+        policy = getattr(config, "model_policy", None) or {}
         self.managed = policy.get("mode") == "earlier form" or not policy.get("company_keys", {}).get("allowed", True)
         self.note_details: dict[KeyRef, tuple[datetime, str | None]] = {}
         self.events: dict[str, int] = {}

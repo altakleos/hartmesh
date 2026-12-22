@@ -16,6 +16,7 @@ import {
 } from "./utils/low-rows";
 import { expectPressableTarget, pressControl } from "./utils/pressable-target";
 import { expectUncoveredFocus } from "./utils/uncovered-focus";
+import { expectWholeTitle } from "./utils/whole-title";
 
 test.use({ timezoneId: "UTC" });
 
@@ -283,6 +284,7 @@ for (const [width, height] of [
     await expect(question).toContainText("all 5 connections to it");
     await settled(question);
     await expectUncoveredFocus(question);
+    await expectWholeTitle(question);
     for (const act of ["Cancel", "Switch off"])
       await expectPressableTarget(
         question.getByRole("button", { name: act }),
@@ -297,7 +299,8 @@ for (const [width, height] of [
     const setup = page.getByRole("dialog", { name: `Set up ${both}` });
     await expect(setup).toContainText("Switched on by you on Dec 3, 2026.");
     await settled(setup);
-    // The title is cut off here, so the text names the other service whole.
+    await expectWholeTitle(setup);
+    // The text names the other service too.
     const shares = setup.getByText(`Shares its setup with ${LONGER}.`);
     await shares.scrollIntoViewIfNeeded();
     await expect(shares).toBeInViewport();
@@ -317,5 +320,6 @@ for (const [width, height] of [
     await expect(removal).toBeVisible();
     await settled(removal);
     await expectUncoveredFocus(removal);
+    await expectWholeTitle(removal);
     expect(await sideways(removal)).toBeLessThanOrEqual(1);
   });
