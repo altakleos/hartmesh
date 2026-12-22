@@ -635,3 +635,149 @@ test("task outcomes retry the unavailable older page and focus its first row @ph
     history.getByRole("link").filter({ hasText: "Item 20" }),
   ).toBeFocused();
 });
+
+test("an interrupted scheduled goal opens its earlier results without suggesting a rerun @phone", async ({
+  page,
+}) => {
+  await setup(page, [
+    {
+      ...sample,
+      schedule_type: "once",
+      status: "failed",
+      last_error: "model_stream_interrupted",
+      last_thread_id: MOCK_THREAD_ID,
+      last_run_at: "2026-11-13T13:30:00Z",
+    },
+  ]);
+  await page.route("**/api/scheduled-tasks/stock-check/runs?*", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "receipt-check",
+          task_id: sample.id,
+          thread_id: MOCK_THREAD_ID,
+          run_id: "run-1",
+          scheduled_for: "2026-11-13T13:30:00Z",
+          started_at: "2026-11-13T13:30:00Z",
+          trigger: "scheduled",
+          status: "unmet",
+          error: "model_stream_interrupted",
+        },
+      ],
+    }),
+  );
+  await page.goto(pagePath + "?task=stock-check");
+  const detail = page.getByTestId("scheduled-task-detail");
+  const status = detail.getByRole("status").filter({
+    hasText: "The actions in that reply did not run.",
+  });
+  await expect(status).toContainText("Check the earlier results");
+  await expect(detail.getByRole("button", { name: "Run now" })).toHaveCount(0);
+  const run = detail
+    .getByRole("listitem")
+    .filter({ hasText: "Interrupted, goal not reached" });
+  await expect(run).toContainText("The actions in that reply did not run.");
+  await expect(
+    detail.getByRole("link", { name: "Open the conversation", exact: true }),
+  ).toHaveAttribute("href", `/workspace/chats/${MOCK_THREAD_ID}`);
+});
+
+for (const pause of [
+  {
+    reason: "stopped by the agent in run receipt-run",
+    explanation: "Stopped itself",
+    action: "Resume",
+  },
+  {
+    reason: "schedule can no longer be computed: time zone",
+    explanation: "it can no longer work out when to run it",
+    action: "Edit",
+  },
+]) {
+  test(`an interrupted run keeps the schedule pause and offers review before ${pause.action} @phone`, async ({
+    page,
+  }) => {
+    const finished = "2026-11-13T13:32:00Z";
+    await setup(page, [
+      {
+        ...sample,
+        status: "paused",
+        next_run_at: null,
+        last_run_id: "receipt-run",
+        last_run_at: lastAt,
+        last_thread_id: MOCK_THREAD_ID,
+        last_error: pause.reason,
+        stop_condition: "All receipts match",
+        latest_scheduled_run: {
+          status: "failed",
+          error:
+            "the model's reply was interrupted before its tool calls could run, so the task stopped before it finished",
+          finished_at: finished,
+        },
+      },
+    ]);
+    await page.goto(pagePath + "?task=stock-check");
+    const status = page
+      .getByTestId("scheduled-task-detail")
+      .getByRole("status")
+      .filter({ hasText: "The actions in that reply did not run." });
+    await expect(status).toContainText(pause.explanation);
+    if (pause.action === "Resume")
+      await expect(status).toContainText("All receipts match");
+    const actions = status.locator("..").locator("a[href],button");
+    await expect(actions).toHaveText(["Open the conversation", pause.action]);
+    await expect(actions.first()).toHaveAttribute(
+      "href",
+      `/workspace/chats/${MOCK_THREAD_ID}`,
+    );
+    await actions.first().focus();
+    await expect(actions.first()).toBeInViewport();
+    await page.keyboard.press("Tab");
+    await expect(actions.last()).toBeFocused();
+    await expect(actions.last()).toBeInViewport();
+    expect(
+      await status.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+  });
+}
+
+test("a title edit after the deadline preserves the finished schedule status when both limits were set @phone", async ({
+  page,
+}) => {
+  const task: ScheduledTask = {
+    ...sample,
+    title: "Stock check",
+    status: "completed",
+    next_run_at: null,
+    run_count: 2,
+    last_run_at: lastAt,
+    last_thread_id: MOCK_THREAD_ID,
+    last_error: "model_stream_interrupted",
+    updated_at: lastAt,
+    end_at: "2026-11-14T13:30:00Z",
+    max_runs: 2,
+    automatic_runs_used: 2,
+  };
+  await setup(page, [task]);
+  await page.goto(pagePath + "?task=stock-check");
+  const detail = page.getByTestId("scheduled-task-detail");
+  const status = detail
+    .getByRole("status")
+    .filter({ hasText: "The actions in that reply did not run." });
+  for (const title of ["Stock check", "Renamed stock check"]) {
+    if (title !== task.title) {
+      await page.route("**/api/scheduled-tasks", (route) =>
+        route.fulfill({
+          json: [{ ...task, title, updated_at: "2026-11-15T13:30:00Z" }],
+        }),
+      );
+      await page.reload();
+    }
+    await expect(
+      detail.getByRole("heading", { name: title, exact: true }),
+    ).toBeVisible();
+    await expect(status).toContainText("The schedule has ended.");
+    await expect(status).not.toContainText("last day");
+    await expect(status).not.toContainText("times it was given");
+  }
+});

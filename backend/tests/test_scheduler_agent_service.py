@@ -60,13 +60,14 @@ async def create_task(tasks, **extra):
     )
 
 
-async def finish(sf, service, launch, result, *, verdict=None):
+async def finish(sf, service, launch, result, *, verdict=None, stop_reason=None):
     async with sf() as session:
         row = await session.get(RunRow, result["run_id"])
         row.status = "success"
         row.goal_verdict = verdict
+        row.stop_reason = stop_reason
         await session.commit()
-    record = SimpleNamespace(run_id=result["run_id"], user_id="owner", metadata=launch["metadata"], status=RunStatus.success, error=None, goal_verdict=verdict)
+    record = SimpleNamespace(run_id=result["run_id"], user_id="owner", metadata=launch["metadata"], status=RunStatus.success, error=None, goal_verdict=verdict, stop_reason=stop_reason)
     await service.handle_run_completion(record)
 
 
@@ -329,6 +330,20 @@ async def test_goal_check_failures_neither_count_nor_reset(scheduler, outcomes, 
     await create_task(tasks, goal_objective="report is ready")
     statuses = [await scheduled_miss(sf, tasks, service, launches, unmet_verdict() if outcome == "unmet" else unmet_verdict(outcome)) for outcome in outcomes]
     assert statuses == expected
+
+
+@pytest.mark.anyio
+async def test_interrupted_tool_stream_counts_as_an_unmet_scheduled_goal(scheduler):
+    sf, tasks, occurrences, service, launches, _deliveries = scheduler
+    await create_task(tasks, goal_objective="report is ready")
+    code = "model_stream_interrupted"
+    # The host knows the planned actions did not run. No evaluator is needed.
+    verdict = {**unmet_verdict(code), "blocker": "run_failed", "reason": "The model's reply was interrupted before its tool calls could run."}
+    for expected in ("enabled", "enabled", "paused"):
+        result = await dispatch_scheduled(tasks, service)
+        await finish(sf, service, launches[-1], result, verdict=verdict, stop_reason=code)
+        assert (await tasks.get("task-a", user_id="owner"))["status"] == expected
+    assert [(row["status"], row["error"]) for row in await occurrences.list_by_task("task-a")] == [("unmet", code)] * 3
 
 
 @pytest.mark.anyio

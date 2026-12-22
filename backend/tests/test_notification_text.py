@@ -157,6 +157,13 @@ def test_generic_reason_never_repeats_the_sentence(locale, code, event, reason_c
     assert "：。" not in line and ": ." not in line and "原因" not in line
 
 
+@pytest.mark.parametrize(("locale", "words"), [("en-US", "the reply was interrupted"), ("zh-CN", "回复中断了")])
+def test_interrupted_goal_notice_describes_only_the_interrupted_reply(locale, words):
+    text = render_notification_text(notice("run_unmet", locale=locale, reason_code="model_stream_interrupted", run_status="unmet"))
+    assert words in text
+    assert "model_stream_interrupted" not in text
+
+
 def test_every_reason_code_exists_in_both_locales():
     assert set(_GOAL_REASON_TEXT) == set(NOTIFICATION_LOCALES)
     assert set(_GOAL_REASON_TEXT["en-US"]) == set(_GOAL_REASON_TEXT["zh-CN"])
@@ -191,6 +198,9 @@ def test_summary_line_is_the_tasks_page_run_summary(status):
     ("event", "payload", "run_id"),
     [
         ("run_failed", {"run_status": "failed"}, RUN_ID),
+        ("run_unmet", {"run_status": "unmet", "reason_code": "model_stream_interrupted"}, RUN_ID),
+        ("task_paused", {"reason_code": "consecutive_unmet", "latest_reason_code": "model_stream_interrupted", "run_status": "unmet"}, RUN_ID),
+        ("task_finished", {"reason_code": "max_runs", "latest_reason_code": "model_stream_interrupted", "run_status": "unmet"}, RUN_ID),
         ("task_finished", {"reason_code": "max_runs", "run_status": "failed", "max_runs": 3}, RUN_ID),
         ("task_stopped", {"reason_code": "agent_stop", "run_status": "interrupted"}, RUN_ID),
         ("task_finished", {"reason_code": "end_at", "run_status": None}, None),

@@ -30,6 +30,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { isDroppedWriteFileArtifact } from "@/core/artifacts/preview";
 import { useI18n } from "@/core/i18n/hooks";
 import { env } from "@/env";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -40,6 +41,7 @@ import { keepFileCardPosition } from "../artifacts/file-card-position";
 import { useMaybeBrowserView } from "../browser-view/context";
 import { useThread } from "../messages/context";
 import { useMaybeSidecar } from "../sidecar/context";
+import { findWorkspaceMessageBox } from "../workspace-skip-link";
 
 import { useConversationFiles } from "./conversation-files";
 
@@ -83,6 +85,23 @@ const SidecarPanel = dynamic(
 const RIGHT_PANEL_ANIMATION_MS = 280;
 const RIGHT_PANEL_DEFAULT_SIZE = "40%";
 
+/** The interruption explains the closed panel; without one, go on writing. */
+function focusAfterDroppedWrite(artifact: string, returnFocus: Element | null) {
+  const messageId = new URL(artifact).searchParams.get("message_id");
+  const notice = Array.from(
+    document.querySelectorAll<HTMLElement>("[data-interrupted-reply]"),
+  ).find((element) => element.dataset.interruptedReply === messageId);
+  for (const target of [
+    notice,
+    returnFocus,
+    findWorkspaceMessageBox(document.body),
+  ]) {
+    if (!(target instanceof HTMLElement) || target === document.body) continue;
+    target.focus();
+    if (document.activeElement === target) return;
+  }
+}
+
 type RightPanelKind = "sidecar" | "artifacts" | "browser";
 
 const ChatBox: React.FC<{
@@ -115,6 +134,8 @@ const ChatBox: React.FC<{
     select: selectArtifact,
     deselect,
     selectedArtifact,
+    autoOpenedArtifact,
+    leaveDroppedPreview,
   } = useArtifacts();
   const sidecar = useMaybeSidecar();
   const sidecarOpen = sidecar?.open ?? false;
@@ -357,6 +378,33 @@ const ChatBox: React.FC<{
     return () => observer.disconnect();
   }, [dockedFile, sidePanelRef]);
 
+  const droppedArtifact =
+    artifactsOpen &&
+    autoOpenedArtifact &&
+    autoOpenedArtifact === selectedArtifact &&
+    isDroppedWriteFileArtifact({
+      filepath: autoOpenedArtifact,
+      messages: thread.messages,
+      settled: !thread.isLoading && !thread.isThreadLoading,
+    })
+      ? autoOpenedArtifact
+      : null;
+  const phonePanel = isMobile && !initialNewChat;
+  const focusAfterSheet = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!droppedArtifact) return;
+    const focusInPanel =
+      activeRightPanel === "artifacts" &&
+      (phonePanel || !!document.activeElement?.closest("#artifacts"));
+    const { closed, returnFocus } = leaveDroppedPreview();
+    if (!focusInPanel) return;
+    const moveFocus = () =>
+      focusAfterDroppedWrite(droppedArtifact, returnFocus);
+    // An open sheet keeps focus, and hides the conversation until it is gone.
+    if (!phonePanel) moveFocus();
+    else if (closed) focusAfterSheet.current = moveFocus;
+  }, [activeRightPanel, droppedArtifact, leaveDroppedPreview, phonePanel]);
+
   useEffect(() => {
     if (activeRightPanel) {
       setRenderedRightPanel(activeRightPanel);
@@ -501,7 +549,7 @@ const ChatBox: React.FC<{
     </Sheet>
   );
 
-  if (isMobile && !initialNewChat) {
+  if (phonePanel) {
     return (
       <>
         <div className="relative size-full min-w-0">{children}</div>
@@ -526,6 +574,13 @@ const ChatBox: React.FC<{
           <SheetContent
             className="w-[calc(100vw-1rem)] max-w-none gap-0 p-0 sm:max-w-md [&>button]:hidden"
             side="right"
+            onCloseAutoFocus={(event) => {
+              const moveFocus = focusAfterSheet.current;
+              if (!moveFocus) return;
+              focusAfterSheet.current = null;
+              event.preventDefault();
+              window.requestAnimationFrame(moveFocus);
+            }}
           >
             <SheetHeader className="sr-only">
               <SheetTitle>

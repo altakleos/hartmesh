@@ -12,13 +12,7 @@ export interface SubtaskResultUpdate {
   error?: string;
   modelName?: string;
   usage?: Subtask["usage"];
-  /**
-   * Why a guardrail cap ended the run early (``token_capped`` / ``turn_capped``
-   * / ``loop_capped`` / ``model_length_capped``), when the backend stamps ``subagent_stop_reason``. A
-   * capped run keeps a normal pill status — ``completed`` when it produced a
-   * final answer, ``failed`` when it did not — so this field is the only
-   * signal that distinguishes "finished" from "capped" (#3875 Phase 2).
-   */
+  /** Structured reason a terminal subtask returned early, possibly with partial results. */
   stopReason?: string;
 }
 
@@ -32,8 +26,8 @@ export interface SubtaskResultUpdate {
  * ``SUBAGENT_RESULT_BRIEF_KEY`` / ``SUBAGENT_RESULT_SHA256_KEY`` /
  * ``SUBAGENT_MODEL_NAME_KEY`` / ``SUBAGENT_TOKEN_USAGE_KEY``). The
  * result metadata fields are optional and bounded: ``subagent_result_brief``
- * carries a trimmed summary for completed tasks and
- * ``subagent_result_sha256`` carries the full-result digest. The
+ * also carries a visible partial after interrupted failure or timeout.
+ * Only completed results have a ``subagent_result_sha256`` digest. The
  * cross-language fixture at ``contracts/subagent_status_contract.json``
  * pins both sides to the same values.
  */
@@ -45,7 +39,7 @@ export const SUBAGENT_RESULT_SHA256_KEY = "subagent_result_sha256";
 export const SUBAGENT_MODEL_NAME_KEY = "subagent_model_name";
 export const SUBAGENT_TOKEN_USAGE_KEY = "subagent_token_usage";
 /**
- * Why a guardrail cap ended a subagent run early (#3875 Phase 2). Mirrors the
+ * Why a subagent run ended early (#3875 Phase 2). Mirrors the
  * Python ``SUBAGENT_STOP_REASON_VALUES`` and the shared fixture's
  * ``valid_stop_reason_values``. The field is optional/additive — older
  * frontends that only read ``subagent_status`` simply never see it.
@@ -55,6 +49,7 @@ const SUBAGENT_STOP_REASON_VALUES = [
   "turn_capped",
   "loop_capped",
   "model_length_capped",
+  "model_stream_interrupted",
 ] as const;
 const STRUCTURED_SUBAGENT_KEYS = [
   SUBAGENT_STATUS_KEY,
@@ -132,10 +127,19 @@ export function parseSubtaskResult(
     update.error = structured.error;
   }
   const structuredResult = readStructuredResultBrief(additionalKwargs);
-  if (structured.status === "completed" && structuredResult) {
+  const stopReason = readStructuredStopReason(additionalKwargs);
+  const status = additionalKwargs?.[SUBAGENT_STATUS_KEY];
+  const interruptedPartial =
+    stopReason === "model_stream_interrupted" &&
+    (status === "failed" ||
+      status === "timed_out" ||
+      status === "polling_timed_out");
+  if (
+    (structured.status === "completed" || interruptedPartial) &&
+    structuredResult
+  ) {
     update.result = structuredResult;
   }
-  const stopReason = readStructuredStopReason(additionalKwargs);
   if (stopReason) {
     update.stopReason = stopReason;
   }
@@ -184,20 +188,34 @@ function parseLegacyTaskResult(trimmed: string): SubtaskResultUpdate {
   return { status: "in_progress" };
 }
 
+/**
+ * The one saved result a dispatch's group shows for a call. A reused call id
+ * can bring another dispatch's result into the group. A steered run's pending
+ * receipt is not a result, but it names its own by message id.
+ */
+export function findSubtaskToolResult(
+  toolCallId: string,
+  messages: Message[],
+): Message | undefined {
+  const isPending = (message: Message) =>
+    message.additional_kwargs?.subagent_pending === true;
+  const replies = messages.filter(
+    (message) => message.type === "tool" && message.tool_call_id === toolCallId,
+  );
+  const receipt = replies.find(isPending);
+  return replies
+    .filter(
+      (message) =>
+        !isPending(message) && (!receipt || message.id === receipt.id),
+    )
+    .at(-1);
+}
+
 export function hasSubtaskToolResult(
   toolCallId: string | undefined,
   messages: Message[],
 ) {
-  if (!toolCallId) {
-    return false;
-  }
-  return messages.some(
-    (message) =>
-      message.type === "tool" &&
-      message.tool_call_id === toolCallId &&
-      // A steered run's pending receipt is not the task's result.
-      message.additional_kwargs?.subagent_pending !== true,
-  );
+  return Boolean(toolCallId && findSubtaskToolResult(toolCallId, messages));
 }
 
 export function derivePendingSubtaskStatus(

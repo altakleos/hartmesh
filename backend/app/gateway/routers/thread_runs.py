@@ -103,6 +103,7 @@ from deerflow.runtime import CancelOutcome, ConflictError, RunManager, RunRecord
 from deerflow.runtime.events.message_identity import message_identity
 from deerflow.runtime.goal import is_active_goal
 from deerflow.runtime.runs.capture_io import run_capture_io
+from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.runtime.runs.store.base import format_run_cursor_created_at, normalize_run_created_at_iso
 from deerflow.runtime.secret_context import redact_config_secrets, redact_metadata_secrets
 from deerflow.runtime.user_context import get_effective_user_id
@@ -281,7 +282,7 @@ def compute_turn_outcomes(runs) -> dict[str, TurnOutcome]:
             outcome = "running"
         elif run.status == RunStatus.interrupted and run.stop_reason is None and run.cancel_actor_kind in {"requester", "manager"}:
             outcome = "stopped"
-        elif run.status in (RunStatus.error, RunStatus.timeout, RunStatus.interrupted):
+        elif run.status in (RunStatus.error, RunStatus.timeout, RunStatus.interrupted) or getattr(run, "stop_reason", None) == MODEL_STREAM_INTERRUPTED_STOP_REASON:
             outcome = "interrupted"
         else:
             outcome = "finished"

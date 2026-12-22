@@ -16,10 +16,12 @@ from typing import Any
 
 from app.gateway.hidden_context import administrator_session
 from deerflow.agent_instances.contract import WORKSPACE_OUTCOME_UNVERIFIED, ExecutionUnavailable, LeftConversation, ResidentUnavailable
+from deerflow.agents.middlewares.model_length_finish_reason_middleware import interrupted_reply_notice
 from deerflow.models.call_failures import CLASSES, is_sentence, scrub, sentence
 from deerflow.persistence.scheduled_task_runs.finalization import AGENT_STOP_LAST_ERROR_PREFIX, AUTO_PAUSE_LAST_ERROR, CHECK_FAILURE_CODES, STOPPED_EARLY_ERROR, STOPPED_EARLY_ERRORS
 from deerflow.runtime.runs.delivery import DELIVERY_INCOMPLETE_ERROR, DELIVERY_SCAN_INCOMPLETE_ERROR
 from deerflow.runtime.runs.manager import LEASE_ORPHAN_RECOVERY_ERROR, STARTUP_ORPHAN_RECOVERY_ERROR
+from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.runtime.runs.terminal import UNCONFIRMED_ERROR
 from deerflow.runtime.runs.worker import FIXED_RUN_ERRORS, STEP_LIMIT_ERROR_PREFIX
 from deerflow.scheduler import host_notes
@@ -47,6 +49,9 @@ _NOTES = frozenset(
         "no_progress_detected",
         "token_capped",
         "loop_capped",
+        MODEL_STREAM_INTERRUPTED_STOP_REASON,
+        interrupted_reply_notice("en-US"),
+        interrupted_reply_notice("zh-CN"),
         "recursion_capped",
         "no_verdict",
         # What the product writes for a failed model call that names no model.

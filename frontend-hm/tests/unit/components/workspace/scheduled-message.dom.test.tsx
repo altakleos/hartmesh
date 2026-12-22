@@ -1,6 +1,6 @@
 import { afterEach, expect, rs, test } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 
 import { ScheduledMessage } from "@/components/workspace/messages/scheduled-message";
 import { I18nContext } from "@/core/i18n/context";
@@ -13,7 +13,8 @@ rs.mock("@/core/scheduled-tasks/api", () => ({
 }));
 afterEach(() => {
   cleanup();
-  rs.clearAllMocks();
+  rs.mocked(fetchScheduledTaskRuns).mockReset();
+  rs.useRealTimers();
 });
 const origin = {
   task_id: "inventory",
@@ -24,8 +25,11 @@ const origin = {
   trigger: "manual",
   task_run_id: "first",
 } as const;
+type Runs = Awaited<ReturnType<typeof fetchScheduledTaskRuns>>;
+
 function show(ids: string[], locale: "en-US" | "zh-CN" = "en-US") {
-  render(
+  const client = new QueryClient();
+  const cards = (occurrences: string[]) => (
     <I18nContext.Provider
       value={{
         t: locale === "zh-CN" ? zhCN : enUS,
@@ -33,13 +37,15 @@ function show(ids: string[], locale: "en-US" | "zh-CN" = "en-US") {
         setLocale: rs.fn(),
       }}
     >
-      <QueryClientProvider client={new QueryClient()}>
-        {ids.map((id) => (
+      <QueryClientProvider client={client}>
+        {occurrences.map((id) => (
           <ScheduledMessage key={id} origin={{ ...origin, task_run_id: id }} />
         ))}
       </QueryClientProvider>
-    </I18nContext.Provider>,
+    </I18nContext.Provider>
   );
+  const view = render(cards(ids));
+  return (next: string[]) => view.rerender(cards(next));
 }
 for (const [locale, t] of [
   ["en-US", enUS],
@@ -121,4 +127,135 @@ test("three occurrences share one history read and only recent failures show a r
   expect(screen.queryByText(/private error details/)).toBeNull();
   expect(fetchScheduledTaskRuns).toHaveBeenCalledTimes(1);
   expect(fetchScheduledTaskRuns).toHaveBeenCalledWith("inventory", 20, 0);
+});
+
+test("explains why the scheduled goal was not reached inside its conversation", async () => {
+  rs.mocked(fetchScheduledTaskRuns).mockResolvedValue([
+    {
+      id: "first",
+      status: "unmet",
+      error: "model_stream_interrupted",
+    },
+  ] as Awaited<ReturnType<typeof fetchScheduledTaskRuns>>);
+  show(["first"]);
+  expect(
+    await screen.findByText(/The actions in that reply did not run/),
+  ).toBeTruthy();
+});
+
+test("an open conversation picks up its interrupted occurrence and then stops polling", async () => {
+  rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const read = rs.mocked(fetchScheduledTaskRuns);
+  read
+    .mockResolvedValueOnce([{ id: "first", status: "running" }] as Runs)
+    .mockResolvedValue([
+      { id: "first", status: "unmet", error: "model_stream_interrupted" },
+    ] as Runs);
+  await act(async () => show(["first", "older"]));
+  expect(read).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(15_000);
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(
+    await screen.findByText(/The actions in that reply did not run/),
+  ).toBeTruthy();
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(45_000);
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("a new launch refreshes a finished task page in the same open chat, then tracks only the new run", async () => {
+  rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const read = rs.mocked(fetchScheduledTaskRuns);
+  const first = { id: "first", status: "success" };
+  read
+    .mockResolvedValueOnce([first] as Runs)
+    .mockResolvedValueOnce([{ id: "second", status: "running" }, first] as Runs)
+    .mockResolvedValue([
+      { id: "second", status: "unmet", error: "model_stream_interrupted" },
+      first,
+    ] as Runs);
+  const update = show(["first"]);
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(30_000);
+  });
+  expect(read).toHaveBeenCalledTimes(1);
+  await act(async () => update(["first", "second"]));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenLastCalledWith("inventory", 20, 0);
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(15_000);
+  });
+  const notice = await screen.findByText(
+    /The actions in that reply did not run/,
+  );
+  const cards = screen.getAllByRole("group");
+  expect(cards[0]?.contains(notice)).toBe(false);
+  expect(cards[1]?.contains(notice)).toBe(true);
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(60_000);
+  });
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+test("new cards share one bounded lookup, including an older launch outside the first page", async () => {
+  rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const read = rs.mocked(fetchScheduledTaskRuns);
+  const first = { id: "first", status: "success" };
+  read
+    .mockResolvedValueOnce([first] as Runs)
+    .mockResolvedValue([
+      { id: "second", status: "unmet", error: "model_stream_interrupted" },
+      first,
+    ] as Runs);
+  const update = show(["first"]);
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(1);
+  });
+  const ids = ["older", "first", "second"];
+  await act(async () => update(ids));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(
+    await screen.findByText(/The actions in that reply did not run/),
+  ).toBeTruthy();
+  update(ids);
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(90_000);
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("a denied history refresh stops polling even when the cached row was running", async () => {
+  rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const read = rs.mocked(fetchScheduledTaskRuns);
+  read
+    .mockResolvedValueOnce([{ id: "first", status: "running" }] as Runs)
+    .mockRejectedValue(new Error("private error details"));
+  const update = show(["first"]);
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(1);
+    await rs.advanceTimersByTimeAsync(15_000);
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+  update(["first"]);
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(90_000);
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("group").textContent).toContain(origin.instructions);
+  expect(screen.queryByText(/private error details/)).toBeNull();
+});
+
+test("an already cached occurrence needs no extra read when its card appears", async () => {
+  const read = rs.mocked(fetchScheduledTaskRuns);
+  read.mockResolvedValue([
+    { id: "second", status: "unmet", error: "model_stream_interrupted" },
+    { id: "first", status: "success" },
+  ] as Runs);
+  const update = show(["second"]);
+  await screen.findByText(/The actions in that reply did not run/);
+  await act(async () => update(["first", "second"]));
+  expect(read).toHaveBeenCalledTimes(1);
 });

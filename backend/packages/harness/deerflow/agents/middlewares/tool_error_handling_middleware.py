@@ -923,17 +923,20 @@ def build_subagent_runtime_middlewares(
     # so reverse-order after_model dispatch runs Safety first.
     from deerflow.agents.middlewares.model_length_finish_reason_middleware import ModelLengthFinishReasonMiddleware
 
-    middlewares.append(ModelLengthFinishReasonMiddleware())
-
     # Same provider safety-termination guard the lead agent uses — subagents
     # are equally exposed to truncated tool_calls returned with
     # finish_reason=content_filter (and friends), and the bad call would then
     # propagate back to the lead agent via the task tool result.
     safety_config = app_config.safety_finish_reason
+    safety_guard = None
     if safety_config.enabled:
         from deerflow.agents.middlewares.safety_finish_reason_middleware import SafetyFinishReasonMiddleware
 
-        middlewares.append(SafetyFinishReasonMiddleware.from_config(safety_config))
+        safety_guard = SafetyFinishReasonMiddleware.from_config(safety_config)
+
+    middlewares.append(ModelLengthFinishReasonMiddleware(safety_check=safety_guard.detects_termination if safety_guard is not None else None))
+    if safety_guard is not None:
+        middlewares.append(safety_guard)
 
     # DurableContextMiddleware (#4039) — summarization stores compacted history in the
     # ``summary_text`` state channel instead of writing a summary message back

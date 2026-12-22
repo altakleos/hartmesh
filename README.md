@@ -4375,6 +4375,13 @@ Supported commands:
 
 After each Gateway-backed run, DeerFlow evaluates the visible conversation, including the assistant's tool calls and shortened tool results, against the active goal with a non-thinking evaluator model. A successful tool result alone does not satisfy a goal, and when the assistant had to guess missing or ambiguous information the evaluator reports `needs_user_input`. The evaluator must return a typed blocker (`missing_evidence`, `needs_user_input`, `run_failed`, `external_wait`, or `goal_not_met_yet`) plus visible evidence. DeerFlow only injects a hidden continuation when the latest assistant turn is durably checkpointed, the blocker is `goal_not_met_yet`, the thread did not change during evaluation, and the no-progress breaker has not fired. The safety cap defaults to 8 hidden continuations, and repeated identical non-progress evaluations stop after 2 attempts. `/goal clear` and any user-authored new input win over queued continuations. When the evaluator considers the goal satisfied, DeerFlow clears it after the run successfully finalizes and publishes the updated thread state. The same checkpoint records the completion as `goal_outcome`, which stays until the next goal change. If required artifact delivery or its receipt persistence fails, the run reports an error and the goal remains active for a later retry; this does not start another hidden continuation.
 
+Each automatic continuation and each new user message, including an image
+without text, starts a new turn. A tool result alone cannot trigger the next
+turn. The current turn needs its own saved, visible assistant reply. If a
+reply ends before its tool calls finish streaming, those calls are discarded
+and the Goal stays active without another automatic turn. Check earlier
+results before asking the agent to continue.
+
 The evaluator keeps recent work and the latest user request within a fixed evidence budget, using spare room to retain more of long user input.
 If a normally completed evaluator response has an invalid verdict format, DeerFlow evaluates the same evidence once more unless you cancel or change the thread. Both calls are counted; a second failure stops automatic continuation without repeating the task or its tools.
 
@@ -4488,6 +4495,20 @@ for limits, recovery and operator commands.
 Web chats accept direct model choices such as “ask MODEL to handle this”, “use MODEL for this turn”, and “from now on use MODEL”; Chinese equivalents are supported too. A child choice leaves the main model unchanged, a one-turn choice leaves defaults unchanged, and a conversation choice uses the existing browser-local thread override without changing account preferences. Choices resolve against available configurations and optional `models[].aliases`; ambiguous names or scopes show a selection card before execution, while delegation still requires enabled subagents (Ultra mode).
 
 When a sub-agent ends with `return_direct=True` tools, including tools contributed by extension middleware, their outputs are returned in tool-call order. A failed tool marks the task as failed while preserving the batch outputs.
+
+If a model stream ends before the sub-agent finishes requesting tools,
+the tools in that reply do not run. This includes dropped connections and
+malformed events after tool data starts on guarded OpenAI-compatible
+streams. A result marked `model_stream_interrupted`
+is partial. If a subtask fails or times out, expand its card to read any
+visible text captured before the interruption, even if the last step was
+never saved. Check earlier actions before repeating work. An interrupted
+batch item gets no automatic retry and cannot release dependent items. After a
+conversation job stops, the job panel can show a preview of the partial
+report. Choose **Export JSONL** to inspect the captured report and its
+cited evidence. Ordinary durable batch results can also retain this
+evidence when the Gateway shuts down while stream cleanup continues. The
+worker must still own the item, and a person's cancellation takes precedence.
 
 After its stream closes, a cancelled sub-agent keeps its execution slot until
 sandbox cleanup and extension task-stop notifications finish under their existing
@@ -4713,8 +4734,10 @@ If two manual retries read the same failed attempt, only one can restart it.
 Check the latest result before sending another request. A new request can
 retry a later failure. If a prerequisite fails, retry any blocked items
 you still need in dependency order. A paused batch still needs a resume.
-When moving to or from migration 0067, [drain all batch writers](docs/guide/subagents.md#upgrading-batch-workers)
-before switching versions.
+[Drain all batch writers](docs/guide/subagents.md#upgrading-batch-workers)
+before installing interrupted-retry confirmation, even if migration 0067
+is already present. Older Gateways can restart interrupted work without
+confirmation. Also drain writers when moving to or from migration 0067.
 
 When a source run fails or hits a hard stop, the Gateway attempts each batch
 cancellation independently. A failed cancellation logs the batch and run IDs.
@@ -4763,6 +4786,8 @@ Remote background MCP tasks are separate and must be cancelled at their server.
 If an item's final lease expires after exhausting the retry budget, the batch reaches a terminal state once all items are terminal: `failed` when none succeeded, or `completed` when at least one succeeded. The item remains `failed` in both cases so partial results stay visible.
 
 Paused batches also reconcile expired attempts after a worker exits. Retryable items remain queued without starting new work until you explicitly resume the batch; exhausted attempts become failed and can be retried individually.
+
+**Retry** applies to the failure you see. If another tab already retried that item, the panel refreshes its result. For an interrupted reply, check any earlier actions before choosing **Review retry**. Starting over may repeat those actions. See [retrying a batch item](docs/guide/subagents.md#retrying-a-batch-item).
 
 Direct `create_deerflow_agent(...)` integrations can own the same boundary explicitly instead of relying on Gateway startup. Construct one `SubagentRuntime` and share it across every graph in that application; its `max_running`, ordinary per-run total, bound `task` tool, and optional durable-batch tools then use the same caller-owned snapshot and execution controller. A runtime with a batch repository owns a worker and must be started before graph construction and stopped during application shutdown:
 
@@ -5884,6 +5909,11 @@ are off by default. A pending input request takes precedence over completion;
 unmet goal stand-downs stay silent, and IM-originated chats keep their original
 reply rather than receiving a second proactive notice. Turning an event off
 also cancels its waiting backlog. Messages direct you back to Conversations.
+If an ordinary reply breaks off while requesting tools, the conversation
+marks it as interrupted. Copying the reply places a notice in your interface
+language before the partial answer. The failure reminder, if enabled, omits the
+partial reply. Scheduled task notices also omit interrupted replies from their
+results. Check earlier actions before asking the agent to continue.
 
 ### Optional group notifications
 
@@ -5964,10 +5994,14 @@ pause request. Tool-created sub-hourly schedules require an end condition; each
 owner may keep at most 20 live tool-created tasks, including paused tasks.
 
 An unmet occurrence is recorded as `unmet`, distinct from an execution failure.
-Three eligible automatic unmet occurrences pause a recurring task. Accepted
-success resets the streak, including a success relying on disclosed assumptions;
-manual trials, interruption, execution failure, external waiting and
-goal-check failures do not advance it. Resume retains the streak, so another eligible unmet occurrence can
+Three eligible automatic unmet occurrences pause a recurring task. A run
+that delivers an interrupted tool-call notice counts as a miss because the
+planned actions in that reply did not run, even if no current verdict could be
+saved. Task history summaries and notifications omit the interrupted reply.
+Accepted success resets the streak,
+including a success relying on disclosed assumptions. Manual trials, runs
+with an interrupted or failed status, external waiting and goal-check failures
+do not advance it. Resume retains the streak, so another eligible unmet occurrence can
 pause the task again. Connected IM apps with proactive push receive one notice
 per occurrence through the same durable outbox (goal missed, auto-paused, paused
 by the agent, finished); plain manual trials stay silent.

@@ -21,8 +21,15 @@ from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
 
 @pytest_asyncio.fixture
-async def execution(work):
+async def execution(work, request):
     service, instance, sf = work
+    if getattr(request, "param", True) is False:
+        from test_agent_instances import create
+
+        from deerflow.agent_instances.contract import DefinitionSnapshot
+
+        snapshot = DefinitionSnapshot.capture(owner_id="alice", config={"name": "reporter", "work_policy": {"review_required": False}}, soul="Maintain technical documentation.")
+        instance = await create(service.agents, name="Reporter", snapshot=snapshot)
     async with sf.kw["bind"].begin() as c:
         for model in (ThreadMetaRow, AgentConversationRow, AgentConversationParticipantRow):
             await c.run_sync(lambda connection, table=model.__table__: table.create(connection, checkfirst=True))
@@ -701,6 +708,18 @@ async def test_request_reply_explicit_resume_assessment_and_review(execution):
 
 
 @pytest.mark.asyncio
+async def test_success_carrying_an_interruption_cannot_promote_a_work_candidate(execution):
+    service, admitted, current, _, scope, record = await _running_stop_attempt(execution)
+    await scope.report(admitted, ReportWork(operation_id=operation(), expected_revision=current["revision"], action="outcome", statement="Candidate only"))
+    record.stop_reason = "model_stream_interrupted"
+    assert await scope.finish(admitted, record, settled=True) == "failed"
+    saved = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=current["id"])
+    assert saved["status"] == "open" and saved["outcome"] is None
+    assert saved["attempt"]["candidate"]["statement"] == "Candidate only"
+    assert not saved["human_input_request_id"]
+
+
+@pytest.mark.asyncio
 async def test_uncertain_cleanup_keeps_candidate_and_blocks_replacement(execution):
     service, admitted, row, _ = execution
     scope = await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
@@ -886,7 +905,11 @@ async def test_terminal_lock_refresh_observes_concurrent_manager_cancellation(ex
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", [None, "lease", "command", "session", "cancel_before_bind", "unknown_provider"])
+@pytest.mark.parametrize(
+    ("execution", "failure"),
+    [(True, reason) for reason in [None, "lease", "command", "session", "cancel_before_bind", "unknown_provider", "stream", "stream_uncertain"]] + [(False, reason) for reason in [None, "stream", "stream_uncertain"]],
+    indirect=["execution"],
+)
 async def test_real_worker_admission_and_cleanup_control_work_promotion(execution, monkeypatch, failure):
     from unittest.mock import AsyncMock, patch
 
@@ -919,7 +942,7 @@ async def test_real_worker_admission_and_cleanup_control_work_promotion(executio
         provider = SimpleNamespace(app_config=provider.app_config, skill_revision=provider.skill_revision, close=lambda: None)
     prepared = AsyncMock(return_value=provider)
     monkeypatch.setattr("deerflow.agent_instances.runtime.prepare_environment", prepared)
-    if failure == "lease":
+    if failure in ("lease", "stream_uncertain"):
         monkeypatch.setattr("deerflow.sandbox.lease.release_sandbox_execution_lease_async", AsyncMock(side_effect=RuntimeError("cleanup failed")))
 
     class Agent:
@@ -933,15 +956,31 @@ async def test_real_worker_admission_and_cleanup_control_work_promotion(executio
                 sandbox._mark_session_creation_ambiguous("shell", "lost-session")
             current = (await scope.context(admitted))["work"]
             await scope.report(admitted, ReportWork(operation_id=operation(), expected_revision=current["revision"], action="outcome", statement="Candidate from actual worker"))
+            if failure in ("stream", "stream_uncertain"):
+                from deerflow.agents.middlewares.model_length_finish_reason_middleware import ModelLengthFinishReasonMiddleware
+
+                runtime = kwargs["config"]["configurable"]["__pregel_runtime"]
+                call = {"name": "write_file", "args": {"content": "partial"}, "id": "write"}
+                message = AIMessage("I'll save the report.", tool_calls=[call], response_metadata={"stream_truncated": True})
+                yield ModelLengthFinishReasonMiddleware().after_model({"messages": [message]}, runtime)
+                return
             yield {"messages": [AIMessage("Finished assessment.")]}
 
     bridge = SimpleNamespace(publish=AsyncMock(), publish_end=AsyncMock(), cleanup=AsyncMock())
     await run_agent(bridge, manager, run, ctx=RunContext(checkpointer=None, event_store=None, agent_execution=admitted), agent_factory=lambda **kwargs: Agent(), graph_input={}, config={}, thread_incarnation=admitted.thread_incarnation)
     current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
     stored = await repository.get(run.run_id, user_id="alice")
-    assert stored["status"] == ("error" if failure == "cancel_before_bind" else "success"), run.error
+    assert stored["status"] == ("error" if failure in ("cancel_before_bind", "stream", "stream_uncertain") else "success"), run.error
     if failure is None:
-        assert current["status"] == "submitted" and current["attempt"]["status"] == "succeeded"
+        assert current["status"] == ("submitted" if row["review_required"] else "completed")
+        assert current["attempt"]["status"] == "succeeded"
+    elif failure in ("stream", "stream_uncertain"):
+        assert stored["stop_reason"] == "model_stream_interrupted"
+        assert "interrupted" in stored["error"]
+        assert current["status"] == "open" and current["review_state"] == "none"
+        assert not current["human_input_request_id"] and not current["outcome"]
+        assert current["attempt"]["status"] == ("failed" if failure == "stream" else "uncertain")
+        assert current["attempt"]["candidate"]["statement"] == "Candidate from actual worker"
     elif failure == "cancel_before_bind":
         prepared.assert_not_called()
         assert current["status"] == "cancelled" and current["attempt"]["status"] == "cancelled"

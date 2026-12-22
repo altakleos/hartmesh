@@ -2,19 +2,43 @@ import { afterEach, expect, rs, test } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
+import { toast } from "sonner";
 
+import { GatewayApiError } from "@/core/api/errors";
+import {
+  interruptedReplyEn,
+  interruptedReplyZh,
+} from "@/core/i18n/locales/interrupted-reply";
+import {
+  fetchSubagentBatchItems,
+  retrySubagentBatchItem,
+} from "@/core/subagent-batches/api";
 import {
   subagentBatchesKey,
+  useRetrySubagentBatchItem,
+  useSubagentBatchItems,
   useSubagentBatches,
 } from "@/core/subagent-batches/hooks";
-import type { SubagentBatch } from "@/core/subagent-batches/types";
+import type {
+  SubagentBatch,
+  SubagentBatchItem,
+} from "@/core/subagent-batches/types";
 import { threadHistoryQueryKey, useThreadRuns } from "@/core/threads/hooks";
 import { runInputsKey } from "@/core/threads/run-inputs";
 import { threadTokenUsageQueryKey } from "@/core/threads/token-usage";
 
 const api = rs.hoisted(() => ({
+  locale: "en-US",
   batches: [] as SubagentBatch[],
   runs: [] as Array<{ run_id: string; status: string }>,
+}));
+rs.mock("@/core/i18n/hooks", () => ({
+  useI18n: () => ({
+    t: {
+      interruptedReply:
+        api.locale === "zh-CN" ? interruptedReplyZh : interruptedReplyEn,
+    },
+  }),
 }));
 rs.mock("@/core/api", () => ({
   getAPIClient: () => ({ runs: { list: async () => api.runs } }),
@@ -122,4 +146,103 @@ test("thread usage is refetched when batch items finish without a follow-up", as
   const calls = invalidate.mock.calls.length;
   rerender();
   expect(invalidate.mock.calls).toHaveLength(calls);
+});
+
+test("a stale retry refreshes every loaded page without repeating the mutation", async () => {
+  const client = new QueryClient();
+  clients.push(client);
+  const fetchItems = rs.mocked(fetchSubagentBatchItems);
+  const failure = {
+    id: "last",
+    status: "failed",
+    retry_token: "old",
+  } as SubagentBatchItem;
+  const current = {
+    ...failure,
+    retry_token: "new",
+    stop_reason: "model_stream_interrupted",
+  };
+  const firstPage = Array.from(
+    { length: 100 },
+    (_, i) => ({ id: String(i) }) as SubagentBatchItem,
+  );
+  fetchItems
+    .mockResolvedValueOnce(firstPage)
+    .mockResolvedValueOnce([failure])
+    .mockResolvedValueOnce(firstPage)
+    .mockResolvedValueOnce([current]);
+  const retry = rs.mocked(retrySubagentBatchItem);
+  retry.mockRejectedValueOnce(new Error("This item changed."));
+  const { result } = renderHook(
+    () => ({
+      items: useSubagentBatchItems("thread", "batch", { polling: false }),
+      retry: useRetrySubagentBatchItem("thread", "batch"),
+    }),
+    {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client }, children),
+    },
+  );
+  await waitFor(() => expect(result.current.items.hasNextPage).toBe(true));
+  await act(async () => {
+    await result.current.items.fetchNextPage();
+  });
+  await waitFor(() =>
+    expect(result.current.items.data?.pages[1]).toEqual([failure]),
+  );
+  const request = {
+    itemId: "last",
+    retryToken: "old",
+    confirmInterruption: false,
+  };
+  act(() => result.current.retry.mutate(request));
+  await waitFor(() =>
+    expect(result.current.items.data?.pages[1]).toEqual([current]),
+  );
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(retry).toHaveBeenCalledWith("thread", "batch", request);
+  expect(fetchItems.mock.calls.map(([, , params]) => params?.offset)).toEqual([
+    0, 100, 0, 100,
+  ]);
+});
+
+test.each([
+  [
+    "en-US",
+    "This item could not be retried. Check the latest result before trying again.",
+  ],
+  ["zh-CN", "未能重试这一项。请先查看最新结果，再决定是否重试。"],
+])("shows a stale retry warning in %s", async (locale, warning) => {
+  api.locale = locale;
+  const notification = rs.spyOn(toast, "error");
+  const client = new QueryClient();
+  clients.push(client);
+  rs.mocked(retrySubagentBatchItem).mockRejectedValueOnce(
+    new GatewayApiError(
+      "Failed to retry subagent batch item",
+      "batch_item_retry_conflict",
+      "Server detail",
+      {},
+    ),
+  );
+  try {
+    const { result } = renderHook(
+      () => useRetrySubagentBatchItem("thread", "batch"),
+      {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(QueryClientProvider, { client }, children),
+      },
+    );
+    act(() =>
+      result.current.mutate({
+        itemId: "item",
+        retryToken: "old",
+        confirmInterruption: false,
+      }),
+    );
+    await waitFor(() => expect(notification).toHaveBeenCalledWith(warning));
+  } finally {
+    notification.mockRestore();
+    api.locale = "en-US";
+  }
 });

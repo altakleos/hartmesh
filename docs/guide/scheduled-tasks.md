@@ -183,13 +183,22 @@ pause request. Tool-created sub-hourly schedules require an end condition; each
 owner may keep at most 20 live tool-created tasks, including paused tasks.
 
 An unmet occurrence is recorded as `unmet`, distinct from an execution failure.
-Three eligible automatic unmet occurrences pause a recurring task. Accepted
-success resets the streak, including a success relying on disclosed assumptions;
-manual trials, interruption, execution failure, external waiting and
-goal-check failures do not advance it. Resume retains the streak, so another eligible unmet occurrence can
+Three eligible automatic unmet occurrences pause a recurring task. A run
+that delivers an interrupted tool-call notice counts as a miss because the
+planned actions in that reply did not run. Accepted success resets the streak,
+including a success relying on disclosed assumptions. Manual trials, runs
+with an interrupted or failed status, external waiting and goal-check failures
+do not advance it. Resume retains the streak, so another eligible unmet occurrence can
 pause the task again. Connected IM apps with proactive push receive one notice
 per occurrence through the same durable outbox (goal missed, auto-paused, paused
 by the agent, finished); plain manual trials stay silent.
+
+If a reply was interrupted, select the task in **Scheduled tasks** and
+choose **Open the conversation** when available. Check which earlier
+actions finished before repeating any of them. The task details also
+show whether the schedule will run again.
+
+![Scheduled tasks showing an interrupted receipt check and Open the conversation](assets/interruptions/schedule.png)
 
 You can ask the agent in a conversation that manages the task to save an
 explicit note for future runs (at most 10 notes of 500 characters). Fresh

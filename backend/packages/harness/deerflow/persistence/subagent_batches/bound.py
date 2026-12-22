@@ -16,14 +16,16 @@ from deerflow.persistence.agent_instances.model import AgentConversationRow
 from deerflow.persistence.extension_leases.model import ExtensionExecutionLeaseRow
 from deerflow.persistence.models.run_event import RunEventRow
 from deerflow.persistence.run.model import RunRow
+from deerflow.persistence.subagent_batches.cancellation import finish_before_cancelling, refuse_cancelled_commit, undo_before_cancelling
 from deerflow.persistence.subagent_batches.model import SubagentBatchItemRow as Item
 from deerflow.persistence.subagent_batches.model import SubagentBatchRow as Batch
 from deerflow.persistence.subagent_batches.scope import known_scope_candidate
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.model import UserRow
-from deerflow.runtime.runs.schemas import GOAL_RUN_HARD_STOP_REASONS
+from deerflow.runtime.runs.schemas import GOAL_RUN_HARD_STOP_REASONS, MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.subagents.batch_runtime import BATCH_CONTINUATION_NAMESPACE, batch_continuation_key
 from deerflow.subagents.batch_scope import is_ordinary_batch_spec, known_agent_batch_scope
+from deerflow.utils.messages import is_unfinished_tool_reply
 from deerflow.utils.visible_message import is_visible, visible_text
 
 UNFINISHED = ("pending", "queued", "leased", "running")
@@ -240,6 +242,7 @@ async def job_writer(factory):
         if session.get_bind().dialect.name == "sqlite":
             await session.execute(text("BEGIN IMMEDIATE"))
         yield session
+        refuse_cancelled_commit()
 
 
 async def locked_job(session, batch_id):
@@ -305,7 +308,7 @@ async def close_job(session, batch, reason, now):
 
 async def confirmed_reply(session, batch, run):
     """Only the admitted lead's latest journaled model reply can finish a final turn."""
-    if carry(batch).get("final_started") is not True:
+    if run.stop_reason == MODEL_STREAM_INTERRUPTED_STOP_REASON or carry(batch).get("final_started") is not True:
         return False
     raw = await session.scalar(
         select(RunEventRow.content)
@@ -326,8 +329,7 @@ async def confirmed_reply(session, batch, run):
         message = json.loads(raw)
         if not isinstance(message, dict) or message.get("type") != "ai" or not message.get("id"):
             return False
-        extra = message.get("additional_kwargs", {})
-        if message.get("tool_calls") or message.get("invalid_tool_calls") or extra.get("tool_calls") or extra.get("function_call"):
+        if is_unfinished_tool_reply(message):
             return False
         return is_visible(message) and bool(visible_text(message))
     except (ValueError, TypeError, AttributeError):
@@ -368,6 +370,7 @@ class BoundBatchDispatch:
                 query = query.where(Batch.id > after)
             return list(await session.scalars(query.order_by(Batch.id).limit(limit)))
 
+    @undo_before_cancelling
     async def claim_bound_dispatch(self, batch_id, *, lease_owner, lease_seconds, now, start_wait_seconds=3600):
         if not 0 < start_wait_seconds <= 3600 or lease_seconds <= 0:
             raise ValueError("Invalid conversation job dispatch window")
@@ -426,6 +429,11 @@ class BoundBatchDispatch:
             return False
         if run.status in ACTIVE_RUN:
             return False
+        if run.stop_reason == MODEL_STREAM_INTERRUPTED_STOP_REASON:
+            # An error during cleanup must not turn this stop into a lost
+            # worker eligible to repeat unfinished checks.
+            await close_job(session, batch, attributed_stop(run) or "interrupted", now)
+            return False
         counts = await self._counts(session, batch.id)
         unfinished = sum(counts[status] for status in UNFINISHED)
         if not unfinished and await confirmed_reply(session, batch, run):
@@ -437,12 +445,18 @@ class BoundBatchDispatch:
         if not (lost and unfinished and state["replacements"] == 0 and now < until and state.get("final_started") is None):
             await close_job(session, batch, attributed_stop(run) or ("interrupted" if lost or run.status == "success" else "cancelled"), now)
             return False
+        # Cleanup can commit item evidence before the worker records the run's
+        # terminal reason. Recovery must not requeue that interrupted work.
+        if await session.scalar(select(Item.id).where(Item.batch_id == batch.id, Item.status == "running", Item.stop_reason == MODEL_STREAM_INTERRUPTED_STOP_REASON).limit(1)):
+            await close_job(session, batch, "interrupted", now)
+            return False
         await session.execute(update(Item).where(Item.batch_id == batch.id, Item.status.in_(("leased", "running"))).values(status="queued", lease_owner=None, lease_expires_at=None, started_at=None))
         set_carry(batch, replacements=1, replace_by=until.isoformat())
         batch.continuation_run_id = None
         batch.continuation_status = "pending"
         return True
 
+    @finish_before_cancelling
     async def finish_bound_dispatch(self, batch_id, *, execution_fence, status, reason=None):
         if status not in ("waiting", "ended"):
             raise ValueError("Unsupported conversation job decision")
@@ -468,6 +482,7 @@ class BoundBatchDispatch:
                 await expire_fence(session, batch.id)
             return True
 
+    @finish_before_cancelling
     async def cancel_bound_batch(self, batch_id, *, user_id, reason="cancelled", only_open=False):
         async with job_writer(self._sf) as session:
             batch = await locked_job(session, batch_id)

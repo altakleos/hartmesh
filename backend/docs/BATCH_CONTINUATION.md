@@ -44,9 +44,13 @@ batch items continue. The Gateway suppresses pending or dispatching follow-ups
 and stops any Run admitted by those follow-ups, including after a lost launch
 reply.
 
-A source Run interruption, user rollback, or token or loop hard stop cancels
-batches whose follow-up is pending or dispatching. A later cleanup or delivery
-error preserves an existing hard stop. When a token or loop hard stop ends with
+An interrupted source Run, a user rollback, a token or loop hard stop, or
+an interrupted model reply with unfinished tool calls cancels batches
+whose follow-up is pending or dispatching. If delivery also fails, the
+run reports the delivery error. The owned SQL terminal write cancels eligible batches and invalidates their
+leases in the same transaction, including when delivery masks the hard stop.
+The completion hook asks active workers to stop promptly. A worker checks older
+committed source stops when it claims work or renews an outstanding item lease. When a token or loop hard stop ends with
 a provider fallback, the worker attempts to stop sandbox commands. If that
 cleanup fails, the worker logs the failure and retains the provider error and
 hard-stop reason. Use the batch's cancellation control to stop an ordinary
@@ -112,6 +116,11 @@ The conversation stays busy from submission until the job ends. Jobs have up to
 50 checks, 15 minutes of work and one hour to start. A deadline leaves completed
 results available for a partial answer and records which checks missed the limit.
 After loss, one replacement can finish outstanding checks inside the recovery window.
+If a check's model stream is interrupted while the job is shutting down, the
+job can retain the check's published partial report and usage. Recovery stops
+the job when it has evidence of that interruption.
+For a cancelled check with an interrupted model stream, the item list and
+detail include a `timed_out` flag to identify cutoff cancellations.
 Once all checks have ended, reconcile a durably completed final turn or stop
 as interrupted. A new request from the person can use the retained results.
 The final turn can use the agent's connections without the person present.
@@ -120,6 +129,10 @@ restarting that final turn. See the Compose guide for the startup switch and
 the pre-disable listing and cancellation command.
 
 ## Upgrade and verification
+
+Before enabling interrupted retry confirmation, [drain every Gateway and SDK
+writer](../../docs/guide/subagents.md#upgrading-batch-workers) even on databases
+already at or beyond 0067. An old retry handler can bypass confirmation.
 
 Migration `0052_batch_continuation` adds dependency edges and nullable follow-up data,
 status and Run ID. Existing rows need no backfill. Upgrade all batch workers before

@@ -11,6 +11,7 @@ const data = rs.hoisted(() => ({
   error: false,
   failureMessage: "Synthetic list failure from the server.",
   tasks: [] as ScheduledTask[],
+  runs: [] as ScheduledTaskRun[],
   selected: "",
 }));
 rs.mock("@/core/auth/AuthProvider", () => ({
@@ -75,7 +76,7 @@ rs.mock("@/core/scheduled-tasks/hooks", () => {
     }),
     useThreadScheduledTasks: query,
     useTaskDestination: () => ({ data: null }),
-    useScheduledTaskRuns: () => ({ data: [] }),
+    useScheduledTaskRuns: () => ({ data: data.runs }),
     useScheduledTaskNotices: () => ({ data: [], isSuccess: true }),
     useAcknowledgeScheduledTaskNotice: mutation,
     useCreateScheduledTask: mutation,
@@ -97,7 +98,10 @@ import { GatewayApiError } from "@/core/api/errors";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
-import type { ScheduledTask } from "@/core/scheduled-tasks/types";
+import type {
+  ScheduledTask,
+  ScheduledTaskRun,
+} from "@/core/scheduled-tasks/types";
 
 function renderPage() {
   return render(
@@ -115,6 +119,7 @@ afterEach(() => {
   data.pending = false;
   data.error = false;
   data.tasks = [];
+  data.runs = [];
   data.selected = "";
   refusal.error = null;
   refusal.reads.mockClear();
@@ -152,6 +157,53 @@ function selectActiveTask() {
 }
 
 describe("Scheduled task list states", () => {
+  it.each([true, false])(
+    "keeps the list and details consistent for an interrupted last run (history first %s)",
+    (historyFirst) => {
+      selectActiveTask();
+      const prior = data.tasks[0]!;
+      const later = "2026-11-22T13:00:00Z";
+      data.tasks = [
+        {
+          ...prior,
+          status: "completed",
+          next_run_at: null,
+          schedule_type: historyFirst ? "once" : "cron",
+          last_error: historyFirst ? null : "model_stream_interrupted",
+          last_run_at: historyFirst ? prior.last_run_at : later,
+          latest_scheduled_run: {
+            status: "success",
+            error: null,
+            finished_at: prior.last_run_at,
+          },
+        },
+      ];
+      if (historyFirst)
+        data.runs = [
+          {
+            id: "trial",
+            task_id: prior.id,
+            trigger: "manual",
+            thread_id: "new-chat",
+            run_id: "new-run",
+            status: "unmet",
+            error: "model_stream_interrupted",
+            started_at: later,
+            scheduled_for: later,
+            finished_at: later,
+            created_at: later,
+            attempt_count: 1,
+          },
+        ];
+      renderPage();
+      const item = screen.getByTestId("scheduled-task-item-review");
+      expect(item.textContent).toContain("Did not finish");
+      expect(item.textContent).toContain("Nov 22");
+      expect(screen.getByTestId("scheduled-task-detail").textContent).toContain(
+        "The actions in that reply did not run.",
+      );
+    },
+  );
   it.each(["admin", "member"])(
     "shows an empty list and a creation action for %s",
     (role) => {

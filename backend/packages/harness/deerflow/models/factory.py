@@ -5,14 +5,14 @@ import os
 from collections.abc import Mapping
 
 from langchain.chat_models import BaseChatModel
-from langchain_openai import ChatOpenAI
+from langchain_openai import AzureChatOpenAI, ChatOpenAI
 from langchain_openai.chat_models.base import BaseChatOpenAI
 from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 
 from deerflow.community.endpoint_policy import tenant_written
 from deerflow.config import get_app_config
 from deerflow.config.app_config import AppConfig
-from deerflow.models.openai_response import OPENAI_GPT6_MODELS, GuardedChatOpenAI, _entry_addresses
+from deerflow.models.openai_response import OPENAI_GPT6_MODELS, GuardedAzureChatOpenAI, GuardedChatOpenAI, _entry_addresses
 from deerflow.models.reasoning import ReasoningContract, ReasoningPolicyError, resolve_reasoning_contract, resolve_reasoning_request
 from deerflow.reflection import resolve_class
 from deerflow.tracing import build_tracing_callbacks
@@ -634,9 +634,12 @@ def _saved_profile(model_config) -> bool:
 def _model_class(use: str, *, saved: bool = False) -> type[BaseChatModel]:
     """The class a profile's ``use`` names, with DeerFlow's guarded client in place of the plain one."""
     model_class = resolve_class(use, BaseChatModel)
+    # Map exact SDK classes even when the profile names an import alias.
     if model_class is ChatOpenAI:
         model_class = GuardedChatOpenAI
-    if use == "langchain_deepseek:ChatDeepSeek":
+    elif model_class is AzureChatOpenAI:
+        model_class = GuardedAzureChatOpenAI
+    elif model_class.__module__.startswith("langchain_deepseek."):
         from langchain_deepseek import ChatDeepSeek
 
         from deerflow.models.patched_deepseek import GuardedChatDeepSeek

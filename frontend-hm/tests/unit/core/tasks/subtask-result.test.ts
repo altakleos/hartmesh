@@ -379,3 +379,17 @@ describe("steered-run pending receipts", () => {
     expect(hasSubtaskToolResult("call-1", [pending, final])).toBe(true);
   });
 });
+
+it("preserves a partial result when the final tool-call reply was interrupted", () => {
+  expect(
+    parseSubtaskResult("Partial result", {
+      subagent_status: "completed",
+      subagent_stop_reason: "model_stream_interrupted",
+      subagent_result_brief: "One check finished",
+    }),
+  ).toEqual({
+    status: "completed",
+    stopReason: "model_stream_interrupted",
+    result: "One check finished",
+  });
+});

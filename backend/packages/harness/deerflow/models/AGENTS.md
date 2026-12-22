@@ -50,6 +50,45 @@ the factory maps legacy `langchain_openai:ChatOpenAI` profiles to
 `GuardedChatOpenAI`. Regression coverage lives in `tests/test_openai_response_guard.py`
 and `tests/test_model_factory.py`.
 
+`OpenAIStreamTruncationMixin` tracks the last tool delta per stream. The
+factory guards exact ChatOpenAI, AzureChatOpenAI and ChatDeepSeek classes
+across import aliases. Keep sync and async stream closure, the selected SDK
+client and DeepSeek usage accounting intact. A cut or unsuccessful tool
+stream gets `stream_truncated` for the agent guard. If more tool data
+follows a terminal signal or endings conflict, `stream_terminal_invalidated`
+stops the whole run. On conflicting endings keep each finish reason or
+Responses status and reason together in `stream_terminal_signals`. Run
+configured safety detectors on these signals in detector order and audit
+one match without arguments. Only a final, unambiguous cap can retain the
+ordinary length or safety outcome. Match known finish reasons regardless of
+case; an unknown one never confirms a call. A completed Responses reply needs no Chat Completions finish reason.
+Keep finish reasons on null Chat deltas. Drop a repeat of the same Chat reason
+before chunks merge: LangChain joins them and hides the cap. Match supplied completion IDs
+and choice indices before conversion. An empty completion or call ID is not known yet. A Chat tool index must be unique in
+its frame and refer to one call across frames. Only a single call that arrives
+whole may omit it. Null arguments throughout mean none. Each call needs a name and must
+not carry a custom marker beside its function payload. Keep this state per stream. Check Responses envelopes on the
+request-local SDK stream before conversion discards failure events or hides
+a contradiction between the event type and payload. Match streamed function
+arguments to the item and response snapshots before accepting success.
+Check the actual converted tool indices and require complete argument
+objects before dispatch. Never rely on the SDK repairing partial JSON. Keep
+the argument data request-local and out of terminal metadata. Preserve both header
+modes and keep concurrent calls independent. Test both APIs with bound tools.
+
+If advancing the provider iterator fails with unfinished tool data, emit the
+same interruption marker as silent EOF. A transport, decoding or provider
+failure here can otherwise retry the model or repeat earlier batch actions.
+Keep the catch scoped to iterator advancement. A single confirmed provider
+length or safety cap retains its normal outcome if the next read fails,
+including on text-only replies. Consult the active safety detectors when
+available and keep successful finishes out of this exception path.
+Keep conflicting endings and later tool data
+on the interruption path. Propagate cancellation, consumer failures, errors
+without tool data or a known cap and errors after a successful finish.
+Exercise the public SDK streams and the real subagent executor with both SQL
+batch stores.
+
 For GPT-6 sampling, check the Responses payload after LangChain resolves
 tool bindings and reasoning. Use the selected sync or async SDK client's
 address and the release catalog. Account for the SDK's top-level

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import {
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -29,13 +30,13 @@ import { parseCron } from "@/core/scheduled-tasks/cron";
 import { explainFailure } from "@/core/scheduled-tasks/failure";
 import {
   describeTaskSchedule,
-  taskResults,
-  taskState,
+  type taskOverview,
 } from "@/core/scheduled-tasks/task-overview";
 import type {
   ScheduledTask,
   ScheduledTaskRun,
 } from "@/core/scheduled-tasks/types";
+import { interruptedResultText } from "@/core/tasks/presentation";
 import { pathOfThread } from "@/core/threads/utils";
 import { cn } from "@/lib/utils";
 
@@ -49,7 +50,7 @@ type TaskAction =
   | "delete";
 
 export function TaskOverviewActions({
-  task,
+  overview,
   runId,
   schedulerAllows,
   resumeLimit,
@@ -58,7 +59,7 @@ export function TaskOverviewActions({
   focusOpen,
   focusResume,
 }: {
-  task: ScheduledTask;
+  overview: ReturnType<typeof taskOverview>;
   runId: string | null;
   schedulerAllows: boolean;
   resumeLimit: string | null;
@@ -69,8 +70,9 @@ export function TaskOverviewActions({
 }) {
   const { t, locale } = useI18n();
   const copy = scheduledTaskOverviewTranslations(locale);
-  const state = taskState(task);
+  const { state, review } = overview;
   const open =
+    review !== null ||
     state === "running" ||
     state === "repeatFailure" ||
     state === "stoppedItself" ||
@@ -78,16 +80,24 @@ export function TaskOverviewActions({
     state === "done" ||
     state === "finished" ||
     state === "failedOnce";
-  const openConversation = open && runId && (
-    <Button variant="outline" asChild>
-      <Link ref={focusOpen} href={pathOfThread(runId)}>
+  const threadId = review ? review.threadId : runId;
+  const edit = state === "goalPause" || state === "schedulePause";
+  const resume =
+    state === "paused" || state === "stoppedItself" || state === "goalPause";
+  const openConversation = open && threadId && (
+    <Button
+      variant={review && (edit || resume) ? "default" : "outline"}
+      asChild
+    >
+      <Link ref={focusOpen} href={pathOfThread(threadId)}>
         {copy.openConversation}
       </Link>
     </Button>
   );
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {schedulerAllows &&
+      {!review &&
+        schedulerAllows &&
         (state === "repeatFailure" ||
           state === "failedOnce" ||
           state === "didNotRun") && (
@@ -100,17 +110,16 @@ export function TaskOverviewActions({
           </Button>
         )}
       {state !== "failedOnce" && openConversation}
-      {(state === "goalPause" || state === "schedulePause") && (
+      {edit && (
         <Button variant="outline" onClick={() => activate("edit")}>
           {t.scheduledTasks.actions.edit}
         </Button>
       )}
-      {(state === "paused" ||
-        state === "stoppedItself" ||
-        state === "goalPause") && (
+      {resume && (
         <>
           <Button
             ref={focusResume}
+            variant={review ? "outline" : "default"}
             disabled={actionPending || Boolean(resumeLimit)}
             aria-describedby={resumeLimit ? "schedule-resume-limit" : undefined}
             onClick={() => activate("resume")}
@@ -124,13 +133,14 @@ export function TaskOverviewActions({
           )}
         </>
       )}
-      {(state === "done" ||
-        state === "failedOnce" ||
-        state === "didNotRun") && (
-        <Button variant="outline" onClick={() => activate("again")}>
-          {copy.scheduleAgain}
-        </Button>
-      )}
+      {!review &&
+        (state === "done" ||
+          state === "failedOnce" ||
+          state === "didNotRun") && (
+          <Button variant="outline" onClick={() => activate("again")}>
+            {copy.scheduleAgain}
+          </Button>
+        )}
       {state === "failedOnce" && openConversation}
     </div>
   );
@@ -138,6 +148,7 @@ export function TaskOverviewActions({
 
 export function ScheduledTaskDetails({
   task,
+  overview,
   history,
   hasOlder,
   olderFailed,
@@ -158,6 +169,7 @@ export function ScheduledTaskDetails({
   provider,
 }: {
   task: ScheduledTask;
+  overview: ReturnType<typeof taskOverview>;
   history: ScheduledTaskRun[];
   hasOlder: boolean;
   olderFailed?: boolean;
@@ -193,33 +205,16 @@ export function ScheduledTaskDetails({
     update();
     return () => observer.disconnect();
   }, [showPrompt, task.prompt]);
+  const historyId = useId();
   const rowRefs = useRef(new Map<string, HTMLElement>());
   const historyHeading = useRef<HTMLHeadingElement>(null);
   const newRowIndex = useRef<number | null>(null);
-  const { latest, failureTime } = taskResults(task, history);
-  const initialState = taskState(task);
-  const failed =
-    latest?.status === "failed" || latest?.status === "interrupted";
-  const recovered =
-    failureTime && latest?.trigger === "manual" && latest.status === "success";
-  const state =
-    initialState === "repeatFailure" && latest && !failed && !recovered
-      ? "next"
-      : initialState;
+  const { latest, failureTime, failed, recovered, state, error, review } =
+    overview;
   const lastTime = task.last_run_at ? when(task.last_run_at) : "";
   const resultTime = latest ? when(latest.time) : "";
   const nextTime = task.next_run_at ? when(task.next_run_at) : "";
-  const message = explainFailure(
-    failed
-      ? latest.error
-      : state === "repeatFailure"
-        ? task.latest_scheduled_run?.error
-        : task.last_error,
-    copy,
-    t,
-    provider,
-    locale,
-  );
+  const message = explainFailure(error, copy, t, provider, locale);
   const hasRun =
     task.last_run_at != null ||
     task.run_count > 0 ||
@@ -243,7 +238,30 @@ export function ScheduledTaskDetails({
   const manualRun = executing
     ? executing.trigger === "manual"
     : Boolean(manualStartedAt);
-  const showState = !schedulerNotice || state !== "next" || stateOverride;
+  const showState =
+    !schedulerNotice ||
+    state !== "next" ||
+    Boolean(stateOverride) ||
+    review !== null;
+  // A schedule can pause or reach its end even when its last reply cuts off.
+  const showScheduleState =
+    !review || task.status === "paused" || state === "finished";
+  const reviewAdvice =
+    review &&
+    [
+      message.sentence,
+      message.next,
+      !schedulerNotice &&
+        (state === "repeatFailure" || state === "next") &&
+        nextTime &&
+        (task.schedule_type === "once"
+          ? copy.runsOnce(nextTime)
+          : copy.runsNext(nextTime)),
+      state === "failedOnce" && copy.onceOnly,
+      recovered && copy.manualDone(resultTime),
+    ]
+      .filter(Boolean)
+      .join(" ");
   const [headline, supporting] = (() => {
     switch (state) {
       case "next":
@@ -290,10 +308,19 @@ export function ScheduledTaskDetails({
         return [copy.pausedFull];
       case "stoppedItself":
         return [
-          lastTime ? copy.selfAt(lastTime) : copy.stoppedItself,
+          // The interruption already shows the occurrence time. The stop
+          // marker does not say when the agent requested the pause.
+          lastTime && !review ? copy.selfAt(lastTime) : copy.stoppedItself,
           task.stop_condition && copy.selfCondition(task.stop_condition),
         ];
       case "goalPause":
+        if (review && latest?.trigger === "manual") {
+          // The manual trial started after the pause and has its own date.
+          return [
+            copy.autoPaused(t.pages.appName),
+            t.scheduledTasks.outcome.errors.consecutive_unmet,
+          ];
+        }
         return [
           copy.goalPause(
             t.pages.appName,
@@ -305,12 +332,16 @@ export function ScheduledTaskDetails({
       case "done":
         return [lastTime ? copy.doneAt(lastTime) : copy.ended.success];
       case "finished":
-        return [
+        // A task edit changes updated_at. Only a single configured bound identifies the cause.
+        if (task.end_at && task.max_runs != null) return [copy.scheduleEnded];
+        if (task.end_at) return [copy.finishedEnd];
+        if (
           task.max_runs != null &&
           (task.automatic_runs_used ?? 0) >= task.max_runs
-            ? copy.finishedRuns(task.max_runs)
-            : copy.finishedEnd,
-        ];
+        )
+          return [copy.finishedRuns(task.max_runs)];
+        // A newer interrupted trial can arrive before a stale task summary refreshes.
+        return [review ? null : copy.scheduleEnded];
       case "failedOnce":
         return [
           lastTime ? copy.failedAt(lastTime) : copy.ended.failed,
@@ -343,7 +374,8 @@ export function ScheduledTaskDetails({
     task.stop_condition,
     task.goal_objective,
   ].some(Boolean);
-  const failureTone = state === "repeatFailure" || state === "failedOnce";
+  const failureTone =
+    review !== null || state === "repeatFailure" || state === "failedOnce";
   const warning =
     state === "goalPause" || state === "schedulePause" || state === "didNotRun";
   const successTone =
@@ -402,10 +434,26 @@ export function ScheduledTaskDetails({
               tabIndex={-1}
               className="space-y-1"
             >
-              {stateOverride ?? (
+              {stateOverride && !review ? (
+                stateOverride
+              ) : (
                 <>
-                  {headline && <p className="font-bold">{headline}</p>}
-                  {supporting && <p className="text-sm">{supporting}</p>}
+                  {review && (
+                    <>
+                      <p className="font-bold">
+                        {review.time
+                          ? copy.failedAt(when(review.time))
+                          : copy.repeatFailure}
+                      </p>
+                      <p className="text-sm">{reviewAdvice}</p>
+                    </>
+                  )}
+                  {showScheduleState && (
+                    <>
+                      {headline && <p className="font-bold">{headline}</p>}
+                      {supporting && <p className="text-sm">{supporting}</p>}
+                    </>
+                  )}
                   {(state === "running" || state === "waiting") &&
                     failureTime &&
                     manualRun && (
@@ -533,7 +581,6 @@ export function ScheduledTaskDetails({
                 when(run.started_at ?? run.scheduled_for),
                 locale,
               );
-              const result = copy.ended[run.status];
               const reason = explainFailure(
                 run.error,
                 copy,
@@ -541,12 +588,23 @@ export function ScheduledTaskDetails({
                 provider,
                 locale,
               );
+              const interruptedGoalRun =
+                run.status === "unmet" && reason.interrupted;
+              const result = interruptedGoalRun
+                ? copy.interruptedGoal
+                : copy.ended[run.status];
+              const outcome =
+                run.trigger === "manual" ? result + " " + copy.manual : result;
               const body =
                 run.status === "failed" ||
                 run.status === "interrupted" ||
-                run.status === "skipped"
+                run.status === "skipped" ||
+                interruptedGoalRun
                   ? reason.sentence
                   : run.summary;
+              const partial = reason.interrupted
+                ? interruptedResultText(run.summary)
+                : null;
               const Icon =
                 run.status === "success"
                   ? CheckIcon
@@ -560,12 +618,21 @@ export function ScheduledTaskDetails({
                   <Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
                   <span className="min-w-0 wrap-anywhere">
                     <span className="block font-medium">{label}</span>
-                    <span>
-                      {result} {run.trigger === "manual" && copy.manual}
-                    </span>
+                    <span>{outcome}</span>
                     {body && (
-                      <span className="text-muted-foreground line-clamp-2">
+                      <span
+                        id={reason.interrupted ? historyId + run.id : undefined}
+                        className={cn(
+                          "text-muted-foreground",
+                          reason.interrupted ? "block" : "line-clamp-2",
+                        )}
+                      >
                         {body}
+                      </span>
+                    )}
+                    {partial && partial !== body && (
+                      <span className="text-muted-foreground line-clamp-2">
+                        {partial}
                       </span>
                     )}
                     {administrator &&
@@ -590,7 +657,10 @@ export function ScheduledTaskDetails({
                         if (node) rowRefs.current.set(run.id, node);
                       }}
                       className={className}
-                      aria-label={copy.openHistory(label, result)}
+                      aria-label={copy.openHistory(label, outcome)}
+                      aria-describedby={
+                        reason.interrupted ? historyId + run.id : undefined
+                      }
                       href={pathOfThread(run.thread_id)}
                     >
                       {content}

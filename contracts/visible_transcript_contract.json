@@ -176,6 +176,523 @@
       "text": "answer"
     },
     {
+      "name": "an incomplete fence leaves reasoning hidden",
+      "message": {
+        "id": "a-fence-2",
+        "type": "ai",
+        "content": "Example:\n```xml\n<think>private"
+      },
+      "visible": true,
+      "content": "Example:\n```xml",
+      "text": "Example:\n```xml"
+    },
+    {
+      "name": "a quoted pair in inline code cannot release private text",
+      "message": {
+        "id": "a-code-0",
+        "type": "ai",
+        "content": "<think>show `<think>literal</think>` PRIVATE"
+      },
+      "visible": true,
+      "content": "",
+      "text": ""
+    },
+    {
+      "name": "an unmatched backtick in reasoning keeps the answer",
+      "message": {
+        "id": "a-code-3",
+        "type": "ai",
+        "content": "<think>a stray ` mark</think>The answer."
+      },
+      "visible": true,
+      "content": "The answer.",
+      "text": "The answer."
+    },
+    {
+      "name": "an unmatched backtick in reasoning does not pair with code in the answer",
+      "message": {
+        "id": "a-code-4",
+        "type": "ai",
+        "content": "<think>a stray ` mark</think>Use `run` now."
+      },
+      "visible": true,
+      "content": "Use `run` now.",
+      "text": "Use `run` now."
+    },
+    {
+      "name": "code cut off by the closer does not pair with code that opens the answer",
+      "message": {
+        "id": "a-code-5",
+        "type": "ai",
+        "content": "<think>try `ls -la</think>`ls` lists files."
+      },
+      "visible": true,
+      "content": "`ls` lists files.",
+      "text": "`ls` lists files."
+    },
+    {
+      "name": "inline code does not pair across lines",
+      "message": {
+        "id": "a-code-6",
+        "type": "ai",
+        "content": "<think>a `stray mark\n</think>\nrun`s and more"
+      },
+      "visible": true,
+      "content": "run`s and more",
+      "text": "run`s and more"
+    },
+    {
+      "name": "an unmatched backtick in the answer cannot release private text",
+      "message": {
+        "id": "a-code-10",
+        "type": "ai",
+        "content": "The ` mark.<think>PRIVATE `code` too</think> Use `run`."
+      },
+      "visible": true,
+      "content": "The ` mark. Use `run`.",
+      "text": "The ` mark. Use `run`."
+    },
+    {
+      "name": "unfinished inline code leaves reasoning hidden",
+      "message": {
+        "id": "a-code-12",
+        "type": "ai",
+        "content": "Use `a <think>PRIVATE"
+      },
+      "visible": true,
+      "content": "Use `a",
+      "text": "Use `a"
+    },
+    {
+      "name": "a backtick inside a fence does not pair with one outside",
+      "message": {
+        "id": "a-code-13",
+        "type": "ai",
+        "content": "```sh\necho `\n```\nUse <think>PRIVATE `x`</think>`run`."
+      },
+      "visible": true,
+      "content": "```sh\necho `\n```\nUse `run`.",
+      "text": "```sh\necho `\n```\nUse `run`."
+    },
+    {
+      "name": "an unmatched backtick does not pair with code in other scripts",
+      "message": {
+        "id": "a-code-14",
+        "type": "ai",
+        "content": "<think>多余的 ` 符号</think>先运行 `构建` 命令。"
+      },
+      "visible": true,
+      "content": "先运行 `构建` 命令。",
+      "text": "先运行 `构建` 命令。"
+    },
+    {
+      "name": "an unmatched backtick does not pair with code that opens the answer",
+      "message": {
+        "id": "a-code-20",
+        "type": "ai",
+        "content": "<think>多余的 ` 符号</think>`构建` 命令。"
+      },
+      "visible": true,
+      "content": "`构建` 命令。",
+      "text": "`构建` 命令。"
+    },
+    {
+      "name": "a fence closed right before the closer keeps a fenced answer",
+      "message": {
+        "id": "a-fence-3",
+        "type": "ai",
+        "content": "<think>Draft\n```\nx = 1\n```</think>\nAnswer:\n```\ny\n```\nDone."
+      },
+      "visible": true,
+      "content": "Answer:\n```\ny\n```\nDone.",
+      "text": "Answer:\n```\ny\n```\nDone."
+    },
+    {
+      "name": "an unfinished fence in reasoning keeps an answer with a labelled fence",
+      "message": {
+        "id": "a-fence-4",
+        "type": "ai",
+        "content": "<think>Let me draft it.\n```python\nx = 1\n</think>\nHere is the script:\n```python\ny = 2\n```\nRun it."
+      },
+      "visible": true,
+      "content": "Here is the script:\n```python\ny = 2\n```\nRun it.",
+      "text": "Here is the script:\n```python\ny = 2\n```\nRun it."
+    },
+    {
+      "name": "a fence on the opening tag's line keeps a fenced answer",
+      "message": {
+        "id": "a-fence-5",
+        "type": "ai",
+        "content": "<think>```\nx\n</think>\nHere:\n```\ny\n```\nDone."
+      },
+      "visible": true,
+      "content": "Here:\n```\ny\n```\nDone.",
+      "text": "Here:\n```\ny\n```\nDone."
+    },
+    {
+      "name": "an unfinished bare fence in reasoning keeps an answer with a bare fence",
+      "message": {
+        "id": "a-fence-6",
+        "type": "ai",
+        "content": "<think>Draft\n```\nx\n</think>\nHere:\n```\ny\n```\nDone."
+      },
+      "visible": true,
+      "content": "Here:\n```\ny\n```\nDone.",
+      "text": "Here:\n```\ny\n```\nDone."
+    },
+    {
+      "name": "an unfinished bare fence keeps an answer that opens with a fence",
+      "message": {
+        "id": "a-fence-7",
+        "type": "ai",
+        "content": "<think>Draft\n```\nx\n</think>\n```\ny\n```\nDone."
+      },
+      "visible": true,
+      "content": "```\ny\n```\nDone.",
+      "text": "```\ny\n```\nDone."
+    },
+    {
+      "name": "an unfinished fence cut inside a line keeps a fenced answer",
+      "message": {
+        "id": "a-fence-8",
+        "type": "ai",
+        "content": "<think>Draft\n```py\nx = 1</think>Here:\n```\ny\n```\nDone."
+      },
+      "visible": true,
+      "content": "Here:\n```\ny\n```\nDone.",
+      "text": "Here:\n```\ny\n```\nDone."
+    },
+    {
+      "name": "an unfinished fence keeps an answer with several fences",
+      "message": {
+        "id": "a-fence-9",
+        "type": "ai",
+        "content": "<think>Draft\n```py\nx\n</think>\nHere:\n```\ny\n```\nDone.\n```js\nz\n```\nEnd."
+      },
+      "visible": true,
+      "content": "Here:\n```\ny\n```\nDone.\n```js\nz\n```\nEnd.",
+      "text": "Here:\n```\ny\n```\nDone.\n```js\nz\n```\nEnd."
+    },
+    {
+      "name": "an unfinished fence keeps an answer with several bare fences",
+      "message": {
+        "id": "a-fence-10",
+        "type": "ai",
+        "content": "<think>Draft\n```\nx\n</think>\nHere:\n```\ny\n```\nDone.\nHere:\n```\ny\n```\nDone."
+      },
+      "visible": true,
+      "content": "Here:\n```\ny\n```\nDone.\nHere:\n```\ny\n```\nDone.",
+      "text": "Here:\n```\ny\n```\nDone.\nHere:\n```\ny\n```\nDone."
+    },
+    {
+      "name": "unfinished tilde fences behave the same",
+      "message": {
+        "id": "a-fence-11",
+        "type": "ai",
+        "content": "<think>Draft\n~~~\nx\n</think>\nHere:\n~~~\ny\n~~~\nDone."
+      },
+      "visible": true,
+      "content": "Here:\n~~~\ny\n~~~\nDone.",
+      "text": "Here:\n~~~\ny\n~~~\nDone."
+    },
+    {
+      "name": "a tilde fence closed right before the closer keeps a fenced answer",
+      "message": {
+        "id": "a-fence-12",
+        "type": "ai",
+        "content": "<think>Draft\n~~~py\nx\n~~~</think>\nHere:\n~~~py\ny\n~~~\nDone."
+      },
+      "visible": true,
+      "content": "Here:\n~~~py\ny\n~~~\nDone.",
+      "text": "Here:\n~~~py\ny\n~~~\nDone."
+    },
+    {
+      "name": "longer unfinished fences behave the same",
+      "message": {
+        "id": "a-fence-13",
+        "type": "ai",
+        "content": "<think>Draft\n````md\nx\n</think>\nHere:\n````md\n```py\ny\n```\n````\nDone."
+      },
+      "visible": true,
+      "content": "Here:\n````md\n```py\ny\n```\n````\nDone.",
+      "text": "Here:\n````md\n```py\ny\n```\n````\nDone."
+    },
+    {
+      "name": "carriage returns do not change an unfinished fence",
+      "message": {
+        "id": "a-fence-14",
+        "type": "ai",
+        "content": "<think>Draft\r\n```py\r\nx\r\n</think>\r\nHere:\r\n```py\r\ny\r\n```\r\nDone."
+      },
+      "visible": true,
+      "content": "Here:\r\n```py\r\ny\r\n```\r\nDone.",
+      "text": "Here:\r\n```py\r\ny\r\n```\r\nDone."
+    },
+    {
+      "name": "carriage returns do not change a fence closed right before the closer",
+      "message": {
+        "id": "a-fence-15",
+        "type": "ai",
+        "content": "<think>Draft\r\n```\r\nx\r\n```</think>\r\nHere:\r\n```\r\ny\r\n```\r\nDone."
+      },
+      "visible": true,
+      "content": "Here:\r\n```\r\ny\r\n```\r\nDone.",
+      "text": "Here:\r\n```\r\ny\r\n```\r\nDone."
+    },
+    {
+      "name": "a second block of reasoning after a fenced answer stays hidden",
+      "message": {
+        "id": "a-fence-16",
+        "type": "ai",
+        "content": "<think>Draft\n```\nx\n</think>\nHere:\n```\ny\n```\nDone.\n<think>PRIVATE\n```\nz\n```</think>End."
+      },
+      "visible": true,
+      "content": "Here:\n```\ny\n```\nDone.\nEnd.",
+      "text": "Here:\n```\ny\n```\nDone.\nEnd."
+    },
+    {
+      "name": "a finished fence in reasoning and one in the answer stay separate",
+      "message": {
+        "id": "a-fence-17",
+        "type": "ai",
+        "content": "<think>Draft\n```py\nPRIVATE\n```\nok</think>\nHere:\n```\ny\n```\nDone."
+      },
+      "visible": true,
+      "content": "Here:\n```\ny\n```\nDone.",
+      "text": "Here:\n```\ny\n```\nDone."
+    },
+    {
+      "name": "a fence closed before the closer and one opened right after it stay separate",
+      "message": {
+        "id": "a-fence-23",
+        "type": "ai",
+        "content": "<think>Draft\n```py\nx\n```</think>```py\ny\n```\nDone."
+      },
+      "visible": true,
+      "content": "```py\ny\n```\nDone.",
+      "text": "```py\ny\n```\nDone."
+    },
+    {
+      "name": "an unfinished fence keeps an answer fence on the closing tag's line",
+      "message": {
+        "id": "a-fence-24",
+        "type": "ai",
+        "content": "<think>Draft\n```\nx = 1</think>```\ny\n```\nDone."
+      },
+      "visible": true,
+      "content": "```\ny\n```\nDone.",
+      "text": "```\ny\n```\nDone."
+    },
+    {
+      "name": "an answer cut inside its code block stays after a closer that ended a code line",
+      "message": {
+        "id": "a-cut-0",
+        "type": "ai",
+        "content": "<think>Draft\n```py\nx = 1</think>\n\nHere:\n```\ny"
+      },
+      "visible": true,
+      "content": "Here:\n```\ny",
+      "text": "Here:\n```\ny"
+    },
+    {
+      "name": "an answer cut inside a labelled code block stays",
+      "message": {
+        "id": "a-cut-1",
+        "type": "ai",
+        "content": "<think>Draft\n```\nx = 1</think>\n\nHere:\n```py\ny"
+      },
+      "visible": true,
+      "content": "Here:\n```py\ny",
+      "text": "Here:\n```py\ny"
+    },
+    {
+      "name": "an answer that opens with a code block and is cut there stays",
+      "message": {
+        "id": "a-cut-2",
+        "type": "ai",
+        "content": "<think>Draft\n~~~\nx = 1\n</think>\n~~~\ny"
+      },
+      "visible": true,
+      "content": "~~~\ny",
+      "text": "~~~\ny"
+    },
+    {
+      "name": "a closing tag inside the answer's own code block proves nothing",
+      "message": {
+        "id": "a-cut-3",
+        "type": "ai",
+        "content": "<think>Draft\n```\nx = 1\n</think>\nHere:\n```\nb = '</think>'\n</think>\n```\nDone."
+      },
+      "visible": true,
+      "content": "Here:\n```\nb = '</think>'\n</think>\n```\nDone.",
+      "text": "Here:\n```\nb = '</think>'\n</think>\n```\nDone."
+    },
+    {
+      "name": "a closing tag inside the answer's own labelled code block proves nothing",
+      "message": {
+        "id": "a-cut-4",
+        "type": "ai",
+        "content": "<think>Draft\n```py\nx = 1\n</think>\nHere:\n```py\n</think>\n```\nDone."
+      },
+      "visible": true,
+      "content": "Here:\n```py\n</think>\n```\nDone.",
+      "text": "Here:\n```py\n</think>\n```\nDone."
+    },
+    {
+      "name": "a stray backtick right before the closer keeps an answer that opens with code",
+      "message": {
+        "id": "a-cut-6",
+        "type": "ai",
+        "content": "<think>the mark is`</think>`run` it."
+      },
+      "visible": true,
+      "content": "`run` it.",
+      "text": "`run` it."
+    },
+    {
+      "name": "a stray backtick keeps an answer that opens with longer code",
+      "message": {
+        "id": "a-cut-7",
+        "type": "ai",
+        "content": "<think>the` mark</think>`` a ` b `` and `run`."
+      },
+      "visible": true,
+      "content": "`` a ` b `` and `run`.",
+      "text": "`` a ` b `` and `run`."
+    },
+    {
+      "name": "a stray pair of backticks keeps an answer with longer code",
+      "message": {
+        "id": "a-cut-8",
+        "type": "ai",
+        "content": "<think>the `` mark</think>``x`y`` works."
+      },
+      "visible": true,
+      "content": "``x`y`` works.",
+      "text": "``x`y`` works."
+    },
+    {
+      "name": "a second block of reasoning explains the later closer after a cut fence",
+      "message": {
+        "id": "a-blocks-0",
+        "type": "ai",
+        "content": "<think>plan\n```sh ls</think>\n\nFirst part.\n\n<think>\n```\nSECRET</think>Done."
+      },
+      "visible": true,
+      "content": "First part.\n\nDone.",
+      "text": "First part.\n\nDone."
+    },
+    {
+      "name": "a second block of reasoning with an open fence keeps the first answer",
+      "message": {
+        "id": "a-blocks-1",
+        "type": "ai",
+        "content": "<think>plan\n```json\n{}</think>\nFirst part.\n<think>try\n```\nSECRET\n</think>\nDone."
+      },
+      "visible": true,
+      "content": "First part.\n\nDone.",
+      "text": "First part.\n\nDone."
+    },
+    {
+      "name": "two blocks with open tilde fences stay apart",
+      "message": {
+        "id": "a-blocks-2",
+        "type": "ai",
+        "content": "<think>plan\n~~~json\n{}</think>\nFirst part.\n<think>try\n~~~\nSECRET\n</think>\nDone."
+      },
+      "visible": true,
+      "content": "First part.\n\nDone.",
+      "text": "First part.\n\nDone."
+    },
+    {
+      "name": "two blocks with open fences stay apart with carriage returns",
+      "message": {
+        "id": "a-blocks-3",
+        "type": "ai",
+        "content": "<think>plan\r\n```json\r\n{}</think>\r\nFirst part.\r\n<think>try\r\n```\r\nSECRET\r\n</think>\r\nDone."
+      },
+      "visible": true,
+      "content": "First part.\r\n\r\nDone.",
+      "text": "First part.\r\n\r\nDone."
+    },
+    {
+      "name": "two blocks with labelled open fences stay apart",
+      "message": {
+        "id": "a-blocks-4",
+        "type": "ai",
+        "content": "<think>plan\n```json\n{}</think>\nFirst part.\n<think>try\n```py\nSECRET\n</think>\nDone."
+      },
+      "visible": true,
+      "content": "First part.\n\nDone.",
+      "text": "First part.\n\nDone."
+    },
+    {
+      "name": "two blocks with bare open fences stay apart",
+      "message": {
+        "id": "a-blocks-5",
+        "type": "ai",
+        "content": "<think>plan\n```\n{}</think>\nFirst part.\n<think>try\n```\nSECRET\n</think>\nDone."
+      },
+      "visible": true,
+      "content": "First part.\n\nDone.",
+      "text": "First part.\n\nDone."
+    },
+    {
+      "name": "three blocks with open fences stay apart",
+      "message": {
+        "id": "a-blocks-6",
+        "type": "ai",
+        "content": "<think>a\n```\nb</think>\nOne.\n<think>c\n```\nSECRET\n</think>\nTwo.\n<think>\n```\nSECRET</think>Three."
+      },
+      "visible": true,
+      "content": "One.\n\nTwo.\nThree.",
+      "text": "One.\n\nTwo.\nThree."
+    },
+    {
+      "name": "a finished fence in the second block and a fenced answer stay apart",
+      "message": {
+        "id": "a-blocks-7",
+        "type": "ai",
+        "content": "<think>a\n```\nb\n</think>\nOne.\n<think>\n```\nSECRET\n```\nSECRET</think>\n```\ny\n```\nDone."
+      },
+      "visible": true,
+      "content": "One.\n\n```\ny\n```\nDone.",
+      "text": "One.\n\n```\ny\n```\nDone."
+    },
+    {
+      "name": "a second block cut inside its fence stays hidden",
+      "message": {
+        "id": "a-blocks-8",
+        "type": "ai",
+        "content": "<think>plan\n```sh ls</think>\n\nFirst part.\n\n<think>\n```\nSECRET"
+      },
+      "visible": true,
+      "content": "First part.",
+      "text": "First part."
+    },
+    {
+      "name": "a marker with a label in reasoning does not pair with a fence that opens the answer",
+      "message": {
+        "id": "a-blocks-9",
+        "type": "ai",
+        "content": "<think>``` SECRET</think>```\ny\n```\nDone."
+      },
+      "visible": true,
+      "content": "```\ny\n```\nDone.",
+      "text": "```\ny\n```\nDone."
+    },
+    {
+      "name": "markers on both sides of an answer do not quote it",
+      "message": {
+        "id": "a-blocks-10",
+        "type": "ai",
+        "content": "<think>a\n```\nSECRET\n```</think>Part.\n<think>``` SECRET</think>Part."
+      },
+      "visible": true,
+      "content": "Part.\nPart.",
+      "text": "Part.\nPart."
+    },
+    {
       "name": "a think tag quoted in inline code stays",
       "message": {
         "id": "a-8",
@@ -487,6 +1004,26 @@
       "visible": true,
       "content": "still shown",
       "text": "still shown"
+    },
+    {
+      "name": "a bare tag after a quoted one stays in the answer",
+      "message": {
+        "type": "ai",
+        "content": "Models use `<think>` to open reasoning.\n\n```\n<think>\nplan\n```\n\nThat is all."
+      },
+      "content": "Models use `<think>` to open reasoning.\n\n```\n<think>\nplan\n```\n\nThat is all.",
+      "visible": true,
+      "text": "Models use `<think>` to open reasoning.\n\n```\n<think>\nplan\n```\n\nThat is all."
+    },
+    {
+      "name": "reasoning that quotes a pair stays hidden after a quoted tag",
+      "message": {
+        "type": "ai",
+        "content": "Write `<think>` first. <think>show `<think>x</think>` PRIVATE"
+      },
+      "visible": true,
+      "content": "Write `<think>` first.",
+      "text": "Write `<think>` first."
     }
   ]
 }

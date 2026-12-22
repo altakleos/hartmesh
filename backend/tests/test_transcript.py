@@ -47,6 +47,36 @@ def test_each_message_is_shown_as_the_page_shows_it(case: dict) -> None:
     assert transcript.visible_text(case["message"]) == case["text"]
 
 
+def test_no_partial_reply_shows_private_text() -> None:
+    """The page draws a reply while it streams, and an interrupted one can stop anywhere."""
+    contents = [case["message"]["content"] for case in CONTRACT["cases"] if "PRIVATE" in str(case["message"]["content"])]
+    assert contents
+    for content in contents:
+        for end in range(len(content) + 1):
+            assert "PRIVATE" not in transcript.drawn_content({"type": "ai", "content": content[:end]}), content[:end]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "<think>Draft\n```\nx = 1\n```</think>\nAnswer:\n```\ny\n```\nDone.",
+        "<think>Draft\n```python\nx\n</think>\nHere:\n```python\ny\n```\nMore:\n```\nz\n```\nDone.",
+        "<think>Draft\n```\nx\n</think>\nHere:\n```\ny\n```\nMore:\n```js\nz\n```\nDone.",
+        "<think>Draft\n```py\nx = 1</think>\n\nHere:\n```\ny\n```\nMore:\n```\nz\n```\nDone.",
+        "<think>Draft\n```\nx\n</think>\n```\ny\n```\n```\nz\n```\nDone.",
+        "<think>a ` mark</think>Use `run` or `` a ` b ``.",
+        "<think>Draft\n```\nx = 1</think>Here:\n```\ny\n```\nDone.",
+        "<think>Draft\n~~~\nx = 1</think>Here:\n~~~py\ny\n~~~\nDone.",
+    ],
+)
+def test_a_streamed_answer_never_shrinks_after_an_unfinished_fence(content) -> None:
+    shown = ""
+    for end in range(len("<think>"), len(content) + 1):
+        drawn = transcript.drawn_content({"type": "ai", "content": content[:end]})
+        assert drawn.startswith(shown), content[:end]
+        shown = drawn
+
+
 def _messages() -> list[dict]:
     return [
         {"id": "h-1", "type": "human", "content": "hello"},

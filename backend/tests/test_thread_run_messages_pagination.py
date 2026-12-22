@@ -78,6 +78,7 @@ def test_reply_outcomes_survive_a_new_manager_and_store(tmp_path):
         expected = {}
         for status, reason, outcome in [
             (RunStatus.success, None, "finished"),
+            (RunStatus.success, "model_stream_interrupted", "interrupted"),
             (RunStatus.error, None, "interrupted"),
             (RunStatus.timeout, None, "interrupted"),
             (RunStatus.interrupted, "gateway_stopped", "interrupted"),

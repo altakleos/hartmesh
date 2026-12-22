@@ -6,6 +6,7 @@ import {
   buildWriteFileDraftContent,
   createHtmlPreviewScrollKey,
   getArtifactViewState,
+  isDroppedWriteFileArtifact,
 } from "@/core/artifacts/preview";
 
 const ARTIFACT_PATH = "/artifact-fixtures/report.html";
@@ -340,4 +341,65 @@ test("scopes HTML scroll restoration without exposing the artifact path", () => 
   expect(html).not.toContain("window.name");
   expect(html).not.toContain("/artifact-fixtures/a");
   expect(html).not.toContain("<script>alert");
+});
+
+const WRITE = {
+  id: "ai-1",
+  type: "ai",
+  content: "Writing it now.",
+  tool_calls: [
+    { id: "call-1", name: "write_file", args: { path: ARTIFACT_PATH } },
+  ],
+};
+const DROPPED = { ...WRITE, tool_calls: [] };
+
+function dropped(messages: object[], settled = true) {
+  return isDroppedWriteFileArtifact({
+    filepath: `write-file:${ARTIFACT_PATH}?message_id=ai-1&tool_call_id=call-1`,
+    messages,
+    settled,
+  });
+}
+
+test("recognises a write whose call was removed from its message", () => {
+  expect(dropped([DROPPED])).toBe(true);
+  expect(dropped([WRITE])).toBe(false);
+  // A call id can be reused, so an earlier result is not this call's result.
+  const result = { type: "tool", tool_call_id: "call-1", content: "OK" };
+  expect(dropped([result, DROPPED])).toBe(true);
+  expect(dropped([DROPPED, result])).toBe(false);
+});
+
+test("does not take a missing or still arriving message for a removed write", () => {
+  expect(dropped([])).toBe(false);
+  expect(dropped([{ ...DROPPED, id: "ai-2" }])).toBe(false);
+  // A replayed reply has its words before its calls.
+  expect(dropped([DROPPED], false)).toBe(false);
+});
+
+test.each(["model_length_termination", "safety_termination"])(
+  "settles a guarded reply early (%s)",
+  (marker) => {
+    const guarded = {
+      ...DROPPED,
+      additional_kwargs: { [marker]: { detector: "any" } },
+    };
+    expect(dropped([guarded], false)).toBe(true);
+  },
+);
+
+test("only a write preview that names its call can be a removed write", () => {
+  for (const filepath of [
+    ARTIFACT_PATH,
+    `write-file:${ARTIFACT_PATH}?message_id=ai-1`,
+    `write-file:${ARTIFACT_PATH}?tool_call_id=call-1`,
+  ]) {
+    expect(
+      isDroppedWriteFileArtifact({
+        filepath,
+        messages: [DROPPED],
+        settled: true,
+      }),
+    ).toBe(false);
+  }
 });

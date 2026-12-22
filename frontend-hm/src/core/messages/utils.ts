@@ -1,5 +1,8 @@
 import type { AIMessage, Message } from "@langchain/langgraph-sdk";
 
+import { interruptedReplyEn } from "@/core/i18n/locales/interrupted-reply";
+import { interruptedResultText } from "@/core/tasks/presentation";
+
 import { extractAssignmentCard } from "./chat-tools";
 import { extractHumanInputRequest } from "./human-input";
 import { importedFileReceipt } from "./imported-file";
@@ -243,6 +246,7 @@ export function getMessageGroups(
       const isUnresolvedAssistantText =
         currentTurnStartIndex >= 0 &&
         messageIndex > currentTurnStartIndex &&
+        !isGuardedStreamInterruption(message) &&
         hasContent(message) &&
         !hasToolCalls(message);
       const becomesAssistantBubble =
@@ -591,6 +595,10 @@ export function isAssistantMessageGroupStreaming(
   });
 }
 
+export function interruptionNotice(copy: typeof interruptedReplyEn) {
+  return [copy.reason, copy.review].join("\n");
+}
+
 // `deriveStableMessageGroups` preserves the identity of a settled group's
 // `messages` array across streaming chunks, so caching on that array lets the
 // message list re-render per chunk without re-running the derivation for
@@ -601,19 +609,31 @@ export function isAssistantMessageGroupStreaming(
 // so this also skips its O(bytes) map/join/trim re-run. Settled group arrays
 // are treated as immutable everywhere else, so the same reference always
 // yields the same result.
-const assistantTurnCopyDataCache = new WeakMap<Message[], string>();
+const assistantTurnCopyDataCache = new WeakMap<
+  Message[],
+  {
+    text: string;
+    copy: typeof interruptedReplyEn;
+  }
+>();
 
 export function getAssistantTurnCopyData(
   messages: Message[],
-  { isStreaming = false }: { isStreaming?: boolean } = {},
+  {
+    isStreaming = false,
+    copy = interruptedReplyEn,
+  }: {
+    isStreaming?: boolean;
+    copy?: typeof interruptedReplyEn;
+  } = {},
 ) {
   if (isStreaming) {
     return null;
   }
 
   const cached = assistantTurnCopyDataCache.get(messages);
-  if (cached !== undefined) {
-    return cached;
+  if (cached?.copy === copy) {
+    return cached.text;
   }
 
   const copyData =
@@ -625,13 +645,21 @@ export function getAssistantTurnCopyData(
         // reasoning on empty text (same rule as getMessageCopyData) —
         // otherwise a reasoning-only turn loses its copy button entirely.
         const content = extractContentFromMessage(message);
+        if (isGuardedStreamInterruption(message)) {
+          return [interruptionNotice(copy), interruptedResultText(content)]
+            .filter(Boolean)
+            .join("\n\n");
+        }
         return content.length > 0
           ? content
           : (extractReasoningContentFromMessage(message) ?? "");
       })
       .find((content) => content.length > 0) ?? null;
   if (copyData !== null) {
-    assistantTurnCopyDataCache.set(messages, copyData);
+    assistantTurnCopyDataCache.set(messages, {
+      text: copyData,
+      copy,
+    });
   }
   return copyData;
 }
@@ -669,56 +697,61 @@ export function extractTextFromMessage(message: Message) {
   return "";
 }
 
-const THINK_OPEN_TAG = "<think>";
-const THINK_TAG_RE = /<think>\s*([\s\S]*?)\s*<\/think>/g;
-
 interface InlineReasoningSplit {
   content: string;
   reasoning: string | null;
 }
 
+// Reasoning can quote the whole `<think>...</think>` pair in inline code. Its
+// closing tag must not release the private text after it.
+function endsQuotedPair(text: string, start: number, closing: number) {
+  if (text[closing + "</think>".length] !== "`") return false;
+  const quote = text.lastIndexOf("`", closing);
+  if (quote < start) return false;
+  const body = text.slice(quote + 1, closing);
+  return /^<think>/i.test(body) && !/[\r\n]/.test(body);
+}
+
 function splitInlineReasoning(content: string): InlineReasoningSplit {
-  const reasoningParts: string[] = [];
-
-  // First pass: strip every fully closed `<think>...</think>` pair and
-  // collect its body as reasoning. A pair whose opener sits right after a
-  // backtick is the model talking about the tag literally inside markdown
-  // inline code (same guard as the streaming pass below) — leave it in the
-  // rendered content instead of hollowing out the code span.
-  let cleaned = content.replace(
-    THINK_TAG_RE,
-    (match: string, reasoning: string, offset: number) => {
-      if (content[offset - 1] === "`") {
-        return match;
-      }
-      const normalized = reasoning.trim();
-      if (normalized) {
-        reasoningParts.push(normalized);
-      }
-      return "";
-    },
-  );
-
-  // Streaming-safe pass: a `<think>` opener whose `</think>` has not arrived
-  // yet means the rest of the chunk is reasoning in flight. Route it into the
-  // reasoning slot instead of letting it render as message content (the
-  // raw-HTML markdown pipeline would otherwise paint the inner text on
-  // screen until the closing tag lands).
-  //
-  // Skip when the opener sits right after a backtick — that is the model
-  // talking about `<think>` literally inside markdown inline code, not
-  // actually streaming reasoning.
-  const openTagIndex = cleaned.indexOf(THINK_OPEN_TAG);
-  if (openTagIndex !== -1 && cleaned[openTagIndex - 1] !== "`") {
-    const tail = cleaned.slice(openTagIndex + THINK_OPEN_TAG.length).trim();
-    if (tail) {
-      reasoningParts.push(tail);
-    }
-    cleaned = cleaned.slice(0, openTagIndex);
+  if (!content.includes("<think>")) {
+    return { content: content.trim(), reasoning: null };
   }
+  const reasoningParts: string[] = [];
+  const visible: string[] = [];
+  let cursor = 0;
+  let thinking = false;
+  let quoted = false;
 
+  // A tag right after a backtick is the model talking about the tag inside
+  // inline code, and stays. An opener with no closer yet is reasoning in flight,
+  // unless the words before it already quote the tag.
+  for (const tag of content.matchAll(/<\/?think>/g)) {
+    if (thinking) {
+      if (tag[0] !== "</think>" || endsQuotedPair(content, cursor, tag.index))
+        continue;
+      const body = content.slice(cursor, tag.index).trim();
+      if (body) reasoningParts.push(body);
+    } else {
+      if (tag[0] !== "<think>") continue;
+      if (content[tag.index - 1] === "`") {
+        quoted = true;
+        continue;
+      }
+      visible.push(content.slice(cursor, tag.index));
+    }
+    thinking = !thinking;
+    cursor = tag.index + tag[0].length;
+  }
+  if (thinking && quoted && !content.includes("</think>", cursor)) {
+    visible.push(content.slice(cursor - "<think>".length));
+  } else if (thinking) {
+    const tail = content.slice(cursor).trim();
+    if (tail) reasoningParts.push(tail);
+  } else {
+    visible.push(content.slice(cursor));
+  }
   return {
-    content: cleaned.trim(),
+    content: visible.join("").trim(),
     reasoning: reasoningParts.length > 0 ? reasoningParts.join("\n\n") : null,
   };
 }
@@ -819,13 +852,58 @@ export function extractURLFromImageURLContent(
   return content.url;
 }
 
+// A guard-authored reply is final even while the surrounding run is settling.
+export function isGuardedStreamInterruption(message: Message) {
+  const marker = message.additional_kwargs?.model_length_termination;
+  return (
+    message.type === "ai" &&
+    typeof marker === "object" &&
+    marker !== null &&
+    "detector" in marker &&
+    marker.detector === "stream_truncated_tool_call"
+  );
+}
+
+// The stream reports the cut before the guard replaces the tool calls
+// with a notice. Saved replies can carry just the guard's classification.
+function interruptedToolReply(message: AIMessage) {
+  return (
+    message.response_metadata?.stream_terminal_invalidated === true ||
+    message.response_metadata?.stream_truncated === true ||
+    isGuardedStreamInterruption(message)
+  );
+}
+
+// A specific guard verdict can supersede the raw transport flag. Later
+// tool data invalidates an earlier ending, even if its safety audit remains.
+// File presentations still require a receipt on every flagged stream.
+function hasGuardedCap(message: AIMessage) {
+  if (message.response_metadata?.stream_terminal_invalidated === true)
+    return false;
+  const marker =
+    message.additional_kwargs?.model_length_termination ??
+    message.additional_kwargs?.safety_termination;
+  return (
+    typeof marker === "object" &&
+    marker !== null &&
+    "detector" in marker &&
+    typeof marker.detector === "string" &&
+    marker.detector.length > 0 &&
+    marker.detector !== "stream_truncated_tool_call"
+  );
+}
+
 export function hasFinalAgentAnswer(messages: readonly Message[]) {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]!;
     if (isHiddenFromUIMessage(message) || isUploadPlaceholderMessage(message))
       continue;
     return (
-      message.type === "ai" && hasContent(message) && !hasToolCalls(message)
+      message.type === "ai" &&
+      message.additional_kwargs?.turn_outcome !== "interrupted" &&
+      (!interruptedToolReply(message) || hasGuardedCap(message)) &&
+      hasContent(message) &&
+      !hasToolCalls(message)
     );
   }
   return false;
@@ -885,6 +963,8 @@ export function hasToolCalls(message: Message) {
  */
 export function hasPresentFiles(message: Message) {
   if (message.type === "ai") {
+    if (interruptedToolReply(message))
+      return presentedFilesTagOf(message).length > 0;
     return (
       Boolean(
         message.tool_calls?.some(
@@ -933,6 +1013,8 @@ export function extractPresentFilesFromMessage(
   if (message.type !== "ai" || !hasPresentFiles(message)) {
     return [];
   }
+  if (interruptedToolReply(message))
+    return [...new Set(presentedFilesTagOf(message))];
   const files: string[] = [];
   for (const toolCall of message.tool_calls ?? []) {
     if (

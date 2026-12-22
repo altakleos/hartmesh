@@ -2,6 +2,7 @@ import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
 import { chatModelsEn } from "./chat-models-en";
 import { connectionsEn } from "./connections-en";
+import { interruptedReplyEn } from "./interrupted-reply";
 import { modelSummaryEn } from "./model-summary-en";
 import type { Translations } from "./types";
 
@@ -1452,6 +1453,9 @@ export function createEnUS(product: string): Translations {
       downloadSlides: "Download it to open it in your presentation program.",
       unshowableFile: "This file cannot be shown here.",
       downloadFile: "Download it to open it on this device.",
+      writeDropped: "This file was not written.",
+      writeDroppedDetail:
+        "The reply stopped before this step could run. If the file was already there, this step did not change it.",
     },
     artifactPreview: {
       limited: (previewSize, totalSize) =>
@@ -2106,17 +2110,19 @@ export function createEnUS(product: string): Translations {
       resume: "Resume",
       cancel: "Cancel",
       retryItem: "Retry",
+      retryNeedsWorker: "You can retry when the batch worker is running.",
       exportResults: "Export JSONL",
       viewItems: "View items",
       hideItems: "Hide items",
       itemsFailed: "Couldn't load batch items",
-      progress: (completed, total) => `${completed} of ${total} finished`,
-      limits: (live, running) => `Live ${live} · running ${running}`,
+      progress: (completed, total) => `${completed} of ${total} ended`,
+      limits: (live, running) =>
+        `Up to ${live} active · up to ${running} running`,
       status: {
         queued: "Queued",
         running: "Running",
         paused: "Paused",
-        completed: "Completed",
+        completed: "Ended",
         failed: "Failed",
         cancelled: "Cancelled",
       },
@@ -2262,6 +2268,7 @@ export function createEnUS(product: string): Translations {
             "The task ran out of its available text. Shorten the instructions before trying again.",
           safety_capped:
             "The model declined to continue. Review the instructions before trying again.",
+          model_stream_interrupted: interruptedReplyEn.reason,
           model_length_capped:
             "The answer exceeded its length limit. Ask for a shorter answer and try again.",
           subagent_limit_capped:
@@ -3003,8 +3010,10 @@ export function createEnUS(product: string): Translations {
         `${count} file${count === 1 ? " was" : "s were"} not added. Attachments can total up to ${maxTotalSize}.`,
     },
 
+    interruptedReply: interruptedReplyEn,
     subtasks: {
       subtask: "Subtask",
+      count: (count) => `${count} subtask${count === 1 ? "" : "s"}`,
       executing: (count: number) =>
         `Executing ${count === 1 ? "" : count + " "}subtask${count === 1 ? "" : "s in parallel"}`,
       in_progress: "Running subtask",

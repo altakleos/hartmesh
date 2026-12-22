@@ -22,14 +22,46 @@ Final model execution is claimed once in durable state. Monitor the admitted
 run after its items end. Confirm completion from its latest persisted lead
 reply, using the transcript visibility rules, before recording an outcome. Readers can reopen the
 existing status columns across versions. Derive the deadline count and the
-final lead's item positions from persisted cancelled checks with the fixed
-`time_limit` reason. Web run cancellation records the role with the first
-accepted action on the run row. Panel cancellation checks that durable decision
+final lead's item positions from cancelled checks without a cancellation
+request and with `time_limit` or `model_stream_interrupted`. At the deadline,
+store an already observed interruption and any published partial report
+under the original run and item
+lease in the transaction that retires unfinished checks. Cleanup can expose a
+new interruption or more evidence for a known one. Update only retired items
+in the cutoff receipt, and preserve earlier evidence. Recheck the admitted run
+and deadline record before adding evidence. Keep the receipt through Gateway
+shutdown if it overlaps the cutoff commit or helper cleanup. Save the verified item IDs in private carry state atomically with retirement.
+Retry a failed cutoff once with the same run, lease owner and timestamp so
+a lost commit acknowledgement recovers only that receipt. A failed evidence
+write can retry once under that receipt. Stop on ownership loss or cancellation
+by a person. Web run cancellation records the role with the first accepted
+action on the run row. Panel cancellation checks that durable decision
 under the existing batch-before-run lock. Keep actor IDs out of the projection.
 
 Run `tests/test_bound_batch_lifecycle.py` on SQLite and PostgreSQL for changes
 to admission, cancellation, recovery or item ownership. Ordinary and previous
 reader controls are in `tests/test_batch_scope_repository.py`.
+
+For ordinary and bound items, `model_stream_interrupted` prevents automatic
+retry and fails dependents, even when a partial result was saved. Preserve a
+failed interrupted item's bounded report, preview, truncation flag and cited
+evidence together under its original lease. Its status and error remain failures.
+An interrupted lead run cannot confirm the final reply or start a replacement during recovery.
+A renewal exception stops work. Only an interrupted result may still settle
+under the original lease, with the repository rechecking ownership and cancellation.
+Preserve the entire terminal payload on a repeated write. For returned failures
+the bound attempt limit determines whether to wait for stream cleanup.
+A failed poll or gateway shutdown can release even the last attempt. Stop
+normal work, then let the owner observe the remaining cleanup grace. Save an
+interrupted helper's bounded evidence before the deadline under its live run and
+item leases as its cleanup settles. Recheck those snapshots when the group drains
+to retain newly published evidence, skipping identical writes. Reconciliation
+retains that evidence when cancelling unfinished items and refuses replacement
+if the item evidence committed before the run's stop reason. Only cutoff
+cancellations count toward the deadline. The worker
+carries an unsettled interruption into the owned terminal write even if the
+evidence write fails. Explicit cancellation and loss of ownership still take
+precedence.
 
 A submission's durable call identity and request digest distinguish a replay
 from changed work. Reauthorize a managed replay against its original owner,
@@ -39,6 +71,9 @@ already report usage through the owning run journal.
 
 Ordinary manual retries compare the failed item's private `retry_generation`
 and advance it with the reset. Never infer identity from attempts or timestamps.
+Owner item reads expose a failure-specific `retry_token` for the browser.
+Check the token before changing dependencies. An interrupted failure also
+requires explicit confirmation. Keep retry tokens out of exports and tools.
 Only a winning reset may invalidate an unadmitted continuation. Recheck the
 parent under the write lock and preserve any pause. Fail waiting descendants
 before committing a final failure or resetting a legacy failed prerequisite.
@@ -48,3 +83,13 @@ The caller refreshes the batch after dependency propagation. Preserve a
 pause while a failed item has an unmet prerequisite, even if an independent
 item finishes last. Resume must settle a fully terminal batch before a
 follow-up can start. Bound jobs must supply the verified parent predicate.
+
+A durable source hard stop retires ordinary pending or dispatching follow-up batches in the owned terminal transaction, even when the public run reason records a delivery error. Recheck prior writers’ source stops during claims and prelaunch lease renewal. A transaction that waits for several batches locks them in ID order. The source's terminal write waits. A claim skips a locked batch, and excludes stopped work from its selection and its writes until a later pass retires it. Keep ordinary source errors and batches without follow-ups independent.
+
+A SQLite statement cancelled inside a transaction can keep the write lock while
+its error is held, so cleanup cannot save. Mark a write that settles or changes
+an existing batch with `finish_before_cancelling`. Mark claims with
+`undo_before_cancelling` and call `refuse_cancelled_commit` before they commit,
+so that work which never started loses no attempt. `job_writer` makes that call
+for job writes. `create_batch`, `cancel_unavailable_bound_batch` and
+`mark_item_running` are not marked.

@@ -312,6 +312,10 @@ async def test_cancelled_batch_does_not_release_waiting_dependencies(repo):
     item_table = SubagentBatchItemRow.__tablename__
     assert [many for sql, many in statements if sql.startswith(f"update {item_table} ")] == [False]
     item_reads = [sql.split(" from ", 1)[0] for sql, _ in statements if re.search(rf"\bfrom {item_table}\b", sql)]
+    # Normalize the deadline filter's bound parameters, keeping the
+    # projection check strict about item reads and nested expressions.
+    parameter = r"(?:\?|\$\d+::varchar)"
+    item_reads = [re.sub(rf"\.stop_reason in \({parameter}, {parameter}\)", ".stop_reason in params", columns) for columns in item_reads]
     assert all(re.fullmatch(rf"select {item_table}\.status, count\(\*\)( as \w+)?(, count\(\*\) filter \(where [^)]*\)( as \w+)?)*", columns) for columns in item_reads), item_reads
 
     assert cancelled["status"] == "cancelled"
@@ -386,14 +390,15 @@ async def test_batch_cancel_rolls_back_after_item_update(repo):
 
 
 @pytest.mark.asyncio
-async def test_paused_terminal_cap_fails_its_dependent_without_another_poll(repo):
+@pytest.mark.parametrize("reason", ["turn_capped", "model_stream_interrupted"])
+async def test_paused_terminal_cap_fails_its_dependent_without_another_poll(repo, reason):
     await create(repo, [{"key": "a", "prompt": "A"}, {"key": "b", "prompt": "Use A", "depends_on": ["a"]}], max_attempts=3)
     (item,) = await claim(repo)
     await repo.pause_batch("batch", user_id="owner")
     # The executor can complete with usable partial output and a guardrail stop.
-    assert await finish(repo, item, stop_reason="turn_capped")
+    assert await finish(repo, item, stop_reason=reason)
     parent, child = await repo.list_items("batch", user_id="owner")
-    assert (parent["status"], parent["stop_reason"]) == ("succeeded", "turn_capped")
+    assert (parent["status"], parent["stop_reason"]) == ("succeeded", reason)
     assert (child["status"], child["attempt"]) == ("failed", 0)
     assert (await repo.get_batch("batch", user_id="owner"))["status"] == "paused"
     await repo.resume_batch("batch", user_id="owner")
@@ -411,3 +416,14 @@ async def test_capped_attempt_can_retry_before_releasing_its_dependent(repo):
     ready = await claim(repo)
     assert [item["item_key"] for item in ready] == ["b"]
     assert ready[0]["attempt"] == 1
+
+
+@pytest.mark.asyncio
+async def test_interrupted_attempt_cannot_be_requeued_or_release_dependents(repo):
+    await create(repo, [{"key": "a", "prompt": "A"}, {"key": "b", "prompt": "Use A", "depends_on": ["a"]}], max_attempts=3)
+    (item,) = await claim(repo)
+    assert await finish(repo, item, succeeded=False, stop_reason="model_stream_interrupted")
+    assert not await claim(repo)
+    parent, child = await repo.list_items("batch", user_id="owner")
+    assert (parent["status"], parent["stop_reason"], parent["attempt"]) == ("failed", "model_stream_interrupted", 1)
+    assert (child["status"], child["attempt"]) == ("failed", 0)

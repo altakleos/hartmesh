@@ -357,7 +357,8 @@ async def test_a_verdict_that_cannot_be_published_still_stands_on_the_record(mon
 
 
 @pytest.mark.anyio
-async def test_a_capped_turn_that_also_fails_delivery_reports_the_delivery_reason(monkeypatch):
+@pytest.mark.parametrize("guard_reason", ["token_capped", "loop_capped", "model_stream_interrupted"])
+async def test_a_capped_turn_that_also_fails_delivery_reports_the_delivery_reason(monkeypatch, guard_reason):
     """``stop_reason`` explains the status being reported, and that status is
     the delivery error. The guard's cap stays on the journal's middleware
     evidence."""
@@ -369,8 +370,8 @@ async def test_a_capped_turn_that_also_fails_delivery_reports_the_delivery_reaso
 
     class CappedProseAgent:
         async def astream(self, graph_input, config=None, stream_mode=None, subgraphs=False):
-            runtime_context = config["context"]
-            runtime_context["stop_reason"] = "token_capped"
+            runtime_context = config["configurable"]["__pregel_runtime"].context
+            runtime_context["stop_reason"] = guard_reason
             yield {"messages": [AIMessage(content="Your report is ready.")]}
 
     await run_agent(
@@ -385,6 +386,7 @@ async def test_a_capped_turn_that_also_fails_delivery_reports_the_delivery_reaso
 
     assert record.status == RunStatus.error
     assert record.stop_reason == INCOMPLETE_STOP_REASON
+    assert record.source_hard_stop == guard_reason
 
 
 @pytest.mark.anyio

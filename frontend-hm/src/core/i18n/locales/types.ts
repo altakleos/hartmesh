@@ -1,5 +1,6 @@
 import type { ChatModelsTranslations } from "./chat-models-en";
 import type { connectionsEn } from "./connections-en";
+import type { interruptedReplyEn } from "./interrupted-reply";
 import type { modelSummaryEn } from "./model-summary-en";
 
 export interface StorageUnavailableTranslations {
@@ -1165,6 +1166,8 @@ export interface Translations {
     downloadSlides: string;
     unshowableFile: string;
     downloadFile: string;
+    writeDropped: string;
+    writeDroppedDetail: string;
   };
   artifactPreview: {
     limited: (previewSize: string, totalSize?: string) => string;
@@ -1642,6 +1645,7 @@ export interface Translations {
     resume: string;
     cancel: string;
     retryItem: string;
+    retryNeedsWorker: string;
     exportResults: string;
     viewItems: string;
     hideItems: string;
@@ -2325,8 +2329,10 @@ export interface Translations {
   };
 
   // Subtasks
+  interruptedReply: typeof interruptedReplyEn;
   subtasks: {
     subtask: string;
+    count: (count: number) => string;
     executing: (count: number) => string;
     in_progress: string;
     completed: string;

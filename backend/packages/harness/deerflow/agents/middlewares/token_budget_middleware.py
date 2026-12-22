@@ -57,6 +57,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.runtime import Runtime
 
 from deerflow.agents.middlewares._bounded_dict import BoundedDict
+from deerflow.agents.middlewares.model_length_finish_reason_middleware import MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.agents.middlewares.model_response import is_empty_stop_response, last_ai_message
 from deerflow.agents.middlewares.tool_call_metadata import clone_ai_message_with_tool_calls
 from deerflow.config.token_budget_config import TokenBudgetConfig
@@ -340,6 +341,12 @@ class TokenBudgetMiddleware(AgentMiddleware[AgentState]):
                         usage_accum.output += diff_output
                         usage_accum.total += diff_input + diff_output
                         seen[msg.id] = (input_tokens, output_tokens)
+
+            # Charge an interrupted model call once, without replacing the
+            # interruption (a run-level stop) with a secondary budget stop.
+            context = getattr(runtime, "context", None)
+            if isinstance(context, dict) and context.get("stop_reason") == MODEL_STREAM_INTERRUPTED_STOP_REASON and not current.tool_calls:
+                return None
 
             if usage_accum.total <= 0:
                 return None
