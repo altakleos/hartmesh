@@ -48,6 +48,7 @@ from deerflow.skills.storage.local_skill_storage import LocalSkillStorage
 from deerflow.skills.storage.skill_storage import SKILL_MD_FILE, walk_skill_directories
 from deerflow.skills.types import SkillCategory
 from deerflow.utils.atomic_write import cleanup_failed_atomic_write
+from deerflow.utils.host_paths import extended_length_path
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +121,7 @@ class UserScopedSkillStorage(LocalSkillStorage):
     def _read_skill_origins(self) -> dict[str, dict]:
         self._require_private_writable_path(self.skill_origins_file)
         try:
-            with self.skill_origins_file.open("rb") as file:
+            with extended_length_path(self.skill_origins_file).open("rb") as file:
                 raw = file.read(262145)
         except FileNotFoundError:
             return {}
@@ -193,10 +194,11 @@ class UserScopedSkillStorage(LocalSkillStorage):
         named skill, where denying is the safe verdict.  The two are not in
         conflict; do not "align" them without deciding which side loses data.
         """
-        if not self._skill_states_file.exists():
+        states_file = extended_length_path(self._skill_states_file)
+        if not states_file.exists():
             return {}
         try:
-            with open(self._skill_states_file, encoding="utf-8") as f:
+            with open(states_file, encoding="utf-8") as f:
                 data = json.load(f)
             if isinstance(data, dict):
                 return data
@@ -214,7 +216,7 @@ class UserScopedSkillStorage(LocalSkillStorage):
             target.relative_to(self._user_skills_root)
         except ValueError:
             raise ValueError("Private skill mutation requires an owner path; linked packages are read-only.") from None
-        current = base
+        current = extended_length_path(base)
         for part in relative.parts:
             current = current / part
             if current.is_symlink():
@@ -503,7 +505,7 @@ class UserScopedSkillStorage(LocalSkillStorage):
     def _iter_skill_files(self) -> Iterable[tuple[SkillCategory, Path, Path]]:
         # 1. Public skills: always from global root
         public_path = self._host_root / SkillCategory.PUBLIC.value
-        if public_path.exists() and public_path.is_dir():
+        if extended_length_path(public_path).is_dir():
             for current_root, dir_names, file_names in walk_skill_directories(public_path):
                 dir_names[:] = sorted(name for name in dir_names if not name.startswith("."))
                 if SKILL_MD_FILE not in file_names:
@@ -526,7 +528,7 @@ class UserScopedSkillStorage(LocalSkillStorage):
 
     @staticmethod
     def _iter_category_files(category, root, *, category_root=None, exclude_provider=False):
-        if not root.is_dir():
+        if not extended_length_path(root).is_dir():
             return
         for current_root, dir_names, file_names in walk_skill_directories(root):
             dir_names[:] = sorted(name for name in dir_names if not name.startswith(".") and not (exclude_provider and Path(current_root) == root and name == "provider"))

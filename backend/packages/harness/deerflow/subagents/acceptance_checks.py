@@ -93,11 +93,7 @@ _LIMITATION = "execution evidence only, does not validate claim correctness"
 #: Bounds for untrusted evidence text folded into leaf details.
 _DETAIL_MAX_CHARS = 160
 
-#: Remote providers (E2B/OpenSandbox/BoxLite/Tenki/AIO) return an
-#: ``"Error: ..."`` string from ``read_file`` instead of raising — the same
-#: prefix convention ``tool_result_meta`` uses to classify tool errors. A
-#: returned error string is NOT file content: treating it as such would
-#: report a missing file as existing (and non-empty, and read-back-ok).
+#: Only custom readers without typed failures need the prefix fallback.
 _PROVIDER_ERROR_PREFIX = "Error:"
 
 _FILE_LEAF_RE = re.compile(r"^file:(?P<path>.+?)\s+(?P<mode>exists|non-empty)$", re.IGNORECASE)
@@ -962,16 +958,13 @@ def _check_file_leaf(
     except (OSError, SandboxError) as exc:
         base["detail"] = _bound_detail(f"read failed: {exc}")
         return base
-    # The probes above may have lazily initialized the parent's sandbox, so the
-    # earlier classification can be stale: recheck before interpreting the
-    # provider result. A local read returns genuine content even when it starts
-    # with ``Error:``; only a remote provider encodes failures as text.
-    if not _local_file_scope(runtime) and content.startswith(_PROVIDER_ERROR_PREFIX):
-        # A missing/inaccessible file on a REMOTE provider comes back as an
-        # error string, not an exception — the check ran and the file cannot
-        # be confirmed, so the leaf deterministically does not hold. The
-        # local sandbox raises instead, so an ``Error:``-prefixed string from
-        # it is genuine file content and must not be classified as a failure.
+    from deerflow.sandbox.read_file_contract import SandboxReadFailure
+    from deerflow.sandbox.tools import read_current_file_content
+
+    # The standard reader already classified failures on its admitted client.
+    # A custom reader may still return raw failures. Probe-time initialization
+    # can change its scope, so classify it here without another acquisition.
+    if isinstance(content, SandboxReadFailure) or (content_reader is not read_current_file_content and content.startswith(_PROVIDER_ERROR_PREFIX) and not _local_file_scope(runtime)):
         base["checked"] = True
         base["detail"] = _bound_detail(f"read returned an error: {content}")
         return base

@@ -27,7 +27,13 @@ a native `task()` wait without marking the child completed; the same executor
 owns cooperative pause, timeout and cancellation. A steer withdrawn before
 delivery resumes the children it paused, except those a delivered steer still
 holds. Only direct-user input exposes
-current-work control. Preserve permissions, pool caps and token/loop stops.
+current-work control. Replan after provider and token guards, before
+recording planned actions, and charge completed children first. The next hook
+runs the check (`steer_replan_slot.py`): a hook of its own would use up
+`recursion_limit`. Recheck outside extensions
+before dispatch. Discarded replies retain their billed tokens and release only
+their own live delegation reservations. Preserve explicit questions and approval
+cards for the person to answer.
 A task finishing after Steer charges usage to its dispatch `AIMessage` when its
 receipt is delivered (newest `AIMessage` if compacted); budgets read only those.
 On restart retain unapplied text for explicit retry; never replay side effects

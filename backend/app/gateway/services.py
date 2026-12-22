@@ -4311,17 +4311,11 @@ async def sse_consumer(
 ):
     """Async generator that yields SSE frames from the bridge.
 
-    The ``finally`` block implements ``on_disconnect`` semantics, but only for
-    the stream returned by the *creating* endpoint (``apply_on_disconnect=True``):
-
-    - ``cancel``: abort the background task on client disconnect.
-    - ``continue``: let the task run; events are discarded.
-
-    Join/observer streams pass ``apply_on_disconnect=False``: the creator's
-    cancel-on-disconnect policy expresses the creator's intent for their own
-    connection, and a read-only observer closing a join must not cancel the
-    run (a runs:read-only credential would otherwise cancel without
-    runs:cancel just by disconnecting).
+    Both ``/runs/stream`` routes pass ``RunStart.created`` as
+    ``apply_on_disconnect``. Only the creating request can interrupt the run
+    on disconnect, and only with ``on_disconnect=cancel`` and permission to
+    cancel. Joins and same-key retries only observe the run, even when
+    they share the creator's cached record.
 
     ``emit_gap_on_missing_stream`` is a separate creating-retry signal, default
     ``False``. ``create_or_reject`` sets ``record.idempotency_reused`` on the

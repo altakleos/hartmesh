@@ -19,10 +19,8 @@ Design invariants:
   section two same-turn writes could both pass on one stale mark before
   either mutation lands. The same lock covers ``read_file`` + mark stamping,
   so a mark always hashes the version the model was actually shown.
-- Fail-open: if the gate itself cannot inspect the file (sandbox hiccup,
-  binary content, or sandboxes like AIO/E2B that report read failures as
-  ``"Error: ..."`` strings instead of raising), it lets the tool run and
-  produce its own error.
+- Production probes permit creation only on a confirmed missing file. An
+  unreadable or uninspectable target cannot establish a current version.
 - Blocked payloads are dead weight: the call never ran, and the gate demands
   a re-read plus a fresh call, so the model re-emits the content anyway. The
   blocked ToolMessage carries ``WRITE_BLOCK_KEY`` and ``wrap_model_call``
@@ -55,13 +53,14 @@ from deerflow.agents.middlewares.tool_call_args import pair_tool_call_results, r
 from deerflow.agents.middlewares.tool_result_meta import TOOL_META_KEY, normalize_tool_result, stamp_exception_meta
 from deerflow.config.read_before_write_config import ReadBeforeWriteConfig
 from deerflow.constants import READ_BEFORE_WRITE_ELISION_PLACEHOLDER_TEMPLATE
-from deerflow.sandbox.exceptions import SandboxAuthorizationError, SandboxCapacityExceededError
-from deerflow.sandbox.read_file_contract import READ_FILE_EMPTY, READ_FILE_NO_CONTENT_RESULTS, SandboxReadFailureError, count_file_lines
+from deerflow.sandbox.exceptions import SandboxAuthorizationError, SandboxCapacityExceededError, SandboxFileNotFoundError, SandboxPermissionError
+from deerflow.sandbox.read_file_contract import READ_FILE_EMPTY, READ_FILE_NO_CONTENT_RESULTS, SandboxReadFailure, SandboxReadFailureError, count_file_lines
 from deerflow.sandbox.tools import (
     elision_placeholder_error,
     read_current_file_content,
     sandbox_authorization_scope,
     sandbox_authorization_scope_async,
+    sandbox_capacity_result,
 )
 
 logger = logging.getLogger(__name__)
@@ -82,11 +81,10 @@ _PAYLOAD_FIELDS: dict[str, tuple[str, ...]] = {
 # request prefix (prompt caching) instead of drifting.
 _ELIDED_PAYLOAD_TEMPLATE = READ_BEFORE_WRITE_ELISION_PLACEHOLDER_TEMPLATE
 
-# AIO/E2B-style sandboxes convert read failures (including missing files)
-# into "Error: ..." strings instead of raising. Content with this prefix is
-# treated as "cannot inspect" — the gate fails open and no mark is stamped.
-_UNINSPECTABLE_CONTENT_PREFIX = "Error:"
-
+_UNREADABLE_MESSAGE = "Error: {tool_name} blocked — {path} cannot be read as UTF-8 text. Inspect its encoding or use a tool that supports this file type."
+_INSPECTION_FAILED_MESSAGE = "Error: {tool_name} blocked — could not verify the current version of {path}. Check access and read the file before retrying."
+_DIRECTORY_MESSAGE = "Error: {tool_name} blocked — {path} is a directory, not a file."
+_NO_ACCESS_MESSAGE = "Error: {tool_name} blocked — permission denied for {path}. Use a path you can read and write."
 _BLOCK_MESSAGE = "Error: {tool_name} blocked — {path} already exists ({line_desc}) and you have not read its current version. Any write invalidates earlier reads, so re-read before every modification. {read_hint}"
 _TOO_LARGE_MESSAGE = "Error: {tool_name} blocked — {path} already exists and is too large to read, so its current version cannot be checked ({detail}). Inspect or change it with bash instead."
 
@@ -220,11 +218,14 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
         config: ReadBeforeWriteConfig | None = None,
     ) -> None:
         super().__init__()
-        self._content_reader = content_reader or read_current_file_content
+        # Only direct embedders may supply a different reader. A sandbox
+        # provider (including a third-party one) always uses the strict path.
+        self._content_reader = read_current_file_content if content_reader is None else content_reader
+        self._legacy_reader = self._content_reader is not read_current_file_content
         self._config = config if config is not None else ReadBeforeWriteConfig()
 
     def release_policy_parameters(self) -> dict[str, object]:
-        return {"config": self._config.model_dump(mode="python")}
+        return {"config": self._config.model_dump(mode="python"), "unreadable_file_policy": "custom" if self._legacy_reader else "block"}
 
     @override
     def wrap_tool_call(
@@ -358,37 +359,38 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
                 return ToolMessage(content=error, tool_call_id=str(tool_call.get("id", "")), name=tool_name, status="error")
         try:
             current = self._content_reader(request.runtime, path)
-        except FileNotFoundError:
-            # write_file creates the file; str_replace surfaces its own error.
-            return None
-        except SandboxAuthorizationError:
-            raise
-        except SandboxCapacityExceededError:
-            # Not a gate failure, and not one to re-raise: this middleware
-            # composes *outer* of ToolErrorHandlingMiddleware, the only layer
-            # that turns an exception into a result, so raising here escapes
-            # it and kills the run. Letting it through costs nothing -- the
-            # tool body one frame lower asks for the same sandbox and refuses
-            # with the same error, inside that layer, where the run survives
-            # and the model is told to wait rather than retry. Logged at debug
-            # because the fail-open warning below reads like a gate defect.
-            logger.debug("read-before-write gate could not inspect %r: the deployment has no sandbox capacity", path)
-            return None
-        except SandboxReadFailureError:
-            # Preserve the legacy error-string channel's quiet cannot-inspect
-            # behavior. The real write still owns its own admission/outcome.
-            logger.debug("read-before-write gate could not inspect %r; allowing the write (provider read failed)", path)
+            if isinstance(current, SandboxReadFailure):
+                raise SandboxReadFailureError(current)
+        except (FileNotFoundError, SandboxFileNotFoundError) as exc:
+            # The production reader confirms the resolved target in filename.
+            # A bare provider error may refer to a missing transport file.
+            if isinstance(exc, FileNotFoundError) and exc.filename is None and not self._legacy_reader:
+                return self._blocked_result(tool_call, path, _INSPECTION_FAILED_MESSAGE.format(tool_name=tool_name, path=path))
             return None
         except Exception as exc:
-            if isinstance(exc, OSError) and exc.errno == errno.EFBIG:
-                return self._blocked_result(tool_call, path, _TOO_LARGE_MESSAGE.format(tool_name=tool_name, path=path, detail=exc.strerror or str(exc)))
-            logger.warning("read-before-write gate could not inspect %r; allowing the write (fail-open)", path, exc_info=True)
-            return None
-        if current.startswith(_UNINSPECTABLE_CONTENT_PREFIX):
-            # Error-string sandbox read channel (AIO/E2B): "missing" and
-            # "unreadable" are indistinguishable here, so fail open — creation
-            # proceeds and genuine failures surface from the tool itself.
-            logger.debug("read-before-write gate got an error-string read for %r; allowing the write (fail-open)", path)
+            cause = exc.result.error if isinstance(exc, SandboxReadFailureError) else exc
+            if isinstance(cause, SandboxAuthorizationError):
+                raise cause
+            if isinstance(cause, SandboxCapacityExceededError):
+                # Retrying in the tool could acquire a different client and
+                # write a file that was never inspected.
+                return sandbox_capacity_result(request.runtime, cause, tool_name, call_id=str(tool_call.get("id") or "missing-tool-call-id"))
+            if isinstance(exc, SandboxReadFailureError) and exc.result.missing:
+                return None
+            if isinstance(cause, UnicodeDecodeError):
+                return self._blocked_result(tool_call, path, _UNREADABLE_MESSAGE.format(tool_name=tool_name, path=path))
+            if isinstance(cause, OSError) and cause.errno == errno.EFBIG:
+                return self._blocked_result(tool_call, path, _TOO_LARGE_MESSAGE.format(tool_name=tool_name, path=path, detail=cause.strerror or str(cause)))
+            logger.debug("read-before-write could not inspect the file (%s)", type(cause).__name__)
+            if self._legacy_reader and not isinstance(cause, (PermissionError, SandboxPermissionError)) and not (isinstance(cause, OSError) and cause.errno == errno.EIO):
+                # Explicitly injected readers own their legacy failure policy.
+                return None
+            if isinstance(cause, IsADirectoryError):
+                return self._blocked_result(tool_call, path, _DIRECTORY_MESSAGE.format(tool_name=tool_name, path=path))
+            if isinstance(cause, (PermissionError, SandboxPermissionError)):
+                return self._blocked_result(tool_call, path, _NO_ACCESS_MESSAGE.format(tool_name=tool_name, path=path))
+            return self._blocked_result(tool_call, path, _INSPECTION_FAILED_MESSAGE.format(tool_name=tool_name, path=path))
+        if self._legacy_reader and current.startswith("Error:"):
             return None
         norm_path = _normalize_mark_path(path)
         if self._latest_mark_hash(request.state, norm_path) == _content_hash(current):
@@ -514,9 +516,9 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
         except SandboxAuthorizationError:
             raise
         except Exception:
-            logger.debug("read-before-write mark skipped for %r: file not hashable", path, exc_info=True)
+            logger.debug("read-before-write mark skipped for %r: file not hashable", path)
             return
-        if content.startswith(_UNINSPECTABLE_CONTENT_PREFIX):
+        if isinstance(content, SandboxReadFailure) or (self._legacy_reader and content.startswith("Error:")):
             logger.debug("read-before-write mark skipped for %r: error-string read channel", path)
             return
         message.additional_kwargs[READ_MARK_KEY] = {

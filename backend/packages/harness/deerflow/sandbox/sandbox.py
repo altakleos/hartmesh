@@ -94,6 +94,10 @@ class Sandbox(ABC):
     # Custom providers remain unsupported until they declare their real root.
     artifact_root: str | None = None
 
+    #: Opt in only when read_file raises on failure or returns SandboxReadFailure.
+    #: This makes a plain "Error:" prefix unambiguous file content.
+    marks_read_failures: bool = False
+
     #: Whether ``execute_command`` reuses one persistent shell session across
     #: calls (shell state — exports, cwd, functions — survives from one call
     #: into the next). When True, a recorded command's environment cannot be
@@ -255,6 +259,24 @@ class Sandbox(ABC):
         end_line: int | None = None,
     ) -> str:
         """Read the content of a file.
+
+        write_file creates a file only after this method confirms that nothing
+        has ``path``. Accepted forms of absence:
+
+        - ``FileNotFoundError(errno.ENOENT, "...", path)``, the best form;
+        - ``FileNotFoundError(path)``, or a message that is only "File not
+          found", "File does not exist" or "No such file or directory", then
+          ": " and ``path``, which may be quoted;
+        - ``SandboxFileNotFoundError``;
+        - ``SandboxReadFailure(..., missing=True)``.
+
+        ``path`` is the path this method received, not a translated one. Raise
+        or return none of these for a missing transport file, a directory or a
+        path that cannot be checked. Any other failure, a returned
+        ``Error: ...`` string included, blocks the write.
+
+        Decode the original bytes strictly. Providers without
+        marks_read_failures retain the legacy prefix check.
 
         Args:
             path: The absolute path of the file to read.

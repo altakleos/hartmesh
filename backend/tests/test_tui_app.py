@@ -7,17 +7,21 @@ loop: keypress -> submit -> worker thread -> stream_actions -> reducer -> state.
 import asyncio
 import threading
 import time
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from rich.color import Color
 from textual import events
 from textual.containers import VerticalScroll
 from textual.css.query import NoMatches
+from textual.widgets import Static
 
 from deerflow.client import StreamEvent
 from deerflow.tui.app import DeerFlowTUI
 from deerflow.tui.cli import LaunchPlan
 from deerflow.tui.persistence import ThreadMetaWriter
+from deerflow.tui.theme import THEME
 from deerflow.tui.view_state import SystemMessage
 
 
@@ -257,6 +261,88 @@ async def test_app_assigns_thread_id_on_first_send():
         await pilot.press("enter")
         await _wait_until(lambda: app._conv_thread_id is not None, pilot)
     assert app._conv_thread_id is not None
+
+
+@pytest.mark.asyncio
+async def test_memory_command_shows_the_current_users_saved_summary(tmp_path, monkeypatch):
+    from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
+    from deerflow.client import DeerFlowClient
+    from deerflow.config.app_config import AppConfig
+    from deerflow.config.paths import Paths
+    from deerflow.runtime.user_context import reset_current_user, set_current_user
+
+    config = AppConfig.model_validate({"sandbox": {"use": "test"}})
+    monkeypatch.setattr("deerflow.client.get_app_config", lambda: config)
+    monkeypatch.setattr("deerflow.client.get_paths", lambda: Paths(base_dir=tmp_path))
+    memory = DeerMem(backend_config={"storage_path": str(tmp_path / "memory"), "token_counting": "char"})
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: memory)
+    session = _FakeSession()
+    monkeypatch.setattr(session.client, "get_memory", DeerFlowClient().get_memory, raising=False)
+    token = set_current_user(SimpleNamespace(id="memory-reader"))
+    try:
+        for user_id, summary in [
+            ("memory-reader", "Preparing the [quarterly] report [/bold]"),
+            ("other-reader", "Planning an unrelated workshop"),
+        ]:
+            document, _ = memory.create_fact("The review is due Friday.", user_id=user_id)
+            document["user"]["topOfMind"]["summary"] = summary
+            memory.import_memory(document, user_id=user_id)
+
+        app = DeerFlowTUI(session, LaunchPlan(mode="tui"))
+        async with app.run_test() as pilot:
+            await pilot.press(*"/memory", "enter")
+            assert app.state.rows[-1].text == "Memory: 1 fact · top of mind: Preparing the [quarterly] report [/bold]"
+        assert not session.client.stream_calls
+    finally:
+        reset_current_user(token)
+        memory.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("document", "expected"),
+    [
+        pytest.param(None, "0 facts · top of mind: —", id="missing-document"),
+        pytest.param({"facts": [], "user": []}, "0 facts · top of mind: —", id="invalid-user"),
+        pytest.param({"facts": [], "user": {"topOfMind": "legacy"}}, "0 facts · top of mind: —", id="invalid-focus"),
+        pytest.param({"topOfMind": "Draft ready"}, "0 facts · top of mind: Draft ready", id="legacy-summary"),
+        pytest.param({"topOfMind": "Old draft", "user": {"topOfMind": {"summary": " "}}}, "0 facts · top of mind: —", id="empty-current-summary"),
+        pytest.param({"facts": [{}], "user": {"topOfMind": {"summary": {"text": "Draft"}}}}, "1 fact · top of mind: —", id="invalid-summary"),
+        pytest.param({"facts": None, "user": {"topOfMind": {"summary": "Draft ready"}}}, "0 facts · top of mind: Draft ready", id="invalid-facts"),
+        pytest.param({"facts": "not facts"}, "0 facts · top of mind: —", id="string-facts"),
+        pytest.param({"user": {"topOfMind": {"summary": " \x07\n "}}}, "0 facts · top of mind: —", id="blank-summary"),
+        pytest.param({"user": {"topOfMind": {"summary": "Review [Q4]\x1b[31m \x9b0m\x07\nready"}}}, "0 facts · top of mind: Review [Q4] [31m 0m ready", id="terminal-controls"),
+    ],
+)
+async def test_memory_command_handles_incomplete_data_as_text(monkeypatch, document, expected):
+    session = _FakeSession()
+    monkeypatch.setattr(session.client, "get_memory", lambda: document, raising=False)
+    app = DeerFlowTUI(session, LaunchPlan(mode="tui"))
+    async with app.run_test() as pilot:
+        await pilot.press(*"/memory", "enter")
+        assert app.state.rows[-1].text == f"Memory: {expected}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("transparent", [False, True], ids=["solid", "transparent"])
+async def test_memory_command_can_retry_after_a_read_failure(monkeypatch, transparent):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    session = _FakeSession()
+    read_memory = Mock(side_effect=[RuntimeError("Internal storage details"), {"facts": []}])
+    monkeypatch.setattr(session.client, "get_memory", read_memory, raising=False)
+    app = DeerFlowTUI(session, LaunchPlan(mode="tui", transparent=transparent))
+    async with app.run_test() as pilot:
+        await pilot.press(*"/memory", "enter")
+        assert app.state.rows[-1].text == "Could not read memory."
+        assert app.state.rows[-1].tone == "error"
+        transcript = app.query_one("#transcript", Static)
+        error = next(segment for segment in transcript.render_line(0) if "Could not read memory." in segment.text)
+        assert error.style.color == Color.parse(THEME.error)
+        await pilot.press(*"/memory", "enter")
+        assert app.state.rows[-1].text == "Memory: 0 facts · top of mind: —"
+        result = next(segment for segment in transcript.render_line(2) if "Memory: 0 facts" in segment.text)
+        assert result.style.color == Color.parse(THEME.dim)
+        assert app.focused.id == "composer"
 
 
 @pytest.mark.asyncio

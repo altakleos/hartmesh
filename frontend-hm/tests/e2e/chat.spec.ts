@@ -894,6 +894,33 @@ test.describe("Chat workspace", () => {
     });
   });
 
+  test(
+    "sends literal bracketed words unchanged",
+    { tag: "@phone" },
+    async ({ page }) => {
+      const prompt =
+        "Use [topic] as the heading and cite [source](https://example.com).";
+      let submittedText: string | undefined;
+      await page.route("**/runs/stream", (route) => {
+        const body = route.request().postDataJSON() as {
+          input?: { messages?: Array<{ content?: unknown }> };
+        };
+        submittedText = textFromMessageContent(
+          body.input?.messages?.at(-1)?.content,
+        );
+        return handleRunStream(route);
+      });
+
+      await openLiveComposer(page);
+      const input = page.getByRole("textbox", { name: "Message", exact: true });
+      await input.fill(prompt);
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+
+      await expect.poll(() => submittedText, { timeout: 10_000 }).toBe(prompt);
+      await expect(input).toHaveValue("");
+    },
+  );
+
   test("blocks suggestion template placeholders until replaced", async ({
     page,
   }) => {

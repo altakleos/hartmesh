@@ -77,7 +77,7 @@ mirroring `e2b_sandbox`:
   Timed-out commands preserve partial output and report `Error: command timed out`
   with `Exit Code: 124`, even if the SDK returned exit code zero. They are not
   retried, and the sandbox remains available for subsequent commands.
-- `read_file` / `write_file` / `update_file` — native `fs.read_text` / `fs.mkdir` / `fs.write_stream`. Use text edits only on valid UTF-8 files. The SDK replaces invalid bytes during decoding, so saving an edit can change other bytes in the file.
+- `read_file` decodes `fs.read_bytes` as strict UTF-8 so text edits can detect invalid bytes. `write_file` and `update_file` use `fs.mkdir` and `fs.write_stream` for writes.
 - `download_file` — native `fs.read_stream`, restricted to the `/mnt/user-data` prefix; the 100 MB cap is enforced on bytes actually received, so a file growing mid-transfer cannot slip past it.
 - `list_dir` / `glob` / `grep` — `find` / `grep` with busybox-portable flags (the fs API is single-level and has no content search); results filtered/capped in Python and reported back under `/mnt/user-data`.
 

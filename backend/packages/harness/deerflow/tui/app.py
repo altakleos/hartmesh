@@ -706,9 +706,17 @@ class DeerFlowTUI(App):
         except Exception:  # noqa: BLE001
             self._dispatch(SystemMessage("Could not read memory.", tone="error"))
             return
-        facts = data.get("facts", []) if isinstance(data, dict) else []
-        top = (data.get("topOfMind") if isinstance(data, dict) else "") or "—"
-        self._dispatch(SystemMessage(f"Memory: {len(facts)} facts · top of mind: {top}"))
+        data = data if isinstance(data, dict) else {}
+        facts = data.get("facts")
+        count = len(facts) if isinstance(facts, list) else 0
+        user = data.get("user")
+        focus = user.get("topOfMind") if isinstance(user, dict) else None
+        summary = focus.get("summary") if isinstance(focus, dict) else None
+        if "user" not in data:
+            summary = data.get("topOfMind")
+        top = format_listing_text(summary, "—")
+        noun = "fact" if count == 1 else "facts"
+        self._dispatch(SystemMessage(f"Memory: {count} {noun} · top of mind: {top}"))
 
     def _show_usage(self) -> None:
         usage = self.state.usage or {}

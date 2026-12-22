@@ -89,6 +89,12 @@ without tool data or a known cap and errors after a successful finish.
 Exercise the public SDK streams and the real subagent executor with both SQL
 batch stores.
 
+Both MiniMax wizard presets use `PatchedChatMiniMax`. Replay assistant
+`reasoning_content` with the shared payload helpers after serialization.
+Only extract a leading `<think>` block from a complete reply when MiniMax
+sent no separate reasoning. Preserve literal tags in the body. The offline
+wizard tests cover both regions through the model factory and SDK.
+
 For GPT-6 sampling, check the Responses payload after LangChain resolves
 tool bindings and reasoning. Use the selected sync or async SDK client's
 address and the release catalog. Account for the SDK's top-level

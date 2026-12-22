@@ -170,9 +170,11 @@ def test_async_gate_cancellation_drains_sync_probe_before_unlocking(
 
 
 @pytest.mark.parametrize("tool_name", ["read_file", "write_file"])
+@pytest.mark.parametrize("reader_kind", ["custom", "default", "explicit"])
 def test_async_gate_cancellation_wins_over_sync_probe_authorization_error(
     monkeypatch: pytest.MonkeyPatch,
     tool_name: str,
+    reader_kind: str,
 ) -> None:
     async def scenario() -> None:
         probe_started = threading.Event()
@@ -184,7 +186,14 @@ def test_async_gate_cancellation_wins_over_sync_probe_authorization_error(
             assert allow_probe_finish.wait(timeout=5), "test did not unblock failing gate probe"
             raise SandboxAuthorizationError("probe denied")
 
-        middleware = ReadBeforeWriteMiddleware(content_reader=reader)
+        from deerflow.sandbox import tools
+
+        sandbox = MagicMock()
+        sandbox.read_file.side_effect = lambda path: reader(None, path)
+        monkeypatch.setattr(tools, "ensure_sandbox_initialized", lambda runtime: sandbox)
+        monkeypatch.setattr(tools, "ensure_thread_directories_exist", lambda runtime: None)
+        monkeypatch.setattr(tools, "is_local_sandbox", lambda runtime: False)
+        middleware = ReadBeforeWriteMiddleware(content_reader={"custom": reader, "default": None, "explicit": tools.read_current_file_content}[reader_kind])
         monkeypatch.setattr(middleware, "_lock_for", lambda _request, _path: gate_lock)
         handler_calls = 0
 

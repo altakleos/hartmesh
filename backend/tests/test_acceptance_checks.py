@@ -3118,3 +3118,23 @@ class TestKnownBoundaries:
         verdict = check_acceptance_criteria(["tests_passed:make test"], thread_data=THREAD_DATA, bash_executions=executions)
 
         assert verdict["leaves"][0]["holds"] is True
+
+
+@pytest.mark.parametrize("mode", ["literal", "typed", "legacy"])
+def test_acceptance_uses_the_reading_provider_to_classify_error_text(monkeypatch, mode):
+    from deerflow.sandbox import tools
+    from deerflow.sandbox.read_file_contract import SandboxReadFailure
+
+    text = "Error: no such file"
+    returned = SandboxReadFailure("no content", PermissionError("denied")) if mode == "typed" else text
+    sandbox = SimpleNamespace(marks_read_failures=mode != "legacy", read_file=lambda path: returned)
+    monkeypatch.setattr(tools, "ensure_sandbox_initialized", lambda runtime: sandbox)
+    monkeypatch.setattr(tools, "ensure_thread_directories_exist", lambda runtime: None)
+    monkeypatch.setattr(tools, "get_sandbox_provider", lambda: pytest.fail("the read already has an admitted provider"))
+    verdict = check_acceptance_criteria(
+        ["file_written:log.txt", "file:log.txt non-empty"],
+        runtime=REMOTE_RUNTIME,
+        thread_data=THREAD_DATA,
+        size_prober=lambda *_: len(text),
+    )
+    assert [leaf["holds"] for leaf in verdict["leaves"]] == [mode == "literal"] * 2

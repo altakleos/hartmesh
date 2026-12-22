@@ -3,7 +3,7 @@
 Tenki's Python SDK (the ``tenki`` distribution, which ships the
 ``tenki_sandbox`` module) is synchronous, so — unlike
 ``community/boxlite`` — this adapter calls the SDK directly with no event-loop
-bridge. File transport uses Tenki's native ``sandbox.fs`` API (``read_text`` /
+bridge. File transport uses Tenki's native ``sandbox.fs`` API (``read_bytes`` /
 ``read_stream`` / ``write_stream`` / ``mkdir`` / ``stat``), which is binary-safe
 and streams, so no base64/shell encoding is involved. Directory and content
 *search* (``list_dir`` / ``glob`` / ``grep``) still shells out to ``find`` /
@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from deerflow.config.paths import VIRTUAL_PATH_PREFIX
 from deerflow.sandbox.download import DEFAULT_DOWNLOAD_LIMIT as _MAX_DOWNLOAD_SIZE
 from deerflow.sandbox.download import download_limit, read_download_stream
-from deerflow.sandbox.read_file_contract import SandboxReadFailure, split_file_lines
+from deerflow.sandbox.read_file_contract import SandboxReadFailure, missing_file_matches_path, slice_file_lines
 from deerflow.sandbox.remote_list_dir import parse_remote_list_dir_output, remote_list_dir_command
 from deerflow.sandbox.remote_search import parse_remote_search_output, remote_search_command
 from deerflow.sandbox.sandbox import Sandbox, _validate_extra_env
@@ -75,6 +75,14 @@ _TERMINAL_ERROR_NAMES = frozenset(
 )
 
 
+def _is_missing_file(error: Exception, resolved: str) -> bool:
+    # The optional SDK defines its own exception. Built-in errors from the
+    # transport are ambiguous unless they identify the requested file.
+    if isinstance(error, FileNotFoundError):
+        return missing_file_matches_path(error, resolved)
+    return type(error).__name__ == "FileNotFoundError"
+
+
 class TenkiSandbox(Sandbox):
     """DeerFlow Sandbox adapter that delegates to a live Tenki cloud sandbox.
 
@@ -96,6 +104,7 @@ class TenkiSandbox(Sandbox):
     #: Every call is a fresh ``sh -lc`` exec in the sandbox — no shell state
     #: survives into the next command.
     persistent_shell_sessions = False
+    marks_read_failures = True
 
     def __init__(
         self,
@@ -309,19 +318,16 @@ class TenkiSandbox(Sandbox):
     ) -> str:
         resolved = self._resolve_path(path)
         try:
-            content = self._fs_op(lambda fs: fs.read_text(resolved))
+            data = self._fs_op(lambda fs: fs.read_bytes(resolved))
         except Exception as e:
-            logger.error("read_file %s failed: %s", resolved, e)
-            return SandboxReadFailure(f"Error: {e}", e)
+            missing = _is_missing_file(e, resolved)
+            logger.log(logging.DEBUG if missing else logging.ERROR, "Tenki file read failed (%s)", type(e).__name__)
+            return SandboxReadFailure(f"Error: {e}", e, missing=missing)
+        # Decode outside _fs_op so invalid UTF-8 never evicts a live VM.
+        content = data.decode("utf-8")
         if start_line is None and end_line is None:
             return content
-        lines = split_file_lines(content or "")
-        # Clamp like LocalSandbox.read_file: a negative start would otherwise
-        # wrap around through Python's negative-index slicing instead of
-        # reading from the first line.
-        start = max(start_line or 1, 1)
-        end = max(end_line, 0) if end_line is not None else len(lines)
-        return "\n".join(lines[start - 1 : end])
+        return slice_file_lines(content, start_line, end_line)
 
     def write_file(self, path: str, content: str, append: bool = False) -> None:
         self._write_bytes(self._resolve_path(path), content.encode("utf-8"), append=append)
@@ -348,7 +354,7 @@ class TenkiSandbox(Sandbox):
             try:
                 data = self._fs_op(lambda fs: fs.read_bytes(resolved)) + data
             except Exception as e:
-                if type(e).__name__ != "FileNotFoundError":
+                if not _is_missing_file(e, resolved):
                     raise
             self._fs_op(lambda fs: fs.write_stream(resolved, _frames(data)))
 

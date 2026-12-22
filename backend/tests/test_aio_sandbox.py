@@ -9,7 +9,8 @@ import shlex
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -2835,6 +2836,12 @@ class _AioFileRoutes:
         self.files: dict[str, bytes] = {}
         self.streams: dict[str, Iterator[bytes]] = {}
         self.failures: dict[str, type[httpx.TransportError]] = {}
+        #: Paths whose download answers with this HTTP status instead of content.
+        self.statuses: dict[str, int] = {}
+        #: Body of the 404 for a missing path; ``{path}`` is the requested path.
+        self.missing_body: dict | str = {"success": False, "message": "File does not exist: {path}", "data": None, "hint": None}
+        #: Answers a ``/v1/shell/exec`` command with ``(status code, data)``. None: the route is absent.
+        self.shell: Callable[[str], tuple[int, dict | None]] | None = None
         self.routes: list[str] = []
 
     @staticmethod
@@ -2848,14 +2855,21 @@ class _AioFileRoutes:
             path = request.url.params["path"]
             if path in self.failures:
                 raise self.failures[path]("connection reset", request=request)
+            if path in self.statuses:
+                return self._envelope(self.statuses[path], f"forced HTTP {self.statuses[path]}: {path}")
             if path in self.streams:
                 return httpx.Response(200, headers={"content-type": "application/octet-stream"}, content=self.streams.pop(path))
             if path in self.files:
                 return httpx.Response(200, headers={"content-type": "application/octet-stream"}, content=self.files[path])
             if any(name.startswith(path.rstrip("/") + "/") for name in self.files):
                 return self._envelope(400, f"Path is not a file: {path}")
-            return self._envelope(404, f"File does not exist: {path}")
+            return httpx.Response(404, json=json.loads(json.dumps(self.missing_body).replace("{path}", path)))
         body = json.loads(request.content)
+        if route == "/v1/shell/sessions/create" and self.shell is not None:
+            return self._envelope(200, "Session created", {"session_id": body["id"], "working_dir": "/"})
+        if route == "/v1/shell/exec" and self.shell is not None:
+            status, data = self.shell(body["command"])
+            return self._envelope(status, "Command executed", data and {"session_id": body["id"], "command": body["command"], **data})
         if route == "/v1/file/write":
             data = body["content"].encode("utf-8")
             self.files[body["file"]] = self.files.get(body["file"], b"") + data if body.get("append") else data
@@ -2996,6 +3010,59 @@ class TestReadFile:
 
         assert sandbox.read_file("/mnt/user-data/workspace/root600.txt") == "Error: file not found or unreadable: /mnt/user-data/workspace/root600.txt"
 
+    def test_read_file_marks_a_failed_read_as_failure_text(self, aio_files):
+        from deerflow.sandbox.read_file_contract import SandboxReadFailure
+
+        sandbox, routes = aio_files
+
+        assert isinstance(sandbox.read_file("/mnt/user-data/workspace/missing.py"), SandboxReadFailure)
+
+    def test_read_file_keeps_error_prefixed_content_unmarked(self, aio_files):
+        from deerflow.sandbox.read_file_contract import SandboxReadFailure
+
+        sandbox, routes = aio_files
+        routes.files["/mnt/user-data/workspace/log.txt"] = b"Error: first entry\nsecond entry\n"
+
+        content = sandbox.read_file("/mnt/user-data/workspace/log.txt")
+
+        assert content == "Error: first entry\nsecond entry\n"
+        assert not isinstance(content, SandboxReadFailure)
+
+    def test_read_file_marks_an_http_failure_as_failure_text(self, aio_files):
+        from deerflow.sandbox.read_file_contract import SandboxReadFailure
+
+        sandbox, routes = aio_files
+        routes.statuses["/mnt/user-data/workspace/busy.txt"] = 503
+
+        content = sandbox.read_file("/mnt/user-data/workspace/busy.txt")
+
+        assert content == "Error: failed to read /mnt/user-data/workspace/busy.txt (HTTP 503)"
+        assert isinstance(content, SandboxReadFailure)
+
+    def test_read_file_marks_a_non_efbig_oserror_as_failure_text(self, aio_files, monkeypatch):
+        import deerflow.community.aio_sandbox.aio_sandbox as aio_module
+        from deerflow.sandbox.read_file_contract import SandboxReadFailure
+
+        sandbox, routes = aio_files
+        routes.files["/mnt/user-data/workspace/broken.txt"] = b"content"
+        monkeypatch.setattr(aio_module, "read_download_stream", lambda *args, **kwargs: (_ for _ in ()).throw(OSError(errno.EIO, "input/output error")))
+
+        content = sandbox.read_file("/mnt/user-data/workspace/broken.txt")
+
+        assert content == "Error: file not found or unreadable: /mnt/user-data/workspace/broken.txt"
+        assert isinstance(content, SandboxReadFailure)
+
+    def test_read_file_marks_a_transport_failure_as_failure_text(self, aio_files):
+        from deerflow.sandbox.read_file_contract import SandboxReadFailure
+
+        sandbox, routes = aio_files
+        routes.failures["/mnt/user-data/workspace/down.txt"] = httpx.ConnectError
+
+        content = sandbox.read_file("/mnt/user-data/workspace/down.txt")
+
+        assert content.startswith("Error:")
+        assert isinstance(content, SandboxReadFailure)
+
 
 _AIO_PATH = "/mnt/user-data/outputs/f.txt"
 
@@ -3070,6 +3137,80 @@ def test_str_replace_on_aio_leaves_a_file_without_the_snippet_unchanged(aio_file
     assert "/v1/file/write" not in routes.routes
 
 
+def test_str_replace_on_aio_does_not_create_a_file_from_a_read_error(aio_files):
+    # The missing file is reported as text, and "report" occurs in its path.
+    # Without the guard the message would become the new file's content.
+    _, routes = aio_files
+    path = "/mnt/user-data/workspace/report.py"
+
+    result = _aio_str_replace("report", "summary", path=path)
+
+    assert result == f"Error: file not found or unreadable: {path}"
+    assert path not in routes.files
+    assert "/v1/file/write" not in routes.routes
+
+
+def test_str_replace_on_aio_reports_the_read_error_before_looking_for_the_snippet(aio_files):
+    # A missing file reports the read failure even when old_str does not occur
+    # in the error message; the not-found message would hide the real cause.
+    _, routes = aio_files
+    path = "/mnt/user-data/workspace/missing.py"
+
+    result = _aio_str_replace("absent", "x", path=path)
+
+    assert result == f"Error: file not found or unreadable: {path}"
+    assert "/v1/file/write" not in routes.routes
+
+
+def test_str_replace_on_aio_does_not_overwrite_a_binary_file_with_the_read_error(aio_files):
+    # The unreadable-file message contains the path, so "f.txt" matches it.
+    _, routes = aio_files
+    original = b"PK\x03\x04\x82\x00"
+    routes.files[_AIO_PATH] = original
+
+    result = _aio_str_replace("f.txt", "g.txt")
+
+    assert result == f"Error: file not found or unreadable: {_AIO_PATH}"
+    assert routes.files[_AIO_PATH] == original
+    assert "/v1/file/write" not in routes.routes
+
+
+def test_str_replace_on_aio_reports_a_missing_file_even_with_an_empty_old_str(aio_files):
+    _, routes = aio_files
+    path = "/mnt/user-data/workspace/missing.py"
+
+    result = _aio_str_replace("", "x", path=path)
+
+    assert result == f"Error: file not found or unreadable: {path}"
+    assert "/v1/file/write" not in routes.routes
+
+
+def test_str_replace_on_aio_edits_a_file_that_starts_with_the_error_prefix(aio_files):
+    # A successful read stays plain text even when the file starts with the
+    # provider failure text, so the edit happens normally.
+    _, routes = aio_files
+    source = b"Error: connection reset\nretry after 30s\n"
+    routes.files[_AIO_PATH] = source
+
+    result = _aio_str_replace("30s", "60s")
+
+    assert result == "OK"
+    assert routes.files[_AIO_PATH] == b"Error: connection reset\nretry after 60s\n"
+    assert "/v1/file/write" in routes.routes
+
+
+def test_str_replace_on_aio_edits_a_file_whose_error_prefix_is_not_at_the_start(aio_files):
+    # The provider marks a failed read; the text itself does not decide, so
+    # content that only contains the prefix stays editable.
+    _, routes = aio_files
+    routes.files[_AIO_PATH] = b"log\nError: disk full\nretry\n"
+
+    result = _aio_str_replace("disk full", "disk ok")
+
+    assert result == "OK"
+    assert routes.files[_AIO_PATH] == b"log\nError: disk ok\nretry\n"
+
+
 class TestOversizedFileGate:
     """A file over the download limit cannot be read, so read_file never marks
     it. The read-before-write gate blocks writes to it instead of failing
@@ -3127,11 +3268,172 @@ class TestOversizedFileGate:
         assert result.startswith("Error: ")
         assert "/v1/file/write" not in huge_file.routes
 
+    @pytest.mark.parametrize("kind", ["binary", "denied", "transient", "directory", "unknown", "generic-404"])
+    @pytest.mark.parametrize("append", [False, True])
+    def test_failed_download_cannot_authorize_write(self, aio_files, kind, append):
+        _, routes = aio_files
+        original = b"\xff" if kind == "binary" else b"retained"
+        routes.files[_AIO_PATH] = original
+        if kind == "transient":
+            routes.failures[_AIO_PATH] = httpx.ConnectError
+        elif kind != "binary":
+            routes.statuses[_AIO_PATH] = {"denied": 403, "directory": 400, "unknown": 503, "generic-404": 404}[kind]
+
+        result, key = self._gated_call("write_file", {"path": _AIO_PATH, "content": "", "append": append})
+
+        assert result.status == "error"
+        assert result.additional_kwargs[key] == {"path": _AIO_PATH, "tool": "write_file"}
+        assert routes.files[_AIO_PATH] == original
+        # An unknown 404 is checked a second time, which this server refuses.
+        assert routes.routes[:1] == ["/v1/file/download"] and not {"/v1/file/write", "/v1/shell/exec"} & set(routes.routes)
+        assert kind == "generic-404" or routes.routes == ["/v1/file/download"]
+
+    def test_literal_error_text_requires_a_read(self, aio_files):
+        _, routes = aio_files
+        original = b"Error: retry after 30s\r\n"
+        routes.files[_AIO_PATH] = original
+        result, key = self._gated_call("str_replace", {"path": _AIO_PATH, "old_str": "30s", "new_str": "60s"})
+        assert result.status == "error"
+        assert result.additional_kwargs[key]["tool"] == "str_replace"
+        assert routes.files[_AIO_PATH] == original
+        assert routes.routes == ["/v1/file/download"]
+
     def test_a_new_file_is_still_created(self, huge_file):
         result, _ = self._gated_call("write_file", {"path": "/mnt/user-data/workspace/new.txt", "content": "fresh\r\n"})
 
         assert result.status != "error"
         assert huge_file.files["/mnt/user-data/workspace/new.txt"] == b"fresh\r\n"
+
+
+_OTHER_404_BODIES = [
+    pytest.param({"success": False, "message": "File not found: {path}", "data": None}, id="other-wording"),
+    pytest.param({"success": False, "message": "File does not exist: /private{path}", "data": None}, id="normalised-path"),
+    pytest.param({"detail": "Not Found"}, id="framework"),
+    pytest.param("not found", id="text"),
+]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the sandbox check is a POSIX shell script")
+class TestAbsenceWithoutTheKnownWording:
+    """A 404 in unknown words permits creation only after the sandbox confirms
+    that nothing has the path. The check runs in a real shell here."""
+
+    @pytest.fixture()
+    def files(self, aio_files, tmp_path):
+        sandbox, routes = aio_files
+
+        def shell(command):
+            done = subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=30)
+            return 200, {"status": "completed", "output": done.stdout, "exit_code": done.returncode}
+
+        routes.shell = shell
+        return sandbox, routes, tmp_path
+
+    @pytest.mark.parametrize("body", _OTHER_404_BODIES)
+    @pytest.mark.parametrize("append", [False, True])
+    @pytest.mark.parametrize("name", ["new.txt", "no/such/folder/it's $(new).txt"])
+    def test_a_new_file_is_created(self, files, body, append, name):
+        _, routes, root = files
+        routes.missing_body = body
+        path = f"{root}/{name}"
+
+        result, _ = TestOversizedFileGate._gated_call("write_file", {"path": path, "content": "fresh\n", "append": append})
+
+        assert result.content == "OK"
+        assert routes.files[path] == b"fresh\n"
+
+    def test_the_known_wording_needs_no_second_check(self, files):
+        _, routes, root = files
+
+        result, _ = TestOversizedFileGate._gated_call("write_file", {"path": f"{root}/new.txt", "content": "fresh"})
+
+        assert result.content == "OK"
+        assert routes.routes == ["/v1/file/download", "/v1/file/write"]
+
+    @pytest.mark.parametrize("target", ["file", "folder", "dangling-link", "below-a-file", "below-a-dangling-link"])
+    def test_a_path_that_something_has_is_not_overwritten(self, files, target):
+        _, routes, root = files
+        routes.missing_body = {"detail": "Not Found"}
+        path = root / "taken"
+        if target == "folder":
+            path.mkdir()
+        elif "link" in target:
+            path.symlink_to(root / "nowhere")
+        else:
+            path.write_text("retained")
+        if target.startswith("below"):
+            path = path / "new.txt"
+
+        result, key = TestOversizedFileGate._gated_call("write_file", {"path": str(path), "content": "x"})
+
+        assert result.status == "error" and key in result.additional_kwargs
+        assert "/v1/file/write" not in routes.routes
+
+    @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root ignores folder permissions")
+    @pytest.mark.parametrize("mode", [0o000, 0o300, 0o400])
+    def test_a_folder_that_cannot_be_checked_proves_nothing(self, files, mode):
+        sandbox, routes, root = files
+        routes.missing_body = {"detail": "Not Found"}
+        folder = root / "closed"
+        folder.mkdir()
+        folder.chmod(mode)
+        try:
+            assert not sandbox.read_file(f"{folder}/new.txt").missing
+        finally:
+            folder.chmod(0o700)
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            pytest.param((404, None), id="refused"),
+            pytest.param((500, None), id="server-error"),
+            pytest.param((200, None), id="no-data"),
+            pytest.param((200, {"status": "completed", "output": "", "exit_code": 0}), id="no-proof"),
+            pytest.param((200, {"status": "completed", "output": "missing", "exit_code": 0}), id="proof-without-the-token"),
+            pytest.param("echo", id="echoed-command"),
+            pytest.param("hard_timeout", id="timeout"),
+            pytest.param("terminated", id="session-ended"),
+            pytest.param("running", id="still-running"),
+            pytest.param("failed", id="exit-code"),
+            pytest.param("transport", id="transport"),
+        ],
+    )
+    def test_an_inconclusive_check_blocks_the_write(self, files, answer):
+        _, routes, root = files
+        routes.missing_body = {"detail": "Not Found"}
+        real = routes.shell
+
+        def shell(command):
+            if isinstance(answer, tuple):
+                return answer
+            if answer == "transport":
+                raise httpx.ReadTimeout("no answer")
+            if answer == "echo":
+                return 200, {"status": "completed", "output": command, "exit_code": 0}
+            status, data = real(command)
+            return status, {**data, "exit_code": 1} if answer == "failed" else {**data, "status": answer}
+
+        routes.shell = shell
+
+        result, key = TestOversizedFileGate._gated_call("write_file", {"path": f"{root}/new.txt", "content": "x"})
+
+        assert result.status == "error" and key in result.additional_kwargs
+        assert "/v1/file/write" not in routes.routes
+
+    def test_the_native_contract_holds_with_other_wording(self, files):
+        """The native image tests use the same helper; keep it runnable offline."""
+        from _aio_new_file_contract import assert_gated_write_creates_only_new_files
+
+        sandbox, routes, root = files
+        routes.missing_body = {"detail": "Not Found"}
+
+        class OnDisk(dict):
+            def __setitem__(self, path, data):
+                super().__setitem__(path, data)
+                Path(path).write_bytes(data)
+
+        routes.files = OnDisk()
+        assert_gated_write_creates_only_new_files(sandbox, str(root))
 
 
 class TestWriteFile:

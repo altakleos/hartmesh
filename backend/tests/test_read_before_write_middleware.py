@@ -1099,3 +1099,207 @@ def test_shared_read_preserves_carried_authorization_and_capacity_failures(kind)
         with pytest.raises(type(cause)) as raised:
             tools.read_current_file_content(MagicMock(), "/mnt/user-data/outputs/file")
     assert raised.value is cause
+
+
+@pytest.mark.parametrize("explicit_reader", [False, True])
+@pytest.mark.parametrize("failure", ["unmarked", "unknown", "typed", "capacity", "denial", "binary", "permission", "init-missing", "transport-missing", "missing-detail", "missing-unknown"])
+@pytest.mark.parametrize("async_call", [False, True])
+@pytest.mark.asyncio
+async def test_production_read_failures_cannot_authorize_writes(monkeypatch, explicit_reader, failure, async_call):
+    from unittest.mock import AsyncMock
+
+    from deerflow.agents.middlewares.read_before_write_middleware import ReadBeforeWriteMiddleware
+    from deerflow.sandbox import tools
+    from deerflow.sandbox.exceptions import SandboxAuthorizationError, SandboxCapacityExceededError
+    from deerflow.sandbox.read_file_contract import SandboxReadFailure
+
+    path = "/mnt/user-data/outputs/report.txt"
+    request = _make_request("write_file", {"path": path, "content": ""})
+    request.runtime.state = {"sandbox": {"sandbox_id": "test"}}
+    sandbox = MagicMock()
+    sandbox.read_file.return_value = "Error: file not found"
+    if failure in ("typed", "capacity", "denial"):
+        cause = {"typed": RuntimeError("private provider detail"), "capacity": SandboxCapacityExceededError(), "denial": SandboxAuthorizationError()}[failure]
+        sandbox.read_file.return_value = SandboxReadFailure("read failed", cause)
+    elif failure == "unknown":
+        sandbox.read_file.side_effect = RuntimeError("private provider detail")
+    elif failure == "binary":
+        sandbox.read_file.side_effect = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+    elif failure == "permission":
+        sandbox.read_file.side_effect = PermissionError("private provider detail")
+    elif failure == "missing-detail":
+        sandbox.read_file.side_effect = FileNotFoundError("private provider detail")
+    elif failure == "missing-unknown":
+        sandbox.read_file.side_effect = FileNotFoundError()
+    elif failure == "transport-missing":
+        sandbox.read_file.side_effect = FileNotFoundError(2, "private provider detail", "transport-config")
+    initialize = MagicMock(return_value=sandbox)
+    if failure == "init-missing":
+        initialize.side_effect = FileNotFoundError("missing provider configuration")
+    monkeypatch.setattr(tools, "ensure_sandbox_initialized", initialize)
+    monkeypatch.setattr(tools, "ensure_thread_directories_exist", lambda runtime: None)
+    middleware = ReadBeforeWriteMiddleware(content_reader=tools.read_current_file_content if explicit_reader else None)
+    handler = AsyncMock() if async_call else MagicMock()
+    if async_call:
+        result = await middleware.awrap_tool_call(request, handler)
+    else:
+        result = middleware.wrap_tool_call(request, handler)
+    handler.assert_not_called()
+    assert result.status == "error"
+    assert "private provider detail" not in result.content
+    assert result.additional_kwargs["deerflow_tool_meta"]["status"] == "error"
+    if failure == "capacity":
+        assert result.additional_kwargs["deerflow_tool_meta"]["error_type"] == "capacity"
+    if failure == "binary":
+        assert "UTF-8" in result.content
+
+
+@pytest.mark.parametrize(("cause", "words"), [(IsADirectoryError(), "is a directory, not a file"), (PermissionError(), "permission denied")])
+def test_a_path_that_cannot_be_written_says_why(monkeypatch, cause, words):
+    from deerflow.agents.middlewares.read_before_write_middleware import ReadBeforeWriteMiddleware
+    from deerflow.sandbox import tools
+
+    request = _make_request("write_file", {"path": "/mnt/user-data/outputs/report", "content": ""})
+    request.runtime.state = {"sandbox": {"sandbox_id": "test"}}
+    monkeypatch.setattr(tools, "ensure_sandbox_initialized", MagicMock(return_value=MagicMock(read_file=MagicMock(side_effect=cause))))
+    monkeypatch.setattr(tools, "ensure_thread_directories_exist", lambda runtime: None)
+    handler = MagicMock()
+
+    result = ReadBeforeWriteMiddleware().wrap_tool_call(request, handler)
+
+    handler.assert_not_called()
+    assert words in result.content and "read the file" not in result.content
+
+
+@pytest.mark.parametrize("explicit_reader", [False, True])
+def test_successful_remote_literal_requires_its_own_mark(monkeypatch, explicit_reader):
+    from deerflow.agents.middlewares.read_before_write_middleware import READ_MARK_KEY, ReadBeforeWriteMiddleware
+    from deerflow.sandbox import tools
+
+    path = "/mnt/user-data/outputs/report.txt"
+    source = "Error: file not found"
+    sandbox = MagicMock(marks_read_failures=True)
+    sandbox.read_file.return_value = source
+    monkeypatch.setattr(tools, "ensure_sandbox_initialized", lambda runtime: sandbox)
+    monkeypatch.setattr(tools, "ensure_thread_directories_exist", lambda runtime: None)
+    middleware = ReadBeforeWriteMiddleware(content_reader=tools.read_current_file_content if explicit_reader else None)
+
+    def call(name, messages=()):
+        request = _make_request(name, {"path": path}, messages)
+        request.runtime.state = {"sandbox": {"sandbox_id": "test"}}
+        request.runtime.tool_call_id = request.tool_call["id"]
+        return request
+
+    read = middleware.wrap_tool_call(call("read_file"), lambda req: tools.read_file_tool.func(req.runtime, path))
+    assert read.additional_kwargs[READ_MARK_KEY] == {"path": path, "hash": _sha(source)}
+    handler = MagicMock(return_value=ToolMessage(content="OK", tool_call_id="call-1", name="write_file"))
+    assert middleware.wrap_tool_call(call("write_file", [read]), handler).content == "OK"
+    sandbox.read_file.return_value = source + " now changed"
+    assert middleware.wrap_tool_call(call("write_file", [read]), handler).status == "error"
+    handler.assert_called_once()
+
+
+def test_unmarked_remote_failure_does_not_stamp_a_later_version(monkeypatch):
+    from deerflow.agents.middlewares.read_before_write_middleware import READ_MARK_KEY, ReadBeforeWriteMiddleware
+    from deerflow.sandbox import tools
+
+    path = "/mnt/user-data/outputs/report.txt"
+    request = _make_request("read_file", {"path": path})
+    request.runtime.state = {"sandbox": {"sandbox_id": "remote"}}
+    request.runtime.tool_call_id = request.tool_call["id"]
+    sandbox = MagicMock()
+    sandbox.read_file.side_effect = ["Error: file not found", "changed"]
+    monkeypatch.setattr(tools, "ensure_sandbox_initialized", lambda runtime: sandbox)
+    monkeypatch.setattr(tools, "ensure_thread_directories_exist", lambda runtime: None)
+    read = ReadBeforeWriteMiddleware().wrap_tool_call(request, lambda req: tools.read_file_tool.func(req.runtime, path))
+    assert read.status == "error"
+    assert read.additional_kwargs["deerflow_tool_meta"]["status"] == "error"
+    assert READ_MARK_KEY not in read.additional_kwargs
+    sandbox.read_file.assert_called_once()
+
+
+@pytest.mark.parametrize("wrap", [True, False])
+def test_even_custom_readers_cannot_waive_a_carried_denial(wrap):
+    from deerflow.sandbox.exceptions import SandboxAuthorizationError
+    from deerflow.sandbox.read_file_contract import SandboxReadFailure, SandboxReadFailureError
+
+    path = "/mnt/user-data/outputs/report.txt"
+    failure = SandboxReadFailure("unavailable", SandboxAuthorizationError())
+    middleware = _middleware({path: SandboxReadFailureError(failure) if wrap else failure})
+    handler = MagicMock()
+    result = middleware.wrap_tool_call(_make_request("write_file", {"path": path, "content": "new"}), handler)
+    handler.assert_not_called()
+    assert result.status == "error"
+    assert "not permitted" in result.content
+
+
+def _gate_custom_provider(monkeypatch, error):
+    """Run a gated creation whose custom provider raises *error* on read."""
+    from deerflow.agents.middlewares.read_before_write_middleware import ReadBeforeWriteMiddleware
+    from deerflow.sandbox import tools
+
+    request = _make_request("write_file", {"path": "/mnt/user-data/outputs/new.txt", "content": "hello"})
+    request.runtime.state = {"sandbox": {"sandbox_id": "test"}}
+    sandbox = MagicMock()
+    sandbox.read_file.side_effect = error
+    monkeypatch.setattr(tools, "ensure_sandbox_initialized", lambda runtime: sandbox)
+    monkeypatch.setattr(tools, "ensure_thread_directories_exist", lambda runtime: None)
+    monkeypatch.setattr(tools, "is_local_sandbox", lambda runtime: False)
+    handler = MagicMock(return_value=ToolMessage(content="OK", tool_call_id="call-1", name="write_file"))
+    result = ReadBeforeWriteMiddleware().wrap_tool_call(request, handler)
+    assert handler.called == (result.content == "OK")
+    return result
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "File not found: /mnt/user-data/outputs/new.txt",
+        "file not found: '/mnt/user-data/outputs/new.txt'",
+        'No such file or directory: "/mnt/user-data/outputs/new.txt"',
+        "[Errno 2] No such file or directory: '/mnt/user-data/outputs/new.txt'",
+        "File does not exist: /mnt/user-data/outputs/new.txt",
+    ],
+)
+def test_a_provider_may_name_the_absent_file_in_its_message(monkeypatch, message):
+    assert _gate_custom_provider(monkeypatch, FileNotFoundError(message)).content == "OK"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        FileNotFoundError("File not found"),
+        FileNotFoundError("File not found: /mnt/user-data/outputs/new.txt.lock"),
+        FileNotFoundError("File not found: /private/mnt/user-data/outputs/new.txt"),
+        FileNotFoundError("File not found: '/mnt/user-data/outputs/new.txt\""),
+        FileNotFoundError("File not found: /etc/client.pem while reading /mnt/user-data/outputs/new.txt"),
+        FileNotFoundError("Socket for reading not found: /mnt/user-data/outputs/new.txt"),
+        FileNotFoundError(2, "File not found: /mnt/user-data/outputs/new.txt"),
+        FileNotFoundError(2, "File not found: /mnt/user-data/outputs/new.txt", "transport-config"),
+        OSError("File not found: /mnt/user-data/outputs/new.txt"),
+    ],
+)
+def test_a_not_found_that_does_not_name_only_this_file_blocks_creation(monkeypatch, error):
+    assert _gate_custom_provider(monkeypatch, error).status == "error"
+
+
+@pytest.mark.parametrize("positional", [True, False])
+@pytest.mark.parametrize("local", [True, False])
+def test_target_absence_allows_creation_after_resolution(monkeypatch, local, positional):
+    from deerflow.agents.middlewares.read_before_write_middleware import ReadBeforeWriteMiddleware
+    from deerflow.sandbox import tools
+
+    path = "/mnt/user-data/outputs/new.txt"
+    resolved = "/local/outputs/new.txt" if local else path
+    request = _make_request("write_file", {"path": path, "content": "hello"})
+    request.runtime.state = {"sandbox": {"sandbox_id": "test"}}
+    sandbox = MagicMock()
+    sandbox.read_file.side_effect = FileNotFoundError(resolved) if positional else FileNotFoundError(2, "missing", resolved)
+    monkeypatch.setattr(tools, "ensure_sandbox_initialized", lambda runtime: sandbox)
+    monkeypatch.setattr(tools, "ensure_thread_directories_exist", lambda runtime: None)
+    monkeypatch.setattr(tools, "is_local_sandbox", lambda runtime: local)
+    monkeypatch.setattr(tools, "_resolve_local_read_path", lambda path, data: resolved)
+    handler = MagicMock(return_value=ToolMessage(content="OK", tool_call_id="call-1", name="write_file"))
+    assert ReadBeforeWriteMiddleware().wrap_tool_call(request, handler).content == "OK"
+    sandbox.read_file.assert_called_once_with(resolved)
+    handler.assert_called_once()

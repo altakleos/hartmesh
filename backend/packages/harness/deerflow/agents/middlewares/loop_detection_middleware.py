@@ -102,6 +102,7 @@ from deerflow.agents.middlewares.audit_context import (
     resolve_audit_recorder,
 )
 from deerflow.agents.middlewares.model_response import is_empty_stop_response
+from deerflow.agents.middlewares.steer_replan_slot import checks_steer_first
 from deerflow.agents.middlewares.tool_call_args import pair_tool_call_results
 from deerflow.agents.middlewares.tool_call_metadata import clone_ai_message_with_tool_calls
 from deerflow.agents.middlewares.tool_result_meta import TOOL_META_KEY
@@ -1508,6 +1509,7 @@ class LoopDetectionMiddleware(AgentMiddleware[LoopDetectionState]):
         return self._apply(state, runtime)
 
     @override
+    @checks_steer_first
     async def aafter_model(self, state: AgentState, runtime: Runtime) -> dict | None:
         return self._apply(state, runtime)
 

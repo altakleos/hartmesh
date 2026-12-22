@@ -7,6 +7,7 @@ which need a live box.
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import logging
 import os
@@ -226,11 +227,8 @@ def test_read_file_supports_optional_line_ranges(monkeypatch: pytest.MonkeyPatch
 
     def _fake_exec(*argv: str):
         calls.append(argv)
-        return types.SimpleNamespace(
-            exit_code=0,
-            stdout="line 1\nline 2\nline 3\nline 4\nline 5",
-            stderr="",
-        )
+        payload = base64.encodebytes(b"line 1\nline 2\nline 3\nline 4\nline 5").decode("ascii")
+        return types.SimpleNamespace(exit_code=0, stdout=payload + argv[-1] + ":base64", stderr="")
 
     monkeypatch.setattr(box, "_exec", _fake_exec)
 
@@ -243,7 +241,73 @@ def test_read_file_supports_optional_line_ranges(monkeypatch: pytest.MonkeyPatch
     assert box.read_file("/mnt/user-data/workspace/range.txt", start_line=99) == ""
     assert box.read_file("/mnt/user-data/workspace/range.txt", start_line=-1) == "line 1\nline 2\nline 3\nline 4\nline 5"
     assert box.read_file("/mnt/user-data/workspace/range.txt", end_line=-1) == ""
-    assert all(call == ("cat", "--", "/mnt/user-data/workspace/range.txt") for call in calls)
+    assert all("base64" in call[2] and call[-2] == "/mnt/user-data/workspace/range.txt" for call in calls)
+
+
+@pytest.mark.parametrize("failure", ["partial", "invalid", "unknown-status", "missing-command"])
+def test_incomplete_read_never_reports_content_or_absence(failure):
+    from deerflow.sandbox.read_file_contract import SandboxReadFailure
+
+    class FailedBox(_FakeBox):
+        async def exec(self, *argv, **_kwargs):
+            if failure == "missing-command":
+                raise FileNotFoundError("sh")
+            data = "QUJD" if failure == "partial" else "A!==" + argv[-1] + ":base64"
+            if failure == "unknown-status":
+                data = argv[-1] + ":missing"
+            return types.SimpleNamespace(exit_code=None if failure == "unknown-status" else 0, stdout=data, stderr="")
+
+    result = BoxliteBox("box-id", box=FailedBox(), run=_fake_run).read_file("/mnt/user-data/workspace/report.txt")
+    assert isinstance(result, SandboxReadFailure)
+    assert not result.missing
+
+
+@pytest.mark.skipif(os.name != "posix", reason="runs the sandbox shell command")
+@pytest.mark.parametrize("with_base64", [True, False])
+def test_reads_and_missing_probe_use_the_actual_box_command(tmp_path, with_base64):
+    from deerflow.sandbox.read_file_contract import SandboxReadFailure
+
+    # Keep the SimpleBox stdout decoder, even for invalid UTF-8. Run only the
+    # actual read command, with a private PATH to model minimal images.
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    for name in ["cat", "sh", "find"] + (["base64"] if with_base64 else []):
+        (commands / name).symlink_to(shutil.which(name))
+
+    class ShellBox(_FakeBox):
+        async def exec(self, *argv, **_kwargs):
+            result = subprocess.run(argv, capture_output=True, env={"PATH": str(commands)}, check=False)
+            return types.SimpleNamespace(exit_code=result.returncode, stdout=result.stdout.decode(errors="replace"), stderr=result.stderr.decode(errors="replace"))
+
+    box = BoxliteBox("box-id", box=ShellBox(), run=_fake_run)
+    path = tmp_path / "Permission denied ' [xx] $x.log"
+    path.write_bytes("省份,城市\n".encode("gbk"))
+    with pytest.raises(UnicodeDecodeError):
+        box.read_file(str(path))
+    path.write_bytes(b"Error: log\r\nline 2\n" * 40)
+    assert box.read_file(str(path)) == path.read_bytes().decode()
+    assert box.read_file(str(path), start_line=2, end_line=2) == "line 2"
+    path.write_bytes("literal \ufffd".encode())
+    if with_base64:
+        assert box.read_file(str(path)) == "literal \ufffd"
+    else:
+        with pytest.raises(UnicodeDecodeError):
+            box.read_file(str(path))
+
+    path.unlink()
+    for missing in (path, path / "missing" / "new.txt"):
+        result = box.read_file(str(missing))
+        assert isinstance(result, SandboxReadFailure)
+        assert result.missing
+    path.symlink_to(tmp_path / "unavailable")
+    for existing in (path, tmp_path):
+        result = box.read_file(str(existing))
+        assert isinstance(result, SandboxReadFailure)
+        assert not result.missing
+    (commands / "find").unlink()
+    result = box.read_file(str(tmp_path / "other"))
+    assert isinstance(result, SandboxReadFailure)
+    assert not result.missing
 
 
 def test_grep_always_prints_filename_for_single_file_paths() -> None:

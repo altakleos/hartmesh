@@ -20,6 +20,7 @@ from deerflow.skills.permissions import make_skill_written_path_sandbox_readable
 from deerflow.skills.storage.skill_storage import SKILL_MD_FILE, SkillStorage, walk_skill_directories
 from deerflow.skills.types import SkillCategory
 from deerflow.utils.atomic_write import cleanup_failed_atomic_write
+from deerflow.utils.host_paths import extended_length_path
 
 logger = logging.getLogger(__name__)
 
@@ -83,11 +84,11 @@ class LocalSkillStorage(SkillStorage):
         return (self._host_root / SkillCategory.PUBLIC.value / normalized_name / SKILL_MD_FILE).exists()
 
     def _iter_skill_files(self) -> Iterable[tuple[SkillCategory, Path, Path]]:
-        if not self._host_root.exists():
+        if not extended_length_path(self._host_root).exists():
             return
         for category in SkillCategory:
             category_path = self._host_root / category.value
-            if not category_path.exists() or not category_path.is_dir():
+            if not extended_length_path(category_path).is_dir():
                 continue
             for current_root, dir_names, file_names in walk_skill_directories(category_path):
                 dir_names[:] = sorted(name for name in dir_names if not name.startswith("."))

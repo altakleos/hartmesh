@@ -156,6 +156,10 @@ return to the bottom with `PageDown`.
 semantics as elsewhere in DeerFlow). `/model` and `/threads` open modal pickers, which
 show thread titles and model names exactly as written, square brackets included.
 
+`/memory` shows the current user's stored fact count and saved top-of-mind summary.
+A missing or empty summary appears as `—`. If the read fails, the command reports
+the error and you can run it again.
+
 `/clear` removes the current transcript rows from the terminal display only; it keeps the active thread and persisted conversation intact. During an active run, `/new` and `/clear` ask you to wait for the run to finish instead of resetting in-flight display state.
 
 `/resume <id-or-title>` switches conversations, while `/resume` without an argument

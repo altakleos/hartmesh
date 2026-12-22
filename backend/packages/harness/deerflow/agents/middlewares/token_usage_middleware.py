@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from langchain.agents import AgentState
 from langchain.agents.middleware import AgentMiddleware
@@ -13,6 +13,10 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.runtime import Runtime
 
 from deerflow.subagents.status_contract import SUBAGENT_TOKEN_USAGE_KEY, normalize_token_usage
+from deerflow.utils.messages import is_delivered_run_input
+
+if TYPE_CHECKING:
+    from deerflow.runtime.runs.input_control import DeferredSubagentUsage
 
 logger = logging.getLogger(__name__)
 
@@ -291,7 +295,7 @@ def _add_subagent_usage(message: AIMessage, usage: dict[str, int]) -> AIMessage:
     return message.model_copy(update={"usage_metadata": merged})
 
 
-def attribute_deferred_subagent_usage(messages: list[Any], deferred: list[tuple[str, dict[str, int]]]) -> list[AIMessage]:
+def attribute_deferred_subagent_usage(messages: list[Any], deferred: list[DeferredSubagentUsage]) -> list[AIMessage]:
     """Return AIMessage copies carrying usage of subagents that outlived their ToolMessage.
 
     A steered task's pending ToolMessage is no longer next to the latest
@@ -300,13 +304,17 @@ def attribute_deferred_subagent_usage(messages: list[Any], deferred: list[tuple[
     """
     updates: dict[int, AIMessage] = {}
     indexes = [idx for idx in range(len(messages) - 1, -1, -1) if isinstance(messages[idx], AIMessage)]
-    for tool_call_id, usage in deferred:
-        # Compaction can drop the dispatch, so fall back to the newest AIMessage.
-        target = next((idx for idx in indexes if _has_tool_call(messages[idx], tool_call_id)), indexes[0] if indexes else None)
+    fallback = indexes[0] if indexes else None
+    for entry in deferred:
+        # A provider can reuse a call ID while the first task is still running.
+        if entry.dispatch_message_id is not None:
+            target = next((idx for idx in indexes if messages[idx].id == entry.dispatch_message_id), fallback)
+        else:
+            target = next((idx for idx in indexes if _has_tool_call(messages[idx], entry.tool_call_id)), fallback)
         if target is None:
-            logger.warning("Token budget missed subagent usage for %s: no AIMessage to charge", tool_call_id)
+            logger.warning("Token budget missed subagent usage for %s: no AIMessage to charge", entry.tool_call_id)
             continue
-        updates[target] = _add_subagent_usage(updates.get(target, messages[target]), usage)
+        updates[target] = _add_subagent_usage(updates.get(target, messages[target]), entry.usage)
     return [updates[idx] for idx in sorted(updates)]
 
 
@@ -318,11 +326,15 @@ def _attribute_completed_subagent_usage(messages: list[Any]) -> dict[int, AIMess
     # Walk backward through consecutive ToolMessages before the new AIMessage
     # so that multiple concurrent task tool calls all get their subagent tokens
     # written back to the same dispatch message (merging into one update).
+    # Input delivered to the running Run sits between them and the reply.
     state_updates: dict[int, AIMessage | ToolMessage] = {}
     if len(messages) >= 2:
         idx = len(messages) - 2
         while idx >= 0:
             tool_msg = messages[idx]
+            if is_delivered_run_input(tool_msg):
+                idx -= 1
+                continue
             if not isinstance(tool_msg, ToolMessage) or not tool_msg.tool_call_id:
                 break
 
@@ -348,6 +360,12 @@ def _attribute_completed_subagent_usage(messages: list[Any]) -> dict[int, AIMess
             idx -= 1
 
     return state_updates
+
+
+def completed_subagent_usage_messages(messages: list[Any]) -> list[AIMessage | ToolMessage]:
+    """Return the message updates that charge finished subagents to their dispatch, in order."""
+    updates = _attribute_completed_subagent_usage(messages)
+    return [updates[idx] for idx in sorted(updates)]
 
 
 class TokenUsageMiddleware(AgentMiddleware):
@@ -409,8 +427,8 @@ class CompletedSubagentUsageMiddleware(AgentMiddleware):
     """Backfill completed subagent usage before the lead budget checks it."""
 
     def _apply(self, state: AgentState) -> dict | None:
-        state_updates = _attribute_completed_subagent_usage(state.get("messages", []))
-        return {"messages": [state_updates[idx] for idx in sorted(state_updates)]} if state_updates else None
+        updates = completed_subagent_usage_messages(state.get("messages", []))
+        return {"messages": updates} if updates else None
 
     @override
     def after_model(self, state: AgentState, runtime: Runtime) -> dict | None:

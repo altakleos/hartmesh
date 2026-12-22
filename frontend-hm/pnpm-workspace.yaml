@@ -1,4 +1,6 @@
 packages: []
+overrides:
+  "cross-spawn@>=7.0.0 <7.1.1": 7.1.1
 allowBuilds:
   esbuild: set this to true or false
   sharp: set this to true or false

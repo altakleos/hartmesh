@@ -20,6 +20,7 @@ import errno
 import logging
 import posixpath
 import re
+import secrets
 import shlex
 import threading
 from typing import TYPE_CHECKING, TypeVar
@@ -28,7 +29,8 @@ from deerflow.config.paths import VIRTUAL_PATH_PREFIX
 from deerflow.sandbox.download import DEFAULT_DOWNLOAD_LIMIT as _MAX_DOWNLOAD_SIZE
 from deerflow.sandbox.download import download_limit
 from deerflow.sandbox.exceptions import SandboxFileError
-from deerflow.sandbox.read_file_contract import SandboxReadFailure, split_file_lines
+from deerflow.sandbox.read_file_contract import SandboxReadFailure, slice_file_lines
+from deerflow.sandbox.remote_absence import CONFIRM_ABSENT_SCRIPT
 from deerflow.sandbox.remote_list_dir import parse_remote_list_dir_output, remote_list_dir_command
 from deerflow.sandbox.remote_search import parse_remote_search_output, remote_search_command
 from deerflow.sandbox.sandbox import Sandbox, _validate_extra_env
@@ -49,6 +51,27 @@ T = TypeVar("T")
 _B64_CHUNK = 60000
 
 
+_B64_WHITESPACE = str.maketrans("", "", " \t\r\n")
+
+# SimpleBox decodes stdout with replacement and can return partial output
+# after a stream failure. Preserve bytes and require the final per-call token
+# even for empty files. Paths and tokens are distinct argv entries.
+_READ_SCRIPT = (
+    """
+if test -f "$1"; then
+    if command -v base64 >/dev/null; then
+        base64 < "$1" && printf '%s:base64' "$2"
+    else
+        cat < "$1" && printf '%s:cat' "$2"
+    fi
+    exit $?
+fi
+
+"""
+    + CONFIRM_ABSENT_SCRIPT
+)
+
+
 class BoxliteBox(Sandbox):
     """Adapter that delegates to a running BoxLite ``SimpleBox``.
 
@@ -65,6 +88,7 @@ class BoxliteBox(Sandbox):
     #: Every call is a fresh ``sh -lc`` exec in the box — no shell state
     #: survives into the next command.
     persistent_shell_sessions = False
+    marks_read_failures = True
     artifact_root = "/mnt/user-data"
 
     TERMINAL_ERROR_MARKERS = (
@@ -232,22 +256,35 @@ class BoxliteBox(Sandbox):
         end_line: int | None = None,
     ) -> str:
         resolved = self._resolve_path(path)
+        token = secrets.token_hex(16)
         try:
-            r = self._exec("cat", "--", resolved)
+            result = self._exec("sh", "-c", _READ_SCRIPT, "read", resolved, token)
         except Exception as e:
-            logger.error("read_file %s failed: %s", resolved, e)
+            # An ENOENT here could mean the shell executable is unavailable.
+            logger.error("BoxLite file read failed (%s)", type(e).__name__)
             return SandboxReadFailure(f"Error: {e}", e)
-        if r.exit_code not in (0, None):
-            return SandboxReadFailure(f"Error: {(r.stderr or '').strip() or 'cannot read file'}", SandboxFileError("File read returned a nonzero exit status", path=resolved, operation="read"))
-        content = r.stdout or ""
+        if result.exit_code != 0:
+            return SandboxReadFailure(f"Error: {(result.stderr or '').strip() or 'cannot read file'}", SandboxFileError("File read failed", path=resolved, operation="read"))
+        body, marker, mode = (result.stdout or "").rpartition(token + ":")
+        if marker and mode == "missing" and not body:
+            return SandboxReadFailure(f"Error: file not found: {resolved}", FileNotFoundError(resolved), missing=True)
+        if marker and mode == "base64":
+            try:
+                data = base64.b64decode(body.translate(_B64_WHITESPACE), validate=True)
+            except ValueError as exc:
+                return SandboxReadFailure("Error: invalid base64 file transfer", exc)
+            content = data.decode("utf-8")
+        elif marker and mode == "cat":
+            if "\ufffd" in body:
+                # Without base64 the SDK cannot distinguish corrupt input from
+                # a literal replacement character. Do not write it back.
+                raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "cannot confirm UTF-8 without base64")
+            content = body
+        else:
+            return SandboxReadFailure("Error: incomplete file transfer", SandboxFileError("Incomplete file transfer", path=resolved, operation="read"))
         if start_line is None and end_line is None:
             return content
-        lines = split_file_lines(content)
-        # Clamp like LocalSandbox.read_file: a negative start would otherwise
-        # wrap around through Python's negative-index slicing.
-        start = max(start_line or 1, 1)
-        end = max(end_line, 0) if end_line is not None else len(lines)
-        return "\n".join(lines[start - 1 : end])
+        return slice_file_lines(content, start_line, end_line)
 
     def write_file(self, path: str, content: str, append: bool = False) -> None:
         self._write_bytes(self._resolve_path(path), content.encode("utf-8"), append=append)

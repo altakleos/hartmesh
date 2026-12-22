@@ -24,6 +24,8 @@ on:
     paths:
       - "docker/sandbox/**"
       - "backend/packages/harness/deerflow/community/aio_sandbox/**"
+      - "backend/packages/harness/deerflow/sandbox/remote_absence.py"
+      - "backend/tests/_aio_new_file_contract.py"
       - "backend/tests/test_aio_sandbox_local_backend.py"
       - "skills/public/data-analysis/**"
       - "skills/public/business-report/**"

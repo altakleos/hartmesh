@@ -922,6 +922,11 @@ fences, including unclosed fences, in complete and streamed replies.
 
    This launches an interactive wizard that guides you through choosing an LLM provider, optional web search, and execution/safety preferences such as sandbox mode, bash access, and file-write tools. It generates a minimal `config.yaml` and writes your keys to `.env`. Takes about 2 minutes.
 
+   Both MiniMax presets preserve reasoning across tool calls and keep indentation
+   in ordinary replies. If an older wizard generated your MiniMax profile with
+   `langchain_openai:ChatOpenAI`, set its `use` field in `config.yaml` to
+   `deerflow.models.patched_minimax:PatchedChatMiniMax` to enable this behavior.
+
    The wizard also lets you configure an optional web search provider, or skip it for now.
 
    Operators can also configure DeepSeek server-side web search in
@@ -4261,6 +4266,10 @@ Rebuild with `make up` after changing the managed extension set. See
 
 Follow-up questions above the chat composer use your selected interface language unless you explicitly ask for another response language.
 
+You can send bracketed text such as `[topic]` or `[source]` in a chat message.
+If a line matches a known unfinished suggestion, the composer asks you to
+replace the placeholder before sending.
+
 Gateway-generated follow-up suggestions now normalize both plain-string model output and block/list-style rich content before parsing the JSON array response, so provider-specific content wrappers do not silently drop suggestions. Follow-up suggestions and input polishing skip content blocks with non-string types, preserving the surrounding text instead of failing the request
 
 Visible-content detection (`has_visible_content`, shared by the empty-response, terminal-response and model-length middlewares) and the subagent dispatch snapshot (`ParentContextSnapshot.from_state`) probe content-block types by equality rather than set membership, so a provider-emitted block with an unhashable type such as `type: []` degrades to a skipped block — keeping the surrounding history — instead of raising TypeError out of the middleware chain
@@ -4473,6 +4482,7 @@ Manual compaction also returns HTTP 409 when execution is pending or the checkpo
 The chat header also shows a context-window gauge when the selected model has a positive `context_window` configured. It estimates the latest materialized checkpoint's message tokens and keeps the previous same-thread percentage visible while data refetches, independently of the cumulative token-usage setting.
 
 When `token_budget.enabled` and `token_usage.enabled` are both enabled, each lead-agent run budget includes completed subagent usage, including the final batch. Hidden goal continuations share the budget; a new user run starts fresh.
+If a subagent finishes after Steer, the original dispatch step receives its usage once. If context compaction removed that step, the latest assistant step carries the usage for the run budget.
 The token budget counts separate accepted model calls even when their response message IDs repeat, without double-counting repeated observations or later subagent-usage increments.
 
 ### Sub-Agents
@@ -5024,6 +5034,8 @@ DeerFlow doesn't just *talk* about doing things. It has its own computer.
 Each task gets its own execution environment with a full filesystem view — skills, workspace, uploads, outputs. The agent reads, writes, and edits files. It can view images and, when configured safely, execute shell commands.
 
 The read-before-write gate ties each read mark to that `read_file` call's result, including custom tools returning multi-message `Command` updates. An unrelated result cannot authorize a write after a failed read or hide a successful read.
+
+The default gate blocks writes, including appends, if it cannot verify the current file as UTF-8 text. It allows a new file only when the sandbox confirms that the path is missing. A failed read cannot supply text for `str_replace`. Files that literally begin with `Error:` remain editable on the built-in providers after a successful read.
 
 Deeply nested JSON returned by tools, including `read_file`, keeps its original content when result analysis reaches the JSON parser's depth limit. Explicit tool failures remain errors with an unknown category when depth prevents analysis.
 Tool-call arguments and clarification options nested past the JSON parser's recursion limit are treated as unusable opaque values instead of aborting the run.

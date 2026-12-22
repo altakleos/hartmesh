@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from support.ci_paths import trigger_paths
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = BACKEND_ROOT.parent
@@ -457,6 +458,17 @@ def test_blocking_io_logs_are_uploaded_even_when_a_job_hangs_or_is_cancelled() -
     assert logs["with"]["name"] == "strict-io-logs-${{ matrix.shard }}-${{ github.run_attempt }}"
 
 
+def test_windows_workflow_selects_long_skill_path_changes() -> None:
+    paths = trigger_paths("backend-windows-live-policy.yml", "pull_request")
+    assert {
+        "backend/packages/harness/deerflow/config/runtime_paths.py",
+        "backend/packages/harness/deerflow/skills/**",
+        "backend/packages/harness/deerflow/utils/host_paths.py",
+        "backend/tests/test_runtime_paths.py",
+        "backend/tests/test_skill_projection.py",
+    } <= set(paths)
+
+
 def test_windows_workflow_collects_all_five_policy_checks() -> None:
     """Execute CI's selection so missing cases or accidental make tests fail."""
     import shlex
@@ -464,6 +476,9 @@ def test_windows_workflow_collects_all_five_policy_checks() -> None:
     import yaml
 
     workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "backend-windows-live-policy.yml").read_text(encoding="utf-8"))
+    events = workflow.get("on", workflow.get(True))
+    assert set(events) == {"workflow_call", "workflow_dispatch", "schedule"}
+    assert events["schedule"] == [{"cron": "17 6 * * 1"}]
     job = workflow["jobs"]["windows-live-policy"]
     assert job["runs-on"] == "windows-latest"
     assert workflow["permissions"] == {"contents": "read"}
@@ -492,3 +507,11 @@ def test_windows_workflow_collects_all_five_policy_checks() -> None:
         "tests/test_client_live_policy.py::test_ci_blocks_live_collection_even_with_opt_in",
         "tests/test_client_live_policy.py::test_opt_in_without_config_reports_missing_config",
     }, output
+    long_path_checks = {
+        "tests/test_skill_projection.py::test_thread_projection_handles_long_paths",
+        "tests/test_skill_projection.py::test_catalog_handles_long_paths",
+        "tests/test_skill_projection.py::test_owner_projection_honors_long_path_state",
+        "tests/test_runtime_paths.py::test_long_skill_root_retains_canonical_drive_or_share",
+    }
+    assert long_path_checks <= set(command)
+    assert long_path_checks <= {line.partition("[")[0] for line in output.splitlines()}, output

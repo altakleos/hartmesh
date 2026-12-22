@@ -290,3 +290,10 @@ def is_real_user_message(message: object) -> bool:
     if message.additional_kwargs.get("hide_from_ui"):
         return False
     return True
+
+
+def is_delivered_run_input(message: Any) -> bool:
+    """Whether a running Run received this message between two model calls: a steer or a late subtask result."""
+    if not isinstance(message, HumanMessage):
+        return False
+    return message.name == SUBAGENT_RESULT_MESSAGE_NAME or bool((message.additional_kwargs or {}).get("run_input_id"))

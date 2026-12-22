@@ -141,6 +141,39 @@ async def test_input_admission_and_close_never_silently_drop_an_accepted_message
 
 
 @pytest.mark.asyncio
+async def test_only_owner_closes_inline_steer_at_user_choice(input_store):
+    inputs = RunInputs(input_store, "run", USER_ID, "worker")
+    await inputs.submit("waiting", "Use the later file", "steer")
+    await inputs.submit("next", "Write a separate summary", "queue")
+    with pytest.raises(InputConflict):
+        await RunInputs(input_store, "run", USER_ID, "other-worker").close_at_user_choice()
+    assert not (await inputs.read())["closed"]
+    submitted, closed = await asyncio.gather(inputs.submit("racing", "A correction", "steer"), inputs.close_at_user_choice(), return_exceptions=True)
+    state = await inputs.read()
+    assert closed is None and state["closed"]
+    statuses = {item["id"]: item["status"] for item in state["items"]}
+    assert statuses["waiting"] == "not_applied" and statuses["next"] == "pending"
+    if isinstance(submitted, InputConflict):
+        assert "racing" not in statuses
+    else:
+        assert submitted["id"] == "racing" and statuses["racing"] == "not_applied"
+
+
+@pytest.mark.asyncio
+async def test_user_choice_keeps_the_steer_the_model_already_read(input_store):
+    inputs = RunInputs(input_store, "run", USER_ID, "worker")
+    for request_id in ("read", "late"):
+        await inputs.submit(request_id, "Use the later file", "steer")
+    await inputs.claim_steer(["read"])
+    await inputs.close_at_user_choice({"read"})
+    assert {item["id"]: item["status"] for item in (await inputs.read())["items"]} == {"read": "applying", "late": "not_applied"}
+    # The checkpoint that holds the text can still confirm it.
+    await inputs.acknowledge(["read"])
+    state = await inputs.read()
+    assert state["closed"] and state["items"][0]["status"] == "applied"
+
+
+@pytest.mark.asyncio
 async def test_inputs_require_original_owner_and_live_worker(input_store):
     with pytest.raises(InputConflict):
         await RunInputs(input_store, "run", "bob", "worker").submit("x", "hello", "steer")

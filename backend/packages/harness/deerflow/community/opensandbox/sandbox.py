@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from deerflow.config.paths import VIRTUAL_PATH_PREFIX
 from deerflow.sandbox.download import DEFAULT_DOWNLOAD_LIMIT as _MAX_DOWNLOAD_SIZE
 from deerflow.sandbox.download import download_limit, read_download_stream
-from deerflow.sandbox.read_file_contract import SandboxReadFailure, split_file_lines
+from deerflow.sandbox.read_file_contract import SandboxReadFailure, missing_file_matches_path, slice_file_lines
 from deerflow.sandbox.remote_list_dir import parse_remote_list_dir_output, remote_list_dir_command
 from deerflow.sandbox.remote_search import parse_remote_search_output, remote_search_command
 from deerflow.sandbox.sandbox import Sandbox, _validate_extra_env
@@ -55,11 +55,13 @@ def _is_terminal_failure(error: BaseException, *, api_not_found_is_terminal: boo
     return False
 
 
-def _is_not_found(error: BaseException) -> bool:
-    for item in _exception_chain(error):
-        if isinstance(item, FileNotFoundError) or getattr(item, "status_code", None) == 404:
-            return True
-    return False
+class _MissingFile(FileNotFoundError):
+    """Only an answer from the file operation, never from renewal."""
+
+
+def _is_not_found(error: BaseException, path: str) -> bool:
+    # A nested status can belong to the transport behind a denial or timeout.
+    return missing_file_matches_path(error, path) or getattr(error, "status_code", None) == 404
 
 
 def _join_event_text(chunks) -> str:
@@ -119,6 +121,7 @@ class OpenSandboxSandbox(Sandbox):
     #: Every call is a fresh ``run_command`` execution — no shell state
     #: survives into the next command.
     persistent_shell_sessions = False
+    marks_read_failures = True
     artifact_root = "/mnt/user-data"
 
     def __init__(
@@ -237,21 +240,20 @@ class OpenSandboxSandbox(Sandbox):
             with self._state_lock:
                 if self._closed:
                     raise RuntimeError("sandbox has been closed")
+            renewing = self._sandbox_timeout is not None
+            file_operation_started = False
             try:
-                if self._sandbox_timeout is not None:
+                if renewing:
                     self._sandbox.renew(self._sandbox_timeout)
+                    renewing = False
+                files = self._sandbox.files
+                file_operation_started = True
+                return operation(files)
             except Exception as exc:
                 failure = exc
-                renewal_failed = True
-            else:
-                try:
-                    return operation(self._sandbox.files)
-                except Exception as exc:
-                    failure = exc
-                    renewal_failed = False
-        self._note_failure(failure, api_not_found_is_terminal=renewal_failed)
-        if missing_path is not None and not renewal_failed and _is_not_found(failure):
-            raise FileNotFoundError(f"File not found: {missing_path}") from failure
+        self._note_failure(failure, api_not_found_is_terminal=renewing)
+        if file_operation_started and missing_path is not None and _is_not_found(failure, missing_path):
+            raise _MissingFile(f"File not found: {missing_path}") from failure
         raise failure
 
     @staticmethod
@@ -303,24 +305,17 @@ class OpenSandboxSandbox(Sandbox):
     def read_file(self, path: str, start_line: int | None = None, end_line: int | None = None) -> str:
         resolved = self._resolve_path(path)
         try:
-            content = self._file_op(lambda files: files.read_file(resolved), missing_path=path)
-        except FileNotFoundError as exc:
-            # Same contract as LocalSandbox: callers tell "missing" from "unreadable" by the exception type
-            # (read_file reports not_found, the read-before-write gate lets write_file create the file).
-            # A missing file is an expected answer, not an error to log.
-            logger.debug("OpenSandbox file %s not found: %s", resolved, exc.__cause__)
+            data = self._file_op(lambda files: files.read_bytes(resolved), missing_path=resolved)
+        except _MissingFile:
+            logger.debug("OpenSandbox file %s not found", resolved)
             raise
         except Exception as exc:
-            logger.error("Failed to read OpenSandbox file %s: %s", resolved, exc)
+            logger.error("Failed to read OpenSandbox file (%s)", type(exc).__name__)
             return SandboxReadFailure(f"Error: {exc}", exc)
+        content = data.decode("utf-8")
         if start_line is None and end_line is None:
-            return content or ""
-        lines = split_file_lines(content or "")
-        # Clamp like LocalSandbox.read_file: a negative start would otherwise
-        # wrap around through Python's negative-index slicing.
-        start = max(start_line or 1, 1)
-        end = max(end_line, 0) if end_line is not None else len(lines)
-        return "\n".join(lines[start - 1 : end])
+            return content
+        return slice_file_lines(content, start_line, end_line)
 
     def write_file(self, path: str, content: str, append: bool = False) -> None:
         resolved = self._resolve_path(path)
@@ -329,8 +324,8 @@ class OpenSandboxSandbox(Sandbox):
             return
         with self._append_lock:
             try:
-                previous = self._file_op(lambda files: files.read_bytes(resolved), missing_path=path)
-            except FileNotFoundError:
+                previous = self._file_op(lambda files: files.read_bytes(resolved), missing_path=resolved)
+            except _MissingFile:
                 previous = b""
             data = previous + content.encode("utf-8")
             self._file_op(lambda files: files.write_file(resolved, data, mode=644))

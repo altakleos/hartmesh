@@ -86,9 +86,9 @@ def _sync_content_tool_call_blocks(content: Any, retained_calls: list[dict[str, 
     changed = False
     for block, is_tool_call_block, call_id in entries:
         if not is_tool_call_block:
-            # LangChain merges a streamed Chat call into the text block that
+            # LangChain merges a streamed Chat call into the block of words that
             # shares its index. Keep the words, drop the call.
-            if isinstance(block, dict) and block.get("type") == "text" and "args" in block and block.get("id") not in retained_ids:
+            if isinstance(block, dict) and block.get("type") in ("text", "reasoning") and "args" in block and block.get("id") not in retained_ids:
                 block = {key: value for key, value in block.items() if key not in ("args", "id", "name")}
                 changed = True
             synced.append(block)

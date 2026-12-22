@@ -13,11 +13,15 @@ consumer.
 import asyncio
 import inspect
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import anyio
 import pytest
 
-from app.gateway.services import sse_consumer
+from app.gateway import services
+from app.gateway.authz import AuthContext, Permissions
+from app.gateway.run_models import RunCreateRequest
+from app.gateway.services import RunStart, sse_consumer
 from deerflow.runtime import END_SENTINEL, HEARTBEAT_SENTINEL, DisconnectMode, RunRecord, RunStatus
 
 
@@ -300,3 +304,98 @@ def test_join_routes_wire_sse_consumer_as_observers():
     thread_runs_source = inspect.getsource(thread_runs)
     # join_run + the shared existing-run stream implementation
     assert thread_runs_source.count("sse_consumer(bridge, record, request, run_mgr, apply_on_disconnect=False)") == 2
+
+
+def _stream_request(manager, *, can_cancel=True, method="POST"):
+    user = SimpleNamespace(id="viewer", system_role="user")
+    permissions = [Permissions.RUNS_CREATE, Permissions.RUNS_READ]
+    if can_cancel:
+        permissions.append(Permissions.RUNS_CANCEL)
+    request = _request()
+    request.method = method
+    request.state = SimpleNamespace(user=user, auth_source="session", auth=AuthContext(user=user, permissions=permissions))
+    store = SimpleNamespace(check_access=AsyncMock(return_value=True))
+    request.app = SimpleNamespace(state=SimpleNamespace(run_manager=manager, stream_bridge=_StubBridge(), thread_store=store))
+    return request
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("retry_first", [True, False])
+async def test_same_key_stream_retry_never_cancels_the_original_run(monkeypatch, retry_first):
+    from app.gateway.routers import thread_runs
+
+    manager = _CancelRecorder()
+    record = _running_record()
+    start = AsyncMock(side_effect=[RunStart(record, created=True, reused=False), RunStart(record, created=False, reused=True)])
+    monkeypatch.setattr(services, "_start_run", start)
+    creator = await thread_runs.stream_run("t1", RunCreateRequest(), _stream_request(manager), idempotency_key="retry")
+    # Same-worker retries set this on the creator's record before either stream closes.
+    record.idempotency_reused = True
+    retry = await thread_runs.stream_run("t1", RunCreateRequest(), _stream_request(manager), idempotency_key="retry")
+    await anext(creator.body_iterator)
+    await anext(retry.body_iterator)
+    first, second = (retry, creator) if retry_first else (creator, retry)
+    try:
+        await first.body_iterator.aclose()
+        assert manager.cancelled == ([] if retry_first else [record.run_id])
+    finally:
+        await second.body_iterator.aclose()
+    assert manager.cancelled == [record.run_id]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("reused", "event"), [(False, "end"), (True, "gap")])
+async def test_stream_missing_history_uses_per_request_reuse(monkeypatch, reused, event):
+    """An overlapping retry can set the shared flag before the creator gets its response."""
+    from app.gateway.routers import thread_runs
+
+    record = _running_record()
+    record.status = RunStatus.success
+    record.idempotency_reused = True
+    monkeypatch.setattr(services, "_start_run", AsyncMock(return_value=RunStart(record, created=not reused, reused=reused)))
+    request = _stream_request(_CancelRecorder())
+    request.app.state.stream_bridge = SimpleNamespace(stream_exists=AsyncMock(return_value=False))
+    response = await thread_runs.stream_run(record.thread_id, RunCreateRequest(), request, idempotency_key="retry")
+    frames = [frame async for frame in response.body_iterator]
+    assert len(frames) == 1
+    assert frames[0].startswith(f"event: {event}\n")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("thread_scoped", [True, False], ids=["thread", "stateless"])
+@pytest.mark.parametrize(("created", "can_cancel"), [(True, True), (True, False), (False, True)])
+async def test_stream_disconnect_requires_creation_and_cancel_permission(monkeypatch, thread_scoped, created, can_cancel):
+    """Exercise the route contract independently of which admissions the host enables."""
+    from app.gateway.routers import runs, thread_runs
+
+    manager = _CancelRecorder()
+    record = _running_record()
+    monkeypatch.setattr(services, "_start_run", AsyncMock(return_value=RunStart(record, created=created, reused=False)))
+    request = _stream_request(manager, can_cancel=can_cancel)
+    body = RunCreateRequest(config={"configurable": {"thread_id": record.thread_id}})
+    if thread_scoped:
+        response = await thread_runs.stream_run(record.thread_id, body, request)
+    else:
+        response = await runs.stateless_stream(body, request)
+    await _drive_disconnect(response.body_iterator)
+    assert manager.cancelled == ([record.run_id] if created and can_cancel else [])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("route", ["join", "get_stream", "post_stream"])
+async def test_existing_run_routes_never_cancel_on_disconnect(route):
+    """A caller with runs:cancel can still observe without stopping the run."""
+    from app.gateway.routers import thread_runs
+
+    record = _running_record()
+    record.user_id = "viewer"
+    manager = SimpleNamespace(get=AsyncMock(return_value=record), cancel=AsyncMock())
+    request = _stream_request(manager, method="POST" if route == "post_stream" else "GET")
+    if route == "join":
+        response = await thread_runs.join_run(record.thread_id, record.run_id, request)
+    elif route == "get_stream":
+        response = await thread_runs.join_existing_run_stream(record.thread_id, record.run_id, request)
+    else:
+        response = await thread_runs.stream_existing_run(record.thread_id, record.run_id, request, action=None, wait=0)
+    await _drive_disconnect(response.body_iterator)
+    manager.cancel.assert_not_awaited()

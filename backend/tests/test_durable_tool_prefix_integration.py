@@ -127,8 +127,12 @@ def test_first_result_preserves_both_system_contracts_and_signed_thinking(lead_g
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("steer", [False, True], ids=["completed", "finished-after-steer"])
-async def test_durable_delegation_usage_is_charged_once_to_original_dispatch(lead_graph, steer):
+@pytest.mark.parametrize(
+    ("steer", "follow_up_id"),
+    [(False, "review"), (True, "review"), (True, "child")],
+    ids=["completed", "finished-after-steer", "finished-after-steer-with-reused-id"],
+)
+async def test_durable_delegation_usage_is_charged_once_to_original_dispatch(lead_graph, steer, follow_up_id):
     store = MemoryRunStore()
     await store.put("run", thread_id="thread", user_id="owner", status="running", owner_worker_id="worker")
     inputs = RunInputs(store, "run", "owner", "worker")
@@ -155,7 +159,7 @@ async def test_durable_delegation_usage_is_charged_once_to_original_dispatch(lea
     lead_usage = {"input_tokens": 7, "output_tokens": 3, "total_tokens": 10}
     replies = [AIMessage(id="dispatch", content="", tool_calls=[child_call], usage_metadata=lead_usage)]
     if steer:
-        replies.append(AIMessage(id="steered", content="", tool_calls=[{"id": "review", "name": "review_appendix", "args": {}}], usage_metadata=lead_usage))
+        replies.append(AIMessage(id="steered", content="", tool_calls=[{"id": follow_up_id, "name": "review_appendix", "args": {}}], usage_metadata=lead_usage))
     replies.append(AIMessage(id="answer", content="Done.", usage_metadata=lead_usage))
     context = {"thread_id": "thread", "run_id": "run", INPUT_CONTEXT_KEY: control}
     graph = lead_graph(FakeToolCallingModel(responses=replies), [task, review_appendix], context=context, saver=saver)

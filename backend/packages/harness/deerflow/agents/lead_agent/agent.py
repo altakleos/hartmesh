@@ -775,6 +775,20 @@ def build_middlewares(
         effective_max_subagents_per_run = max_total_subagents
         middlewares.append(SubagentLimitMiddleware(max_concurrent=max_concurrent_subagents, max_total=max_total_subagents))
 
+    from deerflow.runtime.runs.input_control import run_input_control
+
+    has_run_input_control = run_input_control(cfg) is not None
+    if has_run_input_control:
+        from deerflow.agents.middlewares.run_input_middleware import RunInputReplanMiddleware
+
+        # after_model runs in reverse order: replan after billable-token and
+        # finish-reason guards, but before SubagentLimit, LoopDetection,
+        # TokenUsage, Todo, and DurableContext record obsolete tool calls.
+        # The first of these hooks runs the check, so that it adds no graph step.
+        steer_replan = RunInputReplanMiddleware(track_usage=resolved_app_config.token_usage.enabled)
+        steer_host = next(mw for mw in reversed(middlewares) if isinstance(mw, (SubagentLimitMiddleware, LoopDetectionMiddleware, TitleMiddleware)))
+        steer_host.steer_replan = steer_replan.aafter_model
+
     # TokenBudgetMiddleware - enforce per-run token limits
     token_budget_config = resolved_app_config.token_budget
     if token_budget_config.enabled:
@@ -785,6 +799,7 @@ def build_middlewares(
     # https://docs.langchain.com/oss/python/langchain/middleware/custom#execution-order
     # Backfill only completed child usage before budget enforcement. Keep
     # current-step attribution after the guards that can change tool calls.
+    # Without a budget, a steer replan charges finished children itself.
     if token_budget_config.enabled and resolved_app_config.token_usage.enabled:
         middlewares.append(CompletedSubagentUsageMiddleware())
 
@@ -839,13 +854,9 @@ def build_middlewares(
     # ClarificationMiddleware should always be last
     middlewares.append(ClarificationMiddleware(suppresses_tool_calls=length_guard.suppresses_tool_calls))
 
-    from deerflow.runtime.runs.input_control import run_input_control
-
-    if run_input_control(cfg) is not None:
+    if has_run_input_control:
         from deerflow.agents.middlewares.run_input_middleware import RunInputAdmissionMiddleware, RunInputMiddleware
 
-        # New direct input goes through the ordinary sanitization chain.
-        middlewares.insert(0, RunInputAdmissionMiddleware())
         # after_agent runs in reverse order: decide whether to continue before
         # sandbox and other terminal cleanup hooks execute.
         middlewares.append(RunInputMiddleware())
@@ -858,17 +869,13 @@ def build_middlewares(
 
     from deerflow.extensions.stack import compose_with_extensions
 
-    if not resolved_extensions.has_middleware_contributors:
-        return compose_with_extensions(middlewares, AgentScope.LEAD, None, resolved_extensions)
+    extension_context = None
+    if resolved_extensions.has_middleware_contributors:
+        from deerflow_extension_api import AgentBuildContext
 
-    from deerflow_extension_api import AgentBuildContext
+        from deerflow.extensions.policy import project_host_policy
 
-    from deerflow.extensions.policy import project_host_policy
-
-    return compose_with_extensions(
-        middlewares,
-        AgentScope.LEAD,
-        AgentBuildContext(
+        extension_context = AgentBuildContext(
             scope=AgentScope.LEAD,
             agent_name=agent_name,
             model_name=model_name,
@@ -877,9 +884,20 @@ def build_middlewares(
                 token_budget_config=token_budget_config,
                 max_subagents_per_run=effective_max_subagents_per_run,
             ),
-        ),
-        resolved_extensions,
-    )
+        )
+
+    stack = compose_with_extensions(middlewares, AgentScope.LEAD, extension_context, resolved_extensions)
+    if has_run_input_control:
+        from deerflow.extensions.ordering import assert_ordering
+
+        # Extensions must respect the order as if the check were a hook of its own.
+        slot = stack.index(steer_host) + 1
+        assert_ordering([*stack[:slot], steer_replan, *stack[slot:]], {})
+        # Keep admission outside extensions too. Direct input goes through the
+        # normal sanitization chain, and the reverse after_model pass rechecks
+        # for a steer immediately before the graph routes to tools.
+        stack.insert(0, RunInputAdmissionMiddleware())
+    return stack
 
 
 def _available_skill_names(agent_config, is_bootstrap: bool) -> set[str] | None:

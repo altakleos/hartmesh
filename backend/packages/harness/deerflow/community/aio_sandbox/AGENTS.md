@@ -475,15 +475,14 @@ Regressions: `test_aio_sandbox_provider.py`, `test_sandbox_quarantine.py`,
 
 ## Read failure contract
 
-`read_file` returns content or an ``Error: ...`` string, never raises. The
-server reports missing files as an error envelope with ``data: {}``, which the
-SDK cannot parse into ``FileReadResult``; the resulting ``ValidationError``
-becomes ``Error: file not found or unreadable: <path>`` logged at debug
-(missing files are expected on ReadBeforeWrite probes of new files), never the
-raw pydantic text. These failure strings carry `SandboxReadFailure` identity
-for shared tool consumers, which report structured failure before formatting.
-Validation errors establish failure, not a confirmed missing-file cause. An
-explicit SDK `success: false` is also failure. Other exceptions keep the error log.
+`read_file` decodes the bounded download as strict UTF-8. Preserve stored
+line endings. Oversize raises `EFBIG`. Other failures return safe text with
+`SandboxReadFailure` identity and the original error. Only a download 404
+permits creation: the known missing-file answer for this path, or any other
+404 once `_confirms_absence` proves in the sandbox shell that nothing has the
+path. An inconclusive check, directory, decoding error or interrupted stream
+blocks a gated write. Native tests: `_aio_new_file_contract.py`.
+Keep expected missing-file probes quiet. Never log raw SDK payloads.
 Regressions: `test_aio_sandbox.py`.
 
 HartMesh keeps per-tool-call abort authority. Pending Bash admission owns exact

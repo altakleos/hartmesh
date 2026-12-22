@@ -7,6 +7,7 @@ from langchain.agents import AgentState
 from langchain.agents.middleware import AgentMiddleware
 from langgraph.runtime import Runtime
 
+from deerflow.agents.middlewares.steer_replan_slot import checks_steer_first
 from deerflow.agents.middlewares.tool_call_metadata import clone_ai_message_with_tool_calls
 from deerflow.config.subagents_config import (
     DEFAULT_MAX_TOTAL_SUBAGENTS_PER_RUN,
@@ -186,5 +187,6 @@ class SubagentLimitMiddleware(AgentMiddleware[AgentState]):
         return self._truncate_task_calls(state, runtime)
 
     @override
+    @checks_steer_first
     async def aafter_model(self, state: AgentState, runtime: Runtime) -> dict | None:
         return self._truncate_task_calls(state, runtime)

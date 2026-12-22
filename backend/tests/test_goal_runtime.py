@@ -6,6 +6,8 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
+from deerflow.agents.middlewares.model_length_finish_reason_middleware import MODEL_LENGTH_TERMINATION_MARKER
+from deerflow.agents.middlewares.safety_finish_reason_middleware import SAFETY_TERMINATION_MARKER
 from deerflow.runtime import goal
 from deerflow.runtime.checkpoint_state import CheckpointStateAccessor, build_state_mutation_graph
 
@@ -29,6 +31,30 @@ def test_parse_goal_evaluation_extracts_json_object_from_fenced_response():
     assert parsed["blocker"] == "none"
     assert parsed["reason"] == "All requested tests pass."
     assert parsed["evidence_summary"] == "pytest passed"
+
+
+def test_parse_goal_evaluation_ignores_trailing_prose_with_braces():
+    parsed = goal.parse_goal_evaluation_response('{"satisfied": true, "reason": "Done."}\nNote: {not JSON}.')
+
+    assert parsed["satisfied"] is True
+    assert parsed["reason"] == "Done."
+
+
+@pytest.mark.parametrize("fenced", [False, True], ids=["unfenced", "fenced"])
+def test_parse_goal_evaluation_accepts_answer_after_citation(fenced):
+    payload = '{"satisfied": true, "reason": "Documented <think> literally."}'
+    if fenced:
+        payload = f"```json\n{payload}\n```"
+
+    parsed = goal.parse_goal_evaluation_response(f"Source [1] confirms the result.\n{payload}\nSee [2].")
+
+    assert parsed["satisfied"] is True
+    assert parsed["reason"] == "Documented <think> literally."
+
+
+def test_parse_goal_evaluation_rejects_verdict_nested_in_array():
+    with pytest.raises(ValueError, match="JSON must be an object"):
+        goal.parse_goal_evaluation_response('[{"satisfied":true},{"satisfied":false}]\nNote: {not JSON}.')
 
 
 def test_parse_goal_evaluation_strips_think_blocks():
@@ -487,6 +513,20 @@ def test_make_goal_continuation_message_is_hidden_from_ui():
     [
         ({"finish_reason": "stop"}, '{"satisfied":', {}, True),
         ({"stop_reason": "end_turn"}, '{"satisfied": "yes"}', {}, True),
+        pytest.param(
+            {"finish_reason": "stop"},
+            '{"satisfied":true,"reason":"Done."}\nCorrection: {"satisfied":false,"reason":"Tests remain."}',
+            {},
+            True,
+            id="conflicting-verdicts",
+        ),
+        pytest.param(
+            {"finish_reason": "stop"},
+            '```json\n{"satisfied":true}\n```\nCorrection:\n```json\n{"satisfied":false}\n```',
+            {},
+            True,
+            id="conflicting-fenced-verdicts",
+        ),
         ({"status": "completed", "finish_reason": "length"}, '{"satisfied":', {}, False),
         ({"finish_reason": "content_filter"}, "refused", {}, False),
         ({"stop_reason": "refusal"}, "refused", {}, False),
@@ -864,3 +904,37 @@ def test_parse_goal_command_existing_forms_unchanged_with_from_chat():
     assert goal.parse_goal_command("") == goal.GoalCommand("status")
     assert goal.parse_goal_command("clear") == goal.GoalCommand("clear")
     assert goal.parse_goal_command("ship it") == goal.GoalCommand("set", "ship it")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"satisfied": false, "satisfied": true}',
+        '{"satisfied": true, "evidence_summary": NaN}',
+        '{"satisfied": true}\nCorrection: {"satisfied": false',
+        '{"satisfied": true}\nCorrection: [{"satisfied":',
+        '{"satisfied": false,\n```json\n{"satisfied": true}\n```',
+    ],
+)
+def test_parse_goal_evaluation_rejects_ambiguous_or_incomplete_verdicts(text):
+    with pytest.raises(ValueError):
+        goal.parse_goal_evaluation_response(text)
+
+
+@pytest.mark.parametrize("blocks", [False, True])
+def test_finished_reply_that_explains_the_think_tag_reaches_the_evaluator_whole(blocks):
+    reply = "Models use `<think>` to open:\n```\n<think>\n```\nReport written and sent."
+    message = AIMessage(content=[{"type": "text", "text": reply}] if blocks else reply)
+    assert goal.visible_assistant_text(message) == reply
+
+
+@pytest.mark.parametrize("mark", [MODEL_LENGTH_TERMINATION_MARKER, SAFETY_TERMINATION_MARKER])
+@pytest.mark.parametrize("blocks", [False, True])
+def test_unfinished_reasoning_in_a_stopped_reply_is_not_goal_evidence(mark, blocks):
+    words = "Wrap reasoning in `<think>`. <think>I will claim the report was sent"
+    content = [{"type": "text", "text": words}] if blocks else words
+
+    stopped = AIMessage(content=content, additional_kwargs={mark: {"detector": "test"}})
+
+    assert goal.visible_assistant_text(stopped) == "Wrap reasoning in `<think>`."
+    assert goal.visible_assistant_text(AIMessage(content=content)) == words

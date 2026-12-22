@@ -13,7 +13,7 @@ from pathlib import Path
 from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH
 from deerflow.skills.diagnostics import SkillLoadDiagnostic
 from deerflow.skills.types import SKILL_MD_FILE, Skill, SkillCategory  # noqa: F401
-from deerflow.utils.host_paths import windows_incompatible_segment
+from deerflow.utils.host_paths import extended_length_path, windows_incompatible_segment
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,8 @@ def walk_skill_directories(root: Path) -> Iterable[tuple[str, list[str], list[st
     two independent aliases of an external skill tree must both be discoverable.
     """
     ancestors: list[tuple[Path, Path]] = []
-    for current_root, dir_names, file_names in os.walk(root, followlinks=True):
+    io_root = extended_length_path(root)
+    for current_root, dir_names, file_names in os.walk(io_root, followlinks=True):
         current_path = Path(current_root)
         while ancestors and ancestors[-1][0] != current_path.parent:
             ancestors.pop()
@@ -53,6 +54,9 @@ def walk_skill_directories(root: Path) -> Iterable[tuple[str, list[str], list[st
             dir_names.clear()
             continue
         ancestors.append((current_path, resolved))
+        # Callers derive catalog and mount paths from the logical root.
+        if io_root != root:
+            current_root = os.fspath(root / current_path.relative_to(io_root))
         yield current_root, dir_names, file_names
 
 
