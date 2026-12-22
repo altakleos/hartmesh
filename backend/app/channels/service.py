@@ -1089,6 +1089,7 @@ class ChannelService:
             if self._connection_repo is not None:
                 config["connection_repo"] = self._connection_repo
             config["reply_locale"] = self._reply_locale
+            config["requires_connection"] = self.manager.requires_connection(name)
             # A stop may have started while this coroutine was suspended in
             # pre-start I/O above. Fence publication again immediately before
             # the new instance becomes service-owned.

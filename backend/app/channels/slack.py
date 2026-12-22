@@ -20,6 +20,7 @@ from app.channels.base import Channel, ChannelRefused, ChannelStopTimeout, Chann
 from app.channels.commands import is_known_channel_command
 from app.channels.connection_identity import attach_connection_identity
 from app.channels.message_bus import (
+    CHANNEL_ANSWER_METADATA_KEY,
     INBOUND_FILE_CONTENT_KEY,
     InboundMessage,
     InboundMessageType,
@@ -312,6 +313,11 @@ class SlackChannel(Channel):
         if msg.thread_ts:
             kwargs["thread_ts"] = msg.thread_ts
 
+        said = await self._claim_thread_hint(msg)
+        if said:
+            # After the conversion: the mention of the bot is markup, on purpose.
+            kwargs["text"] = f"{kwargs['text']}\n\n{said}"
+
         async def post_message() -> None:
             await asyncio.to_thread(web_client.chat_postMessage, **kwargs)
             # Add a completion reaction to the thread root
@@ -331,6 +337,11 @@ class SlackChannel(Channel):
                 log_prefix="[Slack]",
             )
         except Exception:
+            if said:
+                try:
+                    await self._connection_repo.release_thread_hint(msg.connection_id)
+                except Exception:
+                    logger.warning("[Slack] could not give back the reply hint")
             # Add failure reaction on error
             if msg.thread_ts and not self._retired:
                 try:
@@ -344,6 +355,19 @@ class SlackChannel(Channel):
                 except Exception:
                     pass
             raise
+
+    async def _claim_thread_hint(self, msg: OutboundMessage) -> str | None:
+        """How to go on, under the first answer a connected account gets."""
+        if not (msg.metadata.get(CHANNEL_ANSWER_METADATA_KEY) and msg.connection_id and msg.thread_ts and self._connection_repo is not None):
+            return None
+        direct = msg.chat_id.startswith("D")
+        bot = f"<@{self._bot_user_id}>" if self._bot_user_id else f"@{self.bot_name or self.config.get('product_name') or 'bot'}"
+        text = await self._connect_reply_text("reply_here" if direct else "reply_here_channel", owner_user_id=msg.owner_user_id, bot=bot)
+        try:
+            return text if await self._connection_repo.claim_thread_hint(msg.connection_id) else None
+        except Exception:
+            logger.warning("[Slack] could not record the reply hint")
+            return None
 
     def _outbound_retry_delay(self, attempt: int, exc: Exception) -> float:
         """Wait out a Slack HTTP 429 before the next outbound attempt.
@@ -495,14 +519,17 @@ class SlackChannel(Channel):
             return
         self._add_reaction_with_client(self._web_client, channel_id, timestamp, emoji)
 
-    def _send_running_reply(self, channel_id: str, thread_ts: str) -> None:
+    def _send_running_reply(self, channel_id: str, thread_ts: str, locale: str | None = None) -> None:
         """Send a 'Working on it......' reply in the thread (called from SDK thread)."""
         if not self._web_client:
             return
+        from app.channels.reply_locale import connect_reply_text
+
+        locale = locale or getattr(self._reply_locale, "default_locale", "en-US")
         try:
             self._web_client.chat_postMessage(
                 channel=channel_id,
-                text=":hourglass_flowing_sand: Working on it...",
+                text=f":hourglass_flowing_sand: {connect_reply_text('working', provider=self.name, locale=locale)}",
                 thread_ts=thread_ts,
             )
             logger.info("[Slack] 'Working on it...' reply sent in channel=%s, thread_ts=%s", channel_id, thread_ts)
@@ -563,6 +590,19 @@ class SlackChannel(Channel):
         if not text and not files:
             return
 
+        # An app_mention carries no channel_type and never comes from a direct message.
+        in_channel = event.get("type") == "app_mention" or event.get("channel_type") in {"channel", "group", "mpim"}
+        if in_channel and (posted := self._posted_connect_code(text)):
+            if self._loop and self._loop.is_running():
+                if not self._submit_threadsafe_coroutine(
+                    self._refuse_connection_in_channel(event=event, team_id=team_id, code=posted),
+                    self._loop,
+                    name="refuse_connection_in_channel",
+                    msg_id=event.get("ts"),
+                ):
+                    logger.info("[Slack] main loop stopped before a posted connection code could be tied")
+            return
+
         connect_code = self._pending_connect_code(text, direct=event.get("channel_type") == "im")
         if connect_code:
             if self._loop and self._loop.is_running():
@@ -620,10 +660,11 @@ class SlackChannel(Channel):
                 return
             # Acknowledge with an eyes reaction
             self._add_reaction(channel_id, event.get("ts", thread_ts), "eyes")
-            # Send "running" reply first (fire-and-forget from SDK thread)
-            self._send_running_reply(channel_id, thread_ts)
             try:
                 if self._connection_repo is None:
+                    # Nobody to look up: the "running" reply goes out from here.
+                    if self._serves(inbound):
+                        self._send_running_reply(channel_id, thread_ts)
                     # Reservation bounds callbacks scheduled from the SDK
                     # thread; no coroutine/Future waits for queue capacity.
                     self._loop.call_soon_threadsafe(self._commit_reserved_inbound, reservation, inbound)
@@ -870,6 +911,10 @@ class SlackChannel(Channel):
     ) -> None:
         try:
             inbound = await self._attach_connection_identity(inbound, team_id=team_id)
+            if self._serves(inbound) and not self._retired:
+                # Before the commit, so that no answer can precede it.
+                locale = await self._reply_locale.locale_for(inbound.owner_user_id) if self._reply_locale else None
+                await asyncio.to_thread(self._send_running_reply, inbound.chat_id, inbound.thread_ts, locale)
             self._commit_reserved_inbound(reservation, inbound)
         finally:
             reservation.release()
@@ -882,6 +927,11 @@ class SlackChannel(Channel):
             provider="slack",
             workspace_id=workspace_id,
         )
+
+    async def _refuse_connection_in_channel(self, *, event: dict, team_id: str | None, code: str) -> None:
+        text = await self._refuse_posted_code(code, account=str(event.get("user") or ""), workspace_id=team_id)
+        if not self._retired:
+            await self._post_connection_reply(str(event.get("channel") or ""), text, str(event.get("thread_ts") or event.get("ts") or ""))
 
     async def _bind_connection_from_connect_code(self, *, event: dict, team_id: str | None, code: str) -> bool:
         if self._connection_repo is None or not code:

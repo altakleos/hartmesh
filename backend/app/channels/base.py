@@ -180,6 +180,8 @@ class Channel(ABC):
         self._connection_repo: Any = config.get("connection_repo")
         # Language of the /connect replies (a ReplyLocaleResolver); ChannelService injects it.
         self._reply_locale: Any = config.get("reply_locale")
+        # Whether the manager refuses senders without a connection; ChannelService injects it.
+        self._requires_connection = bool(config.get("requires_connection"))
         # Provider SDK callbacks often run on a dedicated thread and submit
         # preparation work to the Gateway loop. Submission and shutdown share
         # this lock so stop() cannot miss a future created concurrently.
@@ -537,7 +539,34 @@ class Channel(ABC):
             return None
         return extract_connect_code(text, direct=direct)
 
-    async def _connect_reply_text(self, key: str, *, owner_user_id: str | None = None, direct: bool = False) -> str:
+    def _serves(self, msg: InboundMessage) -> bool:
+        """Whether work begins on *msg*: only then may anything say that it has."""
+        return not self._requires_connection or bool(msg.connection_id and msg.owner_user_id)
+
+    def _posted_connect_code(self, text: str) -> str | None:
+        """The bind code in a message that others can read, with or without the slash."""
+        if self._connection_repo is None:
+            return None
+        return extract_connect_code(text, direct=True)
+
+    async def _refuse_posted_code(self, code: str, *, account: str, workspace_id: str | None) -> str:
+        """Keep a code others have read for its sender alone; return the reply.
+
+        The reply is the same whether or not the code was ever good, and its
+        language is the sender's own, never that of whoever made the code.
+        """
+        owner = None
+        try:
+            # First: until this commits, a reader of the code could use it.
+            await self._connection_repo.reserve_binding_code(provider=self.name, state=code, external_account_id=account)
+            connection = await self._connection_repo.find_connection_by_external_identity(provider=self.name, external_account_id=account, workspace_id=workspace_id)
+            owner = connection["owner_user_id"] if connection else None
+        except Exception as exc:
+            # The exception's own text may carry statement parameters.
+            logger.warning("[%s] could not tie a posted connection code to its sender: %s", self.name, type(exc).__name__)
+        return await self._connect_reply_text("direct_only", owner_user_id=owner)
+
+    async def _connect_reply_text(self, key: str, *, owner_user_id: str | None = None, direct: bool = False, bot: str | None = None) -> str:
         """A ``/connect`` (Telegram ``/start``) reply in its reader's language.
 
         Once the code is consumed, pass its ``owner_user_id``: the reply follows
@@ -550,7 +579,7 @@ class Channel(ABC):
 
         resolver = self._reply_locale or ReplyLocaleResolver()
         person = await resolver.maker(owner_user_id, direct=direct) if key == "connected" else None
-        return connect_reply_text(key, provider=self.name, locale=await resolver.locale_for(owner_user_id), person=person, product=self.config.get("product_name"))
+        return connect_reply_text(key, provider=self.name, locale=await resolver.locale_for(owner_user_id), person=person, product=self.config.get("product_name"), bot=bot)
 
     def _make_inbound(
         self,
