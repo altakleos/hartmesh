@@ -165,9 +165,12 @@ jobs:
           git archive "$commit:deploy/compose" | sudo tar -x -C "$REHEARSAL_OLDER_DIR"
           sudo find "$REHEARSAL_OLDER_DIR" -type d -exec chmod 0755 {} +
           sudo find "$REHEARSAL_OLDER_DIR" -type f -exec chmod 0644 {} +
+          # Which files count as an image's build inputs can change. The older release is checked by its own list.
+          older_rules=$(mktemp -d)
+          git archive "$commit" scripts | tar -x -C "$older_rules"
           for component in backend frontend; do
             image=$(grep -Ex "ghcr\.io/altakleos/hartmesh-${component}@sha256:[0-9a-f]{64}" "$REHEARSAL_OLDER_DIR/images.txt")
-            python3 scripts/release_artifacts.py verify-candidate --repository "$GITHUB_REPOSITORY" \
+            python3 "$older_rules/scripts/release_artifacts.py" verify-candidate --repository "$GITHUB_REPOSITORY" \
               --component "$component" --version "${REHEARSAL_FROM_RELEASE#v}" --image "$image" --revision "$commit"
             echo "$component $image" >> "$EVIDENCE/older-images.txt"
           done
