@@ -305,8 +305,6 @@ for (const zh of [false, true]) {
     });
     await pressControl(page, button(zh ? "保存" : "Save"));
     await expect(input).toHaveAttribute("readonly", "");
-    await page.keyboard.press("Escape");
-    await expect(input).toBeVisible();
     hold();
     await expect(page.getByRole("alert")).toBeVisible();
     await expect(input).toHaveValue("sample-value");
@@ -332,13 +330,14 @@ for (const zh of [false, true]) {
       window.dispatchEvent(new Event("offline"));
       window.dispatchEvent(new Event("online"));
     });
+    await expect(input).toHaveValue("sample-value");
+    // Escape leads one page back, to the list, which offers another read.
+    await page.keyboard.press("Escape");
     const unavailable = page.getByText(
       zh ? "无法加载应用。" : "The apps could not be loaded.",
     );
     await expect(unavailable).toBeAttached();
-    await expect(input).toHaveValue("sample-value");
     await page.unroute("**/api/channels/providers", listUnavailable);
-    await pressControl(page, button(zh ? "取消" : "Cancel"));
     await pressControl(page, button(zh ? "重试" : "Try again"));
     await expect(unavailable).not.toBeAttached();
     const remove = zh ? "移除密钥" : "Remove the keys";

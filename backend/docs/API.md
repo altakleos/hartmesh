@@ -2182,12 +2182,13 @@ receive `credential_fields`, `credential_values`, `connected_count` and
 item also has `reason`, only while a set-up app is not running and the serving
 instance knows why: `link-disabled` (Slack's Socket Mode is switched off).
 
-A refused Slack save that has a known cause answers `400` with an object,
+A refused save that has a known cause answers `400` with an object,
 `detail: {"code", "message", "params": {"fields": [...]}}`. `fields` names
-credential fields, never values. Before anything is sent to Slack, where the
-chat app's guide says how keys begin: `keys-missing`, `keys-swapped`,
-`key-repeated` and `key-wrong`. From Slack: `bot-token-refused`,
-`app-token-refused`, `app-token-scope` and `no-connection` (empty `fields`).
+credential fields, never values. Where the chat app's guide says how its keys
+begin, pasted keys are checked for any such app before anything is sent to the
+service: `keys-missing`, `keys-swapped`, `key-repeated` and `key-wrong`. Only
+Slack gives its own reasons: `bot-token-refused`, `app-token-refused`,
+`app-token-scope` and `no-connection` (empty `fields`).
 Every other refusal keeps a string `detail`. A save can take over 100 seconds to
 answer. A body of the wrong shape answers `422` without echoing it.
 
