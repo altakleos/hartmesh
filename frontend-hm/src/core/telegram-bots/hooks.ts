@@ -29,16 +29,18 @@ const CLOCK_MS = 5000;
  * are kept. The account is part of the key, so nothing crosses a sign-in.
  */
 export function useTelegramBots({
+  enabled = true,
   refetchInterval,
 }: {
+  enabled?: boolean;
   refetchInterval?: UseQueryOptions<BotList>["refetchInterval"];
 } = {}) {
   const { user } = useAuth();
-  const { known } = useTelegram();
+  const { known } = useTelegram(enabled);
   return useQuery({
     queryKey: [...telegramBotsQueryPrefix, user?.id ?? null],
     queryFn: listTelegramBots,
-    enabled: known,
+    enabled: enabled && known,
     refetchInterval,
   });
 }

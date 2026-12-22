@@ -34,8 +34,9 @@ export function refreshChannelConnections(client: QueryClient) {
   void client.invalidateQueries({ queryKey: channelConnectionsQueryKey });
 }
 
-export function useChannelProviders() {
-  const { data, isLoading, error, refetch } = useQuery({
+export function useChannelProviders(enabled = true) {
+  const { data, dataUpdatedAt, isLoading, error, refetch } = useQuery({
+    enabled,
     queryKey: channelProviderQueryKey,
     queryFn: () => withDeadline(listChannelProviders, 10000),
     retry: false,
@@ -43,6 +44,7 @@ export function useChannelProviders() {
   return {
     enabled: data?.enabled ?? false,
     providers: data?.providers ?? [],
+    dataUpdatedAt,
     refetch,
     isLoading,
     error,
@@ -255,17 +257,23 @@ export function useStartingApps() {
 
 export const FOLLOW_MS = 5_000;
 
-/** Follows a change made elsewhere. A failed read leaves what is shown alone. */
+/**
+ * Follows a change made elsewhere. A failed read leaves what is shown alone;
+ * the answer says when one failed last. Several places that follow at once
+ * soon share one read, because a fresh answer makes the others wait a turn.
+ */
 export function useFollowDirectory(active: boolean, every = FOLLOW_MS) {
   const client = useQueryClient();
+  const [failedAt, setFailedAt] = useState(0);
   useEffect(() => {
     if (!active) return;
     let ended = false;
     let reading = false;
     const read = async () => {
       if (reading || document.hidden) return;
-      reading = true;
       const before = client.getQueryState(channelProviderQueryKey);
+      if (Date.now() - (before?.dataUpdatedAt ?? 0) < every / 2) return;
+      reading = true;
       try {
         const answer = await withDeadline(listChannelProviders, 8_000);
         const now = client.getQueryState(channelProviderQueryKey);
@@ -277,7 +285,8 @@ export function useFollowDirectory(active: boolean, every = FOLLOW_MS) {
         )
           client.setQueryData(channelProviderQueryKey, answer);
       } catch {
-        /* The next turn asks again. */
+        // The next turn asks again.
+        if (!ended) setFailedAt(Date.now());
       } finally {
         reading = false;
       }
@@ -288,6 +297,7 @@ export function useFollowDirectory(active: boolean, every = FOLLOW_MS) {
       clearInterval(timer);
     };
   }, [active, client, every]);
+  return failedAt;
 }
 
 export function useDisconnectChannelProvider(provider: ChannelProviderId) {

@@ -1879,7 +1879,6 @@ export function createEnUS(product: string): Translations {
       synthsUnavailable: "Synths are not available right now.",
       newChat: "New chat",
       chats: "Chats",
-      channels: "Channels",
       recentChats: "Recent chats",
       synthChat: (title, synth) => `${title}, with ${synth}`,
       colleagueSynthChat: (title, synth, person) =>
@@ -2488,6 +2487,8 @@ export function createEnUS(product: string): Translations {
     // Workspace
     workspace: {
       settingsSignedIn: (person) => `Signed in as ${person}. Settings and more`,
+      countToCheck: (count) => `. ${count} to check`,
+      toCheck: (names) => `To check: ${names}`,
       signedInAs: (address) => `Signed in as ${address}`,
       skipToMessage: "Skip to the message box",
       skipToContent: "Skip to the content",
@@ -3666,12 +3667,7 @@ export function createEnUS(product: string): Translations {
         later: "Not now",
       },
       sidebar: {
-        label: "Telegram",
-        connect: "Connect",
-        connected: ({ count }) => `${count} connected`,
         attention: ({ count }) => `${count} to check`,
-        waiting: "Press Start",
-        paused: "Paused",
       },
       notice: {
         agentDeleted: ({ name }) =>

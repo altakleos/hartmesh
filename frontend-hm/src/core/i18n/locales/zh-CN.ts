@@ -1730,7 +1730,6 @@ export function createZhCN(product: string): Translations {
       synthsUnavailable: "Synth 暂时不可用。",
       newChat: "新对话",
       chats: "对话",
-      channels: "渠道",
       recentChats: "最近的对话",
       synthChat: (title, synth) => `${title}，与 ${synth} 的对话`,
       colleagueSynthChat: (title, synth, person) =>
@@ -2269,6 +2268,8 @@ export function createZhCN(product: string): Translations {
     // Workspace
     workspace: {
       settingsSignedIn: (person) => `已登录为 ${person}。设置及更多`,
+      countToCheck: (count) => `。${count} 项需要处理`,
+      toCheck: (names) => `需要处理：${names}`,
       signedInAs: (address) => `已登录为 ${address}`,
       skipToMessage: "跳到消息输入框",
       skipToContent: "跳到内容",
@@ -3374,12 +3375,7 @@ export function createZhCN(product: string): Translations {
         later: "以后再说",
       },
       sidebar: {
-        label: "Telegram",
-        connect: "连接",
-        connected: ({ count }) => `已连接 ${count} 个`,
         attention: ({ count }) => `${count} 个需要处理`,
-        waiting: "待按 Start",
-        paused: "已暂停",
       },
       notice: {
         agentDeleted: ({ name }) =>

@@ -50,6 +50,9 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 rs.mock("@/core/notification/hooks", () => ({
   useNotification: () => ({}),
 }));
+rs.mock("@/components/workspace/use-attention", () => ({
+  useAttention: () => ({ count: 0, bots: 0 }),
+}));
 rs.mock("@/components/workspace/settings/settings-row-values", () => ({
   useSettingsRowValues: () => ({ channels: channels.summary }),
 }));

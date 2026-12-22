@@ -2778,7 +2778,7 @@ and what is kept.
 Bots are managed under **Settings → Telegram**, which lists the ordinary
 chat, the person's synths, and custom agents. **Connect** walks through BotFather, the token
 and pressing Start; **Change setup** shows a bot's address and last message, takes a new
-token or another Telegram account, and removes the bot; the Telegram entry in the sidebar, a card on the new-chat page and
+token or another Telegram account, and removes the bot; a card on the new-chat page and
 a button on a custom agent's card lead to the same place. A link a bot sends can be
 opened signed out: after sign-in the person lands on the page it named. The
 `/api/telegram-bots` routes need a signed-in browser session, so neither a personal
@@ -2911,7 +2911,7 @@ On startup, runtime credential and WeChat auth stores remove their own `.<state-
 staging files older than 24 hours. Fresh files, symlinks and unrelated files are preserved. Older
 anonymous `tmp*.tmp` files require manual inspection because their writer cannot be identified safely.
 
-DeerFlow can also expose user-owned IM channel connections in the workspace UI. When `channel_connections` is enabled, logged-in users can bind Telegram, Slack, Discord, Feishu/Lark, DingTalk, WeChat, WeCom, QQ, or Buzz from the sidebar / Settings > Channels. It reuses the existing outbound `channels.*` transports, so no public IP or provider callback URL is required. Incoming IM messages then run under the connected DeerFlow user account. See [IM Channel Connections](backend/docs/IM_CHANNEL_CONNECTIONS.md) for setup and security notes. Buzz backlog paging stops with a warning if timestamp-based queries cannot advance, and channel removal closes both live and backlog subscriptions.
+DeerFlow can also expose user-owned IM channel connections in the workspace UI. When `channel_connections` is enabled, logged-in users can bind Telegram, Slack, Discord, Feishu/Lark, DingTalk, WeChat, WeCom, QQ, or Buzz from Settings > Channels. It reuses the existing outbound `channels.*` transports, so no public IP or provider callback URL is required. Incoming IM messages then run under the connected DeerFlow user account. See [IM Channel Connections](backend/docs/IM_CHANNEL_CONNECTIONS.md) for setup and security notes. Buzz backlog paging stops with a warning if timestamp-based queries cannot advance, and channel removal closes both live and backlog subscriptions.
 
 For Discord and Buzz, the local and Docker launchers detect the required optional
 dependencies when both `channel_connections.enabled` and the corresponding
@@ -4310,6 +4310,10 @@ Updating a subgraph checkpoint's title through the state API keeps the root conv
 Streaming Markdown responses animate only newly arrived words; text that is already visible is not faded out and replayed when the next chunk extends the same block.
 
 Checkboxes and radio buttons keep compact marks in the web interface, with pressable labels and larger targets on touch screens. Settings sections use the same target sizing. The sidebar exposes recent chats as a single list for assistive technology.
+
+A red dot at your name in the sidebar means that something needs you: a
+connection to repair, a Telegram bot to check or, for administrators, a chat app
+that stopped, or the AI models. Choose your name to read what it is, then **Settings**.
 
 Recent synth chats show the conversation title above the synth's name. A
 colleague's conversation also shows their display name or sign-in address.

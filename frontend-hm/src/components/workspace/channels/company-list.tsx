@@ -6,6 +6,7 @@ import {
   reconcileChannels,
   useFollowDirectory,
 } from "@/core/channels/hooks";
+import { isOn } from "@/core/channels/provider-state";
 import { useFeatures, useTelegram } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import type { AdminSummary } from "@/core/telegram-bots/api";
@@ -22,7 +23,7 @@ import type { Group } from "../settings/use-settings-channels";
 
 import { PictureContext } from "./channel-provider-icon";
 import { CompanyApp } from "./company-app";
-import { companyApps, isOn } from "./company-link";
+import { companyApps } from "./company-link";
 import { CompanyRow } from "./company-row";
 import { useAppText } from "./copy";
 import { LoadFailed } from "./parts";

@@ -272,6 +272,7 @@ class ConnectionSignInFeature(BaseModel):
     enabled: bool = False
     reason: Literal["no-secret", "no-database", "no-public-host"] | None = "no-database"
     attention: int = 0
+    attention_services: list[str] = []
     verification: bool = False
 
 

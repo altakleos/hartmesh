@@ -69,8 +69,9 @@ effect before poller health catches up, after transport/policy faults; undefined
 instance means not loaded and explicit null means a completed discovery found none. Policy-off, paused,
 unavailable execution and protected delivery have distinct states. Settings mounts these views after complete discovery; current detail governs
 Connect and setup, and a pending deep link survives failed reads for explicit retry.
-The sidebar reads its owned instance targets through the same bounded detail cache,
-so paused targets do not count as lost-access attention. `targetRowsOf` accepts verified synth rows,
+For the red dot at the account name, `workspace/use-attention.ts` reads owned targets through
+the same bounded detail cache, so paused ones do not count as lost access.
+A failed read shows no dot. `targetRowsOf` accepts verified synth rows,
 keeps the person's own first and preserves inaccessible bots as synth targets.
 `AgentAvatar` and bot pictures share `pictureOf(name, id)`. Nobody else reads a Telegram
 conversation; only the server's protected policy adds its

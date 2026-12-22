@@ -1,13 +1,11 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import {
-  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/react";
-import type { ReactNode } from "react";
 
 rs.mock("@/core/api/fetcher", () => ({ fetch: rs.fn() }));
 rs.mock("@/core/config", () => ({ getBackendBaseURL: () => "" }));
@@ -32,9 +30,6 @@ rs.mock("next/navigation", () => ({
   useRouter: () => ({ push: local.push }),
   useSearchParams: () => new URLSearchParams(local.search),
 }));
-rs.mock("@/components/ui/sidebar", () => ({
-  SidebarMenuItem: ({ children }: { children: ReactNode }) => <>{children}</>,
-}));
 rs.mock("@/components/workspace/settings/settings-dialog-store", () => ({
   openSettingsDialog: local.openSettings,
 }));
@@ -44,7 +39,6 @@ import {
   resetTelegramPageState,
   useTelegramPageState,
 } from "@/components/workspace/telegram/setup-dialog-store";
-import { TelegramSidebarRow } from "@/components/workspace/telegram/sidebar-row";
 import { TelegramWelcomeCard } from "@/components/workspace/telegram/welcome-card";
 import { fetch } from "@/core/api/fetcher";
 import { createEnUS } from "@/core/i18n/locales/en-US";
@@ -52,7 +46,6 @@ import type { BotList } from "@/core/telegram-bots/api";
 import { telegramTargetOf } from "@/core/telegram-bots/web-pages";
 
 import {
-  ago,
   bot,
   clearClients,
   json,
@@ -172,103 +165,6 @@ describe("the welcome card", () => {
       expect(screen.getByText(/Chat with HartMesh on Telegram/)).toBeTruthy();
     },
   );
-});
-
-describe("the sidebar row", () => {
-  // It reads Connect until the list has answered, so each test waits for its own words.
-  const shows = async (list: BotList, words: string) => {
-    serve(READY, list);
-    renderWithClient(<TelegramSidebarRow />);
-    await waitFor(() =>
-      expect(screen.getByRole("button").textContent).toBe(words),
-    );
-  };
-
-  it("reads Connect, the number connected, or the number to check", async () => {
-    await shows(listOf([]), "Connect");
-    cleanup();
-    clearClients();
-
-    await shows(listOf([bot()]), "1 connected");
-    cleanup();
-    clearClients();
-
-    await shows(listOf([bot({ state: "held" })]), "1 to check");
-    cleanup();
-    clearClients();
-
-    await shows(
-      listOf([
-        bot({ id: "a", state: "blocked" }),
-        bot({ id: "b", health: "stopped" }),
-        bot({ id: "c" }),
-      ]),
-      "2 to check",
-    );
-  });
-
-  it("says Press Start for a bot waiting for it, not that none is connected", async () => {
-    await shows(
-      listOf([
-        bot({
-          state: "waiting_connect",
-          connected_as: null,
-          connect_expires_at: ago(-600),
-        }),
-      ]),
-      "Press Start",
-    );
-  });
-
-  it("keeps counting a bot as connected while Telegram cannot be reached", async () => {
-    await shows(listOf([bot({ health: "unreachable" })]), "1 connected");
-    cleanup();
-    clearClients();
-
-    await shows(
-      listOf([
-        bot({ id: "a", health: "unreachable" }),
-        bot({
-          id: "b",
-          state: "waiting_connect",
-          connected_as: null,
-          connect_expires_at: ago(-600),
-        }),
-      ]),
-      "1 connected",
-    );
-  });
-
-  it("notices a link run out, though no answer changed", async () => {
-    rs.useFakeTimers({ toFake: ["setInterval", "Date"] });
-    try {
-      const running = bot({
-        state: "waiting_connect",
-        connected_as: null,
-        connect_expires_at: ago(-2),
-      });
-      await shows(listOf([running]), "Press Start");
-      act(() => {
-        rs.advanceTimersByTime(6000);
-      });
-      expect(screen.getByRole("button").textContent).toBe("1 to check");
-    } finally {
-      rs.useRealTimers();
-    }
-  });
-
-  it("says Paused while Telegram cannot run, whatever a row says", async () => {
-    serve(MISSING, listOf([bot()]));
-    renderWithClient(<TelegramSidebarRow />);
-    await screen.findByRole("button", { name: "Paused" });
-  });
-
-  it("opens the section", async () => {
-    serve(READY);
-    renderWithClient(<TelegramSidebarRow />);
-    fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
-    expect(local.openSettings).toHaveBeenCalledWith("channels");
-  });
 });
 
 describe("the agent card's button", () => {

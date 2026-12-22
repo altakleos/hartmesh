@@ -7,7 +7,8 @@ that file in the backend build fingerprint.
 The Gateway and operator CLI share `app.connections.service`. Browser
 administrator routes change service switches and installation clients.
 Install the harness store before runtime initialization and sweep encrypted
-values and expired sign-ins after migrations. Compute attention for the caller.
+values and expired sign-ins after migrations. Compute attention for the caller:
+each faulty service once, by name, and only what that person can repair.
 New company address definitions reserve catalogue IDs and the `my_` prefix.
 
 The public GET callback resolves the session cookie and redirects with a return

@@ -1483,7 +1483,6 @@ export interface Translations {
     chats: string;
     demoChats: string;
     scheduledTasks: string;
-    channels: string;
     files: string;
   };
 
@@ -1885,6 +1884,9 @@ export interface Translations {
   // Workspace
   workspace: {
     settingsSignedIn: (person: string) => string;
+    /** Follows the words of the button with the account name. */
+    countToCheck: (count: number) => string;
+    toCheck: (names: string) => string;
     signedInAs: (address: string) => string;
     skipToMessage: string;
     skipToContent: string;
@@ -2866,12 +2868,7 @@ export interface Translations {
       later: string;
     };
     sidebar: {
-      label: string;
-      connect: string;
-      connected: (values: { count: number }) => string;
       attention: (values: { count: number }) => string;
-      waiting: string;
-      paused: string;
     };
     notice: { agentDeleted: (values: { name: string }) => string };
     setup: {

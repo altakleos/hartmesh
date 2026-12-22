@@ -67,6 +67,13 @@ def _rows(service):
     return {row["service_id"]: row for row in service.services()["services"]}
 
 
+def _attention(service, user, administrator):
+    """The services that need this person; the count and the names always agree."""
+    feature = service.feature(user, administrator)
+    assert feature["attention"] == len(feature["attention_services"])
+    return feature["attention_services"]
+
+
 def _seed(session, identifier, *, service="sample-mail", owner=None, secret=SECRET, reason=None, client_id="sample-suite-app"):
     cipher = connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": secret})
     entry = example_catalogue().entry(service)
@@ -103,7 +110,7 @@ def test_availability_precedence_and_operator_preparation_without_a_secret(insta
     assert build(host=None).reason == "no-public-host"
     assert build().reason is None
     service = build(secret=None)
-    assert service.feature("ana", False) == dict(enabled=False, reason="no-secret", verification=True, attention=0)
+    assert service.feature("ana", False) == dict(enabled=False, reason="no-secret", verification=True, attention=0, attention_services=[])
     assert service.set_enabled("sample-mail", True, "host:operator", operator=True)["verdict"] == "enabled"
     with pytest.raises(ConnectionRefusal, match="Connections cannot be made") as denied:
         service.set_enabled("sample-mail", False, "ana")
@@ -161,8 +168,9 @@ def test_shared_setup_scope_union_rotation_refusal_and_address_confirmation(inst
         assert admin_view["setup"]["state"] == state
         assert admin_view["setup"]["client_id"] == "first"
         assert "setup" not in current.service_view("sample-mail", "ana", False)
-    assert service.feature("admin", True)["attention"] == 1
-    assert service.feature("ana", False)["attention"] == 0
+    # One refused registration stops both services, and each of them is named.
+    assert _attention(service, "admin", True) == ["Sample Calendar", "Sample Mail"]
+    assert _attention(service, "ana", False) == []
     assert service.set_client("sample-suite", "first", None, "admin", operator=True)["verdict"] == "replaced"
     renamed = build(host="https://renamed.example")
     assert _rows(renamed)["sample-calendar"]["setup"] == "address-changed"
@@ -221,15 +229,34 @@ def test_feature_attention_and_service_view_only_show_the_callers_data(installat
         _seed(session, "ana", owner="ana", reason="token-refused")
         _seed(session, "ben", owner="ben", reason="token-refused")
         _seed(session, "company", reason="token-refused")
-    assert service.feature("ana", False)["attention"] == 0
-    assert service.feature("ana", True)["attention"] == 2
+    assert _attention(service, "ana", False) == []
+    assert _attention(service, "ana", True) == ["Sample Mail"], "a service with two broken connections counts once"
     service.set_client("sample-suite", "sample-suite-app", "saved-secret", "admin")
-    assert service.feature("ana", False)["attention"] == 1
-    assert service.feature("nobody", True)["attention"] == 1
+    assert _attention(service, "ana", False) == ["Sample Mail"]
+    assert _attention(service, "nobody", True) == ["Sample Mail"]
+    assert _attention(service, "nobody", False) == [], "the company's broken connection is not this person's to repair"
     row = service.service_view("sample-mail", "nobody", False)
     assert row["company"] == {"state": "needs-reconnect"}
     assert row["personal"] is None and "setup" not in row
     assert service.service_view("sample-mail", "ana", True)["personal"]["state_reason"] == "token-refused"
+
+
+def test_feature_attention_names_each_faulty_service_once_and_none_that_is_off(installation):
+    """A broken connection and a refused registration of one service are one name; switching the service off removes it."""
+    build, sessions, _ = installation
+    service = build()
+    service.set_enabled("sample-mail", True, "admin")
+    service.set_client("sample-suite", "sample-suite-app", "saved-secret", "admin")
+    assert _attention(service, "ana", True) == []
+    with sessions.begin() as session:
+        _seed(session, "ana", owner="ana", reason="token-refused")
+        session.get(ConnectionClientRow, "sample-suite").refused_at = NOW
+    # Its sibling shares the registration, but nobody switched that one on.
+    assert _attention(service, "ana", True) == ["Sample Mail"]
+    # A person cannot repair the registration that their connection needs.
+    assert _attention(service, "ana", False) == []
+    service.set_enabled("sample-mail", False, "admin")
+    assert _attention(service, "ana", True) == []
 
 
 @pytest.mark.parametrize("host", ["https://127.0.0.1", "https://localhost", "https://[broken", "https://app.example:443", "http://app.example", "https://a..example"])

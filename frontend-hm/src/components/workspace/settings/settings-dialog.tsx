@@ -43,6 +43,7 @@ import { cn } from "@/lib/utils";
 
 import { accountCount, channelHeading } from "../channels/labels";
 import { ChannelMark } from "../channels/parts";
+import { useAttention } from "../use-attention";
 
 import {
   closeAIModelsLayer,
@@ -202,7 +203,8 @@ export function SettingsDialog({
   const channels = useSettingsChannels(defaultSection === "channels", app);
   const agents = useAgentInstances();
   const notification = useNotification();
-  const rowValues = useSettingsRowValues(notification);
+  const needs = useAttention();
+  const rowValues = useSettingsRowValues(notification, needs.bots);
   const copy = t.settings.navigation;
   const labels = t.settings.sections;
   const { telegramOnly } = channels;
@@ -215,9 +217,10 @@ export function SettingsDialog({
     : {
         ...rowValues,
         channels:
-          channels.shared && !channels.loading && !channels.error
+          needs.channels ??
+          (channels.shared && !channels.loading && !channels.error
             ? accountCount(channels.count, locale === "zh-CN")
-            : undefined,
+            : undefined),
       };
   const titleRef = useRef<HTMLHeadingElement>(null);
   const listRef = useRef<HTMLElement>(null);
@@ -371,7 +374,7 @@ export function SettingsDialog({
     return (
       <>
         {heading && (
-          <h3 className="text-muted-foreground px-2 pt-4 pb-1 text-sm font-semibold">
+          <h3 className="text-muted-foreground px-2 pt-4 pb-1 text-sm font-semibold [overflow-wrap:anywhere]">
             {heading}
           </h3>
         )}
@@ -409,10 +412,13 @@ export function SettingsDialog({
                   {values[id] && (
                     <span
                       className={cn(
-                        "block truncate text-xs",
-                        id === "aiModels" && attention
-                          ? "text-warn"
-                          : "text-muted-foreground",
+                        "block text-xs",
+                        // The names of what to check are read whole.
+                        id === "channels" && needs.channels
+                          ? "text-warn [overflow-wrap:anywhere]"
+                          : id === "aiModels" && attention
+                            ? "text-warn truncate"
+                            : "text-muted-foreground truncate",
                       )}
                       id={`settings-value-${id}`}
                       title={values[id]}

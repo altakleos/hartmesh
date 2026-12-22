@@ -1,4 +1,5 @@
 import { FOLLOW_MS, useStartingApps } from "@/core/channels/hooks";
+import { isOn } from "@/core/channels/provider-state";
 import type { ChannelProvider } from "@/core/channels/types";
 import { useFeatures, useTelegram } from "@/core/features/hooks";
 import { useTelegramSummary } from "@/core/telegram-bots/hooks";
@@ -19,9 +20,6 @@ export function companyApps(groups: Map<string, Group>): ChannelProvider[] {
       : [],
   );
 }
-
-export const isOn = (p: ChannelProvider) =>
-  !p.withdrawn && p.configured && p.switched_on !== false;
 
 export function CompanyLink({
   groups,

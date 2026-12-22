@@ -88,6 +88,8 @@ export interface FeaturesResponse {
     enabled: boolean;
     reason: string | null;
     attention: number;
+    /** The names behind the number. An older server does not send them. */
+    attention_services?: string[];
   };
   conversation_references?: {
     enabled?: unknown;
