@@ -520,3 +520,58 @@ for (const width of [360, 1280])
     ).toBeLessThanOrEqual(0);
     expect(await broken(title)).toEqual([]);
   });
+
+/** Words that are broken although a line of the title would hold them. */
+const needlesslyBroken = async (title: Locator) => {
+  const parts = await broken(title);
+  return title.evaluate(
+    (element, words) =>
+      words.filter((word) => {
+        const whole = document.createElement("span");
+        whole.style.cssText = "position:absolute;white-space:nowrap";
+        whole.textContent = word;
+        element.append(whole);
+        const { width } = whole.getBoundingClientRect();
+        whole.remove();
+        // The line is the whole room between the two buttons, picture or not.
+        const bar = element.parentElement!.parentElement!;
+        const [back, close] = [...bar.querySelectorAll(":scope > button")].map(
+          (button) => button.getBoundingClientRect(),
+        );
+        const gap = parseFloat(getComputedStyle(bar).columnGap);
+        return width <= close!.left - back!.right - 2 * gap;
+      }),
+    parts,
+  );
+};
+
+for (const width of [320, 360])
+  for (const zh of [false, true])
+    test(`an app's titles keep their words at ${width} px, large text, Chinese ${zh}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 640 });
+      const [provider, name] = zh ? ["wecom", "企业微信"] : ["slack", "Slack"];
+      await companyApps(page, {
+        zh,
+        apps: [{ provider, display_name: name }],
+      });
+      for (const [app, heading] of [
+        [`${provider}/connect`, zh ? `连接 ${name}` : `Connect ${name}`],
+        [
+          "company/telegram",
+          zh ? "公司的 Telegram" : "Telegram for the company",
+        ],
+      ]) {
+        await page.goto(`${LIST.replace("=company", "=")}${app}`);
+        const title = page
+          .getByRole("dialog")
+          .getByRole("heading", { name: heading });
+        await expect(title).toBeVisible();
+        await largeText(page);
+        expect(await needlesslyBroken(title)).toEqual([]);
+        // Words wider than the line still break; the page keeps its room.
+        const bar = (await title.locator("../..").boundingBox())!;
+        expect(bar.height).toBeLessThan(360);
+      }
+    });
