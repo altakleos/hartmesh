@@ -300,7 +300,9 @@ async def test_the_other_instance_follows_the_switch_by_itself(engine, sessions,
         renew = services[0]._leadership.renew_interval if arbitrated else 15
         assert set(asked) == {min(renew, 15)}
     finally:
-        await _until(lambda: all(task.done() for service in services for task in (*service._switch_actions.values(), *service._lease_actions.values())))
+        # Bounded and silent: after a failure above, that error is the one to see.
+        if work := [task for service in services for task in (*service._switch_actions.values(), *service._lease_actions.values())]:
+            await asyncio.wait(work, timeout=5)
         for service in services:
             await service.stop()
 
@@ -384,6 +386,71 @@ async def test_work_that_goes_on_after_an_expired_time_limit_is_still_stopped(se
         release.set()
     await asyncio.wait({stopping}, timeout=5)
     assert stopping.done() and work.cancelled() and cancels == [1]
+
+
+async def test_stopping_cancels_a_timed_out_lease_call_only_once(engine, sessions, tmp_path):
+    service = _instance(engine, sessions, tmp_path, "A")
+    release, cancels = asyncio.Event(), []
+    service._config = {}
+    service._leadership.operation_timeout = 0.01
+    service._leadership._repo.list_all = lambda: _unwinding(release, cancels)
+    service._supervisor_task = work = asyncio.create_task(service._supervise_once())
+    stopping = None
+    try:
+        await _until(lambda: cancels)
+        stopping = asyncio.create_task(service._stop_supervisor())
+        await _turns()
+        assert cancels == [1] and not work.done() and not stopping.done()
+    finally:
+        release.set()
+    await asyncio.wait({work, stopping}, timeout=5)
+    assert work.cancelled() and stopping.done() and cancels == [1]
+
+
+@pytest.mark.parametrize("then", ["a second preemption", "a stop"])
+async def test_a_replacement_cancelled_before_it_began_still_waits_for_the_work_it_replaced(sessions, tmp_path, then):
+    service = _single(sessions, tmp_path)
+    release, cancels, skipped, last = asyncio.Event(), [], AsyncMock(), AsyncMock()
+    service._schedule_lease_action("slack", lambda: _unwinding(release, cancels), preempt=False)
+    old = service._lease_actions["slack"]
+    await _turns()
+    try:
+        # No loop turn between the replacement and what cancels it.
+        service._schedule_lease_action("slack", skipped, preempt=True)
+        if then == "a stop":
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(service._stop_supervisor(), 0.3)
+        else:
+            service._schedule_lease_action("slack", last, preempt=True)
+            await asyncio.sleep(0.3)
+        last.assert_not_awaited()
+        assert cancels == [1] and not old.done()
+    finally:
+        release.set()
+    await _until(lambda: old.done() and not service._lease_actions)
+    skipped.assert_not_awaited()
+    assert last.await_count == (then != "a stop")
+
+
+async def test_losing_the_lease_of_an_app_being_switched_off_does_not_cancel_its_work_again(sessions, tmp_path):
+    service = _single(sessions, tmp_path)
+    release, cancels, stop_transport = asyncio.Event(), [], AsyncMock()
+    service._schedule_lease_action("slack", lambda: _unwinding(release, cancels), preempt=False)
+    await _turns()
+    switched_off = asyncio.create_task(service._interrupt_app("slack"))
+    try:
+        await _turns()
+        assert cancels == [1]
+        service._schedule_lease_action("slack", stop_transport, preempt=True)
+        lost = service._lease_actions["slack"]
+        await _turns()
+        assert cancels == [1]
+        stop_transport.assert_not_awaited()
+    finally:
+        release.set()
+    await asyncio.wait({switched_off, lost}, timeout=5)
+    assert switched_off.done() and lost.done()
+    stop_transport.assert_awaited_once()
 
 
 async def test_a_scheduled_message_for_a_switched_off_app_is_not_sent(sessions, tmp_path):

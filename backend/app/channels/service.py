@@ -1298,12 +1298,14 @@ class ChannelService:
         # handed to per-provider tasks so it never delays a renewal. The
         # whole-table read keeps status and notification claims aware of
         # leases this instance has no config for.
-        observed, versions, *decisions = await asyncio.gather(
-            self._leadership.observe_all(),
-            self._read_runtime_config_versions(),
-            *(self._lease_round(name) for name in ordered),
-            return_exceptions=True,
-        )
+        calls = [asyncio.create_task(call) for call in (self._leadership.observe_all(), self._read_runtime_config_versions(), *(self._lease_round(name) for name in ordered))]
+        try:
+            await asyncio.wait(calls)
+        finally:
+            # A cancelled ``gather`` would cancel a timed-out call again while it closes.
+            await _cancel_and_wait(calls)
+            results = await asyncio.gather(*calls, return_exceptions=True)
+        observed, versions, *decisions = results
         if isinstance(observed, BaseException):
             logger.error("Channel leader lease table read failed", exc_info=observed)
         if isinstance(versions, BaseException):
@@ -1430,7 +1432,9 @@ class ChannelService:
                 await await_drained(_cancel_and_wait([current]))
             await action()
 
-        task = asyncio.create_task(run(), name=f"channel-leader-lease-{name}")
+        # A task cancelled before its first step never runs, so a replacement
+        # begins its wait at once. ``action`` itself never runs in this call.
+        task = asyncio.Task(run(), loop=asyncio.get_running_loop(), name=f"channel-leader-lease-{name}", eager_start=current is not None)
         self._lease_actions[name] = task
         task.add_done_callback(lambda done, name=name: self._lease_action_done(name, done))
 
