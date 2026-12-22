@@ -22,6 +22,7 @@ import Image from "next/image";
 import {
   useCallback,
   useId,
+  useRef,
   useState,
   type ReactNode,
   type RefObject,
@@ -142,9 +143,12 @@ export function ActionDialog({
   destructive = false,
   pending,
   returnFocus,
+  topOnPhone = false,
 }: {
   title: string;
   confirm: string;
+  /** A long form: a phone opens it at the top, the focus on the title. */
+  topOnPhone?: boolean;
   /** What the button says while it works, where that is not "Loading…". */
   pending?: string;
   onConfirm: () => void;
@@ -157,6 +161,7 @@ export function ActionDialog({
 }) {
   const { t } = useI18n();
   const formId = useId();
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const [textNeedsTabStop, setTextNeedsTabStop] = useState(false);
   // A title that takes much of the screen leaves the form no room of its own.
   // The whole window then scrolls, and nothing stays on top of the fields.
@@ -196,9 +201,19 @@ export function ActionDialog({
         }
         aria-describedby={undefined}
         returnFocus={returnFocus}
+        onOpenAutoFocus={(event) => {
+          if (!topOnPhone || !window.matchMedia("(width < 768px)").matches)
+            return;
+          event.preventDefault();
+          titleRef.current?.focus({ preventScroll: true });
+        }}
       >
         <DialogHeader className={longTitle ? "static!" : undefined}>
-          <DialogTitle className="[overflow-wrap:anywhere]">
+          <DialogTitle
+            ref={titleRef}
+            tabIndex={-1}
+            className="[overflow-wrap:anywhere] focus:outline-none"
+          >
             {title}
           </DialogTitle>
         </DialogHeader>

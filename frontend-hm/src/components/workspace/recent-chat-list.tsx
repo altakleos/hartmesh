@@ -471,12 +471,10 @@ export function RecentChatList() {
                             </span>
                             {channelSource && (
                               <span
-                                className="bg-muted text-muted-foreground ml-auto inline-flex h-5 max-w-14 shrink-0 items-center rounded-md px-1.5 text-[10px] font-medium"
+                                className="bg-muted text-muted-foreground ml-auto inline-flex h-5 shrink-0 items-center rounded-md px-1.5 text-[10px] font-medium"
                                 title={`${channelSource.label} channel`}
                               >
-                                <span className="truncate">
-                                  {channelSource.label}
-                                </span>
+                                <span>{channelSource.label}</span>
                               </span>
                             )}
                           </Link>

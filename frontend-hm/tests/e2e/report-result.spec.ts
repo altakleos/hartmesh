@@ -271,6 +271,11 @@ test(
     ).toBeVisible();
     probes = "missing";
     await page.keyboard.press("Escape");
+    // Until the sheet has gone, another Escape is still the sheet's.
+    await expect(downloads).toHaveCount(0);
+    await expect(
+      reportFooter(page).getByRole("button", { name: "Download", exact: true }),
+    ).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(reportPane(page)).toHaveCount(0);
     await page.reload();
