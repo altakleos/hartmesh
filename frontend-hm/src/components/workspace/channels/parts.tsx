@@ -1,7 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import { useContext, type ReactNode } from "react";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { ChannelProvider } from "@/core/channels/types";
 
@@ -20,13 +19,11 @@ export function AppRow({
   summary,
   path,
   provider,
-  mark,
 }: {
   name: string;
   summary?: string;
   path: string;
   provider?: Pick<ChannelProvider, "picture_url">;
-  mark?: string;
 }) {
   return (
     <button
@@ -39,7 +36,6 @@ export function AppRow({
       <span className="min-w-0 flex-1">
         <span className="block font-semibold">{name}</span>
         <span className="text-muted-foreground block text-sm">{summary}</span>
-        {mark && <Badge variant="outline">{mark}</Badge>}
       </span>
       <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
     </button>

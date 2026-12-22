@@ -304,7 +304,6 @@ for (const zh of [false, true])
         );
       });
 
-      if (admin) return;
       it("explains a Telegram that an administrator paused", async () => {
         as(admin);
         place.apps = [app()];
@@ -344,6 +343,18 @@ for (const zh of [false, true])
       });
     });
   }
+
+it("leads an administrator from a stopped app to the company's list", async () => {
+  as(true);
+  place.apps = [app({ running: false })];
+  openChannels("slack");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Apps for the company" }),
+  );
+  await screen.findByRole("switch", {
+    name: "Switch Slack on for the company",
+  });
+});
 
 it("notices the switch by itself while a code is waiting", async () => {
   as(false);

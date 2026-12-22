@@ -276,7 +276,12 @@ export function SettingsDialog({
     allRows,
     defaultSection === "list" ? "account" : defaultSection,
   );
-  const sub = active === "channels" && channels.shared ? app : undefined;
+  const sub =
+    active === "channels" &&
+    (channels.shared ||
+      (telegramOnly && administrator && app?.startsWith("company")))
+      ? app
+      : undefined;
   const aiModels = active === "aiModels" && administrator;
   const aiLayer = useAIModelsLayer(aiModels);
   const [keyTitle, setKeyTitle] = useState<string>();

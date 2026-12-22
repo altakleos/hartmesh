@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -26,34 +26,63 @@ import type {
 
 import { useAppText } from "./copy";
 
-export function RemoveLink({
+type Removal = {
+  p: ChannelProvider;
+  /** One account of the reader's. Without it, the company's keys go. */
+  row?: ChannelConnection;
+  other?: boolean;
+  children?: ReactNode;
+  done: () => void;
+  focusTitle?: () => void;
+};
+
+export function RemoveLink(props: Removal) {
+  const { disconnect, removeKeys } = useAppText();
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <Button
+        ref={button}
+        aria-describedby={props.row ? "account-" + props.row.id : undefined}
+        variant="outline"
+        className="h-auto max-w-full whitespace-normal"
+        onClick={() => setOpen(true)}
+      >
+        {props.row ? disconnect : removeKeys}
+      </Button>
+      <RemoveDialog {...props} open={open} setOpen={setOpen} opener={button} />
+    </>
+  );
+}
+
+export function RemoveDialog({
   p,
   row,
   other,
   children,
   done,
   focusTitle,
-}: {
-  p: ChannelProvider;
-  row?: ChannelConnection;
-  other?: boolean;
-  children?: ReactNode;
-  done: () => void;
-  focusTitle?: () => void;
+  open,
+  setOpen,
+  opener,
+}: Removal & {
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  opener: RefObject<HTMLButtonElement | null>;
 }) {
-  const { say, product, group, disconnect, off, common, retry } = useAppText();
+  const { say, product, group, disconnect, removeKeys, common, retry } =
+    useAppText();
   const client = useQueryClient();
-  const [open, setOpen] = useState(false),
-    [busy, setBusy] = useState(false),
+  const [busy, setBusy] = useState(false),
     [failed, setFailed] = useState(false);
-  const button = useRef<HTMLButtonElement>(null),
-    cancel = useRef<HTMLButtonElement>(null),
+  const cancel = useRef<HTMLButtonElement>(null),
     success = useRef(false);
   const name = p.display_name,
     n = p.connected_count;
   const chat = group(p.provider);
-  const label = row ? disconnect : off;
   async function confirm() {
+    if (busy) return;
     setBusy(true);
     setFailed(false);
     let removed = false;
@@ -129,21 +158,39 @@ export function RemoveLink({
     setOpen(false);
     requestAnimationFrame(() => focusTitle?.());
   }
+  const cancelButton = (
+    <Button
+      key="cancel"
+      variant="outline"
+      ref={cancel}
+      disabled={busy}
+      onClick={() => setOpen(false)}
+    >
+      {common.cancel}
+    </Button>
+  );
+  const confirmButton = (
+    <Button
+      key="confirm"
+      className="h-auto whitespace-normal"
+      variant="destructive"
+      // The focus stays here for the outcome of a press by keyboard.
+      aria-disabled={busy}
+      onClick={() => void confirm()}
+    >
+      {busy
+        ? row
+          ? common.loading
+          : say("Removing…", "正在移除…")
+        : failed
+          ? retry
+          : row
+            ? disconnect
+            : removeKeys}
+    </Button>
+  );
   return (
     <>
-      <Button
-        ref={button}
-        aria-describedby={row ? "account-" + row.id : undefined}
-        variant="outline"
-        className="h-auto max-w-full whitespace-normal"
-        onClick={() => {
-          success.current = false;
-          setFailed(false);
-          setOpen(true);
-        }}
-      >
-        {label}
-      </Button>
       <Dialog
         open={open}
         lockBack={busy}
@@ -155,13 +202,15 @@ export function RemoveLink({
           showCloseButton={false}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
+            success.current = false;
+            setFailed(false);
             cancel.current?.focus();
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             if (success.current) {
               focusTitle?.();
-            } else button.current?.focus({ preventScroll: true });
+            } else opener.current?.focus({ preventScroll: true });
           }}
         >
           <DialogTitle>
@@ -172,7 +221,7 @@ export function RemoveLink({
                     `Disconnect this ${name} account?`,
                     `断开此 ${name} 账号的连接？`,
                   )
-              : say(`Turn ${name} off for everyone?`, `为所有人关闭 ${name}？`)}
+              : say(`Remove the ${name} keys?`, `移除 ${name} 的密钥？`)}
           </DialogTitle>
           <DialogDescription asChild>
             <div className="space-y-3 [overflow-wrap:anywhere]">
@@ -229,18 +278,26 @@ export function RemoveLink({
                 <>
                   <p>
                     {say(
-                      n === 1
-                        ? `The connected account stops working at once, and the saved ${name} keys are deleted.`
-                        : `All ${n} connected accounts stop working at once, and the saved ${name} keys are deleted.`,
-                      `全部 ${n} 个已连接的账号将立即停止工作，已保存的 ${name} 密钥将被删除。`,
+                      (n === 1
+                        ? "The saved keys are deleted, and the connected account is disconnected."
+                        : n
+                          ? `The saved keys are deleted, and all ${n} connected accounts are disconnected.`
+                          : "The saved keys are deleted.") +
+                        ` To use ${name} again, an administrator enters keys and each person connects again. Conversations stay in Chats.`,
+                      (n
+                        ? `已保存的密钥将被删除，已连接的 ${n} 个账号将断开连接。`
+                        : "已保存的密钥将被删除。") +
+                        `要再次使用 ${name}，管理员需要输入密钥，每个人需要重新连接。对话仍保留在聊天中。`,
                     )}
                   </p>
-                  <p>
-                    {say(
-                      "To turn it on again, an administrator enters the keys again and each person connects again. Conversations stay in Chats.",
-                      "要重新开启，管理员需要重新输入密钥，每个人需要重新连接。对话仍保留在聊天中。",
-                    )}
-                  </p>
+                  {!p.withdrawn && p.switched_on !== false && (
+                    <p>
+                      {say(
+                        `To stop ${name} for a while, switch it off instead. Nothing is lost then.`,
+                        `如果只想暂停 ${name}，请改为关闭它，这样不会丢失任何内容。`,
+                      )}
+                    </p>
+                  )}
                 </>
               )}
             </div>
@@ -252,31 +309,23 @@ export function RemoveLink({
                     "This account could not be disconnected.",
                     "无法断开此账号的连接。",
                   )
-                : say(`${name} could not be turned off.`, `无法关闭 ${name}。`)}
+                : say(
+                    `The ${name} keys could not be removed.`,
+                    `无法移除 ${name} 的密钥。`,
+                  )}
             </p>
           )}
-          <div
-            className={
-              row ? "flex flex-wrap gap-2" : "flex flex-col-reverse gap-2"
-            }
-          >
-            <Button
-              variant="outline"
-              ref={cancel}
-              disabled={busy}
-              onClick={() => setOpen(false)}
-            >
-              {common.cancel}
-            </Button>
-            <Button
-              className="h-auto whitespace-normal"
-              variant="destructive"
-              disabled={busy}
-              onClick={() => void confirm()}
-            >
-              {busy ? common.loading : failed ? retry : label}
-            </Button>
-          </div>
+          {row ? (
+            <div className="flex flex-wrap gap-2">
+              {cancelButton}
+              {confirmButton}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {confirmButton}
+              {cancelButton}
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </>

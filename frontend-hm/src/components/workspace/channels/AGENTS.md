@@ -1,0 +1,32 @@
+# Chat apps in Settings
+
+This directory draws the chat apps of Settings > Channels: `personal-app.tsx` for a
+person's own accounts, `company-list.tsx` for the administrators' list. Telegram's own
+page and set-up live in `../telegram/`.
+
+`shared-apps.tsx` routes `chat_app=company` and `chat_app=company/telegram`; the store
+turns every other `company/...` address into the list. An installation with Telegram
+alone has the same two pages, but keeps its Telegram section as the first page.
+`LocalChannels` stays the page of apps that configuration decides.
+
+- One list serves every app. `company-row.tsx` is the row, the switch and its question,
+  driven by props; `company-app.tsx` adds the set-up of a shared app, and
+  `telegram-details.tsx` the numbers of Telegram. Draw rows with `../settings/low-row.tsx`.
+- Only `connected_count` makes an app part of the list, because the server sends it to
+  administrators alone. `useTelegramSummary` asks nothing for anybody else.
+- `isOn` in `company-link.tsx` and `telegramSwitchOf` are the two readings of a switch.
+  Provider off, switched off here and unknown are three answers; keep them apart.
+- `change` resolves to whether the switch now stands where it was asked to. It re-reads
+  first, because a lost answer can follow a stored change, and a refusal must show the
+  true state.
+- `switched_by` is an account id. Name it through `usePeople`, and leave the line out
+  while it is unknown.
+- A control that starts work keeps its place and its focus: `aria-disabled`, never
+  `disabled`, on the pressed one. A closed question returns focus to the switch, and
+  removed keys to the page title, whose row lost its link.
+- An app that is off keeps its accounts, and Disconnect with them. Codes die with the
+  switch: call `forget`, and stop polling when the code's status has no connection.
+- An administrator is never told to ask an administrator.
+
+`tests/unit/components/workspace/channels/` pins every sentence in both languages;
+`tests/e2e/company-apps.spec.ts` pins the row's form, keyboard and focus.
