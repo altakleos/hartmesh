@@ -617,6 +617,7 @@ class ConnectionService:
             offered=snapshot.offered,
             awaiting=[name for name, day in snapshot.days.items() if name != "telegram" and not day],
             pictures=len(snapshot.pictures),
+            guides=list(snapshot.guides),
             problems=snapshot.problems,
             lost=lost,
             verdict="attention" if snapshot.problems or lost else "clean",

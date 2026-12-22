@@ -126,6 +126,12 @@ def _unescape_slack_text(text: str) -> str:
     return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
 
+class _SignIn(tuple):
+    """``(bot user, bot name, socket address)``, and the workspace beside them."""
+
+    team_id: str | None = None
+
+
 async def check_sign_in(config: dict[str, Any]) -> tuple[str, str | None, str]:
     """Check both tokens before replacing a working socket. Never log the response."""
     from slack_sdk.errors import SlackApiError
@@ -138,7 +144,9 @@ async def check_sign_in(config: dict[str, Any]) -> tuple[str, str | None, str]:
             endpoint = await client.apps_connections_open(app_token=config["app_token"])
             if not auth.get("user_id") or not endpoint.get("url"):
                 raise ChannelUnavailable
-            return auth["user_id"], auth.get("user"), endpoint["url"]
+            login = _SignIn((auth["user_id"], auth.get("user"), endpoint["url"]))
+            login.team_id = auth.get("team_id")
+            return login
     except SlackApiError as exc:
         if exc.response.get("error") in {"invalid_auth", "token_revoked", "not_authed", "token_expired", "account_inactive", "not_allowed_token_type", "missing_scope", "invalid_app_token"}:
             raise ChannelRefused from None
@@ -173,6 +181,18 @@ class SlackChannel(Channel):
         self._bot_user_id = str(configured_bot_user_id).lstrip("@") if configured_bot_user_id else None
 
     bot_name: str | None = None
+    team_id: str | None = None
+    app_id: str | None = None
+
+    @property
+    def link_values(self) -> dict[str, str | None]:
+        """What a link that opens this bot needs, as far as Slack has said it."""
+        return {"team": self.team_id, "bot_user": self._bot_user_id, "app_id": self.app_id}
+
+    def _on_socket_message(self, client, message: dict, raw: str | None = None) -> None:
+        info = message.get("connection_info") if message.get("type") == "hello" else None
+        if isinstance(info, dict) and isinstance(info.get("app_id"), str):
+            self.app_id = info["app_id"]
 
     @property
     def is_running(self) -> bool:
@@ -217,7 +237,9 @@ class SlackChannel(Channel):
         endpoint = None
         if self.config.get("catalog_login"):
             try:
-                self._bot_user_id, self.bot_name, endpoint = self.config.pop("checked_login", None) or await check_sign_in(self.config)
+                login = self.config.pop("checked_login", None) or await check_sign_in(self.config)
+                self._bot_user_id, self.bot_name, endpoint = login
+                self.team_id = getattr(login, "team_id", None)
             except ChannelRefused:
                 self.credentials_refused = True
                 return
@@ -242,6 +264,8 @@ class SlackChannel(Channel):
         self._loop = asyncio.get_event_loop()
 
         self._socket_client.socket_mode_request_listeners.append(self._on_socket_event)
+        if hasattr(self._socket_client, "message_listeners"):
+            self._socket_client.message_listeners.append(self._on_socket_message)
 
         self._open_threadsafe_future_intake()
         self._running = True

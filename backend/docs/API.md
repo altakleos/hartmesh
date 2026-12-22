@@ -2216,6 +2216,15 @@ switches. While an app is off, `running` and `connectable` are false,
 name. Keys saved beside usable ones are checked and kept, and the switch stays as it
 was. Removing the keys forgets the switch.
 
+**An app's guide.** Where the pack has `channels/<id>.json` for an offered app
+([format](../../deploy/compose/README.md#an-apps-guide)), its item here carries,
+with every text as `{"en", "zh"}` and the placeholders filled: for administrators
+`guide` (`intro`, `steps` of `title`, `text`, `link`, `do`, `note`, `paste` and
+`key`; `keys` of `begins` and `again`; `refusals` by reason; `channel`), also in
+the answers to saving and removing keys; and, while the app is `connectable`,
+`open` (a string) and `find`. `open` is absent until the running app has learned
+what it needs, which this instance knows only for a transport it runs.
+
 ---
 
 ## Error Responses

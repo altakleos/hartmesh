@@ -9,6 +9,36 @@ export interface ChannelCredentialField {
 
 export type ChannelRuntimeConfigValues = Record<string, string>;
 
+export interface ChannelText {
+  en: string;
+  zh: string;
+}
+
+/** One step of an app's set-up, from the pack. Texts may have `**bold**`. */
+export interface ChannelGuideStep {
+  title: ChannelText;
+  text: ChannelText | null;
+  link: { label: ChannelText; url: string } | null;
+  do: ChannelText[];
+  note: ChannelText | null;
+  /** `settings` is readable JSON, for when the link opens without it. */
+  paste: { label: ChannelText; text: ChannelText; settings: string } | null;
+  /** The credential field shown under this step. */
+  key: string | null;
+}
+
+export interface ChannelGuide {
+  intro: ChannelText | null;
+  steps: ChannelGuideStep[];
+  keys: Record<
+    string,
+    { begins: string | null; again: ChannelText | null } | undefined
+  >;
+  /** By refusal reason, such as `bot-token-refused`. */
+  refusals: Record<string, ChannelText | undefined>;
+  channel: { title: ChannelText; text: ChannelText } | null;
+}
+
 export interface ChannelProvider {
   provider: ChannelProviderId;
   display_name: string;
@@ -34,6 +64,11 @@ export interface ChannelProvider {
   connection_status: string;
   credential_fields: ChannelCredentialField[];
   credential_values?: ChannelRuntimeConfigValues;
+  /** Administrators only, where the pack has a guide for this app. */
+  guide?: ChannelGuide | null;
+  /** Opens the bot. Absent while something it needs is not known. */
+  open?: string | null;
+  find?: ChannelText | null;
 }
 
 export interface ChannelProvidersResponse {
