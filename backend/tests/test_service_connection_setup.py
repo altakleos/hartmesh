@@ -12,6 +12,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 from support.service_examples import example_catalogue
 
+from app.connections.accounts import read_connections
 from app.connections.cipher import connections_cipher
 from app.connections.probes import _check_target
 from app.connections.service import ConnectionRefusal, build_service
@@ -113,6 +114,18 @@ def test_availability_precedence_and_operator_preparation_without_a_secret(insta
         assert session.get(ConnectionServiceRow, "sample-mail").enabled_by == "host:operator"
     with pytest.raises(ConnectionRefusal, match="Connections cannot be made"):
         build(host=None).set_client("sample-suite", "id", "secret", "ana")
+
+
+def test_the_connections_of_each_service_are_counted_together(installation):
+    """The company's connection and each person's make one number, on either database."""
+    build, sessions, _ = installation
+    service = build()
+    with sessions.begin() as session:
+        for owner in (None, "ana", "ben"):
+            _seed(session, f"mail-{owner}", owner=owner)
+        _seed(session, "calendar-ana", service="sample-calendar", owner="ana")
+    counts = {row["service_id"]: row["connection_count"] for row in read_connections(service, "admin", True)["services"]}
+    assert (counts["sample-mail"], counts["sample-calendar"], counts["sample-crm"]) == (3, 1, 0)
 
 
 def test_unverified_removed_and_colliding_services_have_distinct_operator_outcomes(installation):

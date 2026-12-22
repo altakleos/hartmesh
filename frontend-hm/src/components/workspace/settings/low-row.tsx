@@ -83,7 +83,8 @@ export function LowRow({
                   className={cn(
                     "flex max-w-full shrink-0 flex-wrap gap-x-3 gap-y-1",
                     // The targets keep their height; only the row gets lower.
-                    linkSubject && "-my-1.5",
+                    // In pixels like the targets, or large text would overlap.
+                    linkSubject && "-my-[6px]",
                   )}
                 >
                   {links.slice(0, 2).map((link, place) => {
@@ -96,7 +97,10 @@ export function LowRow({
                           : undefined),
                       className: cn(
                         "control-target text-xs underline underline-offset-2",
-                        linkSubject && "text-primary text-left font-medium",
+                        // The padding is what the row takes back, also from
+                        // a text of several lines.
+                        linkSubject &&
+                          "text-primary py-[6px] text-left font-medium",
                         link.held && "text-muted-foreground cursor-default",
                       ),
                     };

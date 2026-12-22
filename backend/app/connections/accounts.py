@@ -5,7 +5,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.connections.sign_in import Client, post_service
 from app.connections.store import ConnectionRefusal, unavailable
@@ -35,16 +35,20 @@ def read_connections(service, user, administrator, *, returned=False):
     no_secret = service.reason == "no-secret"
     snapshot = service._snapshot(user, company=administrator or not no_secret)
     ids = set(snapshot.by_service)
+    counts = None
     if administrator and not no_secret:
-        # An obsolete service can still have personal rows. Reveal its name only.
+        # An obsolete service can still have personal rows. Reveal its name and their number only.
         with service.store.transaction() as session:
-            ids.update(session.scalars(select(ServiceConnectionRow.service_id).distinct()))
+            counts = dict(session.execute(select(ServiceConnectionRow.service_id, func.count()).group_by(ServiceConnectionRow.service_id)).tuples().all())
+        ids.update(counts)
     if not no_secret:
         ids.update(entry.id for entry in service.catalog.entries())
     for identifier in ids:
         if service.catalog.entry(identifier) is None and identifier in service._valid:
             continue  # Unverified entries are available only in verification mode.
         view = service._view(identifier, user, administrator, snapshot)
+        if counts is not None:
+            view["connection_count"] = counts.get(identifier, 0)
         if administrator or view["personal"] or (not no_secret and (view["company"] or (view["status"] == "on" and view["offered"]["personal"] == "sign-in"))):
             result["services"].append(view)
     result["services"].sort(key=lambda view: (view["name"], view["service_id"]))

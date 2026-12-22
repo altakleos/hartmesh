@@ -89,7 +89,13 @@ async function start(
     sign_in: !options.reason,
     return_address: "https://workspace.example.org/api/connections/callback",
     returned: null,
-    services: options.services ?? services(),
+    services: (options.services ?? services()).map((row) => ({
+      // Only an administrator's answer counts the connections.
+      ...(options.admin && {
+        connection_count: Number(!!row.personal) + Number(!!row.company),
+      }),
+      ...row,
+    })),
   };
   const calls: { path: string; method: string; body?: unknown }[] = [];
   await page.route("**/api/mcp/**", (route) =>

@@ -5,8 +5,7 @@ export const connectionRefusalsEn = {
     "{service} is switched off. Switch it on under Services first.",
   "kind-not-offered":
     "{service} can only be connected for the company, by an administrator.",
-  "kind-not-offeredForAdmin":
-    "{service} cannot be connected this way. Its row under Services says how it can be connected.",
+  "kind-not-offeredForAdmin": "{service} cannot be connected this way.",
   "registration-refused":
     "{service} did not accept {product} right now, so nothing was connected. Ask an administrator.",
   "registration-refusedForAdmin":
@@ -54,8 +53,7 @@ export const connectionRefusalsZh = {
   "service-off": "{service} 已对公司关闭。请联系管理员开启。",
   "service-offForAdmin": "{service} 已关闭。请先在「服务」中开启。",
   "kind-not-offered": "{service} 只能由管理员为公司连接。",
-  "kind-not-offeredForAdmin":
-    "{service} 不能以这种方式连接。请查看「服务」中它的说明。",
+  "kind-not-offeredForAdmin": "{service} 不能以这种方式连接。",
   "registration-refused":
     "{service} 暂未接受 {product}，因此未建立连接。请联系管理员。",
   "registration-refusedForAdmin":

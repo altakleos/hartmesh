@@ -3,7 +3,7 @@ import { getBackendBaseURL } from "@/core/config";
 import type { ServiceQuestionView } from "@/core/messages/service-question";
 
 import { signInReturnPath } from "./presentation";
-import type { Connections, Scope } from "./types";
+import type { ClientSetup, Connections, Scope, ServiceView } from "./types";
 const base = () => getBackendBaseURL() + "/api/connections";
 const service = (id: string) => base() + "/" + encodeURIComponent(id);
 /** A service's question in a conversation, as the route lets this reader see it. */
@@ -68,7 +68,7 @@ export const switchService = (
   enabled: boolean,
   signal: AbortSignal,
 ) =>
-  write(
+  write<Omit<ServiceView, "connection_count">>(
     base() + "/services/" + encodeURIComponent(id),
     "PUT",
     { enabled },
@@ -81,7 +81,7 @@ export const saveClient = (
   secret: string,
   signal: AbortSignal,
 ) =>
-  write(
+  write<Pick<ClientSetup, "client_id" | "set_by" | "set_at">>(
     client(key),
     "PUT",
     secret ? { client_id: id, client_secret: secret } : { client_id: id },

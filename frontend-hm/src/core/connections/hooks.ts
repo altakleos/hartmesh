@@ -10,7 +10,7 @@ import type { Translations } from "@/core/i18n/locales/types";
 
 import { loadConnections } from "./api";
 import { fill, valueIn } from "./presentation";
-import type { Unavailability } from "./types";
+import type { Connections, Unavailability } from "./types";
 export const connectionKey = (
   id: string | undefined,
   role: string | undefined,
@@ -99,16 +99,29 @@ export function useConnectionAction(service: string, admin: boolean) {
   async function run<T>(
     work: (signal: AbortSignal) => Promise<T>,
     success?: (value: T) => void,
-    options?: { setup?: boolean },
+    options?: {
+      setup?: boolean;
+      /** Puts the answer into the list. Nothing then waits for the next read. */
+      update?: (data: Connections, value: T) => Connections;
+    },
   ) {
     if (owner.current) return;
     const abort = new AbortController();
     owner.current = abort;
+    const queryKey = connectionKey(user?.id, user?.system_role);
+    const update = options?.update;
     setBusy(true);
     setError("");
     try {
       const result = await work(abort.signal);
-      if (!abort.signal.aborted) success?.(result);
+      if (!abort.signal.aborted) {
+        if (update)
+          client.setQueryData<Connections>(
+            queryKey,
+            (data) => data && update(data, result),
+          );
+        success?.(result);
+      }
     } catch (err) {
       if (!abort.signal.aborted) {
         const e = err instanceof InstanceApiError ? err : null;
@@ -131,14 +144,13 @@ export function useConnectionAction(service: string, admin: boolean) {
       }
     } finally {
       if (!abort.signal.aborted) {
-        await Promise.all([
-          client.invalidateQueries({
-            queryKey: connectionKey(user?.id, user?.system_role),
-          }),
+        const read = Promise.all([
+          client.invalidateQueries({ queryKey }),
           client.invalidateQueries({
             queryKey: ["features", user?.id, user?.system_role],
           }),
         ]);
+        if (!update) await read;
         if (!abort.signal.aborted) {
           owner.current = null;
           setBusy(false);
