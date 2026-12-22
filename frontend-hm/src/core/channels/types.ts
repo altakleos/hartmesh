@@ -39,6 +39,20 @@ export interface ChannelGuide {
   channel: { title: ChannelText; text: ChannelText } | null;
 }
 
+/**
+ * Why a save was refused. The first four are found before anything is sent to
+ * the service; the others are its answer, and also keys of `refusals`.
+ */
+export type ChannelSetupReason =
+  | "keys-missing"
+  | "keys-swapped"
+  | "key-repeated"
+  | "key-wrong"
+  | "bot-token-refused"
+  | "app-token-refused"
+  | "app-token-scope"
+  | "no-connection";
+
 export interface ChannelProvider {
   provider: ChannelProviderId;
   display_name: string;
@@ -60,6 +74,8 @@ export interface ChannelProvider {
   personal_binding_enabled?: boolean;
   proactive_notifications?: boolean;
   unavailable_reason?: string | null;
+  /** Administrators only: a key of `refusals` for why it is not running. */
+  reason?: "link-disabled" | null;
   auth_mode: string;
   connection_status: string;
   credential_fields: ChannelCredentialField[];

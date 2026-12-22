@@ -90,7 +90,11 @@ def attachment_delivery_text(msg: OutboundMessage, failed: list[ResolvedAttachme
 
 
 class ChannelRefused(Exception):
-    """The remote application rejected its credentials."""
+    """The remote application rejected its credentials; ``reason`` where it is known which and why."""
+
+    def __init__(self, reason: str | None = None) -> None:
+        super().__init__()
+        self.reason = reason
 
 
 class ChannelUnavailable(Exception):
@@ -100,6 +104,14 @@ class ChannelUnavailable(Exception):
     park outbox rows with ``count_attempt=False`` on this error so a transport
     outage cannot exhaust the retry budget.
     """
+
+
+class ChannelNoConnection(ChannelUnavailable):
+    """The service answered and refused no key, yet gave no connection in time."""
+
+
+class ChannelStartRefused(ChannelUnavailable):
+    """The service answered with a refusal that names no key; starting is tried again."""
 
 
 class ChannelStopTimeout(RuntimeError):

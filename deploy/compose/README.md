@@ -5221,7 +5221,10 @@ An older release ignores the file.
   for DingTalk, `bot_id` and `bot_secret` for WeCom. `begins` is how that key
   starts.
 - `refusals` may name `bot-token-refused`, `app-token-refused`,
-  `app-token-scope`, `no-connection` and `link-disabled`.
+  `app-token-scope`, `no-connection` and `link-disabled`. For Slack, saving
+  keys answers with the first four, and an administrator's row says
+  `link-disabled` while Socket Mode is switched off. Keys that do not start as
+  `begins` says are refused before anything is sent to the service.
 - Every text has `en` and `zh`, on one line, with `**bold**` as the only mark.
   `{product}`, `{app}`, `{provider}` and `{bot}` are filled in; before the
   service has named the bot, `{bot}` is the product's name.

@@ -2178,7 +2178,18 @@ entries include `picture_url` and `withdrawn`. Administrators also get
 
 Providers expose `running`, `bot_name` and `requires_connection`. Only admins
 receive `credential_fields`, `credential_values`, `connected_count` and
-`unavailable_reason`. Slack directory permissions are optional.
+`unavailable_reason`. Slack directory permissions are optional. An administrator's
+item also has `reason`, only while a set-up app is not running and the serving
+instance knows why: `link-disabled` (Slack's Socket Mode is switched off).
+
+A refused Slack save that has a known cause answers `400` with an object,
+`detail: {"code", "message", "params": {"fields": [...]}}`. `fields` names
+credential fields, never values. Before anything is sent to Slack, where the
+chat app's guide says how keys begin: `keys-missing`, `keys-swapped`,
+`key-repeated` and `key-wrong`. From Slack: `bot-token-refused`,
+`app-token-refused`, `app-token-scope` and `no-connection` (empty `fields`).
+Every other refusal keeps a string `detail`. A save can take over 100 seconds to
+answer. A body of the wrong shape answers `422` without echoing it.
 
 **Runtime bot credentials.** `POST /api/channels/{provider}/runtime-config`
 (body `{"values": {...}}`, keyed by the provider's `credential_fields`) and
