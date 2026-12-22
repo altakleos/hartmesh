@@ -3240,7 +3240,17 @@ export function createEnUS(product: string): Translations {
           changed:
             "This connection changed while you were editing. Open it again to see its current settings.",
           add: "Add connection",
-          edit: "Edit connection",
+          setUp: (name) => `Set up ${name}`,
+          changeSetup: "Change setup",
+          remove: "Remove this connection",
+          switchOn: (name) => `Switch ${name} on for the company`,
+          switchOffTitle: (name) => `Switch ${name} off?`,
+          switchOffBody: (name, n) =>
+            `Nobody's chats can use ${name}${n ? `, and ${n} ${n === 1 ? "synth" : "synths"} cannot use it either` : ""}. It is kept: switching it on again brings it back.`,
+          switchOff: "Switch off",
+          switchingOff: "Switching off…",
+          notSwitched: (name, on, why) =>
+            `${name} could not be switched ${on ? "on" : "off"}. ${why ?? "Try again."}`,
           formDescription: "Connect an outside service using its MCP address.",
           name: "Name",
           url: "Address",
@@ -3286,7 +3296,7 @@ export function createEnUS(product: string): Translations {
         empty: "Nothing has been added by address.",
         addServer: "Add server",
         addServerDescription:
-          "Paste the JSON definition published by the MCP server. Both a bare server map and one wrapped in `mcpServers` are accepted. Existing names must be changed through Edit.",
+          "Paste the JSON definition published by the MCP server. Both a bare server map and one wrapped in `mcpServers` are accepted. Existing names must be changed through Change setup.",
         addServerPlaceholder: `{
   "mcpServers": {
     "my-server": {
@@ -3310,7 +3320,7 @@ export function createEnUS(product: string): Translations {
         editServerNameMismatch:
           'Keep the existing server name "{name}" while editing.',
         serverAlreadyExists:
-          'MCP server "{name}" already exists. Use Edit instead.',
+          'MCP server "{name}" already exists. Use Change setup instead.',
         removeServer: "Remove MCP server",
         removeServerDescription:
           'Remove "{name}"? Its tools stop being available in chats, to custom agents and to synths.',

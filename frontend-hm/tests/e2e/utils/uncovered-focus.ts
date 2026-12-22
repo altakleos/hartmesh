@@ -12,11 +12,15 @@ export async function expectUncoveredFocus(window: Locator) {
       ),
     ].filter(
       (control) =>
-        !control.matches(":disabled") && control.getClientRects().length > 0,
+        // What a closed `details` holds has a box too.
+        !control.matches(":disabled") && control.checkVisibility(),
     );
     if (!controls.length) return ["no control"];
     const found: string[] = [];
     for (const control of [...controls, ...[...controls].reverse()]) {
+      // A window opens with the focus on its first control, without scrolling
+      // to it. Only a focus that arrives anew does.
+      (document.activeElement as HTMLElement | null)?.blur();
       control.focus();
       await new Promise(requestAnimationFrame);
       const { left, right, top, bottom } = control.getBoundingClientRect();
@@ -24,7 +28,7 @@ export async function expectUncoveredFocus(window: Locator) {
         if (
           !control.contains(document.elementFromPoint((left + right) / 2, y))
         ) {
-          found.push(control.textContent?.trim() ?? control.id);
+          found.push(control.outerHTML.slice(0, 200));
           break;
         }
     }

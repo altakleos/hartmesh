@@ -16,7 +16,7 @@ import {
   updateMCPServer,
   updateMCPServerState,
 } from "./api";
-import type { MCPServerConfig } from "./types";
+import type { MCPConfig, MCPServerConfig } from "./types";
 
 export function useMCPConfig() {
   const { user } = useAuth();
@@ -34,13 +34,27 @@ interface EnableMCPServerVariables {
   enabled: boolean;
 }
 
+/**
+ * Every write answers with the whole list. The page shows that at once, so a
+ * list that cannot be read again, or not yet, does not hide what was changed.
+ */
+function showWritten(queryClient: QueryClient, { mcp_servers }: MCPConfig) {
+  queryClient.setQueriesData<MCPConfig>(
+    { queryKey: ["mcpConfig"] },
+    (config) => config && { ...config, mcp_servers },
+  );
+  void queryClient.invalidateQueries({ queryKey: ["mcpConfig"] });
+}
+
 export function getEnableMCPServerMutationOptions(queryClient: QueryClient) {
   return {
     mutationFn: ({ serverName, enabled }: EnableMCPServerVariables) =>
       updateMCPServerState(serverName, enabled),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["mcpConfig"] }),
-    onError: (error: Error) => {
-      toast.error(error.message);
+    onSuccess: (written: MCPConfig) => showWritten(queryClient, written),
+    // The page says what was refused. It does not wait for the list, which
+    // shows whether the change was made after all.
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: ["mcpConfig"] });
     },
   };
 }
@@ -77,7 +91,7 @@ export function getMCPServerMutationOptions(queryClient: QueryClient) {
           return deleteMCPServer(variables.serverName);
       }
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["mcpConfig"] }),
+    onSuccess: (written: MCPConfig) => showWritten(queryClient, written),
     onError: (error: Error) => {
       toast.error(error.message);
     },

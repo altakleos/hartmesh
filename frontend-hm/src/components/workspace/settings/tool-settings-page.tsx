@@ -1,6 +1,5 @@
 "use client";
 
-import { PencilIcon, Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -12,13 +11,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemTitle,
-} from "@/components/ui/item";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -47,13 +39,34 @@ import type { MCPServerConfig } from "@/core/mcp/types";
 import { usePublicProvider } from "@/core/product/provider-presentation";
 import { env } from "@/env";
 
+import { ServiceTile } from "../connections/parts";
+
 import { ConnectionForm } from "./connection-form";
+import { LowRow } from "./low-row";
 import { ProviderEnablementNotice } from "./provider-enablement-notice";
-import { SettingsSection } from "./settings-section";
 
 function isLocalDefinition(server: MCPServerConfig) {
   const transport = server.type ?? server.transport;
   return !transport || transport === "stdio";
+}
+
+/** The host of an entry's address, or the name of the program that it starts. */
+function whereItLeads(server: MCPServerConfig) {
+  const { command, url } = server;
+  if (isLocalDefinition(server))
+    return typeof command === "string" ? command.split(/[\\/]/).at(-1) : "";
+  if (typeof url !== "string") return "";
+  const host = URL.canParse(url) ? new URL(url).hostname : "";
+  // An address the browser cannot read, such as the name of a variable, is
+  // shown as written, without a sign-in, a path or a key that stands in it.
+  return (
+    host ||
+    url
+      .replace(/^[a-z][a-z\d+.-]*:\/\//i, "")
+      .split(/[/?#]/)[0]!
+      .split("@")
+      .at(-1)
+  );
 }
 
 export function ToolSettingsPage({
@@ -70,22 +83,17 @@ export function ToolSettingsPage({
   const adminRequired =
     error instanceof MCPConfigRequestError && error.isAdminRequired;
   return (
-    <SettingsSection
-      title={t.connections.byAddress.heading}
-      description={
-        <>
-          <p>
-            {noCatalogue
-              ? t.connections.byAddress.helpNoList
-              : t.connections.byAddress.help}
-          </p>
-          {feature.connections && (
-            <p className="mt-2">{t.settings.tools.agentGrantScope}</p>
-          )}
-        </>
-      }
-    >
-      <div className="flex w-full flex-col gap-4">
+    <section>
+      {/* The window that holds this has the heading. */}
+      <div className="text-muted-foreground space-y-2 text-sm">
+        <p>
+          {noCatalogue
+            ? t.connections.byAddress.helpNoList
+            : t.connections.byAddress.help}
+        </p>
+        {feature.connections && <p>{t.settings.tools.agentGrantScope}</p>}
+      </div>
+      <div className="mt-4 flex w-full flex-col gap-4">
         {isLoading ? (
           <div className="text-muted-foreground text-sm">
             {t.common.loading}
@@ -94,26 +102,31 @@ export function ToolSettingsPage({
           <div className="text-muted-foreground text-sm">
             {t.settings.tools.adminRequired}
           </div>
-        ) : error ? (
-          <div>Error: {error.message}</div>
+        ) : config ? (
+          <MCPServerList
+            key={JSON.stringify([user?.id, user?.system_role])}
+            servers={config.mcp_servers}
+            serviceIds={serviceIds}
+            noCatalogue={noCatalogue}
+            counts={
+              feature.connections === true
+                ? config.given_agent_counts
+                : undefined
+            }
+          />
         ) : (
-          config && (
-            <MCPServerList
-              key={JSON.stringify([user?.id, user?.system_role])}
-              servers={config.mcp_servers}
-              serviceIds={serviceIds}
-              noCatalogue={noCatalogue}
-              counts={
-                feature.connections === true
-                  ? config.given_agent_counts
-                  : undefined
-              }
-            />
-          )
+          error && <div>Error: {error.message}</div>
         )}
       </div>
-    </SettingsSection>
+    </section>
   );
+}
+
+interface RowCheck {
+  saved: boolean;
+  definition: string;
+  /** Null where nothing was checked, because the entry is switched off. */
+  result: ConnectionCheck | "pending" | "unavailable" | null;
 }
 
 function MCPServerList({
@@ -127,7 +140,8 @@ function MCPServerList({
   counts?: Record<string, number>;
   noCatalogue: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const copy = t.settings.tools.connection;
   const { administrator: providerDetailsVisible } = usePublicProvider();
   const { isPending, mutate: enableMCPServer } = useEnableMCPServer();
   const { isPending: isWriting, mutate: mutateServer } = useMCPServerMutation();
@@ -137,74 +151,102 @@ function MCPServerList({
     | null
   >(null);
   const [editorKind, setEditorKind] = useState<"form" | "json">("form");
-  const [check, setCheck] = useState<{
-    name: string;
-    saved: boolean;
-    definition: string;
-    result: ConnectionCheck | "pending" | "unavailable";
-  } | null>(null);
-  const checker = useRef<{
-    controller: AbortController;
-    name: string;
-    definition: string;
-    prior?: string;
-    observed: boolean;
-  } | null>(null);
+  // Each entry has a check of its own.
+  const [checks, setChecks] = useState<Record<string, RowCheck | undefined>>(
+    {},
+  );
+  const checkers = useRef(
+    new Map<
+      string,
+      {
+        controller: AbortController;
+        definition: string;
+        prior?: string;
+        observed: boolean;
+      }
+    >(),
+  );
+  function clearCheck(name: string) {
+    checkers.current.get(name)?.controller.abort();
+    checkers.current.delete(name);
+    setChecks((all) => ({ ...all, [name]: undefined }));
+  }
   const listed = useRef(servers);
   useLayoutEffect(() => {
     listed.current = servers;
-    const owner = checker.current;
-    if (!owner) return;
-    const current = JSON.stringify(servers?.[owner.name]);
-    if (current === owner.definition) owner.observed = true;
-    // A just-saved list may still show the prior row until its refetch completes.
-    else if (owner.observed || owner.prior !== current) {
-      owner.controller.abort();
-      checker.current = null;
-      setCheck(null);
+    for (const [name, owner] of [...checkers.current]) {
+      const current = JSON.stringify(servers?.[name]);
+      if (current === owner.definition) owner.observed = true;
+      // A just-saved list may still show the prior row until its refetch completes.
+      else if (owner.observed || owner.prior !== current) clearCheck(name);
     }
   }, [servers]);
   const mounted = useRef(false);
   useLayoutEffect(() => {
+    const running = checkers.current;
     mounted.current = true;
     return () => {
       mounted.current = false;
-      checker.current?.controller.abort();
+      for (const { controller } of running.values()) controller.abort();
     };
   }, []);
-  function clearCheck() {
-    checker.current?.controller.abort();
-    checker.current = null;
-    setCheck(null);
-    setChangedName(null);
-  }
   async function runCheck(
     name: string,
     saved: boolean,
     server: MCPServerConfig,
   ) {
     if (!mounted.current) return;
-    checker.current?.controller.abort();
-    const owner = new AbortController();
+    checkers.current.get(name)?.controller.abort();
+    const controller = new AbortController();
     const definition = JSON.stringify(server);
     const prior = JSON.stringify(listed.current?.[name]);
-    checker.current = {
-      controller: owner,
-      name,
+    checkers.current.set(name, {
+      controller,
       definition,
       prior,
       observed: prior === definition,
+    });
+    const show = (result: RowCheck["result"]) => {
+      if (!controller.signal.aborted)
+        setChecks((all) => ({ ...all, [name]: { saved, definition, result } }));
     };
-    setCheck({ name, saved, definition, result: "pending" });
+    // The server refuses an entry that is switched off without trying it.
+    if (!server.enabled) return show(null);
+    show("pending");
     try {
-      const result = await checkMCPConnection(name, owner.signal);
-      if (!owner.signal.aborted) setCheck({ name, saved, definition, result });
+      show(await checkMCPConnection(name, controller.signal));
     } catch {
-      if (!owner.signal.aborted)
-        setCheck({ name, saved, definition, result: "unavailable" });
+      show("unavailable");
     }
   }
   const [changedName, setChangedName] = useState<string | null>(null);
+  const [asking, setAsking] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{
+    name: string;
+    /** What was asked for; null where it was saved and more is to be done. */
+    enabled: boolean | null;
+    text: string;
+  } | null>(null);
+  const opener = useRef<HTMLElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const remove = useRef<HTMLButtonElement>(null);
+  const add = useRef<HTMLButtonElement>(null);
+  /** Where a window closes whose row has gone meanwhile. */
+  function returnToList(event: Event) {
+    if (opener.current?.isConnected) return;
+    event.preventDefault();
+    add.current?.focus();
+  }
+  useLayoutEffect(() => {
+    if (!refused) return;
+    if (!Object.hasOwn(servers ?? {}, refused.name)) {
+      // The row took its switch with it, and the focus fell to what is around it.
+      if (document.activeElement?.contains(add.current)) add.current?.focus();
+    }
+    // The list read again shows that the change was made after all.
+    else if (servers?.[refused.name]?.enabled === refused.enabled)
+      setRefused(null);
+  }, [refused, servers]);
   function affected(name: string | null) {
     const value =
       name !== null && counts && Object.hasOwn(counts, name) ? counts[name] : 0;
@@ -219,7 +261,9 @@ function MCPServerList({
   const readOnly = env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true";
   const { localMcpManagement } = useCustomerAdministration();
   const current = servers ?? {};
+  // A write shows in the list just before it closes its own window.
   const editorStale =
+    !isWriting &&
     editor?.mode === "edit" &&
     JSON.stringify(editor.original) !== JSON.stringify(current[editor.name]);
   const entries = Object.entries(current);
@@ -232,21 +276,30 @@ function MCPServerList({
   }
 
   function closeEditor() {
+    setPendingRemoval(null);
     setEditor(null);
     setDefinition("");
     setDefinitionError(null);
   }
 
   function openAddEditor() {
-    clearCheck();
+    opener.current = add.current;
+    setChangedName(null);
+    setRefused(null);
     setEditorKind("form");
     setDefinition("");
     setDefinitionError(null);
     setEditor({ mode: "add" });
   }
 
-  function openEditEditor(name: string, config: MCPServerConfig) {
-    clearCheck();
+  function openEditEditor(
+    name: string,
+    config: MCPServerConfig,
+    button: HTMLButtonElement,
+  ) {
+    opener.current = button;
+    setChangedName(null);
+    setRefused(null);
     setEditorKind(formCanEdit(config) ? "form" : "json");
     setDefinition(formatMCPServerDefinition(name, config));
     setDefinitionError(null);
@@ -341,9 +394,73 @@ function MCPServerList({
   function handleRemove(name: string) {
     mutateServer(
       { operation: "delete", serverName: name },
-      { onSuccess: () => setPendingRemoval(null) },
+      {
+        onSuccess: closeEditor,
+      },
     );
   }
+
+  function flip(name: string, enabled: boolean) {
+    if (isMutating) return;
+    clearCheck(name);
+    setChangedName(null);
+    setRefused(null);
+    enableMCPServer(
+      { serverName: name, enabled },
+      {
+        onSuccess: () => setChangedName(name),
+        onError: (error) => {
+          const { status, message, saved } =
+            error instanceof MCPConfigRequestError
+              ? error
+              : { status: 0, message: "", saved: false };
+          const why = status >= 400 && status < 500 && message;
+          setRefused(
+            saved
+              ? { name, enabled: null, text: message }
+              : {
+                  name,
+                  enabled,
+                  text: copy.notSwitched(
+                    displayServerName(name),
+                    enabled,
+                    why || undefined,
+                  ),
+                },
+          );
+        },
+        onSettled: () => setAsking(null),
+      },
+    );
+  }
+  function checkText({ saved, result }: RowCheck) {
+    const said =
+      result === null
+        ? ""
+        : result === "pending"
+          ? copy.checking
+          : result === "unavailable"
+            ? copy.unavailable
+            : result.status === "connected"
+              ? copy.connected(result.tool_count)
+              : copy.reasons[result.reason];
+    return [saved ? copy.saved : "", said].filter(Boolean).join(" ");
+  }
+  const given = editor?.mode === "edit" ? affected(editor.name) : 0;
+  const removal = editor?.mode === "edit" && (
+    <div>
+      <Button
+        ref={remove}
+        type="button"
+        variant="destructive"
+        className="h-auto max-w-full whitespace-normal"
+        disabled={isWriting}
+        onClick={() => setPendingRemoval(editor.name)}
+      >
+        {copy.remove}
+      </Button>
+    </div>
+  );
 
   return (
     <div className="flex w-full flex-col gap-4">
@@ -354,154 +471,198 @@ function MCPServerList({
           }
         />
       )}
-      <div className="flex justify-end">
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={readOnly || isMutating}
-          onClick={openAddEditor}
-        >
-          {t.settings.tools.connection.add}
-        </Button>
-      </div>
-
-      {entries.length === 0 ? (
+      {entries.length === 0 && (
         <div className="text-muted-foreground text-sm">
           {t.settings.tools.empty}
         </div>
-      ) : (
-        entries.map(([name, config]) => {
+      )}
+      <ul className="empty:hidden">
+        {entries.map(([name, config]) => {
           const displayName = displayServerName(name);
-          const currentCheck =
-            check?.name === name && check.definition === JSON.stringify(config)
-              ? check
-              : null;
-          const localReadOnly =
-            isLocalDefinition(config) && !localMcpManagement;
+          const local = isLocalDefinition(config);
+          const localReadOnly = local && !localMcpManagement;
+          const place = whereItLeads(config);
+          // What else its setup says, where that does not open here.
+          const more = localReadOnly
+            ? [
+                config.description,
+                affected(name) ? copy.givenCount(affected(name)) : "",
+              ]
+            : [];
+          const line = [place, ...more].filter(Boolean).join(" · ");
+          const check = checks[name];
+          const checked = check?.definition === JSON.stringify(config);
+          const result = checked ? check.result : null;
+          const said = checked ? checkText(check) : "";
+          const fault =
+            result === "unavailable" ||
+            (result !== null &&
+              typeof result === "object" &&
+              result.status === "failed");
+          const notes = [
+            result === null ? said : "",
+            changedName === name && affected(name)
+              ? copy.changedFor(affected(name))
+              : "",
+          ].filter(Boolean);
           return (
-            <Item className="w-full" variant="outline" key={name}>
-              <ItemContent>
-                <ItemTitle>
-                  <div className="flex items-center gap-2">
-                    <div>{displayName}</div>
-                  </div>
-                </ItemTitle>
-                <ItemDescription className="line-clamp-4">
-                  {config.description}
-                </ItemDescription>
-                {affected(name) > 0 && (
-                  <p className="text-sm">
-                    {t.settings.tools.connection.givenCount(affected(name))}
-                  </p>
-                )}
-                {changedName === name && affected(name) > 0 && (
-                  <p role="status">
-                    {t.settings.tools.connection.changedFor(affected(name))}
-                  </p>
-                )}
-                {currentCheck && (
-                  <p role="status" className="text-sm">
-                    {currentCheck.saved &&
-                      t.settings.tools.connection.saved + " "}
-                    {currentCheck.result === "pending"
-                      ? t.settings.tools.connection.checking
-                      : currentCheck.result === "unavailable"
-                        ? t.settings.tools.connection.unavailable
-                        : currentCheck.result.status === "connected"
-                          ? t.settings.tools.connection.connected(
-                              currentCheck.result.tool_count,
-                            )
-                          : t.settings.tools.connection.reasons[
-                              currentCheck.result.reason
-                            ]}
-                  </p>
-                )}
-              </ItemContent>
-              <ItemActions className="gap-1">
-                {!isLocalDefinition(config) && (
-                  <Button
-                    aria-label={`${t.settings.tools.connection.check} ${displayName}`}
-                    size="sm"
-                    variant="outline"
-                    disabled={
-                      readOnly ||
-                      isMutating ||
-                      currentCheck?.result === "pending"
-                    }
-                    onClick={() => void runCheck(name, false, config)}
-                  >
-                    {t.settings.tools.connection.check}
-                  </Button>
-                )}
+            <LowRow
+              key={name}
+              name={displayName}
+              picture={<ServiceTile name={displayName} />}
+              linkSubject={displayName}
+              separator={locale === "zh-CN" ? "：" : ": "}
+              state={
+                said && result !== null && !fault ? (
+                  <span role="status">{said}</span>
+                ) : (
+                  line
+                )
+              }
+              links={[
+                ...(!local && config.enabled
+                  ? [
+                      {
+                        id: "check",
+                        label: copy.check,
+                        held: readOnly || isMutating || result === "pending",
+                        onClick: () => {
+                          if (refused?.name === name) setRefused(null);
+                          void runCheck(name, false, config);
+                        },
+                      },
+                    ]
+                  : []),
+                {
+                  id: "setup",
+                  label: copy.changeSetup,
+                  held: readOnly || localReadOnly || isMutating,
+                  onClick: (button) => openEditEditor(name, config, button),
+                },
+              ]}
+              control={
                 <Switch
+                  aria-label={copy.switchOn(displayName)}
                   checked={config.enabled}
-                  disabled={readOnly || localReadOnly || isMutating}
-                  onCheckedChange={(checked) => {
-                    clearCheck();
-                    const state = { serverName: name, enabled: checked };
-                    if (affected(name))
-                      enableMCPServer(state, {
-                        onSuccess: () => setChangedName(name),
-                      });
-                    else enableMCPServer(state);
+                  disabled={readOnly || localReadOnly}
+                  aria-disabled={isMutating}
+                  onClick={(event) => {
+                    opener.current = event.currentTarget;
+                    // WebKit leaves the focus elsewhere when a button is pressed.
+                    event.currentTarget.focus({ preventScroll: true });
+                  }}
+                  onCheckedChange={(enabled) => {
+                    if (enabled) flip(name, true);
+                    else if (!isMutating) setAsking(name);
                   }}
                 />
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  aria-label={`${t.common.edit} ${displayName}`}
-                  disabled={readOnly || localReadOnly || isMutating}
-                  onClick={() => openEditEditor(name, config)}
-                >
-                  <PencilIcon className="size-4" />
-                </Button>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  aria-label={`${t.common.delete} ${displayName}`}
-                  disabled={readOnly || localReadOnly || isMutating}
-                  onClick={() => {
-                    clearCheck();
-                    setPendingRemoval(name);
-                  }}
-                >
-                  <Trash2 className="size-4" />
-                </Button>
-              </ItemActions>
-            </Item>
+              }
+              warning={fault && <span role="status">{said}</span>}
+              refusal={refused?.name === name && refused.text}
+            >
+              {notes.length > 0 && <p role="status">{notes.join(" ")}</p>}
+            </LowRow>
           );
-        })
+        })}
+      </ul>
+      {refused && !Object.hasOwn(current, refused.name) && (
+        <p role="alert" className="text-bad text-sm [overflow-wrap:anywhere]">
+          {refused.text}
+        </p>
       )}
+      <Button
+        ref={add}
+        className="h-auto max-w-full self-start whitespace-normal"
+        variant="outline"
+        disabled={readOnly || isMutating}
+        onClick={openAddEditor}
+      >
+        {copy.add}
+      </Button>
+
+      <Dialog
+        open={asking !== null}
+        lockBack={isPending}
+        onOpenChange={(open) => !open && !isPending && setAsking(null)}
+      >
+        <DialogContent
+          showCloseButton={false}
+          className="[overflow-wrap:anywhere]"
+          returnFocus={opener}
+          onCloseAutoFocus={returnToList}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            cancel.current?.focus();
+          }}
+        >
+          <DialogTitle>
+            <span className="line-clamp-2">
+              {copy.switchOffTitle(displayServerName(asking))}
+            </span>
+          </DialogTitle>
+          <DialogDescription>
+            {copy.switchOffBody(displayServerName(asking), affected(asking))}
+          </DialogDescription>
+          <div className="flex flex-col gap-2">
+            <Button
+              variant="destructive"
+              className="h-auto whitespace-normal"
+              aria-disabled={isPending}
+              onClick={() => asking !== null && flip(asking, false)}
+            >
+              {isPending ? copy.switchingOff : copy.switchOff}
+            </Button>
+            <Button
+              ref={cancel}
+              variant="outline"
+              disabled={isPending}
+              onClick={() => setAsking(null)}
+            >
+              {t.common.cancel}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={editor !== null}
         onOpenChange={(open) => !open && !isWriting && closeEditor()}
       >
-        <DialogContent className="max-h-[85dvh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>
+        <DialogContent
+          className="max-h-[85dvh] scroll-pt-24! overflow-y-auto [overflow-wrap:anywhere]"
+          returnFocus={opener}
+          onCloseAutoFocus={returnToList}
+        >
+          {/* The title alone stays in view: with a long name it takes two lines. */}
+          <DialogTitle>
+            <span className="line-clamp-2">
               {editorKind === "form"
                 ? editor?.mode === "edit"
-                  ? t.settings.tools.connection.edit
-                  : t.settings.tools.connection.add
+                  ? copy.setUp(displayServerName(editor.name))
+                  : copy.add
                 : editor?.mode === "edit"
                   ? t.settings.tools.editServer
                   : t.settings.tools.addServer}
-            </DialogTitle>
-            <DialogDescription>
-              {editorKind === "form"
-                ? t.settings.tools.connection.formDescription
-                : editor?.mode === "edit"
-                  ? t.settings.tools.editServerDescription.replace(
-                      "{name}",
-                      editor.name,
-                    )
-                  : t.settings.tools.addServerDescription}
-            </DialogDescription>
-          </DialogHeader>
+            </span>
+          </DialogTitle>
+          <DialogDescription>
+            {editorKind === "form"
+              ? copy.formDescription
+              : editor?.mode === "edit"
+                ? t.settings.tools.editServerDescription.replace(
+                    "{name}",
+                    editor.name,
+                  )
+                : t.settings.tools.addServerDescription}
+          </DialogDescription>
+          {given > 0 && (
+            <p className="text-muted-foreground text-sm">
+              {copy.givenCount(given)}
+            </p>
+          )}
           {editorStale ? (
             <>
-              <p role="alert">{t.settings.tools.connection.changed}</p>
+              <p role="alert">{copy.changed}</p>
               <DialogFooter>
                 <Button variant="outline" onClick={closeEditor}>
                   {t.common.cancel}
@@ -532,7 +693,9 @@ function MCPServerList({
                   },
                 );
               }}
-            />
+            >
+              {removal}
+            </ConnectionForm>
           ) : (
             <>
               <Textarea
@@ -564,6 +727,7 @@ function MCPServerList({
                   {definitionError}
                 </div>
               )}
+              {removal}
               <DialogFooter>
                 <Button
                   variant="outline"
@@ -582,15 +746,18 @@ function MCPServerList({
       </Dialog>
 
       <Dialog
-        open={pendingRemoval !== null}
-        onOpenChange={(open) => !open && setPendingRemoval(null)}
+        open={pendingRemoval !== null && !editorStale}
+        onOpenChange={(open) => !open && !isWriting && setPendingRemoval(null)}
       >
-        <DialogContent>
+        <DialogContent
+          className="[overflow-wrap:anywhere]"
+          returnFocus={remove}
+        >
           <DialogHeader>
             <DialogTitle>{t.settings.tools.removeServer}</DialogTitle>
             <DialogDescription>
               {affected(pendingRemoval)
-                ? t.settings.tools.connection.removeGiven(
+                ? copy.removeGiven(
                     displayServerName(pendingRemoval),
                     affected(pendingRemoval),
                   )

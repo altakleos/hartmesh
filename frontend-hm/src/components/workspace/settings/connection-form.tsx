@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
@@ -24,6 +24,7 @@ export function ConnectionForm({
   onSave,
   onJson,
   onCancel,
+  children,
 }: {
   name?: string;
   original?: MCPServerConfig;
@@ -33,6 +34,8 @@ export function ConnectionForm({
   onSave: (name: string, server: MCPServerConfig) => void;
   onJson: () => void;
   onCancel: () => void;
+  /** Stands after the fields. */
+  children?: ReactNode;
 }) {
   const { t } = useI18n();
   const copy = t.settings.tools.connection;
@@ -139,6 +142,7 @@ export function ConnectionForm({
           {copy.transport}
         </label>
         <select
+          className="max-w-full"
           data-theme-part="field"
           id={id + "transport"}
           value={draft.type}
@@ -154,9 +158,16 @@ export function ConnectionForm({
           <option value="sse">{copy.sse}</option>
         </select>
       </details>
-      <Button type="button" variant="link" disabled={pending} onClick={onJson}>
+      <Button
+        type="button"
+        variant="link"
+        className="h-auto max-w-full px-0 text-left whitespace-normal"
+        disabled={pending}
+        onClick={onJson}
+      >
         {dirty ? copy.discardJson : copy.json}
       </Button>
+      {children}
       <DialogFooter>
         <Button
           type="button"
@@ -166,7 +177,11 @@ export function ConnectionForm({
         >
           {t.common.cancel}
         </Button>
-        <Button type="submit" disabled={pending}>
+        <Button
+          type="submit"
+          className="h-auto max-w-full whitespace-normal"
+          disabled={pending}
+        >
           {pending ? t.common.loading : copy.saveCheck}
         </Button>
       </DialogFooter>
