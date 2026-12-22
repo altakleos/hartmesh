@@ -321,20 +321,21 @@ async def _handshake(connection: dict[str, Any], identity: types.Implementation,
 
 
 def _refused(failure: BaseException) -> bool:
-    """Whether the server answered and refused, rather than being slow, absent or out of order."""
+    """Whether the server answered and refused, rather than being slow, absent, busy or out of order."""
     from deerflow.mcp.service_connections import http_status_of
 
     if isinstance(failure, BaseExceptionGroup):
         return any(_refused(child) for child in failure.exceptions)
-    return isinstance(failure, McpError) or http_status_of(failure) in (400, 404, 405)
+    status = http_status_of(failure)
+    return isinstance(failure, McpError) or (status is not None and (400 <= status < 500 or status == 501) and status not in (403, 408, 429))
 
 
 async def _ask(client: Any, connection: dict[str, Any], meta: types.RequestParams.Meta, limit: float | None, server: str) -> stateless_http.Finding:
     started = time.monotonic()
     found = await stateless_http.ask(client, connection, meta.model_dump(mode="json", exclude_none=True), limit=limit)
-    if found.seconds is not None:
-        stateless_http.forms.remember(connection, found.stateless, found.seconds)
-    shape_logger.info("mcp form server=%s form=%s reason=%s ms=%d", server, "stateless" if found.stateless else "handshake", found.reason, (time.monotonic() - started) * 1000)
+    if found.clear:
+        stateless_http.forms.remember(connection, found.stateless, stateless_http.CLEAR_SECONDS)
+    shape_logger.info("mcp form server=%s form=%s reason=%.40s ms=%d", server, "stateless" if found.stateless else "handshake", found.reason, (time.monotonic() - started) * 1000)
     return found
 
 
@@ -345,12 +346,14 @@ async def _session(connection: dict[str, Any], identity: types.Implementation, i
     Nothing but the question and the handshake is sent here, so a refused
     handshake can be followed by asking again without doing any work twice.
     """
+    from deerflow.mcp.service_connections import http_status_of
+
     protocol = None
     opened = False
     fixed = stateless is not None or connection.get("transport") != "http"
-    remembered = None if fixed else stateless_http.forms.known(connection)
-    form = bool(stateless) if fixed else remembered
-    refused_sign_in = None
+    form = bool(stateless) if fixed else stateless_http.forms.known(connection)
+    found: stateless_http.Finding | None = None
+    refused: Exception | None = None  # A refused handshake that had only been remembered.
     try:
         while True:
             if form is not False:
@@ -358,27 +361,33 @@ async def _session(connection: dict[str, Any], identity: types.Implementation, i
                 async with stateless_http.stateless_client(connection) as client:
                     if form is None:
                         found = await _ask(client, connection, meta, ask_limit or init_timeout, server)
-                        form, refused_sign_in = found.stateless, found.refused_sign_in
+                        form = found.stateless
                     if form:
                         protocol, opened = stateless_http.STATELESS_VERSION, True
                         yield _StatelessSender(client, connection, meta)
                         return
+            if refused is not None:
+                stateless_http.forms.forget(connection)
+                raise refused
             try:
                 async with _handshake(connection, identity, init_timeout) as sender:
                     protocol, opened = sender.protocol, True
+                    if found is not None and not found.clear:
+                        stateless_http.forms.remember(connection, False, stateless_http.UNCLEAR_SECONDS)
                     yield sender
                 return
             except Exception as exc:
-                if opened or fixed:
+                if opened or fixed or not _refused(exc):
                     raise
-                if not _refused(exc):
-                    raise
-                if refused_sign_in is not None:
-                    raise refused_sign_in from None  # The server wants this form, with a sign-in that holds.
                 stateless_http.forms.forget(connection)
-                if remembered is None:
-                    raise  # Asked a moment ago.
-                remembered = form = None
+                if found is None:
+                    refused, form = exc, None
+                elif found.refused_sign_in is not None and http_status_of(exc) in (400, 405):
+                    # It wants the other form, with a sign-in that holds. Any other
+                    # failure is its own: a 401 here would end a good sign-in.
+                    raise found.refused_sign_in from None
+                else:
+                    raise
     except Exception as exc:
         # Transport errors can surface on exit, even after a reply. The
         # caller handles RPC failures separately, outside this context.

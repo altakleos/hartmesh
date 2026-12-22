@@ -223,7 +223,7 @@ def clock(monkeypatch):
         ((500, None), "short"),
         ((403, None), "short"),
         ((429, None), "short"),
-        ((401, None), "not"),
+        ((401, None), "short"),
     ],
 )
 async def test_without_a_clear_yes_the_handshake_is_used_and_asking_stays_rare(reply, kept, clock):
@@ -232,13 +232,13 @@ async def test_without_a_clear_yes_the_handshake_is_used_and_asking_stays_rare(r
         [tool] = await _tools(stub)
         await tool.ainvoke({"text": "hello"})
         await tool.ainvoke({"text": "hello"})
-        assert _asked(stub) == (3 if kept == "not" else 1)
+        assert _asked(stub) == 1
         clock.value += stateless_http.UNCLEAR_SECONDS + 1
         await tool.ainvoke({"text": "hello"})
-        assert _asked(stub) == {"long": 1, "short": 2, "not": 4}[kept]
+        assert _asked(stub) == {"long": 1, "short": 2}[kept]
         clock.value += stateless_http.CLEAR_SECONDS + 1
         await tool.ainvoke({"text": "hello"})
-        assert _asked(stub) == {"long": 2, "short": 3, "not": 5}[kept]
+        assert _asked(stub) == {"long": 2, "short": 3}[kept]
         assert _methods(stub).count("tools/call") == 4
         _assert_no_request_mixes_the_forms(stub)
 
@@ -281,13 +281,47 @@ async def test_an_older_service_that_answers_the_question_with_401_keeps_its_sig
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("handshake", "seen"), [((400, None), 401), ((503, None), 503)])
-async def test_a_refused_sign_in_is_reported_unless_the_server_is_out_of_order(handshake, seen):
+@pytest.mark.parametrize(("handshake", "seen"), [((400, None), 401), ((405, None), 401), ((404, None), None), ((200, _error(-32603)), None), ((429, None), 429), ((503, None), 503)])
+async def test_a_refused_sign_in_is_reported_only_for_a_refused_form(handshake, seen):
     with EndpointStub() as stub:
-        stub._refused_form = lambda headers, message: (401, None) if message.get("method") == "server/discover" else handshake
+        stub._refused_form = lambda headers, message: (401, None) if message.get("method") == "server/discover" else stub._to(message, handshake)
         with pytest.raises(Exception) as caught:  # noqa: B017 - the refusal's type is the transport's
             await remote_calls.list_remote_tools({"transport": "http", "url": stub.url("/mcp")}, server="address")
         assert http_status_of(caught.value) == seen
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", [(200, _error(-32603)), (400, _error(-32000)), (404, None)])
+async def test_a_passing_fault_of_an_older_service_does_not_end_a_good_sign_in(service_installation, fault):  # noqa: F811
+    env = service_installation("sample-mail")
+    env.stub.discover_reply = (401, None)
+    definition = runtime.stored_definitions()["sample-mail"]
+    tool = (await runtime.discover_service_connection("sample-mail", expected_definition=definition)).tools[0]
+    usual = env.stub._refused_form
+    env.stub._refused_form = lambda headers, message: env.stub._to(message, fault) if message.get("method") == "initialize" else usual(headers, message)
+    with pytest.raises(Exception) as caught:  # noqa: B017 - the refusal's type is the transport's
+        await tool.ainvoke({})
+    assert not isinstance(caught.value, runtime.ServiceConnectionUnavailable)
+    env.stub._refused_form = usual
+    await tool.ainvoke({})
+    assert (await runtime.probe_connection(env.id))["state"] == "connected"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 406])
+async def test_a_stateless_service_refusing_one_call_keeps_its_good_key(status):
+    """After a refused call the handshake is tried; whatever this service says to that is not about the key."""
+    with EndpointStub() as stub:
+        stub.serves = "stateless"
+        [tool] = await _tools(stub)
+        usual = stub._refused_form
+        stub._refused_form = lambda headers, message: (status, None) if message.get("method") == "initialize" else usual(headers, message)
+        stub.stateless_reply = lambda message: (400, _error(-32000))
+        with pytest.raises(McpError):
+            await tool.ainvoke({"text": "hello"})
+        stub.stateless_reply = None
+        content = await tool.ainvoke({"text": "hello"})
+        assert [block["text"] for block in content] == ["echo:hello"]
 
 
 @pytest.mark.asyncio
