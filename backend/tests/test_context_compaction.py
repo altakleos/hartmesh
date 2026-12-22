@@ -473,6 +473,27 @@ async def test_compact_thread_context_threads_selected_model_to_factory(monkeypa
 
 
 @pytest.mark.asyncio
+async def test_compact_thread_context_traces_the_calls_under_its_user_and_thread(monkeypatch):
+    captured: dict[str, object] = {}
+
+    def _capture(**kwargs):
+        captured.update(kwargs)
+        return _FakeCompactionMiddleware()
+
+    monkeypatch.setattr(context_compaction, "_create_compaction_middleware", _capture)
+    monkeypatch.setattr("deerflow.tracing.metadata.get_enabled_tracing_providers", lambda: ["langfuse"])
+    monkeypatch.setenv("DEER_FLOW_ENV", "test")
+
+    messages = [HumanMessage(content="old"), AIMessage(content="a"), HumanMessage(content="new")]
+    await compact_thread_context(_FakeAccessor({"messages": messages}), "thread-7", app_config=_model_app_config("default-model"), user_id="user-7")
+
+    metadata = captured["trace_metadata"]
+    assert (metadata["langfuse_session_id"], metadata["langfuse_user_id"], metadata["langfuse_trace_name"]) == ("thread-7", "user-7", "context_compaction")
+    # The model is named where each summary model is built: the run's own may not be the one that answers.
+    assert metadata["langfuse_tags"] == ["env:test"]
+
+
+@pytest.mark.asyncio
 async def test_manual_compaction_skips_memory_flush_for_opted_out_agent(monkeypatch):
     """The /compact path must honor the Custom Agent's complete memory opt-out."""
     import deerflow.config.agents_config as agents_config

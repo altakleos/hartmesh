@@ -74,7 +74,8 @@ def test_manual_compaction_sends_a_clean_error_once(monkeypatch, langsmith_clien
     # The summary model, then the run's own: each sent once.
     assert len(errors) == 2
     assert all("https://models.example.com/<redacted>" in error and "SyntheticKey" not in error for error in errors)
-    assert "'langfuse_session_id': 't'" in repr(langsmith_client.create_run.call_args)
+    metadata = [call.kwargs["extra"]["metadata"] for call in langsmith_client.create_run.call_args_list]
+    assert [(item["langfuse_session_id"], item["langfuse_tags"]) for item in metadata] == [("t", ["model:summary"]), ("t", ["model:run"])]
 
 
 def test_a_memory_model_of_its_own_sends_a_clean_error_once(langsmith_client) -> None:

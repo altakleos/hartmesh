@@ -52,7 +52,7 @@ def build_llm(model_config: DeerMemModelConfig | None) -> Any:
     kwargs["model_provider"] = model_config.provider or "openai"
     try:
         llm = init_chat_model(**kwargs)
-        if "base_url" in kwargs and "api_base" in getattr(type(llm), "model_fields", {}):
+        if kwargs.get("base_url") and "api_base" in getattr(type(llm), "model_fields", {}):
             # A class with an ``api_base`` field of its own (ChatDeepSeek) sends
             # there and ignores ``base_url``: unset, that is the provider's
             # default address, not the configured one.

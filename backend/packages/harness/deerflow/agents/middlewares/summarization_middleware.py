@@ -351,7 +351,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
                 app_config=self._app_config,
                 attach_tracing=self._trace_metadata is not None,
             )
-            return self._tag_nostream(_bind_summary_config(model, self._trace_metadata))
+            return self._tag_nostream(_bind_summary_config(model, name, self._trace_metadata))
         except Exception:
             logger.exception("Failed to build summary model %r; trying the next candidate", name)
             return None
@@ -1285,8 +1285,13 @@ def _summary_model_thinking_enabled(name: str | None, app_config: Any) -> bool:
     return model_config is not None and resolve_reasoning_contract(model_config).thinking_required
 
 
-def _bind_summary_config(model: Any, trace_metadata: Mapping[str, Any] | None) -> Any:
-    return model.with_config(tags=["middleware:summarize"], **({"metadata": dict(trace_metadata)} if trace_metadata else {}))
+def _bind_summary_config(model: Any, name: str | None, trace_metadata: Mapping[str, Any] | None) -> Any:
+    if not trace_metadata:
+        return model.with_config(tags=["middleware:summarize"])
+    metadata = dict(trace_metadata)
+    if name:
+        metadata["langfuse_tags"] = [*metadata.get("langfuse_tags", ()), f"model:{name}"]
+    return model.with_config(tags=["middleware:summarize"], metadata=metadata)
 
 
 def _build_summary_model(candidate_names: list[str | None], app_config: Any, trace_metadata: Mapping[str, Any] | None = None) -> tuple[Any | None, str | None]:
@@ -1314,7 +1319,7 @@ def _build_summary_model(candidate_names: list[str | None], app_config: Any, tra
         except Exception:
             logger.exception("Failed to build summarization model %r; trying the next candidate", name)
             continue
-        return _bind_summary_config(model, trace_metadata), name
+        return _bind_summary_config(model, name, trace_metadata), name
     return None, None
 
 

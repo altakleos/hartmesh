@@ -284,8 +284,9 @@ def _redact_credential_headers(message: str) -> str:
 _CREDENTIAL_HEADER_RE = re.compile(
     r"(?:(?<![\w-])|(?<=\\[nrt]))"
     r"(?:(?P<set_cookie>set-cookie2?)|(?P<cookie>cookie)|(?P<location>location)"
-    r"|(?P<auth>(?:proxy-)?authorization|(?:www|proxy)-authenticate|(?:proxy-)?authentication-info)"
-    r"|(?P<key>x-(?:[a-z0-9]{1,24}-){0,4}token|(?:[a-z0-9]{1,24}-){0,4}api-key))(?![\w-])",
+    r"|(?P<challenge>(?:www|proxy)-authenticate)"
+    r"|(?P<auth>(?:proxy-)?authorization|(?:proxy-)?authentication-info)"
+    r"|(?P<key>x-(?:[a-z0-9]{1,24}-){0,4}token|(?:[a-z0-9]{1,24}-){0,4}(?:api|subscription)-key|private-token))(?![\w-])",
     re.IGNORECASE,
 )
 _HEADER_SEPARATOR_RE = re.compile(r"(?P<quote>\\*['\"])?[ \t]*(?P<sep>[:=,])[ \t]*")
@@ -296,18 +297,34 @@ _VALUE_STOPS = {quote: re.compile(rf"[{quote}\n]") for quote in "'\""}
 _LIST_COMMA_RE = re.compile(r"\s*,\s*")
 
 # A plain value has no closing mark, so only what looks like a credential is
-# blanked: not a single ordinary word, nor a number of up to three digits
-# (``authorization: denied``, ``cookie: str``).
-_ORDINARY_WORD = r"(?:[A-Za-z]?[a-z]{0,14}|[A-Z]{1,15}|[0-9]{1,3})(?:[.,;:!?]*(?:[\s)\]\[('\"\\]|$))"
-_ORDINARY_WORD_RE = re.compile(_ORDINARY_WORD)
-_PLAIN_TOKEN = rf"(?!{_ORDINARY_WORD})[A-Za-z0-9+/_][^\s,;'\"\\<>(){{}}\[\]]*"
+# blanked: not a single ordinary word, a number of up to three digits
+# (``authorization: denied``, ``cookie: str``) or, where no scheme precedes it,
+# a status such as ``permission_denied``.
+_WORD_END = r"(?:[.,;:!?]*(?:[\s)\]\[('\"\\]|$))"
+_ORDINARY_WORD = rf"(?:[A-Za-z]?[a-z]{{0,14}}|[A-Z]{{1,15}}|[0-9]{{1,3}}){_WORD_END}"
+_STATUS_WORD = rf"(?:[a-z]{{1,15}}(?:_[a-z]{{1,15}}){{1,3}}|[A-Z]{{1,15}}(?:_[A-Z]{{1,15}}){{1,3}}){_WORD_END}"
+_ORDINARY_WORD_RE = re.compile(rf"{_ORDINARY_WORD}|{_STATUS_WORD}")
+_TOKEN_CHARS = r"[^\s,;'\"\\<>(){}\[\]]"
+_SCHEME_TOKEN = rf"(?!{_ORDINARY_WORD})[A-Za-z0-9+/_]{_TOKEN_CHARS}*"
+_PLAIN_TOKEN = rf"(?!{_STATUS_WORD}){_SCHEME_TOKEN}"
 _QUOTED_PARAMETER = r"\\{0,3}\"[^\"\r\n\\]*\\{0,3}\""
 _PARAMETER = rf"[\w-]{{1,40}}=(?:{_QUOTED_PARAMETER}|[^\s,;'\"\\]+)"
 _AUTH_SCHEME = r"(?i:bearer|basic|digest|token|negotiate|ntlm|key|apikey|api-key|oauth|dpop|hawk|signature|googlelogin|aws4-hmac-sha256)[ \t]+"
+# AWS's parameters hold semicolons.
+_AWS_VALUE = r"(?i:aws4-[\w-]{1,24})[ \t]+[\w-]{1,40}=[^\s,'\"\\]+(?:,[ \t]*[\w-]{1,40}=[^\s,'\"\\]+)*"
+# A scheme not listed counts by its token: 16 characters or more, a digit among them.
+_OTHER_SCHEME_VALUE = rf"[A-Za-z][\w-]{{0,30}}[ \t]+(?=[A-Za-z0-9+/_.=~-]{{16}})(?=[A-Za-z+/_.=~-]{{0,128}}[0-9]){_SCHEME_TOKEN}"
+_AUTH_VALUE_RE = re.compile(
+    rf"{_AWS_VALUE}|{_AUTH_SCHEME}(?:{_PARAMETER}(?:[ \t]*,[ \t]*{_PARAMETER})*|(?:\\{{0,3}}['\"])?{_SCHEME_TOKEN})"
+    rf"|{_OTHER_SCHEME_VALUE}|{_PARAMETER}(?:[ \t]*,[ \t]*{_PARAMETER})*|(?:\\{{0,3}}['\"])?{_PLAIN_TOKEN}"
+)
+# A Bearer challenge tells why a call was refused and holds no credential.
+_BEARER_CHALLENGE_RE = re.compile(r"bearer[ \t]+(?:realm|error|error_description|error_uri|scope|resource_metadata)=", re.IGNORECASE)
 _COOKIE_PAIR = r"[^\s=;,'\"\\]{1,128}=(?:\"[^\"\r\n\\]*\"|(?:[^\s;,'\"\\]|,(?=\S))*)"
 _COOKIE_ATTRIBUTE = rf"(?:(?i:expires)=[A-Za-z]{{3,9}},?[ \t][\w \t:-]{{0,30}}?GMT|{_COOKIE_PAIR}|(?i:secure|httponly|partitioned)\b)"
 _PLAIN_VALUE_RES = {
-    "auth": re.compile(rf"(?:{_AUTH_SCHEME})?(?:{_PARAMETER}(?:[ \t]*,[ \t]*{_PARAMETER})*|(?:\\{{0,3}}['\"])?{_PLAIN_TOKEN})"),
+    "auth": _AUTH_VALUE_RE,
+    "challenge": _AUTH_VALUE_RE,
     "key": re.compile(_PLAIN_TOKEN),
     "cookie": re.compile(rf"{_COOKIE_PAIR}(?:;[ \t]*{_COOKIE_ATTRIBUTE})*|{_PLAIN_TOKEN}"),
     # Several are joined with commas.
@@ -351,8 +368,10 @@ def _blank_quoted_values(text: str, name: re.Match[str], separator: re.Match[str
         value = text[start:end]
         if pair and (_CREDENTIAL_HEADER_RE.fullmatch(value) or not (end == len(text) or text[end] == "\n" or _PAIR_CLOSING_RE.match(text, end))):
             break  # a list of names
-        if name.lastgroup == "location" and ("://" in value or not (value.startswith("/") or "?" in value)):
-            break  # no address, or one for the address pass
+        if name.lastgroup == "location" and ("://" in value or "?" not in value[:-1]):
+            break  # no query to hide, or an address for the address pass
+        if name.lastgroup == "challenge" and _BEARER_CHALLENGE_RE.match(value):
+            break
         if not separator.group("quote") and _ORDINARY_WORD_RE.fullmatch(value):
             break
         if value:
@@ -362,6 +381,23 @@ def _blank_quoted_values(text: str, name: re.Match[str], separator: re.Match[str
             break
         at = comma.end()
     return spans
+
+
+# A client that refuses to send a value quotes it without its header's name, as
+# for a key with a line break after it: ``Illegal header value b'Bearer ...\n'``
+# (h11), ``... in header value: '...'`` (requests).
+_REFUSED_VALUE_RE = re.compile(r"header value(?: surrounded by whitespace)?:?[ \t]+(?=[bBuU]?\\*['\"])", re.IGNORECASE)
+
+
+def _redact_refused_header_values(text: str) -> str:
+    parts: list[str] = []
+    last = 0
+    while phrase := _REFUSED_VALUE_RE.search(text, last):
+        opening = _VALUE_OPENING_RE.match(text, phrase.end())
+        end = _quoted_value_end(text, opening.end(), len(opening.group("escape")), opening.group("quote"))
+        parts += (text[last : opening.end()], "<redacted>" if end > opening.end() else "")
+        last = end
+    return "".join(parts) + text[last:]
 
 
 def _redact_credential_header_values(text: str) -> str:
@@ -374,6 +410,8 @@ def _redact_credential_header_values(text: str) -> str:
             continue
         spans = _blank_quoted_values(text, name, separator)
         if not spans and not separator.group("quote") and separator.group("sep") in (":=" if name.lastgroup == "key" else ":"):
+            if name.lastgroup == "challenge" and _BEARER_CHALLENGE_RE.match(text, separator.end()):
+                continue
             plain = _PLAIN_VALUE_RES[name.lastgroup].match(text, separator.end())
             spans = [plain.span()] if plain else []
         for start, end in spans:
@@ -515,6 +553,7 @@ class UrlRedactionFilter(logging.Filter):
             # marker branch covers the exception text, whose last line repeats
             # that block outside the warning's prefix.
             redacted = _redact_credential_headers(redacted)
+        redacted = _redact_refused_header_values(redacted)
         redacted = _redact_credential_header_values(redacted)
         redacted = _redact_scheme_bearing(_URLLIB3_REQUEST_LINE_RE, _redact_request_line, redacted)
         redacted = _redact_increment_retry(redacted)

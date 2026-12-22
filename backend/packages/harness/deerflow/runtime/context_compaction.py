@@ -225,7 +225,6 @@ async def compact_thread_context(
             thread_id=thread_id,
             user_id=user_id,
             assistant_id="context_compaction",
-            model_name=run_model_name,
             environment=os.environ.get("DEER_FLOW_ENV") or os.environ.get("ENVIRONMENT"),
         ),
     )

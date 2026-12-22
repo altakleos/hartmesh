@@ -47,6 +47,19 @@ KEY = "AIzaSyntheticKey0123456789"
         (f"X-Subscription-Token: {KEY} end", "X-Subscription-Token: <redacted> end"),
         ("{'Location': '/signed/a?sig=SyntheticSignature', 'n': 1}", "{'Location': '<redacted>', 'n': 1}"),
         ("Location: /signed/a?sig=SyntheticSignature end", "Location: <redacted> end"),
+        # Clients quote a value they refuse to send, such as a key saved with a line break after it.
+        (f"Illegal header value b'Bearer {KEY}\\n'", "Illegal header value b'<redacted>'"),
+        (f"E(\"Illegal header value b'{KEY} '\") end", "E(\"Illegal header value b'<redacted>'\") end"),
+        (f"E('Illegal header value b\\'{KEY} \\'') end", "E('Illegal header value b\\'<redacted>\\'') end"),
+        (
+            f"Invalid leading whitespace, reserved character(s), or return character(s) in header value: 'Bearer {KEY}\\n' end",
+            "Invalid leading whitespace, reserved character(s), or return character(s) in header value: '<redacted>' end",
+        ),
+        (f"Authorization: AWS4-HMAC-SHA256 Credential=AK/20261222/r/s/aws4_request, SignedHeaders=host;x-amz-date, Signature={KEY} end", "Authorization: <redacted> end"),
+        (f"Authorization: GenieKey {KEY} end", "Authorization: <redacted> end"),
+        (f"Authorization: SSWS {KEY}, n", "Authorization: <redacted>, n"),
+        ("Authorization: Bearer my_synthetic_key end", "Authorization: <redacted> end"),
+        (f"{{'Ocp-Apim-Subscription-Key': '{KEY}', 'PRIVATE-TOKEN': '{KEY}'}}", "{'Ocp-Apim-Subscription-Key': '<redacted>', 'PRIVATE-TOKEN': '<redacted>'}"),
         # Cut off before the closing quote: nothing marks the end of the value but the line's.
         (f"{{'x-api-key': '{KEY}", "{'x-api-key': '<redacted>"),
         ("{'x-api-key': 'Synthetic key\nnext {'a': 'b'}", "{'x-api-key': '<redacted>\nnext {'a': 'b'}"),
@@ -73,6 +86,14 @@ def test_credential_header_values_are_blanked_and_the_rest_stays(text: str, expe
         "PAIR = ('authorization', 'cookie')",
         "def f(authorization: str | None = None, cookie: Optional[str] = None):",
         "x-api-key: %s",
+        "authorization: permission_denied (code=E1042)",
+        "authorization: PERMISSION_DENIED",
+        "api-key: not_configured",
+        "authorization: denied for user 1234567890",
+        'WWW-Authenticate: Bearer realm="x", error="invalid_token"',
+        "{'www-authenticate': 'Bearer error=\"insufficient_scope\", scope=\"a b\"'}",
+        "{'location': '/mnt/a.md'}",
+        "the header value was refused",
         "my-cookie: a=b",
         "token: 12 used of 500",
     ],
@@ -92,6 +113,11 @@ def test_text_without_a_credential_is_unchanged(text: str) -> None:
         "location:/a",
         "'location': \"",
         'authorization: Digest a="',
+        "authorization: AWS4-HMAC-SHA256 a=b;",
+        "authorization: Custom a",
+        "authorization: a_",
+        "header value '",
+        "header value: b\\'",
         "'set-cookie': ['a', ",
         "a-",
         "x-a-",
@@ -141,6 +167,19 @@ def redirect_loop(monkeypatch):
     thread.join()
 
 
+@pytest.fixture(params=["\n", " "], ids=["newline", "space"])
+def refused_key_error(request, redirect_loop) -> BaseException:
+    """What an SDK client raises for a key with a line break or space after it: its cause quotes the key."""
+    from langchain_openai import ChatOpenAI
+
+    model = ChatOpenAI(model="m", api_key=KEY + request.param, base_url=redirect_loop, max_retries=0)
+    assert str(model.root_async_client.base_url).startswith(redirect_loop)
+    with pytest.raises(Exception) as caught:
+        asyncio.run(model.ainvoke("hi"))
+    assert KEY in str(caught.value.__cause__)
+    return caught.value
+
+
 @pytest.fixture
 def loop_error(redirect_loop) -> BaseException:
     """What the installed Google client raises there: its repr quotes the request's headers."""
@@ -177,7 +216,35 @@ def test_a_redirect_loops_error_reaches_neither_the_log_nor_langsmith_with_its_k
         assert "'x-goog-api-key': '<redacted>'" in text
 
 
+def test_a_refused_keys_error_reaches_neither_the_log_nor_langsmith_with_the_key(refused_key_error) -> None:
+    from uuid import uuid4
+
+    from deerflow.tracing.langsmith_tracer import RedactingLangChainTracer
+
+    record = logging.LogRecord("x", logging.ERROR, __file__, 1, "failed", (), (type(refused_key_error), refused_key_error, refused_key_error.__traceback__))
+    UrlRedactionFilter().filter(record)
+    client = MagicMock()
+    tracer = RedactingLangChainTracer(project_name="p", client=client)
+    run_id = uuid4()
+    tracer.on_llm_start({}, ["hi"], run_id=run_id)
+    tracer.on_llm_error(refused_key_error, run_id=run_id)
+
+    for text in (logging.Formatter().format(record), client.update_run.call_args.kwargs["error"]):
+        assert KEY not in text
+        assert "Illegal header value b'<redacted>'" in text
+
+
+def test_a_refused_keys_error_reaches_no_person_with_the_key(refused_key_error, monkeypatch, caplog) -> None:
+    _assert_no_person_reads_the_key(refused_key_error, monkeypatch, caplog)
+    # A client that calls httpx itself raises the quoting error bare.
+    _assert_no_person_reads_the_key(refused_key_error.__cause__, monkeypatch, caplog, own_text=False)
+
+
 def test_a_redirect_loops_error_reaches_no_person_with_its_key(loop_error, monkeypatch, caplog) -> None:
+    _assert_no_person_reads_the_key(loop_error, monkeypatch, caplog)
+
+
+def _assert_no_person_reads_the_key(error: BaseException, monkeypatch, caplog, *, own_text: bool = True) -> None:
     """The chat's message, the run's record, and the tests of a model in Settings."""
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
@@ -194,27 +261,30 @@ def test_a_redirect_loops_error_reaches_no_person_with_its_key(loop_error, monke
 
     class Looping(GenericFakeChatModel):
         def _generate(self, *args, **kwargs):
-            raise loop_error
+            raise error
 
         async def _astream(self, *args, **kwargs):
-            raise loop_error
+            raise error
             yield
 
     def model() -> Looping:
         return Looping(messages=iter([]))
 
+    caplog.handler.addFilter(UrlRedactionFilter())
     caplog.set_level(logging.DEBUG)
-    failure = read_failure(loop_error, None)
-    failed = ModelCallFailed(entry="m", asked=True, model="M", failure=failure, deerflow=deerflow_reading(loop_error), attempts=1)
-    shown = [repr(failure), failure.message, str(failed), failed.sentence, str(loop_error), _extract_error_detail(loop_error)]
+    failure = read_failure(error, None)
+    failed = ModelCallFailed(entry="m", asked=True, model="M", failure=failure, deerflow=deerflow_reading(error), attempts=1)
+    shown = [repr(failure), failure.message, str(failed), failed.sentence]
+    if own_text:
+        shown += [str(error), _extract_error_detail(error)]
 
     store = MemoryRunEventStore()
 
     async def record() -> list:
         journal = RunJournal("r", "t", store, flush_threshold=1)
         run_id = uuid4()
-        journal.on_llm_error(loop_error, run_id=run_id)
-        journal.on_chain_error(loop_error, run_id=uuid4())
+        journal.on_llm_error(error, run_id=run_id)
+        journal.on_chain_error(error, run_id=uuid4())
         await journal.flush()
         return await store.list_events("t", "r")
 
@@ -231,7 +301,7 @@ def test_a_redirect_loops_error_reaches_no_person_with_its_key(loop_error, monke
     monkeypatch.setattr(model_checks, "_log", lambda target, outcome: None)
     shown.append(repr(asyncio.run(model_checks.send(SimpleNamespace(config=None, entry="m")))))
 
-    log_failed_call(logging.getLogger("x"), logging.ERROR, "failed", loop_error)
+    log_failed_call(logging.getLogger("x"), logging.ERROR, "failed", error)
     shown.append(caplog.text)
 
     assert all(KEY not in text for text in shown)
