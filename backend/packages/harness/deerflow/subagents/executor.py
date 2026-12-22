@@ -52,6 +52,7 @@ from deerflow.subagents.capacity import (
 )
 from deerflow.subagents.config import SubagentConfig, subagent_model_choice
 from deerflow.subagents.context_snapshot import SNAPSHOT_SYSTEM_NOTE, ParentContextSnapshot
+from deerflow.subagents.provider_failures import ProviderFailure, ProviderObservation
 from deerflow.subagents.report_contract import (
     build_acceptance_criteria_system_note,
     build_report_contract_section,
@@ -132,11 +133,12 @@ class _ExecutionTimeout:
 
 
 class _SubagentContext(dict[str, Any]):
-    """Share the guard signal and partial reply with competing terminal writers."""
+    """Carry execution-local signals outside serializable graph state."""
 
     def __init__(self, interrupted: threading.Event, *, capture_interrupted_reply: Callable[[AIMessage, str], None] | None = None) -> None:
         super().__init__()
         self._interrupted = interrupted
+        self._provider_observation = ProviderObservation()
         self.capture_interrupted_reply = capture_interrupted_reply
 
     def __setitem__(self, key: str, value: Any) -> None:
@@ -206,6 +208,8 @@ class SubagentResult:
     token_usage_records: list[dict[str, int | str | None]] = field(default_factory=list)
     usage_reported: bool = False
     admission_failure: bool = False
+    provider_failure: ProviderFailure | None = field(default=None, kw_only=True)
+    before_tool_dispatch: bool = field(default=False, kw_only=True)
     tool_receipts: list[dict[str, Any]] | None = field(default=None, kw_only=True)
     bash_executions: list[dict[str, Any]] | None = field(default=None, kw_only=True)
     knowledge_sources: list[dict[str, Any]] = field(default_factory=list, kw_only=True)
@@ -335,6 +339,8 @@ class SubagentResult:
         ai_messages: list[dict[str, Any]] | None = None,
         token_usage_records: list[dict[str, int | str | None]] | None = None,
         admission_failure: bool = False,
+        provider_failure: ProviderFailure | None = None,
+        before_tool_dispatch: bool = False,
         tool_receipts: list[dict[str, Any]] | None = None,
     ) -> bool:
         """Set a terminal status exactly once.
@@ -384,6 +390,9 @@ class SubagentResult:
                 self.token_usage_records = token_usage_records
             if tool_receipts is not None:
                 self.tool_receipts = [dict(receipt) for receipt in tool_receipts]
+            if status is SubagentStatus.FAILED and self.stop_reason is None and provider_failure is not None:
+                self.provider_failure = provider_failure
+                self.before_tool_dispatch = before_tool_dispatch
             self.admission_failure = admission_failure
             self.completed_at = completed_at or _utcnow()
             self.status = status
@@ -2377,9 +2386,16 @@ class SubagentExecutor:
             token_usage_records = collector.snapshot_records()
             llm_error = _extract_llm_error_fallback(final_state)
             if llm_error is not None:
+                # Only this invocation's own fallback counts. Copied or forged
+                # message metadata and a previous turn's fallback cannot qualify.
+                observation = context._provider_observation
+                last = next((m for m in reversed(final_state["messages"]) if isinstance(m, AIMessage)), None)
+                failure = observation.failure if last is observation.fallback and not context.get("stop_reason") else None
                 result.try_set_terminal(
                     SubagentStatus.FAILED,
                     error=llm_error,
+                    provider_failure=failure,
+                    before_tool_dispatch=observation.calls == 1 and collector.before_tool_dispatch(),
                     token_usage_records=token_usage_records,
                     tool_receipts=terminal_receipts(),
                 )

@@ -13,6 +13,35 @@ Existing-run SSE joins are observation-only on `GET`: supplying
 contract exposes `action` and `wait` only on `POST`; the `GET` operation exposes
 only its path parameters.
 
+## Cancellation and recovery
+
+For an existing run, both `POST /api/threads/{thread_id}/runs/{run_id}/cancel`
+and `POST /api/threads/{thread_id}/runs/{run_id}/stream` accept an `action`
+query parameter. Use `interrupt` to keep the current checkpoint or `rollback`
+to ask the worker to restore the pre-run checkpoint. In a shared conversation,
+only the sender can request rollback. See [who can stop a reply](../../backend/docs/THREAD_LIFECYCLE.md#stopping-a-reply).
+
+The first accepted action wins. Interrupting an already interrupted run
+is harmless. A rollback after an interrupt returns 409. Retrying an accepted
+rollback during cleanup requires a live owner lease when heartbeat is enabled.
+A 409 distinguishes a missing rollback request from a lost executor. If the
+response says acceptance could not be confirmed, check the run and thread
+state before retrying.
+
+The cancel route returns 202 on acceptance and can return 204 with
+`wait=true` after observing completion. The stream route normally returns
+the remaining events. A peer unable to observe the owner's stream may
+return an empty 202 on either route even when asked to wait. Check the
+resulting thread state to verify restoration.
+
+On ordinary threads, a caller with write access can use
+`POST /api/threads/{thread_id}/state` to apply known writable values to
+the current head in a new checkpoint. This is only a partial recovery.
+The history endpoint exposes limited fields for older checkpoints.
+Omitted fields can retain changes from the run. Synth conversations
+do not support this state update. Neither rollback nor a manual update
+reverts sandbox files or external actions.
+
 ## Personal Access Tokens
 
 Non-interactive clients (CI pipelines, scripts, server-to-server integrations)

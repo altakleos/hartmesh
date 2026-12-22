@@ -18,6 +18,7 @@ from test_model_stand_ins import places as places
 from test_model_switch_middleware import pack
 from test_person_view_of_stored_failures import checkpoint_snapshot, message_app, thread_app
 
+from app.gateway import services
 from app.gateway.auth_disabled import AUTH_SOURCE_PAT
 from app.gateway.channel_execution import CHANNEL_EXECUTION_REQUEST_HEADER, CHANNEL_EXECUTION_RESPONSE_HEADER
 from app.gateway.hidden_context import hide_context
@@ -229,19 +230,21 @@ async def test_token_counts_keep_legacy_totals_without_guessing_a_row(sql, memor
 def test_wait_returns_the_same_view_as_state(monkeypatch, role, module, reason):
     app = message_app(role, MemoryRunEventStore())
     app.include_router(runs.router)
-    record = SimpleNamespace(run_id="r", task=None, status="success")
+    record = SimpleNamespace(run_id="r", thread_id="thread-1", assistant_id="lead_agent", task=None, status="success")
     monkeypatch.setattr(module, "get_stream_bridge", lambda _: None)
-    monkeypatch.setattr(module, "start_run_reporting_reuse", AsyncMock(return_value=SimpleNamespace(record=record, reused=False)))
+    monkeypatch.setattr(module, "get_run_manager", lambda _: SimpleNamespace(wait_checkpoint_id=lambda _: "cp-1"))
+    monkeypatch.setattr(module, "start_run_reporting_reuse", AsyncMock(return_value=SimpleNamespace(record=record, created=True)))
     monkeypatch.setattr(module, "require_conversation", AsyncMock())
     monkeypatch.setattr(runs, "admit_run", AsyncMock())
     monkeypatch.setattr(thread_runs, "_refresh_store_backed_run", AsyncMock(return_value=record))
     snapshot = checkpoint_snapshot()
     snapshot.values["messages"] = [ANSWER, _failure(reason)]
+    snapshot.config = {"configurable": {"thread_id": "thread-1", "checkpoint_ns": "", "checkpoint_id": "cp-1"}}
     accessor = SimpleNamespace(aget=AsyncMock(return_value=snapshot))
-    monkeypatch.setattr(module, "abuild_checkpoint_state_accessor", AsyncMock(return_value=(accessor, {})))
+    monkeypatch.setattr(services, "abuild_checkpoint_state_accessor", AsyncMock(return_value=(accessor, snapshot.config)))
     with TestClient(app) as client:
         path = "/api/runs/wait" if module is runs else "/api/threads/thread-1/runs/wait"
-        result = client.post(path, json={"assistant_id": "lead_agent", "input": {"messages": []}})
+        result = client.post(path, json={"assistant_id": "lead_agent", "input": {"messages": []}, "config": {"configurable": {"thread_id": "thread-1"}}})
     assert result.status_code == 200, result.text
     assert result.json()["messages"][0]["response_metadata"] == (DETAILS if role == "admin" else {"finish_reason": "stop"})
     assert result.json()["messages"][1]["additional_kwargs"]["error_reason"] == (reason if role == "admin" else "did_not_answer")

@@ -2048,6 +2048,8 @@ export function createEnUS(product: string): Translations {
     },
 
     subagentBatches: {
+      providerPause:
+        "Three attempts failed because the model was unavailable. Resume when the model is available again.",
       jobState: {
         waiting: "Waiting to start.",
         working: "Working in this conversation.",

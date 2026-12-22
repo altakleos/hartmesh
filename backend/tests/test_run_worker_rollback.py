@@ -429,6 +429,59 @@ async def test_remote_cancel_wins_when_graph_finishes_before_owner_heartbeat():
     assert record.status == RunStatus.error
 
 
+@pytest.mark.anyio
+async def test_running_task_executes_the_durable_winner_not_the_replacement_strategy():
+    """A peer's accepted rollback wins over a later interrupt-strategy
+    replacement: the running worker must restore the checkpoint (the durable
+    winner) rather than execute the replacement's strategy, and a peer retry
+    must see the same acceptance the worker executed."""
+    store = MemoryRunStore()
+    ownership = RunOwnershipConfig(heartbeat_enabled=True, lease_seconds=30, grace_seconds=10)
+    owner = RunManager(store=store, worker_id="worker-a", run_ownership_config=ownership)
+    peer = RunManager(store=store, worker_id="worker-b", run_ownership_config=ownership)
+    record = await owner.create_or_reject("thread-winner")
+    bridge = SimpleNamespace(publish=AsyncMock(), publish_end=AsyncMock(), cleanup=AsyncMock())
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class _BlockingAgent:
+        async def astream(self, graph_input, config=None, stream_mode=None, subgraphs=False):
+            del graph_input, config, stream_mode, subgraphs
+            started.set()
+            await release.wait()
+            yield {"messages": []}
+
+    task = asyncio.create_task(
+        run_agent(
+            bridge,
+            owner,
+            record,
+            ctx=RunContext(checkpointer=None, event_store=MemoryRunEventStore()),
+            agent_factory=lambda **_kwargs: _BlockingAgent(),
+            graph_input={},
+            config={},
+        )
+    )
+    record.task = task
+    await asyncio.wait_for(started.wait(), timeout=5)
+
+    assert await peer.cancel(record.run_id, action="rollback") == CancelOutcome.requested
+    await owner.create_or_reject("thread-winner", multitask_strategy="interrupt")
+    assert record.abort_action == "rollback"
+    assert await peer.cancel(record.run_id, action="rollback") == CancelOutcome.requested
+
+    release.set()
+    await asyncio.wait_for(task, timeout=5)
+
+    # The worker executed the durable winner: rollback finalizes as error.
+    stored = await store.get(record.run_id)
+    assert stored is not None
+    assert stored["cancel_action"] == "rollback"
+    assert stored["status"] == "error"
+    assert stored["error"] == "Rolled back by user"
+    assert record.status == RunStatus.error
+
+
 def _make_rollback_point(*, checkpoint_id="ckpt-1", messages=("before",), pending_writes=()):
     materialized_messages = tuple(messages)
     return RollbackPoint(
@@ -1589,6 +1642,13 @@ async def test_terminal_cleanup_tasks_do_not_inherit_run_context():
 
 @pytest.mark.anyio
 async def test_terminal_cycle_collection_is_coalesced_contextless_and_off_loop(monkeypatch, caplog):
+    # Exercise both logging paths independently of heap size and machine load.
+    await _check_terminal_collection(monkeypatch, caplog, threshold=0.0, level=logging.INFO)
+    caplog.clear()
+    await _check_terminal_collection(monkeypatch, caplog, threshold=float("inf"), level=logging.DEBUG)
+
+
+async def _check_terminal_collection(monkeypatch, caplog, *, threshold, level):
     import deerflow.runtime.runs.worker as worker_module
 
     marker: ContextVar[str | None] = ContextVar("terminal_gc_marker", default=None)
@@ -1603,13 +1663,13 @@ async def test_terminal_cycle_collection_is_coalesced_contextless_and_off_loop(m
         return 7
 
     monkeypatch.setattr(worker_module, "_TERMINAL_CYCLE_COLLECTION_INTERVAL_SECONDS", 0.0)
-    monkeypatch.setattr(worker_module, "_TERMINAL_CYCLE_COLLECTION_INFO_THRESHOLD_SECONDS", 0.0)
+    monkeypatch.setattr(worker_module, "_TERMINAL_CYCLE_COLLECTION_INFO_THRESHOLD_SECONDS", threshold)
     monkeypatch.setattr(worker_module, "_terminal_cycle_collection_last_at", 0.0)
     monkeypatch.setattr(worker_module.gc, "collect", collect)
     with worker_module._terminal_cycle_collection_guard:
         worker_module._terminal_cycle_collection_scheduled_loops.discard(loop)
 
-    caplog.set_level(logging.INFO, logger=worker_module.__name__)
+    caplog.set_level(logging.DEBUG, logger=worker_module.__name__)
     token = marker.set("run-context")
     try:
         worker_module._schedule_terminal_cycle_collection()
@@ -1630,7 +1690,7 @@ async def test_terminal_cycle_collection_is_coalesced_contextless_and_off_loop(m
     assert len(seen) == 1
     assert seen[0][0] is None
     assert seen[0][1] != loop_thread_id
-    assert "Terminal cyclic GC collected 7 object(s)" in caplog.text
+    assert any(record.levelno == level and "Terminal cyclic GC collected 7 object(s)" in record.getMessage() for record in caplog.records)
 
 
 @pytest.mark.anyio
@@ -3800,7 +3860,25 @@ class _TitleCheckpointer:
 
 
 @pytest.mark.anyio
-async def test_interrupted_title_finalization_blocks_new_same_thread_run(monkeypatch):
+@pytest.mark.parametrize("wrong", ["invocation", "thread_id", "checkpoint_ns", "checkpoint_id"])
+async def test_wait_rejects_an_unrelated_head_before_terminal_status(wrong):
+    from deerflow.runtime.runs.worker import _GRAPH_INVOCATION_KEY, _pin_run_checkpoint
+
+    record = await RunManager().create("thread-1")
+    coords = {"thread_id": record.thread_id, "checkpoint_ns": "", "checkpoint_id": "answer"}
+    metadata = {_GRAPH_INVOCATION_KEY: "this-attempt"}
+    if wrong == "invocation":
+        metadata[_GRAPH_INVOCATION_KEY] = "another-attempt"
+    else:
+        coords[wrong] = "different"
+    head = _FakeCheckpointTuple(config={"configurable": coords}, checkpoint={"id": "answer"}, metadata=metadata)
+    await _pin_run_checkpoint(record, _TitleCheckpointer(tuple_value=head), "this-attempt")
+    assert record.final_checkpoint_id is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("own_checkpoint", [True, False])
+async def test_interrupted_title_finalization_blocks_new_same_thread_run(monkeypatch, own_checkpoint):
     """A cancelled run must remain active while its title-only checkpoint is finalizing."""
     from deerflow.agents.middlewares.title_middleware import TitleMiddleware
 
@@ -3872,7 +3950,9 @@ async def test_interrupted_title_finalization_blocks_new_same_thread_run(monkeyp
         interrupt_after_nodes = None
 
         async def astream(self, graph_input, config=None, stream_mode=None, subgraphs=False):
-            del graph_input, config, stream_mode, subgraphs
+            del graph_input, stream_mode, subgraphs
+            if own_checkpoint:
+                self.checkpointer.latest_metadata.update(config["metadata"])
             record.abort_event.set()
             if False:
                 yield  # pragma: no cover
@@ -3902,6 +3982,8 @@ async def test_interrupted_title_finalization_blocks_new_same_thread_run(monkeyp
         checkpointer.release_title_write.set()
         await task
 
+    assert record.status == RunStatus.interrupted
+    assert run_manager.wait_checkpoint_id(record) == (checkpointer.latest_checkpoint["id"] if own_checkpoint else None)
     records = await run_manager.list_by_thread("thread-1")
     assert [item.run_id for item in records] == [record.run_id]
     assert checkpointer.latest_checkpoint["channel_values"]["messages"] == [{"type": "human", "content": "old prompt"}]

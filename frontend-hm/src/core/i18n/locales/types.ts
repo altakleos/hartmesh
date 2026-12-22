@@ -1619,6 +1619,7 @@ export interface Translations {
   };
 
   subagentBatches: {
+    providerPause: string;
     jobState: Record<"waiting" | "working" | "done" | "ended", string>;
     jobReasons: Record<string, string>;
     finishedChecks: (finished: number, total: number) => string;

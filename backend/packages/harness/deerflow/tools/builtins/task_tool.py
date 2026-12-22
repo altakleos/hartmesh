@@ -956,6 +956,11 @@ async def task_tool(
       first UTF-8 header record (optional BOM), with exact required names and extra columns
       allowed. Empty/duplicate headers fail; incomplete or oversized headers are UNVERIFIED.
       The header budget is 50,000 bytes; data rows are not validated.
+    - Markdown deliverables can opt into `file:<path> markdown-headings:["Summary","Risks"]`
+      to require exact, case-sensitive ATX heading text in a complete
+      UTF-8 file up to 50,000 bytes. The check skips fenced code blocks, HTML blocks,
+      and opening YAML frontmatter.
+      Invalid lists, oversize files, or incomplete reads return UNVERIFIED.
     - `completed` means execution ended, not task acceptance. Read each criterion
       and retain useful work. For `does not hold`, inspect the reason and repair
       or recheck only the unmet condition, reusing unaffected outputs.
@@ -1048,7 +1053,7 @@ async def execute_bound_item(state, runtime, item):
     from dataclasses import replace
     from threading import Event
 
-    from deerflow.subagents.report_contract import JSON_KEYS_FORMAT, JSON_KEYS_FORMAT_KEY
+    from deerflow.subagents.report_contract import JSON_KEYS_FORMAT, JSON_KEYS_FORMAT_KEY, MARKDOWN_HEADINGS_FORMAT, MARKDOWN_HEADINGS_FORMAT_KEY
 
     done = Event()
     record = environment.run_record
@@ -1066,6 +1071,7 @@ async def execute_bound_item(state, runtime, item):
             call_id,
             acceptance_criteria=item.get("acceptance_criteria"),
             json_keys_enabled=item["batch"].get("execution_spec", {}).get(JSON_KEYS_FORMAT_KEY) == JSON_KEYS_FORMAT,
+            markdown_headings_enabled=item["batch"].get("execution_spec", {}).get(MARKDOWN_HEADINGS_FORMAT_KEY) == MARKDOWN_HEADINGS_FORMAT,
             description=item["item_key"],
             result_builder=result_fields,
             observe_background_result=observe_result,
@@ -1076,7 +1082,20 @@ async def execute_bound_item(state, runtime, item):
 
 
 async def _execute_delegation(
-    runtime, prompt, subagent_type, tool_call_id, *, acceptance_criteria=None, description="", context_mode="isolated", model_name=None, result_builder=None, item_execution=None, json_keys_enabled=True, observe_background_result=None
+    runtime,
+    prompt,
+    subagent_type,
+    tool_call_id,
+    *,
+    acceptance_criteria=None,
+    description="",
+    context_mode="isolated",
+    model_name=None,
+    result_builder=None,
+    item_execution=None,
+    json_keys_enabled=True,
+    markdown_headings_enabled=True,
+    observe_background_result=None,
 ):
     from deerflow.runtime.runs.input_control import run_input_control
 
@@ -1492,6 +1511,7 @@ async def _execute_delegation(
                         acceptance_verdict = await check_acceptance_criteria_async(
                             acceptance_criteria,
                             json_keys_enabled=json_keys_enabled,
+                            markdown_headings_enabled=markdown_headings_enabled,
                             runtime=runtime,
                             thread_data=thread_data,
                             bash_executions=getattr(result, "bash_executions", None),

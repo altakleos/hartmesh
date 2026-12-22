@@ -34,8 +34,10 @@ from app.gateway.auth_disabled import AUTH_DISABLED_USER_ID, AUTH_SOURCE_INTERNA
 from app.gateway.authz import require_cancel_permission_if, resolve_route_permissions
 from app.gateway.channel_execution import CHANNEL_TURN_ID_KEY, ChannelExecutionProofError, ChannelExecutionReceipt, ChannelExecutionRequest, receipt_from_run_kwargs
 from app.gateway.channel_execution_reads import channel_lookup_unavailable, live_channel_human
+from app.gateway.checkpoint_lineage import checkpoint_exists
 from app.gateway.company_connection_runs import PACKAGE_MESSAGE_KEY, PACKAGE_TURN_KEY, admitted_connection_origin, admitted_web_chat_request, package_name_for_turn, stamp_package_turn
 from app.gateway.deps import get_checkpointer, get_local_provider, get_run_context, get_run_manager, get_stream_bridge
+from app.gateway.hidden_context import administrator_session, hide_context
 from app.gateway.history_seed import reserve_history_seed, write_history_seed
 from app.gateway.internal_auth import (
     INTERNAL_OWNER_USER_ID_HEADER_NAME,
@@ -44,10 +46,12 @@ from app.gateway.internal_auth import (
     get_trusted_internal_owner_user_id,
 )
 from app.gateway.knowledge_scope_admission import admit_message_knowledge_scope
+from app.gateway.refusals import SynthUnavailable
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.run_origin import INTERFACE_REQUEST, REPLY_DESTINATION, resolve_request_origin, stamp_reply_destination
 from app.gateway.utils import sanitize_log_param
 from app.mcp_tasks.errors import PermanentNotificationError
+from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agents.human_input import HumanInputResponse, extract_unanswered_human_input_request, read_human_input_response
 from deerflow.agents.interaction_policy import RunInteractionMode, resolve_run_interaction_policy
 from deerflow.agents.language import ui_locale
@@ -91,6 +95,7 @@ from deerflow.runtime import (
     UnsupportedStrategyError,
     build_state_mutation_graph,
     run_agent,
+    serialize_channel_values_for_api,
 )
 from deerflow.runtime.checkpoint_mode import (
     INTERNAL_CHECKPOINT_MODE_KEY,
@@ -98,7 +103,7 @@ from deerflow.runtime.checkpoint_mode import (
     checkpoint_tuple_uses_delta,
     inject_checkpoint_mode,
 )
-from deerflow.runtime.checkpoint_state import graph_state_schema
+from deerflow.runtime.checkpoint_state import graph_state_schema, root_checkpoint_id
 from deerflow.runtime.client_context import sanitize_client_context
 from deerflow.runtime.context_keys import AGENT_AUTH_CONTEXT_KEY, PROJECT_CONTEXT_KEY
 from deerflow.runtime.customer_administration import CUSTOMER_ADMINISTRATION_CONTEXT_KEY, CUSTOMER_MANAGEMENT_ACTOR_CONTEXT_KEY
@@ -4324,7 +4329,6 @@ async def sse_consumer(
     request's reuse. Joins with a valid cursor also require durable-state
     recovery when the terminal stream is gone.
     """
-    from app.gateway.hidden_context import administrator_session
     from deerflow.models.call_failures import person_view_of_messages
 
     administrator = administrator_session(request)
@@ -4413,6 +4417,54 @@ async def sse_consumer(
         if disconnect_observed and apply_on_disconnect and not gap_emitted and not terminal_emitted and not record.store_only and record.status in (RunStatus.pending, RunStatus.running):
             if record.on_disconnect == DisconnectMode.cancel and _may_cancel_on_disconnect(request):
                 await await_drained(run_mgr.cancel(record.run_id))
+
+
+async def _require_wait_access(request: Request, thread_id: str) -> None:
+    from app.gateway.agent_conversations import require_conversation
+
+    # A previously admitted synth thread cannot fall back to a legacy thread.
+    if not await require_conversation(request, thread_id) and getattr(getattr(request, "state", None), "agent_conversation_thread_id", None) == thread_id:
+        raise SynthUnavailable()
+
+
+async def _read_wait_checkpoint(request: Request, record: RunRecord, checkpoint_id: str) -> dict[str, Any] | None:
+    thread_id = record.thread_id
+    accessor, config = await abuild_checkpoint_state_accessor(request, thread_id=thread_id, assistant_id=record.assistant_id, checkpoint_id=checkpoint_id)
+    if root_checkpoint_id(config, thread_id) != checkpoint_id:
+        return None
+    snapshot = await accessor.aget(config)
+    if not checkpoint_exists(snapshot) or root_checkpoint_id(snapshot.config, thread_id) != checkpoint_id:
+        return None
+    # Retention can prune the selected target during delta reconstruction.
+    if getattr(accessor, "mode", None) == "delta":
+        retained = await accessor.aget_tuple(config)
+        if retained is None or root_checkpoint_id(retained.config, thread_id) != checkpoint_id or retained.checkpoint.get("id") != checkpoint_id:
+            return None
+    return serialize_channel_values_for_api(snapshot.values)
+
+
+async def read_wait_run_result(request: Request, thread_id: str, record: RunRecord, run_mgr: RunManager, *, read_checkpoint: bool) -> dict[str, Any]:
+    """Deliver only this creator's acknowledged checkpoint, never a newer thread head."""
+    await _require_wait_access(request, thread_id)
+    if not read_checkpoint or record.status == RunStatus.error or record.thread_id != thread_id:
+        return serialize_wait_run_status(record, administrator=administrator_session(request))
+    checkpoint_id = run_mgr.wait_checkpoint_id(record)
+    if not isinstance(checkpoint_id, str) or not checkpoint_id:
+        return serialize_wait_run_status(record, administrator=administrator_session(request))
+
+    try:
+        state = await _read_wait_checkpoint(request, record, checkpoint_id)
+    except AgentDenied:
+        raise SynthUnavailable() from None
+    except Exception as exc:
+        if isinstance(exc, HTTPException) and exc.status_code in {401, 403, 404}:
+            raise
+        logger.warning("Failed to fetch final checkpoint for run %s", record.run_id)
+        state = None
+    await _require_wait_access(request, thread_id)
+    if state is not None and run_mgr.wait_checkpoint_id(record) == checkpoint_id:
+        return hide_context(request, thread_id, state)
+    return serialize_wait_run_status(record, administrator=administrator_session(request))
 
 
 def serialize_wait_run_status(record: RunRecord, *, administrator: bool = False) -> dict[str, Any]:

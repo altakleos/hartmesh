@@ -363,7 +363,24 @@ PYTHONPATH=. uv run python scripts/benchmark/checkpoint/summarize_production.py 
 
 `RunManager.task_run_ids()` and `task_runs()` read active locally admitted tasks on the owning event loop without locks or store I/O. Metadata key presence, including falsey values, and task liveness decide membership; staged terminal status does not end a still-active task. Results preserve admission order and copy metadata shallowly. These observations reuse the existing registry and add no ledger.
 
-Gateway shutdown sets `gateway_stopped` before cancellation, preserves existing reasons, and includes the reason in forced interruption persistence. Persist interruption only while the record remains interrupted; cancelled cleanup must not overwrite staged success or error. An unconfirmed durable outcome belongs to worker finalization or orphan recovery. Preserve the shared shutdown deadline and heartbeat drain.
+Cancellation competes with completion on the durable row. The built-in stores
+check the selected sender, thread, worker and available run incarnation when
+requesting cancellation or taking over an expired run. A duplicate keeps
+the first action, actor and row version, so retry transient write errors. An
+uncertain write is read back under the original scope before any action is
+taken. If an interrupt stays unconfirmed, the worker executing the run still
+stops it; a rollback, a peer's request and shutdown do not proceed. A live worker retains
+responsibility for checkpoint cleanup and captured output.
+
+Shutdown reads outstanding actions within half the remaining grace, then
+rechecks each task. Let a worker staging its own result finish. For a worker
+still running, keep an already delivered cancellation or deliver the stored
+winner. Otherwise stamp `gateway_stopped` before signalling, preserving
+existing reasons. In heartbeat mode the worker actually entering cancellation
+uses the store's first-action rule to resolve a peer request arriving after
+the read. A failed confirmation leaves recovery to the owning worker or
+orphan process. Only force persistence for a record still interrupted.
+Retain the shared deadline for heartbeat, worker and pending read drainage.
 
 ## Checkpoint channel modes and replay
 

@@ -64,6 +64,7 @@ rs.mock("@/core/i18n/hooks", () => ({
         loadFailed: "Load failed",
         pause: "Pause",
         resume: "Resume",
+        providerPause: "The model is unavailable.",
         cancel: "Cancel",
         retryItem: "Retry",
         retryNeedsWorker: "You can retry when the batch worker is running.",
@@ -694,3 +695,34 @@ it("closes an open confirmation when polling replaces a failure with the same ti
     confirmInterruption: true,
   });
 });
+
+it.each([
+  ["paused", "provider_unavailable", true],
+  ["paused", undefined, false],
+  ["paused", "future", false],
+  ["running", "provider_unavailable", false],
+] as const)(
+  "explains a provider pause only while active (%s, %s)",
+  async (status, code, visible) => {
+    featureState.workerRunning = true;
+    batchState.batches = [
+      {
+        ...HISTORICAL_BATCH,
+        status,
+        pause_reason_code: code,
+        pause_reason: "Raw provider response",
+      },
+    ];
+    render(<ThreadSubagentBatches threadId="thread-1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Batches" }));
+    await screen.findByText(HISTORICAL_BATCH.title);
+    expect(Boolean(screen.queryByText("The model is unavailable."))).toBe(
+      visible,
+    );
+    expect(screen.queryByText("Raw provider response")).toBeNull();
+    if (visible) {
+      fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+      expect(batchState.control).toHaveBeenCalledOnce();
+    }
+  },
+);

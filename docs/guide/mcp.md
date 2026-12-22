@@ -66,8 +66,10 @@ tool steps while the server creates the conversation and confirms the message.
 
 While a Web task is running, choose **Queue** to send text for the next turn or
 **Steer** to update the current work. Native subagents pause at a safe boundary
-while the main Agent handles the update; active tool calls finish first. Stop
-keeps the Goal. Replacing the work clears its Goal and old todos. A plan saved
+while the main Agent handles the update; active tool calls finish first. If
+the Agent then asks a question or shows a card, running subagents stop. Their
+results so far appear above the question, and updates the model has not read
+require **Send again**. Stop keeps the Goal. Replacing the work clears its Goal and old todos. A plan saved
 while the run is paused is preserved when the run resumes. Unapplied
 messages survive database-backed Gateway restarts and require **Send again**;
 interrupted child side effects are not replayed automatically. Existing execution

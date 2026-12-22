@@ -378,8 +378,17 @@ state. Retrying a finished run through `/runs/wait` also returns that durable
 status payload rather than the latest thread checkpoint: a later run on the
 same thread may have advanced the head, and `/wait` does not claim that head
 as this run's result. Even when cleanup precedes the first read, the retry
-refreshes the durable row after completion. The original creating `/wait` still
-returns this run's checkpoint even if a retry overlaps while it is waiting. Retrying a finished run whose SSE log is gone emits a `gap` frame
+refreshes the durable row after completion.
+
+Both `POST /api/threads/{thread_id}/runs/wait` and `POST /api/runs/wait` return
+the creating run's own checkpoint even if a retry overlaps or a later run
+finishes first. An interrupted edit can return the restored state only after
+rollback succeeds. When the worker cannot confirm ownership or completion,
+or the checkpoint was pruned, the caller gets status and error fields.
+A failed run also includes the SDK's `__error__` object. Losing access to a
+synth conversation while waiting prevents delivery.
+
+Retrying a finished run whose SSE log is gone emits a `gap` frame
 (`stream_replay_gap`, `recovery: reload_durable_state`) on the creating
 `/runs/stream` endpoint and closes without an `end` frame; reload durable
 thread/run state. An authorized observer sending a valid `Last-Event-ID`
@@ -2392,7 +2401,9 @@ Run details, joins and cancellation check the run's owner even when the thread
 has no ownership metadata. A mismatched session receives 404 before any events
 or recovery information. Current synth conversation participants retain shared
 read access. Cancellation also requires the applicable permission and conversation
-authority.
+authority. The first accepted stop action wins on both POST routes. See
+[stopping a reply](THREAD_LIFECYCLE.md#stopping-a-reply) for retry, lease and
+response semantics.
 
 A thread operation such as a checkpoint write can have its own reservation ID.
 Using it as a run ID for ordinary details, streaming or cancellation returns

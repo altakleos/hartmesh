@@ -26,6 +26,22 @@ class SubagentTokenCollector(BaseCallbackHandler):
         # Each time another model answered for the one the subagent asked: the event's fields, for the parent's run events.
         self.stand_ins: list[dict[str, Any]] = []
 
+        self._model_nodes = 0
+        self._tool_started = False
+
+    def on_chain_start(self, serialized: Any, inputs: Any, *, name: str | None = None, metadata: dict[str, Any] | None = None, **kwargs: Any) -> None:
+        # Count graph turns, not the attempts made inside a model's retry loop.
+        if name == "model" and metadata and metadata.get("langgraph_node") == "model":
+            self._model_nodes += 1
+
+    def on_tool_start(self, serialized: Any, input_str: str, **kwargs: Any) -> None:
+        # A write can succeed before a tool raises or its return fails validation.
+        self._tool_started = True
+
+    def before_tool_dispatch(self) -> bool:
+        # Missing callbacks and later turns both leave dispatch uncertain.
+        return self._model_nodes == 1 and not self._tool_started
+
     def on_custom_event(self, name: str, data: Any, **kwargs: Any) -> None:
         from deerflow.runtime.events.catalog import LLM_STAND_IN_EVENT
 

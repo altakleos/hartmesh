@@ -666,7 +666,7 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
             return (True, "transient") if status in _RETRIABLE_STATUS_CODES or 500 <= status <= 599 else (False, "generic")
         if code in {"invalid_api_key", "authentication_error", "permission_denied"}:
             return False, "auth"
-        if isinstance(exc, (TimeoutError, ConnectionError, httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError, openai.APIConnectionError)):
+        if _is_transport_error(exc):
             return True, "transient"
         # This exact LangChain adapter sentinel is a protocol failure, unlike
         # arbitrary IndexError or text mentioning an empty response.
@@ -1270,6 +1270,10 @@ def _extract_error_code(exc: BaseException) -> Any:
                 if value not in (None, ""):
                     return value
     return None
+
+
+def _is_transport_error(exc: BaseException) -> bool:
+    return isinstance(exc, (TimeoutError, ConnectionError, httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError, openai.APIConnectionError))
 
 
 def _extract_status_code(exc: BaseException) -> int | None:

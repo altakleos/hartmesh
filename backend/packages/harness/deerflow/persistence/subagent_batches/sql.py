@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from collections import Counter
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import case, func, inspect, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
@@ -25,7 +25,7 @@ from deerflow.subagents.acceptance_checks import AcceptanceVerdict, parse_file_c
 from deerflow.subagents.batch_dependencies import batch_dependencies
 from deerflow.subagents.batch_runtime import BATCH_CONTINUATION_NAMESPACE, BATCH_SUBMISSION_DIGEST_KEY, BATCH_SUBMISSION_KEY_PREFIX, BatchItemInput, batch_continuation_key
 from deerflow.subagents.batch_scope import is_ordinary_batch_spec, known_agent_batch_scope
-from deerflow.subagents.report_contract import JSON_KEYS_FORMAT, JSON_KEYS_FORMAT_KEY, normalize_acceptance_criteria
+from deerflow.subagents.report_contract import JSON_KEYS_FORMAT, JSON_KEYS_FORMAT_KEY, MARKDOWN_HEADINGS_FORMAT, MARKDOWN_HEADINGS_FORMAT_KEY, normalize_acceptance_criteria
 from deerflow.utils.time import coerce_iso
 
 BATCH_ACTIVE_STATUSES = ("queued", "running", "paused")
@@ -67,6 +67,64 @@ _ITEM_PUBLIC_FIELDS = (
     "updated_at",
 )
 _ITEM_TIMESTAMP_FIELDS = ("started_at", "completed_at", "created_at", "updated_at")
+
+
+_PROVIDER_UNAVAILABLE_STREAK_KEY = "_provider_unavailable_streak"
+_PROVIDER_UNAVAILABLE_PAUSE_REASON_KEY = "_provider_unavailable_pause_reason"
+_PROVIDER_UNAVAILABLE_PAUSE_THRESHOLD = 3
+_PROVIDER_UNAVAILABLE_PAUSE_REASON = f"Provider unavailable after {_PROVIDER_UNAVAILABLE_PAUSE_THRESHOLD} consecutive subagent item failures. Resume after the model endpoint recovers."
+_PROVIDER_BACKOFF_BASE_SECONDS = 30
+_PROVIDER_BACKOFF_MAX_SECONDS = 1800
+MAX_ITEM_PROVIDER_RETRIES = 12
+ProviderFailure = Literal["outage", "rate_limit"]
+
+
+def provider_backoff_delay(retries: int) -> timedelta:
+    """Wait 30 seconds on the first failure and double up to 30 minutes."""
+    exponent = min(max(retries, 1) - 1, MAX_ITEM_PROVIDER_RETRIES)
+    return timedelta(seconds=min(_PROVIDER_BACKOFF_BASE_SECONDS * 2**exponent, _PROVIDER_BACKOFF_MAX_SECONDS))
+
+
+def _due(now: datetime) -> ColumnElement[bool]:
+    return or_(SubagentBatchItemRow.not_before.is_(None), SubagentBatchItemRow.not_before <= now)
+
+
+def _with_capacity(session, runnable_batch, batch_id: str, statuses: tuple[str, ...], limit: int):
+    # SQLite leaves the initial counts unlocked. A peer may have promoted
+    # or claimed a due retry in the last slot before this worker writes.
+    if session.get_bind().dialect.name == "sqlite":
+        count = select(func.count()).where(SubagentBatchItemRow.batch_id == batch_id, SubagentBatchItemRow.status.in_(statuses))
+        return runnable_batch.where(count.scalar_subquery() < limit)
+    return runnable_batch
+
+
+def _without_provider_outage(spec: dict[str, Any]) -> dict[str, Any]:
+    clean = dict(spec)
+    clean.pop(_PROVIDER_UNAVAILABLE_STREAK_KEY, None)
+    clean.pop(_PROVIDER_UNAVAILABLE_PAUSE_REASON_KEY, None)
+    return clean
+
+
+def _outage_paused(batch: SubagentBatchRow) -> bool:
+    return batch.status == "paused" and is_ordinary_batch_spec(batch.execution_spec) and batch.execution_spec.get(_PROVIDER_UNAVAILABLE_PAUSE_REASON_KEY) == _PROVIDER_UNAVAILABLE_PAUSE_REASON
+
+
+def _record_provider_outcome(batch: SubagentBatchRow, failure: ProviderFailure | None) -> None:
+    """A rate limit neither establishes an outage nor signals recovery."""
+    if failure == "rate_limit":
+        return
+    spec = dict(batch.execution_spec)
+    if failure == "outage":
+        previous = spec.get(_PROVIDER_UNAVAILABLE_STREAK_KEY)
+        streak = previous + 1 if type(previous) is int and previous >= 0 else 1
+        spec[_PROVIDER_UNAVAILABLE_STREAK_KEY] = streak
+        if streak >= _PROVIDER_UNAVAILABLE_PAUSE_THRESHOLD and batch.status in ("queued", "running"):
+            batch.status = "paused"
+            spec[_PROVIDER_UNAVAILABLE_PAUSE_REASON_KEY] = _PROVIDER_UNAVAILABLE_PAUSE_REASON
+    else:
+        # A sibling may still finish after the pause. Only resume releases it.
+        spec.pop(_PROVIDER_UNAVAILABLE_STREAK_KEY, None)
+    batch.execution_spec = spec
 
 
 _USAGE_COUNTERS = ("input_tokens", "output_tokens", "total_tokens", "cache_read_tokens")
@@ -165,6 +223,8 @@ async def _cancel_locked_batch(session: AsyncSession, batch: SubagentBatchRow, *
             .values(
                 status="cancelled",
                 error=reason[:4000] if reason else None,
+                not_before=None,
+                provider_retries=0,
                 cancel_requested_at=now,
                 completed_at=now,
                 updated_at=now,
@@ -237,6 +297,9 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
         data = {key: getattr(row, key) for key in _BATCH_PUBLIC_FIELDS}
         if not is_ordinary_batch_spec(row.execution_spec):
             data["read_only"] = True
+        elif _outage_paused(row):
+            data["pause_reason_code"] = "provider_unavailable"
+            data["pause_reason"] = _PROVIDER_UNAVAILABLE_PAUSE_REASON
         for key in _BATCH_TIMESTAMP_FIELDS:
             if data.get(key) is not None:
                 data[key] = coerce_iso(data[key])
@@ -312,6 +375,8 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
         execution_spec: dict[str, Any],
         continuation: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        if is_ordinary_batch_spec(execution_spec):
+            execution_spec = _without_provider_outage(execution_spec)
         digest = execution_spec.get(BATCH_SUBMISSION_DIGEST_KEY)
         if submission_key.startswith(BATCH_SUBMISSION_KEY_PREFIX):
             if not tool_call_id or not isinstance(digest, str) or not digest:
@@ -356,9 +421,17 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             )
             for position, item in enumerate(items)
         ]
-        file_checks = (parse_file_criterion(criterion) for row in rows for criterion in row.acceptance_criteria or ())
-        if (is_ordinary_batch_spec(execution_spec) or known_agent_batch_scope(execution_spec) is not None) and any(check and check[0] == "file_json_keys" for check in file_checks):
-            batch.execution_spec = {**execution_spec, JSON_KEYS_FORMAT_KEY: JSON_KEYS_FORMAT}
+        # Only this writer knows which literal lists it normalized from the
+        # original submission. Never trust a caller-supplied heading marker.
+        spec = dict(execution_spec)
+        spec.pop(MARKDOWN_HEADINGS_FORMAT_KEY, None)
+        if is_ordinary_batch_spec(execution_spec) or known_agent_batch_scope(execution_spec) is not None:
+            families = {check[0] for row in rows for criterion in row.acceptance_criteria or () if (check := parse_file_criterion(criterion))}
+            if "file_json_keys" in families:
+                spec[JSON_KEYS_FORMAT_KEY] = JSON_KEYS_FORMAT
+            if "file_markdown_headings" in families:
+                spec[MARKDOWN_HEADINGS_FORMAT_KEY] = MARKDOWN_HEADINGS_FORMAT
+        batch.execution_spec = spec
         async with self._sf() as session:
             try:
                 if known_agent_batch_scope(execution_spec) is not None:
@@ -659,7 +732,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                 SubagentBatchItemRow.id.in_(select(blocked.c.item_id)),
                 SubagentBatchItemRow.batch_id.in_(select(SubagentBatchRow.id).where(scope_predicate)),
             )
-            .values(status="failed", error="A prerequisite did not complete successfully", completed_at=now, updated_at=now)
+            .values(status="failed", error="A prerequisite did not complete successfully", completed_at=now, updated_at=now, not_before=None)
             .returning(SubagentBatchItemRow.id)
             .execution_options(synchronize_session=False)
         )
@@ -911,6 +984,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                                 .where(
                                     SubagentBatchItemRow.batch_id == batch.id,
                                     SubagentBatchItemRow.status == "pending",
+                                    _due(now),
                                     self._dependencies_ready(),
                                 )
                                 .order_by(SubagentBatchItemRow.position)
@@ -919,17 +993,19 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                             )
                         ).scalars()
                     )
+                    promotable_batch = _with_capacity(session, runnable_batch, batch.id, ITEM_ACTIVE_STATUSES, batch.max_live_items)
                     for item in pending:
                         promoted = await session.execute(
                             update(SubagentBatchItemRow)
                             .where(
                                 SubagentBatchItemRow.id == item.id,
                                 SubagentBatchItemRow.status == "pending",
+                                _due(now),
                                 self._dependencies_ready(),
                                 SubagentBatchItemRow.cancel_requested_at.is_(None),
-                                SubagentBatchItemRow.batch_id.in_(runnable_batch),
+                                SubagentBatchItemRow.batch_id.in_(promotable_batch),
                             )
-                            .values(status="queued", updated_at=now)
+                            .values(status="queued", not_before=None, updated_at=now)
                             .execution_options(synchronize_session=False)
                         )
                         if promoted.rowcount == 1:
@@ -947,6 +1023,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                             .where(
                                 SubagentBatchItemRow.batch_id == batch.id,
                                 SubagentBatchItemRow.status == "queued",
+                                _due(now),
                                 self._dependencies_ready(),
                                 SubagentBatchItemRow.cancel_requested_at.is_(None),
                                 SubagentBatchItemRow.id.not_in(exclude_item_ids),
@@ -959,6 +1036,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                 )
                 expires_at = now + timedelta(seconds=lease_seconds)
                 batch_claimed = False
+                claimable_batch = _with_capacity(session, runnable_batch, batch.id, ("leased", "running"), batch.max_running_items)
                 for item in runnable:
                     # SQLite's SELECT FOR UPDATE is unlocked: only a successful
                     # conditional write grants this pass ownership of the item.
@@ -967,11 +1045,12 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                         .where(
                             SubagentBatchItemRow.id == item.id,
                             SubagentBatchItemRow.status == "queued",
+                            _due(now),
                             self._dependencies_ready(),
                             SubagentBatchItemRow.cancel_requested_at.is_(None),
-                            SubagentBatchItemRow.batch_id.in_(runnable_batch),
+                            SubagentBatchItemRow.batch_id.in_(claimable_batch),
                         )
-                        .values(status="leased", attempt=SubagentBatchItemRow.attempt + 1, lease_owner=lease_owner, lease_expires_at=expires_at, started_at=now, updated_at=now, error=None)
+                        .values(status="leased", attempt=SubagentBatchItemRow.attempt + 1, lease_owner=lease_owner, lease_expires_at=expires_at, started_at=now, updated_at=now, error=None, not_before=None)
                         .execution_options(synchronize_session=False)
                     )
                     if won.rowcount != 1:
@@ -1077,6 +1156,8 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
         completed_at: datetime,
         acceptance_verdict: AcceptanceVerdict | None = None,
         result_artifact: dict[str, Any] | None = None,
+        provider_failure: ProviderFailure | None = None,
+        before_tool_dispatch: bool = False,
     ) -> bool:
         async with self._sf() as session:
             item, batch = await self._owned_item_for_update(session, item_id, lease_owner)
@@ -1092,6 +1173,8 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                 "updated_at": completed_at,
                 "acceptance_verdict": None,
                 "result_artifact": None,
+                "not_before": None,
+                "provider_retries": 0,
             }
             if cancelled:
                 values.update(status="cancelled", error="Cancelled by user", completed_at=completed_at)
@@ -1106,6 +1189,22 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                     error=None,
                     completed_at=completed_at,
                 )
+            elif provider_failure is not None:
+                # Provider retries spend a separate budget. Once a tool could
+                # have started, even a charged automatic retry can repeat it.
+                retries = item.provider_retries + 1
+                safe_to_wait = provider_failure in ("outage", "rate_limit") and before_tool_dispatch is True and stop_reason != MODEL_STREAM_INTERRUPTED_STOP_REASON
+                if safe_to_wait and retries <= MAX_ITEM_PROVIDER_RETRIES:
+                    values.update(
+                        status="pending",
+                        attempt=max(0, item.attempt - 1),
+                        started_at=None,
+                        error=error,
+                        not_before=completed_at + provider_backoff_delay(retries),
+                        provider_retries=retries,
+                    )
+                else:
+                    values.update(status="failed", error=error, completed_at=completed_at, provider_retries=retries)
             elif item.attempt < batch.max_attempts and stop_reason != MODEL_STREAM_INTERRUPTED_STOP_REASON:
                 values.update(status="queued", error=error, started_at=None)
             else:
@@ -1118,6 +1217,8 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                 # A SQLite parent read has no row lock: preserve a concurrent
                 # pause before deriving the batch projection under our write lock.
                 await session.refresh(batch)
+                if not cancelled:
+                    _record_provider_outcome(batch, None if succeeded else provider_failure)
                 # A capped completion can retain useful output but cannot
                 # satisfy a dependency. Paused batches may see no later poll.
                 if values["status"] in ("failed", "cancelled") or (values["status"] == "succeeded" and stop_reason is not None):
@@ -1152,6 +1253,8 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
         terminal = sum(counts[state] for state in ITEM_TERMINAL_STATUSES)
         batch.updated_at = now
         if terminal >= batch.total_items:
+            if _outage_paused(batch) and not resuming:
+                return
             # Settling a waiting dependency must not launch a follow-up or
             # unpause a later retry. An independent item can finish last.
             if batch.status == "paused" and not resuming and counts["failed"]:
@@ -1202,6 +1305,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             if action == "pause" and batch.status in ("queued", "running"):
                 batch.status = "paused"
             elif action == "resume" and batch.status == "paused":
+                batch.execution_spec = _without_provider_outage(batch.execution_spec)
                 await self._refresh_batch_status(session, batch, now=now, resuming=True)
             elif action == "cancel":
                 await _cancel_locked_batch(session, batch, reason=reason, now=now)
@@ -1251,6 +1355,8 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                     attempt=0,
                     retry_generation=(generation or 0) + 1,
                     stop_reason=None,
+                    not_before=None,
+                    provider_retries=0,
                     error=None,
                     result=None,
                     result_artifact=None,

@@ -11,6 +11,7 @@ When user_id is None, no user filtering is applied (single-user mode).
 from __future__ import annotations
 
 import abc
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -29,6 +30,33 @@ class EditReplayVisibility:
 
 
 @dataclass(frozen=True)
+class CancelTarget:
+    """Identity of the run authorized for cancellation, separate from its caller."""
+
+    thread_id: str
+    user_id: str | None
+    run_incarnation: str | None
+    owner_worker_id: str | None
+
+    def matches(self, row: Mapping[str, Any]) -> bool:
+        return (
+            row.get("operation_kind", "run") == "run"
+            and row.get("thread_id") == self.thread_id
+            and row.get("user_id") == self.user_id
+            and row.get("run_incarnation") == self.run_incarnation
+            and row.get("owner_worker_id") == self.owner_worker_id
+        )
+
+
+@dataclass(frozen=True)
+class CancelRequest:
+    """The first action and its attribution, read in the same transaction."""
+
+    action: str
+    actor_kind: str | None = None
+
+
+@dataclass(frozen=True)
 class LeaseRenewal:
     """Result of renewing a run lease.
 
@@ -38,6 +66,7 @@ class LeaseRenewal:
 
     renewed: bool
     cancel_action: str | None = None
+    cancel_actor_kind: str | None = None
 
 
 @dataclass(frozen=True)
@@ -48,6 +77,7 @@ class StatusFinalization:
     cancel_action: str | None = None
     output_receipt_confirmed: bool = False
     inventory_evidence_confirmed: bool = False
+    cancel_actor_kind: str | None = None
 
 
 class RunIdempotencyConflict(RuntimeError):
@@ -323,7 +353,7 @@ class RunStore(abc.ABC):
     async def start_run(self, run_id: str) -> bool:
         """Atomically transition a pending run to running.
 
-        Returns ``False`` when the row is missing or no longer pending.
+        Returns ``False`` when the row is missing, no longer pending or cancelled.
         """
         pass
 
@@ -474,11 +504,22 @@ class RunStore(abc.ABC):
         )
         return LeaseRenewal(renewed=renewed)
 
-    async def request_cancel(self, run_id: str, *, action: str) -> str | None:
+    supports_cancel_details = False
+
+    async def request_cancel(
+        self, run_id: str, *, action: str, requested_by: str | None = None, return_details: bool = False, require_live_lease: bool = False, target: CancelTarget | None = None, batch_shutdown: bool = False
+    ) -> str | CancelRequest | None:
         """Persist the first cancellation action for an active run.
 
         Implementations must update only ``pending`` or ``running`` rows and
         return the winning action, or ``None`` when no active row matched.
+        Stores opting into ``supports_cancel_details`` also return the winning
+        actor with ``return_details``, and check the executor's lease at the
+        write when ``require_live_lease`` is set. Retries keep the first actor.
+        A supplied target must match inside the same transaction.
+        Only a bound worker entering shutdown may set batch_shutdown. Stamp
+        the gateway actor with its first, owner-fenced interrupt so recovery
+        can distinguish it from an anonymous cancellation.
         """
         raise NotImplementedError
 
@@ -535,6 +576,7 @@ class RunStore(abc.ABC):
         grace_seconds: int,
         error: str,
         stop_reason: str | None = None,
+        target: CancelTarget | None = None,
     ) -> bool:
         """Atomically mark an expired-lease active run as ``error``.
 
@@ -543,6 +585,7 @@ class RunStore(abc.ABC):
         WHERE closes the race between the caller's stale read of the lease
         and a concurrent heartbeat renewal by the owning worker. When
         provided, *stop_reason* is persisted in the same atomic update.
+        Cancellation-triggered claims must also match any supplied target.
 
         Returns ``False`` when:
           - the run is no longer ``pending`` / ``running``,

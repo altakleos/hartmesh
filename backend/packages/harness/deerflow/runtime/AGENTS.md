@@ -196,6 +196,11 @@ with real ASGI requests and LangGraph SDK decoding.
 
 ### Checkpoint Channel Modes (`full` / `delta`)
 
+The worker pins the last graph invocation's root checkpoint on the local run
+record for the creating `/wait`. Follow Goal cleanup and interrupted title
+writes only for that invocation. An interrupted edit can pin its replacement
+only after restoring pending writes. Require the final terminal ACK on delivery.
+
 Keep mode and delta snapshot cadence process-frozen; only the accessor graph
 cache cap is hot-reloadable. Full-mode readers reject delta checkpoints.
 Use `CheckpointStateAccessor` with the thread's effective schema for state reads
@@ -410,10 +415,14 @@ authority before its v1-acknowledged result; failed reads never acknowledge abse
 
 `RunManager.task_run_ids()` and `task_runs()` read synchronously on the owning
 loop without I/O or locks. Count live tasks with metadata keys regardless of
-staged status; preserve order, falsey values and shallow copies. Shutdown stamps
-its reason before cancellation and persists interruption only while still
-interrupted, keeping the shared deadline. Details:
-`backend/docs/runtime-guidance-details.md`.
+staged status. Preserve order, falsey values and shallow copies.
+Shutdown keeps the first durable cancel action and actor through worker
+cleanup. Read winners within the shared deadline and leave staged completion
+alone. The stopping worker arbitrates an undelivered shutdown interrupt with
+late peer cancellation. Only the bound worker entering shutdown passes
+`batch_shutdown=True` to tag its own winning interrupt. A local Stop can
+arrive while shutdown is pending and must never inherit that tag.
+See [run ownership](../../../../docs/runtime-guidance-details.md#local-run-ownership-and-task-observation).
 
 **Checkpoint implementation map:** Module ownership and regression suites are in the [checkpoint reference](../../../../docs/runtime-guidance-details.md#checkpoint-implementation-map).
 

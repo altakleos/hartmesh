@@ -199,6 +199,11 @@ async def test_two_worker_terminal_handoff_cannot_inherit_scheduled_goal(infrast
             )
         assert handed_off
         assert inherited == [None]
+        pinned = scheduler.wait_checkpoint_id(scheduled)
+        assert pinned
+        snapshot = await graph_a.aget_state({"configurable": {"thread_id": "result", "checkpoint_ns": "", "checkpoint_id": pinned}})
+        assert snapshot.values.get("goal") is None
+        assert snapshot.values["title"] == "Report"
         assert await goal.read_thread_goal(checkpointer, "result") is None
     finally:
         if peer_tasks:

@@ -96,7 +96,7 @@ No match: skip inspection, log ID. Tests: `test_read_mark_tool_call_correlation.
    ampersands first and carry a fresh note. Other tag-free ampersands pass through. Reproduce user
    data with exactly one HTML decoding pass; decoded tags never gain framework
    authority. Keep remote-result `neutralize_untrusted_tags` separate from this
-   encoding contract. `_FramedUserText` carries request-local provenance for
+   encoding contract. `FramedUserText` carries per-block originals for the journal and
    idempotent reuse; serialized/plain strings never prove encoding state. Copied
    notes are user data, including when followed only by literal entities.
 

@@ -12,6 +12,7 @@ from _router_auth_helpers import make_authed_test_app
 from langgraph_sdk.client import LangGraphClient
 from support.run_start import reporting_reuse
 
+from app.gateway import services
 from app.gateway.auth.models import User
 from app.gateway.routers import runs
 from deerflow.runtime import DisconnectMode, RunStatus
@@ -29,8 +30,10 @@ async def stateless_wait_client(monkeypatch, request):
         "lead_agent",
         on_disconnect=DisconnectMode.continue_,
     )
+    record.final_checkpoint_id = "own-checkpoint"
     snapshot = SimpleNamespace(
-        config={"configurable": {"checkpoint_id": "old-checkpoint"}},
+        config={"configurable": {"thread_id": "thread-1", "checkpoint_ns": "", "checkpoint_id": "own-checkpoint"}},
+        metadata={"step": 1},
         values={"messages": [{"type": "ai", "content": "Historical answer."}]},
     )
     accessor = SimpleNamespace(aget=AsyncMock(return_value=snapshot))
@@ -47,7 +50,6 @@ async def stateless_wait_client(monkeypatch, request):
                 record.run_id,
                 state.terminal_status,
                 error=state.terminal_error,
-                persist=False,
             )
             await bridge.publish_end(record.run_id)
 
@@ -55,7 +57,7 @@ async def stateless_wait_client(monkeypatch, request):
         return record
 
     monkeypatch.setattr(runs, "start_run_reporting_reuse", reporting_reuse(start_run))
-    monkeypatch.setattr(runs, "abuild_checkpoint_state_accessor", AsyncMock(return_value=(accessor, {})))
+    monkeypatch.setattr(services, "abuild_checkpoint_state_accessor", AsyncMock(return_value=(accessor, snapshot.config)))
     user = User(email=f"{role}@example.com", password_hash="x", system_role=role, id=uuid4())
     app = make_authed_test_app(user_factory=lambda: user)
     app.include_router(runs.router)

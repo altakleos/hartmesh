@@ -226,7 +226,6 @@ def test_wait_reused_store_only_run_does_not_return_stale_checkpoint(monkeypatch
         "build_checkpoint_state_accessor",
         lambda *args, **kwargs: (SimpleNamespace(aget=fake_aget), {}),
     )
-    monkeypatch.setattr(thread_runs, "serialize_channel_values_for_api", lambda values: values)
 
     app = make_authed_test_app(user_factory=lambda: _user("alice@example.com"))
     app.include_router(thread_runs.router)
@@ -275,7 +274,6 @@ def test_wait_reused_completed_run_does_not_return_later_checkpoint(monkeypatch)
         "build_checkpoint_state_accessor",
         lambda *args, **kwargs: (SimpleNamespace(aget=fake_aget), {}),
     )
-    monkeypatch.setattr(thread_runs, "serialize_channel_values_for_api", lambda values: values)
 
     app = make_authed_test_app(user_factory=lambda: _user("alice@example.com"))
     app.include_router(thread_runs.router)
@@ -300,18 +298,13 @@ async def test_wait_original_request_keeps_checkpoint_when_retry_overlaps():
     from deerflow.runtime.stream_bridge.memory import MemoryStreamBridge
 
     bridge = MemoryStreamBridge()
-    record = RunRecord(
-        run_id="run-a",
-        thread_id="thread-1",
-        assistant_id=None,
-        status=RunStatus.running,
-        on_disconnect=DisconnectMode.continue_,
-        store_only=False,
-        idempotency_reused=False,
-    )
+    manager = RunManager()
+    record = await manager.create("thread-1", on_disconnect=DisconnectMode.continue_)
+    await manager.set_status(record.run_id, RunStatus.running)
     record.task = asyncio.create_task(asyncio.Event().wait())
     snapshot = SimpleNamespace(
-        config={"configurable": {"checkpoint_id": "cp-a"}},
+        config={"configurable": {"thread_id": "thread-1", "checkpoint_ns": "", "checkpoint_id": "cp-a"}},
+        metadata={"step": 1},
         values={"messages": [{"type": "ai", "content": "FIRST_RUN_RESULT"}]},
     )
     request = SimpleNamespace(headers={}, is_disconnected=AsyncMock(return_value=False), state=SimpleNamespace())
@@ -328,13 +321,12 @@ async def test_wait_original_request_keeps_checkpoint_when_retry_overlaps():
         patch.object(thread_runs, "start_run", fake_start_run),
         patch.object(thread_runs, "start_run_reporting_reuse", reporting_reuse(fake_start_run)),
         patch.object(thread_runs, "get_stream_bridge", return_value=bridge),
-        patch.object(thread_runs, "get_run_manager", return_value=MagicMock()),
+        patch.object(thread_runs, "get_run_manager", return_value=manager),
         patch.object(
             services,
             "build_checkpoint_state_accessor",
-            lambda *args, **kwargs: (SimpleNamespace(aget=fake_aget), {}),
+            lambda *args, **kwargs: (SimpleNamespace(aget=fake_aget), snapshot.config),
         ),
-        patch.object(thread_runs, "serialize_channel_values_for_api", lambda values: values),
     ):
         wait_task = asyncio.create_task(
             call_unwrapped(
@@ -347,7 +339,8 @@ async def test_wait_original_request_keeps_checkpoint_when_retry_overlaps():
         )
         await asyncio.sleep(0.05)
         record.idempotency_reused = True
-        record.status = RunStatus.success
+        record.final_checkpoint_id = "cp-a"
+        await manager.set_status(record.run_id, RunStatus.success)
         await bridge.publish_end(record.run_id)
         result = await asyncio.wait_for(wait_task, timeout=2)
 
@@ -1601,7 +1594,6 @@ async def test_wait_retry_after_later_run_does_not_return_later_checkpoint(monke
         "build_checkpoint_state_accessor",
         lambda *args, **kwargs: (SimpleNamespace(aget=fake_aget), {}),
     )
-    monkeypatch.setattr(thread_runs, "serialize_channel_values_for_api", lambda values: values)
 
     app = make_authed_test_app(user_factory=lambda: _user("alice@example.com"))
     app.include_router(thread_runs.router)

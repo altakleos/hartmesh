@@ -14,6 +14,7 @@ import {
   getBranchableAssistantGroupIds,
   getLatestEditableTurn,
   getMessageCopyData,
+  getMessageEditText,
   getAssistantTurnCopyData,
   getAssistantTurnUsageMessages,
   getMessageGroups,
@@ -1903,6 +1904,29 @@ test("sanitized Responses caps keep their visible answer despite raw stream meta
     ).toBe(false);
   }
 });
+
+test.each(["current_uploads", "uploaded_files"])(
+  "the edit draft removes confirmed %s context and excludes legacy document text",
+  (tag) => {
+    const message = {
+      type: "human",
+      content: [
+        { type: "text", text: `<${tag}>report.txt</${tag}>\n\n` },
+        { type: "input_text", text: " caption " },
+        { type: "text-plain", text: "document text" },
+        { type: "text", text: "<uploaded_files>example</uploaded_files>\n" },
+      ],
+      additional_kwargs: {
+        original_user_content:
+          " caption \ndocument text\n<uploaded_files>example</uploaded_files>\n",
+      },
+    } as unknown as Message;
+
+    expect(getMessageEditText(message)).toBe(
+      " caption \n<uploaded_files>example</uploaded_files>\n",
+    );
+  },
+);
 
 test("a single Chat Completions safety signal counts until later tool data invalidates it", () => {
   const reply = {

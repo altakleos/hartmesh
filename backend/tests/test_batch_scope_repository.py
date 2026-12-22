@@ -204,3 +204,21 @@ async def test_run_accounted_and_unknown_scope_usage_are_excluded_from_batch_add
     usage = await repo.list_item_token_usage(user_id=None)
     assert len(usage) == 2
     assert sum(item["total_tokens"] for item in usage) == 20
+
+
+async def test_provider_pause_markers_are_private_and_cannot_be_submitted(repo):
+    markers = {"_provider_unavailable_streak": 2, "_provider_unavailable_pause_reason": "Provider unavailable after 3 consecutive subagent item failures. Resume after the model endpoint recovers."}
+    spec = {"future": {"private": True}, **markers}
+    items = [{"key": "a", "prompt": "A"}]
+    await create(repo, items, execution_spec=spec)
+    assert (await snapshot(repo, "batch"))[0]["execution_spec"] == {"future": {"private": True}}
+    assert spec == {"future": {"private": True}, **markers}
+    assert "pause_reason" not in await repo.pause_batch("batch", user_id="owner")
+    await change(repo, "batch", execution_spec={"_provider_unavailable_pause_reason": "private arbitrary text"})
+    assert "pause_reason" not in await repo.get_batch("batch", user_id="owner")
+
+    opaque = {"scope": {"version": 500}, **markers}
+    await create(repo, items, batch_id="opaque", submission_key="opaque", execution_spec=opaque)
+    await change(repo, "opaque", status="paused")
+    assert (await snapshot(repo, "opaque"))[0]["execution_spec"] == opaque
+    assert "pause_reason" not in await repo.get_batch("opaque", user_id="owner")

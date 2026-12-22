@@ -837,19 +837,34 @@ async def test_completed_run_evidence_granted_on_a_person_follows_the_read_rule(
         ("thread", "failed-checkpoint"),
         ("stateless", "failed-checkpoint"),
         ("thread", "durable-status"),
+        ("thread", "lost-binding"),
+        ("stateless", "lost-binding"),
+        ("thread", "inspection-denied"),
+        ("stateless", "inspection-denied"),
+        ("thread", "access-denied"),
+        ("stateless", "access-denied"),
+        ("thread", "still-authorized"),
+        ("stateless", "still-authorized"),
         ("thread", "joined-durable-status"),
     ],
 )
 async def test_a_reply_waited_for_is_not_given_to_a_person_who_left_while_it_ran(instances, monkeypatch, route, leave_when):
+    from unittest.mock import AsyncMock
+
+    from app.gateway import services
+    from app.gateway.refusals import SynthUnavailable
     from app.gateway.routers import runs, thread_runs
     from app.gateway.services import RunStart
-    from deerflow.runtime.runs.schemas import RunStatus
+    from deerflow.agent_instances.contract import AgentDenied
+    from deerflow.agent_instances.hidden_context import REMINDER_KEY
+    from deerflow.runtime import RunStatus
 
     case = await people_case(instances, monkeypatch)
     chat = await case.conversation(BOB)
     reused = leave_when in {"durable-status", "joined-durable-status"}
     joined = leave_when == "joined-durable-status"
     checks = []
+    manager = RunManager()
 
     async def leave():
         await join(case.sf, {"thread_id": chat}, BOB, left=True)
@@ -857,7 +872,14 @@ async def test_a_reply_waited_for_is_not_given_to_a_person_who_left_while_it_ran
     async def started(body, thread_id, request, **_):
         assert thread_id == chat
         checks.append("admission")
-        record = SimpleNamespace(run_id="reply", task=object() if leave_when == "wait" else None, status=RunStatus.success, error=None, store_only=reused)
+        if reused:
+            record = SimpleNamespace(run_id="reply", task=None, status=RunStatus.success, error=None, store_only=True)
+        else:
+            record = await manager.create(chat)
+            record.final_checkpoint_id = "answer"
+            await manager.set_status(record.run_id, RunStatus.success)
+            if leave_when == "wait":
+                record.task = object()
         return RunStart(record, created=not reused, reused=reused)
 
     async def wait(bridge, record, request, manager, *, apply_on_disconnect):
@@ -875,21 +897,30 @@ async def test_a_reply_waited_for_is_not_given_to_a_person_who_left_while_it_ran
 
     async def checkpoint(_config):
         checks.append("checkpoint")
-        await leave()
+        if leave_when == "lost-binding":
+            monkeypatch.setattr(case.authority, "binding", AsyncMock(return_value=None))
+        elif leave_when == "access-denied":
+            raise SynthUnavailable()
+        elif leave_when != "still-authorized":
+            await leave()
         if leave_when == "failed-checkpoint":
             raise OSError("checkpoint unavailable")
-        config = {} if leave_when == "empty-checkpoint" else {"configurable": {"checkpoint_id": "answer"}}
-        return SimpleNamespace(config=config, values={"messages": []})
+        config = {} if leave_when == "empty-checkpoint" else _config
+        messages = [{"type": "human", "content": "private reminder", "additional_kwargs": {REMINDER_KEY: True}}, {"type": "ai", "content": "reply"}]
+        return SimpleNamespace(config=config, metadata={"step": 1}, values={"messages": messages})
 
-    async def state(*_args, **_kwargs):
-        return SimpleNamespace(aget=checkpoint), {}
+    async def state(*_args, **kwargs):
+        if leave_when == "inspection-denied":
+            checks.append("checkpoint")
+            raise AgentDenied()
+        return SimpleNamespace(aget=checkpoint), {"configurable": {"thread_id": chat, "checkpoint_ns": "", "checkpoint_id": kwargs["checkpoint_id"]}}
 
-    case.app.state.run_manager = SimpleNamespace(_store=SimpleNamespace(get=stored))
+    case.app.state.run_manager = SimpleNamespace(_store=SimpleNamespace(get=stored)) if reused else manager
     case.app.state.stream_bridge = SimpleNamespace(supports_cross_process=joined)
     module = thread_runs if route == "thread" else runs
     monkeypatch.setattr(module, "start_run_reporting_reuse", started)
     monkeypatch.setattr(module, "wait_for_run_completion", wait)
-    monkeypatch.setattr(module, "abuild_checkpoint_state_accessor", state)
+    monkeypatch.setattr(services, "abuild_checkpoint_state_accessor", state)
     body = {"input": {"messages": [{"role": "user", "content": "hi"}]}}
     if route == "stateless":
         body["config"] = {"configurable": {"thread_id": chat}}
@@ -901,4 +932,8 @@ async def test_a_reply_waited_for_is_not_given_to_a_person_who_left_while_it_ran
         assert checks == (["admission", "wait", "durable-status"] if joined else ["admission", "durable-status"])
     else:
         assert checks == ["admission", "wait" if leave_when == "wait" else "checkpoint"]
-    assert (answer.status_code, answer.content) == (404, UNAVAILABLE)
+    if leave_when == "still-authorized":
+        assert answer.status_code == 200
+        assert [message["content"] for message in answer.json()["messages"]] == ["reply"]
+    else:
+        assert (answer.status_code, answer.content) == (404, UNAVAILABLE)

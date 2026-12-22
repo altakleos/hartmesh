@@ -31,6 +31,7 @@ export type SubagentBatch = {
   updated_at: string;
   completed_at: string | null;
   read_only?: boolean;
+  pause_reason_code?: string;
   controls?: "cancel"[];
   follow_up?: {
     state: "waiting" | "working" | "done" | "ended";

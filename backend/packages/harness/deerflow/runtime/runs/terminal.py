@@ -270,8 +270,9 @@ async def _persist_terminal(manager, record, status, *, error=None, stop_reason=
 
                             _record_decision(_inventory_attempt, row)
                         record.abort_action = action
+                        record.cancel_actor_kind = row.get("cancel_actor_kind")
                         record.abort_event.set()
-                        return StatusFinalization(finalized=False, cancel_action=action)
+                        return StatusFinalization(finalized=False, cancel_action=action, cancel_actor_kind=record.cancel_actor_kind)
                     if expected_sequence is None:
                         expected_sequence = row["change_seq"]
                     elif row["change_seq"] != expected_sequence:

@@ -31,12 +31,14 @@ def anyio_backend():
     ],
 )
 @pytest.mark.parametrize("with_event_store", [True, False])
-async def test_real_worker_atomic_replacement_retains_finalization_authority(store, action, with_event_store, host_finalization_cancel, stale_renewal_race):
+async def test_real_worker_atomic_replacement_retains_finalization_authority(store, run_lease_clock, action, with_event_store, host_finalization_cancel, stale_renewal_race):
     # Upstream's ACK protocol path (update_status / finalize_if_not_cancelled). HartMesh's
     # SQL stores settle terminals through finalize_owned (runtime/runs/terminal.py) and
     # leave a live worker to settle cancellation; this test pins upstream's path.
     store.supports_terminal_recovery = False
-    manager = RunManager(store=store, worker_id="owner", run_ownership_config=RunOwnershipConfig(heartbeat_enabled=True, lease_seconds=10, grace_seconds=0))
+    ownership = RunOwnershipConfig(heartbeat_enabled=True, lease_seconds=10, grace_seconds=0)
+    run_lease_clock.track_loop()
+    manager = RunManager(store=store, worker_id="owner", run_ownership_config=ownership)
     record = await manager.create_or_reject("thread", user_id="review")
     started, rollback_entered, release_rollback = (asyncio.Event() for _ in range(3))
     error_committed, release_error_ack = asyncio.Event(), asyncio.Event()
@@ -107,13 +109,9 @@ async def test_real_worker_atomic_replacement_retains_finalization_authority(sto
         if stale_renewal_race:
             stale_renewal = asyncio.create_task(manager._renew_leases())
             await asyncio.wait_for(stale_renewal_entered.wait(), 2)
-        # Model a nearing lease deadline with a real persisted timestamp. The
-        # replacement and rollback checkpoint may take longer than 150 ms on a
-        # loaded CI runner, before this test explicitly requests renewal.
-        deadline = datetime.now(UTC) + timedelta(seconds=4)
-        row = await store.get(record.run_id, user_id="review")
-        await store.put(record.run_id, thread_id="thread", status="running", user_id="review", owner_worker_id="owner", lease_expires_at=deadline.isoformat(), created_at=row["created_at"])
-        record.lease_expires_at = deadline.isoformat()
+        # Age the original lease before admitting the replacement.
+        deadline = datetime.fromisoformat(record.lease_expires_at)
+        run_lease_clock.current += timedelta(seconds=ownership.lease_seconds // 2)
         hold_rollback = action == "rollback"
         if action == "rollback":
             store.update_status = hold_final_ack
@@ -137,12 +135,10 @@ async def test_real_worker_atomic_replacement_retains_finalization_authority(sto
                 assert not record.ownership_lost
                 assert record.rollback_finalization_pending
             await manager._renew_leases()
-            elapsed = asyncio.Event()
-            asyncio.get_running_loop().call_later(max(0, (deadline - datetime.now(UTC)).total_seconds()) + 0.03, elapsed.set)
-            await elapsed.wait()
+            await run_lease_clock.advance_past(deadline)
             row = await store.get(record.run_id, user_id="review")
-            assert datetime.now(UTC) > deadline
-            assert datetime.fromisoformat(row["lease_expires_at"]) > datetime.now(UTC)
+            assert datetime.fromisoformat(row["lease_expires_at"]) > run_lease_clock.current
+            assert datetime.fromisoformat(record.lease_expires_at) > run_lease_clock.current
             assert row["status"] == "interrupted"
             assert not record.task.done()
             assert not record.ownership_lost

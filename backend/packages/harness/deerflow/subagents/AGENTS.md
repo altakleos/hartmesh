@@ -42,6 +42,8 @@ Clean up temporary schemas.
 
 **JSON checks** (`json-valid`, `json-keys`) require complete reads within 50,000 bytes. Authorize before local metadata and reads. Inaccessible paths stay UNVERIFIED. Match decoded keys literally at the root and neutralize control tags when displaying missing names.
 
+**Markdown headings** (`markdown-headings`) share the JSON read limits and literal name protection. Scan CommonMark blocks for ATX headings and preserve inline spelling. Reject invalid lists before sandbox admission. Ordinary and bound batches must have the heading writer marker before probing files.
+
 Apply each subagent's prompt overlay after assembling its full SystemMessage.
 Registry overrides must not mutate `BUILTIN_SUBAGENTS`.
 Direct returns use the compiled tool registry, including middleware tools. Match current-turn IDs in call order; error ToolMessages fail the task with outputs preserved.
@@ -74,6 +76,11 @@ citation references, and opaque base64/URL/image sources.
 `task` preserves the host incarnation, including null/missing/invalid values; never recapture it.
 
 **Direct runtime shutdown**: `SubagentRuntime.stop()` holds its lifecycle lock through an unbounded service drain; propagate first caller cancellation, chaining service failure. Test terminal outcomes/repeated cancellation in `tests/test_subagent_runtime.py`. Batch stops shield/join one cleanup generation. An item leaving a live run cancels it; `_release_execution` drops the registry entry once terminal (forced after the lease). Restart resets its owner only after success; failed cleanup keeps startup fenced.
+
+Shutdown fences and drains every polling pass, including direct `run_once` calls.
+Before admission, release ordinary claims under the original lease owner and
+bound dispatches with their execution fence and `waiting` status. Preserve
+denials and uncertain admissions. Drain acceptance across repeated cancellation.
 
 **Interrupted usage**: After stream cleanup, publish the collector's final
 snapshot on cancellation/timeout; callbacks can precede values chunks.

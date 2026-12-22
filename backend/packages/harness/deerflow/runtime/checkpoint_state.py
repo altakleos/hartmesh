@@ -30,6 +30,15 @@ from deerflow.runtime.checkpoint_mode import (
 )
 
 
+def root_checkpoint_id(config: dict[str, Any], thread_id: str) -> str | None:
+    """Only accept coordinates for the requested thread's root graph."""
+    configurable = config.get("configurable") if isinstance(config, dict) else None
+    if not isinstance(configurable, dict) or configurable.get("thread_id") != thread_id or configurable.get("checkpoint_ns") != "":
+        return None
+    checkpoint_id = configurable.get("checkpoint_id")
+    return checkpoint_id if isinstance(checkpoint_id, str) and checkpoint_id else None
+
+
 def _finish_state_mutation(_state: dict[str, Any]) -> dict[str, Any]:
     return {}
 

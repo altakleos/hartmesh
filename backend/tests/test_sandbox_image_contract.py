@@ -321,6 +321,16 @@ def _smoke_job() -> dict:
     return yaml.safe_load(SANDBOX_SMOKE_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["sandbox-image-smoke"]
 
 
+def test_pull_requests_and_pushes_select_the_smoke_job_for_the_same_paths() -> None:
+    import json
+
+    import yaml
+
+    workflow = yaml.safe_load(SANDBOX_SMOKE_WORKFLOW.read_text(encoding="utf-8"))
+    manifest = json.loads((REPO_ROOT / ".github/pr-check-paths.json").read_text(encoding="utf-8"))
+    assert sorted(manifest[SANDBOX_SMOKE_WORKFLOW.name]) == sorted(workflow[True]["push"]["paths"])
+
+
 def _resolve_step() -> dict:
     step = next(
         (s for s in _smoke_job()["steps"] if str(s.get("name", "")).startswith("Resolve immutable image references")),

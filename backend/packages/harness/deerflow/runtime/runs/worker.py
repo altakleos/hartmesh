@@ -63,6 +63,7 @@ from deerflow.runtime.checkpoint_state import (
     graph_reducer_channels,
     graph_state_schema,
     graph_writable_channels,
+    root_checkpoint_id,
 )
 from deerflow.runtime.context_keys import (
     AGENT_AUTH_CONTEXT_KEY,
@@ -1592,6 +1593,7 @@ async def _run_agent(
     task_store: ExtensionData | None = None
     task_info: TaskInfo | None = None
     deferred_finalization_interrupt: BaseException | None = None
+    invocation_id: str | None = None
     pre_run_checkpoint_id: str | None = None
     pre_run_workspace_snapshot: WorkspaceSnapshot | None = None
     pre_run_output_snapshot: WorkspaceSnapshot | None = None
@@ -1688,6 +1690,9 @@ async def _run_agent(
             return
         from deerflow.sandbox.lease import cancel_sandbox_execution_lease_async
 
+        # A cancellation can win after tentative success. Discard the abandoned result.
+        if not checkpoint_rollback_completed:
+            record.final_checkpoint_id = None
         cleanup_error = None
         try:
             await cancel_sandbox_execution_lease_async(runtime_ctx)
@@ -1699,6 +1704,9 @@ async def _run_agent(
             inventory_capture.invalidate_scan()
         execution_cancelled = True
         await run_manager.set_finalizing(run_id, True)
+        if record.shutdown_interrupt_pending:
+            await run_manager.resolve_shutdown_interrupt(record, bound_batch=ctx.bound_batch_items is not None)
+            action = record.abort_action
         if record.ownership_lost:
             return
         if action == "rollback":
@@ -1734,6 +1742,8 @@ async def _run_agent(
                     exc_info=True,
                 )
         else:
+            if not _is_edit_replay_run(record):
+                await _pin_run_checkpoint(record, checkpointer, invocation_id)
             # A gateway stop normally permits replacement of unfinished job
             # items. Keep an observed interruption on the owned terminal write
             # even when cancellation discarded the graph's runtime context.
@@ -1823,7 +1833,9 @@ async def _run_agent(
             if output_capture is None or journal is None or not run_manager.supports_output_receipts or getattr(event_store, "supports_durable_output_evidence", False) is not True:
                 raise OutputEvidenceError()
             if _is_edit_replay_run(record) and outcome != RunStatus.success and not checkpoint_rollback_completed:
+                record.final_checkpoint_id = None
                 checkpoint_rollback_completed = await _rollback_to_pre_run_checkpoint(
+                    record=record,
                     accessor=accessor,
                     checkpointer=checkpointer,
                     thread_id=thread_id,
@@ -2522,7 +2534,7 @@ async def _run_agent(
             return pre_existing_message_ids | fallback_boundary_ids
 
         async def _stream_once(input_payload: Any, stream_config: RunnableConfig) -> None:
-            nonlocal llm_error_fallback_message
+            nonlocal invocation_id, llm_error_fallback_message
             if input_control is not None:
                 await input_control.inputs.reopen(queue_only=ctx.synth_web_queue)
             # Marked per attempt rather than once: a retried or resumed stream
@@ -2834,6 +2846,8 @@ async def _run_agent(
                 from deerflow.agents.middlewares.model_length_finish_reason_middleware import interrupted_reply_notice
 
                 terminal_error = interrupted_reply_notice(runtime_ctx.get("locale"))
+            else:
+                await _pin_run_checkpoint(record, checkpointer, invocation_id)
             cancel_action = await run_manager.set_status_if_not_cancelled(
                 run_id,
                 RunStatus.error if terminal_error else RunStatus.success,
@@ -3010,7 +3024,9 @@ async def _run_agent(
                             await run_manager.set_finalizing(run_id, True)
                         try:
                             if not checkpoint_rollback_completed:
+                                record.final_checkpoint_id = None
                                 checkpoint_rollback_completed = await _rollback_to_pre_run_checkpoint(
+                                    record=record,
                                     accessor=accessor,
                                     checkpointer=checkpointer,
                                     thread_id=thread_id,
@@ -3117,7 +3133,7 @@ async def _run_agent(
                         # active through cleanup so a peer's next user turn cannot
                         # inherit this goal. Ordinary goals retain terminal-first cleanup.
                         cleanup_task = asyncio.create_task(
-                            _clear_scheduled_goal(goal=scheduled_goal, record=record, run_manager=run_manager, bridge=bridge, checkpointer=checkpointer, owned_admission=True),
+                            _clear_scheduled_goal(goal=scheduled_goal, record=record, run_manager=run_manager, bridge=bridge, checkpointer=checkpointer, owned_admission=True, invocation_id=invocation_id),
                             name=f"scheduled-goal-cleanup-{run_id}",
                         )
                         try:
@@ -3185,6 +3201,7 @@ async def _run_agent(
                             if status_confirmed:
                                 await _clear_completed_goal(
                                     candidate=goal_completion,
+                                    invocation_id=invocation_id,
                                     record=record,
                                     run_manager=run_manager,
                                     bridge=bridge,
@@ -3206,7 +3223,7 @@ async def _run_agent(
                         try:
                             await run_manager.wait_for_prior_finalizing(thread_id, run_id)
                             if not await run_manager.has_later_started_run(thread_id, run_id):
-                                await _ensure_interrupted_title(checkpointer=checkpointer, thread_id=thread_id, app_config=ctx.app_config, graph_input=graph_input, accessor=accessor)
+                                await _ensure_interrupted_title(checkpointer=checkpointer, thread_id=thread_id, app_config=ctx.app_config, graph_input=graph_input, accessor=accessor, record=record)
                         except Exception:
                             logger.debug("Failed to generate interrupted title for thread %s (non-fatal)", thread_id)
 
@@ -3576,7 +3593,7 @@ async def _install_scheduled_goal(*, checkpointer: Any, accessor: CheckpointStat
         await write_thread_goal(checkpointer, thread_id, goal, as_node="scheduled_goal", create_if_missing=True, expected_checkpoint_id=_checkpoint_id(checkpoint))
 
 
-async def _clear_scheduled_goal(*, goal: GoalState, record: RunRecord, run_manager: RunManager, bridge: StreamBridge | None, checkpointer: Any, owned_admission: bool = False) -> None:
+async def _clear_scheduled_goal(*, goal: GoalState, record: RunRecord, run_manager: RunManager, bridge: StreamBridge | None, checkpointer: Any, owned_admission: bool = False, invocation_id: str | None = None) -> None:
     """Release only this occurrence's goal under a real run/checkpoint slot."""
     try:
         reservation = _checkpoint_thread_lock(record.thread_id) if owned_admission else run_manager.reserve_thread_operation(record.thread_id, kind=ThreadOperationKind.checkpoint_write, user_id=record.user_id)
@@ -3587,6 +3604,7 @@ async def _clear_scheduled_goal(*, goal: GoalState, record: RunRecord, run_manag
             if checkpoint is None or not _goal_instance_matches(goal, _read_checkpoint_goal(checkpoint)) or record.ownership_lost:
                 return
             values = await write_thread_goal(checkpointer, record.thread_id, None, as_node="scheduled_goal", expected_checkpoint_id=_checkpoint_id(checkpoint))
+            await _pin_run_checkpoint(record, checkpointer, invocation_id)
             if bridge is not None:
                 await bridge.publish(record.run_id, "values", serialize_for_stream(values, mode="values"))
     except (GoalWriteConflict, ConflictError):
@@ -3650,6 +3668,7 @@ async def _clear_stale_scheduled_goal(*, record: RunRecord, run_manager: RunMana
 async def _clear_completed_goal(
     *,
     candidate: _GoalCompletionCandidate,
+    invocation_id: str | None = None,
     record: RunRecord,
     run_manager: RunManager,
     bridge: StreamBridge,
@@ -3703,12 +3722,30 @@ async def _clear_completed_goal(
                 expected_checkpoint_id=_checkpoint_id(checkpoint_tuple),
                 outcome=build_goal_outcome(candidate.goal, candidate.evaluation, reply_message_id=latest_visible_assistant_message_id(messages)),
             )
+            await _pin_run_checkpoint(record, checkpointer, invocation_id)
             await bridge.publish(record.run_id, "values", serialize_for_stream(values, mode="values"))
     except GoalWriteConflict:
         logger.debug("Skipping goal completion for run %s: checkpoint changed before the goal write", record.run_id)
         return
     except ConflictError:
         return
+
+
+async def _pin_run_checkpoint(record: RunRecord, checkpointer: Any, invocation_id: str | None) -> None:
+    """Only the worker's last graph invocation can establish its root result."""
+    if checkpointer is None or invocation_id is None or record.ownership_lost:
+        return
+    # A Goal cleanup must not leave the pre-clear snapshot eligible if its new pin fails.
+    record.final_checkpoint_id = None
+    config = {"configurable": {"thread_id": record.thread_id, "checkpoint_ns": ""}}
+    try:
+        checkpoint = await _call_checkpointer_method(checkpointer, "aget_tuple", "get_tuple", config)
+        if checkpoint is not None and not record.ownership_lost and checkpoint.metadata.get(_GRAPH_INVOCATION_KEY) == invocation_id:
+            checkpoint_id = root_checkpoint_id(checkpoint.config, record.thread_id)
+            if checkpoint_id and checkpoint.checkpoint.get("id") == checkpoint_id:
+                record.final_checkpoint_id = checkpoint_id
+    except Exception:
+        logger.warning("Could not identify final checkpoint for run %s", record.run_id)
 
 
 def _checkpoint_id(checkpoint_tuple: Any) -> str | None:
@@ -4416,6 +4453,7 @@ async def _rollback_to_pre_run_checkpoint(
     run_id: str,
     rollback_point: RollbackPoint | None,
     snapshot_capture_failed: bool,
+    record: RunRecord | None = None,
 ) -> bool:
     """Restore the complete pre-run state and report whether it completed.
 
@@ -4495,12 +4533,8 @@ async def _rollback_to_pre_run_checkpoint(
     if not restored_checkpoint_id:
         raise RuntimeError(f"Run {run_id} rollback restore did not return checkpoint_id")
 
-    pending_writes = rollback_point.pending_writes
-    if not pending_writes:
-        return True
-
     writes_by_task: dict[str, list[tuple[str, Any]]] = {}
-    for item in pending_writes:
+    for item in rollback_point.pending_writes:
         if not isinstance(item, (tuple, list)) or len(item) != 3:
             raise RuntimeError(f"Run {run_id} rollback failed: pending_write is not a 3-tuple: {item!r}")
         task_id, channel, value = item
@@ -4517,6 +4551,9 @@ async def _rollback_to_pre_run_checkpoint(
             writes,
             task_id=task_id,
         )
+    # The replacement has a new id. Only attribute it once all pending writes are back.
+    if record is not None and not record.ownership_lost:
+        record.final_checkpoint_id = root_checkpoint_id(restored_config, thread_id)
     return True
 
 
@@ -4733,7 +4770,7 @@ async def _persist_run_duration(
     )
 
 
-async def _ensure_interrupted_title(*, checkpointer: Any, thread_id: str, app_config: AppConfig | None, graph_input: Any | None = None, accessor: CheckpointStateAccessor | None = None) -> str | None:
+async def _ensure_interrupted_title(*, checkpointer: Any, thread_id: str, app_config: AppConfig | None, graph_input: Any | None = None, accessor: CheckpointStateAccessor | None = None, record: RunRecord | None = None) -> str | None:
     """Persist a local fallback title for interrupted or recursion-capped first turns.
 
     Returns the title that is now persisted (existing or newly written), or
@@ -4817,6 +4854,8 @@ async def _ensure_interrupted_title(*, checkpointer: Any, thread_id: str, app_co
             metadata,
             {"title": next_title_version},
         )
+        if record is not None and not record.ownership_lost and record.final_checkpoint_id and latest_tuple is not None and record.final_checkpoint_id == root_checkpoint_id(latest_tuple.config, thread_id):
+            record.final_checkpoint_id = marker["id"]
         return title
 
     return None
