@@ -15,6 +15,15 @@ announce that address as the place to post messages, ``redirect_to`` answers
 every request with a 307 to that address, and ``redirects`` does so for single
 paths.
 
+``serves`` names the protocol forms ``/mcp`` takes. ``"handshake"`` knows only
+``initialize`` and answers other methods as unknown. ``"both"`` adds the
+stateless form of ``STATELESS_VERSION`` and, as services in use do, refuses with
+400 and ``-32022`` a per-request version of the older form. ``"stateless"``
+refuses ``initialize`` and everything else of the older form too. A stateless
+request is checked whole: version, method, tool name and copied arguments in the
+headers against the body, and client name and capabilities in ``_meta``.
+``stateless_media`` answers such requests as JSON or as an event stream.
+
 Scripted answers: ``protocol_version`` is the version ``initialize`` answers
 (otherwise the client's own), and ``tool_answers`` maps a tool name to the
 JSON-RPC members its call answers with, ``{"result": ...}`` or ``{"error": ...}``,
@@ -24,11 +33,13 @@ callable answer is called with the call's ``params`` (``AskingService``).
 
 from __future__ import annotations
 
+import base64
 import json
 import queue
 import select
 import socket
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, NamedTuple
@@ -36,6 +47,14 @@ from urllib.parse import parse_qs, urlsplit
 
 TOOL_NAME = "echo"
 ACCESS_TOKEN = "stub-access-token"
+STATELESS_VERSION = "2026-07-28"
+META = "io.modelcontextprotocol/"
+
+
+def _plain(value: str | None) -> str | None:
+    if value is not None and value.startswith("=?base64?") and value.endswith("?="):
+        return base64.b64decode(value[9:-2]).decode()
+    return value
 
 
 class RecordedRequest(NamedTuple):
@@ -56,6 +75,12 @@ class EndpointStub:
         self.protocol_version: str | None = None
         self.tool_answers: dict[str, dict[str, Any]] = {}
         self.output_schema: dict[str, Any] | None = None  # The listed tool's ``outputSchema``.
+        self.input_schema: dict[str, Any] | None = None  # The listed tool's ``inputSchema``, if not the usual one.
+        self.serves = "handshake"
+        self.stateless_media = "json"
+        self.discover_reply: tuple[int, Any] | None = None  # Answers ``server/discover`` in place of ``serves``.
+        self.discover_delay = 0.0
+        self.stateless_reply: Any = None  # Called with other stateless requests; a status and body to send instead, or ``None``.
         self._lock = threading.Lock()
         self._sessions: dict[str, queue.Queue[dict[str, Any]]] = {}
         self._closing = threading.Event()
@@ -135,11 +160,54 @@ class EndpointStub:
             answer["result"]["protocolVersion"] = self.protocol_version
         if method == "tools/list" and self.output_schema is not None:
             answer["result"]["tools"] = [{**tool, "outputSchema": self.output_schema} for tool in answer["result"]["tools"]]
+        if method == "tools/list" and self.input_schema is not None:
+            answer["result"]["tools"] = [{**tool, "inputSchema": self.input_schema} for tool in answer["result"]["tools"]]
         if method == "tools/call" and (scripted := self.tool_answers.get((message.get("params") or {}).get("name"))) is not None:
             if callable(scripted):
                 scripted = scripted(message.get("params") or {})
             answer = {"jsonrpc": "2.0", "id": message["id"], **scripted}
         return answer
+
+    @staticmethod
+    def _to(message: dict[str, Any], reply: tuple[int, Any]) -> tuple[int, Any]:
+        """The scripted reply, with this request's id unless it names one."""
+        status, body = reply
+        return status, {"id": message.get("id"), **body} if isinstance(body, dict) else body
+
+    def _refused_form(self, headers: Any, message: Any) -> tuple[int, Any] | None:
+        """A refusal of this request's protocol form, or the answer to ``server/discover``; ``None`` goes on."""
+        if not isinstance(message, dict):
+            return None
+        method, params = message.get("method"), message.get("params") or {}
+        if method == "server/discover":
+            time.sleep(self.discover_delay)  # Only this loopback request thread waits.
+            if self.discover_reply is not None:
+                return self._to(message, self.discover_reply)
+        elif headers.get("Mcp-Method") and self.stateless_reply is not None and (reply := self.stateless_reply(message)) is not None:
+            return self._to(message, reply)
+        if self.serves == "handshake":
+            return None
+
+        def refuse(code: int, text: str) -> tuple[int, Any]:
+            data = {"supported": [STATELESS_VERSION], "requested": version or params.get("protocolVersion")}
+            return 400, {"jsonrpc": "2.0", "id": message.get("id"), "error": {"code": code, "message": text, "data": data}}
+
+        meta = params.get("_meta") or {}
+        version = meta.get(f"{META}protocolVersion")
+        if version is None and headers.get("MCP-Protocol-Version") != STATELESS_VERSION and self.serves == "both":
+            return None
+        if version != STATELESS_VERSION:
+            return refuse(-32022, "Unsupported protocol version")
+        schema = self.input_schema or {}
+        copied = {f"Mcp-Param-{inner['x-mcp-header']}": (params.get("arguments") or {}).get(key) for key, inner in (schema.get("properties") or {}).items() if "x-mcp-header" in inner} if method == "tools/call" else {}
+        expected = {"MCP-Protocol-Version": version, "Mcp-Method": method, "Mcp-Name": params.get("name"), **copied}
+        if any(_plain(headers.get(name)) != value for name, value in expected.items()) or "Mcp-Session-Id" in headers:
+            return refuse(-32020, "Header mismatch")
+        if not isinstance(meta.get(f"{META}clientInfo"), dict) or not isinstance(meta.get(f"{META}clientCapabilities"), dict):
+            return refuse(-32602, "Missing client information")
+        if method == "server/discover":
+            return 200, {"jsonrpc": "2.0", "id": message["id"], "result": {"resultType": "complete", "supportedVersions": [STATELESS_VERSION], "capabilities": {"tools": {}}}}
+        return None
 
     def requests_of(self, method: str) -> list[dict[str, Any]]:
         """Every JSON-RPC request of this method received so far, parsed, in arrival order."""
@@ -171,7 +239,16 @@ class EndpointStub:
                     stub.requests.append(RecordedRequest(self.command, self.path, {name.lower(): value for name, value in self.headers.items()}, body))
                 return body
 
+            def _wrong_form(self, message: Any) -> bool:
+                if (reply := stub._refused_form(self.headers, message)) is None:
+                    return False
+                self._send(*reply)
+                return True
+
             def _send(self, status: int, payload: Any = None, *, headers: dict[str, str] | None = None) -> None:
+                if status == 200 and payload is not None and stub.stateless_media == "sse" and self.headers.get("Mcp-Method"):
+                    self._stream(payload)
+                    return
                 data = b"" if payload is None else json.dumps(payload).encode("utf-8")
                 self.send_response(status)
                 if payload is not None:
@@ -181,6 +258,13 @@ class EndpointStub:
                     self.send_header(name, value)
                 self.end_headers()
                 self.wfile.write(data)
+
+            def _stream(self, payload: Any) -> None:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()  # The end of the connection ends the stream.
+                self._event("message", json.dumps({"jsonrpc": "2.0", "method": "notifications/message", "params": {"level": "info", "data": "working"}}))
+                self._event("message", json.dumps(payload))
 
             def _scripted(self, *, mcp_request: bool) -> bool:
                 location = stub.redirect_to or stub.redirects.get(urlsplit(self.path).path)
@@ -200,6 +284,8 @@ class EndpointStub:
                 if target.path == "/token":
                     self._send(200, {"access_token": ACCESS_TOKEN, "token_type": "Bearer", "expires_in": 3600})
                 elif target.path in {"/mcp", "/mcp/"}:
+                    if self._wrong_form(json.loads(body or b"null")):
+                        return
                     answer = stub._respond(json.loads(body or b"null"))
                     self._send(202) if answer is None else self._send(200, answer)
                 elif target.path == "/messages":

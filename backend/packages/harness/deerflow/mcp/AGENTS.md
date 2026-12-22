@@ -115,24 +115,25 @@ publish two declarations whose bound names match.
 
 `remote_calls.py` lists and calls `http`/`sse` tools itself (stdio and durable
 task calls keep the library's path) as the innermost interceptor, after header
-interceptors. Each request's `params._meta` carries the agreed protocol version
-and the product's client name and release; `initialize` names the same client
-and declares no capability. A result without `content` converts. The library's
-schema check of structured results and its progress callback are gone. Tests
-faking the library client for a remote server use `support/mcp_fake_client.py`.
+interceptors. Never mix protocol forms (rules: `stateless_http.py`): `http`
+servers whose `server/discover` lists `2026-07-28` get it in `_meta` and
+headers, no `initialize`; others `initialize`, no version in `_meta`. Never
+repeat a call in the other form; answer a question in its own. `_meta` names
+client and release. A result without `content` converts; no schema check.
+Fake the remote client with `support/mcp_fake_client.py`.
 
-JSON follows text once, even on error (`whole_answer_json`). Success retains
+JSON follows text once, even on error (`whole_answer_json`). Success keeps
 `structured_content` in the artifact. Log one `deerflow.mcp.answer_shape`
 INFO line (2,000 chars): types, counts, `outputSchema` keys only, or exception
-class and HTTP status on session failure. No values, text or addresses.
-ToolErrorHandling logs only mode and exception class for tagged MCP tools.
+class and HTTP status on session failure. Never values, text, addresses.
+ToolErrorHandling logs mode and exception class of tagged MCP tools.
 
 `service_answers.py` applies the pack's optional `omitted` (counted sentences
 per reason, English to the model, `service_notice` in the artifact) and client
 `blocked` rules (raises `ServiceBlocked` with the service's bounded text and
 the product's sentence). Members get "Ask an administrator…", administrators
-the pack's `admin` sentence. Coverage: `test_mcp_remote_meta.py`,
-`test_mcp_whole_answer.py`, `test_mcp_answer_shape_log.py`,
+the pack's `admin` sentence. Coverage: `test_mcp_protocol_forms.py`,
+`test_mcp_remote_meta.py`, `test_mcp_whole_answer.py`, `test_mcp_answer_shape_log.py`,
 `test_service_left_out_lines.py`, `test_service_block.py`,
 `test_service_pack_answer_fields.py`.
 

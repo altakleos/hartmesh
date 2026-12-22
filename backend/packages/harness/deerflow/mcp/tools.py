@@ -1250,7 +1250,7 @@ async def _list_remote_server_tools(prepared_client: _PreparedServerClient) -> l
     from langchain_mcp_adapters.tools import convert_mcp_tool_to_langchain_tool
 
     send = prepared_client.remote_send
-    listed = await list_remote_tools(prepared_client.connection, server=prepared_client.server_kind)
+    listed = await list_remote_tools(prepared_client.connection, server=prepared_client.server_kind, limit=prepared_client.session_init_timeout)
     return [
         _with_target(
             convert_mcp_tool_to_langchain_tool(
@@ -1258,7 +1258,7 @@ async def _list_remote_server_tools(prepared_client: _PreparedServerClient) -> l
                 tool,
                 connection=prepared_client.connection,
                 callbacks=getattr(prepared_client.client, "callbacks", None),
-                tool_interceptors=[*prepared_client.tool_interceptors, functools.partial(send, output_schema=tool.outputSchema)],
+                tool_interceptors=[*prepared_client.tool_interceptors, functools.partial(send, output_schema=tool.outputSchema, input_schema=tool.inputSchema)],
                 server_name=prepared_client.server_name,
                 tool_name_prefix=prepared_client.tool_name_prefix,
             ),
