@@ -5360,6 +5360,13 @@ that: its counters are in Redis (§ "Login lockout").
 
 ## Search catalogue
 
+`cn models` reports the available sources and current choice under
+`web_search`. It reads stored state without sending a query. A refused or
+exhausted installation key or an unavailable built-in search adds to
+`failing` and causes exit status 1. A company key in trouble is reported
+without changing the exit status on its own. So is a search key an upgrade
+could not move, with why.
+
 In `cn pack`, the `searches` section lists the test date, limit detection
 and picture availability for each entry. A rejected file produces a diagnostic
 and sets the pack verdict to `attention`. Inspect a proposed directory with
@@ -5368,8 +5375,8 @@ and sets the pack verdict to `attention`. Inspect a proposed directory with
 The bundled descriptions in `backend/packages/harness/deerflow/config/searches/`
 follow the same order as the YAML fragments in `providers/tools/`. The catalogue
 reader accepts additional descriptions in `models/search/` inside a pack.
-It validates them locally. Loading the catalogue alone does not select a search
-or change how the deployment renderer reads YAML.
+It validates them locally. A description adds a search administrators can
+choose. It does not change how the deployment renderer reads YAML.
 
 Use one JSON object per file, with the ID as its filename stem. For a file
 named `delta.json`, its `id` is `delta` and its optional `picture` is
@@ -5541,8 +5548,9 @@ reads one sentence telling it to answer from what it already knows and to say
 that it could not check the web, rather than an empty result it would read as
 "nothing exists", and the Gateway logs `web_search (SearXNG) failed:
 no_answer; sources: …` with each source and its reason. **A tenant that needs
-dependable web search needs a search-provider key**, which replaces the
-keyless default by name and is the supported path. Everything else in the
+dependable web search needs a search-provider key**, in `.env` or added
+under **Web search**. The chosen service then answers first, and the keyless
+search takes over in the same call when it fails. Everything else in the
 profile — uploaded documents, the sandbox, reports — works without one.
 
 A tenant with **no** model key starts, logs `provider keys found: none`, and
@@ -5880,8 +5888,11 @@ from the configuration, the Gateway moves into the company model key store:
   also has a key for the setting, the company key is marked used first, the
   order the earlier release applied. An earlier-form `HARTMESH_MODELS_FILE`
   never applied stored keys, so under one the company key carries no rows.
-  The company key names the administrator who saved it as its adder.
-  Search keys stay where they are;
+  The company key names the administrator who saved it as its adder;
+- each search key saved there: it becomes the company's key for that service,
+  so the same search goes on answering. A key whose service this
+  installation changed or no longer describes stays, unused, and still keeps
+  the `.env` key for its setting out;
 - each saved model (`/api/managed-models`): it keeps its name, its place
   and every setting it was saved with, so people's and agents' chosen
   models still name it. Its company key names no adder, as the earlier
@@ -5898,8 +5909,8 @@ from the configuration, the Gateway moves into the company model key store:
   the wrong one, and `cn models` says so. If the upgrade started with the
   wrong secret, start again with the one the keys were sealed under as
   `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS` to let the next start finish the
-  move. To deliberately discard an obsolete company key, open **AI models**.
-  For a search key, open **Web search**. Only a model key still
+  move. To deliberately discard an obsolete company key, open **AI models**,
+  or **Web search** for a search key. Only a key still
   in the old store needs the DELETE endpoint described below.
 
 A key or saved model whose provider this installation's catalogue no longer
@@ -5933,12 +5944,13 @@ saved_models_moved` to every save and import in that state too. The next start
 with the secret moves what the list above moves.
 
 **After upgrading**, open **Settings → AI models** to manage company
-credentials. For a model setting, the previous PUT and test endpoints
-return `409 moved`. DELETE on `/api/provider-keys/{provider}` returns
+credentials. The previous list, history, PUT and test endpoints under
+`/api/provider-keys` return `409 moved`, so a page left open says where the
+keys are now. DELETE on `/api/provider-keys/{provider}` returns
 that conflict too, unless a row remains in `provider_keys`. In that case,
 an administrator can remove the leftover value without changing any
-company key. The original audit log remains available through
-`/api/provider-keys/events`. Changes to company keys appear separately
+company key. The original audit log stays in the `provider_key_events`
+table. Changes to company model keys appear
 at `/api/company-model-keys/events`.
 
 `PUT /api/managed-models` and `POST /api/managed-models/import` refuse every
@@ -6085,8 +6097,10 @@ Additional names follow the shared rows. Only this file can set
 `leave_out` (a list of names) or `company_keys` (two switches,
 `allowed` initially true and `first` initially false). Choose a new default
 if removing the shared default. The selected default runs first.
-Both documents accept `web_search.default` and retry settings. These are
-stored for later use. Per-state first and maximum waits in minutes start
+Both documents accept `web_search.default` and retry settings. The default
+names a search by its ID, or `builtin`, and applies until an administrator
+chooses one. Without it the first search with a key is used, in catalogue
+order, a company key before one in `.env`. Per-state first and maximum waits in minutes start
 at 10/60 for `at_limit`, 60/60 for `refused` and `gone`, and 2/15 for
 `not_answering`. Each value is an integer from 1 through 1440.
 A customer can override individual times. Keep `longest` at least `first`.
@@ -6485,50 +6499,54 @@ that answer comes from the provider, on the first message.
 
 ### Provider keys in the product
 
-Administrators manage search and fetch credentials from
-**Settings → AI models → Web search**. These are the tools under
-`providers/tools/`. See “Keys and models an earlier release saved”
-for model credentials.
+Administrators choose the installation's search, and manage the company's own
+search keys, from **Settings → AI models → Web search**. See “Keys and
+models an earlier release saved” for model credentials.
 
-**With no key set in the product, nothing changes**: the Gateway
-serves the `config.yaml` `gateway/run.sh` rendered, writes no second file,
-and `.env` is the only source of keys, exactly as before.
+**With nothing chosen and no company key**, the first search with a key in
+`.env` answers, or the profile's own search without one.
 
-**Precedence.** A key set in the product outranks the `.env` key for its
-provider, and the Gateway applies it at every start, before anything is
-built from the configuration. So it keeps winning:
+**An upgrade changes this if `.env` holds more than one search key.** Earlier,
+each tool took the first key that provides it: with keys for Tavily, Serper
+and Exa, Tavily searched, Serper found pictures and Exa read pages. Now one
+search is the chosen one, and the profile's own tools do what it does not
+offer. In that example Tavily goes on searching, while picture search and page
+reading move to the profile's own tools. To keep a service for one of them,
+choose a search that offers it, under **Web search** or as
+`web_search.default` in the lists: Serper or Brave for pictures; Exa,
+Firecrawl, GroundRoute or FastCRW for pages. It then answers every search too,
+and none of these offers both. The other keys stay in `.env`, unused until
+their search is chosen.
 
-| After | The provider uses |
+**Which search answers.** The administrator's choice, then the lists'
+`web_search.default`, then the first search with a key, then the profile's
+own. An `.env` key and a company key for one service are two entries, and
+each keeps its own state:
+
+| After | The search is |
 | --- | --- |
-| a Gateway restart | the product's key |
-| a `.env` re-render and `up -d` with the original key still in it | the product's key |
-| a database restore taken after the key was set | the product's key |
-| a database restore taken *before* the key was set | the `.env` key again, if `.env` carries one: the restored database holds no product key |
-| a restore under a different `HARTMESH_PROVIDER_KEYS_SECRET` | **no key**: the stored one cannot be read, and the `.env` key is never used in its place |
-| an administrator removing the key | the `.env` key if there is one, otherwise none |
+| a Gateway restart, or a `.env` re-render and `up -d` | the one chosen |
+| a database restore | the one chosen when the backup was taken |
+| a start under a different `HARTMESH_PROVIDER_KEYS_SECRET` | the next in that order: a company key that cannot be read is shown as one to replace |
+| removing the chosen key, there or in `.env` | the next in that order |
 
-**How a change takes effect, without a restart.** The config loader and the
-search tools read keys from the Gateway's process environment
-(`api_key: $TAVILY_API_KEY`). On every change, and at start, the Gateway
-puts the product's keys into that environment, over the `.env` values, and
-renders the configuration again with this profile's own
-`gateway/render_config.py` -- so tool selection follows the same rules as `.env`.
-The result goes to `home/config.effective.yaml` beside `home/config.yaml`,
-and the Gateway points its own `DEER_FLOW_CONFIG_PATH` at it and reloads.
-`home/config.yaml` stays what `.env` alone renders, so every command run
-with `docker compose exec` still loads it; neither file holds a key, only
-`$NAME` references. A run already going keeps the configuration it started
-with -- its models and their keys -- to its end; the next run uses the new
-key, and so does a search tool's next call, since the search tools read their
-variable when they are called.
+**How a change takes effect, without a restart.** Every search asks for the
+current choice as it starts, so the next one uses it, in work already under
+way too. When the chosen service fails or reaches its limit, the profile's
+own search answers in the same call, with its own time limit. It also covers
+picture search and page reading where the chosen service offers neither. A
+service known to be at its limit or refusing its key is left out until a
+check finds it back. The keys never enter the configuration files or the
+Gateway's environment.
 
-**Nothing reads a key back.** The key is write-only: the page, every route
-(`GET /api/provider-keys` shows each search provider's source, whether a key is
-set and when and by whom it last changed), every error and every log line
-leave it out. A write is refused unless it comes from an administrator's
+**Nothing reads a key back.** The key is write-only: the page shows its last
+four characters, who added it and when, and every other route, error and log
+line leaves it out. A write is refused unless it comes from an administrator's
 interactive session; a personal access token is refused even for reading.
 
-**Where each key comes from, for the deployer.** Inside the deployment:
+**Settings and leftover keys, for the deployer.** `cn models` names the
+searches and the one chosen. For the `.env` settings, and any key still in
+the store of an earlier release, inside the deployment:
 
 ```bash
 docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
@@ -6547,17 +6565,14 @@ not carry it) or `invalid` (one shorter than 32 characters). `absent` or
 is what is missing; `set` beside one means the secret is not the one it was
 stored under. It never prints a key. It exits `1` with
 `error` and `message` when it cannot answer; the document is the answer
-either way. For a version 2 `HARTMESH_MODELS_FILE`, read `source` from
-the running Gateway's `GET /api/provider-keys`. The command can report
-the environment even when that Gateway is applying a saved key. Its
-`product_key` and `wrapped_with` still describe the stored row. The
+either way. Company keys are not in it. The
 `render_config: wrote ... provider keys found: ...` start line is the
 `.env` view alone.
 
 **At rest.** A key set in the product is stored in PostgreSQL
-(`provider_keys`), Fernet-encrypted (AES-128-CBC with HMAC-SHA256) under a
+(`company_model_keys`), Fernet-encrypted (AES-128-CBC with HMAC-SHA256) under a
 key derived (HKDF-SHA256) from `HARTMESH_PROVIDER_KEYS_SECRET`, together with its
-variable name, so a row copied onto another provider does not become its
+own ID and address, so a row copied onto another service does not become its
 key. A database backup therefore holds only ciphertext. The same secret,
 under separate labels, protects catalogue connection tokens, client secrets
 and typed keys (§ “Connections by sign-in”) and the tokens of Telegram bots (§ "Telegram
@@ -6569,12 +6584,9 @@ ciphertext and the key that opens it. Supply it from the environment of the
 `docker compose` command instead (`compose.yaml` interpolates it, and the
 shell's value wins); Docker keeps a container's environment with the
 container, so a restart keeps it, but **every** later `up` must carry it
-too, or the Gateway starts with no secret and the providers with stored
-keys have no key (the start log names them, and the command says
-`unreadable` with `wrapping_key: "absent"`). An administrator's page says
-the saved key is intact and asks for the host to restore the setting;
-**Remove** there discards the key, so do not use it to recover from a
-missing secret. Keep the secret durably somewhere other than the data disk:
+too, or the Gateway starts with no secret and uses none of the stored keys
+(the command says `wrapping_key: "absent"`). Removing a key on the page
+discards it, so do not use that to recover from a missing secret. Keep the secret durably somewhere other than the data disk:
 losing it is the "different `HARTMESH_PROVIDER_KEYS_SECRET`" row above for
 every stored key, and the only remedy is setting each key again.
 
@@ -6583,16 +6595,16 @@ every stored key, and the only remedy is setting each key again.
 `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS`. Keep both values in place while
 checking each store after a successful Gateway start.
 
-- For search and fetch, the command above must show `wrapping_key: set`
-  and `wrapped_with: current` for every stored key.
-- For models, check `company_keys` in `cn models`. Startup rewraps readable
-  company keys. Resolve any secret warning, unreadable key or entry marked
+- Check `company_keys` and `web_search` in `cn models`. Startup rewraps
+  readable company keys, for models and for search. Resolve any secret
+  warning, unreadable key and entry marked `needs replacing` or
   `Not moved` before retiring the old value. This report can read with
   either secret and does not identify which one opened a key.
-- Check the old store as well. Compare the variable names from
-  `SELECT variable FROM provider_keys` with the search and fetch keys
-  reported as current. Account for every row. A model key left here
-  is missing from the search report. Startup only rewraps keys in this
+- Check the old store as well. Account for every variable name from
+  `SELECT variable FROM provider_keys`: the command above must show
+  `wrapping_key: set`, and `wrapped_with: current` for a search or fetch
+  key still there. A model key left here
+  is missing from that command. Startup only rewraps keys in this
   table when their settings belong to the active profile and it applies
   stored keys. Keep the previous value until any remaining keys have
   moved or you have verified their recovery under the new secret.
@@ -6604,30 +6616,30 @@ Once all checks pass, start again without the previous value and repeat
 the checks. If a key is unreadable, restore both values and start again.
 Keep a secure copy of the old secret for backups made under it.
 
-**The record.** Every add, replace and remove is kept in
-`provider_key_events` -- which provider, which action, the administrator's
-id and address, when -- and shown under the list (`GET
-/api/provider-keys/events`). The value is never part of it.
+**The record.** Every choice, add, replace and remove is kept in
+`web_search_changes` -- which service, which action, the administrator's
+id and name, when. The value is never part of it. Earlier changes stay in
+`provider_key_events`.
 
-**What is refused.** A provider outside the release's catalog (`404
-unknown_provider`); a body that is anything but `{"key": "..."}`, so there
-is no way to supply a base URL or a model entry here (those belong in
-`HARTMESH_MODELS_FILE`); a key that is not one printable token. With
-`HARTMESH_MODELS_FILE` set, the Gateway refuses search changes for a legacy
-file or a disabled `company_keys.allowed` flag. Model settings report
-`409 moved` as described above. An earlier file resolves its settings against the environment
-alone. Version 2 resolves saved model settings first for both lists.
+**What is refused.** A key is sent once to the service it is for and saved
+only if that search succeeds. A key that is not one printable token is never
+sent. Each installation has a limited number of checks per minute. With
+`company_keys.allowed: false`, the provider keeps the keys: administrators can
+still choose among the searches there are and remove a company key, but not add
+or replace one. Under an earlier-form `HARTMESH_MODELS_FILE` they can only
+choose: a company key is kept, but it is unused and not shown, so it cannot be
+removed there. An earlier-form file resolves its settings against the
+environment alone.
 
 **Rolling back, and a stored key that stops rendering.** A release earlier
 than the one that added this has no record of its database table, so its
 Gateway does not start on a database this release migrated; roll back by
-restoring a backup taken before the upgrade, which is the "restore taken
-*before*" row above. A key is rendered before it is stored, so a stored key
-that no longer renders at start takes a release that changed the catalog;
-the Gateway then logs the refusal and does not start. Start it once without
+restoring a backup taken before the upgrade. A key left in the earlier store
+is still rendered at start; when a changed catalog no longer renders it,
+the Gateway logs the refusal and does not start. Start it once without
 `HARTMESH_PROVIDER_KEYS_SECRET` -- the stored keys are then unreadable and
-not rendered -- remove the key in the product, and start it again with the
-secret. No Telegram bot is polled during that start.
+not rendered -- clear that key with the DELETE endpoint, and start it again
+with the secret. No Telegram bot is polled during that start.
 
 ### Login lockout
 

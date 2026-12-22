@@ -12,6 +12,7 @@ import { useSlow } from "@/core/ai-models/hooks";
 import {
   changeSearch,
   searchCache,
+  searchesIn,
   type SearchChange,
   type SearchOffer,
   type SearchRow,
@@ -141,7 +142,7 @@ function Settings({
   const lifetime = useFileActionLifetime();
   const query = useWebSearch();
   const cache = useQueryClient();
-  const data = query.data;
+  const data = searchesIn(query.data);
   const [selection, setSelection] = useState("");
   const [asked, ask] = useState(false);
   const [busy, wait] = useState(false);
@@ -278,14 +279,14 @@ function Settings({
         // A read that began earlier must not replace what comes now.
         await cache.cancelQueries({ queryKey });
         if (signal.aborted) return;
-        const shown = cache.getQueryData<Searches>(queryKey);
+        const shown = searchesIn(cache.getQueryData(queryKey));
         if (shown) fix(shown);
         if (next && shown && next.version >= shown.version)
           cache.setQueryData(queryKey, next);
         else await cache.invalidateQueries({ queryKey });
         for (const key of ["ai-models-summary", "features"])
           void cache.invalidateQueries({ queryKey: [key, account] });
-        return cache.getQueryData<Searches>(queryKey);
+        return searchesIn(cache.getQueryData(queryKey));
       },
       end() {
         if (!live()) return;
@@ -444,12 +445,26 @@ function Settings({
       </Button>
     </Notice>
   );
+  const managed = fill(company.managed, {
+    name: providerName ?? company.unnamed,
+    provider,
+  });
   if (!data)
     return (
       <div ref={root} tabIndex={-1}>
-        {error || (
-          <p role="status">{readSlow ? words.load.slow : words.load.search}</p>
-        )}
+        {error ||
+          (query.data ? (
+            <div className={cn("text-sm", gap)}>
+              <p className="text-muted-foreground">
+                {fill(copy.intro, { product })}
+              </p>
+              <p>{managed}</p>
+            </div>
+          ) : (
+            <p role="status">
+              {readSlow ? words.load.slow : words.load.search}
+            </p>
+          ))}
       </div>
     );
   const restricted = data.provider_keeps_keys || !!data.problem;
@@ -600,10 +615,9 @@ function Settings({
         )}
         {restricted ? (
           <p>
-            {fill(data.provider_keeps_keys ? company.managed : company.secret, {
-              name: providerName ?? company.unnamed,
-              provider,
-            })}
+            {data.provider_keeps_keys
+              ? managed
+              : fill(company.secret, { provider })}
           </p>
         ) : (
           canAdd && (

@@ -1,8 +1,8 @@
-"""The provider-key routes: an administrator's session writes, nothing ever reads a key back.
+"""Search and provider-key routes: an administrator's session writes, nothing ever reads a key back.
 
 The Gateway here is built on the compose profile's own rendered config, so
 ``/api/models`` and every other route that returns configuration answer
-from the config the product's key was applied to.
+from what the profile renders.
 """
 
 from __future__ import annotations
@@ -132,83 +132,174 @@ def _put(client: TestClient, provider: str, body) -> object:
     return client.put(f"/api/provider-keys/{provider}", json=body, headers=_csrf(client))
 
 
-def test_an_administrator_sets_replaces_and_removes_a_key_and_reads_back_only_its_source(gateway) -> None:
-    admin = _admin(gateway)
-
-    listed = admin.get("/api/provider-keys")
-    assert listed.status_code == 200, listed.text
-    models_before = admin.get("/api/models").json()["models"]
-    sources = {provider["provider"]: provider["source"] for provider in listed.json()["providers"]}
-    assert sources["tavily"] == "none"
-
-    added = _put(admin, "tavily", {"key": SENTINEL})
-    assert added.status_code == 200, added.text
-    assert added.headers["cache-control"] == "no-store"
-    assert added.json()["action"] == "added"
-    assert added.json()["provider"]["source"] == "product"
-    assert SENTINEL not in added.text
-
-    replaced = _put(admin, "tavily", {"key": SENTINEL + "-2"})
-    assert replaced.json()["action"] == "replaced"
-
-    removed = admin.request("DELETE", "/api/provider-keys/tavily", headers=_csrf(admin))
-    assert removed.status_code == 200, removed.text
-    assert (removed.json()["action"], removed.json()["provider"]["source"]) == ("removed", "none")
-    assert admin.get("/api/models").json()["models"] == models_before
-
-    events = admin.get("/api/provider-keys/events").json()["events"]
-    assert [(event["variable"], event["action"], event["actor_email"]) for event in events] == [
-        ("TAVILY_API_KEY", "removed", _ADMIN["email"]),
-        ("TAVILY_API_KEY", "replaced", _ADMIN["email"]),
-        ("TAVILY_API_KEY", "added", _ADMIN["email"]),
-    ]
-    assert SENTINEL not in str(events)
-    newest = admin.get("/api/provider-keys/events", params={"limit": 1}).json()["events"]
-    assert [event["action"] for event in newest] == ["removed"]
-    for limit in (0, 201):
-        refused = admin.get("/api/provider-keys/events", params={"limit": limit})
-        assert (refused.status_code, refused.json()["detail"]["code"]) == (422, "limit_invalid")
-
-
 def _test(client: TestClient, provider: str, body) -> object:
     return client.post(f"/api/provider-keys/{provider}/test", json=body, headers=_csrf(client))
 
 
-def test_search_check_has_no_side_effects(gateway):
+MOVED = {"detail": {"code": "moved", "message": "Manage keys in Settings → AI models."}}
+
+
+def _leftover(value=SENTINEL):
+    from app.gateway.provider_keys.cipher import ProviderKeyCipher
+    from deerflow.persistence.engine import get_session_factory
+    from deerflow.persistence.provider_keys import ProviderKeyRepository
+
+    store = ProviderKeyRepository(get_session_factory())
+    sealed = ProviderKeyCipher.from_environ(os.environ).wrap("TAVILY_API_KEY", value)
+    asyncio.run(store.put("TAVILY_API_KEY", sealed, actor_id="author", actor_email=None))
+    return store
+
+
+def test_older_clients_are_told_where_keys_are_managed_now(gateway):
+    store = _leftover()
+    before, events = asyncio.run(store.stored()), asyncio.run(store.events())
     admin = _admin(gateway)
-    before = admin.get("/api/provider-keys").json()
+    answers = [
+        admin.get("/api/provider-keys"),
+        admin.get("/api/provider-keys/events"),
+        _put(admin, "tavily", {"key": SENTINEL + "-2"}),
+        _test(admin, "tavily", {"key": SENTINEL + "-2"}),
+        _put(admin, "acme", [SENTINEL]),
+    ]
+    for answer in answers:
+        assert (answer.status_code, answer.json()) == (409, MOVED)
+        assert answer.headers["cache-control"] == "no-store"
+    assert asyncio.run(store.stored()) == before
+    assert asyncio.run(store.events()) == events
+
+
+def test_a_leftover_search_key_can_be_cleared_and_then_stops_hiding_the_environments(gateway, monkeypatch):
+    store = _leftover()
+    monkeypatch.setenv("TAVILY_API_KEY", SEED)
+    _install_search(gateway, monkeypatch, retained={"TAVILY_API_KEY"})
+    admin = _admin(gateway)
+    assert [row["id"] for row in admin.get(WEB).json()["rows"]] == ["builtin"]
+    cleared = admin.delete("/api/provider-keys/tavily", headers=_csrf(admin))
+    assert (cleared.status_code, cleared.json()["action"]) == (200, "removed")
+    assert cleared.headers["cache-control"] == "no-store"
+    assert asyncio.run(store.stored()) == {}
+    view = admin.get(WEB).json()
+    assert (view["chosen"], [row["id"] for row in view["rows"]]) == ("provider:tavily", ["builtin", "provider:tavily"])
+    again = admin.delete("/api/provider-keys/tavily", headers=_csrf(admin))
+    assert (again.status_code, again.json()) == (409, MOVED)
+
+
+WEB = "/api/ai-models/web-search"
+
+
+def _install_search(app, monkeypatch, retained=()):
+    from unittest.mock import AsyncMock
+
+    from app.gateway.provider_keys import search_service
+    from deerflow.community.search_runtime import SearchResult
+    from deerflow.config.app_config import get_app_config
+    from deerflow.config.search_catalog import load_searches
+    from deerflow.persistence.engine import get_session_factory
+
+    probe = AsyncMock(return_value=SearchResult("ok"))
+    monkeypatch.setattr(search_service, "check_search", probe)
+
+    async def install():
+        service = search_service.SearchService(get_session_factory(), get_app_config(), load_searches(None, True), dict(os.environ))
+        service.retained = set(retained)
+        await service.refresh()
+        app.state.search_service = service
+
+    asyncio.run(install())
+    return probe
+
+
+def _change(admin, action, version, key=None):
+    body = dict(action=action, version=version, id="tavily" if action == "add" else "company:tavily")
+    if key is not None:
+        body["key"] = key
+    return admin.post(WEB, json=body, headers=_csrf(admin))
+
+
+def test_an_administrator_sets_replaces_and_removes_a_key_and_reads_back_only_its_source(gateway, monkeypatch) -> None:
+    from sqlalchemy import select
+
+    from deerflow.persistence.company_models import SearchChange
+    from deerflow.persistence.engine import get_session_factory
+
+    probe = _install_search(gateway, monkeypatch)
+    admin = _admin(gateway)
+    listed = admin.get(WEB)
+    assert listed.status_code == 200, listed.text
+    models_before = admin.get("/api/models").json()["models"]
+    assert listed.json()["chosen"] == "builtin"
+    assert "tavily" in [item["id"] for item in listed.json()["offers"]]
+
+    added = _change(admin, "add", 0, SENTINEL)
+    assert added.status_code == 200, added.text
+    assert added.headers["cache-control"] == "no-store"
+    assert added.json()["chosen"] == "company:tavily"
+    assert added.json()["rows"][-1]["source"] == "company"
+    assert SENTINEL not in added.text
+
+    replaced = _change(admin, "replace", 1, SENTINEL + "-2")
+    assert replaced.json()["rows"][-1]["last_four"] == (SENTINEL + "-2")[-4:]
+    assert SENTINEL not in replaced.text
+
+    removed = _change(admin, "remove", 2)
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["chosen"] == "builtin"
+    assert [row["source"] for row in removed.json()["rows"]] == ["builtin"]
+    assert probe.await_count == 2
+    assert admin.get("/api/models").json()["models"] == models_before
+
+    async def history():
+        async with get_session_factory()() as db:
+            return [vars(event) for event in await db.scalars(select(SearchChange).order_by(SearchChange.sequence.desc()))]
+
+    events = asyncio.run(history())
+    assert [(event["action"], event["actor"]) for event in events] == [(action, _ADMIN["email"]) for action in ("remove", "replace", "add")]
+    assert len({event["key_id"] for event in events}) == 1
+    assert SENTINEL not in str(events)
+
+
+def test_search_check_has_no_side_effects(gateway, monkeypatch):
+    from deerflow.community.search_runtime import SearchResult
+
+    probe = _install_search(gateway, monkeypatch)
+    probe.return_value = SearchResult("refused", 401, "key_refused")
+    admin = _admin(gateway)
+    before = admin.get(WEB).json()
     models = admin.get("/api/models").json()["models"]
-    tested = _test(admin, "tavily", {"key": SENTINEL})
-    assert tested.status_code == 200
+    tested = _change(admin, "add", 0, SENTINEL)
+    assert tested.status_code == 422
     assert tested.headers["cache-control"] == "no-store"
     assert SENTINEL not in tested.text
-    assert admin.get("/api/provider-keys").json() == before
+    assert admin.get(WEB).json() == before
     assert admin.get("/api/models").json()["models"] == models
-    assert tested.json() == {"provider": "tavily", "kind": "tools", "result": "not_testable", "reason": None, "model": None}
-    assert admin.get("/api/provider-keys/events").json()["events"] == []
+    assert tested.json() == {"detail": {"code": "key_refused"}}
+    assert asyncio.run(gateway.state.provider_keys.events()) == []
 
 
-def test_a_test_refuses_what_a_write_refuses(gateway) -> None:
+def test_a_test_refuses_what_a_write_refuses(gateway, monkeypatch) -> None:
+    probe = _install_search(gateway, monkeypatch)
     admin = _admin(gateway)
-    unknown = _test(admin, "acme", {"key": SENTINEL})
-    assert (unknown.status_code, unknown.json()["detail"]["code"]) == (404, "unknown_provider")
-    unreadable = _test(admin, "openai", {"api_key": SENTINEL})
-    assert (unreadable.status_code, unreadable.json()["detail"]["code"]) == (422, "body_invalid")
+    unknown = admin.post(WEB, json=dict(action="add", id="acme", key=SENTINEL, version=0), headers=_csrf(admin))
+    assert (unknown.status_code, unknown.json()["detail"]["code"]) == (409, "stale")
+    unreadable = admin.post(WEB, json=dict(action="add", id="tavily", api_key=SENTINEL, version=0), headers=_csrf(admin))
+    assert unreadable.status_code == 422
     assert SENTINEL not in unreadable.text
-    gateway.state.provider_keys = None
-    absent = _test(admin, "openai", {"key": SENTINEL})
-    assert (absent.status_code, absent.json()["detail"]["code"]) == (409, "not_available")
+    gateway.state.search_service = None
+    absent = _change(admin, "add", 0, SENTINEL)
+    assert (absent.status_code, absent.json()["detail"]["code"]) == (503, "unavailable")
+    probe.assert_not_called()
 
 
-def test_no_route_that_returns_configuration_returns_the_key(gateway, caplog: pytest.LogCaptureFixture) -> None:
+def test_no_route_that_returns_configuration_returns_the_key(gateway, monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
     """Every GET the Gateway mounts without a path parameter, and every model by name, after a key is set."""
+    _install_search(gateway, monkeypatch)
     admin = _admin(gateway)
     with caplog.at_level("DEBUG"):
-        assert _put(admin, "tavily", {"key": SENTINEL}).status_code == 200
+        assert _change(admin, "add", 0, SENTINEL).status_code == 200
     assert SENTINEL not in caplog.text
 
     paths = sorted({route.path for route in gateway.routes if "GET" in getattr(route, "methods", set()) and "{" not in route.path and not route.path.startswith(("/docs", "/redoc", "/openapi"))})
-    assert "/api/models" in paths and "/api/provider-keys" in paths
+    assert "/api/models" in paths and WEB in paths
     names = [model["name"] for model in admin.get("/api/models").json()["models"]]
     assert "gpt-6.1-terra" in names
     paths += [f"/api/models/{name}" for name in names]
@@ -219,7 +310,7 @@ def test_no_route_that_returns_configuration_returns_the_key(gateway, caplog: py
         assert SENTINEL not in response.text, path
         assert SEED not in response.text, path
     # The sweep read real answers, not a wall of refusals.
-    assert all(answered[path] == 200 for path in ("/api/models", "/api/models/gpt-6.1-terra", "/api/provider-keys", "/api/features", "/health")), answered
+    assert all(answered[path] == 200 for path in ("/api/models", "/api/models/gpt-6.1-terra", WEB, "/api/features", "/health")), answered
 
 
 def test_a_person_who_is_not_an_administrator_is_refused_every_route(gateway) -> None:
@@ -230,12 +321,17 @@ def test_a_person_who_is_not_an_administrator_is_refused_every_route(gateway) ->
     assert _put(person, "openai", {"key": SENTINEL}).status_code == 403
     assert person.request("DELETE", "/api/provider-keys/openai", headers=_csrf(person)).status_code == 403
     assert _test(person, "openai", {"key": SENTINEL}).status_code == 403
+    assert person.get(WEB).status_code == 403
+    assert person.get(WEB + "/pictures/tavily").status_code == 403
+    for action, key in (("add", SENTINEL), ("replace", SENTINEL), ("check", None), ("choose", None), ("remove", None)):
+        assert _change(person, action, 0, key).status_code == 403
 
 
-def test_an_administrators_personal_access_token_is_refused_every_route(gateway) -> None:
+def test_an_administrators_personal_access_token_is_refused_every_route(gateway, monkeypatch) -> None:
     from deerflow.persistence.engine import get_session_factory
     from deerflow.persistence.personal_access_tokens import PersonalAccessTokenRepository
 
+    _install_search(gateway, monkeypatch)
     gateway.state.pat_repo = PersonalAccessTokenRepository(get_session_factory())
     admin = _admin(gateway)
     minted = admin.post("/api/v1/auth/pats", json={"name": "automation", "scopes": ["threads:read", "threads:write"]}, headers=_csrf(admin))
@@ -246,7 +342,10 @@ def test_an_administrators_personal_access_token_is_refused_every_route(gateway)
     assert bearer.delete("/api/provider-keys/openai").status_code in {401, 403}
     assert bearer.post("/api/provider-keys/openai/test", json={"key": SENTINEL}).status_code in {401, 403}
     assert bearer.get("/api/provider-keys/events").status_code in {401, 403}
-    assert _put(admin, "tavily", {"key": SENTINEL}).status_code == 200
+    assert bearer.get(WEB).status_code in {401, 403}
+    assert _change(bearer, "add", 0, SENTINEL).status_code in {401, 403}
+    assert _change(bearer, "check", 0).status_code in {401, 403}
+    assert _change(admin, "add", 0, SENTINEL).status_code == 200
 
 
 def test_every_route_itself_requires_an_interactive_session() -> None:
@@ -265,9 +364,9 @@ def test_every_route_itself_requires_an_interactive_session() -> None:
 )
 def test_a_body_it_cannot_read_is_refused_without_quoting_it(gateway, body) -> None:
     admin = _admin(gateway)
-    refused = _put(admin, "openai", body)
+    refused = admin.post(WEB, json=body, headers=_csrf(admin))
     assert refused.status_code == 422
-    assert refused.json()["detail"]["code"] == "body_invalid"
+    assert refused.json()["detail"]["code"] == "invalid"
     assert SENTINEL not in refused.text
 
 
@@ -278,28 +377,22 @@ def test_a_body_it_cannot_read_is_refused_without_quoting_it(gateway, body) -> N
 )
 def test_a_body_too_deep_or_too_large_to_be_a_key_gets_the_same_fixed_refusal(gateway, content) -> None:
     admin = _admin(gateway)
-    refused = admin.put("/api/provider-keys/openai", content=content, headers={**_csrf(admin), "Content-Type": "application/json"})
-    assert (refused.status_code, refused.json()["detail"]["code"]) == (422, "body_invalid")
+    refused = admin.post(WEB, content=content, headers={**_csrf(admin), "Content-Type": "application/json"})
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (422, "invalid")
 
 
 def test_a_provider_outside_the_catalog_is_refused(gateway) -> None:
     admin = _admin(gateway)
-    refused = _put(admin, "acme", {"key": SENTINEL})
+    refused = admin.delete("/api/provider-keys/acme", headers=_csrf(admin))
     assert refused.status_code == 404
     assert refused.json()["detail"]["code"] == "unknown_provider"
 
 
-def test_where_keys_are_not_managed_in_the_product_the_list_says_so_and_writes_are_refused(gateway) -> None:
+def test_clearing_a_leftover_key_needs_the_original_store(gateway) -> None:
     gateway.state.provider_keys = None
     admin = _admin(gateway)
-    listed = admin.get("/api/provider-keys").json()
-    assert (listed["available"], listed["refusal"]["code"], listed["providers"]) == (False, "not_available", [])
-    refused = _put(admin, "openai", {"key": SENTINEL})
-    assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "not_available")
     removed = admin.request("DELETE", "/api/provider-keys/openai", headers=_csrf(admin))
     assert (removed.status_code, removed.json()["detail"]["code"]) == (409, "not_available")
-    record = admin.get("/api/provider-keys/events")
-    assert (record.status_code, record.json()["detail"]["code"]) == (409, "not_available")
 
 
 def test_provider_catalog_and_pictures_require_admin_session(gateway, monkeypatch):

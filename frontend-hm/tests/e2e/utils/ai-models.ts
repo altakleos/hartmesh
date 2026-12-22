@@ -1,11 +1,11 @@
 import type { Page } from "@playwright/test";
 
 import type { CompanyKeyFixture, read } from "../../fixtures/ai-models";
+import { builtIn } from "../../fixtures/web-search";
 
 export type AIModelsGateway = {
   read: ReturnType<typeof read>;
   keys: CompanyKeyFixture[];
-  search: { provider: string; kind: "models" | "tools"; source: string }[];
   /** The next act answers with this refusal instead. */
   refuse: { status: number; code: string } | null;
   /** The reads answer this status instead, while set. */
@@ -23,7 +23,6 @@ export async function mockAIModels(
 ): Promise<AIModelsGateway> {
   const gateway: AIModelsGateway = {
     keys: [],
-    search: [],
     refuse: null,
     failRead: null,
     sent: [],
@@ -89,23 +88,8 @@ export async function mockAIModels(
       json: { keys: gateway.keys, provider_managed: false, problem: null },
     }),
   );
-  await page.route("**/api/provider-keys", (route) =>
-    route.fulfill({
-      json: {
-        available: true,
-        refusal: null,
-        providers: gateway.search.map((item) => ({
-          ...item,
-          variable: `${item.provider.toUpperCase()}_API_KEY`,
-          product_key: item.source === "product" ? "set" : "absent",
-          changed_at: null,
-          changed_by: null,
-        })),
-      },
-    }),
-  );
-  await page.route("**/api/provider-keys/events?*", (route) =>
-    route.fulfill({ json: { events: [] } }),
+  await page.route("**/api/ai-models/web-search", (route) =>
+    route.fulfill({ json: builtIn() }),
   );
   return gateway;
 }

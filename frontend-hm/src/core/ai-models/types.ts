@@ -141,17 +141,6 @@ export const companyKeysSchema = z.object({
   problem: z.string().nullable(),
 });
 
-/** `GET /api/provider-keys`, for the web search keys only. */
-export const searchKeysSchema = z.object({
-  providers: z.array(
-    z.object({
-      provider: z.string(),
-      kind: z.enum(["models", "tools"]),
-      source: z.enum(["product", "environment", "none"]),
-    }),
-  ),
-});
-
 export type Asked = z.infer<typeof askedSchema>;
 export type ModelRow = z.infer<typeof modelRowSchema>;
 export type AIModels = z.infer<typeof aiModelsSchema>;

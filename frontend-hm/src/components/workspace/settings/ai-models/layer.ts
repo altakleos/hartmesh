@@ -6,13 +6,20 @@ import {
   activeSettingsLayer,
   isSettingsLayerActive,
   pushSettingsLayer,
+  returnToSettingsLayer,
 } from "../settings-dialog-store";
+
+import type { SearchPage } from "./web-search";
 
 /** Drive the Settings title and content from the same history entry. */
 const LAYERS = [
   "default",
   "keys",
   "search",
+  "searchOffers",
+  "searchAdd",
+  "searchKey",
+  "searchReplace",
   "add",
   "check",
   "choose",
@@ -22,6 +29,12 @@ const LAYERS = [
 ] as const;
 export type AIModelsLayer = (typeof LAYERS)[number];
 const PREFIX = "ai-models-";
+
+export function isSearchLayer(
+  layer: AIModelsLayer | null,
+): layer is SearchPage {
+  return !!layer?.startsWith("search");
+}
 
 let current: AIModelsLayer | null = null;
 const listeners = new Set<() => void>();
@@ -42,6 +55,13 @@ export function openAIModelsLayer(layer: AIModelsLayer) {
   if (current === layer) return;
   pushSettingsLayer(PREFIX + layer);
   set(layer);
+}
+
+/** Web search is returned to, never opened above its own pages. */
+export function openSearchLayer(layer: SearchPage) {
+  // History moves later. The page a save has outdated must not be drawn again.
+  if (layer === "search" && returnToSettingsLayer(PREFIX + layer)) set(layer);
+  else openAIModelsLayer(layer);
 }
 
 export function closeAIModelsLayer() {

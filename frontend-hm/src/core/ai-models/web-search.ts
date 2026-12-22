@@ -64,6 +64,10 @@ const snapshot = z
       rows.some((r) => r.source === "builtin") &&
       new Set(rows.map((r) => r.id)).size === rows.length,
   );
+/** The installation's configuration sets the search; nothing to choose here. */
+const configured = z.object({ source: z.literal("configuration") });
+const reading = z.union([configured, snapshot]);
+type Reading = z.infer<typeof reading>;
 
 export type SearchRow = z.infer<typeof row>;
 export type SearchOffer = z.infer<typeof offer>;
@@ -76,14 +80,35 @@ export type SearchChange = { id: string } & (
 
 const path = "/api/ai-models/web-search";
 export const searchCache = (account: string) => ["web-search", account];
+/** The searches to choose from, if this reading has any. */
+export const searchesIn = (read?: Reading): Searches | undefined =>
+  read && "rows" in read ? read : undefined;
+
+/** Read, and end in time even when a stalled reply ignores being aborted. */
+async function readSearches(signal: AbortSignal) {
+  const limit = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      limit.abort();
+      reject(new DOMException("Expired", "TimeoutError"));
+    }, 10_000);
+  });
+  try {
+    return await Promise.race([
+      call(path, reading, { signal: AbortSignal.any([signal, limit.signal]) }),
+      late,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function useWebSearch() {
   const { user } = useAuth();
   return useQuery({
     queryKey: searchCache(user?.id ?? ""),
-    queryFn: ({ signal }) =>
-      call(path, snapshot, {
-        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-      }),
+    queryFn: ({ signal }) => readSearches(signal),
     enabled: user?.system_role === "admin",
     networkMode: "always",
     refetchOnWindowFocus: false,

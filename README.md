@@ -578,10 +578,12 @@ available. Sandbox prewarming skips busy requests without queuing speculative cr
 permission, in addition to permission to write the conversation.
 
 In **Settings → AI models**, administrators manage model credentials under
-**Your company's own keys**. Select **Web search** to add, replace or remove
-search and page-reading keys. Search tools do not support key tests.
-If the status check fails, known providers stay visible and **Retry**
-checks again before allowing changes.
+**Your company's own keys**. In **Web search**, choose a service for the
+installation. A successful check of a new search key saves it and selects
+that service. Replacing a key keeps the current selection. Check the destination
+and billing details before submitting a key. When the chosen service fails,
+the built-in search answers in its place, and **Check again** asks the service
+whether it is back.
 
 If the selected model disappears, chat
 selects the agent's available default or the first available model; an empty list
@@ -2384,6 +2386,7 @@ Capability Center groups plugins by office collaboration, documents and knowledg
 
 Personal MCP connections configured in the web interface are persisted per user.
 Use `cn models` to review the running order and [preview changes to shared and customer model lists](deploy/compose/README.md#operator-managed-models) before restarting.
+The running report also shows the current web search selection and any search problems.
 
 The [company model key store](deploy/compose/README.md#preparing-the-company-model-key-store-on-upgrade)
 lets administrators check and save credentials through a session-only API.
@@ -2403,10 +2406,12 @@ check whether access has returned. Chat links to these settings when an
 administrator can help. Closing an alert hides it in that browser for the
 current account. A later interruption can show another alert.
 When a saved model is unavailable, conversations use an allowed fallback. Run events identify the substitute for each reply.
-At the first start with the wrapping secret, the model keys saved under
-Provider keys and the saved models (`/api/managed-models`)
-[move into the store](deploy/compose/README.md#keys-and-models-an-earlier-release-saved);
-search keys stay where they are. `cn models` lists each key and saved model
+At the first start with the wrapping secret, the model and search keys saved
+under Provider keys and the saved models (`/api/managed-models`)
+[move into the store](deploy/compose/README.md#keys-and-models-an-earlier-release-saved).
+Search terms go to the web search service administrators choose, and some
+services also receive the addresses of pages to read. A new choice applies
+from the next search. `cn models` lists each key and saved model
 the move leaves, with why. Back up the data disk before upgrading: a
 downgrade restores that backup.
 

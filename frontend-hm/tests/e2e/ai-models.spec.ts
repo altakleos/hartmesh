@@ -438,7 +438,7 @@ test("search retries separately from a model edit @phone", async ({ page }) => {
     undefined,
     async () => {
       await page.route(
-        "**/api/provider-keys",
+        "**/api/ai-models/web-search",
         async (route) => {
           if (++calls === 1) await stalled.pending;
           await route.fulfill({ status: 503 });

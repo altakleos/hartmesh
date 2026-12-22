@@ -3076,7 +3076,6 @@ export function createEnUS(product: string): Translations {
         customAgents: "Custom agents",
         about: "About",
         people: "People and seats",
-        providerKeys: "Provider keys",
       },
       navigation: {
         sectionsLabel: "Sections of Settings",
@@ -3472,57 +3471,6 @@ export function createEnUS(product: string): Translations {
         addPersonCopy: "Copy",
         addPersonCopied: "Copied",
         addPersonAnother: "Add another person",
-      },
-      providerKeys: {
-        title: "Provider keys",
-        description:
-          "The keys web search uses. A key you set here replaces the workspace key from the next message. Saved keys are never shown again.",
-        loading: "Checking provider keys…",
-        loadError: "Provider keys could not be checked. Try again.",
-        retry: "Retry",
-        groupTools: "Web search and fetch",
-        sourceProduct: "Your key",
-        sourceEnvironment: "Set up for you",
-        sourceNone: "No key",
-        unreadable: "Saved key can't be read",
-        unreadableHint:
-          "The key saved here can't be decrypted with this workspace's current encryption key, so this provider has no key until you set it again. Removing it goes back to the key your workspace was set up with, if there is one.",
-        unreadableHintEnvironment:
-          "The key saved here can't be decrypted with this workspace's current encryption key. Until you set it again, the key your workspace was set up with is used instead.",
-        unreadableHintHostSetting:
-          "Your saved key is still stored, but this workspace can't decrypt it right now, so it isn't used. It works again once whoever hosts your workspace restores its key encryption setting. Removing it discards it for good.",
-        refusalNoWrappingKey:
-          "Keys can't be saved here right now: this workspace's key encryption isn't set up. Whoever hosts your workspace needs to set it.",
-        refusalWrappingKeyInvalid:
-          "Keys can't be saved here right now: this workspace's key encryption setting isn't valid. Whoever hosts your workspace needs to fix it.",
-        refusalOperatorModelFile:
-          "Whoever hosts your workspace chooses its AI models, so provider keys are managed there, not here.",
-        refusalUnknownProvider:
-          "This provider is unavailable. Reload the page to see the current list.",
-        renderRefused:
-          "This key couldn't be saved: your workspace's setup doesn't accept it. Nothing was changed.",
-        removeConfirm:
-          "Remove the {provider} key? It can't be shown again, so using it later means pasting it again.",
-        changed: "Changed {date} by {who}",
-        changedOn: "Changed {date}",
-        set: "Add key",
-        replace: "Replace key",
-        remove: "Remove",
-        save: "Save key",
-        saving: "Saving...",
-        cancel: "Cancel",
-        keyLabel: "{provider} key",
-        keyPlaceholder: "Paste the key",
-        testNotTestable:
-          "This provider cannot test keys here. You can still save the key.",
-        saved: "Saved. Your next message uses your {provider} key.",
-        removedToEnvironment:
-          "Removed. {provider} is back on the key your workspace was set up with.",
-        removedToNone: "Removed. {provider} has no key now.",
-        recentChanges: "Recent changes",
-        eventAdded: "{who} added the {provider} key",
-        eventReplaced: "{who} replaced the {provider} key",
-        eventRemoved: "{who} removed the {provider} key",
       },
       acknowledge: {
         emptyTitle: "Acknowledgements",

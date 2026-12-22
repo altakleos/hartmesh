@@ -21,7 +21,8 @@ const gateway = rs.hoisted(() => ({
   provider: "Northwind Hosting" as string | null,
   read: null as unknown,
   keys: [] as unknown[],
-  search: [] as unknown[],
+  search: null as unknown,
+  failSearch: false,
   failRead: 0,
   hangRead: false,
   reads: 0,
@@ -35,12 +36,6 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 rs.mock("@/core/features/hooks", () => ({
   useBranding: () => ({ providerName: gateway.provider }),
   useFeatures: () => ({ data: false }),
-}));
-rs.mock("@/components/workspace/settings/provider-keys-section", () => ({
-  ProviderKeysSection: ({ kind }: { kind?: string }) => (
-    <p>Keys of kind {kind}</p>
-  ),
-  providerName: (id: string) => ({ exa: "Exa" })[id] ?? id,
 }));
 rs.mock("@/core/ai-models/api", () => {
   class AIModelsRefusal extends Error {
@@ -62,6 +57,13 @@ rs.mock("@/core/ai-models/api", () => {
   return {
     AIModelsRefusal,
     call: async (route: string, _schema: unknown, init: RequestInit) => {
+      if (route.endsWith("/web-search")) {
+        if (gateway.failSearch) throw new AIModelsRefusal("unavailable", 503);
+        const { builtIn, chosenOwn, offer } =
+          await import("../../../../fixtures/web-search");
+        if (init.method === "POST") gateway.search = chosenOwn();
+        return gateway.search ?? { ...builtIn(), offers: [offer] };
+      }
       if (route.endsWith("/catalog")) return { providers: [] };
       gateway.posts.push(init);
       return {
@@ -96,7 +98,6 @@ rs.mock("@/core/ai-models/api", () => {
       provider_managed: false,
       problem: null,
     }),
-    loadSearchKeys: async () => ({ providers: gateway.search }),
     loadSummary: async () => ({
       switched_on: 1,
       asks_for_administrator: false,
@@ -110,6 +111,10 @@ rs.mock("@/core/ai-models/api", () => {
 
 import { AIModelsSection } from "@/components/workspace/settings/ai-models/ai-models-section";
 import { closeAIModelsLayer } from "@/components/workspace/settings/ai-models/layer";
+import {
+  activeSettingsLayer,
+  pushSettingsLayer,
+} from "@/components/workspace/settings/settings-dialog-store";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
@@ -123,6 +128,7 @@ import {
   providerOnly,
   type CompanyKeyFixture,
 } from "../../../../fixtures/ai-models";
+import { chosenOwn } from "../../../../fixtures/web-search";
 
 const OWN_KEY: CompanyKeyFixture = {
   id: "k1",
@@ -170,7 +176,8 @@ afterEach(() => {
     role: "admin",
     provider: "Northwind Hosting",
     keys: [],
-    search: [],
+    search: null,
+    failSearch: false,
     failRead: 0,
     hangRead: false,
     reads: 0,
@@ -255,7 +262,7 @@ describe("the first screen", () => {
   });
 
   it("leads on to three rows with their state", async () => {
-    gateway.search = [{ provider: "exa", kind: "tools", source: "product" }];
+    gateway.search = chosenOwn();
     show();
     const lead = await screen.findByRole("button", { name: /Default model/ });
     expect(lead.textContent).toContain("Lumen 4 Flash");
@@ -266,8 +273,111 @@ describe("the first screen", () => {
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: /Web search/ }).textContent,
-      ).toContain("Exa"),
+      ).toContain("Brook Index"),
     );
+    fireEvent.click(screen.getByRole("button", { name: /Web search/ }));
+    const search = { name: /Brook Index/ };
+    expect(
+      (await screen.findByRole<HTMLInputElement>("radio", search)).checked,
+    ).toBe(true);
+  });
+
+  it.each([
+    ["the built-in search when no key is set", false],
+    ["the search chosen although the company has a key", true],
+  ])("names %s", async (_, withKey) => {
+    if (withKey) gateway.search = { ...chosenOwn(), chosen: "builtin" };
+    show();
+    const lead = await screen.findByRole("button", { name: /Web search/ });
+    await waitFor(() =>
+      expect(lead.textContent).toContain("Built-in search · No key needed"),
+    );
+  });
+
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+  ])(
+    "keeps the row calm for a search set in the configuration (Chinese: %s, after a failure: %s)",
+    async (zh, failed) => {
+      gateway.search = { source: "configuration" };
+      gateway.failSearch = failed;
+      show(zh);
+      const lead = await screen.findByRole("button", {
+        name: zh ? /网页搜索/ : /Web search/,
+      });
+      const retry = zh ? "重试" : "Try again";
+      if (failed) {
+        const again = await screen.findByRole("button", { name: retry });
+        expect(lead.textContent).toContain("could not be checked");
+        expect(lead.querySelector(".bg-warn")).toBeTruthy();
+        gateway.failSearch = false;
+        fireEvent.click(again);
+      }
+      await waitFor(() =>
+        expect(lead.textContent).toContain(
+          zh ? "由 Northwind Hosting 提供" : "From Northwind Hosting",
+        ),
+      );
+      expect(lead.querySelector(".bg-warn")).toBeNull();
+      expect(screen.queryByRole("button", { name: retry })).toBeNull();
+    },
+  );
+
+  it("returns to Web search after a new key without telling of a conflict", async () => {
+    show();
+    const press = async (name: string | RegExp) => {
+      const button = await screen.findByRole("button", { name });
+      await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+      fireEvent.click(button);
+    };
+    await press(/Web search/);
+    await press("Add a key");
+    await press("Brook Index");
+    fireEvent.change(screen.getByLabelText("Brook Index key"), {
+      target: { value: "sample-key" },
+    });
+    const told: string[] = [];
+    const watch = new MutationObserver(() =>
+      told.push(
+        ...screen.queryAllByRole("alert").map((node) => node.textContent ?? ""),
+      ),
+    );
+    watch.observe(document.body, { childList: true, subtree: true });
+    // A browser reports the move after the answer is on the page.
+    const go = window.history.go.bind(window.history);
+    const move = rs
+      .spyOn(window.history, "go")
+      .mockImplementation((delta) => void setTimeout(() => go(delta), 100));
+    await press("Check and use this key");
+    const search = { name: /Brook Index/ };
+    expect(
+      (await screen.findByRole<HTMLInputElement>("radio", search)).checked,
+    ).toBe(true);
+    await waitFor(() =>
+      expect(history.state.workspaceSettings.layers).toEqual([
+        "ai-models-search",
+      ]),
+    );
+    move.mockRestore();
+    watch.disconnect();
+    expect(told).toEqual([]);
+    act(closeAIModelsLayer);
+    expect(
+      await screen.findByRole("button", { name: /Web search/ }),
+    ).toBeTruthy();
+  });
+
+  it("starts at Web search when a reload interrupted a key form", async () => {
+    for (const layer of ["search", "searchOffers", "searchAdd"])
+      pushSettingsLayer(`ai-models-${layer}`);
+    show();
+    expect(
+      await screen.findByRole("radio", { name: /Built-in search/ }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(activeSettingsLayer()).toBe("ai-models-search"));
   });
 
   it("says the source once above the list with a key of the company's", async () => {

@@ -12,6 +12,7 @@ from pydantic import SecretStr
 from sqlalchemy import inspect, select
 
 from app.gateway.provider_keys import company, key_states, search_keys
+from app.gateway.provider_keys.cipher import ProviderKeyCipher, UnreadableProviderKey, WrappingKeyInvalid
 from app.gateway.provider_keys.search_health import Health, Target
 from app.gateway.provider_keys.service import KEY_MAX_LENGTH
 from deerflow.community.search_runtime import check_search
@@ -141,6 +142,12 @@ class SearchService:
             self.by = event.actor if event and event.action != "moved" else None
             self.at = _stamp(event.occurred_at) if self.by else None
 
+    async def release(self, setting):
+        """Stop masking the installation's value once a leftover key is cleared."""
+        if setting in self.retained:
+            self.retained.discard(setting)
+            await self.refresh()
+
     async def resolve(self, name):
         if asyncio.get_running_loop() is not self.loop:
             return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(self.resolve(name), self.loop))
@@ -266,6 +273,29 @@ class SearchService:
         return await self.describe()
 
 
+def _unmoved(rows, environ):
+    """Search keys an earlier release saved that are still where it saved them, with why."""
+    from app.gateway.provider_keys import move
+
+    settings = {setting for item in carried().values() for setting in item.key.settings}
+    try:
+        cipher = ProviderKeyCipher.from_environ(environ)
+    except WrappingKeyInvalid:
+        cipher = None
+    for setting, ciphertext in sorted(rows.items()):
+        if setting not in settings:
+            continue
+        reason = move.NEXT_START
+        if cipher is None:
+            reason = move.NO_SECRET
+        else:
+            try:
+                cipher.unwrap(setting, ciphertext)
+            except UnreadableProviderKey:
+                reason = "no secret given opens it"
+        yield f"Not moved: the search key saved for {setting}: {reason}. No search uses it or that setting until then."
+
+
 def operator_report(session, config, environ, catalog):
     """Read one database snapshot without sending a request or changing state."""
     tables = set(inspect(session.connection()).get_table_names())
@@ -275,10 +305,11 @@ def operator_report(session, config, environ, catalog):
         latest = session.scalar(select(SearchChange).order_by(SearchChange.sequence.desc()).limit(1))
         rows = list(session.scalars(select(CompanySearchKey)))
     choice = search_keys.Choice(latest.provider, latest.source) if latest and latest.source else None
+    saved = {row.variable: row.ciphertext for row in session.scalars(select(ProviderKeyRow))} if "provider_keys" in tables else {}
     if (config.get("model_policy") or {}).get("mode") == "earlier form":
-        rows = []
-    retained = set(session.scalars(select(ProviderKeyRow.variable))) if "provider_keys" in tables and (config.get("model_policy") or {}).get("mode") != "earlier form" else set()
-    options = _options(catalog, rows, environ, company.cipher(), retained)
+        # Such a list never applied a key saved in the product.
+        rows, saved = [], {}
+    options = _options(catalog, rows, environ, company.cipher(), saved)
     selected = _select(options, choice, config.get("model_policy") or {})
     states = {row.source: row for row in session.scalars(select(SearchHealth))} if "web_search_health" in tables else {}
     lines = []
@@ -303,7 +334,7 @@ def operator_report(session, config, environ, catalog):
         lines.append(line)
         if state and (item.id == BUILTIN or item.setting and state.kind in ("at_limit", "refused")):
             failing.append(line)
-    return lines, failing
+    return [*lines, *_unmoved(saved, environ)], failing
 
 
 async def register(app, stack, sessions, config):

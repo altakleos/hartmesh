@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { useSlow } from "@/core/ai-models/hooks";
 import {
   searchCache,
+  searchesIn,
   type SearchRow,
   type Searches,
   useWebSearch,
@@ -141,7 +142,7 @@ export function useSearchLead() {
   const query = useWebSearch();
   const client = useQueryClient();
   const slow = useSlow(query.isFetching, 3000);
-  const { words, status, name, source } = useSearchCopy();
+  const { words, copy, provider, status, name, source } = useSearchCopy();
   if (!query.data || query.isError)
     return {
       text: query.isError
@@ -159,7 +160,14 @@ export function useSearchLead() {
               })
           : null,
     };
-  const { chosen, sentence, when } = status(query.data);
+  const data = searchesIn(query.data);
+  if (!data)
+    return {
+      text: fill(copy.from, { provider }),
+      warning: false,
+      retry: null,
+    };
+  const { chosen, sentence, when } = status(data);
   return {
     text: sentence
       ? [sentence, when].join(" ")

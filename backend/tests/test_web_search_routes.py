@@ -137,6 +137,18 @@ def test_service_absent(admin):
         assert "no-store" in response.headers["cache-control"]
 
 
+def test_search_set_in_the_configuration_is_no_failure(gateway, admin):
+    gateway.state.search_in_configuration = True
+    response = admin.get(ROOT)
+    assert response.status_code == 200
+    assert response.json() == {"source": "configuration"}
+    assert "no-store" in response.headers["cache-control"]
+    for response in (admin.post(ROOT, json=ADD), admin.get(PICTURE)):
+        assert response.status_code == 503
+    for client in (_person(gateway), TestClient(gateway)):
+        assert client.get(ROOT).status_code in {401, 403}
+
+
 def test_only_original_pack_picture_is_served(admin, service, tmp_path):
     assert admin.get(PICTURE).status_code == 404
     service.picture.assert_awaited_once_with("example")

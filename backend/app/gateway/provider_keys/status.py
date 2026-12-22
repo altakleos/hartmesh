@@ -1,9 +1,8 @@
 """Where each search provider's key comes from, from inside the deployment.
 
-The deployment-side reading of what ``GET /api/provider-keys`` shows an
-administrator, for a deployer with a shell in the container and no browser
-session, in the manner of ``accounts`` and ``add_user``. Nothing reachable
-over HTTP answers it for them, and it never prints a key.
+This reads the profile's settings and the credentials an upgrade left in the
+original store, for a deployer with a shell in the container. ``cn models``
+names the searches there are and the one chosen. Neither prints a key.
 
 Usage:
     python -m app.gateway.provider_keys.status

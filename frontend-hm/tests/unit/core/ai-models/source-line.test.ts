@@ -3,7 +3,6 @@ import { describe, expect, it } from "@rstest/core";
 import {
   keysLine,
   saidOnce,
-  searchLine,
   sourceLine,
   switchQuestion,
   topSentence,
@@ -307,32 +306,6 @@ describe("lead rows", () => {
     );
     expect(keysLine(parsed(read([row("a")])), context([]))).toBe(
       "None · optional",
-    );
-  });
-
-  it("respects the configured priority of search services", () => {
-    const providers = [
-      {
-        provider: "openai",
-        kind: "models" as const,
-        source: "product" as const,
-      },
-      { provider: "serper", kind: "tools" as const, source: "none" as const },
-      {
-        provider: "exa",
-        kind: "tools" as const,
-        source: "environment" as const,
-      },
-      {
-        provider: "tavily",
-        kind: "tools" as const,
-        source: "product" as const,
-      },
-    ];
-    const names = (id: string) => ({ exa: "Exa", tavily: "Tavily" })[id] ?? id;
-    expect(searchLine(providers, names, copy)).toBe("Exa");
-    expect(searchLine(providers.slice(0, 2), names, copy)).toBe(
-      "Built-in search",
     );
   });
 });

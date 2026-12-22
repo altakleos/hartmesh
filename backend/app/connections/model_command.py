@@ -271,13 +271,17 @@ def _states_report(running, policy):
     from app.connections.cli import _load_service
     from app.gateway.provider_keys.key_states import COMPANY, NOTE_WORDS, read_notes, read_states
     from app.gateway.provider_keys.model_choices import upgrade_waits_now
+    from app.gateway.provider_keys.search_service import operator_report
     from deerflow.config.app_config import AppConfig
     from deerflow.config.company_keys import Held, merge
     from deerflow.config.key_states import NO_STATES
     from deerflow.config.model_choices import NO_CHOICES
+    from deerflow.config.search_catalog import load_searches
     from deerflow.persistence.model_key_states import ModelKeyNote, ModelKeyState
 
-    providers = load_providers((running.get("product_pack") or {}).get("path")).providers
+    pack = running.get("product_pack") or {}
+    providers = load_providers(pack.get("path")).providers
+    searches = load_searches(pack.get("path"), verification=pack.get("model_verification") is True)
     wrapper = company.cipher()
     service = _load_service()
     try:
@@ -295,6 +299,9 @@ def _states_report(running, policy):
                 moved = {tuple(record) for record in session.execute(select(CompanyMovedModel.name, CompanyMovedModel.revision))}
             choices, events = _stored_choices(session)
             waits = upgrade_waits_now(session, providers)
+            # Keep both inventories on one read-only database snapshot. The
+            # command runs in a separate process from the Gateway.
+            search_lines, search_failures = operator_report(session, running, dict(os.environ), searches)
     finally:
         service.close()
 
@@ -361,7 +368,7 @@ def _states_report(running, policy):
 
     if merged is None:
         failing.append(f"the models could not be checked ({type(error).__name__})")
-        return lines, failing, {"choices": [], "choice_events": []}
+        return lines, failing + search_failures, {"choices": [], "choice_events": [], "web_search": search_lines}
     chosen, latest = _choices_lines(merged, events, waits)
     answering = any(merged.answers(row.name) for row in merged.rows())
     if not answering:
@@ -374,7 +381,7 @@ def _states_report(running, policy):
         answering = any(states.by_subject.get((KeyRef("provider", f"{ROW_REF}{model.name}"), None)) is None for model in kept)
     if not answering:
         failing.append(NO_ANSWER)
-    return lines, failing, {"choices": chosen, "choice_events": latest}
+    return lines, failing + search_failures, {"choices": chosen, "choice_events": latest, "web_search": search_lines}
 
 
 def _company_key_id(setting, provider_id, wrapper):

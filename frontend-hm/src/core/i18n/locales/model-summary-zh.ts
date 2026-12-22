@@ -131,7 +131,6 @@ export const modelSummaryZh: typeof modelSummaryEn = {
     keyLimit: "{modelProvider} 密钥已达到上限",
     keyRefused: "{modelProvider} 密钥未被接受",
     keySilent: "{modelProvider} 没有回应",
-    builtIn: "内置搜索",
   },
   noModel: {
     title: "还没有 AI 模型",

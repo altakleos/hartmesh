@@ -7,7 +7,6 @@ import {
   aiModelsSchema,
   checkSchema,
   companyKeysSchema,
-  searchKeysSchema,
   summarySchema,
 } from "./types";
 
@@ -63,9 +62,6 @@ export function checkNotice(notice: string, signal: AbortSignal) {
 
 export const loadCompanyKeys = (signal?: AbortSignal) =>
   call("/api/company-model-keys", companyKeysSchema, { signal });
-
-export const loadSearchKeys = (signal?: AbortSignal) =>
-  call("/api/provider-keys", searchKeysSchema, { signal });
 
 async function put(path: string, body: Record<string, unknown>) {
   await request(path, {
