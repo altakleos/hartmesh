@@ -3,6 +3,7 @@
 For catalog apps, readiness belongs to ChannelService. HTTP handlers report current
 state without opening sockets. A single process monitors each transport independently.
 With leader leases, only the holder starts it. Stop and removal drain background work.
+Channel work is cancelled once, so its clean-up can finish: use `_cancel_and_wait`.
 Slack validates both credentials within a single ten-second deadline before replacing
 the live socket. Refusal suspends automatic starts until reconfiguration or restart.
 A save checks Slack the same way without a catalog too, and opens no socket to do so.

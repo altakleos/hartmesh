@@ -78,6 +78,22 @@ _CHANNELS_LANGGRAPH_URL_ENV = "DEER_FLOW_CHANNELS_LANGGRAPH_URL"
 _CHANNELS_GATEWAY_URL_ENV = "DEER_FLOW_CHANNELS_GATEWAY_URL"
 
 
+async def _cancel_and_wait(tasks: list[asyncio.Task]) -> None:
+    """Cancel each task that is not already being cancelled, and wait for them all.
+
+    A second cancellation can cut a clean-up off, and a SQLite connection left
+    half closed never finishes. Cancelling the caller leaves the tasks to finish.
+    """
+    pending = set(tasks)
+    while pending:
+        for task in pending:
+            if not task.cancelling():
+                task.cancel()
+        # Look again: a time limit expiring inside a task takes its own
+        # cancellation back, and the task may then carry on.
+        _, pending = await asyncio.wait(pending, timeout=0.1)
+
+
 def _channel_has_credentials(name: str, channel_config: dict[str, Any]) -> bool:
     cred_keys = _CHANNEL_CREDENTIAL_KEYS.get(name, [])
     return any(not isinstance(channel_config.get(key), bool) and channel_config.get(key) is not None and str(channel_config[key]).strip() for key in cred_keys)
@@ -604,8 +620,7 @@ class ChannelService:
         if self.manages_app(name):
             action = self._lease_actions.get(name)
             if action and not action.done():
-                action.cancel()
-                await asyncio.gather(action, return_exceptions=True)
+                await _cancel_and_wait([action])
 
     async def ensure_channel_ready(
         self,
@@ -1252,10 +1267,7 @@ class ChannelService:
         tasks = [task for task in (self._supervisor_task, self._switch_task, *self._switch_actions.values(), *self._lease_actions.values()) if task is not None]
         self._supervisor_task = None
         self._switch_task = None
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        await _cancel_and_wait(tasks)
 
     async def _supervise(self) -> None:
         lead = self._leadership
@@ -1286,12 +1298,14 @@ class ChannelService:
         # handed to per-provider tasks so it never delays a renewal. The
         # whole-table read keeps status and notification claims aware of
         # leases this instance has no config for.
-        observed, versions, *decisions = await asyncio.gather(
-            self._leadership.observe_all(),
-            self._read_runtime_config_versions(),
-            *(self._lease_round(name) for name in ordered),
-            return_exceptions=True,
-        )
+        calls = [asyncio.create_task(call) for call in (self._leadership.observe_all(), self._read_runtime_config_versions(), *(self._lease_round(name) for name in ordered))]
+        try:
+            await asyncio.wait(calls)
+        finally:
+            # A cancelled ``gather`` would cancel a timed-out call again while it closes.
+            await _cancel_and_wait(calls)
+            results = await asyncio.gather(*calls, return_exceptions=True)
+        observed, versions, *decisions = results
         if isinstance(observed, BaseException):
             logger.error("Channel leader lease table read failed", exc_info=observed)
         if isinstance(versions, BaseException):
@@ -1409,14 +1423,18 @@ class ChannelService:
         if current is not None and not current.done():
             if not preempt:
                 return
-            current.cancel()
+            if not current.cancelling():
+                current.cancel()
 
         async def run() -> None:
             if current is not None:
-                await asyncio.gather(current, return_exceptions=True)
+                # Stays until it is over, however often this task is cancelled.
+                await await_drained(_cancel_and_wait([current]))
             await action()
 
-        task = asyncio.create_task(run(), name=f"channel-leader-lease-{name}")
+        # A task cancelled before its first step never runs, so a replacement
+        # begins its wait at once. ``action`` itself never runs in this call.
+        task = asyncio.Task(run(), loop=asyncio.get_running_loop(), name=f"channel-leader-lease-{name}", eager_start=current is not None)
         self._lease_actions[name] = task
         task.add_done_callback(lambda done, name=name: self._lease_action_done(name, done))
 
