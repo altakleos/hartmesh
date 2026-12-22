@@ -348,7 +348,9 @@ def test_candidate_bundle_takes_the_requested_pair_after_each_image_is_verified_
     text = script("Install the candidate bundle with the requested images")
     assert text.index("verify-candidate") < text.index('git archive "$candidate:deploy/compose"') < text.index("sed -i -E")
     assert 'candidate="${REHEARSAL_CANDIDATE_COMMIT:-$GITHUB_SHA}"' in text
-    assert '--revision "$candidate"' in text and '--version "$version"' in text
+    assert '--revision "$candidate" --inputs-of-revision' in text and '--version "$version"' in text
+    # A candidate older than a change of the input list is counted by its own list, and checked by the dispatched script.
+    assert re.findall(r"python3 (\S+) verify-candidate", text) == ["scripts/release_artifacts.py"]
     assert 'test "$revision" = "$common"' in text
     assert 'test "$(grep -c -F "$image" "$REHEARSAL_CANDIDATE_DIR/compose.yaml")" = "$expected"' in text
 

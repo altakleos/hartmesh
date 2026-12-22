@@ -74,15 +74,25 @@ export function ChannelMark({
 export function Notice({
   title,
   children,
+  tone = "warn",
 }: {
   title: string;
   children?: ReactNode;
+  tone?: "warn" | "ok";
 }) {
   return (
-    <div className="bg-warn-bg flex gap-2.5 rounded-xl p-3">
+    <div
+      className={cn(
+        "flex gap-2.5 rounded-xl p-3",
+        tone === "ok" ? "bg-accent" : "bg-warn-bg",
+      )}
+    >
       <span
         aria-hidden="true"
-        className="bg-warn mt-1.5 size-2.5 shrink-0 rounded-full"
+        className={cn(
+          "mt-1.5 size-2.5 shrink-0 rounded-full",
+          tone === "ok" ? "bg-primary" : "bg-warn",
+        )}
       />
       <div className="min-w-0 space-y-2">
         <p className="font-semibold">{title}</p>

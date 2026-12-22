@@ -66,8 +66,8 @@ def test_snapshot(root):
     old = current.urls["slack"]
     (root / "channels/sample-chat.png").write_bytes((root / "channels/sample-chat.png").read_bytes() + b" ")
     assert old == current.urls["slack"] != load_channels(root).urls["slack"]
-    assert "offered: slack: 2026-12-01" in current.lines()
-    assert "awaiting test: discord" in current.lines()
+    assert "offered: slack: 2026-12-01, no guide" in current.lines()
+    assert "awaiting test: discord, no guide" in current.lines()
 
 
 @pytest.mark.parametrize("change", ["fifo", "symlink", "closed", "invalid", "duplicate", "wrong-type", "missing", "number", "version", "unknown", "buzz", "day", "repeat", "field", "icon", "svg", "link", "pipe", "oversize"])

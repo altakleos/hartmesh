@@ -15,6 +15,8 @@ export interface CompanyApp {
   withdrawn?: boolean;
   switched_by?: string;
   switched_at?: string;
+  bot_name?: string;
+  guide?: Record<string, unknown>;
 }
 
 const KEYS = [

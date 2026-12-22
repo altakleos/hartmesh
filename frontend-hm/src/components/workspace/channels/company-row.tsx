@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,7 @@ export function CompanyRow({
   locked,
   warning,
   open,
+  tell,
   change,
 }: {
   id: string;
@@ -43,8 +44,10 @@ export function CompanyRow({
   unverified?: boolean;
   /** Stands for the state, and leaves the row without a switch. */
   locked?: string;
-  warning?: string;
+  warning?: ReactNode;
   open: (button: HTMLButtonElement) => void;
+  /** A second link, "Tell the others". */
+  tell?: () => void;
   /** Resolves to whether the switch now stands where it was asked to. */
   change: (on: boolean) => Promise<boolean>;
 }) {
@@ -129,7 +132,12 @@ export function CompanyRow({
         }
         warning={isStarting(id) ? undefined : warning}
         refusal={refusal}
-        links={[{ label, onClick: open }]}
+        links={[
+          { label, onClick: open },
+          ...(tell
+            ? [{ label: say("Tell the others", "告诉其他人"), onClick: tell }]
+            : []),
+        ]}
         control={
           locked || withdrawn ? null : (
             <Switch

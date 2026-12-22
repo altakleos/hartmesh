@@ -25,6 +25,7 @@ class ChannelCatalog:
     verification: bool = False
     days: dict[str, str | None] = field(default_factory=dict)
     pictures: dict[str, tuple[str, bytes]] = field(default_factory=dict)
+    guides: dict = field(default_factory=dict)  # app -> channel_guide.AppGuide
     problems: list[str] = field(default_factory=list)
 
     @property
@@ -35,16 +36,23 @@ class ChannelCatalog:
     def urls(self):
         return {key: f"/api/channels/{key}/picture?v={hashlib.sha256(data).hexdigest()[:8]}" for key, (_, data) in self.pictures.items()}
 
+    def open_link(self, app, learned):
+        return self.guides[app].open_link(learned) if app in self.guides else None
+
+    def find_text(self, app, values):
+        return self.guides[app].find_text(values) if app in self.guides else None
+
     def lines(self):
         lines = [f"chat apps: {self.state}, {len(self.offered)} offered, {len(self.pictures)} picture{'' if len(self.pictures) == 1 else 's'}"]
         waiting = []
         for key, day in self.days.items():
             if key == "telegram":
                 continue
+            guide = "with a guide" if key in self.guides else "no guide"
             if day:
-                lines.append(f"offered: {key}: {day}")
+                lines.append(f"offered: {key}: {day}, {guide}")
             else:
-                lines.append(f"awaiting test: {key}")
+                lines.append(f"awaiting test: {key}, {guide}")
                 waiting.append(key)
         if self.verification:
             lines.append("HARTMESH_CHANNEL_VERIFY=on, untested apps offered: " + (", ".join(waiting) or "none"))
@@ -90,6 +98,9 @@ class ChannelCatalog:
                     self.pictures[key] = media, data
             except Exception:
                 self.problems.append(prefix + "picture: unusable image ignored")
+        from .channel_guide import read_guides
+
+        self.guides = read_guides(fd, self.days, self.problems)
 
 
 def _invalid(_):
