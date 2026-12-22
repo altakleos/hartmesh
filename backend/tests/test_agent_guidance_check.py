@@ -71,6 +71,7 @@ EXPECTED_GUIDANCE_PATHS = {
     "frontend/src/AGENTS.md",
     "frontend-hm/AGENTS.md",
     "frontend-hm/src/AGENTS.md",
+    "frontend-hm/src/components/workspace/channels/AGENTS.md",
     "frontend-hm/src/core/memory/AGENTS.md",
     "frontend-hm/src/core/telegram-bots/AGENTS.md",
     "frontend/src/components/workspace/AGENTS.md",
