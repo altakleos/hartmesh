@@ -775,14 +775,16 @@ def backend_requires_passive_writes_in_tool_mode(manager_class: str) -> bool:
 # stays cheap to import and so another agent vendoring the contract only has
 # to edit these helpers, not the top-level imports.
 class LangfuseMemoryCallbacks(MemoryCallbacks):
-    """Host default callbacks: emit langfuse spans at the memory-LLM boundary.
+    """Host default callbacks: trace the memory LLM call at its boundary.
 
     Implements ``on_memory_llm_call`` (pre-LLM-call) by merging langfuse trace
     metadata into ``invoke_config`` -- identical to the former
     ``_host_default_tracing_callback`` (same signature, same timing, same
     mutation), repackaged as a callbacks method so the langfuse binding lives in
     host code and the portable backend package never names langfuse. No-op when
-    langfuse is not an enabled tracing provider.
+    langfuse is not an enabled tracing provider. A model the backend built
+    itself also gets the host's tracing callbacks for the call: without them,
+    LangSmith would be sent to by LangChain's own tracer, error texts uncleaned.
     """
 
     def __init__(self, *, extensions=None) -> None:
@@ -801,8 +803,11 @@ class LangfuseMemoryCallbacks(MemoryCallbacks):
         trace_id: str | None,
         model_name: str | None,
     ) -> None:
-        from deerflow.tracing import inject_langfuse_metadata
+        from deerflow.tracing import build_tracing_callbacks, inject_langfuse_metadata
 
+        # No name: the host's default model answers, which carries them already.
+        if model_name and (callbacks := build_tracing_callbacks()):
+            invoke_config["callbacks"] = callbacks
         inject_langfuse_metadata(
             invoke_config,
             thread_id=thread_id,

@@ -36,6 +36,7 @@ from deerflow.sandbox.identity import derive_sandbox_scope_token
 from deerflow.sandbox.sandbox import Sandbox, _validate_extra_env
 from deerflow.sandbox.sandbox_provider import SandboxProvider
 
+from ..provider_credentials import resolve_api_key
 from ..warm_pool_lifecycle import WarmPoolLifecycleMixin
 from .sandbox import DEFAULT_TENKI_HOME_DIR, TenkiSandbox
 
@@ -153,7 +154,7 @@ class TenkiSandboxProvider(WarmPoolLifecycleMixin[TenkiSandbox], SandboxProvider
         def _opt(name: str, default: Any = None) -> Any:
             return getattr(sandbox_config, name, default)
 
-        api_key = _opt("api_key")
+        api_key = resolve_api_key(_opt("api_key"))
         replicas = _opt("replicas")
         idle_timeout = _opt("idle_timeout")
         max_duration = _opt("max_duration")

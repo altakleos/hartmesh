@@ -33,6 +33,7 @@ from deerflow.agents.middlewares.tool_result_meta import (
 from deerflow.config.app_config import AppConfig
 from deerflow.config.summarization_config import DEFAULT_SKILL_FILE_READ_TOOL_NAMES
 from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH
+from deerflow.logging_config import redact_header_values
 from deerflow.sandbox.exceptions import SandboxCapacityExceededError
 from deerflow.subagents.status_contract import (
     format_subagent_result_message,
@@ -216,7 +217,7 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState]):
     def _build_error_message(self, request: ToolCallRequest, exc: Exception) -> ToolMessage:
         tool_name = str(request.tool_call.get("name") or "unknown_tool")
         tool_call_id = str(request.tool_call.get("id") or _MISSING_TOOL_CALL_ID)
-        detail = _redact_inline_base64(str(exc).strip() or exc.__class__.__name__)
+        detail = redact_header_values(_redact_inline_base64(str(exc).strip() or exc.__class__.__name__))
         if len(detail) > 500:
             detail = detail[:497] + "..."
 

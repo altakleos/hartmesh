@@ -97,7 +97,7 @@ Change that one line (and only that line) to port the backend to another agent. 
 The factory (`manager.py::get_memory_manager`) resolves the backend class, injects `storage_path` into `backend_config`, then calls `cls.from_config(backend_config, mode=cfg.mode, **host_hooks)`. The host hooks (passed as `from_config` kwargs, NOT in `backend_config`):
 
 - `backend_config["storage_path"]` (str) - a writable state dir (the host's `runtime_home` by default, or whatever `config.yaml` sets). **Use this as your storage root.**
-- `callbacks` (`MemoryCallbacks` | None) - observability; `on_memory_llm_call` merges trace metadata before your LLM call (langfuse). Pass it to your LLM path; ignore if you don't trace.
+- `callbacks` (`MemoryCallbacks` | None) - observability; `on_memory_llm_call` merges trace metadata before your LLM call (langfuse), and adds the host's tracing callbacks when you pass the `model_name` of a model you built yourself (pass none for the host's own). Pass it to your LLM path; ignore if you don't trace.
 - `should_keep_hidden_message` / `trace_context_manager` / `host_llm_factory` - other host hooks; consume in `from_config` if relevant.
 - Plus whatever the user puts under `config.yaml::memory.backend_config` (your backend's own knobs).
 

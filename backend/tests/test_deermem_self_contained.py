@@ -1043,6 +1043,38 @@ def test_build_llm_degrades_to_none_on_init_failure(caplog):
     assert any("build_llm failed" in r.message for r in caplog.records)
 
 
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "deepseek", "google_genai"])
+def test_build_llm_sends_to_the_configured_address(provider, monkeypatch):
+    """A class with an ``api_base`` of its own ignores ``base_url`` and would send to its provider's default address."""
+    from deerflow.agents.memory.backends.deermem.deermem.config import DeerMemModelConfig
+    from deerflow.agents.memory.backends.deermem.deermem.core.llm import build_llm
+
+    monkeypatch.setenv("DEEPSEEK_API_BASE", "https://elsewhere.example.com")
+    address = "http://127.0.0.1:9/v1"
+    llm = build_llm(DeerMemModelConfig(provider=provider, model="gemini-x" if provider == "google_genai" else "m", api_key="synthetic", base_url=address))
+
+    if provider == "google_genai":
+        built = llm.client._api_client._http_options.base_url
+    elif provider == "anthropic":
+        built = llm._client.base_url
+    else:
+        built = llm.root_client.base_url
+        assert llm.root_async_client.base_url == built
+    assert str(built).rstrip("/") == address
+
+
+def test_build_llm_with_an_empty_address_keeps_the_providers_default(monkeypatch):
+    """``base_url: $VAR`` with the variable set empty names no address."""
+    from deerflow.agents.memory.backends.deermem.deermem.config import DeerMemModelConfig
+    from deerflow.agents.memory.backends.deermem.deermem.core.llm import build_llm
+
+    monkeypatch.delenv("DEEPSEEK_API_BASE", raising=False)
+    built = [build_llm(DeerMemModelConfig(provider="deepseek", model="m", api_key="synthetic", base_url=address)) for address in (None, "")]
+
+    assert built[1].root_client.base_url == built[0].root_client.base_url
+    assert built[1].root_client.base_url.host
+
+
 def test_from_backend_config_warns_on_unknown_keys(caplog):
     """Unknown backend_config keys log a WARNING so a typo (e.g. ``storage_pat``
     missing the ``h``) does not silently fall back to the default and write

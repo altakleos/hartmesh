@@ -31,6 +31,7 @@ from deerflow.authz.sandbox_authz import (
 from deerflow.config import get_app_config
 from deerflow.config.paths import SHARED_VIRTUAL_PREFIX, VIRTUAL_PATH_PREFIX, SkillSandboxScope
 from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH, READ_BEFORE_WRITE_ELISION_PLACEHOLDER_TEMPLATE, WRITE_ELISION_PLACEHOLDER_TEMPLATE
+from deerflow.logging_config import redact_header_values
 from deerflow.runtime.secret_context import read_active_secrets
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.sandbox.command_scope import command_owner
@@ -757,9 +758,10 @@ def _sanitize_error(error: Exception, runtime: Runtime | None = None) -> str:
 
     In local-sandbox mode, resolved host paths in the error string are masked
     back to their virtual equivalents so that user-visible output never exposes
-    the host directory layout.
+    the host directory layout. A sandbox service's client can quote its key in
+    an error, so credential headers' values are blanked in every mode.
     """
-    msg = f"{type(error).__name__}: {error}"
+    msg = redact_header_values(f"{type(error).__name__}: {error}")
     if runtime is not None and is_local_sandbox(runtime):
         thread_data = get_thread_data(runtime)
         # OSError renders filenames with repr(), escaping Windows backslashes.
