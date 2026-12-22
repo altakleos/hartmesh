@@ -61,6 +61,8 @@ explicit None, raw owner filtering and ordinary results/errors. Driver tests
 prove independent UPDATE/COMMIT/readback and cursor closure: DELETE can retain a
 read lock after cancellation; production WAL's successful writer is a distinct
 control, not evidence of the same lock failure.
+Engines opened on SQLite need `SQLITE_CONNECT_ARGS`: a cut-off write otherwise
+keeps the write lock until Python collects its cursor.
 
 `create_thread_operation_atomic` fails closed on a run's ownership: an omitted or
 `None` owner is the request user, and without one it raises. A non-run reservation
