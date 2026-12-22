@@ -153,7 +153,7 @@ def test_the_settings_are_read_from_the_installation_and_never_shown(changes, ex
     settings = SignInServiceSettings.from_environ(SETTINGS | changes)
     assert (settings.id_state, settings.secret_state) == expected
     assert (settings.client_id is None, settings.client_secret is None) == tuple(state != "set" for state in expected)
-    assert SERVICE_SECRET not in repr(settings)
+    assert SERVICE_ID not in repr(settings) and SERVICE_SECRET not in repr(settings)
 
 
 def test_no_app_is_offered_by_this_release(pack):
@@ -213,3 +213,9 @@ def test_the_offline_report_names_the_address_and_what_changed(pack, tmp_path, c
     assert "fennel: the provider's app: tested 2026-12-01; this release does not offer it" in lines
     assert f"changed: sign-in service address: {ADDRESS} to https://moved.example.test" in lines
     assert "removed: moss: the provider's app" in lines
+
+
+def test_the_offline_report_follows_the_constant(pack, monkeypatch, capsys):
+    monkeypatch.setattr(service_catalog, "PROVIDER_APPS_READY", True)
+    pack_report.main([str(pack)])
+    assert "fennel: the provider's app: tested 2026-12-01" in capsys.readouterr().out.splitlines()

@@ -25,7 +25,7 @@ def _read(environ, name, shape):
 
 @dataclass(frozen=True)
 class SignInServiceSettings:
-    client_id: str | None = None
+    client_id: str | None = field(default=None, repr=False)
     client_secret: str | None = field(default=None, repr=False)
     id_state: str = "missing"
     secret_state: str = "missing"
