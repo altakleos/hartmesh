@@ -110,12 +110,9 @@ export function CompanyApp({
     } catch {
       /* A lost answer can follow a stored change, so the read below decides. */
     }
-    await reconcileChannels(client);
-    const state = client.getQueryState<ChannelProvidersResponse>(
-      channelProviderQueryKey,
-    );
-    const row = state?.data?.providers.find((x) => x.provider === p.provider);
-    if (state?.status === "success")
+    const { directory } = await reconcileChannels(client);
+    const row = directory?.providers.find((x) => x.provider === p.provider);
+    if (directory)
       accepted =
         ((row?.configured && row.switched_on !== false) ?? false) === next;
     else if (accepted)
@@ -149,14 +146,10 @@ export function CompanyApp({
       if (!(error instanceof GatewayApiError)) {
         // An unknown outcome needs a read. A definite refusal keeps the form
         // intact even when fetching the app list would also fail.
-        await reconcileChannels(client);
-        const state = client.getQueryState<ChannelProvidersResponse>(
-          channelProviderQueryKey,
-        );
+        const { directory } = await reconcileChannels(client);
         if (
           !p.configured &&
-          state?.status === "success" &&
-          state.data?.providers.some(
+          directory?.providers.some(
             (row) => row.provider === p.provider && row.running,
           )
         ) {
@@ -194,6 +187,7 @@ export function CompanyApp({
   return (
     <>
       <CompanyRow
+        id={p.provider}
         name={name}
         picture={p.picture_url}
         count={p.connected_count ?? 0}

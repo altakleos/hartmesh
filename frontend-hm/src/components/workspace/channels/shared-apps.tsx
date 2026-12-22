@@ -13,7 +13,11 @@ import {
   storeTickets,
   type Ticket,
 } from "@/core/channels/code-store";
-import { reconcileChannels } from "@/core/channels/hooks";
+import {
+  reconcileChannels,
+  useFollowDirectory,
+  useStartingApps,
+} from "@/core/channels/hooks";
 import type { ChannelProvider } from "@/core/channels/types";
 import { useTelegram } from "@/core/features/hooks";
 import { useTelegramBots } from "@/core/telegram-bots/hooks";
@@ -87,6 +91,20 @@ function Apps({
     storeTickets(owner, next);
     setTickets(next);
   }
+  const { isStarting } = useStartingApps();
+  // The company's list and an app's own page follow it themselves.
+  const overview =
+    !company && (first === "telegram" ? !telegramKnown : !provider);
+  useFollowDirectory(
+    overview &&
+      [...groups.values()].some(
+        ({ provider: p }) =>
+          p &&
+          !(p.provider === "telegram" && telegramKnown) &&
+          isOn(p) &&
+          !p.running,
+      ),
+  );
   if (first === "telegram" && telegramKnown) return telegram;
   // What a person cannot connect stands here only for what they have in it.
   const listed = [
@@ -114,7 +132,7 @@ function Apps({
         ? gone
         : p.configured && p.switched_on === false
           ? switchedOff
-          : !p.running
+          : !p.running && !isStarting(p.provider)
             ? stopped
             : (tickets[p.provider]?.until ?? 0) > Date.now()
               ? waiting

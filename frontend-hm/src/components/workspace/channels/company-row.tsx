@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,16 +9,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
+import { useStartingApps } from "@/core/channels/hooks";
 
 import { ServiceTile } from "../connections/parts";
 import { LowRow } from "../settings/low-row";
 
 import { useAppText } from "./copy";
 
-/** How long an app may take to sign in before its row calls it stopped. */
-const START_MS = 15_000;
-
 export function CompanyRow({
+  id,
   name,
   picture,
   bot = false,
@@ -32,6 +31,7 @@ export function CompanyRow({
   open,
   change,
 }: {
+  id: string;
   name: string;
   picture?: string | null;
   /** What people connect here: a bot of their own, or an account. */
@@ -52,15 +52,9 @@ export function CompanyRow({
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState("");
-  const [starting, setStarting] = useState(false);
+  const { isStarting, begin, end } = useStartingApps();
   const control = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (!starting) return;
-    const timer = setTimeout(() => setStarting(false), START_MS);
-    return () => clearTimeout(timer);
-  }, [starting]);
 
   const unit = bot ? "bot" : "account";
   const units = unit + (count === 1 ? "" : "s");
@@ -91,10 +85,13 @@ export function CompanyRow({
     if (busy) return;
     setBusy(true);
     setRefusal("");
+    // Before the answer: the list can show the app on while accounts are read.
+    if (next) begin(id);
     const done = await change(next);
+    if (done && next) begin(id);
+    else end(id);
     setBusy(false);
     setAsking(false);
-    setStarting(done && next);
     if (!done)
       setRefusal(
         next
@@ -124,7 +121,7 @@ export function CompanyRow({
             </Badge>
           ) : null
         }
-        warning={starting ? undefined : warning}
+        warning={isStarting(id) ? undefined : warning}
         refusal={refusal}
         links={[{ label, onClick: open }]}
         control={

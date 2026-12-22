@@ -734,6 +734,242 @@ it("gives an app that was just switched on a moment before it warns", async () =
   expect(row("Slack").textContent).not.toContain("Not running");
 });
 
+/** Answers each request after its own time, as the server read it then. */
+function slowly(times: (key: string) => number) {
+  rs.mocked(fetch).mockImplementation(async (...args) => {
+    const [url, init] = args as [string, RequestInit | undefined];
+    const key = `${init?.method ?? "GET"} ${url}`;
+    const reading = key.startsWith("GET");
+    const answer = reading ? await place.fetch(url, init) : undefined;
+    await new Promise((resolve) => setTimeout(resolve, times(key)));
+    return answer ?? place.fetch(url, init);
+  });
+}
+const OFF = { switched_on: false, running: false };
+const flipOf = (name: string) =>
+  screen.getByRole("switch", { name: `Switch ${name} on for the company` });
+
+it.each([
+  ["while the first list is read again", 150],
+  ["at the same moment", 0],
+  ["after the first list is read again", 450],
+])("keeps two switches apart, the second stored %s", async (_when, second) => {
+  place.apps = [app(OFF), app({ provider: "qq", display_name: "QQ", ...OFF })];
+  openChannels("company");
+  await waitFor(() => expect(row("QQ")).toBeTruthy());
+  slowly((key) =>
+    key === "GET /api/channels/providers"
+      ? 300
+      : key.startsWith("PUT /api/channels/qq")
+        ? second
+        : 0,
+  );
+  fireEvent.click(flipOf("Slack"));
+  fireEvent.click(flipOf("QQ"));
+  const refused: string[] = [];
+  await waitFor(
+    () => {
+      refused.push(
+        ...screen.queryAllByRole("alert").map((item) => item.textContent),
+      );
+      for (const name of ["Slack", "QQ"]) {
+        expect(flipOf(name).getAttribute("aria-checked")).toBe("true");
+        expect(flipOf(name).getAttribute("aria-disabled")).toBe("false");
+      }
+    },
+    { timeout: 3_000 },
+  );
+  refused.push(
+    ...screen.queryAllByRole("alert").map((item) => item.textContent),
+  );
+  expect(refused).toEqual([]);
+});
+
+it("says the keys are removed while another app is being switched", async () => {
+  place.telegram = null;
+  place.apps = [app(), app({ provider: "qq", display_name: "QQ", ...OFF })];
+  openChannels("company");
+  await waitFor(() => expect(row("QQ")).toBeTruthy());
+  slowly((key) =>
+    key === "GET /api/channels/providers"
+      ? 300
+      : key.startsWith("PUT")
+        ? 150
+        : 0,
+  );
+  fireEvent.click(flipOf("QQ"));
+  fireEvent.click(button("Change setup: Slack"));
+  for (let press = 0; press < 2; press++)
+    fireEvent.click(
+      within(question()).getByRole("button", { name: "Remove the keys" }),
+    );
+  await waitFor(
+    () =>
+      expect(screen.getByRole("status").textContent).toBe(
+        "The Slack keys are removed, and every account is disconnected.",
+      ),
+    { timeout: 3_000 },
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() =>
+    expect(flipOf("QQ").getAttribute("aria-disabled")).toBe("false"),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(row("Slack").textContent).toContain("Not set up");
+});
+
+describe("an app that has not signed in yet", () => {
+  const start = async (path = "company") => {
+    place.answers["PUT /api/channels/slack/switch"] = () => {
+      place.apps[0]!.switched_on = true;
+      return new Response('{"switched_on":true}');
+    };
+    openChannels(path);
+    if (!path)
+      fireEvent.click(
+        await screen.findByRole("button", { name: /^Apps for the company/ }),
+      );
+    await waitFor(() => expect(row("Slack")).toBeTruthy());
+    fireEvent.click(flipOf("Slack"));
+    await waitFor(() =>
+      expect(flipOf("Slack").getAttribute("aria-disabled")).toBe("false"),
+    );
+    expect(flipOf("Slack").getAttribute("aria-checked")).toBe("true");
+  };
+  const back = async () => {
+    act(() => window.history.back());
+    await screen.findByText(/Write to HartMesh from an app you already use/);
+  };
+  const overview = () =>
+    `${button(/^Apps for the company/).textContent} ${button(/^Slack/).textContent}`;
+  const pass = (time: number) =>
+    act(() => rs.advanceTimersByTimeAsync(time)) as Promise<unknown>;
+
+  beforeEach(() => {
+    place.telegram = null;
+    place.apps = [app(OFF)];
+    rs.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    closeChannels();
+    rs.useRealTimers();
+  });
+
+  it("is no fault on the overview, which follows it", async () => {
+    await start("");
+    await back();
+    expect(overview()).toContain("1 of 1 switched on");
+    expect(overview()).not.toMatch(/attention|not working/i);
+    place.apps[0]!.running = true;
+    await pass(6_000);
+    // Read again while it was starting, so it is known to run, not only spared.
+    await pass(15_000);
+    expect(overview()).not.toMatch(/attention|not working/i);
+    const reads = place.reads("/api/channels/providers");
+    await pass(20_000);
+    expect(place.reads("/api/channels/providers")).toBe(reads);
+  });
+
+  it("is a fault on the overview when it still does not run", async () => {
+    await start("");
+    await back();
+    await pass(17_000);
+    expect(overview()).toContain("1 of 1 switched on, 1 needs attention");
+    expect(overview()).toContain("Not working at the moment");
+    place.apps[0]!.running = true;
+    await pass(6_000);
+    expect(overview()).not.toMatch(/attention|not working/i);
+  });
+
+  it("keeps its time when the list is opened again", async () => {
+    await start("");
+    await back();
+    fireEvent.click(button(/^Apps for the company/));
+    await waitFor(() => expect(row("Slack")).toBeTruthy());
+    expect(row("Slack").textContent).not.toContain("Not running");
+    await pass(17_000);
+    expect(row("Slack").textContent).toContain("Not running");
+  });
+
+  it("does not warn while the accounts are still being read", async () => {
+    slowly((key) => (key === "GET /api/channels/connections" ? 400 : 0));
+    place.answers["PUT /api/channels/slack/switch"] = () => {
+      place.apps[0]!.switched_on = true;
+      return new Response('{"switched_on":true}');
+    };
+    openChannels("company");
+    await waitFor(() => expect(row("Slack")).toBeTruthy());
+    fireEvent.click(flipOf("Slack"));
+    await waitFor(() =>
+      expect(flipOf("Slack").getAttribute("aria-checked")).toBe("true"),
+    );
+    expect(flipOf("Slack").getAttribute("aria-disabled")).toBe("true");
+    expect(row("Slack").textContent).not.toContain("Not running");
+  });
+
+  it("starts its time again with each switch", async () => {
+    place.answers["PUT /api/channels/slack/switch"] = () => {
+      const app = place.apps[0]!;
+      app.switched_on = !app.switched_on;
+      return new Response(JSON.stringify({ switched_on: app.switched_on }));
+    };
+    openChannels("company");
+    await waitFor(() => expect(row("Slack")).toBeTruthy());
+    const settled = (on: boolean) =>
+      waitFor(() => {
+        expect(flipOf("Slack").getAttribute("aria-checked")).toBe(String(on));
+        expect(flipOf("Slack").getAttribute("aria-disabled")).toBe("false");
+      });
+    fireEvent.click(flipOf("Slack"));
+    await settled(true);
+    await pass(8_000);
+    fireEvent.click(flipOf("Slack"));
+    fireEvent.click(
+      within(question()).getByRole("button", { name: "Switch off" }),
+    );
+    await settled(false);
+    fireEvent.click(flipOf("Slack"));
+    await settled(true);
+    await pass(9_000);
+    expect(row("Slack").textContent).not.toContain("Not running");
+    await pass(8_000);
+    expect(row("Slack").textContent).toContain("Not running");
+  });
+
+  it("gives Telegram the same time, and follows it on the overview", async () => {
+    place.apps = [];
+    place.telegram = PAUSED;
+    place.summary = summary({ switched_on: false });
+    const starting = { enabled: true, bots: "unavailable", reason: "unknown" };
+    place.answers["PUT /api/telegram-bots/admin/switch"] = () => {
+      place.summary = summary({ switched_on: true });
+      place.telegram = starting;
+      return new Response('{"switched_on":true}');
+    };
+    const company = () =>
+      screen.getAllByRole("button", { name: /^Apps for the company/ }).at(-1)!
+        .textContent;
+    openChannels("");
+    await waitFor(() => expect(company()).toContain("None switched on"));
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /^Apps for the company/ }).at(-1)!,
+    );
+    await waitFor(() => expect(row("Telegram")).toBeTruthy());
+    fireEvent.click(flipOf("Telegram"));
+    await waitFor(() =>
+      expect(flipOf("Telegram").getAttribute("aria-checked")).toBe("true"),
+    );
+    act(() => window.history.back());
+    await waitFor(() => expect(company()).toContain("1 of 1 switched on"));
+    expect(company()).not.toContain("attention");
+    await pass(17_000);
+    expect(company()).toContain("1 needs attention");
+    place.telegram = READY;
+    await pass(6_000);
+    expect(company()).not.toContain("attention");
+  });
+});
+
 it("forgets the waiting code of an app that is switched off", async () => {
   sessionStorage.setItem(
     "pendingChatCodes",

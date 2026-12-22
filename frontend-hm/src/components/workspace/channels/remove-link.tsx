@@ -100,51 +100,41 @@ export function RemoveDialog({
     } catch {
       /* An interrupted response can follow a committed change. */
     }
-    await reconcileChannels(client);
-    const fresh = row
-      ? client.getQueryState<ChannelConnection[]>(channelConnectionsQueryKey)
-      : client.getQueryState<ChannelProvidersResponse>(channelProviderQueryKey);
-    if (fresh?.status === "success" && fresh.data) {
-      const data = fresh.data;
-      if (Array.isArray(data))
-        removed = !data.some(
-          (x) => x.id === row?.id && x.status === "connected",
+    const { directory, accounts } = await reconcileChannels(client);
+    if (row) {
+      if (accounts)
+        removed = !accounts.some(
+          (x) => x.id === row.id && x.status === "connected",
         );
-      else if (data.enabled)
-        removed = !data.providers.some(
-          (x) =>
-            x.provider === p.provider && (x.configured || x.connected_count),
-        );
-    }
+    } else if (directory?.enabled)
+      removed = !directory.providers.some(
+        (x) => x.provider === p.provider && (x.configured || x.connected_count),
+      );
     setBusy(false);
     if (!removed) {
       setFailed(true);
       return;
     }
-    if (fresh?.status !== "success") {
-      if (!row)
-        client.setQueryData<ChannelProvidersResponse>(
-          channelProviderQueryKey,
-          (old) =>
-            old && {
-              ...old,
-              providers: old.providers.map((item) =>
-                item.provider === p.provider
-                  ? {
-                      ...item,
-                      configured: false,
-                      running: false,
-                      connected_count: 0,
-                      credential_values: {},
-                    }
-                  : item,
-              ),
-            },
-        );
-    }
-    if (
-      client.getQueryState(channelConnectionsQueryKey)?.status !== "success"
-    ) {
+    if (!row && !directory)
+      client.setQueryData<ChannelProvidersResponse>(
+        channelProviderQueryKey,
+        (old) =>
+          old && {
+            ...old,
+            providers: old.providers.map((item) =>
+              item.provider === p.provider
+                ? {
+                    ...item,
+                    configured: false,
+                    running: false,
+                    connected_count: 0,
+                    credential_values: {},
+                  }
+                : item,
+            ),
+          },
+      );
+    if (!accounts) {
       client.setQueryData<ChannelConnection[]>(
         channelConnectionsQueryKey,
         (old) =>

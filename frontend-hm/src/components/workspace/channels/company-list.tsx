@@ -1,7 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useContext, useState } from "react";
 
-import { reconcileChannels, useFollowDirectory } from "@/core/channels/hooks";
+import {
+  FOLLOW_MS,
+  reconcileChannels,
+  useFollowDirectory,
+} from "@/core/channels/hooks";
 import { useFeatures, useTelegram } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import type { AdminSummary } from "@/core/telegram-bots/api";
@@ -23,8 +27,6 @@ import { CompanyRow } from "./company-row";
 import { useAppText } from "./copy";
 import { LoadFailed } from "./parts";
 
-const FOLLOW_MS = 5_000;
-
 function TelegramRow({
   counts,
   picture,
@@ -45,6 +47,7 @@ function TelegramRow({
   const { provider } = reader;
   return (
     <CompanyRow
+      id="telegram"
       name="Telegram"
       picture={picture}
       bot
