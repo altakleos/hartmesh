@@ -1,4 +1,5 @@
 {
+  "version": 1,
   "description": "When the Telegram morning summary comes, by the person's wall clock. Due from the first minute of the quiet hours until just before they are over, it waits until then. Read by the backend scheduler test and the web settings test.",
   "cases": [
     {
