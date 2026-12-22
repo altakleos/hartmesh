@@ -546,7 +546,7 @@ describe("Choosing a search", () => {
     await screen.findByText("Birch is used for web search now.");
     expect(screen.queryByText(/has reached its limit/)).toBeNull();
     expect(list.previousElementSibling).toBe(above);
-    expect(above.style.minHeight).toBe("212.5px");
+    expect(above.style.height).toBe("212.5px");
   });
   it("shows a warning about the new choice below the list", async () => {
     answer({ ...owned, chosen: "builtin", rows: [builtin, limited] });
@@ -663,6 +663,32 @@ describe("Checking again", () => {
     expect((await screen.findByRole("alert")).textContent).toBe(
       "The check didn't finish. Try again in a minute.",
     );
+  });
+  it("does not call a refused check a recovery", async () => {
+    answer({ ...owned, rows: [builtin, limited] });
+    show();
+    await screen.findByText(/has reached its limit/);
+    refuse("at_limit");
+    answer(owned);
+    await press("Check again");
+    expect(
+      await screen.findByText(/^Checked at .*: still at its limit\.$/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/works again/)).toBeNull();
+  });
+  it("claims no check when an unreadable key could not be read again", async () => {
+    answer({
+      ...owned,
+      rows: [builtin, { ...company, state: "needs_replacing" }],
+    });
+    show();
+    await screen.findByText("Maple key needs replacing");
+    answer({}, 503);
+    await press("Check again");
+    await screen.findByText("Web search could not be checked.");
+    await settle();
+    expect(screen.queryByText(/^Checked at/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
   it("reports a failed read below the list, and allows a retry", async () => {
     const failing = { ...owned, rows: [builtin, limited] };
@@ -830,9 +856,215 @@ describe("A change that is lost, late or left behind", () => {
     act(() => goTo("search"));
     answer({ ...data, version: 10 });
     await act(() => client.refetchQueries({ queryKey: ["web-search", "one"] }));
+    answer({ ...data, version: 10 });
     await act(async () => reply({ ...owned, version: 9 }));
     await settle();
     expect(screen.queryByRole("radio", { name: /Maple/ })).toBeNull();
+  });
+  it("starts the read again that an older save interrupted", async () => {
+    answer(data);
+    const client = show();
+    await typeKey();
+    const { reply } = hold();
+    await press("Check and use this key");
+    act(() => goTo("search"));
+    answer({ ...data, version: 10 });
+    await act(() => client.refetchQueries({ queryKey: ["web-search", "one"] }));
+    hold();
+    act(() => {
+      void client.refetchQueries({ queryKey: ["web-search", "one"] });
+    });
+    answer({ ...data, rows: [builtin, birch], version: 11 });
+    await act(async () => reply({ ...owned, version: 9 }));
+    expect(await screen.findByRole("radio", { name: /Birch/ })).toBeTruthy();
+  });
+});
+
+describe("The list during a visit", () => {
+  const cedar = { ...limited, id: "company:third", name: "Cedar" };
+  const rows = [builtin, limited, birch, cedar];
+  const at = (chosen: string, version: number, extra = {}) => ({
+    ...owned,
+    rows,
+    chosen,
+    version,
+    ...extra,
+  });
+  const text = {
+    maple: "Maple has reached its limit. The built-in search answers for now.",
+    cedar: "Cedar has reached its limit. The built-in search answers for now.",
+  };
+  /** Open the page, and prove after each step that the list cannot move. */
+  async function visit(first: unknown) {
+    answer(first);
+    show();
+    const list = await screen.findByRole("radiogroup");
+    const above = list.previousElementSibling as HTMLElement;
+    let height = 200;
+    rs.spyOn(above, "getBoundingClientRect").mockImplementation(
+      () => ({ height: height++ }) as DOMRect,
+    );
+    return {
+      list,
+      above,
+      still() {
+        expect(list.isConnected).toBe(true);
+        expect(list.previousElementSibling).toBe(above);
+        expect(above.previousElementSibling).toBeNull();
+        expect(above.style.height).toBe("200px");
+      },
+      pick(name: RegExp) {
+        fireEvent.click(screen.getByRole("radio", { name }));
+      },
+      below: (line: string | RegExp) => follows(screen.getByText(line), list),
+    };
+  }
+  it("keeps still when a second choice waits and is refused", async () => {
+    const page = await visit(at("builtin", 8));
+    answer(at(limited.id, 9));
+    page.pick(/Maple/);
+    await screen.findByText(text.maple);
+    page.still();
+    expect(page.below(text.maple)).toBe(true);
+    const { reply } = hold();
+    page.pick(/Birch/);
+    await settle();
+    page.still();
+    expect(page.below(text.maple)).toBe(true);
+    await act(async () => reply({ detail: { code: "invalid" } }, 422));
+    await screen.findByRole("alert");
+    page.still();
+    expect(page.below(text.maple)).toBe(true);
+  });
+  it("keeps still through a conflict and a third choice", async () => {
+    const page = await visit(at("builtin", 8));
+    answer(at(limited.id, 9));
+    page.pick(/Maple/);
+    await screen.findByText(text.maple);
+    refuse("stale", 409);
+    answer(at(cedar.id, 10));
+    page.pick(/Birch/);
+    await screen.findByText(/Someone changed web search/);
+    page.still();
+    expect(page.below(text.cedar)).toBe(true);
+    answer(at(birch.id, 11));
+    page.pick(/Birch/);
+    await screen.findByText("Birch is used for web search now.");
+    page.still();
+    answer(at(limited.id, 12));
+    page.pick(/Maple/);
+    await screen.findByText("Maple is used for web search now.");
+    page.still();
+    expect(page.below(text.maple)).toBe(true);
+  });
+  it("keeps still when a warning ends, returns and is checked", async () => {
+    const page = await visit(at(limited.id, 8));
+    refuse("at_limit");
+    answer(at(limited.id, 8));
+    await press("Check again");
+    await screen.findByText(/^Checked at .*: still at its limit\.$/);
+    page.still();
+    expect(page.below(/still at its limit/)).toBe(true);
+    answer(at(cedar.id, 9));
+    page.pick(/Cedar/);
+    await screen.findByText(text.cedar);
+    page.still();
+    refuse("at_limit");
+    answer(at(cedar.id, 9));
+    const button = screen.getByRole("button", { name: "Check again" });
+    fireEvent.click(button);
+    const line = await screen.findByText(/still at its limit/);
+    page.still();
+    // Below the list an answer follows the button, so that this stays too.
+    expect(follows(line, button)).toBe(true);
+    expect(button.isConnected).toBe(true);
+    answer(at(limited.id, 10));
+    page.pick(/Maple/);
+    await screen.findByText(text.maple);
+    page.still();
+    answer(at(limited.id, 10, { rows: [builtin, company, birch, cedar] }));
+    await press("Check again");
+    const again = await screen.findByText("Maple works again.");
+    page.still();
+    expect(document.activeElement).toBe(again);
+  });
+  it("tells below what ended there, but starts the next visit anew", async () => {
+    const page = await visit(at("builtin", 8, { rows: [builtin, limited] }));
+    // The space of a result and of a warning stays when either goes.
+    const [told, warned] = [1, 2].map((n) => {
+      let node: Element = page.list;
+      for (let i = 0; i < n; i++) node = node.nextElementSibling!;
+      rs.spyOn(node, "getBoundingClientRect").mockImplementation(
+        () =>
+          ({
+            height: Math.max(
+              node.childElementCount * 50,
+              parseFloat((node as HTMLElement).style.minHeight) || 0,
+            ),
+          }) as DOMRect,
+      );
+      return node as HTMLElement;
+    });
+    answer({ ...owned, rows: [builtin, limited], version: 9 });
+    page.pick(/Maple/);
+    await screen.findByText(text.maple);
+    answer({ ...owned, version: 9 });
+    await press("Check again");
+    await screen.findByText("Maple works again.");
+    page.still();
+    expect(page.below("Maple works again.")).toBe(true);
+    expect(told!.childElementCount).toBe(0);
+    expect(told!.style.minHeight).toBe("50px");
+    expect(warned!.style.minHeight).toBe("50px");
+    await press(/Maple key ending/);
+    await press("Replace key");
+    fireEvent.change(screen.getByLabelText("Maple key"), {
+      target: { value: "fresh" },
+    });
+    answer({ ...owned, version: 10 });
+    await press("Save the new key");
+    const line = await screen.findByText("The new key works.");
+    const list = screen.getByRole("radiogroup");
+    expect(follows(list, line)).toBe(true);
+    expect((list.previousElementSibling as HTMLElement).style.height).toBe("");
+  });
+  it("tells in the place of the warning that it ended", async () => {
+    const page = await visit(at(limited.id, 8));
+    answer(at(limited.id, 8, { rows: [builtin, company, birch] }));
+    await press("Check again");
+    const line = await screen.findByText("Maple works again.");
+    page.still();
+    expect(page.above.contains(line)).toBe(true);
+    expect(document.activeElement).toBe(line);
+  });
+  it("keeps the focus when a check changes the warning", async () => {
+    const outage = { rows: [silent, limited] };
+    const page = await visit(at(limited.id, 8, outage));
+    answer(at(limited.id, 8, outage));
+    refuse("at_limit");
+    answer(at(limited.id, 8));
+    await press("Check again");
+    const line = await screen.findByText(/^Built-in search works again\./);
+    page.still();
+    expect(document.activeElement).toBe(line);
+    expect(page.below(text.maple)).toBe(true);
+  });
+  it("keeps still when a change that was left behind arrives", async () => {
+    answer({ ...data, rows: [builtin, limited] });
+    show();
+    await typeKey();
+    const { reply } = hold();
+    await press("Check and use this key");
+    act(() => goTo("search"));
+    const list = screen.getByRole("radiogroup");
+    const above = list.previousElementSibling as HTMLElement;
+    rs.spyOn(above, "getBoundingClientRect").mockReturnValue({
+      height: 44,
+    } as DOMRect);
+    await act(async () => reply(at(limited.id, 9)));
+    const warning = await screen.findByText(text.maple);
+    expect(above.style.height).toBe("44px");
+    expect(follows(warning, list)).toBe(true);
   });
 });
 
@@ -860,6 +1092,45 @@ describe("Focus after a removal that was refused", () => {
     await removeStale({ ...data, version: 9 });
     expect(document.activeElement).toBe(screen.getByRole("alert"));
   });
+});
+
+it("keeps the focus while a failed read is tried again", async () => {
+  answer({}, 503);
+  show();
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  retry.focus();
+  const first = hold();
+  fireEvent.click(retry);
+  await settle();
+  expect(document.activeElement).not.toBe(document.body);
+  await act(async () => first.reply({ ...owned, rows: [builtin, limited] }));
+  await screen.findByRole("radiogroup");
+  expect(document.activeElement).not.toBe(document.body);
+  refuse("at_limit");
+  answer({}, 503);
+  await press("Check again");
+  const again = await screen.findByRole("button", { name: "Try again" });
+  again.focus();
+  const second = hold();
+  fireEvent.click(again);
+  fireEvent.click(again);
+  await settle();
+  expect(document.activeElement).toBe(again);
+  await act(async () => second.reply(owned));
+  await settle();
+  expect(again.isConnected).toBe(false);
+  expect(document.activeElement).not.toBe(document.body);
+  expect(gateway.fetch).toHaveBeenCalledTimes(5);
+});
+
+it("leads back from a page that has nothing to show", async () => {
+  answer(owned);
+  show();
+  await screen.findByRole("radiogroup");
+  act(() => goTo("searchKey"));
+  expect(screen.getByRole("alert")).toBeTruthy();
+  await press("Web search");
+  expect(await screen.findByRole("radiogroup")).toBeTruthy();
 });
 
 it("marks the field only for a fault of the key", async () => {

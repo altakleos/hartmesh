@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronRightIcon } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -90,6 +90,25 @@ function Choice({
   );
 }
 
+/** While `held`, never gives back the height its children once took. */
+function Steady({
+  held,
+  children,
+}: React.PropsWithChildren<{ held: boolean }>) {
+  const node = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const { style } = node.current!;
+    style.minHeight = held
+      ? `${node.current!.getBoundingClientRect().height}px`
+      : "";
+  });
+  return (
+    <div ref={node} className={cn(gap, !held && "empty:hidden")}>
+      {children}
+    </div>
+  );
+}
+
 export function WebSearch(props: Props) {
   const { user } = useAuth();
   return user?.system_role === "admin" ? (
@@ -132,11 +151,14 @@ function Settings({
   // Both tell a result: `message` takes the focus, `outcome` leaves it alone.
   const [message, say] = useState("");
   const [outcome, report] = useState("");
-  // What stood above the list when a search was picked.
+  const [low, sink] = useState(false);
+  // What stood above the list before the first change of this visit.
   const [held, hold] = useState<{ warning: string; height: number } | null>(
     null,
   );
+  const root = useRef<HTMLDivElement>(null);
   const above = useRef<HTMLDivElement>(null);
+  const retried = useRef(false);
   const remove = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const result = useRef<HTMLParagraphElement>(null);
@@ -169,6 +191,7 @@ function Settings({
     fail("");
     report("");
     ask(false);
+    sink(false);
     hold(null);
     if (page !== "search") say("");
     return () => {
@@ -176,8 +199,32 @@ function Settings({
     };
   }, [page]);
   useLayoutEffect(() => {
-    if (message && page === "search") result.current?.focus();
+    if (message && page === "search")
+      result.current?.focus({ preventScroll: true });
   }, [message, page]);
+  useLayoutEffect(() => {
+    // A page that got shorter would scroll, and move the list that way.
+    const node = root.current;
+    if (node)
+      node.style.minHeight = held
+        ? `${node.getBoundingClientRect().height}px`
+        : "";
+  });
+  useEffect(() => {
+    if (!held) return;
+    const width = window.innerWidth;
+    const turn = () => {
+      if (window.innerWidth !== width) hold(null);
+    };
+    window.addEventListener("resize", turn);
+    return () => window.removeEventListener("resize", turn);
+  }, [held]);
+  useLayoutEffect(() => {
+    if (query.isError || !data || !retried.current) return;
+    // "Try again" went away with the error.
+    retried.current = false;
+    (field.current ?? root.current)?.focus({ preventScroll: true });
+  }, [query.isError, data]);
 
   function go(page: SearchPage, id = "") {
     if (page !== "search") setSelection(id);
@@ -185,8 +232,21 @@ function Settings({
   }
   const warning = (now: Searches) =>
     [now.chosen, status(now).sentence].join(" ");
+  /**
+   * From the first change on, the space above the list keeps its height and
+   * shows only the warning that stood there, or that it ended. A press at the
+   * same point thus never reaches another search, whatever is told or read.
+   */
+  function fix(now: Searches) {
+    const node = above.current;
+    if (!node || !root.current) return;
+    const { height } = node.getBoundingClientRect();
+    hold((old) => old ?? { warning: warning(now), height });
+    root.current.style.minHeight = `${root.current.getBoundingClientRect().height}px`;
+  }
   function begin(action: SearchChange["action"]) {
     if (!data || blocked || visit.current) return null;
+    fix(data);
     const current = {};
     visit.current = current;
     const { signal } = lifetime;
@@ -213,9 +273,10 @@ function Settings({
         await cache.cancelQueries({ queryKey });
         if (signal.aborted) return;
         const shown = cache.getQueryData<Searches>(queryKey);
-        if (!next || !shown) await cache.invalidateQueries({ queryKey });
-        else if (next.version >= shown.version)
+        if (shown) fix(shown);
+        if (next && shown && next.version >= shown.version)
           cache.setQueryData(queryKey, next);
+        else await cache.invalidateQueries({ queryKey });
         for (const key of ["ai-models-summary", "features"])
           void cache.invalidateQueries({ queryKey: [key, account] });
         return cache.getQueryData<Searches>(queryKey);
@@ -233,11 +294,6 @@ function Settings({
   ) {
     const turn = begin(change.action);
     if (!turn) return;
-    if (change.action === "choose")
-      hold({
-        warning: warning(data!),
-        height: above.current!.getBoundingClientRect().height,
-      });
     const label = "source" in item ? name(item) : item.name;
     try {
       const next = await turn.send(change);
@@ -285,6 +341,10 @@ function Settings({
   async function check(rows: SearchRow[]) {
     const turn = begin("check");
     if (!turn) return;
+    const first = held?.warning ?? warning(data!);
+    const standsLow = (now: Searches) =>
+      status(now).sentence ? warning(now) !== first : null;
+    const before = standsLow(data!);
     const answers = await Promise.all(
       rows.map(async ({ id, state }) => {
         // There is no key to check, only a newer state to read.
@@ -294,7 +354,7 @@ function Settings({
         } catch (error) {
           const refusal = refused(error);
           // The Gateway answers 422 when the search still fails.
-          if (refusal?.status === 422) return {};
+          if (refusal?.status === 422) return { code: refusal.code };
           const known = { stale: copy.stale, too_many: copy.too_many };
           return {
             problem:
@@ -307,30 +367,42 @@ function Settings({
       rows.length === 1 ? answers[0]?.next : undefined,
     );
     if (!turn.live() || !latest) return turn.end();
+    const unread =
+      cache.getQueryState(searchCache(account))?.status === "error";
     const n = words.notices;
     const lines = rows.flatMap((row, i) => {
-      const { next, problem } = answers[i]!;
+      const { next, code, problem } = answers[i]!;
       const state = latest.rows.find(({ id }) => id === row.id)?.state;
-      if (problem || !state) return [];
-      if (next || state === "working")
-        return fill(copy.again, { name: name(row) });
-      const still = {
-        refused: n.stillRefused,
-        at_limit: n.stillLimit,
-        needs_replacing: n.stillBroken,
-        not_answering: n.stillSilent,
-      }[state];
+      if (problem || !state || (unread && !next && !code)) return [];
+      if (next) return fill(copy.again, { name: name(row) });
+      const still = valueIn(
+        {
+          refused: n.stillRefused,
+          key_refused: n.stillRefused,
+          at_limit: n.stillLimit,
+          needs_replacing: n.stillBroken,
+          not_answering: n.stillSilent,
+          slow: n.stillSilent,
+        },
+        // Only this check can tell why it failed if the state ended before it.
+        state === "working" ? code : state,
+      );
+      if (!still) return [];
       const line = fill(still, { time: clock(new Date()) });
       return rows.length > 1 ? `${name(row)} · ${line}` : line;
     });
     const text = lines.join("\n");
     const problem =
       answers.find((answer) => answer.problem)?.problem ??
-      (text ? "" : copy.stale);
-    if (status(latest).sentence) {
+      (text || unread ? "" : copy.stale);
+    if (standsLow(latest) === before) {
       report(text);
       fail(problem);
-    } else say([text, problem].filter(Boolean).join("\n"));
+    } else {
+      // The pressed button is gone, so what is told instead takes the focus.
+      sink(!!before);
+      say([text, problem].filter(Boolean).join("\n"));
+    }
     turn.end();
   }
   const feedback = failure ? (
@@ -345,8 +417,15 @@ function Settings({
       <Button
         type="button"
         variant="outline"
-        disabled={query.isFetching}
-        onClick={() => void query.refetch()}
+        aria-disabled={query.isFetching}
+        onClick={() => {
+          if (query.isFetching) return;
+          retried.current = true;
+          // Without data this button goes at once.
+          if (data) fix(data);
+          else root.current?.focus({ preventScroll: true });
+          void query.refetch({ cancelRefetch: false });
+        }}
       >
         {words.load.retry}
       </Button>
@@ -354,9 +433,11 @@ function Settings({
   );
   if (!data)
     return (
-      error || (
-        <p role="status">{readSlow ? words.load.slow : words.load.search}</p>
-      )
+      <div ref={root} tabIndex={-1} className="outline-none">
+        {error || (
+          <p role="status">{readSlow ? words.load.slow : words.load.search}</p>
+        )}
+      </div>
     );
   const restricted = data.provider_keeps_keys || !!data.problem;
   const own = data.rows.filter((r) => r.source === "company");
@@ -389,9 +470,14 @@ function Settings({
   const untested = offers.filter((o) => !o.verified);
   // With a message, what is missing here is the reader's own change.
   const outdated = !busy && !message && (
-    <p role="alert" tabIndex={-1} ref={focus}>
-      {failure || words.changed}
-    </p>
+    <>
+      <p role="alert" tabIndex={-1} ref={focus}>
+        {failure || words.changed}
+      </p>
+      <Button variant="outline" onClick={() => go("search")}>
+        {words.lead.search}
+      </Button>
+    </>
   );
   const id = chosen?.id;
   let screen;
@@ -406,41 +492,42 @@ function Settings({
         {feedback}
       </>
     );
-    const facts = (
-      <>
-        {message && (
-          <p
-            role="status"
-            tabIndex={-1}
-            ref={result}
-            className="whitespace-pre-line"
-          >
-            {message}
-          </p>
-        )}
-        <SearchNotice
-          data={data}
-          busy={busy || blocked}
-          checking={busy && last === "check"}
-          check={(rows) => void check(rows)}
-          replace={() => go("searchReplace", data.chosen)}
-          add={add}
-          feedback={last !== "choose" && told}
-        />
-      </>
+    const ended = message && (
+      <p
+        role="status"
+        tabIndex={-1}
+        ref={result}
+        className="whitespace-pre-line"
+      >
+        {message}
+      </p>
     );
-    // A choice moves nothing above the list: a second press at the same point
-    // could pick another search. What it changes is told below, and so is a
-    // failed read after any action here.
-    const moved = held && held.warning !== warning(data);
+    const moved = !!held && held.warning !== warning(data);
+    // Under a notice's own button there is room only below the list.
+    const inside = moved && last === "check";
+    const notice = (
+      <SearchNotice
+        data={data}
+        busy={busy || blocked}
+        checking={busy && last === "check"}
+        check={(rows) => void check(rows)}
+        replace={() => go("searchReplace", data.chosen)}
+        add={add}
+        feedback={inside && told}
+      />
+    );
     screen = (
       <>
-        <div ref={above} className={gap} style={{ minHeight: held?.height }}>
-          {!last && error}
+        <div
+          ref={above}
+          className={cn(gap, held && "overflow-y-auto")}
+          style={{ height: held?.height }}
+        >
           <p className="text-muted-foreground">
             {fill(copy.intro, { product })}
           </p>
-          {!moved && facts}
+          {!low && ended}
+          {!moved && notice}
         </div>
         <div role="radiogroup" aria-label={words.lead.search} className={list}>
           {data.rows.map((row) => (
@@ -467,9 +554,12 @@ function Settings({
             </label>
           ))}
         </div>
-        {last === "choose" && told}
-        {last && error}
-        {moved && facts}
+        <Steady held={!!held}>{!inside && told}</Steady>
+        <Steady held={!!held}>
+          {low && ended}
+          {moved && notice}
+          {error}
+        </Steady>
         {data.by && data.at && (
           <p className="text-muted-foreground text-xs">
             {fill(copy.changed, {
@@ -612,7 +702,7 @@ function Settings({
             );
           }}
         >
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-1">
+          <div className="min-h-44 flex-1 space-y-4 overflow-y-auto overscroll-contain p-1">
             <label className="block font-semibold">
               {fill(company.field, { name: entry.name })}
               <Input
@@ -683,8 +773,10 @@ function Settings({
   }
   return (
     <div
+      ref={root}
+      tabIndex={-1}
       className={cn(
-        "text-sm [overflow-wrap:anywhere] [&_button]:h-auto [&_button]:max-w-full [&_button]:whitespace-normal",
+        "text-sm [overflow-wrap:anywhere] outline-none [&_button]:h-auto [&_button]:max-w-full [&_button]:whitespace-normal",
         replacing || page === "searchAdd"
           ? "flex min-h-0 flex-1 flex-col gap-4"
           : gap,
