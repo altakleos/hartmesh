@@ -1224,7 +1224,7 @@ describe.each([
     "English",
     createEnUS,
     {
-      off: "You turned Telegram off for Mira.",
+      off: "Telegram is turned off for Mira.",
       kept: "Your bot is kept and works again when Telegram is turned on.",
       change: "Change it",
     },
@@ -1233,7 +1233,7 @@ describe.each([
     "Chinese",
     createZhCN,
     {
-      off: "你已为 Mira 关闭 Telegram。",
+      off: "Mira 的 Telegram 已关闭。",
       kept: "你的机器人会保留，重新开启 Telegram 后即可恢复使用。",
       change: "更改",
     },

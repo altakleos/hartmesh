@@ -3812,9 +3812,9 @@ export function createEnUS(product: string): Translations {
         notAllowedConnect: ({ name }) =>
           `Telegram is turned off for ${name} by ${name}'s owner.`,
         ownNotAllowed: ({ name }) =>
-          `You turned Telegram off for ${name}. Your bot is kept and works again when Telegram is turned on.`,
+          `Telegram is turned off for ${name}. Your bot is kept and works again when Telegram is turned on.`,
         ownNotAllowedConnect: ({ name }) =>
-          `You turned Telegram off for ${name}.`,
+          `Telegram is turned off for ${name}.`,
         noAccess: ({ name }) =>
           `You no longer have access to ${name}, so this bot no longer answers.`,
         paused: ({ name }) =>
@@ -3988,8 +3988,8 @@ export function createEnUS(product: string): Translations {
         },
         quiet: {
           label: "Quiet hours",
-          body: ({ start, end }) =>
-            `From ${start} to ${end} messages arrive without sound, except in a chat where you wrote or pressed a button in the last 30 minutes. Nothing is held back.`,
+          body: ({ start, end, summaryWaits }) =>
+            `From ${start} to ${end} messages arrive without sound, except in a chat where you wrote or pressed a button in the last 30 minutes. ${summaryWaits ? "Only the morning summary waits until they end." : "Nothing is held back."}`,
           from: "From",
           to: "To",
           same: "The two times must differ.",

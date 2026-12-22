@@ -1032,7 +1032,7 @@ it("does not offer a token field when the current employee policy is off", async
         ],
       }),
   });
-  await screen.findByText("You turned Telegram off for Mira.");
+  await screen.findByText("Telegram is turned off for Mira.");
   expect(screen.queryByLabelText("Bot token")).toBeNull();
 });
 

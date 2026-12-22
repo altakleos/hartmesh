@@ -85,7 +85,7 @@ for (const width of [360, 1280])
     });
     await page.goto(TELEGRAM_PAGE);
     const row = telegramRow(page, `agent.${OWN}`);
-    await expect(row).toContainText("You turned Telegram off for Mira.");
+    await expect(row).toContainText("Telegram is turned off for Mira.");
     const change = row.getByRole("link", { name: "Change it" });
     await expectPressableTarget(change, width < 768 ? 44 : 36);
     await pressControl(page, change);
