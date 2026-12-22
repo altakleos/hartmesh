@@ -21,6 +21,7 @@ from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
 from deerflow.mcp.headers import apply_header_overrides, illegal_header_value_reason
 from deerflow.mcp.service_catalog import ServiceCatalog
 from deerflow.mcp.service_host_binding import connection_hosts, hosts_changed
+from deerflow.mcp.stateless_http import forms
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
 from deerflow.persistence.user.access import DisabledIdentityRow, issuer_key, local_account
 from deerflow.persistence.user.model import UserRow
@@ -475,6 +476,7 @@ async def probe_service_key(service_id, values):
     data = dict(connection_id=None, service_id=service_id, scope="company", owner_user_id=None, allowed_tools=None, label=entry.name + " (company)", unusable=None)
     definition = StoredConnectionDefinition(type="http", url=entry.mcp_url, personal_public_network=True, service_connection=data)
     definition.bind(store)
+    forms.forget({"url": entry.mcp_url})  # A check asks anew.
     try:
         async with asyncio.timeout(DISCOVERY_SECONDS):
             _, names = await _list_tools(definition, headers)
@@ -498,6 +500,7 @@ async def probe_connection(row_id, *, verification=False):
             if unusable not in (None, "needs-reconnect"):
                 raise ServiceConnectionUnavailable(unusable)
             definition = definition.model_copy(update={"enabled": True})
+            forms.forget({"url": definition.url})  # A check asks anew.
 
             async def discover(headers):
                 return await _list_tools(definition, headers)

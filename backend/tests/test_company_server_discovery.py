@@ -330,7 +330,7 @@ async def test_plain_http_response_is_reported_on_the_original_initialization_re
             monkeypatch.setattr(cache, "MAX_COMPANY_DISCOVERY_SECONDS", 2)
             result = await cache.get_company_server_tools("docs", expected_definition=save(), fresh=True)
             assert result.reason == "not-mcp"
-            assert requests == ["initialize"]
+            assert requests == ["server/discover", "initialize"]
         finally:
             server.shutdown()
             thread.join(3)

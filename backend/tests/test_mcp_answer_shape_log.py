@@ -12,6 +12,7 @@ addresses and keys the schema does not declare never appear.
 from __future__ import annotations
 
 import logging
+import re
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -29,8 +30,8 @@ from deerflow.mcp.tools import get_mcp_tools_by_server
 SECRETS = ("pat@example.com", "Draft of the quarterly numbers", "x7-amber-lantern", "dee@example.org", "1234567890", "stub-host")
 
 
-def _lines(caplog):
-    return [record.getMessage() for record in caplog.records if record.name == "deerflow.mcp.answer_shape"]
+def _lines(caplog, kind="answer"):
+    return [line for record in caplog.records if record.name == "deerflow.mcp.answer_shape" and (line := record.getMessage()).startswith(f"mcp {kind} ")]
 
 
 @pytest.mark.asyncio
@@ -86,6 +87,8 @@ async def test_a_structured_answer_logs_its_shape_and_none_of_its_values(caplog)
         stub.protocol_version = "2025-06-18"
         await _address_call(stub, {"result": {"resultType": "complete", "content": [{"type": "text", "text": "Draft of the quarterly numbers"}, {"type": "text", "text": "x"}], "structuredContent": structured}})
     listing, answer = _lines(caplog)
+    [asked] = _lines(caplog, "form")
+    assert re.fullmatch(r"mcp form server=address form=handshake reason=rpc:-32601 ms=\d+", asked)
     assert listing == "mcp answer server=address tool=tools/list protocol=2025-06-18 tools=1"
     assert answer == ("mcp answer server=address tool=echo protocol=2025-06-18 result_type=complete is_error=false content=text:2 structured={3 keys}")
     written = "\n".join(_lines(caplog))

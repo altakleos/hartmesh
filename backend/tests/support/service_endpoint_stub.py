@@ -237,6 +237,8 @@ class ServiceEndpointStub(EndpointStub):
             return Reply(401, headers={"WWW-Authenticate": f'Bearer resource_metadata="{self.lure}"'})
         if any(headers.get(field.header) != field.prefix + self.location for field in self.key_fields if not field.secret):
             return Reply(403)
+        if (reply := self._refused_form(headers, message)) is not None:
+            return Reply(*reply)
         method = message.get("method")
         if method == "tools/list":
             result = {"tools": [{"name": name, "description": name, "inputSchema": {"type": "object", "properties": {}}} for name in self.tools]}
