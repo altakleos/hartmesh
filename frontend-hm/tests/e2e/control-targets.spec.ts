@@ -6,6 +6,7 @@ import {
 } from "../e2e-real-backend/utils/compose-agents";
 import { exampleService } from "../fixtures/connection-catalogue";
 
+import { listPage } from "./utils/connections";
 import {
   chooseConversationAction,
   openConversationMenu,
@@ -375,25 +376,17 @@ for (const { width, touch, minimum } of [
             await checkSupportLink(link);
           }
           await services.click();
-          const catalogueSheet = page.getByRole("dialog", {
-            name: "Services",
-            exact: true,
-          });
-          const catalogueLink = catalogueSheet.getByRole("link", {
+          const catalogueLink = listPage(page).getByRole("link", {
             name: linkName,
           });
           await checkSupportLink(catalogueLink);
-          await catalogueSheet
-            .getByRole("button", { name: "Close", exact: true })
+          await page
+            .getByRole("button", { name: "Back to Settings", exact: true })
             .click();
           await page
             .getByRole("button", { name: "Add by address", exact: true })
             .click();
-          const addressSheet = page.getByRole("dialog", {
-            name: "Add by address",
-            exact: true,
-          });
-          const addressLink = addressSheet.getByRole("link", {
+          const addressLink = listPage(page).getByRole("link", {
             name: linkName,
           });
           await checkSupportLink(addressLink);

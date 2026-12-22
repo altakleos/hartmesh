@@ -11,7 +11,7 @@ import {
   withdrawn,
 } from "../fixtures/connection-rows";
 
-import { connections, CONNECTIONS } from "./utils/connections";
+import { connections, CONNECTIONS, listPage } from "./utils/connections";
 import {
   expectLowRow,
   lowRow,
@@ -49,11 +49,15 @@ async function open(page: Page, zh = false) {
   const entry = page.getByRole("button", { name, exact: true });
   await entry.scrollIntoViewIfNeeded();
   await pressControl(page, entry);
-  const list = page.getByRole("dialog", { name, exact: true });
+  const list = listPage(page);
   await expect(list.getByRole("listitem").first()).toBeVisible();
   await settled(list);
   return list;
 }
+
+/** The button in the title, at a desk and on a phone. */
+const back = (page: Page) =>
+  page.getByRole("button", { name: "Back to Settings", exact: true });
 
 const act = (within: Locator, name: string) =>
   within.getByRole("button", { name, exact: true });
@@ -222,8 +226,8 @@ for (const before of ["nothing", "a reload", "Back and Forward"])
       width: page.viewportSize()!.width,
       height: 480,
     });
-    let list = await open(page);
-    // Each leaves the browser with an entry of the list which shows no window.
+    const list = await open(page);
+    // Each shows the page again, from the address and from history.
     if (before !== "nothing") {
       if (before === "a reload") await page.reload();
       else {
@@ -231,12 +235,7 @@ for (const before of ["nothing", "a reload", "Back and Forward"])
         await expect(list).toHaveCount(0);
         await page.goForward();
       }
-      await expect(list).toHaveCount(0);
-      const name = "Company connections";
-      const entry = page.getByRole("button", { name, exact: true });
-      await entry.scrollIntoViewIfNeeded();
-      await pressControl(page, entry);
-      list = page.getByRole("dialog", { name, exact: true });
+      await expect(list.getByRole("listitem").first()).toBeVisible();
       await settled(list);
     }
     const details = act(list, "Details: Sample Zone");
@@ -246,6 +245,8 @@ for (const before of ["nothing", "a reload", "Back and Forward"])
       name: "Sample Zone",
       exact: true,
     });
+    // One window over the page, not a window over a window.
+    await expect(page.locator('[data-slot="dialog-content"]')).toHaveCount(2);
     await act(window, "Disconnect").scrollIntoViewIfNeeded();
     await pressControl(page, act(window, "Disconnect"));
     const question = page.getByRole("dialog", {
@@ -340,11 +341,13 @@ for (const [outcome, notice, link, leave] of [
       list.getByRole("status").filter({ hasText: notice }),
     ).toBeInViewport({ ratio: 1 });
     await expect(act(list, link)).toBeFocused();
-    await expect(page).toHaveURL(/settings=connections$/);
+    await expect(page).toHaveURL(
+      /settings=connections&connections_page=company$/,
+    );
     const asked = state.calls.length;
 
     if (leave === "Back") await page.goBack();
-    else await act(list, "Close").press("Enter");
+    else await back(page).press("Enter");
     await expect(list).toHaveCount(0);
     await expect(
       page.getByRole("heading", { name: "For the company" }),
@@ -382,25 +385,32 @@ test("@workspace-smoke a late outcome leaves an open set-up alone and stands on 
   const services = page.getByRole("button", { name: "Services", exact: true });
   await services.scrollIntoViewIfNeeded();
   await pressControl(page, services);
-  const list = page.getByRole("dialog", { name: "Services", exact: true });
+  const list = listPage(page);
+  await expect(list.getByRole("switch").first()).toBeVisible();
   await settled(list);
   await pressControl(page, act(list, "Change setup: Sample Mail"));
   const setup = page.getByRole("dialog", { name: /^Set up/ });
   const secret = setup.getByLabel("Client secret");
   await secret.fill("test-only");
   tell();
-  await expect(page).toHaveURL(/settings=connections$/);
+  await expect(page).toHaveURL(
+    /settings=connections&connections_page=services$/,
+  );
   await expect(secret).toHaveValue("test-only");
   await act(setup, "Cancel").press("Enter");
   await expect(setup).toHaveCount(0);
-  await act(list, "Close").press("Enter");
+  await back(page).press("Enter");
   await expect(list).toHaveCount(0);
   await expect(
     page.getByRole("status").filter({ hasText: "Sample Mail is connected." }),
   ).toBeVisible();
   await act(page.getByRole("dialog"), "Close").press("Enter");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page).toHaveURL(/\/workspace\/chats\/new$/);
+  // The entry under the page may still bear the sign-in's mark, which the
+  // product takes off in its own time.
+  await expect(page).toHaveURL(
+    /\/workspace\/chats\/new(\?connection_return=1)?$/,
+  );
 });
 
 test("@workspace-smoke a page loaded again after the return tells nothing twice", async ({
@@ -422,10 +432,14 @@ test("@workspace-smoke a page loaded again after the return tells nothing twice"
   await page.getByRole("link", { name: "Finish" }).click();
   await expect(act(list, "Details: Sample Mail")).toBeFocused();
   await page.reload();
+  // The page is shown again, without what was told before.
+  await expect(act(list, "Details: Sample Mail")).toBeVisible();
+  await expect(page.getByText("Sample Mail is connected.")).toHaveCount(0);
+  // Back leads to Connections, not to the service's site.
+  await page.goBack();
   await expect(
     page.getByRole("heading", { name: "For the company" }),
   ).toBeVisible();
-  await expect(page.getByText("Sample Mail is connected.")).toHaveCount(0);
   await expect(list).toHaveCount(0);
   await act(page.getByRole("dialog"), "Close").press("Enter");
   await expect(page.getByRole("dialog")).toHaveCount(0);

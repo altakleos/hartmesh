@@ -50,10 +50,8 @@ for (const [selection, scope] of journeys) {
     );
     await routeApproval(page, request, baseURL!);
     await page.goto("/workspace/chats/new?settings=connections");
-    const company = page.getByRole("dialog", {
-      name: "Company connections",
-      exact: true,
-    });
+    // The company's list is a page inside Settings.
+    const company = page.locator('[data-connections-page="company"]');
     const openService = (name: string) =>
       page.getByRole("button", { name, exact: true }).click();
     const actions = page.getByRole("dialog", {
@@ -91,7 +89,9 @@ for (const [selection, scope] of journeys) {
         .getByRole("button", { name: "Continue to " + profile.name })
         .click();
     }
-    // The company's list is open again, and says it itself.
+    // The company's page is shown again, and says it itself.
+    if (scope === "company")
+      await expect(page).toHaveURL(/[?&]connections_page=company(&|$)/);
     await expect(
       (scope === "company"
         ? company

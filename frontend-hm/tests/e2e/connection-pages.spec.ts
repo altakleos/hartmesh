@@ -1,0 +1,299 @@
+import { expect, test, type Page } from "@playwright/test";
+
+import {
+  adminService,
+  connection,
+  memberService,
+} from "../fixtures/connection-rows";
+
+import { connections, CONNECTIONS, listPage } from "./utils/connections";
+import { sideways } from "./utils/low-rows";
+import { pressControl } from "./utils/pressable-target";
+import {
+  openSettingsFromMenu,
+  openSettingsSection,
+} from "./utils/settings-menu";
+
+const PAGES = [
+  ["services", "Services", "服务"],
+  ["company", "Company connections", "公司连接"],
+  ["address", "Add by address", "按地址添加"],
+] as const;
+
+async function start(page: Page, zh = false) {
+  return connections(
+    page,
+    [adminService("sample-mail", 1, { company: connection() })],
+    { zh },
+  );
+}
+
+const row = (page: Page, name: string) =>
+  page.getByRole("button", { name, exact: true });
+const heading = (page: Page, name: string) =>
+  page.getByRole("heading", { name, exact: true });
+const back = (page: Page) =>
+  page.getByRole("button", {
+    name: /^(?:Back to Settings|返回设置)$/,
+  });
+
+test("@workspace-smoke Back, Escape and Forward take one step each", async ({
+  page,
+  isMobile,
+}) => {
+  await start(page);
+  await page.goto(CONNECTIONS);
+  for (const [id, name] of PAGES) {
+    for (const leave of [
+      () => back(page).press("Enter"),
+      () => page.keyboard.press("Escape"),
+      () => page.goBack(),
+    ]) {
+      await pressControl(page, row(page, name));
+      await expect(heading(page, name)).toBeFocused();
+      await expect(page).toHaveURL(new RegExp(`connections_page=${id}$`));
+      await leave();
+      await expect(listPage(page)).toHaveCount(0);
+      await expect(row(page, name)).toBeFocused();
+      await expect(page).toHaveURL(/settings=connections$/);
+    }
+    await page.goForward();
+    await expect(listPage(page)).toBeVisible();
+    await page.goBack();
+    await expect(listPage(page)).toHaveCount(0);
+  }
+  // From Connections as before: a phone has the sections in between.
+  await page.keyboard.press("Escape");
+  if (isMobile) await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+for (const [id, name, chinese] of PAGES)
+  test(`@workspace-smoke ${name} is shown again from its address and after a reload`, async ({
+    page,
+  }) => {
+    await start(page, true);
+    await page.goto(`${CONNECTIONS}&connections_page=${id}`);
+    await expect(listPage(page)).toBeVisible();
+    await expect(heading(page, chinese)).toBeFocused();
+    await page.reload();
+    await expect(listPage(page)).toBeVisible();
+    await expect(heading(page, chinese)).toBeFocused();
+    await back(page).press("Enter");
+    await expect(row(page, chinese)).toBeVisible();
+    await expect(page).toHaveURL(/settings=connections$/);
+  });
+
+for (const [width, height] of [
+  [320, 568],
+  [768, 1024],
+  [1280, 800],
+] as const)
+  test(`@workspace-smoke each page holds its title and large text at ${width} px`, async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile !== width < 768, "The other kind of screen");
+    await page.setViewportSize({ width, height });
+    await start(page);
+    for (const [id, name] of PAGES) {
+      await page.goto(`${CONNECTIONS}&connections_page=${id}`);
+      await expect(listPage(page)).toBeVisible();
+      await page.addStyleTag({ content: "html{font-size:200%!important}" });
+      const title = heading(page, name);
+      expect(
+        await title.evaluate(
+          (element) => element.scrollWidth - element.clientWidth,
+        ),
+      ).toBeLessThanOrEqual(1);
+      await expect(title).toBeInViewport({ ratio: 1 });
+      await expect(back(page)).toBeInViewport({ ratio: 1 });
+      await expect(row(page, "Close")).toBeInViewport({ ratio: 1 });
+      expect(await sideways(listPage(page))).toBeLessThanOrEqual(1);
+      // A word is broken only where no line of the title would hold it.
+      expect(
+        await title.evaluate((element) => {
+          const text = element.firstChild!;
+          const canvas = document.createElement("canvas").getContext("2d")!;
+          canvas.font = getComputedStyle(element).font;
+          return [...text.textContent!.matchAll(/\S+/g)]
+            .filter((word) => {
+              const range = document.createRange();
+              range.setStart(text, word.index);
+              range.setEnd(text, word.index + word[0].length);
+              return (
+                range.getClientRects().length > 1 &&
+                canvas.measureText(word[0]).width <= element.clientWidth
+              );
+            })
+            .map((word) => word[0]);
+        }),
+      ).toEqual([]);
+    }
+  });
+
+test("@workspace-smoke Back while the list still loads ends on the pressed row", async ({
+  page,
+}) => {
+  await start(page);
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/connections", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.goto(`${CONNECTIONS}&connections_page=company`);
+  await back(page).press("Enter");
+  await expect(listPage(page)).toHaveCount(0);
+  await expect(heading(page, "Connections")).toBeFocused();
+  answer();
+  await expect(row(page, "Company connections")).toBeFocused();
+});
+
+test("@workspace-smoke the focus stays on the section pressed to leave a page", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "The sections stand beside a page at a desk only");
+  await start(page);
+  await page.goto(CONNECTIONS);
+  await pressControl(page, row(page, "Services"));
+  const section = page
+    .getByRole("navigation", { name: "Sections of Settings" })
+    .getByRole("button", { name: "Connections" });
+  await section.press("Enter");
+  await expect(listPage(page)).toHaveCount(0);
+  await expect(row(page, "Services")).toBeVisible();
+  await expect(section).toBeFocused();
+});
+
+test("@workspace-smoke whoever loses the role on a page keeps the focus in Settings", async ({
+  page,
+  isMobile,
+}) => {
+  const state = await start(page);
+  await page.goto(CONNECTIONS);
+  await pressControl(page, row(page, "Company connections"));
+  await expect(listPage(page).getByRole("listitem").first()).toBeVisible();
+  state.view = { ...state.view, administrator: false, services: [] };
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(listPage(page)).toHaveCount(0);
+  await expect(
+    isMobile
+      ? heading(page, "Connections")
+      : page
+          .getByRole("navigation", { name: "Sections of Settings" })
+          .getByRole("button", { name: "Connections" }),
+  ).toBeFocused();
+});
+
+test("@workspace-smoke what came of an act is scrolled to above a long list", async ({
+  page,
+}) => {
+  const services = [
+    "sample-board",
+    "sample-calendar",
+    "sample-crm",
+    "sample-desk",
+    "sample-notes",
+    "sample-pay",
+  ].map((id) => adminService(id, 0));
+  const last = adminService("sample-reach", 1, {
+    name: "Sample Zone",
+    company: connection({ method: "key" }),
+  });
+  const state = await connections(page, [...services, last]);
+  state.onChange = async (route) => {
+    last.company = null;
+    await route.fulfill({ json: { revoked: null } });
+    return true;
+  };
+  await page.setViewportSize({
+    width: page.viewportSize()!.width,
+    height: 420,
+  });
+  await page.goto(`${CONNECTIONS}&connections_page=company`);
+  const details = row(page, "Details: Sample Zone");
+  await details.scrollIntoViewIfNeeded();
+  await pressControl(page, details);
+  await page
+    .getByRole("button", { name: "Disconnect", exact: true })
+    .press("Enter");
+  await page
+    .getByRole("dialog", { name: "Disconnect Sample Zone?" })
+    .getByRole("button", { name: "Disconnect" })
+    .press("Enter");
+  await expect(
+    listPage(page).getByRole("status").filter({ hasText: "Sample Zone" }),
+  ).toBeInViewport({ ratio: 1 });
+});
+
+for (const over of ["the page", "a window"])
+  test(`@workspace-smoke the account's role is taken away with ${over} open`, async ({
+    page,
+    isMobile,
+  }) => {
+    const state = await start(page);
+    await page.goto("/workspace/chats/new");
+    await openSettingsFromMenu(page);
+    await openSettingsSection(page, "Connections");
+    await pressControl(page, row(page, "Company connections"));
+    await expect(listPage(page).getByRole("listitem").first()).toBeVisible();
+    if (over === "a window") {
+      await pressControl(page, row(page, "Details: Sample Mail"));
+      await expect(
+        page.getByRole("dialog", { name: "Sample Mail", exact: true }),
+      ).toBeVisible();
+    }
+    const me = await page.evaluate(
+      async () => (await (await fetch("/api/v1/auth/me")).json()) as object,
+    );
+    state.view = {
+      ...state.view,
+      administrator: false,
+      services: [memberService("sample-mail")],
+    };
+    await page.route("**/api/v1/auth/me", (route) =>
+      route.fulfill({ json: { ...me, system_role: "user" } }),
+    );
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect(page).toHaveURL(/settings=connections$/);
+    await expect(listPage(page)).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    // One Back is one step: no entry of the page is left behind.
+    await page.goBack();
+    if (isMobile) {
+      await expect(
+        page.getByRole("navigation", { name: "Sections of Settings" }),
+      ).toBeVisible();
+      await expect(page).toHaveURL(/settings=list$/);
+      await page.goBack();
+    }
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+test("@workspace-smoke a double press on a section leaves a page once", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "The sections stand beside a page at a desk only");
+  await start(page);
+  await page.goto("/workspace/chats/new");
+  await openSettingsFromMenu(page);
+  await openSettingsSection(page, "Connections");
+  await pressControl(page, row(page, "Company connections"));
+  await expect(listPage(page)).toBeVisible();
+  const sections = page.getByRole("navigation", {
+    name: "Sections of Settings",
+  });
+  await sections.getByRole("button", { name: "Appearance" }).dblclick();
+  await expect(page).toHaveURL(/settings=appearance$/);
+  // Long enough for a second step back to have closed Settings.
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await expect(page).toHaveURL(/settings=appearance$/);
+});

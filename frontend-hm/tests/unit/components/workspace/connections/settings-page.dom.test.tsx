@@ -33,6 +33,8 @@ import {
   sampleCategories,
 } from "../../../../fixtures/connection-catalogue";
 
+import { leaveList, listPage } from "./support";
+
 const mock = rs.hoisted(() => ({
   id: "ana",
   role: "user",
@@ -525,11 +527,7 @@ describe("Connections settings", () => {
         screen.queryByRole("dialog", { name: /Connect.*for the company/ }),
       ).toBeNull(),
     );
-    fireEvent.click(
-      within(
-        screen.getByRole("dialog", { name: "Company connections" }),
-      ).getByRole("button", { name: "Close" }),
-    );
+    await leaveList();
     await openListRow("Services");
     fireEvent.click(screen.getByRole("switch"));
     expect(mock.switch).not.toHaveBeenCalled();
@@ -802,10 +800,7 @@ describe("catalogue-driven connection details", () => {
     mount();
     await openListRow("Services");
     const service = (
-      await within(screen.getByRole("dialog", { name: "Services" })).findByText(
-        "Sample Mail",
-        { exact: true },
-      )
+      await within(listPage()).findByText("Sample Mail", { exact: true })
     ).closest("li")!;
     fireEvent.click(
       within(service).getByRole("button", { name: "Set up: Sample Mail" }),
@@ -941,19 +936,18 @@ describe("catalogue-driven connection details", () => {
         screen.queryByRole("heading", { name: "Add a connection" }),
       ).toBeNull();
       await openListRow("Services");
-      const panel = screen.getByRole("dialog");
+      const panel = listPage();
       expect(panel.textContent).toContain(reference);
       expect(within(panel).queryByRole("switch")).toBeNull();
-      fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+      await leaveList();
       await openListRow("Company connections");
-      const company = screen.getByRole("dialog");
-      expect(company.textContent).toContain(
+      expect(listPage().textContent).toContain(
         "No service is available to connect.",
       );
-      fireEvent.click(within(company).getByRole("button", { name: "Close" }));
+      await leaveList();
       await openListRow("Add by address");
       expect(
-        within(screen.getByRole("dialog")).getByRole("heading", {
+        within(listPage()).getByRole("heading", {
           name: "Add by address",
           level: 3,
         }),

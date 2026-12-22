@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
 
 import {
+  backFromChatApp,
+  backToSettingsList,
+  closeSettingsLayers,
   getSettingsDialogSnapshot,
   leaveSettingsThen,
   openSettingsDialog,
+  pushSettingsLayer,
+  selectSettingsSection,
   setSettingsDialogOpen,
   subscribeSettingsDialog,
   syncSettingsLocation,
@@ -84,6 +89,40 @@ test("a wait to leave ends with the page", () => {
   window.dispatchEvent(new PopStateEvent("popstate"));
   expect(navigate).toHaveBeenCalledTimes(1);
   expect(go).toHaveBeenCalledTimes(2);
+});
+
+test("presses wait while history is on its way", () => {
+  const go = rs.spyOn(window.history, "go").mockImplementation(() => undefined);
+  openSettingsDialog("appearance");
+  setSettingsDialogOpen(false);
+  setSettingsDialogOpen(false);
+  backFromChatApp();
+  backToSettingsList();
+  selectSettingsSection("memory");
+  expect(go).toHaveBeenCalledTimes(1);
+  expect(getSettingsDialogSnapshot().section).toBe("appearance");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  selectSettingsSection("memory");
+  expect(getSettingsDialogSnapshot().section).toBe("memory");
+});
+
+test("closing windows during another move is done after it", () => {
+  const go = rs.spyOn(window.history, "go").mockImplementation(() => undefined);
+  openSettingsDialog("connections");
+  pushSettingsLayer("window");
+  const first = rs.fn();
+  const second = rs.fn();
+  closeSettingsLayers(first);
+  closeSettingsLayers(second);
+  expect(go).toHaveBeenCalledTimes(1);
+  // What the browser does when the move lands.
+  window.history.replaceState(
+    { workspaceSettings: { depth: 1, fromLink: false, layers: [] } },
+    "",
+  );
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  expect(first).toHaveBeenCalledTimes(1);
+  expect(second).toHaveBeenCalledTimes(1);
 });
 
 test.each([

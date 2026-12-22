@@ -10,6 +10,9 @@ import { mockLangGraphAPI } from "./mock-api";
 
 export const CONNECTIONS = "/workspace/chats/new?settings=connections";
 
+/** The open page of one of the company's lists, inside Settings. */
+export const listPage = (page: Page) => page.locator("[data-connections-page]");
+
 /** One installation whose administrator works in the lists of Connections. */
 export async function connections(
   page: Page,

@@ -7,6 +7,7 @@ import {
 } from "@playwright/test";
 
 import { companyApps } from "./utils/company-apps";
+import { listPage } from "./utils/connections";
 import { expectPressableTarget, pressControl } from "./utils/pressable-target";
 import { expectUncoveredFocus } from "./utils/uncovered-focus";
 import { expectWholeTitle } from "./utils/whole-title";
@@ -126,8 +127,7 @@ async function addressPage(
   return state;
 }
 
-const list = (page: Page) =>
-  page.getByRole("dialog", { name: /^(?:Add by address|按地址添加)$/ });
+const list = listPage;
 const row = (page: Page, name: string) =>
   list(page)
     .getByRole("listitem")

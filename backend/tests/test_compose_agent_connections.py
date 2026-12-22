@@ -113,7 +113,7 @@ def connect_from_browser(page, compose):
 
     page.goto(compose.url + "/workspace/chats/new?settings=tools", wait_until="domcontentloaded")
     page.get_by_role("button", name="Add by address", exact=True).click(timeout=30000)
-    address_sheet = page.get_by_role("dialog", name="Add by address", exact=True)
+    address_sheet = page.locator('[data-connections-page="address"]')
     address_sheet.get_by_role("button", name="Add connection", exact=True).click()
     dialog = page.get_by_role("dialog", name="Add connection", exact=True)
     dialog.get_by_label("Name", exact=True).fill("notices")

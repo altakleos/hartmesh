@@ -6,7 +6,7 @@ import {
   withdrawn,
 } from "../fixtures/connection-rows";
 
-import { connections, CONNECTIONS } from "./utils/connections";
+import { connections, CONNECTIONS, listPage } from "./utils/connections";
 import {
   expectLowRow,
   lowRow,
@@ -53,7 +53,7 @@ async function open(page: Page, zh = false) {
   const entry = page.getByRole("button", { name, exact: true });
   await entry.scrollIntoViewIfNeeded();
   await pressControl(page, entry);
-  const list = page.getByRole("dialog", { name, exact: true });
+  const list = listPage(page);
   await expect(list.getByRole("switch").first()).toBeVisible();
   await settled(list);
   return list;

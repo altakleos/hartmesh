@@ -54,7 +54,7 @@ import {
   withdrawn,
 } from "../../../../fixtures/connection-rows";
 
-import { mount, openList, readRow } from "./support";
+import { leaveList, mount, openList, pageTitle, readRow } from "./support";
 
 const OFFICE = "office@example.test";
 
@@ -98,7 +98,7 @@ for (const zh of [false, true]) {
 
   async function list(rows: ServiceView[], changes: Partial<Connections> = {}) {
     mock.load.mockResolvedValue(answer(rows, changes));
-    await mount(<ConnectionsSettingsPage />, zh);
+    await mount(<ConnectionsSettingsPage title={pageTitle} />, zh);
     return openList(title);
   }
   async function open(row: ServiceView, changes: Partial<Connections> = {}) {
@@ -150,7 +150,7 @@ for (const zh of [false, true]) {
             withCompany("sample-pay", pay ?? null),
           ]),
         );
-        await mount(<ConnectionsSettingsPage />, zh);
+        await mount(<ConnectionsSettingsPage title={pageTitle} />, zh);
         const entry = await screen.findByRole("button", { name: title });
         const said = document.getElementById(
           entry.getAttribute("aria-describedby")!,
@@ -351,7 +351,7 @@ for (const zh of [false, true]) {
         expect(held.getAttribute("aria-disabled")).toBe("true");
         fireEvent.click(held);
       }
-      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+      expect(screen.queryByRole("dialog")).toBeNull();
       press(panel, enterKey()[1]!);
       await screen.findByRole("dialog", {
         name: say(
@@ -685,7 +685,7 @@ for (const zh of [false, true]) {
             note,
         );
         expect(done.closest('[role="status"]')).not.toBeNull();
-        expect(screen.getAllByRole("dialog")).toEqual([panel]);
+        expect(screen.queryAllByRole("dialog")).toEqual([]);
         const again =
           row.offered.company === "key" ? enterKey(row.name)[1]! : connect[1]!;
         await waitFor(() =>
@@ -811,7 +811,7 @@ for (const zh of [false, true]) {
 
 async function openMail(row: ServiceView) {
   mock.load.mockResolvedValue(answer([row]));
-  await mount(<ConnectionsSettingsPage />);
+  await mount(<ConnectionsSettingsPage title={pageTitle} />);
   const panel = await openList("Company connections");
   fireEvent.click(
     within(panel).getByRole("button", { name: "Details: Sample Mail" }),
@@ -865,11 +865,7 @@ it.each([
       within(question).getByRole("button", { name: "Disconnect" }),
     );
     await within(panel).findByText(/^Sample Mail is disconnected\./);
-    await waitFor(() =>
-      expect(document.activeElement).toBe(
-        within(panel).getByRole("heading", { name: "Company connections" }),
-      ),
-    );
+    await waitFor(() => expect(document.activeElement).toBe(pageTitle.current));
   },
 );
 
@@ -884,7 +880,7 @@ it("closes the question where somebody else disconnected first, and says so in t
   await within(panel).findByText(
     "There is no Sample Mail connection to change. The page now shows the current state.",
   );
-  expect(screen.getAllByRole("dialog")).toEqual([panel]);
+  expect(screen.queryAllByRole("dialog")).toEqual([]);
   await waitFor(() =>
     expect(document.activeElement).toBe(
       within(panel).getByRole("button", {
@@ -906,7 +902,7 @@ it("says no failure where only the answer to a disconnect was lost", async () =>
     "There is no Sample Mail connection to change. The page now shows the current state.",
   );
   expect(screen.queryByText(/nothing was changed/)).toBeNull();
-  expect(screen.getAllByRole("dialog")).toEqual([panel]);
+  expect(screen.queryAllByRole("dialog")).toEqual([]);
 });
 
 it("closes the windows of a withdrawn service that has left the list", async () => {
@@ -925,17 +921,13 @@ it("closes the windows of a withdrawn service that has left the list", async () 
     "There is no Sample Mail connection to change. The page now shows the current state.",
   );
   expect(screen.queryByText(/nothing was changed/)).toBeNull();
-  expect(screen.getAllByRole("dialog")).toEqual([panel]);
-  await waitFor(() =>
-    expect(document.activeElement).toBe(
-      within(panel).getByRole("heading", { name: "Company connections" }),
-    ),
-  );
+  expect(screen.queryAllByRole("dialog")).toEqual([]);
+  await waitFor(() => expect(document.activeElement).toBe(pageTitle.current));
 });
 
 it("says that a key was saved where only the answer to it was lost", async () => {
   mock.load.mockResolvedValue(answer([withCompany("sample-pay", null)]));
-  await mount(<ConnectionsSettingsPage />);
+  await mount(<ConnectionsSettingsPage title={pageTitle} />);
   const panel = await openList("Company connections");
   fireEvent.click(
     within(panel).getByRole("button", { name: "Enter key: Sample Pay" }),
@@ -951,7 +943,7 @@ it("says that a key was saved where only the answer to it was lost", async () =>
   fireEvent.click(within(form).getByRole("button", { name: "Save and check" }));
   await within(panel).findByText("Sample Pay is connected.");
   expect(screen.queryByText(/nothing was changed/)).toBeNull();
-  expect(screen.getAllByRole("dialog")).toEqual([panel]);
+  expect(screen.queryAllByRole("dialog")).toEqual([]);
   expect(readRow(panel, "Sample Pay").state).toBe("Connected");
 });
 
@@ -964,7 +956,7 @@ it.each<[string, "needs-reconnect" | "connected"]>([
     state_reason: "key-refused",
   });
   mock.load.mockResolvedValue(answer([withCompany("sample-pay", refused)]));
-  await mount(<ConnectionsSettingsPage />);
+  await mount(<ConnectionsSettingsPage title={pageTitle} />);
   const panel = await openList("Company connections");
   fireEvent.click(
     within(panel).getByRole("button", { name: "Details: Sample Pay" }),
@@ -984,7 +976,7 @@ it.each<[string, "needs-reconnect" | "connected"]>([
   fireEvent.click(within(form).getByRole("button", { name: "Save and check" }));
   if (state === "connected") {
     await within(panel).findByText("Sample Pay is connected.");
-    await waitFor(() => expect(screen.getAllByRole("dialog")).toEqual([panel]));
+    await waitFor(() => expect(screen.queryAllByRole("dialog")).toEqual([]));
     expect(screen.queryByText(/nothing was changed/)).toBeNull();
   } else {
     await within(form).findByRole("alert");
@@ -1019,7 +1011,7 @@ describe.each<[string, () => Promise<never>]>([
       within(question).getByRole("button", { name: "Disconnect" }),
     );
     await within(panel).findByText("Sample Mail is disconnected.");
-    expect(screen.getAllByRole("dialog")).toEqual([panel]);
+    expect(screen.queryAllByRole("dialog")).toEqual([]);
     const link = within(panel).getByRole("button", {
       name: "Connect for the company: Sample Mail",
     });
@@ -1031,7 +1023,7 @@ describe.each<[string, () => Promise<never>]>([
     mock.load.mockResolvedValue(
       answer([adminService("sample-mail", 1, { personal: connection() })]),
     );
-    await mount(<ConnectionsSettingsPage />);
+    await mount(<ConnectionsSettingsPage title={pageTitle} />);
     fireEvent.click(await screen.findByRole("button", { name: "Sample Mail" }));
     const window = await screen.findByRole("dialog", { name: "Sample Mail" });
     fireEvent.click(within(window).getByRole("button", { name: "Disconnect" }));
@@ -1052,7 +1044,7 @@ describe.each<[string, () => Promise<never>]>([
 
   it("shows a connected service after its key was saved", async () => {
     mock.load.mockResolvedValue(answer([withCompany("sample-pay", null)]));
-    await mount(<ConnectionsSettingsPage />);
+    await mount(<ConnectionsSettingsPage title={pageTitle} />);
     const panel = await openList("Company connections");
     fireEvent.click(
       within(panel).getByRole("button", { name: "Enter key: Sample Pay" }),
@@ -1076,7 +1068,7 @@ describe.each<[string, () => Promise<never>]>([
     mock.load.mockResolvedValue(
       answer([withCompany("sample-mail", connection())]),
     );
-    await mount(<ConnectionsSettingsPage />);
+    await mount(<ConnectionsSettingsPage title={pageTitle} />);
     const panel = await openList("Company connections");
     fireEvent.click(
       within(panel).getByRole("button", { name: "Details: Sample Mail" }),
@@ -1092,7 +1084,7 @@ describe.each<[string, () => Promise<never>]>([
 
   it("asks for a new key where a check found the key refused", async () => {
     mock.load.mockResolvedValue(answer([withCompany("sample-pay", byKey())]));
-    await mount(<ConnectionsSettingsPage />);
+    await mount(<ConnectionsSettingsPage title={pageTitle} />);
     const panel = await openList("Company connections");
     fireEvent.click(
       within(panel).getByRole("button", { name: "Details: Sample Pay" }),
@@ -1110,7 +1102,7 @@ describe.each<[string, () => Promise<never>]>([
 
   it("lets go of the question after a refused sign-in", async () => {
     mock.load.mockResolvedValue(answer([withCompany("sample-mail", null)]));
-    await mount(<ConnectionsSettingsPage />);
+    await mount(<ConnectionsSettingsPage title={pageTitle} />);
     const panel = await openList("Company connections");
     fireEvent.click(
       within(panel).getByRole("button", {
@@ -1134,7 +1126,7 @@ describe.each<[string, () => Promise<never>]>([
     expect(cancel.disabled).toBe(false);
     fireEvent.click(cancel);
     await waitFor(() => expect(question.isConnected).toBe(false));
-    expect(screen.getAllByRole("dialog")).toEqual([panel]);
+    expect(screen.queryAllByRole("dialog")).toEqual([]);
   });
 });
 
@@ -1145,7 +1137,7 @@ it.each([
   mock.load.mockResolvedValue(
     answer([withCompany("sample-mail", connection())]),
   );
-  const client = await mount(<ConnectionsSettingsPage />);
+  const client = await mount(<ConnectionsSettingsPage title={pageTitle} />);
   const panel = await openList("Company connections");
   if (inside) {
     fireEvent.click(
@@ -1184,7 +1176,7 @@ it("drops a list's notice at the next act, and when the list is closed", async (
   fireEvent.click(within(asked).getByRole("button", { name: "Disconnect" }));
   await within(panel).findByText("Sample Mail is disconnected.");
   await waitFor(() => expect(again.isConnected).toBe(false));
-  fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+  await leaveList();
   await waitFor(() => expect(panel.isConnected).toBe(false));
   expect(screen.queryByText("Sample Mail is disconnected.")).toBeNull();
   const reopened = await openList("Company connections");
@@ -1195,7 +1187,7 @@ it("drops a list's notice at the next act, and when the list is closed", async (
 
 it("shows a refused key in the key's window", async () => {
   mock.load.mockResolvedValue(answer([withCompany("sample-pay", null)]));
-  await mount(<ConnectionsSettingsPage />);
+  await mount(<ConnectionsSettingsPage title={pageTitle} />);
   const panel = await openList("Company connections");
   fireEvent.click(
     within(panel).getByRole("button", { name: "Enter key: Sample Pay" }),
@@ -1242,7 +1234,7 @@ describe("which account a person's own connection has", () => {
         adminService("sample-mail", 1, { personal: connection(changes) }),
       ]),
     );
-    await mount(<ConnectionsSettingsPage />, zh);
+    await mount(<ConnectionsSettingsPage title={pageTitle} />, zh);
     const row = await screen.findByRole("button", { name: "Sample Mail" });
     expect(row.textContent).toBe("Sample Mail" + line);
     fireEvent.click(row);

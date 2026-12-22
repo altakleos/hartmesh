@@ -269,11 +269,9 @@ for (const surface of [
     if (surface.tab) {
       await page.getByRole("tab", { name: surface.tab, exact: true }).click();
     }
-    const area = surface.open
-      ? page.getByRole("dialog", { name: surface.open, exact: true })
-      : surface.path.includes("?settings=")
-        ? page.getByRole("dialog")
-        : page;
+    const area = surface.path.includes("?settings=")
+      ? page.getByRole("dialog")
+      : page;
     const link = area.getByRole("link", { name: supportName, exact: true });
     await expect(link).toBeVisible();
     await expect(link).toHaveAttribute("href", supportURL);

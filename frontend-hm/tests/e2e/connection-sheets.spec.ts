@@ -10,6 +10,7 @@ import {
   sampleCategories,
 } from "../fixtures/connection-catalogue";
 
+import { listPage } from "./utils/connections";
 import { mockLangGraphAPI } from "./utils/mock-api";
 
 const settingsPath = "/workspace/chats/new?settings=connections";
@@ -304,10 +305,7 @@ test("company sign-in leaves both Settings panels before opening the service @ph
   await page
     .getByRole("button", { name: "Company connections", exact: true })
     .click();
-  const company = page.getByRole("dialog", {
-    name: "Company connections",
-    exact: true,
-  });
+  const company = listPage(page);
   await company
     .getByRole("listitem")
     .filter({ has: page.getByText("Sample Board", { exact: true }) })
@@ -323,13 +321,14 @@ test("company sign-in leaves both Settings panels before opening the service @ph
   expect(calls.at(-1)).toEqual({
     path: "/api/connections/sample-board/sign-in",
     method: "POST",
-    body: { scope: "company", return_to: settingsPath },
+    body: {
+      scope: "company",
+      return_to: `${settingsPath}&connections_page=company`,
+    },
   });
+  // Back from the service's site shows the page that was left.
   await page.goBack();
-  await expect(
-    page.getByRole("heading", { name: "For the company" }),
-  ).toBeVisible();
-  await expect(company).toHaveCount(0);
+  await expect(company.getByRole("listitem").first()).toBeVisible();
 });
 
 test("check feedback and disconnect move the service back to the available list @phone", async ({
@@ -416,8 +415,7 @@ test("where a vendor keeps what a person always allows, the own window, its disc
     ["Sample Board", true],
     ["Sample Desk", false],
   ] as const) {
-    await page
-      .getByRole("dialog", { name: "Company connections", exact: true })
+    await listPage(page)
       .getByRole("listitem")
       .filter({ has: page.getByText(service, { exact: true }) })
       .getByRole("button", {
@@ -532,7 +530,7 @@ test("an administrator opens three panels and switches a service after confirmat
   const opener = page.getByRole("button", { name: "Services", exact: true });
   await expect(opener).toContainText("7 of 8 switched on");
   await opener.click();
-  const panel = page.getByRole("dialog", { name: "Services", exact: true });
+  const panel = listPage(page);
   const toggle = panel.getByRole("switch", {
     name: "Switch Sample Board on for the company",
   });
@@ -560,10 +558,7 @@ test("an administrator opens three panels and switches a service after confirmat
   await page
     .getByRole("button", { name: "Company connections", exact: true })
     .click();
-  const company = page.getByRole("dialog", {
-    name: "Company connections",
-    exact: true,
-  });
+  const company = listPage(page);
   await expect(
     company.getByText("Not connected", { exact: true }).first(),
   ).toBeVisible();
@@ -576,8 +571,9 @@ test("an administrator opens three panels and switches a service after confirmat
     .getByRole("button", { name: "Add by address", exact: true })
     .click();
   await expect(
-    page.getByRole("dialog", { name: "Add by address", exact: true }),
-  ).toContainText("Add by address");
+    page.getByRole("heading", { name: "Add by address", exact: true }),
+  ).toBeVisible();
+  await expect(listPage(page)).toContainText("Add connection");
 });
 
 for (const width of [320, 360, 375, 768, 1280]) {
@@ -660,7 +656,7 @@ test("a catalogue setup guide keeps its link and return address in the supplied 
   await start(page, { admin: true, services: [mail, calendar] });
   await page.goto(settingsPath);
   await page.getByRole("button", { name: "Services", exact: true }).click();
-  const servicesPanel = page.getByRole("dialog", { name: "Services" });
+  const servicesPanel = listPage(page);
   await servicesPanel
     .getByRole("listitem")
     .filter({ has: page.getByText(mail.name, { exact: true }) })
@@ -735,8 +731,7 @@ for (const guideLength of [0, 3, 7]) {
         await page
           .getByRole("button", { name: "Services", exact: true })
           .click();
-        await page
-          .getByRole("dialog", { name: "Services" })
+        await listPage(page)
           .getByRole("listitem")
           .filter({ has: page.getByText(mail.name, { exact: true }) })
           .getByRole("button", { name: "Set up" })
@@ -845,8 +840,7 @@ test("a long text-only confirmation can be scrolled by keyboard @phone", async (
   await page
     .getByRole("button", { name: "Company connections", exact: true })
     .click();
-  await page
-    .getByRole("dialog", { name: "Company connections", exact: true })
+  await listPage(page)
     .getByRole("button", { name: "Details: Sample Calendar", exact: true })
     .click();
   await page
