@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useRef } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useSlow } from "@/core/ai-models/hooks";
@@ -98,6 +99,24 @@ export function useSearchCopy() {
     const about = [...new Set([issue, chosen])];
     return { chosen, issue, about, sentence, when: since(issue.since) };
   }
+  /** What a check tells that leaves the warning as it is. */
+  const still = (at = new Date()) => {
+    const time = clock(at);
+    const n = words.notices;
+    return {
+      refused: fill(n.stillRefused, { time }),
+      at_limit: fill(n.stillLimit, { time }),
+      needs_replacing: fill(n.stillBroken, { time }),
+      not_answering: fill(n.stillSilent, { time }),
+    };
+  };
+  const answers = [
+    // A time with many digits takes the most room.
+    ...Object.values(still(new Date(2026, 0, 1, 22, 58))),
+    words.acts.slow,
+    words.notices.failed,
+    copy.too_many,
+  ];
   return {
     locale,
     providerName,
@@ -109,9 +128,10 @@ export function useSearchCopy() {
     name,
     source,
     status,
+    still,
+    answers,
     title,
     history,
-    clock,
     product: t.pages.appName,
   };
 }
@@ -157,25 +177,58 @@ export function useSearchLead() {
   };
 }
 
+/** Takes the room of the largest of `texts`, so that none of them moves it. */
+function Room({
+  texts,
+  children,
+}: React.PropsWithChildren<{ texts: string[] }>) {
+  return (
+    <span className="grid whitespace-pre-line *:col-start-1 *:row-start-1">
+      {[...new Set(texts)].map((text) => (
+        <span
+          key={text}
+          aria-hidden
+          data-room={text}
+          className="invisible before:content-[attr(data-room)]"
+        />
+      ))}
+      <span>{children}</span>
+    </span>
+  );
+}
+
 export function SearchNotice({
   data,
   add,
   replace,
   check,
   busy,
+  waiting,
   checking,
-  feedback,
+  outcome,
+  failure,
 }: {
   data: Searches;
   add: () => void;
   replace: () => void;
-  check: (rows: SearchRow[]) => void;
+  check: (rows: SearchRow[], button: HTMLElement) => void;
   busy: boolean;
+  waiting: boolean;
   checking: boolean;
-  feedback: React.ReactNode;
+  outcome: string;
+  failure: string;
 }) {
-  const { providerName, provider, supportURL, words, copy, status, company } =
-    useSearchCopy();
+  const {
+    providerName,
+    provider,
+    supportURL,
+    words,
+    copy,
+    status,
+    answers,
+    company,
+  } = useSearchCopy();
+  const room = useRef<HTMLDivElement>(null);
   const { sentence, issue, about, chosen, when } = status(data);
   if (!sentence) return null;
   const restricted = data.provider_keeps_keys || !!data.problem;
@@ -205,10 +258,20 @@ export function SearchNotice({
             : null;
   return (
     <Notice title={sentence}>
-      <p>
-        {when} {hint}
-      </p>
-      <div className="flex flex-wrap gap-2 [&_button]:px-2">
+      {hint && <p>{hint}</p>}
+      <div ref={room}>
+        <Room texts={[when, ...answers]}>
+          {!outcome && !failure && when}
+          <span role="status">{outcome}</span>
+          {failure && (
+            <span role="alert" className="text-bad">
+              {failure}
+            </span>
+          )}
+        </Room>
+      </div>
+      {/* Where they wrap, the last one stays next to its answer. */}
+      <div className="flex flex-wrap-reverse gap-2 [&_button]:px-2">
         {spare && (
           <Button type="button" onClick={add} disabled={busy}>
             {copy.add}
@@ -229,13 +292,19 @@ export function SearchNotice({
         <Button
           type="button"
           variant="outline"
-          aria-disabled={busy}
-          onClick={() => check(about)}
+          aria-disabled={waiting}
+          onClick={({ currentTarget }) => {
+            if (waiting) return;
+            // Only at the edge of the screen: the answer must be in sight.
+            room.current?.scrollIntoView({ block: "nearest" });
+            check(about, currentTarget);
+          }}
         >
-          {checking ? company.checking : notices.check}
+          <Room texts={[company.checking, notices.check]}>
+            {checking ? company.checking : notices.check}
+          </Room>
         </Button>
       </div>
-      {feedback}
     </Notice>
   );
 }
