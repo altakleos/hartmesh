@@ -657,9 +657,10 @@ for (const zh of [false, true]) {
         name: say("Connect my account", "连接我的账号"),
       });
       fireEvent.click(connect);
-      await screen.findByRole("button", {
-        name: say("Connect Slack", "连接 Slack"),
-      });
+      await waitFor(() =>
+        expect(place.calls).toContain("POST /api/channels/slack/connect"),
+      );
+      expect(window.location.search).toContain("slack%2Fconnect");
       closeChannels();
       place.accounts = [account()];
       openChannels("company/slack/ready", { zh });

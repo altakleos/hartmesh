@@ -77,6 +77,7 @@ export function useSettingsChannels(onPage: boolean, app?: string) {
   const local = !installed && !app && (telegram.known || catalog.enabled);
   let shared =
     (pendingList && !local) ||
+    catalog.notSetUp ||
     providers.some(
       (item) =>
         item.provider !== "telegram" &&
@@ -182,6 +183,7 @@ export function useSettingsChannels(onPage: boolean, app?: string) {
     shared,
     telegramEnabled: telegram.enabled,
     pendingList,
+    notSetUp: catalog.notSetUp,
     telegramKnown,
     telegramOnly,
     groups,

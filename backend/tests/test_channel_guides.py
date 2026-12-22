@@ -264,7 +264,11 @@ def test_routes(tmp_path, monkeypatch):
 
     keys = {"values": {"bot_token": "bb-made-up", "app_token": "aa-made-up"}}
     try:
+        with client(_non_admin_user) as c:
+            # A person is not told of an app without keys, only that there is one.
+            assert c.get("/api/channels/providers").json() == {"enabled": True, "providers": [], "not_set_up": True}
         with client(_user) as c:
+            assert "not_set_up" not in c.get("/api/channels/providers").json()
             # Before any keys the bot goes by the product's name; nothing is learned.
             before = row(c)
             assert before["guide"]["intro"]["en"] == "Give **Sample Product** two keys of Slack from Sample Product."
@@ -287,6 +291,7 @@ def test_routes(tmp_path, monkeypatch):
             channel.link_values["app_id"] = "A3"
             assert row(c)["open"] == "https://chat.example.com/go?app=A3&team=T1&bot=U2"
             assert "guide" not in row(c)
+            assert "not_set_up" not in c.get("/api/channels/providers").json()
             with monkeypatch.context() as faulty:
                 # A guide is rendered only for who receives it.
                 faulty.setattr("deerflow.config.channel_guide.AppGuide.render", MagicMock(side_effect=ValueError))
