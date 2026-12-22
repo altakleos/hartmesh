@@ -372,7 +372,7 @@ async def test_init_engine_sqlite_omits_postgres_kwargs_and_keeps_wal_listener(t
         try:
             await engine_mod.init_engine(backend="sqlite", url=url, echo=True, sqlite_dir=str(tmp_path))
 
-            create_engine.assert_called_once_with(url, echo=True, json_serializer=engine_mod._json_serializer, hide_parameters=True)
+            create_engine.assert_called_once_with(url, echo=True, json_serializer=engine_mod._json_serializer, connect_args=engine_mod.SQLITE_CONNECT_ARGS, hide_parameters=True)
 
             cursor = MagicMock()
             dbapi_connection = MagicMock()

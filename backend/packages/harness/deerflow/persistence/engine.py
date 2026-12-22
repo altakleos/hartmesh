@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
@@ -23,6 +24,24 @@ from deerflow.utils.file_io import await_drained
 # pool_pre_ping. The command timeout bounds stalled ORM queries independently.
 POSTGRES_POOL_RECYCLE_SECONDS = 300
 POSTGRES_COMMAND_TIMEOUT_SECONDS = 30
+
+
+class _SqliteConnection(sqlite3.Connection):
+    """Ends its transaction before it closes.
+
+    SQLite keeps a closed connection and its write lock while a statement on it
+    is unfinished, and a cancelled call leaves one in its traceback. Without
+    the rollback every writer would wait until Python collects it.
+    """
+
+    def close(self) -> None:
+        try:
+            self.rollback()
+        finally:
+            super().close()
+
+
+SQLITE_CONNECT_ARGS = {"factory": _SqliteConnection}
 
 
 def _json_serializer(obj: object) -> str:
@@ -235,7 +254,7 @@ async def init_engine(
             await asyncio.to_thread(os.makedirs, sqlite_dir or ".", exist_ok=True)
         # A failed statement's values would reach the log with its error: a
         # person's words and ids, in any table.
-        _engine = create_async_engine(url, echo=echo, json_serializer=_json_serializer, hide_parameters=True)
+        _engine = create_async_engine(url, echo=echo, json_serializer=_json_serializer, connect_args=SQLITE_CONNECT_ARGS, hide_parameters=True)
 
         # Enable WAL on every new connection. SQLite PRAGMA settings are
         # per-connection, so we wire the listener instead of running PRAGMA
