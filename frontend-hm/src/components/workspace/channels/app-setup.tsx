@@ -23,7 +23,7 @@ import {
   useSavingApps,
   withDeadline,
 } from "@/core/channels/hooks";
-import { isOn } from "@/core/channels/provider-state";
+import { isOn, providerUsesWechatQr } from "@/core/channels/provider-state";
 import type {
   ChannelGuideStep,
   ChannelProvider,
@@ -506,7 +506,7 @@ export function AppSetup({
           )}
         </p>
       )}
-      {p.provider === "wechat" && <Pair />}
+      {providerUsesWechatQr(p) && <Pair />}
       <p role="status" className="sr-only">
         {busy ? waiting : ""}
       </p>

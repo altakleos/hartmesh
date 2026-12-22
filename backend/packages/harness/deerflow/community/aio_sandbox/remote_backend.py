@@ -17,12 +17,15 @@ Architecture:
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import posixpath
 import re
 from collections.abc import Mapping
 from pathlib import PurePosixPath
+from urllib.parse import unquote, urlsplit
 
+import httpx
 import requests
 
 from deerflow.community.provider_credentials import redact_secret
@@ -37,14 +40,18 @@ from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.skills.storage import user_should_see_legacy_skills
 from deerflow.utils.thread_id import thread_storage_name
 
-from .backend import SandboxBackend, SandboxCreationError
-from .sandbox_info import SandboxInfo
+from .backend import DestroyOutcome, SandboxBackend, SandboxCreationError
+from .sandbox_info import PROVENANCE_CREATED, PROVENANCE_REDISCOVERED, SandboxInfo
 
 logger = logging.getLogger(__name__)
 
 
 class RemoteSandboxIncarnationGone(RuntimeError):
     """The provisioner confirms that the observed Pod is no longer current."""
+
+
+class RemoteSandboxRuntimeEnded(RuntimeError):
+    """The attested Pod still exists but can never serve again."""
 
 
 _LARK_CLI_RUNTIME_CONTAINER_PATH = "/mnt/integrations/lark-cli/runtime"
@@ -79,6 +86,68 @@ PROVISIONER_OWNED_ENVIRONMENT_KEYS = frozenset({"AIO_BASH_MAX_SESSIONS", "MAX_SH
 _PROVISIONER_ENVIRONMENT_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 _PROVISIONER_MAX_ENVIRONMENT_ENTRIES = 32
 _PROVISIONER_MAX_ENVIRONMENT_VALUE_CHARS = 1024
+
+
+def _is_usable_sandbox_url(url: str) -> bool:
+    """Validate a base URL with both readiness clients before sending a probe."""
+    if not isinstance(url, str) or not url or url != url.strip():
+        return False
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port  # Validates the digits and the 0-65535 range.
+    except ValueError:
+        return False
+    hostname = parsed.hostname
+    if parsed.scheme not in ("http", "https") or not hostname:
+        return False
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in hostname):
+        return False
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        return False
+    if port == 0 or parsed.username is not None or parsed.query or parsed.fragment or "\\" in url or parsed.netloc.endswith(":"):
+        return False
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        if re.fullmatch(r"[0-9.]+", hostname):
+            return False
+        try:
+            # urllib3 validates the host labels with the "idna" codec only when
+            # it opens the connection, after requests' prepare step. Empty or
+            # over-long labels raise LocationParseError there, which is not a
+            # RequestException and would escape the sync readiness loop.
+            # Percent-encoded dots are decoded first so they cannot hide an
+            # empty label from the check.
+            unquote(hostname).encode("idna")
+        except UnicodeError:
+            return False
+    probe_url = f"{url}/v1/sandbox"
+    try:
+        httpx.Request("GET", probe_url)
+    except (httpx.InvalidURL, UnicodeError, ValueError):
+        return False
+    try:
+        # The sync probe uses requests, whose host parsing is stricter for
+        # some forms (for example a leading-dot label). Reject those here
+        # rather than stall the readiness budget on an unusable URL.
+        requests.Request("GET", probe_url).prepare()
+    except (requests.RequestException, UnicodeError, ValueError):
+        return False
+    return True
+
+
+def _pod_uid(value: object) -> str | None:
+    return value if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9._-]+", value) else None
+
+
+def _running(payload: dict) -> bool:
+    return payload.get("status") == "Running" and payload.get("sandbox_crash_looping", False) is False
+
+
+def _ended(payload: dict) -> bool:
+    """A final phase or a crash loop, unlike a Pod that is still starting or stopping."""
+    phase = payload.get("status")
+    return phase in ("Failed", "Succeeded") or (phase == "Running" and payload.get("sandbox_crash_looping") is True)
 
 
 def operator_provisioner_environment(environment: Mapping[str, str] | None) -> dict[str, str]:
@@ -259,7 +328,7 @@ class RemoteSandboxBackend(SandboxBackend):
         reported = payload.get("max_shell_sessions", _AIO_DEFAULT_MAX_SHELL_SESSIONS)
         try:
             return int(reported) < self._required_shell_sessions
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return True
 
     def _requires_bash_capacity_replacement(self, payload: dict) -> bool:
@@ -280,7 +349,9 @@ class RemoteSandboxBackend(SandboxBackend):
         return SandboxInfo(
             sandbox_id=sandbox_id,
             sandbox_url=payload["sandbox_url"],
-            container_id=generation if isinstance(generation, str) and generation else None,
+            container_id=_pod_uid(generation),
+            runtime_running=_running(payload),
+            runtime_ended=_ended(payload),
             lark_cli_broker=broker if isinstance(broker, bool) else None,
             thread_data_directory=directory if isinstance(directory, str) else None,
             thread_data_user_id=directory_owner if isinstance(directory_owner, str) else None,
@@ -305,11 +376,16 @@ class RemoteSandboxBackend(SandboxBackend):
             observed is None
             or not info.container_id
             or observed.container_id != info.container_id
+            or observed.sandbox_url != info.sandbox_url
             or not observed.thread_storage_root_qualified
             or observed.thread_data_directory != expected
             or observed.thread_data_user_id not in (None, user_id)
         ):
             raise RuntimeError("Provisioner could not attest the expected sandbox thread storage layout; check its version and storage configuration")
+        if refresh and observed.runtime_running is not True:
+            if observed.runtime_ended:
+                raise RemoteSandboxRuntimeEnded("The sandbox Pod has ended")
+            raise RuntimeError("Provisioner could not attest that the sandbox Pod is running; retry after it is ready")
         return info.container_id
 
     def _require_case_safe_provisioner(self) -> None:
@@ -352,13 +428,23 @@ class RemoteSandboxBackend(SandboxBackend):
             provision_lark_cli_broker=provision_lark_cli_broker,
         )
 
-    def destroy(self, info: SandboxInfo) -> None:
-        """Destroy a sandbox Pod + Service via the provisioner."""
-        self._provisioner_destroy(info.sandbox_id)
+    def destroy(self, info: SandboxInfo) -> DestroyOutcome:
+        """Request fenced removal of the attested Pod.
+
+        Answers ``ABSENT`` once the provisioner accepts the deletion. The
+        request names the Pod's UID, and Kubernetes never revives a Pod it is
+        terminating, so waiting here would only make an eviction look failed
+        and cost further sandboxes. Quarantine clears on ``is_absent`` alone.
+        """
+        uid = _pod_uid(info.container_id)
+        if not uid:
+            raise RuntimeError("Provisioner destroy requires an attested Pod UID")
+        self._provisioner_destroy(info.sandbox_id, uid)
+        return DestroyOutcome.ABSENT
 
     def is_alive(self, info: SandboxInfo) -> bool:
         """Check whether the sandbox Pod is running."""
-        return self._provisioner_is_alive(info.sandbox_id)
+        return self._provisioner_is_alive(info.sandbox_id, expected=info)
 
     def is_absent(self, sandbox_id: str) -> bool:
         """Require a Pod-presence attestation independent of Service readiness."""
@@ -377,7 +463,7 @@ class RemoteSandboxBackend(SandboxBackend):
             if not isinstance(payload, dict) or payload.get("sandbox_id") != sandbox_id or not isinstance(payload.get("exists"), bool):
                 raise RuntimeError(f"Provisioner did not attest Pod presence for sandbox {sandbox_id}")
             generation = payload.get("container_id")
-            if generation is not None and (not isinstance(generation, str) or not generation):
+            if generation is not None and not _pod_uid(generation):
                 raise RuntimeError(f"Provisioner did not attest a valid Pod generation for sandbox {sandbox_id}")
             if payload["exists"] is False:
                 if generation is not None:
@@ -434,7 +520,7 @@ class RemoteSandboxBackend(SandboxBackend):
 
                 sandbox_id = sandbox.get("sandbox_id")
                 sandbox_url = sandbox.get("sandbox_url")
-                if isinstance(sandbox_id, str) and sandbox_id and isinstance(sandbox_url, str) and sandbox_url:
+                if isinstance(sandbox_id, str) and sandbox_id and _is_usable_sandbox_url(sandbox_url):
                     infos.append(self._sandbox_info(sandbox, sandbox_id))
 
             logger.info("Provisioner list_running: %d sandbox(es) found", len(infos))
@@ -491,12 +577,39 @@ class RemoteSandboxBackend(SandboxBackend):
                 json=payload,
                 headers=self._auth_headers(),
                 timeout=30,
+                allow_redirects=False,
             )
             resp.raise_for_status()
-            data = resp.json()
-            info = self._sandbox_info(data, sandbox_id, check_bash_capacity=False)
-            self.require_thread_data_directory(thread_id or sandbox_id, info, user_id=effective_user_id)
+            if not 200 <= resp.status_code < 300:
+                raise RuntimeError(f"Provisioner create returned unconfirmed HTTP {resp.status_code} for sandbox {sandbox_id}")
+
+            # A successful POST may also have adopted an existing Pod. A
+            # malformed body cannot establish ownership by logical name.
+            info = SandboxInfo(sandbox_id, "")
+            prefix = f"Provisioner returned HTTP {resp.status_code} for sandbox {sandbox_id}"
             try:
+                data = resp.json()
+            except ValueError:
+                raise SandboxCreationError(f"{prefix} with invalid JSON", info=info) from None
+            if not isinstance(data, dict):
+                raise SandboxCreationError(f"{prefix} with a non-object payload", info=info)
+            generation = _pod_uid(data.get("container_id"))
+            if data.get("sandbox_id") != sandbox_id or not generation:
+                raise SandboxCreationError(f"{prefix} without verified identity", info=info)
+            info.container_id = generation
+            if data.get("created") is True:
+                info.provenance = PROVENANCE_CREATED
+            elif data.get("created") is False:
+                info.provenance = PROVENANCE_REDISCOVERED
+            if not _is_usable_sandbox_url(data.get("sandbox_url")):
+                raise SandboxCreationError(f"{prefix} with an invalid sandbox_url", info=info)
+            if not _running(data) and not (data.get("status") == "Pending" and data.get("sandbox_crash_looping", False) is False):
+                raise SandboxCreationError(f"{prefix} without verified Pod readiness", info=info)
+            provenance = info.provenance
+            info = self._sandbox_info(data, sandbox_id, check_bash_capacity=False)
+            info.provenance = provenance
+            try:
+                self.require_thread_data_directory(thread_id or sandbox_id, info, user_id=effective_user_id)
                 insufficient_bash = self._requires_bash_capacity_replacement(data)
             except RuntimeError as exc:
                 raise SandboxCreationError(str(exc), info=info) from exc
@@ -512,7 +625,7 @@ class RemoteSandboxBackend(SandboxBackend):
                         f"Provisioner returned sandbox {sandbox_id} with unverified or incompatible Lark broker mode",
                         info=info,
                     )
-            logger.info(f"Provisioner created sandbox {sandbox_id}: sandbox_url={data['sandbox_url']}")
+            logger.info("Provisioner returned sandbox %s (%s)", sandbox_id, info.provenance)
             return info
         except requests.RequestException as exc:
             self._drop_cached_lark_broker_mode_on_conflict(exc)
@@ -541,21 +654,22 @@ class RemoteSandboxBackend(SandboxBackend):
         if marked:
             invalidate_cached_lark_broker_mode(self._provisioner_url, self._api_key)
 
-    def _provisioner_destroy(self, sandbox_id: str) -> None:
-        """DELETE /api/sandboxes/{sandbox_id} → destroy Pod + Service."""
+    def _provisioner_destroy(self, sandbox_id: str, pod_uid: str) -> None:
+        """Use a distinct route so older replicas cannot ignore a UID parameter."""
         try:
             resp = requests.delete(
-                f"{self._provisioner_url}/api/sandboxes/{sandbox_id}",
+                f"{self._provisioner_url}/api/sandboxes/{sandbox_id}/recovery",
                 headers=self._auth_headers(),
+                params={"pod_uid": pod_uid},
                 timeout=15,
+                allow_redirects=False,
             )
-            if resp.status_code != 404:
-                resp.raise_for_status()
-            logger.info(f"Provisioner destroyed sandbox {sandbox_id}")
+            if not 200 <= resp.status_code < 300:
+                raise RuntimeError(f"Provisioner destroy failed for {sandbox_id}: HTTP {resp.status_code}")
         except requests.RequestException as exc:
             raise RuntimeError(f"Provisioner destroy failed for {sandbox_id}: {self._safe_error_text(exc)}") from None
 
-    def _provisioner_is_alive(self, sandbox_id: str) -> bool:
+    def _provisioner_is_alive(self, sandbox_id: str, *, expected: SandboxInfo | None = None) -> bool:
         """GET /api/sandboxes/{sandbox_id} → check Pod phase."""
         try:
             resp = requests.get(
@@ -568,14 +682,16 @@ class RemoteSandboxBackend(SandboxBackend):
 
         if resp.status_code == 404:
             return False
-        if not resp.ok:
+        if not 200 <= resp.status_code < 300:
             # The upstream body can echo request headers or proxy diagnostics,
             # and this error is logged by _check_tracked_sandbox_alive; report
             # the operation and status without copying it.
             raise RuntimeError(f"Provisioner health check failed for {sandbox_id}: HTTP {resp.status_code}")
 
         data = resp.json()
-        return data.get("status") == "Running"
+        if expected is not None and (not isinstance(data, dict) or data.get("sandbox_id") != sandbox_id or not expected.container_id or data.get("container_id") != expected.container_id or data.get("sandbox_url") != expected.sandbox_url):
+            raise RuntimeError("Provisioner could not attest the current sandbox endpoint")
+        return _running(data)
 
     def _provisioner_discover(self, sandbox_id: str) -> SandboxInfo | None:
         """GET /api/sandboxes/{sandbox_id} → discover existing sandbox."""
@@ -589,6 +705,8 @@ class RemoteSandboxBackend(SandboxBackend):
                 return None
             resp.raise_for_status()
             data = resp.json()
+            if not isinstance(data, dict) or data.get("sandbox_id") != sandbox_id or not _is_usable_sandbox_url(data.get("sandbox_url")):
+                raise RuntimeError("Provisioner could not attest the sandbox endpoint")
             return self._sandbox_info(data, sandbox_id)
         except requests.RequestException as exc:
             logger.debug(f"Provisioner discover failed for {sandbox_id}: {self._safe_error_text(exc)}")

@@ -228,6 +228,12 @@ def _make_system_message_coalescing_middleware():
     return SystemMessageCoalescingMiddleware()
 
 
+def _make_context_budget_middleware():
+    from deerflow.agents.middlewares.context_budget_middleware import ContextBudgetMiddleware
+
+    return ContextBudgetMiddleware(32_768, output_reserve_tokens=2_048)
+
+
 def _make_dynamic_context_middleware():
     from deerflow.agents.middlewares.dynamic_context_middleware import DynamicContextMiddleware
 
@@ -251,6 +257,7 @@ _MIDDLEWARE_DECLARATIONS = [
     ("deerflow.agents.middlewares.loop_detection_middleware", "LoopDetectionMiddleware", _make_loop_detection_middleware),
     ("deerflow.agents.middlewares.subagent_limit_middleware", "SubagentLimitMiddleware", _make_subagent_limit_middleware),
     ("deerflow.agents.middlewares.terminal_response_middleware", "TerminalResponseMiddleware", _make_terminal_response_middleware),
+    ("deerflow.agents.middlewares.context_budget_middleware", "ContextBudgetMiddleware", _make_context_budget_middleware),
     ("deerflow.agents.middlewares.llm_error_handling_middleware", "LLMErrorHandlingMiddleware", _make_llm_error_handling_middleware),
     # The product's handler keeps DeerFlow's policy: the asked row does not enter it.
     ("deerflow.agents.middlewares.model_switch_middleware", "ModelSwitchMiddleware", _make_model_switch_middleware),
@@ -323,6 +330,16 @@ def _middleware_fingerprint(middleware):
     ).fingerprint
 
 
+@pytest.mark.parametrize("factory", [_make_context_budget_middleware, _make_llm_error_handling_middleware])
+def test_context_trim_policy_changes_assembly_identity(factory, monkeypatch):
+    current = factory()
+    previous = factory()
+    previous_params = previous.release_policy_parameters()
+    assert previous_params.pop("context_trim_policy") == "preserve_injected_context_v1"
+    monkeypatch.setattr(previous, "release_policy_parameters", lambda: previous_params)
+    assert _middleware_fingerprint(current) != _middleware_fingerprint(previous)
+
+
 def test_todo_hard_stop_policy_changes_assembly_identity(monkeypatch):
     from deerflow.agents.middlewares.todo_middleware import TodoMiddleware
 
@@ -332,6 +349,15 @@ def test_todo_hard_stop_policy_changes_assembly_identity(monkeypatch):
     assert previous_params["completion_reminder_hard_stop_reasons"] == ["loop_capped", "token_capped", "model_stream_interrupted", "safety_capped", "model_length_capped"]
     previous_params["completion_reminder_hard_stop_reasons"] = ["loop_capped", "token_capped"]
     assert previous_params.pop("skip_completion_reminder_on_safety_cap") is True
+    monkeypatch.setattr(previous, "release_policy_parameters", lambda: previous_params)
+    assert _middleware_fingerprint(current) != _middleware_fingerprint(previous)
+
+
+def test_overflow_retry_budget_changes_assembly_identity(monkeypatch):
+    current = _make_llm_error_handling_middleware()
+    previous = _make_llm_error_handling_middleware()
+    previous_params = previous.release_policy_parameters()
+    assert previous_params.pop("overflow_retry_budget") == "provider_scaled_v1"
     monkeypatch.setattr(previous, "release_policy_parameters", lambda: previous_params)
     assert _middleware_fingerprint(current) != _middleware_fingerprint(previous)
 

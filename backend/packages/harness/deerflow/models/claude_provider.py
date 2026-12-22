@@ -23,14 +23,16 @@ import re
 import socket
 import time
 import uuid
+from functools import cached_property
 from typing import Any
 
 import anthropic
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import BaseMessage
-from pydantic import PrivateAttr
+from pydantic import Field, PrivateAttr, SecretStr, field_validator
 
-from deerflow.models.credential_loader import OAUTH_ANTHROPIC_BETAS
+from deerflow.models.anthropic import FilteredChatAnthropic
+from deerflow.models.credential_loader import OAUTH_ANTHROPIC_BETAS, is_oauth_token
 from deerflow.utils.retry_after import retry_after_hint_ms
 
 logger = logging.getLogger(__name__)
@@ -78,12 +80,7 @@ class ClaudeChatModel(ChatAnthropic):
 
     def model_post_init(self, __context: Any) -> None:
         """Auto-load credentials and configure OAuth if needed."""
-        from pydantic import SecretStr
-
-        from deerflow.models.credential_loader import (
-            is_oauth_token,
-            load_claude_code_credential,
-        )
+        from deerflow.models.credential_loader import load_claude_code_credential
         from deerflow.models.request_admission import RequestAdmission
 
         self._validate_retry_config()
@@ -473,3 +470,40 @@ class ClaudeChatModel(ChatAnthropic):
         backoff_ms = 2000 * (1 << (attempt - 1))
         jitter_ms = int(backoff_ms * 0.2)
         return backoff_ms + jitter_ms
+
+
+class ApiKeyChatAnthropic(FilteredChatAnthropic):
+    """Send the configured key as the sole SDK credential for a provider preset."""
+
+    # ChatAnthropic's default factory reads ANTHROPIC_API_KEY when the field is absent.
+    anthropic_api_key: SecretStr = Field(alias="api_key")
+    model_config = {"hide_input_in_errors": True}
+
+    @field_validator("anthropic_api_key")
+    @classmethod
+    def require_api_key(cls, key: SecretStr) -> SecretStr:
+        value = key.get_secret_value().strip()
+        if not value or value.startswith("$") or value.lower().startswith(("your-", "replace-with-", "sk-your-", "sk-replace-with-")) or is_oauth_token(value):
+            raise ValueError("An explicit Anthropic API key is required")
+        return SecretStr(value)
+
+    @cached_property
+    def _client_params(self) -> dict[str, Any]:
+        # The SDK reads ANTHROPIC_AUTH_TOKEN independently of api_key. An empty
+        # token disables that lookup; omit the resulting empty Bearer header.
+        params = super()._client_params
+        return {
+            **params,
+            "auth_token": "",
+            "default_headers": {
+                **params["default_headers"],
+                "Authorization": anthropic.omit,
+            },
+        }
+
+
+class ApiKeyClaudeChatModel(ApiKeyChatAnthropic, ClaudeChatModel):
+    """Add Claude prompt caching while keeping the preset's thinking and SDK retries."""
+
+    retry_max_attempts: int = 1
+    auto_thinking_budget: bool = False

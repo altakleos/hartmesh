@@ -1035,6 +1035,10 @@ fences, including unclosed fences, in complete and streamed replies.
    the Gateway's managed-model APIs. HartMesh keeps its existing model settings
    and picker; the upstream catalog dialog and picker filters are not exposed.
 
+   The Anthropic setup and company-key presets mark eligible prompt blocks for
+   caching and use the selected model's configured API key. Claude Code OAuth
+   has a separate setup preset.
+
    The OpenAI preset routes `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`,
    `gpt-6-sol` and `gpt-6-luna` through the Responses API for tool calling,
    with model-specific thinking and reasoning-effort defaults. Flash mode
@@ -1324,6 +1328,9 @@ The Gateway reaches the provisioner over the internal service network. The publi
 nginx endpoint forwards API requests to the Gateway. Deployments that override
 the Kubernetes API address should configure the certificate name and trusted CA
 as described in the [provisioner guide](docker/provisioner/README.md).
+Upgrade the provisioner before the Gateway. Remote cleanup requires the
+Pod UID and a generation-specific deletion endpoint. A Gateway that cannot
+verify Pod health or identity defers reuse until it can check again.
 
 Docker builds use the upstream `uv` registry by default. The gateway image installs with `uv sync --locked`, and `uv.lock` pins `https://pypi.org/simple`, so `UV_INDEX_URL` has to keep that value: exporting a mirror such as `https://pypi.tuna.tsinghua.edu.cn/simple` fails the build with ``The lockfile at `uv.lock` needs to be updated, but `--locked` was provided`` (reproduce in an already-synced environment with `cd backend && UV_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple uv sync --locked --check`; if the environment itself is stale, `--check` reports that instead for either index, so use `uv lock --check` to see it without syncing). Installing from a mirror requires regenerating the lock or dropping `--locked`, and both change what the image installs, so keep the default index for a checkout you intend to contribute back. `NPM_REGISTRY=https://registry.npmmirror.com` is independent of this: it applies to the frontend image's `pnpm` install and to the gateway image's Lark CLI install (`@larksuite/cli`, which `backend/Dockerfile` installs with npm).
 
@@ -3688,6 +3695,10 @@ request-scoped secrets override operator values. Local bash output and command
 errors redact credential values while leaving benign settings such as model
 names and base URLs readable.
 
+For MiniMax, set `MINIMAX_API_KEY`. The default remains `image-01`. To use H3
+for generation and reference-image edits, set `MINIMAX_IMAGE_MODEL=MiniMax-H3-Image`.
+See the [MiniMax image settings](skills/public/image-generation/SKILL.md#minimax).
+
 For `LocalSandboxProvider`, this is a managed tool-path boundary rather than host filesystem isolation. Explicit per-Agent skill policies are accepted only while host bash is disabled (the default), because a host subprocess can address canonical paths without using the provider's virtual-path mappings. Use Docker/AIO, the Kubernetes provisioner, or E2B when the filesystem boundary must remain enforceable alongside shell access.
 
 When the local sandbox uses PowerShell, mapped host-path spaces and shell metacharacters are escaped for the caller's quoting context; wildcard expansion is preserved. The public `bash` tool's existing workspace prefix uses `&&` and POSIX path quoting: it requires PowerShell 7 for that separator and does not support workspace paths containing apostrophes. These workspace-prefix limitations are separate from virtual-path mapping.
@@ -5362,6 +5373,11 @@ timeouts from other connection failures and shows recovery guidance, including
 when retries are exhausted. Turn Live off and on to start a fresh retry budget.
 
 ### Context Engineering
+
+When long chats exceed a model's input window, HartMesh can shorten older
+tool output and remove earlier exchanges from the outgoing request. The current
+question, its tool results and the saved conversation stay intact. See
+[handling token limits](backend/docs/summarization.md#token-limit-errors).
 
 **Table Tool-Output Synopses**: CSV/TSV row counts reflect logical records, so newlines inside quoted fields do not add rows. If parsing fails or exceeds the field limit, the synopsis reports an undetermined count. Outputs beyond the input-size limit still skip structured parsing.
 

@@ -13,11 +13,12 @@ import pytest
 from _router_auth_helpers import make_authed_test_app
 from fastapi.testclient import TestClient
 
+from app.channels.base import Channel
 from app.channels.runtime_config_store import ChannelRuntimeConfigStore, merge_runtime_channel_configs
 from app.gateway.auth.models import User
 from app.gateway.routers import channel_connections
 from deerflow.config.app_config import AppConfig, reset_app_config, set_app_config
-from deerflow.config.channel_connections_config import ChannelConnectionsConfig
+from deerflow.config.channel_connections_config import BindingCodeChannelConnectionConfig, ChannelConnectionsConfig
 from deerflow.persistence.engine import close_engine
 
 
@@ -95,6 +96,89 @@ def _channels(app) -> dict:
     result = dict((get_app_config().model_extra or {}).get("channels") or {})
     merge_runtime_channel_configs(result, app.state.channel_connections_config, store=app.state.channel_runtime_config_store)
     return result
+
+
+class _CatalogTextChannel(Channel):
+    def __init__(self, bus, config):
+        super().__init__("catalog-text", bus, config)
+
+    async def start(self):
+        self._running = True
+
+    async def stop(self):
+        self._running = False
+
+    async def send(self, msg):
+        return None
+
+    async def confirm(self, code):
+        return await self._connection_repo.confirm_binding(
+            provider=self.name,
+            state=code,
+            external_account_id="catalog-account",
+            external_account_name="Catalog account",
+            workspace_id=None,
+        )
+
+
+@pytest.mark.parametrize("binding", [{"enabled": True}, BindingCodeChannelConnectionConfig(enabled=True)], ids=["mapping", "model"])
+def test_catalog_entry_uses_shared_setup_and_binding_routes(tmp_path, monkeypatch, binding):
+    import anyio
+
+    from app.channels import service as channels
+    from app.channels.catalog import CHANNEL_DEFINITIONS, ChannelCredentialField, ChannelDefinition
+    from app.channels.store import JsonChannelStore
+    from deerflow.config.app_config import get_app_config
+
+    provider = "catalog-text"
+    monkeypatch.setitem(
+        CHANNEL_DEFINITIONS,
+        provider,
+        ChannelDefinition("Catalog Text", f"{__name__}:_CatalogTextChannel", credential_fields=(ChannelCredentialField("token", "Token", secret=True),)),
+    )
+    repo = anyio.run(_make_repo, tmp_path)
+    config = ChannelConnectionsConfig(enabled=True, **{provider: binding, "unregistered": {"enabled": True}, "github": {"enabled": True}})
+    runtime = {provider: {"enabled": True, "token": "local-fixture"}}
+    app = _make_app(config, repo, runtime, user_factory=_non_admin_user)
+    service = channels.ChannelService(runtime, connection_repo=repo, store=JsonChannelStore(tmp_path / "threads.json"))
+    monkeypatch.setattr(channels, "_channel_service", service)
+
+    try:
+        binding_only_config = get_app_config().model_copy(update={"channels": {}, "channel_connections": config})
+        assert channels.enabled_transport_providers(binding_only_config) == [provider]
+        with TestClient(app) as client:
+            client.portal.call(service.start)
+            try:
+                transport = service.get_channel(provider)
+                assert isinstance(transport, _CatalogTextChannel) and transport.is_running
+                response = client.get("/api/channels/providers")
+                assert response.status_code == 200
+                [entry] = response.json()["providers"]
+                assert entry["provider"] == provider and entry["connectable"] and entry["setup_mode"] == "credentials"
+                assert "credential_values" not in entry and "credential_fields" not in entry
+                assert "local-fixture" not in response.text and "adapter" not in entry
+                assert not entry["proactive_notifications"] and not entry["proactive_group_notifications"]
+                for other in ("unregistered", "github"):
+                    assert client.post(f"/api/channels/{other}/connect").status_code == 404
+                assert client.post(f"/api/channels/{provider}/connect", json={"group_name": "test group"}).status_code == 422
+                response = client.post(f"/api/channels/{provider}/connect")
+                assert response.status_code == 200
+                bind = response.json()
+                assert bind["mode"] == "binding_code"
+                receipt = f"/api/channels/{provider}/connect/{bind['attempt_id']}"
+                assert client.get(receipt).json() == {"connection_id": None}
+                connection = client.portal.call(transport.confirm, bind["code"])
+                assert client.get(receipt).json() == {"connection_id": connection.connection_id}
+                [row] = client.get("/api/channels/connections").json()["connections"]
+                assert row["id"] == connection.connection_id and row["external_account_name"] == "Catalog account"
+                assert client.delete(f"/api/channels/{provider}/runtime-config").status_code == 403
+                assert client.delete(f"/api/channels/connections/{row['id']}").status_code == 204
+                assert client.get(receipt).json() == {"connection_id": None}
+                assert service.get_channel(provider).is_running
+            finally:
+                client.portal.call(service.stop)
+    finally:
+        anyio.run(close_engine)
 
 
 def _enabled_connections_config() -> ChannelConnectionsConfig:
@@ -222,6 +306,7 @@ def test_get_providers_uses_existing_channels_config(tmp_path):
     }
     assert by_provider["wechat"]["configured"] is True
     assert by_provider["wechat"]["auth_mode"] == "binding_code"
+    assert {name for name, item in by_provider.items() if item["setup_mode"] == "wechat_qr"} == {"wechat"}
     assert by_provider["wechat"]["credential_values"] == {"bot_token": "********"}
     assert by_provider["wecom"]["configured"] is True
     assert by_provider["wecom"]["auth_mode"] == "binding_code"
@@ -1689,19 +1774,46 @@ def test_wechat_qr_routes_reject_cookie_requests_without_csrf(method, path):
     assert response.status_code == 403
 
 
-def test_manual_wechat_setup_invalidates_pending_qr(monkeypatch):
+@pytest.mark.parametrize("method", ["POST", "DELETE"])
+@pytest.mark.parametrize(("provider", "expected_poll_status"), [("wechat", 404), ("catalog-text", 200)])
+def test_runtime_config_change_invalidates_qr_only_for_wechat(monkeypatch, method, provider, expected_poll_status):
+    from app.channels import service as channels
+    from app.channels.catalog import CHANNEL_DEFINITIONS, ChannelCredentialField, ChannelDefinition
     from app.channels.wechat_qr_login import WechatQRLogin
 
-    app = _make_app(_enabled_connections_config(), None)
+    monkeypatch.setitem(
+        CHANNEL_DEFINITIONS,
+        "catalog-text",
+        ChannelDefinition(
+            "Catalog Text",
+            f"{__name__}:_CatalogTextChannel",
+            setup_mode="wechat_qr",
+            credential_fields=(ChannelCredentialField("bot_token", "Bot token", secret=True),),
+        ),
+    )
+    monkeypatch.setattr(channels, "_channel_service", None)
+    config = ChannelConnectionsConfig(enabled=True, wechat={"enabled": True}, **{"catalog-text": {"enabled": True}})
+    app = _make_app(config, None, {provider: {"enabled": True, "bot_token": "old-token"}})
     login = WechatQRLogin()
-    login.request = AsyncMock(return_value={"qrcode": "id", "qrcode_img_content": "scan"})
+    login.request = AsyncMock(side_effect=[{"qrcode": "id", "qrcode_img_content": "scan"}, {"status": "wait"}])
     app.state.wechat_qr_login = login
-    monkeypatch.setattr("app.channels.service.get_channel_service", lambda: SimpleNamespace(configure_channel=_persist_change))
     with TestClient(app) as client:
-        session = client.post("/api/channels/wechat/qr-login").json()
-        assert client.post("/api/channels/wechat/runtime-config", json={"values": {"bot_token": "manual-token"}}).status_code == 200
-        assert client.post(f"/api/channels/wechat/qr-login/{session['id']}/poll").status_code == 404
-    assert _channels(app)["wechat"]["bot_token"] == "manual-token"
+        started = client.post("/api/channels/wechat/qr-login")
+        assert started.status_code == 200
+        session_id = started.json()["id"]
+        body = {"values": {"bot_token": "manual-token", "adapter": "untrusted", "enabled": "false"}} if method == "POST" else None
+        headers = {"X-HartMesh-Channel-Action": "disable-for-everyone"} if method == "DELETE" else {}
+        response = client.request(method, f"/api/channels/{provider}/runtime-config", json=body, headers=headers)
+        assert response.status_code == 200, response.text
+        assert response.json()["configured"] is (method == "POST")
+        if method == "POST":
+            assert response.json()["credential_values"] == {"bot_token": "********"}
+            assert "adapter" not in _channels(app)[provider] and _channels(app)[provider]["enabled"] is True
+        poll = client.post(f"/api/channels/wechat/qr-login/{session_id}/poll")
+        assert poll.status_code == expected_poll_status
+        if expected_poll_status == 200:
+            assert poll.json()["status"] == "pending"
+    assert _channels(app).get(provider, {}).get("bot_token") == ("manual-token" if method == "POST" else None)
 
 
 def test_wechat_pairing_code_is_validated_and_forwarded_without_echo(monkeypatch):

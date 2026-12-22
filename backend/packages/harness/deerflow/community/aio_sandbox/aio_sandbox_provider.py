@@ -106,7 +106,7 @@ from .ownership import (
     resolve_ownership_config,
 )
 from .quarantine import SandboxQuarantine
-from .remote_backend import RemoteSandboxBackend, RemoteSandboxIncarnationGone, _normalize_skills_container_path
+from .remote_backend import RemoteSandboxBackend, RemoteSandboxIncarnationGone, RemoteSandboxRuntimeEnded, _normalize_skills_container_path
 from .sandbox_info import PROVENANCE_CREATED, PROVENANCE_REDISCOVERED, SandboxInfo
 
 logger = logging.getLogger(__name__)
@@ -1625,8 +1625,18 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         for info in running:
             try:
                 with self._candidate_owner_scope(info):
-                    if self._quarantine_store().contains(info):
+                    store = self._quarantine_store()
+                    if store.contains(info):
+                        if isinstance(self._backend, RemoteSandboxBackend) and not store.contains_generation(info):
+                            deferred += 1
+                            continue
                         info.requires_replacement = True
+                    elif isinstance(self._backend, RemoteSandboxBackend):
+                        if not info.container_id or not (info.runtime_running is True or info.runtime_ended):
+                            deferred += 1
+                            continue
+                        if info.runtime_ended:
+                            info.requires_replacement = True
                     age = current_time - info.created_at if info.created_at > 0 else float("inf")
                     with self._lock:
                         starting = info.sandbox_id in self._starting
@@ -2143,7 +2153,10 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         return store
 
     def _check_sandbox_reuse_policy(self, info: SandboxInfo, user_id: str) -> None:
-        if self._quarantine_store().contains(info):
+        store = self._quarantine_store()
+        if store.contains(info):
+            if isinstance(self._backend, RemoteSandboxBackend) and not store.contains_generation(info):
+                raise SandboxPolicyReplacementDeferredError(info.sandbox_id, reason="has an unverified quarantine generation")
             info.requires_replacement = True
         if info.requires_replacement:
             return
@@ -3111,10 +3124,13 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
     def _check_tracked_sandbox_alive(self, sandbox_id: str, info: SandboxInfo) -> bool | None:
         """Return whether a tracked sandbox appears alive, or None if unknown."""
         try:
-            return self._backend.is_alive(info)
+            alive = self._backend.is_alive(info)
         except Exception as e:
             logger.warning(f"Failed to check sandbox {sandbox_id} health: {e}")
-            return None
+            alive = None
+        if isinstance(self._backend, RemoteSandboxBackend) and alive is not True:
+            raise SandboxRecoveryDeferredError("The remote sandbox could not be verified. Retry after the sandbox is ready.")
+        return alive
 
     def _remove_tracked_sandbox(
         self,
@@ -4059,6 +4075,9 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         except RemoteSandboxIncarnationGone:
             self._forget_lost_sandbox(info.sandbox_id, expected_epoch=epoch, gone_info=info)
             return None
+        except RemoteSandboxRuntimeEnded:
+            self._drop_unhealthy_sandbox(info.sandbox_id, "its Pod has ended", expected_info=info)
+            return None
 
     def _local_docker_recovery(self) -> bool:
         backend = getattr(self, "_backend", None)
@@ -4790,6 +4809,10 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         info = self._backend.discover(sandbox_id)
         if info is not None and isinstance(self._backend, RemoteSandboxBackend):
             self._backend.require_thread_data_directory(thread_id, info, user_id=user_id)
+            if info.runtime_ended:
+                info.requires_replacement = True
+            elif info.runtime_running is not True:
+                raise SandboxRecoveryDeferredError("The remote sandbox is not ready. Retry after its health is verified.")
         return info
 
     def _discover_or_create_with_lock(self, thread_id: str, sandbox_id: str, *, user_id: str | None = None) -> str:
@@ -4922,6 +4945,10 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         adopt/acquire can slip between them (same pairing as
         ``_destroy_warm_entry``).
         """
+        if isinstance(self._backend, RemoteSandboxBackend) and (info.provenance != PROVENANCE_CREATED or not info.container_id):
+            # An idempotent POST can return a peer's existing Pod. Neither
+            # rollback nor a durable cleanup retry may claim that generation.
+            return DestroyOutcome.UNKNOWN
         record_teardown_attempt()
         if not self._reserve_local_teardown(
             sandbox_id,
@@ -4988,7 +5015,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         info.requires_replacement = True
         self._quarantine_store().mark(info)
 
-    def _complete_quarantined_teardown(self, sandbox_id: str, store: SandboxQuarantine, *, retire_replaced: bool) -> bool:
+    def _complete_quarantined_teardown(self, sandbox_id: str, store: SandboxQuarantine, *, retire_replaced: bool, expected_info: SandboxInfo | None = None) -> bool:
         """Retry under the caller's local reservation and ownership heartbeat."""
         if self._backend.is_absent(sandbox_id) is not True:
             inspect_runtime = getattr(self._backend, "inspect_runtime", None)
@@ -5012,6 +5039,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                         with self._lock:
                             getattr(self, "_cleanup_retry_ids", set()).discard(sandbox_id)
                     return False
+                if isinstance(self._backend, RemoteSandboxBackend) and (not store.contains_generation(current) or (expected_info is not None and expected_info.container_id != current.container_id)):
+                    raise SandboxPolicyReplacementDeferredError(sandbox_id, reason="does not match the quarantined Pod generation")
                 # Inspection recovers runtime identity, but replacement
                 # cleanup must also remove its previous policy resources.
                 current.requires_replacement = True
@@ -5613,13 +5642,13 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                     self._remove_tracked_sandbox(sandbox_id, expected_info=info)
                 if sandbox is not None:
                     try:
-                        if recovering:
+                        if recovering or isinstance(self._backend, RemoteSandboxBackend):
                             sandbox.close(cleanup_sessions=False)
                         else:
                             sandbox.close()
                     except Exception as e:
                         logger.warning(f"Error closing sandbox {sandbox_id} during destroy: {e}")
-                return self._complete_quarantined_teardown(sandbox_id, store, retire_replaced=False)
+                return self._complete_quarantined_teardown(sandbox_id, store, retire_replaced=False, expected_info=info)
 
         with self._lock:
             identity = self._active_sandbox_identity.get(sandbox_id) or self._warm_pool_identity.get(sandbox_id)
@@ -5630,7 +5659,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             # guard only protects against a future close() that misbehaves, so
             # host-side client cleanup can never block container destruction.
             try:
-                if recovering:
+                if recovering or isinstance(self._backend, RemoteSandboxBackend):
                     sandbox.close(cleanup_sessions=False)
                 else:
                     sandbox.close()

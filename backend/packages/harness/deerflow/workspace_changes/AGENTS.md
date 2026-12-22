@@ -67,7 +67,8 @@ the listing and its open is skipped, not truncation; any other read failure stil
 truncates. Symlinks remain metadata-only stubs. Unsupported safe reads must not be reported as complete delivery evidence.
 
 After `_prepare_capture()` hands off roots, cancellation must drain text scans
-(`include_text=True`) before removing the cache the worker may still access.
+(`include_text=True`) and the run-end diff before removing the cache the
+worker may still access.
 Metadata scans (`include_text=False`) own no cache: cancel promptly, let the worker
 continue, and consume/log its outcome in a completion callback. Prepare-stage
 cancellation retains its handoff/reclaim path. Regressions in

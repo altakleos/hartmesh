@@ -4,6 +4,7 @@ import {
   providerCanConnect,
   providerCanEditRuntimeConfig,
   providerNeedsRuntimeConfig,
+  providerUsesWechatQr,
 } from "@/core/channels/provider-state";
 import type { ChannelProvider } from "@/core/channels/types";
 
@@ -95,4 +96,25 @@ it("never challenges a local provider or one reporting a readiness failure", () 
   expect(
     providerCanConnect(makeProvider({ unavailable_reason: "offline" })),
   ).toBe(false);
+});
+
+describe("providerUsesWechatQr", () => {
+  it("allows WeChat pairing on older gateways without setup metadata", () => {
+    expect(providerUsesWechatQr(makeProvider({ provider: "wechat" }))).toBe(
+      true,
+    );
+  });
+
+  it("honors the selected setup mode for WeChat", () => {
+    for (const setup_mode of ["wechat_qr", "credentials"] as const) {
+      const provider = makeProvider({ provider: "wechat", setup_mode });
+      expect(providerUsesWechatQr(provider)).toBe(setup_mode === "wechat_qr");
+    }
+  });
+
+  it("never sends another provider to the WeChat pairing endpoint", () => {
+    expect(
+      providerUsesWechatQr(makeProvider({ setup_mode: "wechat_qr" })),
+    ).toBe(false);
+  });
 });

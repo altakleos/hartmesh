@@ -72,6 +72,10 @@ class SandboxQuarantine:
         with (directory / generation).open("ab") as record:
             os.fsync(record.fileno())
 
+    def contains_generation(self, info: SandboxInfo) -> bool:
+        """An unknown or incomplete fence denies reuse without granting teardown."""
+        return bool(info.container_id) and self._exists(self._directory(info) / self._key(info.container_id))
+
     def contains(self, info: SandboxInfo) -> bool:
         directory = self._directory(info)
         if not self._exists(directory):

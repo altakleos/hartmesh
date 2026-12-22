@@ -1438,6 +1438,47 @@ def test_responses_custom_tool_input_must_match_completion(use_async, snapshot):
         assert not guarded.tool_calls and "partial" not in str(guarded.content)
 
 
+@pytest.mark.asyncio
+async def test_recovered_overflow_does_not_authorize_an_interrupted_write():
+    from langchain.agents import create_agent
+    from langchain.tools import tool
+
+    from deerflow.agents.middlewares.context_budget_middleware import ContextBudgetMiddleware
+    from deerflow.agents.middlewares.model_switch_middleware import ModelSwitchMiddleware
+    from deerflow.config.app_config import AppConfig
+
+    attempts = []
+    writes = []
+
+    @tool
+    def write_file(path: str, content: str) -> str:
+        """Record a synthetic write."""
+        writes.append(path)
+        return "ok"
+
+    def handle(request):
+        attempts.append(json.loads(request.content)["messages"])
+        if len(attempts) == 1:
+            return httpx.Response(400, json={"error": {"message": "maximum context length is 1000 tokens", "code": "context_length_exceeded"}})
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=_tool_stream("valid_nofinish"))
+
+    config = AppConfig.model_validate({"sandbox": {"use": "test"}})
+    context = {"run_id": "r", "thread_id": "t"}
+    middleware = [ModelSwitchMiddleware(app_config=config, asked_model="test-model"), ContextBudgetMiddleware(2000, output_reserve_tokens=500), ModelLengthFinishReasonMiddleware()]
+    history = [HumanMessage(content="old " * 900), AIMessage(content="before"), HumanMessage(content="now")]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle), trust_env=False) as client:
+        model = GuardedChatOpenAI(model="test-model", api_key="offline", base_url="https://provider.invalid/v1", streaming=True, http_async_client=client, max_retries=0)
+        graph = create_agent(model, tools=[write_file], middleware=middleware, context_schema=dict)
+        result = await graph.ainvoke({"messages": history}, context=context)
+    assert len(attempts) == 2
+    assert len(attempts[1]) < len(attempts[0])
+    assert attempts[1][-1]["content"] == "now"
+    assert not writes
+    assert context["stop_reason"] == "model_stream_interrupted"
+    assert not result["messages"][-1].tool_calls
+    assert result["messages"][0].content == history[0].content
+
+
 @pytest.mark.parametrize(("arguments", "legacy"), [*((value, legacy) for value in ({"content": "unfinished"}, {}, False, 0, []) for legacy in (False, True)), (None, True)])
 def test_malformed_function_arguments_never_count_as_a_success(arguments, legacy):
     call = {"name": "write_file", "arguments": arguments}

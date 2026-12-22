@@ -631,8 +631,10 @@ def _saved_profile(model_config) -> bool:
     return bool(getattr(model_config, "_managed_provider", None) or getattr(model_config, "_moved_profile", False))
 
 
-def _model_class(use: str, *, saved: bool = False) -> type[BaseChatModel]:
+def _model_class(model_config) -> type[BaseChatModel]:
     """The class a profile's ``use`` names, with DeerFlow's guarded client in place of the plain one."""
+    use = model_config.use
+    saved = _saved_profile(model_config)
     model_class = resolve_class(use, BaseChatModel)
     # Map exact SDK classes even when the profile names an import alias.
     if model_class is ChatOpenAI:
@@ -646,13 +648,29 @@ def _model_class(use: str, *, saved: bool = False) -> type[BaseChatModel]:
 
         if model_class is ChatDeepSeek:
             model_class = GuardedChatDeepSeek
-    if not saved and use == "langchain_anthropic:ChatAnthropic":
+    if model_class.__module__.startswith("langchain_anthropic."):
         from langchain_anthropic import ChatAnthropic
 
         from deerflow.models.anthropic import FilteredChatAnthropic
 
         if model_class is ChatAnthropic:
-            model_class = FilteredChatAnthropic
+            from deerflow.models.claude_provider import ApiKeyChatAnthropic, ApiKeyClaudeChatModel
+
+            if saved:
+                return ApiKeyClaudeChatModel
+            options = model_config.model_extra or {}
+            provider_id = options.get("model_provider")
+            if not isinstance(provider_id, str):
+                return FilteredChatAnthropic if use == "langchain_anthropic:ChatAnthropic" else model_class
+
+            from deerflow.config.model_provider_catalog import carried
+
+            # A third-party Messages-compatible endpoint need not accept Claude
+            # cache marks. Use the bundled preset at its own address.
+            preset = carried().get(provider_id)
+            if preset and preset.use == "langchain_anthropic:ChatAnthropic" and options.get("base_url", preset.address) == preset.address:
+                return ApiKeyClaudeChatModel
+            return ApiKeyChatAnthropic
     if not saved and use == "langchain_google_genai:ChatGoogleGenerativeAI":
         from langchain_google_genai import ChatGoogleGenerativeAI
 
@@ -731,7 +749,7 @@ def build_refusal(entry: dict, *, check_modes: bool = False) -> str | None:
 
     try:
         model_config = ModelConfig.model_validate(entry)
-        model_class = _model_class(model_config.use)
+        model_class = _model_class(model_config)
         if model_config.request_admission is not None and "rate_limiter" in (model_config.model_extra or {}):
             raise ValueError("request_admission cannot be combined with a custom rate_limiter")
         if tenant_written() and model_config.endpoint_policy == "public":
@@ -825,7 +843,7 @@ def create_chat_model(
 
         window = model_config.context_window
         return UnansweredChatModel(cls=held.cls, entry=name, profile={"max_input_tokens": window} if window else None)
-    model_class = _model_class(model_config.use, saved=_saved_profile(model_config))
+    model_class = _model_class(model_config)
     model_settings_from_config = _profile_settings(model_config)
     # Layer per-caller sampling overrides (e.g. a custom agent's temperature /
     # max_tokens) on top of the profile. Ignore None so an unset override never

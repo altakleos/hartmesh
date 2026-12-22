@@ -247,6 +247,30 @@ async def test_cancelled_dependency_propagation_rolls_back_with_its_caller(repo,
 
 
 @pytest.mark.asyncio
+async def test_items_and_dependencies_inserted_across_chunks_keep_order_and_edges(repo, monkeypatch):
+    # Large batches are inserted in chunks so the event loop is not held for
+    # the whole batch; a chunk boundary must not lose, reorder or detach rows.
+    from deerflow.persistence.subagent_batches import sql
+
+    monkeypatch.setattr(sql, "_ITEM_INSERT_CHUNK", 2)
+    items = [{"key": "s0", "prompt": "Start", "acceptance_criteria": ["file:/mnt/user-data/outputs/s0.md non-empty"]}]
+    items += [{"key": f"s{n}", "prompt": f"Step {n}", "depends_on": [f"s{n - 1}"]} for n in range(1, 5)]
+    items.append({"key": "end", "prompt": "Combine", "depends_on": ["s2", "s3", "s4"]})
+    batch = await create(repo, items)
+    assert batch["total_items"] == 6
+    assert batch["counts"]["pending"] == 6
+    rows = await repo.list_items("batch", user_id="owner")
+    assert [(item["position"], item["item_key"]) for item in rows] == list(enumerate(item["key"] for item in items))
+    assert rows[0]["acceptance_criteria"] == ["file:/mnt/user-data/outputs/s0.md non-empty"]
+    assert rows[1]["acceptance_criteria"] is None
+    for step in [f"s{n}" for n in range(5)]:
+        ready = await claim(repo)
+        assert [item["item_key"] for item in ready] == [step]
+        await finish(repo, ready[0])
+    assert [item["item_key"] for item in await claim(repo)] == ["end"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("dependencies", [["missing"], ["a"], ["b"]])
 async def test_invalid_dependencies_are_rejected_before_any_batch_is_saved(repo, dependencies):
     items = [{"key": "a", "prompt": "A", "depends_on": dependencies}, {"key": "b", "prompt": "B", "depends_on": ["a"]}]
@@ -462,3 +486,33 @@ async def test_caller_cannot_supply_markdown_writer_marker(repo):
     await create(repo, [{"key": "a", "prompt": "Summarize"}], execution_spec={"_markdown_headings_format": "literal-v1"})
     (item,) = await claim(repo)
     assert "_markdown_headings_format" not in item["batch"]["execution_spec"]
+
+
+@pytest.mark.asyncio
+async def test_failed_dependency_chunk_rolls_back_submission_and_all_items(repo, monkeypatch):
+    from deerflow.persistence.subagent_batches import sql
+
+    monkeypatch.setattr(sql, "_ITEM_INSERT_CHUNK", 1)
+    items = [{"key": "start", "prompt": "Start"}, {"key": "next", "prompt": "Next", "depends_on": ["start"]}, {"key": "last", "prompt": "Last", "depends_on": ["next"]}]
+    engine = get_engine().sync_engine
+    writes = 0
+
+    def fail_second_edge(conn, clauseelement, multiparams, params, execution_options):
+        nonlocal writes
+        if getattr(clauseelement, "is_insert", False) and clauseelement.table is sql.SubagentBatchDependencyRow.__table__:
+            writes += 1
+            if writes == 2:
+                raise RuntimeError("edge write failed")
+
+    event.listen(engine, "before_execute", fail_second_edge)
+    try:
+        with pytest.raises(RuntimeError, match="edge write failed"):
+            await create(repo, items)
+    finally:
+        event.remove(engine, "before_execute", fail_second_edge)
+
+    assert not await repo.has_submission(user_id="owner", thread_id="thread", submission_key="run:call")
+    async with get_session_factory()() as session:
+        assert await session.scalar(select(SubagentBatchItemRow.id).where(SubagentBatchItemRow.batch_id == "batch")) is None
+    assert (await create(repo, items))["counts"]["pending"] == 3
+    assert [row["item_key"] for row in await claim(repo)] == ["start"]

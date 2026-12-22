@@ -16,7 +16,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.channels.capabilities import supports_proactive_group_notifications, supports_proactive_notifications
+from app.channels.catalog import CHANNEL_DEFINITIONS, ChannelDefinition, get_channel_definition
 from app.channels.runtime_config_store import (
     RuntimeConfigStore,
     SqlChannelRuntimeConfigStore,
@@ -31,7 +31,7 @@ from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_INTERNAL
 from app.gateway.deps import is_admin_user, require_admin_user
 from app.gateway.persistent_writes import run_drained_write
-from deerflow.config.channel_connections_config import ChannelConnectionsConfig
+from deerflow.config.channel_connections_config import BindingCodeChannelConnectionConfig, ChannelConnectionsConfig
 from deerflow.config.channel_guide import ChannelGuide
 from deerflow.config.deployment_config import multi_instance_declaration
 from deerflow.mcp.service_catalog import LocalizedText
@@ -95,6 +95,7 @@ class ChannelProviderResponse(BaseModel):
     # Administrators only; absent when not known for certain.
     reason: str | None = None
     auth_mode: str
+    setup_mode: Literal["credentials", "wechat_qr"] = "credentials"
     connection_status: str
     credential_fields: list[ChannelCredentialFieldResponse] = Field(default_factory=list)
     credential_values: dict[str, str] = Field(default_factory=dict)
@@ -168,64 +169,6 @@ class WechatQRLoginPollRequest(BaseModel):
 
 class ChannelRuntimeConfigRequest(BaseModel):
     values: dict[str, str] = Field(default_factory=dict)
-
-
-_PROVIDER_META: dict[str, dict[str, str]] = {
-    "telegram": {"display_name": "Telegram", "auth_mode": "deep_link"},
-    "slack": {"display_name": "Slack", "auth_mode": "binding_code"},
-    "discord": {"display_name": "Discord", "auth_mode": "binding_code"},
-    "feishu": {"display_name": "Feishu", "auth_mode": "binding_code"},
-    "dingtalk": {"display_name": "DingTalk", "auth_mode": "binding_code"},
-    "wechat": {"display_name": "WeChat", "auth_mode": "binding_code"},
-    "wecom": {"display_name": "WeCom", "auth_mode": "binding_code"},
-    "buzz": {"display_name": "Buzz", "auth_mode": "binding_code"},
-    "qq": {"display_name": "QQ", "auth_mode": "binding_code"},
-}
-
-_CREDENTIAL_FIELDS: dict[str, tuple[dict[str, str], ...]] = {
-    "telegram": (
-        {"name": "bot_token", "label": "Bot token", "type": "password"},
-        {"name": "bot_username", "label": "Bot username", "type": "text"},
-    ),
-    "slack": (
-        {"name": "bot_token", "label": "Bot token", "type": "password"},
-        {"name": "app_token", "label": "App token", "type": "password"},
-    ),
-    "discord": ({"name": "bot_token", "label": "Bot token", "type": "password"},),
-    "feishu": (
-        {"name": "app_id", "label": "App ID", "type": "text"},
-        {"name": "app_secret", "label": "App secret", "type": "password"},
-    ),
-    "qq": (
-        {"name": "app_id", "label": "App ID", "type": "text"},
-        {"name": "client_secret", "label": "Client secret", "type": "password"},
-    ),
-    "dingtalk": (
-        {"name": "client_id", "label": "Client ID", "type": "text"},
-        {"name": "client_secret", "label": "Client secret", "type": "password"},
-    ),
-    "wechat": ({"name": "bot_token", "label": "Bot token", "type": "password"},),
-    "wecom": (
-        {"name": "bot_id", "label": "Bot ID", "type": "text"},
-        {"name": "bot_secret", "label": "Bot secret", "type": "password"},
-    ),
-    "buzz": (
-        {"name": "relay_url", "label": "Relay URL", "type": "text"},
-        {"name": "private_key", "label": "Private key (hex or nsec)", "type": "password"},
-    ),
-}
-
-_RUNTIME_REQUIREMENTS: dict[str, tuple[str, ...]] = {
-    "telegram": ("bot_token",),
-    "slack": ("bot_token", "app_token"),
-    "discord": ("bot_token",),
-    "feishu": ("app_id", "app_secret"),
-    "dingtalk": ("client_id", "client_secret"),
-    "qq": ("app_id", "client_secret"),
-    "wechat": ("bot_token",),
-    "wecom": ("bot_id", "bot_secret"),
-    "buzz": ("relay_url", "private_key"),
-}
 
 
 def _get_user_id(request: Request) -> str:
@@ -307,37 +250,31 @@ def _get_repository(request: Request, config: ChannelConnectionsConfig | None = 
     return repo
 
 
-def _provider_config(config: ChannelConnectionsConfig, provider: str):
-    # Resolve provider configs only for known providers. An unrestricted
-    # getattr would let a request-supplied name that happens to match another
-    # config attribute (e.g. the "enabled" / "require_bound_identity" bool
-    # fields) slip past the 404 and return a non-provider value, which callers
-    # then dereference as a provider config (AttributeError -> HTTP 500).
-    if provider not in _PROVIDER_META:
+def _binding_definition(provider: str) -> ChannelDefinition:
+    definition = get_channel_definition(provider)
+    if definition is None or definition.bind_mode is None:
         raise HTTPException(status_code=404, detail="Unknown channel provider")
-    provider_config = getattr(config, provider, None)
-    if provider_config is None:
-        raise HTTPException(status_code=404, detail="Unknown channel provider")
-    return provider_config
+    return definition
+
+
+def _provider_config(config: ChannelConnectionsConfig, provider: str) -> BindingCodeChannelConnectionConfig:
+    _binding_definition(provider)
+    return config.provider_config(provider)
 
 
 def _runtime_channel_configured(provider: str, channels_config: dict[str, Any]) -> bool:
     runtime_config = channels_config.get(provider)
     if not isinstance(runtime_config, dict) or not runtime_config.get("enabled", False):
         return False
-    return all(str(runtime_config.get(key) or "").strip() for key in _RUNTIME_REQUIREMENTS[provider])
+    return all(str(runtime_config.get(field.name) or "").strip() for field in _binding_definition(provider).credential_fields if field.transport_required)
 
 
 def _runtime_unavailable_reason(provider: str) -> str:
-    meta = _PROVIDER_META.get(provider)
-    display_name = meta["display_name"] if meta else provider
-    return f"Enter the required {display_name} credentials to connect this channel."
+    return f"Enter the required {_binding_definition(provider).display_name} credentials to connect this channel."
 
 
 def _runtime_not_running_reason(provider: str) -> str:
-    meta = _PROVIDER_META.get(provider)
-    display_name = meta["display_name"] if meta else provider
-    return f"{display_name} channel is configured but is not running. Check the credentials and service logs."
+    return f"{_binding_definition(provider).display_name} channel is configured but is not running. Check the credentials and service logs."
 
 
 def _runtime_channel_running(provider: str) -> bool | None:
@@ -474,28 +411,20 @@ async def _create_state(
 def _connect_instruction(provider: str, code: str) -> str:
     from app.channels.brand import channel_product
 
-    if provider == "telegram":
-        return f"Send /start {code} to the {channel_product()} Telegram bot."
-    meta = _PROVIDER_META.get(provider)
-    if meta is None:
-        raise HTTPException(status_code=404, detail="Unknown channel provider")
-    return f"Send /connect {code} to the {channel_product()} {meta['display_name']} bot."
+    definition = _binding_definition(provider)
+    command = "/start" if definition.bind_mode == "deep_link" else "/connect"
+    return f"Send {command} {code} to the {channel_product()} {definition.display_name} bot."
 
 
 def _connect_url(config: ChannelConnectionsConfig, provider: str, code: str) -> str | None:
+    _binding_definition(provider)
     if provider == "telegram":
-        provider_config = _provider_config(config, provider)
-        return f"https://t.me/{provider_config.bot_username}?start={code}"
-    if _PROVIDER_META.get(provider, {}).get("auth_mode") == "binding_code":
-        return None
-    raise HTTPException(status_code=404, detail="Unknown channel provider")
+        return f"https://t.me/{config.telegram.bot_username}?start={code}"
+    return None
 
 
 def _credential_fields(provider: str) -> list[ChannelCredentialFieldResponse]:
-    fields = _CREDENTIAL_FIELDS.get(provider)
-    if fields is None:
-        raise HTTPException(status_code=404, detail="Unknown channel provider")
-    return [ChannelCredentialFieldResponse(**{"type": "text", "required": True, **field}) for field in fields]
+    return [ChannelCredentialFieldResponse(name=field.name, label=field.label, type="password" if field.secret else "text", required=True) for field in _binding_definition(provider).credential_fields]
 
 
 def _credential_values(provider: str, channels_config: dict[str, Any]) -> dict[str, str]:
@@ -516,11 +445,11 @@ def _provider_response(
     config: ChannelConnectionsConfig,
     channels_config: dict[str, Any],
     provider: str,
-    meta: dict[str, str],
     binding_statuses: Sequence[str] = (),
 ) -> ChannelProviderResponse:
     from app.gateway.auth_disabled import is_auth_disabled
 
+    definition = _binding_definition(provider)
     personal_binding_enabled = not is_auth_disabled() or bool(config._catalog and provider in config._catalog.offered)
     status, unavailable_reason = _provider_status(config, channels_config, provider)
     connectable = status["enabled"] and status["configured"] and unavailable_reason is None
@@ -534,7 +463,7 @@ def _provider_response(
         connection_status = "connected"
     credential_values = _credential_values(provider, channels_config)
     if provider == "telegram" and not credential_values.get("bot_username"):
-        bot_username = str(_provider_config(config, provider).bot_username or "").strip()
+        bot_username = str(config.telegram.bot_username or "").strip()
         if bot_username:
             credential_values["bot_username"] = bot_username
     from app.channels.service import get_channel_service
@@ -547,18 +476,19 @@ def _provider_response(
         bot_name=name if isinstance(name, str) else credential_values.get("bot_username"),
         requires_connection=provider != "buzz" and (config.require_bound_identity or bool(config._catalog and provider in config._catalog.offered)) and personal_binding_enabled,
         provider=provider,
-        display_name=meta["display_name"],
+        display_name=definition.display_name,
         enabled=status["enabled"],
         configured=status["configured"],
         connectable=connectable,
         personal_binding_enabled=personal_binding_enabled,
         unavailable_reason=unavailable_reason,
-        auth_mode=meta["auth_mode"],
+        auth_mode=definition.bind_mode,
+        setup_mode=definition.setup_mode,
         connection_status=connection_status,
         credential_fields=_credential_fields(provider),
         credential_values=credential_values,
-        proactive_notifications=supports_proactive_notifications(provider),
-        proactive_group_notifications=supports_proactive_group_notifications(provider),
+        proactive_notifications=definition.proactive_notifications,
+        proactive_group_notifications=definition.proactive_group_notifications,
     )
 
 
@@ -594,7 +524,7 @@ def _key_fault(code: str, fields: list[str], message: str) -> HTTPException:
 
 
 def _start_failed(provider: str) -> str:
-    return f"Failed to start {_PROVIDER_META[provider]['display_name']} channel. Check the values and try again."
+    return f"Failed to start {_binding_definition(provider).display_name} channel. Check the values and try again."
 
 
 def _check_pasted_keys(config: ChannelConnectionsConfig, provider: str, values: dict[str, str], existing: dict[str, Any]) -> None:
@@ -681,7 +611,7 @@ async def _change_runtime_channel(
         await persist()
     elif runtime_config is None:
         if not await service.remove_channel(provider, persist=persist):
-            raise HTTPException(status_code=400, detail=f"Failed to stop {_PROVIDER_META[provider]['display_name']} channel. Try again.")
+            raise HTTPException(status_code=400, detail=f"Failed to stop {_binding_definition(provider).display_name} channel. Try again.")
     else:
         from app.channels.base import ChannelNoConnection, ChannelRefused, ChannelUnavailable
 
@@ -744,7 +674,8 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
     for connection in connections:
         binding_statuses.setdefault(connection["provider"], []).append(connection["status"])
 
-    enabled_providers = [provider for provider in _PROVIDER_META if config.provider_status(provider)["enabled"]]
+    binding_providers = [name for name, definition in CHANNEL_DEFINITIONS.items() if definition.bind_mode is not None]
+    enabled_providers = [name for name in binding_providers if config.provider_config(name).enabled]
     # Readiness reconciliation is independent per provider; run it
     # concurrently so one slow channel restart does not serialize the
     # whole /providers response.
@@ -759,12 +690,12 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
     if catalogue:
         ours = {key for key, states in binding_statuses.items() if "connected" in states}
         visible = set(enabled_providers) | ours | saved | set(counts)
-        enabled_providers = [name for name in dict.fromkeys([*catalogue.days, *_PROVIDER_META]) if name in visible and name in _PROVIDER_META]
+        enabled_providers = [name for name in dict.fromkeys([*catalogue.days, *binding_providers]) if name in visible and name in binding_providers]
     states = await switches.current(repo.session_factory) if catalogue and repo else {}
     providers: list[ChannelProviderResponse] = []
     not_set_up = False
     for provider in enabled_providers:
-        item = _provider_response(config, channels_config, provider, _PROVIDER_META[provider], binding_statuses.get(provider, ()))
+        item = _provider_response(config, channels_config, provider, binding_statuses.get(provider, ()))
         if catalogue:
             if not admin and not item.configured and provider not in ours:
                 not_set_up = not_set_up or item.enabled
@@ -913,7 +844,7 @@ async def _disconnect_channel_provider_runtime(provider: str, request: Request) 
     if not provider_config.enabled and provider not in await _saved_apps(request) and not (repo and (await repo.connected_counts()).get(provider)):
         raise HTTPException(status_code=400, detail="Channel provider is not enabled")
     live_channels_config = await _change_runtime_channel(request, provider, None, removal_repo=repo)
-    result = _provider_response(config, live_channels_config, provider, _PROVIDER_META[provider])
+    result = _provider_response(config, live_channels_config, provider)
     if config._catalog:
         result.switched_on = False
     _add_guide(result, config)
@@ -954,7 +885,8 @@ async def connect_channel_provider(provider: str, request: Request, response: Re
 
     repo = _get_repository(request, config)
     group_name = body.group_name.strip() if body and body.group_name else ""
-    if group_name and not supports_proactive_group_notifications(provider):
+    definition = _binding_definition(provider)
+    if group_name and not definition.proactive_group_notifications:
         raise HTTPException(status_code=422, detail="This channel does not support notification group names.")
     mode = await asyncio.to_thread(sign_on_only)
 
@@ -986,7 +918,7 @@ async def connect_channel_provider(provider: str, request: Request, response: Re
     response.headers["Cache-Control"] = "no-store"
     return ChannelConnectResponse(
         provider=provider,
-        mode=_PROVIDER_META[provider]["auth_mode"],
+        mode=definition.bind_mode,
         url=_connect_url(config, provider, code),
         code=code,
         attempt_id=repo.hash_state(code),
@@ -1036,15 +968,8 @@ async def _configure_channel_provider_runtime(provider: str, body: ChannelRuntim
     values = _required_runtime_values(provider, body.values, runtime_config)
     runtime_config["enabled"] = True
 
-    for key in _RUNTIME_REQUIREMENTS[provider]:
-        runtime_config[key] = values[key]
-
-    if provider == "telegram":
-        # The deep-link username is persisted with the runtime channel config
-        # (set_provider_config below) and applied to future requests via
-        # apply_runtime_connection_config; never mutate the config instance
-        # cached by get_app_config().
-        runtime_config["bot_username"] = values["bot_username"]
+    # Persist the allowlisted form values, including the Telegram deep-link username.
+    runtime_config.update(values)
 
     return await _apply_runtime_channel_config(request, config, provider, runtime_config)
 
@@ -1127,7 +1052,7 @@ async def _apply_runtime_channel_config(request: Request, config: ChannelConnect
         )
     new_keys = await _new_keys_writer(request, config, provider, runtime_config)
     live_channels_config = await _change_runtime_channel(request, provider, runtime_config, new_keys=new_keys)
-    result = _provider_response(config, live_channels_config, provider, _PROVIDER_META[provider])
+    result = _provider_response(config, live_channels_config, provider)
     if config._catalog:
         state = (await switches.current(_get_repository(request, config).session_factory)).get(provider)
         if state:

@@ -100,6 +100,10 @@ class ChannelRefused(Exception):
         self.reason = reason
 
 
+class DeliveryUncertain(RuntimeError):
+    """The provider may already have accepted the send. Never replay it automatically."""
+
+
 class ChannelUnavailable(Exception):
     """Local connectivity failure: the channel cannot accept traffic right now.
 
@@ -299,8 +303,11 @@ class Channel(ABC):
            (not connected, socket closed, timeout); any other exception counts
            against the retry budget;
         3. set ``proactive_notifications`` to ``True`` for that provider in
-           ``CHANNEL_CAPABILITIES`` (a test fails while the flag and this
+           the channel catalog (a test fails while the flag and this
            override disagree).
+        4. register the provider in ``IM_NOTIFICATION_PROVIDERS`` in
+           ``deerflow.persistence.user.im_notifications``. The scheduler uses
+           this registry to resolve the owner's preference before enqueueing.
 
         The outbox, deduplication, retries, localized text and the Settings
         label are shared and need no provider code.
@@ -348,6 +355,8 @@ class Channel(ABC):
                 raise ChannelUnavailable
             try:
                 return await operation()
+            except DeliveryUncertain:
+                raise
             except Exception as exc:
                 last_exc = exc
                 if attempt < max_retries - 1:

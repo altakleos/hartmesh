@@ -1020,7 +1020,7 @@ def build_subagent_runtime_middlewares(
     # checkpoints are never written.
     from deerflow.agents.middlewares.model_content_compatibility_middleware import ModelContentCompatibilityMiddleware
 
-    middlewares.append(ModelContentCompatibilityMiddleware(supports_vision=model_config.supports_vision if model_config is not None else True, fallback_models=model_fallbacks))
+    middlewares.append(ModelContentCompatibilityMiddleware(supports_vision=model_config.supports_vision if model_config is not None else None, fallback_models=model_fallbacks))
 
     # SubagentDateContextMiddleware (#4781) — inject framework-owned temporal
     # context before the first model call without registering the lead agent's
@@ -1044,6 +1044,9 @@ def build_subagent_runtime_middlewares(
     from deerflow.agents.middlewares.system_message_coalescing_middleware import SystemMessageCoalescingMiddleware
 
     middlewares.append(SystemMessageCoalescingMiddleware())
+    from deerflow.agents.middlewares.context_budget_middleware import ContextBudgetMiddleware
+
+    middlewares.append(ContextBudgetMiddleware.from_model_config(model_config, fallback_models=model_fallbacks))
 
     from deerflow_extension_api import AgentScope
 

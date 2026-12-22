@@ -18,7 +18,7 @@ from urllib.parse import quote_plus
 import httpx
 
 from app.channels.allowed_users import parse_allowed_users, parse_string_or_int_user_id
-from app.channels.base import Channel, ChannelStopTimeout, abort_connection_transport, shutdown_private_loop
+from app.channels.base import Channel, ChannelStopTimeout, DeliveryUncertain, abort_connection_transport, shutdown_private_loop
 from app.channels.commands import is_known_channel_command, strip_leading_mentions
 from app.channels.connection_identity import attach_connection_identity
 from app.channels.message_bus import InboundMessage, InboundMessageType, InboundReservation, MessageBus, OutboundMessage, ResolvedAttachment
@@ -174,6 +174,28 @@ def _convert_markdown_table(text: str) -> str:
             result.append(line)
             i += 1
     return "\n".join(result)
+
+
+def _robot_send_rejection(data: object, *, user_id: str | None = None) -> str | None:
+    """Return a confirmed rejection, or stop retries when the receipt is ambiguous."""
+    process_key = data.get("processQueryKey") if isinstance(data, dict) else None
+    if not isinstance(process_key, str) or not process_key.strip():
+        if isinstance(data, dict) and data.get("code") == "Forbidden.AccessDenied":
+            return "response has no processQueryKey"
+        raise DeliveryUncertain("DingTalk delivery uncertain (missing processQueryKey)")
+    if data.get("code") == "Forbidden.AccessDenied":
+        raise DeliveryUncertain("DingTalk delivery uncertain (contradictory receipt)")
+    if user_id is None:
+        return None
+    for field in ("invalidStaffIdList", "flowControlledStaffIdList"):
+        failed = data.get(field)
+        if failed is None:
+            continue
+        if not isinstance(failed, list) or any(not isinstance(value, str) or not value.strip() for value in failed):
+            raise DeliveryUncertain(f"DingTalk delivery uncertain (malformed {field})")
+        if user_id in failed:
+            return f"recipient is in {field}"
+    return None
 
 
 def _adapt_markdown_for_dingtalk(text: str) -> str:
@@ -379,10 +401,19 @@ class DingTalkChannel(Channel):
             return
 
         async def send_markdown() -> None:
-            if conversation_type == _CONVERSATION_TYPE_GROUP:
-                await self._send_group_message(robot_code, conversation_id, msg.text, at_user_ids=[sender_staff_id] if sender_staff_id else None)
-            else:
-                await self._send_p2p_message(robot_code, sender_staff_id, msg.text)
+            try:
+                if conversation_type == _CONVERSATION_TYPE_GROUP:
+                    await self._send_group_message(robot_code, conversation_id, msg.text, at_user_ids=[sender_staff_id] if sender_staff_id else None)
+                else:
+                    await self._send_p2p_message(robot_code, sender_staff_id, msg.text)
+            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+                raise
+            except httpx.HTTPStatusError as exc:
+                if 400 <= exc.response.status_code < 500 and exc.response.status_code != 408:
+                    raise RuntimeError(f"DingTalk rejected the reply (HTTP {exc.response.status_code})") from None
+                raise DeliveryUncertain("DingTalk delivery uncertain (HTTP error)") from None
+            except (httpx.TransportError, httpx.DecodingError, ValueError):
+                raise DeliveryUncertain("DingTalk delivery uncertain (no readable receipt)") from None
 
         # Non-card mode: send sampleMarkdown with retry
         await self._send_with_retry(
@@ -460,29 +491,21 @@ class DingTalkChannel(Channel):
                         },
                     )
                 response.raise_for_status()
-                data = response.json()
-                process_key = data.get("processQueryKey") if isinstance(data, dict) else None
-                if not isinstance(process_key, str) or not process_key.strip():
-                    logger.warning(
-                        "[DingTalk] file send response missing processQueryKey for %s; treating as not delivered",
-                        attachment.filename,
-                    )
+                rejection = _robot_send_rejection(
+                    response.json(),
+                    user_id=None if conversation_type == _CONVERSATION_TYPE_GROUP else sender_staff_id,
+                )
+                if rejection:
+                    logger.warning("[DingTalk] file not delivered for %s: %s", attachment.filename, rejection)
                     return False
-                if conversation_type != _CONVERSATION_TYPE_GROUP:
-                    target = sender_staff_id
-                    for field in ("invalidStaffIdList", "flowControlledStaffIdList"):
-                        failed = data.get(field, [])
-                        if not isinstance(failed, list):
-                            logger.warning("[DingTalk] unexpected %s in file send response for %s", field, attachment.filename)
-                            return False
-                        if target in failed:
-                            logger.warning("[DingTalk] file not delivered for %s (%s)", attachment.filename, field)
-                            return False
 
             logger.info("[DingTalk] file sent: %s", attachment.filename)
             return True
+        except DeliveryUncertain:
+            logger.warning("[DingTalk] file delivery uncertain")
+            return False
         except (httpx.HTTPError, OSError, ValueError, TypeError, AttributeError):
-            logger.exception("[DingTalk] failed to send file: %s", attachment.filename)
+            logger.warning("[DingTalk] failed to send file: %s", attachment.filename)
             return False
 
     # -- stream client (runs in dedicated thread) --------------------------
@@ -1192,6 +1215,9 @@ class DingTalkChannel(Channel):
                 },
             )
             response.raise_for_status()
+            rejection = _robot_send_rejection(response.json(), user_id=user_id)
+            if rejection:
+                raise RuntimeError(f"DingTalk P2P text not delivered: {rejection}")
 
     async def _send_text_message_to_group(self, robot_code: str, conversation_id: str, text: str) -> None:
         token = await self._get_access_token()
@@ -1207,10 +1233,20 @@ class DingTalkChannel(Channel):
                 },
             )
             response.raise_for_status()
+            rejection = _robot_send_rejection(response.json())
+            if rejection:
+                raise RuntimeError(f"DingTalk group text not delivered: {rejection}")
+
+    async def _reply_token(self) -> str:
+        """The access token for a reply. Nothing was sent if this fails, so the reply can be retried."""
+        try:
+            return await self._get_access_token()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise RuntimeError(f"DingTalk access token request failed ({type(exc).__name__})") from None
 
     async def _send_p2p_message(self, robot_code: str, user_id: str, text: str) -> None:
         text = _adapt_markdown_for_dingtalk(text)
-        token = await self._get_access_token()
+        token = await self._reply_token()
         async with await _open_http_client(timeout=httpx.Timeout(30.0)) as client:
             response = await client.post(
                 f"{DINGTALK_API_BASE}/v1.0/robot/oToMessages/batchSend",
@@ -1223,11 +1259,10 @@ class DingTalkChannel(Channel):
                 },
             )
             response.raise_for_status()
-            data = response.json()
-            if data.get("processQueryKey"):
-                logger.info("[DingTalk] P2P message sent to user=%s", user_id)
-            else:
-                logger.warning("[DingTalk] P2P send response: %s", data)
+            rejection = _robot_send_rejection(response.json(), user_id=user_id)
+            if rejection:
+                raise RuntimeError(f"DingTalk P2P reply not delivered: {rejection}")
+            logger.info("[DingTalk] P2P message sent to user=%s", user_id)
 
     async def _send_group_message(
         self,
@@ -1240,7 +1275,7 @@ class DingTalkChannel(Channel):
         # at_user_ids accepted for call-site compatibility but not passed to the API
         # (sampleMarkdown does not support @mentions).
         text = _adapt_markdown_for_dingtalk(text)
-        token = await self._get_access_token()
+        token = await self._reply_token()
 
         async with await _open_http_client(timeout=httpx.Timeout(30.0)) as client:
             response = await client.post(
@@ -1254,11 +1289,10 @@ class DingTalkChannel(Channel):
                 },
             )
             response.raise_for_status()
-            data = response.json()
-            if data.get("processQueryKey"):
-                logger.info("[DingTalk] group message sent to conversation=%s", conversation_id)
-            else:
-                logger.warning("[DingTalk] group send response: %s", data)
+            rejection = _robot_send_rejection(response.json())
+            if rejection:
+                raise RuntimeError(f"DingTalk group reply not delivered: {rejection}")
+            logger.info("[DingTalk] group message sent to conversation=%s", conversation_id)
 
     # -- AI Card streaming helpers -------------------------------------------
 

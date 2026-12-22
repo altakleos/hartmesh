@@ -72,6 +72,8 @@ class SandboxInfo:
     thread_storage_root_qualified: bool = field(default=False, repr=False, compare=False)
     # Strict control-plane observation only, never persisted or inferred from an endpoint.
     runtime_running: bool | None = field(default=None, repr=False, compare=False)
+    # The control plane reported a final failure: this Pod cannot serve again.
+    runtime_ended: bool = field(default=False, repr=False, compare=False)
     runtime_recovery_required: bool = field(default=False, repr=False, compare=False)
 
     def to_dict(self) -> dict:

@@ -220,6 +220,11 @@ def test_build_subagent_runtime_middlewares_threads_app_config_to_llm_middleware
     # + 1 ModelContentCompatibilityMiddleware (unconditional read-time
     # sanitizer between DurableContext and the date/coalescer tail).
     # + 1 HarnessGuardMiddleware (enabled by default).
+    # + 1 RuntimeDeliveryMiddleware (a turn that made files hands them over)
+    # + 1 ProviderRefusalMiddleware (a tool whose provider refused is withdrawn).
+    # + 1 ServiceQuestionMiddleware (a remote service's approval request; a
+    # subagent has nobody to ask, so it refuses there).
+    from deerflow.agents.middlewares.context_budget_middleware import ContextBudgetMiddleware
     from deerflow.agents.middlewares.durable_context_middleware import DurableContextMiddleware
     from deerflow.agents.middlewares.dynamic_context_middleware import SubagentDateContextMiddleware
     from deerflow.agents.middlewares.knowledge_scope_middleware import KnowledgeScopeMiddleware
@@ -231,11 +236,7 @@ def test_build_subagent_runtime_middlewares_threads_app_config_to_llm_middleware
     from deerflow.agents.middlewares.tool_output_budget_middleware import ToolOutputBudgetMiddleware
     from deerflow.agents.middlewares.tool_receipt_middleware import ToolReceiptMiddleware
 
-    # + 1 RuntimeDeliveryMiddleware (a turn that made files hands them over)
-    # + 1 ProviderRefusalMiddleware (a tool whose provider refused is withdrawn).
-    # + 1 ServiceQuestionMiddleware (a remote service's approval request; a
-    # subagent has nobody to ask, so it refuses there).
-    assert len(middlewares) == 28
+    assert len(middlewares) == 29
     assert any(isinstance(m, ServiceQuestionMiddleware) for m in middlewares)
     assert isinstance(middlewares[0], FakeMiddleware)  # InputSanitizationMiddleware stub
     assert isinstance(middlewares[1], KnowledgeScopeMiddleware)
@@ -250,15 +251,12 @@ def test_build_subagent_runtime_middlewares_threads_app_config_to_llm_middleware
     assert any(isinstance(m, TokenBudgetMiddleware) for m in middlewares)
     assert any(isinstance(m, SafetyFinishReasonMiddleware) for m in middlewares)
     activation_idx = next(i for i, m in enumerate(middlewares) if isinstance(m, SkillActivationMiddleware))
-    # DurableContextMiddleware is present but not last: the coalescer (#4040) is
-    # appended innermost so it can merge the SystemMessage DurableContext injects.
-    # The coalescer is appended unconditionally (after the optional summarization
-    # middleware), so it is the last element regardless of summarization.enabled —
-    # unlike DurableContextMiddleware, which is only last when summarization is off.
+    # The guard sizes the assembled request, including the coalesced system prompt.
     durable_idx = next(i for i, m in enumerate(middlewares) if isinstance(m, DurableContextMiddleware))
     date_idx = next(i for i, m in enumerate(middlewares) if isinstance(m, SubagentDateContextMiddleware))
-    assert isinstance(middlewares[-1], SystemMessageCoalescingMiddleware)
-    assert activation_idx < durable_idx < date_idx == len(middlewares) - 2
+    assert isinstance(middlewares[-1], ContextBudgetMiddleware)
+    assert isinstance(middlewares[-2], SystemMessageCoalescingMiddleware)
+    assert activation_idx < durable_idx < date_idx == len(middlewares) - 3
 
 
 def test_subagent_runtime_sandbox_does_not_own_lead_skill_projection() -> None:

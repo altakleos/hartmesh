@@ -479,6 +479,18 @@ class SubagentBatchService:
             except Exception as error:
                 logger.warning("Could not release unstarted batch follow-up %s (%s)", batch_id, type(error).__name__)
 
+    @property
+    def max_items_per_batch(self) -> int:
+        """The configured item limit; batch_task checks a template's count against it before building items."""
+        return self._config.max_items_per_batch
+
+    async def has_submission(self, *, user_id: str, thread_id: str, submission_key: str) -> bool:
+        """Whether a batch already exists for this submission key; ``submit`` still verifies its digest."""
+        has_submission = getattr(self._repository, "has_submission", None)
+        if not callable(has_submission):
+            return False
+        return await has_submission(user_id=user_id, thread_id=thread_id, submission_key=submission_key)
+
     async def submit(self, request: BatchSubmitRequest) -> dict[str, Any]:
         if not is_ordinary_batch_spec(request.execution_spec):
             raise ValueError("The host determines the batch execution scope")

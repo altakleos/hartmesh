@@ -1723,13 +1723,15 @@ def test_remote_backend_create_forwards_effective_user_id(monkeypatch):
     posted: dict = {}
 
     class _Response:
+        status_code = 200
+
         def raise_for_status(self):
             return None
 
         def json(self):
-            return {"sandbox_url": "http://sandbox.local", "container_id": "pod-id", "thread_data_directory": "thread-42", "thread_storage_root_qualified": True}
+            return {"sandbox_id": "sandbox-42", "status": "Running", "sandbox_url": "http://sandbox.local", "container_id": "pod-id", "thread_data_directory": "thread-42", "thread_storage_root_qualified": True}
 
-    def _post(url, json, timeout, headers=None):  # noqa: A002 - mirrors requests.post kwarg
+    def _post(url, json, timeout, headers=None, allow_redirects=True):  # noqa: A002 - mirrors requests.post kwarg
         posted.update({"url": url, "json": json, "timeout": timeout})
         return _Response()
 
@@ -1762,13 +1764,15 @@ def test_remote_backend_create_prefers_explicit_user_id(monkeypatch):
     posted: dict = {}
 
     class _Response:
+        status_code = 200
+
         def raise_for_status(self):
             return None
 
         def json(self):
-            return {"sandbox_url": "http://sandbox.local", "container_id": "pod-id", "thread_data_directory": "thread-42", "thread_storage_root_qualified": True}
+            return {"sandbox_id": "sandbox-42", "status": "Running", "sandbox_url": "http://sandbox.local", "container_id": "pod-id", "thread_data_directory": "thread-42", "thread_storage_root_qualified": True}
 
-    def _post(url, json, timeout, headers=None):  # noqa: A002 - mirrors requests.post kwarg
+    def _post(url, json, timeout, headers=None, allow_redirects=True):  # noqa: A002 - mirrors requests.post kwarg
         posted.update({"url": url, "json": json, "timeout": timeout})
         return _Response()
 
@@ -1792,13 +1796,15 @@ def test_remote_backend_forwards_shell_capacity_to_provisioner(monkeypatch):
     posted: dict = {}
 
     class _Response:
+        status_code = 200
+
         def raise_for_status(self):
             return None
 
         def json(self):
-            return {"sandbox_url": "http://sandbox.local", "max_shell_sessions": 13, "container_id": "pod-id", "thread_data_directory": "thread-42", "thread_storage_root_qualified": True}
+            return {"sandbox_id": "sandbox-42", "status": "Running", "sandbox_url": "http://sandbox.local", "max_shell_sessions": 13, "container_id": "pod-id", "thread_data_directory": "thread-42", "thread_storage_root_qualified": True}
 
-    def _post(url, json, timeout, headers=None):  # noqa: A002 - mirrors requests.post kwarg
+    def _post(url, json, timeout, headers=None, allow_redirects=True):  # noqa: A002 - mirrors requests.post kwarg
         posted.update({"url": url, "json": json, "timeout": timeout})
         return _Response()
 
@@ -2142,12 +2148,13 @@ async def test_remote_lease_reacquires_an_evicted_checkpoint_candidate(tmp_path,
     old.container_id = "old-pod"
     old.thread_data_directory = thread_id
     old.thread_storage_root_qualified = True
+    old.runtime_running = True
     provider._active_sandbox_identity[sandbox_id] = identity
     provider._thread_sandboxes[identity] = sandbox_id
     provider._backend = aio_mod.RemoteSandboxBackend("http://provisioner:8002")
     manager = aio_mod.get_sandbox_lease_manager(provider)
     owner_id = "retained-holder"
-    replacement = aio_mod.SandboxInfo(sandbox_id, old.sandbox_url, container_id="new-pod", thread_data_directory=thread_id, thread_storage_root_qualified=True)
+    replacement = aio_mod.SandboxInfo(sandbox_id, old.sandbox_url, container_id="new-pod", thread_data_directory=thread_id, thread_storage_root_qualified=True, runtime_running=True)
     next_client = MagicMock()
     observed = old
     monkeypatch.setattr(provider._backend, "discover", lambda _sandbox_id: observed)
@@ -2196,6 +2203,7 @@ def failure_recovery_lifecycle(tmp_path, monkeypatch):
     info.container_id = "container-generation-1"
     info.thread_data_directory = "thread-failure-recovery"
     info.thread_storage_root_qualified = True
+    info.runtime_running = True
     shell = MagicMock(spec=["exec_command", "create_session", "cleanup_session"])
     shell.exec_command.return_value = SimpleNamespace(data=SimpleNamespace(output="next-turn", exit_code=0, status="completed"))
     shell.create_session.side_effect = lambda id, **_kwargs: SimpleNamespace(data=SimpleNamespace(session_id=id))
@@ -2461,7 +2469,7 @@ async def test_absent_teardown_completion_precedes_quarantine_retirement_under_f
 @pytest.mark.asyncio
 @pytest.mark.parametrize("async_acquire", [False, True], ids=["sync", "async"])
 @pytest.mark.parametrize("blocked_by", ["unowned", "peer-owned", "local-reservation"])
-@pytest.mark.parametrize("rejection", ["broker-mode", "missing-capacity", "insufficient-capacity"])
+@pytest.mark.parametrize("rejection", ["broker-mode", "missing-capacity", "insufficient-capacity", "bad-url", "adopted", "unattributed", "wrong-pod", "mount"])
 async def test_remote_creation_metadata_rejection_uses_fenced_cleanup(failure_recovery_lifecycle, monkeypatch, async_acquire, blocked_by, rejection):
     import json
 
@@ -2488,7 +2496,17 @@ async def test_remote_creation_metadata_rejection_uses_fenced_cleanup(failure_re
         return result
 
     monkeypatch.setattr(requests, "get", lambda *_args, **_kwargs: response(404, {}))
-    payload = {"sandbox_url": "http://sandbox", "container_id": "created-pod", "lark_cli_broker": False, "thread_data_directory": "new-thread", "thread_storage_root_qualified": True}
+    payload = {"sandbox_id": sid, "created": True, "status": "Running", "sandbox_url": "http://sandbox", "container_id": "created-pod", "lark_cli_broker": False, "thread_data_directory": "new-thread", "thread_storage_root_qualified": True}
+    if rejection in {"adopted", "unattributed", "bad-url"}:
+        payload["sandbox_url"] = "https:///"
+    if rejection == "adopted":
+        payload["created"] = False
+    if rejection == "unattributed":
+        del payload["created"]
+    if rejection == "wrong-pod":
+        payload["sandbox_id"] = "another"
+    if rejection == "mount":
+        payload["thread_data_directory"] = "another"
     if rejection == "insufficient-capacity":
         payload["max_shell_sessions"] = 10
 
@@ -2506,14 +2524,23 @@ async def test_remote_creation_metadata_rejection_uses_fenced_cleanup(failure_re
 
     monkeypatch.setattr(requests, "delete", delete)
 
-    message = {"broker-mode": "broker mode", "missing-capacity": "version skew", "insufficient-capacity": "insufficient shell-session capacity"}[rejection]
+    message = {
+        "mount": "could not attest",
+        "wrong-pod": "identity",
+        "bad-url": "sandbox_url",
+        "adopted": "sandbox_url",
+        "unattributed": "sandbox_url",
+        "broker-mode": "broker mode",
+        "missing-capacity": "version skew",
+        "insufficient-capacity": "insufficient shell-session capacity",
+    }[rejection]
     with pytest.raises(RuntimeError, match=message):
         if async_acquire:
             await provider.acquire_async("new-thread", user_id="alice")
         else:
             await asyncio.to_thread(provider.acquire, "new-thread", user_id="alice")
 
-    assert deleted_under_fence == ([(provider._owner_id, True)] if blocked_by == "unowned" else [])
+    assert deleted_under_fence == ([(provider._owner_id, True)] if blocked_by == "unowned" and rejection not in {"adopted", "unattributed", "wrong-pod"} else [])
     assert sid not in provider._sandboxes
     assert old.sandbox_id in provider._sandboxes
     provider._local_teardown.discard(sid)
@@ -2551,7 +2578,10 @@ async def test_cancelled_remote_creation_drains_metadata_rejection_cleanup(failu
     def post(*_args, **_kwargs):
         post_started.set()
         assert finish_post.wait(5)
-        return response(200, {"sandbox_url": "http://sandbox", "container_id": "created-pod", "lark_cli_broker": False, "thread_data_directory": "new-thread", "thread_storage_root_qualified": True})
+        return response(
+            200,
+            {"sandbox_id": sid, "created": True, "status": "Running", "sandbox_url": "http://sandbox", "container_id": "created-pod", "lark_cli_broker": False, "thread_data_directory": "new-thread", "thread_storage_root_qualified": True},
+        )
 
     def delete(*_args, **_kwargs):
         assert provider._ownership.owner(sid) == provider._owner_id
@@ -2738,6 +2768,8 @@ def test_probe_recovery_cannot_readmit_non_broker_generation(failure_recovery_li
     def get(url, **_kwargs):
         if url.endswith("/api/capabilities"):
             return response({"case_safe_thread_directories": True, "thread_storage_root_qualified": True})
+        if url.endswith("/presence"):
+            return response({"sandbox_id": info.sandbox_id, "exists": old_exists[0]})
         return response({**info.to_dict(), "status": "Running", "thread_data_directory": info.thread_data_directory, "thread_storage_root_qualified": True}, 200 if old_exists[0] else 404)
 
     def delete(*_args, **_kwargs):
@@ -2747,7 +2779,17 @@ def test_probe_recovery_cannot_readmit_non_broker_generation(failure_recovery_li
 
     def post(*_args, **kwargs):
         assert kwargs["json"]["provision_lark_cli_broker"] is True
-        return response({"sandbox_url": info.sandbox_url, "lark_cli_broker": True, "container_id": "broker-generation", "thread_data_directory": info.thread_data_directory, "thread_storage_root_qualified": True})
+        return response(
+            {
+                "sandbox_id": info.sandbox_id,
+                "status": "Running",
+                "sandbox_url": info.sandbox_url,
+                "lark_cli_broker": True,
+                "container_id": "broker-generation",
+                "thread_data_directory": info.thread_data_directory,
+                "thread_storage_root_qualified": True,
+            }
+        )
 
     monkeypatch.setattr(remote_mod.requests, "get", get)
     monkeypatch.setattr(remote_mod.requests, "delete", delete)
@@ -4785,3 +4827,152 @@ def test_get_extra_mounts_provisioner_payload_has_unique_container_paths(tmp_pat
         lark_cli.LARK_CLI_SANDBOX_DATA_DIR,
         lark_cli.LARK_CLI_SANDBOX_RUNTIME_DIR,
     }
+
+
+@pytest.mark.parametrize("parked", [False, True])
+@pytest.mark.parametrize("failure", ["timeout", "pending", "terminating", "unknown", "service-missing", "changed-endpoint"])
+def test_uncertain_remote_liveness_refuses_reuse_and_replacement(tmp_path, monkeypatch, parked, failure):
+    import requests
+
+    sid = "sandbox-evicted"
+    provider, _, mod = _make_provider_with_active_sandbox(tmp_path, sid)
+    info = provider._sandbox_infos[sid]
+    info.container_id = "old-pod"
+    identity = ("alice", "thread-evicted")
+    provider._active_sandbox_identity[sid] = identity
+    provider._thread_sandboxes[identity] = sid
+    provider._backend = mod.RemoteSandboxBackend("http://provisioner:8002")
+    monkeypatch.setattr(provider, "_lark_integration_active", lambda *_args: False)
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        if len(calls) > 1:
+            if failure == "timeout":
+                raise requests.Timeout("timeout")
+            if failure == "service-missing":
+                return SimpleNamespace(status_code=404)
+        payload = {
+            "sandbox_id": sid,
+            "container_id": info.container_id,
+            "sandbox_url": info.sandbox_url if failure != "changed-endpoint" else "http://other",
+            "status": {"pending": "Pending", "terminating": "Terminating", "unknown": "Unknown"}.get(failure, "Running"),
+            "thread_data_directory": identity[1],
+            "thread_storage_root_qualified": True,
+        }
+        return SimpleNamespace(status_code=200, ok=True, json=lambda: payload, raise_for_status=lambda: None)
+
+    monkeypatch.setattr(requests, "get", get)
+    destroy = MagicMock()
+    monkeypatch.setattr(provider._backend, "destroy", destroy)
+    try:
+        if parked:
+            provider.release(sid)
+        with pytest.raises((RuntimeError, mod.SandboxRecoveryDeferredError), match="(verif|attest|ready)"):
+            if parked:
+                provider._reclaim_warm_pool_sandbox(identity[1], sid, user_id=identity[0])
+            else:
+                provider._reuse_in_process_sandbox(identity[1], user_id=identity[0])
+        assert sid in (provider._warm_pool if parked else provider._sandboxes)
+        destroy.assert_not_called()
+    finally:
+        provider.reset()
+        provider._ownership.close()
+
+
+@pytest.mark.parametrize("found", ["active", "parked", "after-restart"])
+@pytest.mark.parametrize("phase", ["Failed", "Succeeded", "crash-loop"])
+def test_an_ended_remote_pod_is_removed_so_the_conversation_can_go_on(tmp_path, monkeypatch, found, phase):
+    """An evicted Pod keeps its UID and never runs again: waiting for it would block the conversation for good."""
+    import requests
+
+    sid, identity = "sandbox-ended", ("alice", "thread-ended")
+    provider, _, mod = _make_provider_with_active_sandbox(tmp_path, sid)
+    info = provider._sandbox_infos[sid]
+    info.container_id = "ended-pod"
+    provider._active_sandbox_identity[sid] = identity
+    provider._thread_sandboxes[identity] = sid
+    provider._backend = mod.RemoteSandboxBackend("http://provisioner:8002")
+    monkeypatch.setattr(provider, "_lark_integration_active", lambda *_args: False)
+    monkeypatch.setattr(provider, "_adoptable_after_grace", lambda *_args: True)
+    payload = {
+        "sandbox_id": sid,
+        "container_id": "ended-pod",
+        "sandbox_url": info.sandbox_url,
+        "status": "Running" if phase == "crash-loop" else phase,
+        "sandbox_crash_looping": phase == "crash-loop",
+        "thread_data_directory": identity[1],
+        "thread_storage_root_qualified": True,
+    }
+    monkeypatch.setattr(requests, "get", lambda url, **_kwargs: SimpleNamespace(status_code=200, ok=True, json=lambda: payload, raise_for_status=lambda: None))
+    deleted = []
+    monkeypatch.setattr(requests, "delete", lambda url, **kwargs: deleted.append(kwargs["params"]["pod_uid"]) or SimpleNamespace(status_code=200))
+    try:
+        if found == "active":
+            assert provider._reuse_in_process_sandbox(identity[1], user_id=identity[0]) is None
+        elif found == "parked":
+            provider.release(sid)
+            assert provider._reclaim_warm_pool_sandbox(identity[1], sid, user_id=identity[0]) is None
+        else:
+            provider._remove_tracked_sandbox(sid)
+            observed = provider._discover_thread_sandbox(identity[1], sid, user_id=identity[0])
+            assert observed.requires_replacement and provider._replace_incompatible_sandbox(observed, time.time())
+        assert deleted == ["ended-pod"]
+        assert sid not in provider._sandboxes and sid not in provider._warm_pool
+    finally:
+        provider.reset()
+        provider._ownership.close()
+
+
+def test_making_room_removes_one_remote_sandbox_even_while_its_pod_is_stopping(tmp_path, monkeypatch):
+    import requests
+
+    provider, _, mod = _make_provider_with_active_sandbox(tmp_path, "sandbox-active")
+    provider._backend = mod.RemoteSandboxBackend("http://provisioner:8002")
+    provider._warm_pool = {name: (mod.SandboxInfo(name, "http://sandbox", container_id=f"{name}-pod"), age) for age, name in enumerate(["oldest", "middle", "newest"])}
+    deleted = []
+    monkeypatch.setattr(requests, "delete", lambda url, **kwargs: deleted.append(kwargs["params"]["pod_uid"]) or SimpleNamespace(status_code=200))
+    monkeypatch.setattr(provider._backend, "is_absent", lambda _sid: False)
+    try:
+        assert provider._evict_oldest_warm() == "oldest"
+        assert deleted == ["oldest-pod"]
+        assert set(provider._warm_pool) == {"middle", "newest"}
+    finally:
+        provider.reset()
+        provider._ownership.close()
+
+
+@pytest.mark.parametrize("source", ["policy", "cleanup", "old-client"])
+def test_broad_remote_quarantine_cannot_authorize_a_generation(tmp_path, monkeypatch, source):
+    from deerflow.community.aio_sandbox.quarantine import SandboxQuarantine
+
+    sid = "sandbox-evicted"
+    provider, _, mod = _make_provider_with_active_sandbox(tmp_path, sid)
+    old = provider._sandbox_infos[sid]
+    old.container_id = "old-pod"
+    provider._backend = mod.RemoteSandboxBackend("http://provisioner:8002")
+    replacement = mod.SandboxInfo(sid, "http://sandbox", container_id="new-pod")
+    store = provider._quarantine = SandboxQuarantine(tmp_path / "quarantine", "provisioner")
+    if source == "old-client":
+        store.mark(old)
+        store.mark(replacement)
+        provider._cleanup_retry_ids = {sid}
+    else:
+        store.mark(mod.SandboxInfo(sid, ""))
+    monkeypatch.setattr(provider._backend, "inspect_runtime", lambda _sid: replacement)
+    monkeypatch.setattr(provider, "_lark_integration_active", lambda *_args: False)
+    destroy = MagicMock()
+    monkeypatch.setattr(provider._backend, "destroy", destroy)
+    try:
+        with pytest.raises(mod.SandboxPolicyReplacementDeferredError):
+            if source == "policy":
+                provider._check_sandbox_reuse_policy(replacement, "alice")
+            elif source == "cleanup":
+                provider._complete_quarantined_teardown(sid, store, retire_replaced=True)
+            else:
+                provider.destroy(sid)
+        destroy.assert_not_called()
+        assert store.contains(replacement)
+    finally:
+        provider.reset()
+        provider._ownership.close()

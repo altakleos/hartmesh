@@ -14,11 +14,20 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from app.channels.base import Channel, ChannelNoConnection, ChannelRefused, ChannelStartRefused, ChannelStopTimeout, ChannelUnavailable
+from app.channels.catalog import CHANNEL_DEFINITIONS, get_channel_definition
 from app.channels.leadership import ChannelLeadership, RenewOutcome
 from app.channels.manager import DEFAULT_CHANNEL_MAX_CONCURRENCY, DEFAULT_CHANNEL_SHUTDOWN_GRACE_PERIOD_SECONDS, DEFAULT_GATEWAY_URL, DEFAULT_LANGGRAPH_URL, ChannelManager
 from app.channels.message_bus import DEFAULT_INBOUND_QUEUE_MAXSIZE, MessageBus
 from app.channels.reply_locale import ReplyLocaleResolver, supported_locale
-from app.channels.runtime_config_store import RuntimeConfigStore, SqlChannelRuntimeConfigStore, merge_runtime_channel_configs, overlay_runtime_channel_configs, resolve_runtime_config_store, runtime_channel_disconnected
+from app.channels.runtime_config_store import (
+    RuntimeConfigStore,
+    SqlChannelRuntimeConfigStore,
+    merge_runtime_channel_configs,
+    overlay_runtime_channel_configs,
+    provider_binding_enabled,
+    resolve_runtime_config_store,
+    runtime_channel_disconnected,
+)
 from app.channels.store import ChannelStore, SqlChannelStore, resolve_channel_store
 from deerflow.config.channel_leader_lease_config import CHANNEL_LEADER_LEASE_FIELD, CHANNEL_LEADER_LEASE_KEY, ChannelLeaderLeaseConfig, channel_leader_lease_config
 from deerflow.config.ui_config import product_name
@@ -31,38 +40,6 @@ if TYPE_CHECKING:
     from deerflow.config.app_config import AppConfig
     from deerflow.config.channel_connections_config import ChannelConnectionsConfig
     from deerflow.runtime import StreamBridge
-
-# Channel name → import path for lazy loading
-_CHANNEL_REGISTRY: dict[str, str] = {
-    "buzz": "app.channels.buzz:BuzzChannel",
-    "dingtalk": "app.channels.dingtalk:DingTalkChannel",
-    "discord": "app.channels.discord:DiscordChannel",
-    "feishu": "app.channels.feishu:FeishuChannel",
-    "github": "app.channels.github:GitHubChannel",
-    "qq": "app.channels.qq:QQChannel",
-    "slack": "app.channels.slack:SlackChannel",
-    "telegram": "app.channels.telegram:TelegramChannel",
-    "wechat": "app.channels.wechat:WechatChannel",
-    "wecom": "app.channels.wecom:WeComChannel",
-}
-
-# Keys that indicate a user has configured credentials for a channel.
-_CHANNEL_CREDENTIAL_KEYS: dict[str, list[str]] = {
-    "buzz": ["private_key"],
-    "dingtalk": ["client_id", "client_secret"],
-    "discord": ["bot_token"],
-    "feishu": ["app_id", "app_secret"],
-    "qq": ["app_id", "client_secret"],
-    "slack": ["bot_token", "app_token"],
-    "telegram": ["bot_token"],
-    "wecom": ["bot_id", "bot_secret"],
-    "wechat": ["bot_token"],
-}
-
-# Providers the leader lease never arbitrates: GitHub receives webhooks pushed
-# to whichever instance the load balancer picks and opens no platform
-# connection of its own, so every instance keeps it.
-_UNARBITRATED_PROVIDERS = frozenset({"github"})
 
 # Ceiling for the supervisor's retry backoff when a leader cannot start its
 # transport (bad credentials, platform outage).
@@ -95,8 +72,11 @@ async def _cancel_and_wait(tasks: list[asyncio.Task]) -> None:
 
 
 def _channel_has_credentials(name: str, channel_config: dict[str, Any]) -> bool:
-    cred_keys = _CHANNEL_CREDENTIAL_KEYS.get(name, [])
-    return any(not isinstance(channel_config.get(key), bool) and channel_config.get(key) is not None and str(channel_config[key]).strip() for key in cred_keys)
+    definition = get_channel_definition(name)
+    if definition is None:
+        return False
+    keys = (field.name for field in definition.credential_fields if field.transport_required and field.counts_as_credential)
+    return any(not isinstance(channel_config.get(key), bool) and channel_config.get(key) is not None and str(channel_config[key]).strip() for key in keys)
 
 
 def enabled_transport_providers(app_config: Any) -> list[str]:
@@ -116,16 +96,14 @@ def enabled_transport_providers(app_config: Any) -> list[str]:
     channels = extra.get("channels") if isinstance(extra, Mapping) else None
     if isinstance(channels, Mapping):
         for name, block in channels.items():
-            if name in _CHANNEL_REGISTRY and isinstance(block, Mapping) and block.get("enabled", False):
+            if name in CHANNEL_DEFINITIONS and isinstance(block, Mapping) and block.get("enabled", False):
                 names.add(name)
     connections = getattr(app_config, "channel_connections", None)
     if connections is not None and getattr(connections, "enabled", False):
-        for name in _CHANNEL_REGISTRY:
-            provider = getattr(connections, name, None)
-            if provider is not None and getattr(provider, "enabled", False):
+        for name, definition in CHANNEL_DEFINITIONS.items():
+            if definition.bind_mode is not None and provider_binding_enabled(connections, name):
                 names.add(name)
-    names.difference_update(_UNARBITRATED_PROVIDERS)
-    return sorted(names)
+    return sorted(name for name in names if CHANNEL_DEFINITIONS[name].uses_transport_lease)
 
 
 def _resolve_service_url(config: dict[str, Any], config_key: str, env_key: str, default: str) -> str:
@@ -449,12 +427,12 @@ class ChannelService:
         for name, channel_config in list(self._config.items()):
             if not isinstance(channel_config, dict):
                 continue
-            if name not in _CHANNEL_REGISTRY:
+            if name not in CHANNEL_DEFINITIONS:
                 # __init__ already popped the settings blocks (session, leader_lease),
                 # so an enabled dict here is almost certainly a misspelled provider
                 # key; say so instead of skipping it silently.
                 if name != CHANNEL_LEADER_LEASE_KEY and channel_config.get("enabled", False):
-                    logger.warning("Ignoring channels.%s: it is enabled but is not a registered provider (%s). Check the key spelling in config.yaml.", name, ", ".join(sorted(_CHANNEL_REGISTRY)))
+                    logger.warning("Ignoring channels.%s: it is enabled but is not a registered provider (%s). Check the key spelling in config.yaml.", name, ", ".join(sorted(CHANNEL_DEFINITIONS)))
                 continue
             if not channel_config.get("enabled", False):
                 if _channel_has_credentials(name, channel_config):
@@ -1067,8 +1045,8 @@ class ChannelService:
             logger.error("Feishu requires an available connection repository when channel connections are enabled")
             return False
 
-        import_path = _CHANNEL_REGISTRY.get(name)
-        if not import_path:
+        definition = get_channel_definition(name)
+        if definition is None:
             logger.warning("Unknown channel type")
             return False
 
@@ -1097,7 +1075,7 @@ class ChannelService:
         try:
             from deerflow.reflection import resolve_class
 
-            channel_cls = resolve_class(import_path, base_class=None)
+            channel_cls = resolve_class(definition.adapter, base_class=None)
         except Exception:
             logger.exception("Failed to import channel class")
             return False
@@ -1187,7 +1165,8 @@ class ChannelService:
 
     def _arbitrated(self, name: str) -> bool:
         """Whether ``name``'s transport is subject to the leader lease in this process."""
-        return self._leadership is not None and name in _CHANNEL_REGISTRY and name not in _UNARBITRATED_PROVIDERS
+        definition = get_channel_definition(name)
+        return self._leadership is not None and definition is not None and definition.uses_transport_lease
 
     def _wants_transport(self, name: str) -> bool:
         if self._paused(name):
@@ -1256,7 +1235,7 @@ class ChannelService:
         if self._leadership is None:
             return None
         lead = self._leadership
-        return frozenset(name for name in _CHANNEL_REGISTRY if self._arbitrated(name) and not lead.has_record(name) and (self._wants_transport(name) or lead.peer_leads(name)))
+        return frozenset(name for name in CHANNEL_DEFINITIONS if self._arbitrated(name) and not lead.has_record(name) and (self._wants_transport(name) or lead.peer_leads(name)))
 
     def _start_supervisor(self) -> None:
         if self._leadership is None or self._supervisor_task is not None:
@@ -1507,7 +1486,7 @@ class ChannelService:
         last renewal, so every instance answers the same way.
         """
         channels_status = {}
-        for name in _CHANNEL_REGISTRY:
+        for name in sorted(CHANNEL_DEFINITIONS):
             config = self._config.get(name, {})
             enabled = isinstance(config, dict) and config.get("enabled", False)
             running = name in self._channels and self._channels[name].is_running

@@ -120,6 +120,7 @@ class ModelCallFailed(Exception):
         failure: Failure,
         deerflow: tuple[bool, str],
         attempts: int,
+        overflow_counts: tuple[int | None, int | None, int | None] | None = None,
         headers: Mapping[str, str] | None = None,
         status_code: int | None = None,
         stand_in_left: bool = False,
@@ -131,6 +132,7 @@ class ModelCallFailed(Exception):
         self.failure = replace(failure, message="")
         self.deerflow = deerflow
         self.attempts = attempts
+        self.overflow_counts = overflow_counts
         self.status_code = status_code
         self.response = SimpleNamespace(headers=httpx.Headers(dict(headers or {})))
         self.stand_in_left = stand_in_left
@@ -170,7 +172,7 @@ def public_class(failure: Failure, deerflow: tuple[bool, str]) -> str:
     """The class of a failure, from its sign or, without one, from its status and DeerFlow's reading."""
     if failure.sign:
         return failure.sign
-    if failure.status in REJECTED_STATUSES:
+    if deerflow[1] == "context_overflow" or failure.status in REJECTED_STATUSES:
         return "rejected_request"
     _, reason = deerflow
     if reason == "quota":

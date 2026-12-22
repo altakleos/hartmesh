@@ -467,8 +467,12 @@ One in-flight probe per endpoint/auth identity shares results/errors; cache lock
 never cover network IO or waits. Failure retry time is separate from confirmation
 freshness and cannot authorize credential mounts. All post-create registration
 failures use the existing fenced cleanup, including policy/storage/probe errors.
-Rejected provisioner creation metadata must retain its `SandboxInfo` for that
-cleanup. Failed discovery registration closes only its own HTTP client.
+Remote rollback requires `created: true`, a matching logical ID and an attested
+Pod UID. Keep that identity through URL, mount and policy rejection. Use only
+the distinct recovery route with Kubernetes UID and version preconditions.
+Unknown-generation quarantine denies reuse without authorizing deletion.
+Defer on uncertain health, endpoint drift or crash loops. Failed discovery
+registration closes only its own HTTP client.
 
 Regressions: `test_aio_sandbox_provider.py`, `test_sandbox_quarantine.py`,
 `test_remote_sandbox_backend.py`, `test_provisioner_request_threading.py`.

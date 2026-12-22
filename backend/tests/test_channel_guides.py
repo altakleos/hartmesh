@@ -232,11 +232,11 @@ def test_a_pipe_does_not_hold_the_start(tmp_path):
 
 
 def test_field_names_are_the_routes():
-    from app.gateway.routers.channel_connections import _CREDENTIAL_FIELDS
+    from app.gateway.routers.channel_connections import _credential_fields
     from deerflow.config.channel_catalog import SUPPORTED
     from deerflow.config.channel_guide import FIELDS
 
-    assert FIELDS == {name: tuple(field["name"] for field in _CREDENTIAL_FIELDS[name]) for name in SUPPORTED}
+    assert FIELDS == {name: tuple(field.name for field in _credential_fields(name)) for name in SUPPORTED}
 
 
 def test_routes(tmp_path, monkeypatch):

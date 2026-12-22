@@ -229,7 +229,10 @@ def test_remote_create_transmits_and_verifies_bash_budget(monkeypatch, reported)
         calls.append(kwargs["json"])
         return SimpleNamespace(
             raise_for_status=lambda: None,
+            status_code=200,
             json=lambda: {
+                "sandbox_id": "sandbox",
+                "status": "Running",
                 "sandbox_url": "http://sandbox",
                 "max_shell_sessions": 13,
                 "max_bash_sessions": reported,

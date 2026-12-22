@@ -62,7 +62,8 @@ from langchain_core.messages import AIMessage
 from langchain_core.runnables.config import var_child_runnable_config
 from langgraph.errors import GraphBubbleUp
 
-from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware, _extract_error_code, _extract_retry_after_ms, _extract_status_code, _is_transport_error
+from deerflow.agents.middlewares.context_window import provider_token_counts
+from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware, _extract_error_code, _extract_error_detail, _extract_retry_after_ms, _extract_status_code, _is_transport_error
 from deerflow.agents.middlewares.model_content_compatibility_middleware import PICTURES_LEFT_OUT
 from deerflow.agents.middlewares.model_response import last_ai_message
 from deerflow.config import key_states
@@ -370,6 +371,9 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
         reason = _switch_reason(exc.failure, exc.asked, exc.deerflow)
         return exc.deerflow if reason is None else (False, reason)
 
+    def _reason_after_trimming(self, exc: BaseException, reason: str) -> str:
+        return _after_trimming(reason, exc.asked) if isinstance(exc, ModelCallFailed) else reason
+
     def _max_attempts_for(self, exc: BaseException, reason: str = "transient") -> int:
         if isinstance(exc, ModelCallFailed):
             # DeerFlow's budget for the client's own error, read before it was dropped (see ``_switch_attempts``).
@@ -539,6 +543,7 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             model=model,
             failure=failure,
             deerflow=deerflow,
+            overflow_counts=provider_token_counts(exc, _extract_error_detail(exc)) if deerflow[1] == "context_overflow" else None,
             attempts=self._switch_attempts(exc, failure, deerflow, place, findings, left=left),
             # DeerFlow reads its retry wait and its shared 429 wait from these, as from the client's error.
             headers=headers_of(exc),
@@ -744,8 +749,9 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
         provider_id = self._switch_row(entry)[0]
         failure = read_failure(exc, provider_named(provider_id), secrets=secrets_of(getattr(request, "model", None)))
         deerflow = LLMErrorHandlingMiddleware._classify_error(self, exc)
-        reason = _switch_reason(failure, self._switch_is_asked(position, entry), deerflow)
-        return self._can_fallback(deerflow[1] if reason is None else reason)
+        asked = self._switch_is_asked(position, entry)
+        reason = _switch_reason(failure, asked, deerflow)
+        return self._can_fallback(_after_trimming(deerflow[1] if reason is None else reason, asked))
 
     def _switch_answered(self, request: ModelRequest) -> None:
         """Note the place whose call returned, for the event after DeerFlow's loop."""
@@ -870,11 +876,18 @@ def _switch_reason(failure: Failure, asked: bool, deerflow: tuple[bool, str]) ->
     """
     if failure.sign in _SWITCH_AT_ONCE:
         return failure.sign
+    if deerflow[1] == "context_overflow":
+        return None
     if failure.status in REJECTED_STATUSES:
         return "rejected_request" if asked else _REJECTED_BY_STAND_IN
     if refused_without_sign(failure, deerflow):
         return _REFUSED_NO_SIGN
     return None
+
+
+def _after_trimming(reason: str, asked: bool) -> str:
+    """A stand-in that no smaller request could satisfy has rejected it: the next may have a larger window."""
+    return _REJECTED_BY_STAND_IN if reason == "context_overflow" and not asked else reason
 
 
 def _state_signed(failure: Failure) -> str | None:

@@ -11,6 +11,7 @@ run in K8s and are accessed by the backend via the configured Service mode.
 Endpoints:
     POST   /api/qualified-sandboxes    — Create or attest a sandbox with qualified storage
     POST   /api/sandboxes              — Create a sandbox Pod + Service
+    DELETE /api/sandboxes/{sandbox_id}/recovery — Recover an exact Pod generation
     DELETE /api/sandboxes/{sandbox_id} — Destroy a sandbox Pod + Service
     GET    /api/sandboxes/{sandbox_id} — Get sandbox status & URL
     GET    /api/sandboxes/{sandbox_id}/presence — Inspect Pod presence & generation
@@ -48,7 +49,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 from urllib.parse import urlsplit
 
 import urllib3
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -945,6 +946,8 @@ class SandboxResponse(BaseModel):
     sandbox_id: str
     sandbox_url: str
     status: str
+    created: bool = False
+    sandbox_crash_looping: bool = False
     max_shell_sessions: int | None = None
     max_bash_sessions: int | None = None
     container_id: str | None = None
@@ -1535,11 +1538,15 @@ def _build_pod(
     )
 
 
-def _build_service(sandbox_id: str) -> k8s_client.V1Service:
+_SERVICE_POD_UID = "deer-flow/pod-uid"
+
+
+def _build_service(sandbox_id: str, *, pod_uid: str | None = None) -> k8s_client.V1Service:
     """Construct a Service manifest for the configured access mode."""
     return k8s_client.V1Service(
         metadata=k8s_client.V1ObjectMeta(
             name=_svc_name(sandbox_id),
+            annotations={_SERVICE_POD_UID: pod_uid} if pod_uid else None,
             namespace=K8S_NAMESPACE,
             labels={
                 "app": "deer-flow-sandbox",
@@ -1583,7 +1590,7 @@ def _k8s_error_summary(exc: Exception) -> str:
     return type(exc).__name__
 
 
-def _sandbox_access_url(sandbox_id: str, *, tolerate_read_errors: bool = False) -> str | None:
+def _sandbox_access_url(sandbox_id: str, *, tolerate_read_errors: bool = False) -> tuple[str, k8s_client.V1ObjectMeta] | None:
     """Read the sandbox Service and return its backend-facing URL when ready."""
     try:
         svc = core_v1.read_namespaced_service(_svc_name(sandbox_id), K8S_NAMESPACE)
@@ -1599,7 +1606,8 @@ def _sandbox_access_url(sandbox_id: str, *, tolerate_read_errors: bool = False) 
             return None
         raise
 
-    return _url_from_service(svc, sandbox_id)
+    url = _url_from_service(svc, sandbox_id)
+    return (url, svc.metadata) if url else None
 
 
 def _service_confirmed_absent(sandbox_id: str) -> bool:
@@ -1678,8 +1686,8 @@ def _adopt_attested_pod(sandbox_id: str, response) -> None:
         raise HTTPException(status_code=409, detail="Existing sandbox was replaced while this request attested it")
 
 
-def _pre_adopt_racing_pod(sandbox_id: str) -> None:
-    """Best-effort adoption mark before the access-URL wait.
+def _racing_pod_uid(sandbox_id: str) -> str | None:
+    """Find the UID for the Service binding and subsequent adoption mark.
 
     A create that lost the Pod race creates the Service and then waits for an
     access URL. During that wait a concurrent creator's rollback can still
@@ -1698,12 +1706,10 @@ def _pre_adopt_racing_pod(sandbox_id: str) -> None:
         return
     metadata = getattr(pod, "metadata", None)
     uid = getattr(metadata, "uid", None) if metadata is not None else None
-    if not uid or getattr(metadata, "deletion_timestamp", None):
-        return
-    try:
-        _mark_pod_adopted(sandbox_id, expected_uid=uid)
-    except HTTPException as exc:
-        logger.warning("Could not pre-adopt Pod %s: %s", target, exc.detail)
+    if getattr(metadata, "deletion_timestamp", None):
+        # A Service created now would outlive this Pod without a UID mark.
+        raise HTTPException(status_code=409, detail="Existing sandbox is still terminating")
+    return uid or None
 
 
 def _delete_pod_unless_adopted(sandbox_id: str, *, expected_uid: str | None) -> bool:
@@ -1869,6 +1875,8 @@ def _sandbox_response(
     required_broker: bool | None = None,
     required_thread_data_directory: str | None = None,
     required_thread_data_user_id: str | None = None,
+    service_metadata: k8s_client.V1ObjectMeta | None = None,
+    creating: bool = False,
 ) -> SandboxResponse:
     if problem := _thread_storage_root_problem():
         raise HTTPException(status_code=503, detail=problem)
@@ -1923,7 +1931,21 @@ def _sandbox_response(
     # one terminating Pod (HTTPException escapes their narrower catch clause).
     if (required_capacity is not None or required_bash_capacity is not None or required_broker is not None) and status == "Terminating":
         raise HTTPException(status_code=409, detail="Existing sandbox is still terminating")
+    # A Service selects a logical sandbox name. Never publish a replacement
+    # through a Service that an outstanding recovery can still remove. Read
+    # the Pod *after* the Service so a mismatched binding is known stale.
+    binding = (getattr(service_metadata, "annotations", None) or {}).get(_SERVICE_POD_UID)
+    if getattr(service_metadata, "deletion_timestamp", None):
+        raise HTTPException(status_code=409, detail="Sandbox Service is still terminating")
+    if binding is not None and binding != getattr(metadata, "uid", None):
+        if creating and binding and getattr(metadata, "uid", None):
+            _delete_generation_resource(sandbox_id, service_metadata, service=True)
+        raise HTTPException(status_code=409, detail="Sandbox Service generation changed")
+    statuses = getattr(pod.status, "container_statuses", None) or []
+    container = next((item for item in statuses if item.name == "sandbox"), None)
+    waiting = getattr(getattr(container, "state", None), "waiting", None)
     return SandboxResponse(
+        sandbox_crash_looping=getattr(waiting, "reason", None) == "CrashLoopBackOff",
         sandbox_id=sandbox_id,
         thread_data_directory=thread_directory,
         thread_data_user_id=thread_user_id,
@@ -2013,7 +2035,9 @@ def create_sandbox(req: CreateSandboxRequest):
         try:
             response = _sandbox_response(
                 sandbox_id,
-                existing_url,
+                existing_url[0],
+                service_metadata=existing_url[1],
+                creating=True,
                 required_capacity=max_shell_sessions,
                 required_bash_capacity=max_bash_sessions,
                 required_broker=required_broker,
@@ -2067,8 +2091,9 @@ def create_sandbox(req: CreateSandboxRequest):
             raise HTTPException(status_code=500, detail=f"Pod creation failed: {_k8s_error_summary(exc)}")
 
     # ── Create Service ───────────────────────────────────────────────
+    service_pod_uid = created_pod_uid if pod_created else _racing_pod_uid(sandbox_id)
     try:
-        core_v1.create_namespaced_service(K8S_NAMESPACE, _build_service(sandbox_id))
+        core_v1.create_namespaced_service(K8S_NAMESPACE, _build_service(sandbox_id, pod_uid=service_pod_uid))
         logger.info(f"Created Service {_svc_name(sandbox_id)}")
     except ApiException as exc:
         if exc.status != 409:
@@ -2081,14 +2106,16 @@ def create_sandbox(req: CreateSandboxRequest):
                 _delete_pod_unless_adopted(sandbox_id, expected_uid=created_pod_uid)
             raise HTTPException(status_code=500, detail=f"Service creation failed: {_k8s_error_summary(exc)}")
 
-    if not pod_created:
-        # Pre-adopt before the URL wait so a concurrent creator's rollback
-        # cannot delete the Pod during it; the final response read still
-        # attests and marks the Pod.
-        _pre_adopt_racing_pod(sandbox_id)
+    if not pod_created and service_pod_uid:
+        # A failed Service write must leave an unserved Pod eligible for
+        # rollback. Mark only after publication, before the access-URL wait.
+        try:
+            _mark_pod_adopted(sandbox_id, expected_uid=service_pod_uid)
+        except HTTPException as exc:
+            logger.warning("Could not pre-adopt Pod %s: %s", _pod_name(sandbox_id), exc.detail)
 
     # ── Wait until the Service has a usable access URL ───────────────
-    sandbox_url: str | None = None
+    sandbox_url = None
     for _ in range(20):
         sandbox_url = _sandbox_access_url(sandbox_id, tolerate_read_errors=True)
         if sandbox_url:
@@ -2103,7 +2130,9 @@ def create_sandbox(req: CreateSandboxRequest):
     try:
         response = _sandbox_response(
             sandbox_id,
-            sandbox_url,
+            sandbox_url[0],
+            service_metadata=sandbox_url[1],
+            creating=True,
             required_capacity=max_shell_sessions,
             required_bash_capacity=max_bash_sessions,
             required_broker=required_broker,
@@ -2121,6 +2150,8 @@ def create_sandbox(req: CreateSandboxRequest):
         # A Pod this request did not create (it lost the 409 race, or its own
         # Pod was replaced) is marked before reporting Running.
         _adopt_attested_pod(sandbox_id, response)
+    else:
+        response.created = True
     return response
 
 
@@ -2151,6 +2182,53 @@ def destroy_sandbox(sandbox_id: str):
     return {"ok": True, "sandbox_id": sandbox_id}
 
 
+def _delete_generation_resource(sandbox_id: str, metadata: k8s_client.V1ObjectMeta, *, service: bool) -> None:
+    uid = getattr(metadata, "uid", None)
+    version = getattr(metadata, "resource_version", None)
+    if not uid or not version:
+        raise HTTPException(status_code=409, detail="Sandbox resource identity is unverified")
+    delete = core_v1.delete_namespaced_service if service else core_v1.delete_namespaced_pod
+    name = _svc_name(sandbox_id) if service else _pod_name(sandbox_id)
+    try:
+        delete(name, K8S_NAMESPACE, body=k8s_client.V1DeleteOptions(preconditions=k8s_client.V1Preconditions(uid=uid, resource_version=version)))
+    except ApiException as exc:
+        if exc.status == 409:
+            raise HTTPException(status_code=409, detail="Sandbox resource generation changed") from None
+        if exc.status != 404:
+            raise HTTPException(status_code=500, detail="Could not remove sandbox resource") from None
+    except urllib3.exceptions.HTTPError:
+        raise HTTPException(status_code=500, detail="Could not remove sandbox resource") from None
+
+
+@app.delete("/api/sandboxes/{sandbox_id}/recovery")
+def destroy_sandbox_generation(sandbox_id: str, pod_uid: str = Query(min_length=1)):
+    """Recover only this Pod and the Service bound to it.
+
+    A Service from before the UID mark selects by sandbox name. While the
+    expected Pod still holds that name, the Service can serve no other Pod.
+    """
+    try:
+        pod = core_v1.read_namespaced_pod(_pod_name(sandbox_id), K8S_NAMESPACE)
+    except (ApiException, urllib3.exceptions.HTTPError) as exc:
+        if not isinstance(exc, ApiException) or exc.status != 404:
+            raise HTTPException(status_code=500, detail="Could not verify sandbox Pod") from None
+        pod = None
+    if pod is not None and (pod.metadata.uid != pod_uid or not getattr(pod.metadata, "resource_version", None)):
+        raise HTTPException(status_code=409, detail="Sandbox Pod generation changed")
+    try:
+        service = core_v1.read_namespaced_service(_svc_name(sandbox_id), K8S_NAMESPACE)
+    except (ApiException, urllib3.exceptions.HTTPError) as exc:
+        if not isinstance(exc, ApiException) or exc.status != 404:
+            raise HTTPException(status_code=500, detail="Could not verify sandbox Service") from None
+    else:
+        bound_uid = (getattr(service.metadata, "annotations", None) or {}).get(_SERVICE_POD_UID)
+        if bound_uid == pod_uid or (not bound_uid and pod is not None):
+            _delete_generation_resource(sandbox_id, service.metadata, service=True)
+    if pod is not None:
+        _delete_generation_resource(sandbox_id, pod.metadata, service=False)
+    return {"ok": True, "sandbox_id": sandbox_id}
+
+
 @app.get("/api/sandboxes/{sandbox_id}/presence", response_model=SandboxPresenceResponse)
 def sandbox_presence(sandbox_id: str):
     """Attest Pod presence even while its Service is missing or unready."""
@@ -2174,7 +2252,7 @@ def get_sandbox(sandbox_id: str):
     if not sandbox_url:
         raise HTTPException(status_code=404, detail=f"Sandbox '{sandbox_id}' not found")
 
-    return _sandbox_response(sandbox_id, sandbox_url)
+    return _sandbox_response(sandbox_id, sandbox_url[0], service_metadata=sandbox_url[1])
 
 
 @app.get("/api/sandboxes")
@@ -2197,7 +2275,7 @@ def list_sandboxes():
         if not sandbox_url:
             continue
         try:
-            response = _sandbox_response(sid, sandbox_url)
+            response = _sandbox_response(sid, sandbox_url, service_metadata=svc.metadata)
         except (ApiException, HTTPException, RuntimeError) as exc:
             if isinstance(exc, ApiException) and exc.status == 404:
                 continue
