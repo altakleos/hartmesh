@@ -1,6 +1,8 @@
 """Summary scheduling and ranking operate on the complete authorized set."""
 
+import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -29,36 +31,46 @@ def test_summary_waits_for_quiet_end_without_starting_any_work():
     assert due_date(datetime(2030, 1, 2, 10, tzinfo=UTC), preferences, ZoneInfo("UTC")) is None
 
 
-# The settings page says these times; settings-block.dom.test.tsx pins the same table.
-@pytest.mark.parametrize(
-    "start,end,summary,sent",
-    [
-        ("21:00", "07:00", "08:00", "08:00"),
-        ("21:00", "09:00", "08:00", "09:00"),
-        ("21:00", "08:00", "08:00", "08:00"),
-        ("21:00", "07:00", "21:00", "07:00"),
-        ("21:00", "07:00", "20:59", "20:59"),
-        ("21:00", "07:00", "23:30", "07:00"),
-        ("01:00", "09:00", "08:00", "09:00"),
-        ("12:00", "14:00", "13:00", "14:00"),
-        # Quiet hours still ahead on the same day hold the summary back too.
-        ("12:00", "14:00", "08:00", "14:00"),
-        ("12:00", "14:00", "15:00", "15:00"),
-    ],
-)
-def test_summary_is_sent_at_the_time_the_settings_page_names(start, end, summary, sent):
+# The settings page says these times; settings-block.dom.test.tsx reads the same cases.
+QUIET_CASES = json.loads((Path(__file__).parents[2] / "contracts/telegram_summary_quiet_hours_cases.json").read_text(encoding="utf-8"))["cases"]
+
+
+def clock_minute(clock):
+    hours, minutes = clock.split(":")
+    return int(hours) * 60 + int(minutes)
+
+
+@pytest.mark.parametrize("zone", ["UTC", "Asia/Shanghai", "America/New_York"])
+@pytest.mark.parametrize("case", QUIET_CASES, ids=lambda case: "{quiet_start}-{quiet_end}-{summary_time}".format(**case))
+def test_summary_comes_at_the_time_the_settings_page_names(case, zone):
     from app.telegram_bots.summary import due_date
 
-    def minute(clock):
-        hours, minutes = clock.split(":")
-        return int(hours) * 60 + int(minutes)
+    preferences = settings()
+    preferences.quiet_start_minute, preferences.quiet_end_minute, preferences.summary_minute = (clock_minute(case[key]) for key in ("quiet_start", "quiet_end", "summary_time"))
+    midnight = datetime(2030, 1, 2, tzinfo=ZoneInfo(zone)).astimezone(UTC)
+    due = [due_date(midnight + timedelta(minutes=at), preferences, ZoneInfo(zone)) for at in range(1440)]
+    changes = [at for at in range(1440) if due[at] is not None and (at == 0 or due[at - 1] != due[at])]
+    assert changes == [clock_minute(case["comes"])]
+
+
+# New York skips 02:00-03:00 on 10 March 2030 and repeats 01:00-02:00 on 3 November.
+@pytest.mark.parametrize(
+    "start,end,summary,first_due",
+    [
+        ("04:00", "05:00", "01:30", datetime(2030, 3, 10, 6, 30, tzinfo=UTC)),
+        ("01:00", "04:00", "02:30", datetime(2030, 3, 10, 8, 0, tzinfo=UTC)),
+        ("02:00", "03:00", "02:30", datetime(2030, 3, 10, 7, 0, tzinfo=UTC)),
+        ("00:30", "01:30", "01:00", datetime(2030, 11, 3, 5, 30, tzinfo=UTC)),
+    ],
+)
+def test_quiet_hours_follow_the_wall_clock_on_a_day_it_changes(start, end, summary, first_due):
+    from app.telegram_bots.summary import due_date
 
     preferences = settings()
-    preferences.quiet_start_minute, preferences.quiet_end_minute, preferences.summary_minute = minute(start), minute(end), minute(summary)
-    midnight = datetime(2030, 1, 2, tzinfo=UTC)
-    due = [due_date(midnight + timedelta(minutes=at), preferences, ZoneInfo("UTC")) for at in range(1440)]
-    changes = [at for at in range(1440) if due[at] is not None and (at == 0 or due[at - 1] != due[at])]
-    assert changes == [minute(sent)]
+    preferences.quiet_start_minute, preferences.quiet_end_minute, preferences.summary_minute = clock_minute(start), clock_minute(end), clock_minute(summary)
+    zone = ZoneInfo("America/New_York")
+    assert due_date(first_due - timedelta(minutes=1), preferences, zone) is None
+    assert due_date(first_due, preferences, zone) == first_due.astimezone(zone).date().isoformat()
 
 
 def work(index, *, status="open", attempt=None, creator="owner", created=None):

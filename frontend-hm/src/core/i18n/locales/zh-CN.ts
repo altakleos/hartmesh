@@ -3525,8 +3525,8 @@ export function createZhCN(product: string): Translations {
         notAllowedConnect: ({ name }) =>
           `${name} 的所有者已为 ${name} 关闭 Telegram。`,
         ownNotAllowed: ({ name }) =>
-          `你已为 ${name} 关闭 Telegram。你的机器人会保留，重新开启 Telegram 后即可恢复使用。`,
-        ownNotAllowedConnect: ({ name }) => `你已为 ${name} 关闭 Telegram。`,
+          `${name} 的 Telegram 已关闭。你的机器人会保留，重新开启 Telegram 后即可恢复使用。`,
+        ownNotAllowedConnect: ({ name }) => `${name} 的 Telegram 已关闭。`,
         noAccess: ({ name }) =>
           `你已失去对 ${name} 的访问权限，因此此机器人不再回复。`,
         paused: ({ name }) => `已连接。${name} 已暂停，恢复后会继续回复。`,
@@ -3689,8 +3689,8 @@ export function createZhCN(product: string): Translations {
         },
         quiet: {
           label: "静音时段",
-          body: ({ start, end }) =>
-            `从 ${start} 到 ${end}，消息会静音送达，但你在过去 30 分钟内发过消息或按过按钮的聊天除外。消息不会被延迟。`,
+          body: ({ start, end, summaryWaits }) =>
+            `从 ${start} 到 ${end}，消息会静音送达，但你在过去 30 分钟内发过消息或按过按钮的聊天除外。${summaryWaits ? "只有晨间摘要会等到静音时段结束后发送。" : "消息不会被延迟。"}`,
           from: "从",
           to: "到",
           same: "两个时间必须不同。",

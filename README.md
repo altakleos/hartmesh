@@ -2698,8 +2698,8 @@ nothing to report sends no message.
 In Channels settings or a bot's `/settings`, choose which unsolicited messages
 arrive, quiet hours and morning summaries. These preferences apply to all your
 bots; quiet hours make messages silent, with the recent-chat exception, rather
-than holding them back. A morning summary set earlier in the day than the quiet
-hours end, or inside them, is sent when they end. Replies to your own messages still arrive. Mute an
+than holding them back. A morning summary whose time falls in the
+quiet hours is sent when they end. Replies to your own messages still arrive. Mute an
 individual chat in Telegram to silence that bot.
 
 Saved answers, files, albums and review notes retain their original operation

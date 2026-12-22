@@ -3115,7 +3115,11 @@ export interface Translations {
       notify: { label: string; all: string; questions: string; none: string };
       quiet: {
         label: string;
-        body: (values: { start: string; end: string }) => string;
+        body: (values: {
+          start: string;
+          end: string;
+          summaryWaits: boolean;
+        }) => string;
         from: string;
         to: string;
         same: string;

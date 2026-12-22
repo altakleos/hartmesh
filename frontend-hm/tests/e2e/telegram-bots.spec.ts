@@ -1597,7 +1597,7 @@ test.describe("Telegram synth bots", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.goto(DEEP_LINK);
     await expect(instanceRow(page)).toContainText(
-      "You turned Telegram off for Mira. Your bot is kept and works again when Telegram is turned on.",
+      "Telegram is turned off for Mira. Your bot is kept and works again when Telegram is turned on.",
     );
     state.bots = [];
     state.instances[0] = telegramInstance({

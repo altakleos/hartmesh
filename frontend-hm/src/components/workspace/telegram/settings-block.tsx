@@ -50,9 +50,9 @@ export function timeInBrowser(time: string): string {
 /** The server sends a summary that falls inside the quiet hours when they end. */
 function summaryWaits(settings: Settings): boolean {
   const { quiet_start: start, quiet_end: end, summary_time: time } = settings;
-  return (
-    settings.quiet_enabled && (time < end || (start > end && time >= start))
-  );
+  const inside =
+    start > end ? time >= start || time < end : time >= start && time < end;
+  return settings.quiet_enabled && inside;
 }
 
 type Field = keyof Settings;
@@ -290,6 +290,7 @@ export const TelegramSettingsBlock = memo(function TelegramSettingsBlock({
                   {strings.prefs.quiet.body({
                     start: timeInBrowser(next.quiet_start),
                     end: timeInBrowser(next.quiet_end),
+                    summaryWaits: next.summary_enabled && summaryWaits(next),
                   })}
                 </p>
                 <div className="grid gap-3">
