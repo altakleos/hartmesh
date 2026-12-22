@@ -5,7 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { awaitAbortable } from "@/core/api/abort";
 
@@ -182,6 +182,41 @@ export async function reconcileChannels(client: QueryClient) {
     reload(channelProviderQueryKey, listChannelProviders),
     reload(channelConnectionsQueryKey, listChannelConnections),
   ]);
+}
+
+/** Follows a change made elsewhere. A failed read leaves what is shown alone. */
+export function useFollowDirectory(active: boolean, every = 5_000) {
+  const client = useQueryClient();
+  useEffect(() => {
+    if (!active) return;
+    let ended = false;
+    let reading = false;
+    const read = async () => {
+      if (reading || document.hidden) return;
+      reading = true;
+      const before = client.getQueryState(channelProviderQueryKey);
+      try {
+        const answer = await withDeadline(listChannelProviders, 8_000);
+        const now = client.getQueryState(channelProviderQueryKey);
+        // An answer read since then, or one on its way, is the newer one.
+        if (
+          !ended &&
+          now?.fetchStatus !== "fetching" &&
+          now?.dataUpdatedAt === before?.dataUpdatedAt
+        )
+          client.setQueryData(channelProviderQueryKey, answer);
+      } catch {
+        /* The next turn asks again. */
+      } finally {
+        reading = false;
+      }
+    };
+    const timer = setInterval(() => void read(), every);
+    return () => {
+      ended = true;
+      clearInterval(timer);
+    };
+  }, [active, client, every]);
 }
 
 export function useDisconnectChannelProvider(provider: ChannelProviderId) {

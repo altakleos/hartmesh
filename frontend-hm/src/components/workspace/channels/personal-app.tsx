@@ -4,13 +4,18 @@ import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { GatewayApiError } from "@/core/api/errors";
+import { useAuth } from "@/core/auth/AuthProvider";
 import {
   connectChannelProvider,
   getChannelConnectStatus,
   listChannelConnections,
 } from "@/core/channels/api";
 import type { Ticket } from "@/core/channels/code-store";
-import { reconcileChannels, withDeadline } from "@/core/channels/hooks";
+import {
+  reconcileChannels,
+  useFollowDirectory,
+  withDeadline,
+} from "@/core/channels/hooks";
 import type { ChannelConnection, ChannelProvider } from "@/core/channels/types";
 
 import {
@@ -19,6 +24,7 @@ import {
 } from "../settings/settings-dialog-store";
 
 import { useAppText } from "./copy";
+import { CompanyButton, Notice } from "./parts";
 import { RemoveLink } from "./remove-link";
 
 type Props = {
@@ -42,8 +48,18 @@ export function PersonalApp({
   update,
   focusTitle,
 }: Props) {
-  const { say, product, group, account, gone, common, retry, time, waiting } =
-    useAppText();
+  const {
+    say,
+    zh,
+    product,
+    group,
+    account,
+    gone,
+    common,
+    retry,
+    time,
+    waiting,
+  } = useAppText();
   const client = useQueryClient();
   const id = p.provider,
     name = p.display_name;
@@ -54,7 +70,23 @@ export function PersonalApp({
     [removed, setRemoved] = useState<{ title: string; index: number }>();
   const displayRows: (ChannelConnection | null)[] = [...rows];
   if (removed) displayRows.splice(removed.index, 0, null);
-  const [expired, setExpired] = useState<"unknown" | "empty">();
+  const admin = useAuth().user?.system_role === "admin";
+  const off = !p.withdrawn && p.configured && p.switched_on === false;
+  const unset = !p.withdrawn && !p.configured && !pendingList;
+  const stopped = !p.running || !!p.withdrawn || off || unset;
+  /** Why no code can work any more, whatever time it has left. */
+  const dead = pendingList
+    ? undefined
+    : off
+      ? "off"
+      : unset || p.withdrawn
+        ? "removed"
+        : undefined;
+  const [ended, setEnded] = useState<{
+    why: "time" | "off" | "removed";
+    empty: boolean;
+  }>();
+  useFollowDirectory(!pendingList && (!!ticket || stopped));
   const [copied, setCopied] = useState(false);
   const [lost, setLost] = useState(false);
   const [retryRead, setRetryRead] = useState(0);
@@ -88,7 +120,9 @@ export function PersonalApp({
       Math.max(0, ticket.until - Date.now()),
     );
     async function poll(current: Ticket) {
-      const final = Date.now() >= current.until;
+      // An account may have connected just before the code ended.
+      const final = !!dead || Date.now() >= current.until;
+      const why = dead ?? "time";
       try {
         const receipt = await withDeadline(
           (signal) => getChannelConnectStatus(id, current.attempt, signal),
@@ -117,9 +151,7 @@ export function PersonalApp({
                   x.status === "connected" &&
                   !current.previous.includes(fingerprint(x)),
               );
-              setExpired(
-                receipt.connection_id || changed ? "unknown" : "empty",
-              );
+              setEnded({ why, empty: !receipt.connection_id && !changed });
             }
             cb.update();
             void reconcileChannels(client);
@@ -131,7 +163,7 @@ export function PersonalApp({
         if (controller.signal.aborted) return;
         setLost(true);
         if (final) {
-          setExpired("unknown");
+          setEnded({ why, empty: false });
           callbacks.current.update();
           return;
         }
@@ -147,7 +179,18 @@ export function PersonalApp({
       clearTimeout(timer);
       clearTimeout(expire);
     };
-  }, [ticket, id, client, retryRead]);
+  }, [ticket, id, client, retryRead, dead]);
+  // The code and its steps are gone, and with them what held the focus.
+  useLayoutEffect(() => {
+    if (
+      connecting &&
+      (dead ?? ended) &&
+      document.activeElement === document.body
+    )
+      focusTitle?.();
+    // Only when the wait ends.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connecting, dead, ended]);
   async function issue() {
     if (ticket) {
       openChatApp(id + "/connect");
@@ -174,7 +217,7 @@ export function PersonalApp({
         until: Date.now() + response.expires_in * 1000,
       });
       setResult("");
-      setExpired(undefined);
+      setEnded(undefined);
       if (!connecting) openChatApp(id + "/connect");
     } catch (e) {
       if (!active.current) return;
@@ -201,7 +244,6 @@ export function PersonalApp({
       setBusy(false);
     }
   }
-  const stopped = !p.running || p.withdrawn;
   const action = stopped ? null : (
     <div className="bg-background mt-auto grid gap-2 border-t py-3">
       {problem && <p role="alert">{problem}</p>}
@@ -228,7 +270,7 @@ export function PersonalApp({
           ? common.loading
           : problem
             ? retry
-            : expired
+            : ended
               ? say("Get a new code", "获取新验证码")
               : ticket
                 ? waiting
@@ -246,13 +288,27 @@ export function PersonalApp({
     `正在等待你在 ${name} 中发送消息…`,
   );
   const [announcement, announce] = useState("");
+  const cut = dead && connecting && !!(ticket ?? ended);
+  const cutTitle =
+    dead === "off"
+      ? say(
+          `${name} was switched off for your company.`,
+          `你的公司已关闭 ${name}。`,
+        )
+      : say("This code no longer works.", "此验证码已失效。");
+  const endedTitle =
+    ended?.why === "time"
+      ? say("This code has run out.", "验证码已过期。")
+      : say("This code no longer works.", "此验证码已失效。");
   const line =
     outcome ||
-    (connecting && currentCode
-      ? waitLine
-      : expired
-        ? say("This code has run out.", "验证码已过期。")
-        : "");
+    (cut
+      ? cutTitle
+      : connecting && currentCode
+        ? waitLine
+        : ended
+          ? endedTitle
+          : "");
   useEffect(() => {
     announce(line);
   }, [line]);
@@ -262,21 +318,55 @@ export function PersonalApp({
     </span>
   );
   const success = result && <></>;
-  const expiryNotice = expired && (
+  const expiryNotice = ended && !dead && (
     <div className="bg-warn-bg rounded-xl p-3">
-      <span aria-hidden="true">
-        {say("This code has run out.", "验证码已过期。")}
-      </span>
-      {expired === "empty" && (
+      <span aria-hidden="true">{endedTitle}</span>
+      {ended.empty && (
         <p>
-          {say(
-            "A code works for 10 minutes. Nothing was connected.",
-            "验证码有效期为 10 分钟。未连接任何账号。",
-          )}
+          {ended.why === "time"
+            ? say(
+                "A code works for 10 minutes. Nothing was connected.",
+                "验证码有效期为 10 分钟。未连接任何账号。",
+              )
+            : say("Nothing was connected.", "未连接任何账号。")}
         </p>
       )}
     </div>
   );
+  const askAdmin = say("Ask an administrator.", "请咨询管理员。");
+  if (cut)
+    return (
+      <>
+        {live}
+        <Notice title={cutTitle}>
+          <div className="space-y-2 text-sm">
+            {ended && (
+              <p>
+                {!ended.empty
+                  ? null
+                  : dead === "off"
+                    ? say("Nothing was connected.", "未连接任何账号。")
+                    : say(
+                        `${name} is not set up here any more, so nothing was connected.`,
+                        `${name} 已不在此设置，因此未连接任何账号。`,
+                      )}
+                {!admin && (zh ? "" : " ") + askAdmin}
+              </p>
+            )}
+            {admin && <CompanyButton />}
+          </div>
+        </Notice>
+        <Button
+          variant="outline"
+          onClick={() => {
+            setEnded(undefined);
+            backFromChatApp();
+          }}
+        >
+          {common.close}
+        </Button>
+      </>
+    );
   if (connecting && !stopped) {
     const text = (ticket?.group ? "/connect " : "connect ") + ticket?.code;
     if (ticket && !currentCode)
@@ -409,19 +499,45 @@ export function PersonalApp({
         </p>
       )}
       {pendingList ? null : stopped ? (
-        <div className="bg-warn-bg rounded-xl p-3">
-          {p.withdrawn
-            ? gone
-            : say(
-                `${name} is not working at the moment.`,
-                `${name} 暂时无法使用。`,
-              )}
-          <p>
+        <Notice
+          title={
+            p.withdrawn
+              ? gone
+              : unset
+                ? say(`${name} is not set up here.`, `${name} 尚未在此设置。`)
+                : off
+                  ? say(
+                      `${name} is switched off for your company.`,
+                      `你的公司已关闭 ${name}。`,
+                    )
+                  : say(
+                      `${name} is not working at the moment.`,
+                      `${name} 暂时无法使用。`,
+                    )
+          }
+        >
+          <p className="text-sm">
             {rows.length > 0 &&
-              say("Your account stays connected. ", "你的账号仍保持连接。")}
-            {!p.withdrawn && say("Ask an administrator.", "请咨询管理员。")}
+              (off
+                ? say(
+                    "Your account is kept, and works again when it is switched on. ",
+                    "你的账号会保留，开启后即可恢复使用。",
+                  )
+                : say(
+                    "Your account stays connected. ",
+                    "你的账号仍保持连接。",
+                  ))}
+            {!p.withdrawn &&
+              !admin &&
+              (off
+                ? say(
+                    "Ask an administrator to switch it on.",
+                    "请联系管理员开启。",
+                  )
+                : askAdmin)}
           </p>
-        </div>
+          {!p.withdrawn && admin && <CompanyButton />}
+        </Notice>
       ) : rows.length ? (
         <p>
           {say(
@@ -531,7 +647,7 @@ export function PersonalApp({
           </div>
         </>
       )}
-      {group(id) && (
+      {group(id) && !off && !unset && (
         <p>
           {say(
             "To use it in a group, send a new code there.",

@@ -42,6 +42,7 @@ import { useNotification } from "@/core/notification/hooks";
 import { cn } from "@/lib/utils";
 
 import { accountCount, channelHeading } from "../channels/labels";
+import { ChannelMark } from "../channels/parts";
 
 import { closeAIModelsLayer, useAIModelsLayer } from "./ai-models/layer";
 import {
@@ -304,6 +305,16 @@ export function SettingsDialog({
             ? t.aiModels.noModel.button
             : t.aiModels.lead[aiLayer]
       : undefined;
+  const channel =
+    sub?.split("/")[0] ??
+    (active === "channels" && telegramOnly ? "telegram" : undefined);
+  const channelProvider = channel
+    ? channels.groups.get(channel)?.provider
+    : undefined;
+  const channelMark =
+    channel && (channelProvider ?? channel === "telegram") ? (
+      <ChannelMark id={channel} provider={channelProvider} />
+    ) : null;
   const back = sub ? backFromChatApp : aiLayer ? closeAIModelsLayer : null;
   const activeLabel =
     innerTitle ??
@@ -456,6 +467,7 @@ export function SettingsDialog({
               <ArrowLeftIcon />
             </Button>
           )}
+          {!desktop && !showList && channelMark}
           {/* On phones, the active model view takes over the dialog heading. */}
           <DialogTitle
             ref={titleRef}
@@ -521,6 +533,7 @@ export function SettingsDialog({
                       <ArrowLeftIcon />
                     </Button>
                   )}
+                  {channelMark}
                   <SectionHeading
                     ref={innerRef}
                     tabIndex={-1}

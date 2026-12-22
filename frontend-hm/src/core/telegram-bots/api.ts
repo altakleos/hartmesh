@@ -64,6 +64,7 @@ export interface RemovedBot {
 }
 
 export interface BotList {
+  switched_on?: boolean;
   bots: Bot[];
   limits: { per_person: number; used: number };
   settings: Settings | null;
@@ -79,6 +80,9 @@ export interface BotList {
 }
 
 export interface AdminSummary {
+  switched_on?: boolean;
+  switched_by?: string;
+  switched_at?: string;
   enabled: boolean;
   reason: string | null;
   bots: number;
@@ -257,7 +261,7 @@ export function requestTelegramConnect(id: string): Promise<Connect> {
 
 export function disconnectTelegramBot(
   id: string,
-): Promise<{ bot: Bot; connect: Connect }> {
+): Promise<{ bot: Bot; connect: Connect | null }> {
   return post(botPath(id, "disconnect"));
 }
 
@@ -296,6 +300,15 @@ export function saveTelegramSettings(
     signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(change),
+  });
+}
+
+export function switchTelegram(switched_on: boolean, signal: AbortSignal) {
+  return call<{ switched_on: boolean }>("/admin/switch", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ switched_on }),
+    signal,
   });
 }
 

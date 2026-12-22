@@ -327,6 +327,29 @@ describe("the agent card's button", () => {
     expect((await button()).disabled).toBe(true);
   });
 
+  it("offers nothing new while an administrator paused Telegram", async () => {
+    const paused = { enabled: true, bots: "unavailable", reason: "off" };
+    for (const [list, shown] of [
+      [listOf([]), false],
+      [listOf([bot()]), false],
+      [listOf([custom]), true],
+    ] as const) {
+      serve(paused, list);
+      renderWithClient(
+        <>
+          <TelegramWelcomeCard />
+          <TelegramAgentCardButton name="helper" />
+        </>,
+      );
+      await settle();
+      await waitFor(() => expect(!!screen.queryByRole("button")).toBe(shown));
+      expect(screen.queryByTestId("telegram-welcome-card")).toBeNull();
+      expect(screen.queryByText("Connect Telegram")).toBeNull();
+      cleanup();
+      clearClients();
+    }
+  });
+
   it("is absent without an answer about Telegram", async () => {
     serve(null);
     renderWithClient(<TelegramAgentCardButton name="helper" />);

@@ -1,10 +1,12 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { InfoIcon } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { CompanyButton } from "@/components/workspace/channels/parts";
 import { ProviderSupportLink } from "@/components/workspace/instances/execution-notice";
 import { hasCeiling } from "@/core/agent-instances/presentation";
 import { useAgents } from "@/core/agents/hooks";
@@ -27,6 +29,7 @@ import {
   rowOf,
   sectionNoticeOf,
   telegramNeedsCompanySetup,
+  telegramPaused,
   targetRowsOf,
 } from "@/core/telegram-bots/rows";
 import { telegramText } from "@/core/telegram-bots/text";
@@ -48,8 +51,14 @@ import { TelegramTokenDialog } from "./token-dialog";
 const LIST_INTERVAL_MS = 10_000;
 
 /** One row per target, the notice for the whole section, and the blocks under them. */
-export function TelegramBotsSection() {
+export function TelegramBotsSection({
+  companyPage = false,
+}: {
+  /** The company's numbers and switch stand on a page of their own. */
+  companyPage?: boolean;
+}) {
   const { t } = useI18n();
+  const client = useQueryClient();
   const strings = t.telegramBots;
   const feature = useTelegram();
   const { user } = useAuth();
@@ -61,6 +70,7 @@ export function TelegramBotsSection() {
   const now = useTelegramClock();
   const { replaced } = useTelegramPageState();
   const [status, setStatus] = useState("");
+  const statusLine = useRef<HTMLParagraphElement>(null);
   const [focusTarget, setFocusTarget] = useState<string | null>(null);
   const [dialog, setDialog] = useState<TelegramRowDialogState | null>(null);
   const searchParams = useSearchParams();
@@ -76,12 +86,14 @@ export function TelegramBotsSection() {
     : atLimit
       ? telegramText(strings, "unavailable.limitPerson", values)
       : null;
+  const paused = telegramPaused(feature);
   const rows = targetRowsOf({
     chatName: strings.chatName,
     agentNames: agents.map((agent) => agent.name),
     bots,
     instances: discovery.instances,
-  });
+    // Nothing can be added while an administrator keeps Telegram off.
+  }).filter((row) => row.bot !== null || !paused);
   const wanted = searchParams.has("telegram_setup")
     ? null
     : searchParams.get("telegram");
@@ -151,6 +163,12 @@ export function TelegramBotsSection() {
 
   useEffect(() => {
     if (!focusTarget) return;
+    if (paused) {
+      // The row went with its bot; what is said about it stays.
+      statusLine.current?.focus({ preventScroll: true });
+      setFocusTarget(null);
+      return;
+    }
     const card = [
       ...document.querySelectorAll<HTMLElement>("[data-telegram-target]"),
     ].find((element) => element.dataset.telegramTarget === focusTarget);
@@ -161,7 +179,16 @@ export function TelegramBotsSection() {
       connect.focus();
       setFocusTarget(null);
     }
-  }, [focusTarget, data]);
+  }, [focusTarget, data, paused]);
+
+  // The list is read again by itself, so it learns of the switch first.
+  const switchedOn = data?.switched_on;
+  const behind =
+    (switchedOn === false && feature.enabled && feature.reason === null) ||
+    (switchedOn === true && paused);
+  useEffect(() => {
+    if (behind) void client.invalidateQueries({ queryKey: ["features"] });
+  }, [behind, client, list.dataUpdatedAt]);
 
   if (!feature.known) {
     return null;
@@ -210,6 +237,11 @@ export function TelegramBotsSection() {
           role="status"
         >
           <p>{telegramText(strings, notice.key, values)}</p>
+          {paused && reader.admin && companyPage ? (
+            <div className="mt-2">
+              <CompanyButton />
+            </div>
+          ) : null}
           {notice.ending &&
           !reader.admin &&
           notice.key !== "unavailable.hostChanged" ? (
@@ -238,7 +270,12 @@ export function TelegramBotsSection() {
           ? strings.list.introWithCustomAgents
           : strings.list.intro}
       </p>
-      <p aria-live="polite" className={status ? "text-ok text-sm" : "sr-only"}>
+      <p
+        ref={statusLine}
+        tabIndex={-1}
+        aria-live="polite"
+        className={status ? "text-ok text-sm outline-none" : "sr-only"}
+      >
         {status}
       </p>
       <TelegramRemovedNotices events={data?.removed_bots ?? []} />
@@ -350,7 +387,7 @@ export function TelegramBotsSection() {
           showMessageSettings={MESSAGE_SETTINGS_SHOWN}
         />
       ) : null}
-      {reader.admin ? <TelegramAdminBlock /> : null}
+      {reader.admin && !companyPage ? <TelegramAdminBlock /> : null}
       {dialog?.kind === "token" ? (
         <TelegramTokenDialog
           bot={dialog.bot}

@@ -19,7 +19,11 @@ import {
   instanceConnectBlock,
   type InstanceConnectBlock,
 } from "@/core/telegram-bots/instance-state";
-import { rowOf, telegramNeedsCompanySetup } from "@/core/telegram-bots/rows";
+import {
+  rowOf,
+  telegramNeedsCompanySetup,
+  telegramPaused,
+} from "@/core/telegram-bots/rows";
 import { telegramText } from "@/core/telegram-bots/text";
 
 import { TelegramExecutionNotice } from "./bot-row";
@@ -66,9 +70,10 @@ export function useInstanceTelegram(instance: SynthDetail) {
     view,
     block,
     companySetupNeeded:
-      !list.isError &&
-      !list.data?.bots.length &&
-      telegramNeedsCompanySetup(telegram),
+      (!bot && telegramPaused(telegram)) ||
+      (!list.isError &&
+        !list.data?.bots.length &&
+        telegramNeedsCompanySetup(telegram)),
   };
 }
 

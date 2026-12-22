@@ -3097,8 +3097,16 @@ export interface Translations {
       lost: string;
     };
     unavailable: {
-      off: (values: { admin: boolean; provider: string }) => string;
-      offKept: (values: { admin: boolean; provider: string }) => string;
+      off: (values: {
+        admin: boolean;
+        provider: string;
+        paused?: boolean;
+      }) => string;
+      offKept: (values: {
+        admin: boolean;
+        provider: string;
+        paused?: boolean;
+      }) => string;
       notSetUp: string;
       setupAskAdmin: string;
       setupAskProvider: (values: { provider: string }) => string;
