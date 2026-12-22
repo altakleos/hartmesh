@@ -3620,7 +3620,9 @@ export function createEnUS(product: string): Translations {
         lastToday: ({ time }) => `Last message today at ${time}`,
         menuTitle: ({ name }) => `${name}'s bot`,
         neverUsed: "No message yet",
-        menu: ({ name }) => `More actions for ${name}'s bot`,
+        open: "Open",
+        connect: "Connect",
+        change: "Change setup",
       },
       short: {
         none: "not connected",
@@ -3644,6 +3646,7 @@ export function createEnUS(product: string): Translations {
         connect: "Connect Telegram",
         open: "Open in Telegram",
         openChat: "Open the chat",
+        changePolicy: "Change it",
         newLink: "Get a new link",
         reconnect: "Reconnect",
         pasteToken: "Paste a new token",
@@ -3801,6 +3804,10 @@ export function createEnUS(product: string): Translations {
           `Telegram is turned off for ${name} by ${name}'s owner. The bot is kept and works again when Telegram is turned on.`,
         notAllowedConnect: ({ name }) =>
           `Telegram is turned off for ${name} by ${name}'s owner.`,
+        ownNotAllowed: ({ name }) =>
+          `You turned Telegram off for ${name}. Your bot is kept and works again when Telegram is turned on.`,
+        ownNotAllowedConnect: ({ name }) =>
+          `You turned Telegram off for ${name}.`,
         noAccess: ({ name }) =>
           `You no longer have access to ${name}, so this bot no longer answers.`,
         paused: ({ name }) =>
@@ -3984,6 +3991,8 @@ export function createEnUS(product: string): Translations {
           label: "Morning summary",
           body: ({ time }) =>
             `At ${time}, each synth with something to report sends one message without sound: what was finished and what waits for you. Nothing is sent on a day with nothing to say.`,
+          afterQuiet: ({ end }) =>
+            `At ${end}, when your quiet hours end, each synth with something to report sends one message without sound: what was finished and what waits for you. Nothing is sent on a day with nothing to say.`,
           at: "At",
         },
         mute: "To silence one of them, mute that chat in Telegram.",

@@ -2534,9 +2534,11 @@ Settings keeps the Telegram label and bot status while it checks for other
 channels. If that check fails and another account is connected, open
 **Channels** and choose **Try again** to refresh the list.
 
-Closing a completed Telegram setup focuses **Open in Telegram** on the bot card
+The last step of the setup leads to the bot with **Open the chat**. Where
+Telegram is off for one of your synths by your own choice, **Change it** leads there.
+Closing a completed Telegram setup focuses **Open** on the bot’s row
 when it has replaced the setup button. Renewing an expired link focuses
-**Open the chat** in setup or on the bot’s card. If renewal fails on the card,
+**Open the chat** in setup or under the bot’s row. If renewal fails there,
 focus stays on **Get a new link** so you can retry.
 
 When Telegram is ready, **Connect Telegram** opens a step-by-step setup. The
@@ -2692,7 +2694,8 @@ nothing to report sends no message.
 In Channels settings or a bot's `/settings`, choose which unsolicited messages
 arrive, quiet hours and morning summaries. These preferences apply to all your
 bots; quiet hours make messages silent, with the recent-chat exception, rather
-than holding them back. Replies to your own messages still arrive. Mute an
+than holding them back. A morning summary set for a time before the quiet hours
+end is sent when they end. Replies to your own messages still arrive. Mute an
 individual chat in Telegram to silence that bot.
 
 Saved answers, files, albums and review notes retain their original operation
@@ -2773,8 +2776,9 @@ covers the keys, the secret that protects bot tokens, the operator's commands, t
 and what is kept.
 
 Bots are managed under **Settings → Telegram**, which lists the ordinary
-chat, the person's synths, and custom agents. **Connect Telegram** walks through BotFather, the token
-and pressing Start; the Telegram entry in the sidebar, a card on the new-chat page and
+chat, the person's synths, and custom agents. **Connect** walks through BotFather, the token
+and pressing Start; **Change setup** shows a bot's address and last message, takes a new
+token or another Telegram account, and removes the bot; the Telegram entry in the sidebar, a card on the new-chat page and
 a button on a custom agent's card lead to the same place. A link a bot sends can be
 opened signed out: after sign-in the person lands on the page it named. The
 `/api/telegram-bots` routes need a signed-in browser session, so neither a personal

@@ -74,6 +74,7 @@ import {
 import { fetch } from "@/core/api/fetcher";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import { createEnUS } from "@/core/i18n/locales/en-US";
+import { createZhCN } from "@/core/i18n/locales/zh-CN";
 import type { Bot, BotList, Settings } from "@/core/telegram-bots/api";
 import type { AgentTarget } from "@/core/telegram-bots/web-pages";
 
@@ -832,6 +833,36 @@ describe("the set-up dialog", () => {
     expect(settingsDialog.open).toHaveBeenCalledWith("channels");
   });
 
+  it.each([
+    ["English", createEnUS, "HartMesh is on Telegram", "Open the chat", "Done"],
+    ["Chinese", createZhCN, "HartMesh 已在 Telegram 上", "打开聊天", "完成"],
+  ])(
+    "ends with the way to the chat above Done, in %s",
+    async (_language, create, title, open, done) => {
+      i18n.t = create("HartMesh");
+      try {
+        page.agents = [{ name: "alpha" }];
+        start({ list: () => listOf([bot()]) });
+        await screen.findByText(title);
+        const link = await screen.findByRole("link", { name: open });
+        expect(link.getAttribute("href")).toBe("https://t.me/chat_abc_bot");
+        expect(link.getAttribute("target")).toBe("_blank");
+        expect(link.getAttribute("rel")).toContain("noopener");
+        const close = screen.getByRole("button", { name: done });
+        expect(link.getAttribute("data-variant")).toBe("default");
+        expect(close.getAttribute("data-variant")).not.toBe("default");
+        expect(
+          link.compareDocumentPosition(close) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        // The way to the next one stays.
+        await screen.findByRole("link", { name: /alpha$/ });
+      } finally {
+        i18n.t = createEnUS("HartMesh");
+      }
+    },
+  );
+
   it("names the next target that has no bot on Done", async () => {
     page.agents = [{ name: "alpha" }];
     start({ list: () => listOf([bot()]) });
@@ -980,7 +1011,7 @@ it("does not offer a token field when the current employee policy is off", async
         ],
       }),
   });
-  await screen.findByText(/Telegram is turned off for Mira/);
+  await screen.findByText("You turned Telegram off for Mira.");
   expect(screen.queryByLabelText("Bot token")).toBeNull();
 });
 

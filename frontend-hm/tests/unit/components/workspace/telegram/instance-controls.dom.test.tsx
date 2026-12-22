@@ -175,13 +175,54 @@ it("disables Connect and hides the tip while the owner keeps Telegram off", asyn
       <TelegramInstanceTip instance={instance} />
     </>,
   );
-  await screen.findByText("Telegram is turned off for Mira by Mira's owner.");
+  await screen.findByText("You turned Telegram off for Mira.");
   expect(
     screen.getByRole<HTMLButtonElement>("button", { name: "Connect Telegram" })
       .disabled,
   ).toBe(true);
   expect(screen.queryByText("Chat with Mira on Telegram.")).toBeNull();
+  // The choice itself stands on this page.
+  expect(screen.queryByText("Change it")).toBeNull();
 });
+it.each([
+  [
+    "owner",
+    true,
+    "You turned Telegram off for Mira. Your bot is kept and works again when Telegram is turned on.",
+  ],
+  [
+    "shared",
+    true,
+    "Telegram is turned off for Mira by Mira's owner. The bot is kept and works again when Telegram is turned on.",
+  ],
+  ["shared", false, "Telegram is turned off for Mira by Mira's owner."],
+] as const)(
+  "says on the synth's page to %s, with a bot %s, who turned Telegram off",
+  async (access, withBot, sentence) => {
+    const synth = { ...instance, access };
+    bots = listOf(
+      withBot
+        ? [
+            bot({
+              agent_kind: "instance",
+              agent_ref: instance.id,
+              health: "policy_off",
+              policy: "off",
+            }),
+          ]
+        : [],
+      { policies: [{ instance_id: instance.id, policy: "off" }] },
+    );
+    render(
+      <>
+        <TelegramInstanceState instance={synth} />
+        <TelegramInstanceConnect instance={synth} />
+      </>,
+    );
+    await screen.findByText(sentence);
+    expect(screen.queryByText("Change it")).toBeNull();
+  },
+);
 it("reads the owner's counts for the rename/delete notes without needing an own bot", async () => {
   render(
     <>

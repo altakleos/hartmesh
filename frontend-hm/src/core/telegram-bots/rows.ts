@@ -54,7 +54,9 @@ const ATTENTION = new Set([
   4, 6, 7, 8, 10, 11, 12, 13, 16, 17, 20, 22, 24, 26, 27,
 ]);
 const WAITING = new Set([3, 21, 23]);
-const CONNECTED = new Set([25, 28, 29]);
+const CONNECTED = new Set([25, 28, 29, 30]);
+/** Telegram sends these messages by itself, so nobody has anything to do. */
+const LATE = new Set<TelegramKey>(["state.limited", "state.deliveryPending"]);
 
 function view(
   row: number,
@@ -65,7 +67,11 @@ function view(
   return { row, lines: keys.map((key) => ({ key, values })), buttons };
 }
 
-function faultRow(bot: Bot, values: TelegramValues): RowView | null {
+function faultRow(
+  { instance }: RowInput,
+  bot: Bot,
+  values: TelegramValues,
+): RowView | null {
   const conflict: TelegramKey[] = [
     "state.conflict",
     "state.conflictFix.pasted",
@@ -94,7 +100,9 @@ function faultRow(bot: Bot, values: TelegramValues): RowView | null {
     case "unreachable":
       return view(14, ["state.unreachable"], [], values);
     case "policy_off":
-      return view(15, ["state.notAllowed"], [], values);
+      return instance?.access === "owner"
+        ? view(15, ["state.ownNotAllowed"], ["action.changePolicy"], values)
+        : view(15, ["state.notAllowed"], [], values);
     case "agent_unavailable":
       return bot.agent_kind === "custom_agent"
         ? view(17, ["state.agentGone"], ["action.remove"], values)
@@ -181,7 +189,12 @@ function connectedRow(
     ...(bot.delivery_degraded ? (["state.deliveryPending"] as const) : []),
   ];
   if (delivery.length > 0) {
-    return view(26, delivery, ["action.open"], values);
+    return view(
+      delivery.every((key) => LATE.has(key)) ? 30 : 26,
+      delivery,
+      ["action.open"],
+      values,
+    );
   }
   if (
     !bot.profile_synced &&
@@ -219,7 +232,7 @@ export function rowOf(input: RowInput): RowView {
   if (unreadable) {
     return view(5, ["state.unreadableHost"], [], values);
   }
-  const fault = faultRow(bot, values);
+  const fault = faultRow(input, bot, values);
   if (fault !== null) {
     return fault;
   }
@@ -438,6 +451,11 @@ export function sectionNoticeOf(
 /** The person can do something on these rows, so the sidebar counts them. */
 export function needsAttention(row: number): boolean {
   return ATTENTION.has(row);
+}
+
+/** One sentence of a row that asks for something; another can only inform. */
+export function lineWarns(row: number, key: TelegramKey): boolean {
+  return needsAttention(row) && !LATE.has(key);
 }
 
 export function shortStateOf(row: number): TelegramKey {

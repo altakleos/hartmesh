@@ -38,6 +38,23 @@ export function timeZonesWith(current: string): string[] {
   return zones.includes(current) ? zones : [current, ...zones];
 }
 
+/** "21:00" the way this browser writes times, on a day no clock change touches. */
+function timeInBrowser(time: string): string {
+  const [hour, minute] = time.split(":").map(Number);
+  return new Date(2026, 0, 1, hour, minute).toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/** The server sends a summary that falls inside the quiet hours when they end. */
+function summaryWaits(settings: Settings): boolean {
+  const { quiet_start: start, quiet_end: end, summary_time: time } = settings;
+  return (
+    settings.quiet_enabled && (time < end || (start > end && time >= start))
+  );
+}
+
 type Field = keyof Settings;
 type TimeField = "quiet_start" | "quiet_end" | "summary_time";
 
@@ -268,8 +285,8 @@ export const TelegramSettingsBlock = memo(function TelegramSettingsBlock({
               <>
                 <p className="text-muted-foreground text-xs">
                   {strings.prefs.quiet.body({
-                    start: settings.quiet_start,
-                    end: settings.quiet_end,
+                    start: timeInBrowser(settings.quiet_start),
+                    end: timeInBrowser(settings.quiet_end),
                   })}
                 </p>
                 <div className="grid gap-3">
@@ -295,7 +312,13 @@ export const TelegramSettingsBlock = memo(function TelegramSettingsBlock({
             {(pending.summary_enabled ?? settings.summary_enabled) ? (
               <>
                 <p className="text-muted-foreground text-xs">
-                  {strings.prefs.summary.body({ time: settings.summary_time })}
+                  {summaryWaits(settings)
+                    ? strings.prefs.summary.afterQuiet({
+                        end: timeInBrowser(settings.quiet_end),
+                      })
+                    : strings.prefs.summary.body({
+                        time: timeInBrowser(settings.summary_time),
+                      })}
                 </p>
                 {timeField("summary_time", strings.prefs.summary.at)}
               </>

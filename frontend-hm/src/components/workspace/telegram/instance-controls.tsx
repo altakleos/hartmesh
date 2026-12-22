@@ -101,7 +101,13 @@ export function TelegramConnectNotice({
         <TelegramExecutionNotice reason={block.reason} name={instance.name} />
       );
     case "policy":
-      return <>{t.telegramBots.state.notAllowedConnect(values)}</>;
+      return (
+        <>
+          {instance.access === "owner"
+            ? t.telegramBots.state.ownNotAllowedConnect(values)
+            : t.telegramBots.state.notAllowedConnect(values)}
+        </>
+      );
     case "use":
       return <>{t.synths.refusals.unavailable}</>;
     case "off":

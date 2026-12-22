@@ -2,19 +2,20 @@
 
 import {
   CheckIcon,
-  EllipsisIcon,
   ExternalLinkIcon,
   MessageSquareIcon,
   PencilIcon,
   TrashIcon,
 } from "lucide-react";
-import { useCallback, useId, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -23,6 +24,7 @@ import {
   ProviderSupportLink,
 } from "@/components/workspace/instances/execution-notice";
 import { usePersonName } from "@/components/workspace/person-name";
+import { synthURL } from "@/core/agent-instances/addresses";
 import type { SynthView } from "@/core/agent-instances/synths";
 import type { ExecutionReason } from "@/core/features/api";
 import { useBranding, useStorage } from "@/core/features/hooks";
@@ -37,6 +39,7 @@ import {
   useTelegramReader,
 } from "@/core/telegram-bots/hooks";
 import {
+  lineWarns,
   liveConnectOf,
   type RowView,
   type TargetRow,
@@ -46,6 +49,8 @@ import { displayNameOf } from "@/core/telegram-bots/username";
 import { telegramTargetOf } from "@/core/telegram-bots/web-pages";
 import { cn } from "@/lib/utils";
 
+import { LowRow, type LowRowLink } from "../settings/low-row";
+
 import { BotPicture } from "./bot-picture";
 import type { TelegramRowDialogState } from "./row-dialogs";
 import { openTelegramSetup, useTelegramPageState } from "./setup-dialog-store";
@@ -53,6 +58,13 @@ import { useTelegramConnect, useTelegramFailure } from "./use-telegram-failure";
 
 const NAME_MAX = 64;
 const MENU_HIDDEN_ROWS = new Set([1, 5]);
+/** States of a few words; every other sentence stands whole under the row. */
+const BESIDE = new Set<TelegramKey>([
+  "state.connected",
+  "state.none",
+  "state.preparing",
+  "state.sectionPaused",
+]);
 const menuIcons = {
   "action.pasteToken": PencilIcon,
   "action.applyProfile": CheckIcon,
@@ -60,7 +72,7 @@ const menuIcons = {
   "action.remove": TrashIcon,
 };
 /** A button holds its words on one line, and a name can be long enough to leave the row. */
-const WRAPS =
+export const WRAPS =
   "h-auto min-h-[var(--control-target-size)] max-w-full py-1 whitespace-normal";
 
 function menuOf(bot: Bot, row: number): (keyof typeof menuIcons)[] {
@@ -79,14 +91,17 @@ export function TelegramBotRow({
   row,
   view,
   disabledBecause,
+  held = false,
   now,
   onDialog,
   onStatus,
 }: {
   row: TargetRow;
   view: RowView;
-  /** Why a Connect cannot be pressed, shown under it. */
+  /** Why nothing can be connected, shown under the row in place of Connect. */
   disabledBecause: ReactNode;
+  /** Connect keeps its place while it is not yet known whether it may be used. */
+  held?: boolean;
   now: number;
   onDialog: (dialog: TelegramRowDialogState) => void;
   onStatus?: (message: string) => void;
@@ -100,9 +115,8 @@ export function TelegramBotRow({
   const failure = useTelegramFailure();
   const connect = useTelegramConnect(bot, (error) => failure.show(error, name));
   const [busy, setBusy] = useState(false);
-  const blockedId = useId();
   const [menuOpen, setMenuOpen] = useState(false);
-  const menu = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLButtonElement | null>(null);
   const focusRenewedLink = useRef(false);
   const setRenewedLink = useCallback((link: HTMLAnchorElement | null) => {
     if (!link || !focusRenewedLink.current) return;
@@ -198,165 +212,202 @@ export function TelegramBotRow({
           })
       : strings.row.neverUsed;
 
+  const separator = locale === "zh-CN" ? "：" : ": ";
+  const menuTitle = strings.row.menuTitle({ name });
+  const links: LowRowLink[] = [];
+  if (bot && view.buttons.includes("action.open"))
+    links.push({
+      id: "open",
+      label: strings.row.open,
+      spoken: label("action.open") + separator + name,
+      href: bot.url,
+      marks: { "data-telegram-open": "" },
+    });
+  if (bot)
+    links.push({
+      id: "change",
+      label: strings.row.change,
+      spoken: strings.row.change + separator + menuTitle,
+      onClick: (button) => {
+        menu.current = button;
+        setMenuOpen(true);
+      },
+    });
+  else if (!disabledBecause)
+    links.push({
+      id: "connect",
+      label: strings.row.connect,
+      spoken: label("action.connect") + separator + name,
+      held,
+      onClick: (button) => void run("action.connect", button),
+      marks: { "data-telegram-connect": "" },
+    });
+
+  const kind = row.instance ? (
+    <InstanceKind instance={row.instance} />
+  ) : target?.kind === "custom_agent" ? (
+    strings.kind.custom_agent
+  ) : null;
+  const beside = view.lines.find(({ key }) => BESIDE.has(key));
+  const sentences = view.lines.filter((line) => line !== beside);
+  const buttons = view.buttons.filter(
+    (key) => key !== "action.open" && key !== "action.connect",
+  );
+  const nameCut = Array.from(name).length > NAME_MAX;
+  const blocked = bot ? null : disabledBecause;
+
   return (
-    <li
-      data-theme-part="card"
-      className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-3 rounded-lg border p-3 [overflow-wrap:anywhere] min-[1024px]:grid-cols-[auto_minmax(0,1fr)_auto]"
-      data-telegram-row={view.row}
-      data-telegram-target={target ? telegramTargetOf(target) : undefined}
-      tabIndex={-1}
-    >
-      {target ? <BotPicture target={target} /> : null}
-      <div className="col-start-2 min-w-0 space-y-1">
-        <div className="font-medium break-words">{name}</div>
-        {Array.from(name).length > NAME_MAX ? (
-          <p className="text-muted-foreground text-xs">
-            {strings.profile.nameCut({ shortened: displayNameOf(name) })}
-          </p>
-        ) : null}
-        {target?.kind === "custom_agent" ? (
-          <p className="text-muted-foreground text-xs">
-            {strings.kind.custom_agent}
-          </p>
-        ) : null}
-        {row.instance ? <InstanceKind instance={row.instance} /> : null}
-        {bot ? (
-          <p className="text-muted-foreground text-xs">@{bot.bot_username}</p>
-        ) : null}
-        {view.lines.map((line) => (
-          <p key={line.key} className="text-sm">
-            {telegramText(strings, line.key, line.values)}
-          </p>
-        ))}
-        {view.execution ? (
-          <TelegramExecutionNotice reason={view.execution.reason} name={name} />
-        ) : null}
-        {view.row === 13 && view.lines[0]?.values.admin ? (
-          <ProviderSupportLink
-            provider={providerName}
-            supportURL={supportURL}
-          />
-        ) : null}
-        {bot?.state === "connected" ? (
-          <p className="text-muted-foreground text-xs">{lastUsed}</p>
-        ) : null}
-        {disabledBecause && !bot ? (
-          <div id={blockedId} className="text-muted-foreground text-xs">
-            {disabledBecause}
-          </div>
-        ) : null}
-      </div>
-      <div className="col-span-2 flex max-w-full flex-wrap items-center gap-2 min-[1024px]:col-span-1 min-[1024px]:justify-end">
-        {view.buttons.map((key) => {
-          const href = linkOf(key);
-          const renew = key === "action.newLink";
-          return href ? (
-            <Button
-              key={key}
-              asChild
-              size="sm"
-              variant={key === "action.openChat" ? "default" : "outline"}
-              className={`${WRAPS} flex-1 min-[1024px]:flex-none`}
-            >
-              <a
-                ref={key === "action.openChat" ? setRenewedLink : undefined}
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-telegram-open={key === "action.open" ? "" : undefined}
-              >
-                {label(key)}
-                <ExternalLinkIcon aria-hidden />
-              </a>
-            </Button>
-          ) : (
-            <Button
-              key={key}
-              type="button"
-              size="sm"
-              variant={key === "action.openChat" ? "default" : "outline"}
-              className={cn(
-                WRAPS,
-                "flex-1 min-[1024px]:flex-none",
-                renew &&
-                  busy &&
-                  "bg-muted text-muted-foreground pointer-events-none",
-              )}
-              disabled={
-                (!renew && busy) ||
-                (key === "action.connect" && !!disabledBecause)
-              }
-              aria-disabled={renew && busy ? true : undefined}
-              aria-describedby={
-                key === "action.connect" && disabledBecause
-                  ? blockedId
-                  : undefined
-              }
-              data-telegram-connect={key === "action.connect" ? "" : undefined}
-              onBlur={
-                renew
-                  ? (event) => {
-                      if (event.relatedTarget) focusRenewedLink.current = false;
-                    }
-                  : undefined
-              }
-              onClick={(event) => void run(key, event.currentTarget)}
-            >
-              {label(key)}
-            </Button>
-          );
-        })}
-        {bot ? (
+    <>
+      <LowRow
+        name={name}
+        picture={target ? <BotPicture target={target} /> : undefined}
+        state={
+          beside && (bot || !kind)
+            ? telegramText(strings, beside.key, beside.values)
+            : kind
+        }
+        links={links}
+        linkSubject={name}
+        data-telegram-row={view.row}
+        data-telegram-target={target ? telegramTargetOf(target) : undefined}
+        tabIndex={-1}
+      >
+        {nameCut || sentences.length || buttons.length || blocked ? (
           <>
-            <Button
-              ref={menu}
-              type="button"
-              size="icon-sm"
-              variant="outline"
-              aria-label={strings.row.menu({ name })}
-              onClick={() => setMenuOpen(true)}
-            >
-              <EllipsisIcon className="size-4" aria-hidden />
-            </Button>
-            {menuOpen && (
-              <Dialog
-                open
-                onOpenChange={(open) => {
-                  if (!open) setMenuOpen(false);
-                }}
+            {sentences.map((line) => (
+              <p
+                key={line.key}
+                className={
+                  lineWarns(view.row, line.key) ? "text-warn" : undefined
+                }
               >
-                <DialogContent returnFocus={menu} aria-describedby={undefined}>
-                  <DialogHeader>
-                    <DialogTitle>{strings.row.menuTitle({ name })}</DialogTitle>
-                  </DialogHeader>
-                  <div className="grid gap-1">
-                    {menuOf(bot, view.row).map((key) => {
-                      const Icon = menuIcons[key];
-                      const remove = key === "action.remove";
-                      return (
-                        <Button
-                          key={key}
-                          type="button"
-                          variant="ghost"
-                          className={`justify-start text-left whitespace-normal ${remove ? "text-destructive hover:text-destructive mt-2 rounded-t-none border-t" : ""}`}
-                          onClick={() => {
-                            setMenuOpen(false);
-                            void run(key);
-                          }}
+                {telegramText(strings, line.key, line.values)}
+              </p>
+            ))}
+            {view.execution ? (
+              <TelegramExecutionNotice
+                reason={view.execution.reason}
+                name={name}
+              />
+            ) : null}
+            {view.row === 13 && view.lines[0]?.values.admin ? (
+              <ProviderSupportLink
+                provider={providerName}
+                supportURL={supportURL}
+              />
+            ) : null}
+            {blocked ? <div>{blocked}</div> : null}
+            {nameCut ? (
+              <p className="text-muted-foreground text-xs">
+                {strings.profile.nameCut({ shortened: displayNameOf(name) })}
+              </p>
+            ) : null}
+            {buttons.length ? (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {buttons.map((key) => {
+                  if (key === "action.changePolicy")
+                    return target?.kind === "agent" ? (
+                      <Button
+                        key={key}
+                        asChild
+                        size="sm"
+                        variant="outline"
+                        className={WRAPS}
+                      >
+                        <Link
+                          href={synthURL(target.id, {
+                            tab: "settings",
+                            section: "telegram",
+                          })}
                         >
-                          <Icon aria-hidden />
                           {label(key)}
-                        </Button>
-                      );
-                    })}
-                  </div>
-                </DialogContent>
-              </Dialog>
-            )}
+                        </Link>
+                      </Button>
+                    ) : null;
+                  const href = linkOf(key);
+                  const renew = key === "action.newLink";
+                  return href ? (
+                    <Button key={key} asChild size="sm" className={WRAPS}>
+                      <a
+                        ref={setRenewedLink}
+                        href={href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {label(key)}
+                        <ExternalLinkIcon aria-hidden />
+                      </a>
+                    </Button>
+                  ) : (
+                    <Button
+                      key={key}
+                      type="button"
+                      size="sm"
+                      variant={
+                        key === "action.openChat" ? "default" : "outline"
+                      }
+                      className={cn(
+                        WRAPS,
+                        renew &&
+                          busy &&
+                          "bg-muted text-muted-foreground pointer-events-none",
+                      )}
+                      disabled={!renew && busy}
+                      aria-disabled={renew && busy ? true : undefined}
+                      onBlur={
+                        renew
+                          ? (event) => {
+                              if (event.relatedTarget)
+                                focusRenewedLink.current = false;
+                            }
+                          : undefined
+                      }
+                      onClick={(event) => void run(key, event.currentTarget)}
+                    >
+                      {label(key)}
+                    </Button>
+                  );
+                })}
+              </div>
+            ) : null}
           </>
         ) : null}
-      </div>
-    </li>
+      </LowRow>
+      {bot && menuOpen ? (
+        <Dialog open onOpenChange={setMenuOpen}>
+          <DialogContent returnFocus={menu}>
+            <DialogHeader>
+              <DialogTitle>{menuTitle}</DialogTitle>
+              <DialogDescription>
+                @{bot.bot_username}
+                {bot.state === "connected" ? ` · ${lastUsed}` : null}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-1">
+              {menuOf(bot, view.row).map((key) => {
+                const Icon = menuIcons[key];
+                const remove = key === "action.remove";
+                return (
+                  <Button
+                    key={key}
+                    type="button"
+                    variant="ghost"
+                    className={`justify-start text-left whitespace-normal ${remove ? "text-destructive hover:text-destructive mt-2 rounded-t-none border-t" : ""}`}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void run(key);
+                    }}
+                  >
+                    <Icon aria-hidden />
+                    {label(key)}
+                  </Button>
+                );
+              })}
+            </div>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+    </>
   );
 }
 
@@ -367,15 +418,16 @@ function InstanceKind({ instance }: { instance: SynthView }) {
     instance.access === "owner" ? "" : (instance.owner_id ?? ""),
   );
   return (
-    <p className="text-muted-foreground text-xs">
+    <>
       {instance.access === "owner"
         ? copy.synth
         : instance.owner_id === null
           ? copy.synthOwnerless
           : copy.synthOwned({ owner: owner ?? "…" })}
-    </p>
+    </>
   );
 }
+
 export function TelegramExecutionNotice({
   reason,
   name,

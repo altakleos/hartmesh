@@ -2821,7 +2821,9 @@ export interface Translations {
       lastToday: (values: { time: string }) => string;
       menuTitle: (values: { name: string }) => string;
       neverUsed: string;
-      menu: (values: { name: string }) => string;
+      open: string;
+      connect: string;
+      change: string;
     };
     short: {
       none: string;
@@ -2843,6 +2845,7 @@ export interface Translations {
       connect: string;
       open: string;
       openChat: string;
+      changePolicy: string;
       newLink: string;
       reconnect: string;
       pasteToken: string;
@@ -2964,6 +2967,8 @@ export interface Translations {
     state: {
       notAllowed: (values: { name: string }) => string;
       notAllowedConnect: (values: { name: string }) => string;
+      ownNotAllowed: (values: { name: string }) => string;
+      ownNotAllowedConnect: (values: { name: string }) => string;
       noAccess: (values: { name: string }) => string;
       paused: (values: { name: string }) => string;
       cannotWork: (values: { name: string }) => string;
@@ -3104,6 +3109,7 @@ export interface Translations {
       summary: {
         label: string;
         body: (values: { time: string }) => string;
+        afterQuiet: (values: { end: string }) => string;
         at: string;
       };
       mute: string;

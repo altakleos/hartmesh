@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import {
   act,
   cleanup,
@@ -42,6 +42,7 @@ import {
 } from "@/components/workspace/telegram/settings-block";
 import { fetch } from "@/core/api/fetcher";
 import { createEnUS } from "@/core/i18n/locales/en-US";
+import { createZhCN } from "@/core/i18n/locales/zh-CN";
 import type { Settings } from "@/core/telegram-bots/api";
 
 import { clearClients, json, renderWithClient, server } from "./support";
@@ -185,6 +186,103 @@ describe("message preferences", () => {
     );
     expect(screen.queryByRole("switch")).toBeNull();
     expect(selects.change.has("all")).toBe(false);
+  });
+});
+
+describe("the times in the sentences", () => {
+  const format = Object.getOwnPropertyDescriptor(
+    Date.prototype,
+    "toLocaleTimeString",
+  )!.value as Date["toLocaleTimeString"];
+  /** A browser of this language: it answers where the page names none. */
+  function browser(language: string) {
+    rs.spyOn(Date.prototype, "toLocaleTimeString").mockImplementation(function (
+      this: Date,
+      locales?: Intl.LocalesArgument,
+      options?: Intl.DateTimeFormatOptions,
+    ) {
+      return format.call(this, locales ?? language, options);
+    });
+  }
+  const draw = (change: Partial<Settings>) =>
+    renderWithClient(
+      <TelegramSettingsBlock
+        settings={{ ...settings, ...change }}
+        showMessageSettings
+      />,
+    );
+  const zone = process.env.TZ;
+  beforeEach(() => {
+    process.env.TZ = "America/New_York";
+    // Without a zone of its own the test would not see a time that moves.
+    expect(new Date(2026, 0, 1).getTimezoneOffset()).toBe(300);
+  });
+  afterEach(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+    rs.restoreAllMocks();
+    i18n.t = createEnUS("HartMesh");
+  });
+
+  it.each([
+    ["en-US", "09:00 PM", "07:00 AM", "08:00 AM"],
+    ["en-GB", "21:00", "07:00", "08:00"],
+  ])(
+    "follow a browser in %s, whatever the product's language is",
+    (language, start, end, summary) => {
+      browser(language);
+      draw({});
+      screen.getByText(
+        `From ${start} to ${end} messages arrive without sound, except in a chat where you wrote or pressed a button in the last 30 minutes. Nothing is held back.`,
+      );
+      screen.getByText(
+        `At ${summary}, each synth with something to report sends one message without sound: what was finished and what waits for you. Nothing is sent on a day with nothing to say.`,
+      );
+      cleanup();
+
+      i18n.t = createZhCN("HartMesh");
+      draw({});
+      screen.getByText(new RegExp(`^从 ${start} 到 ${end}，消息会静音送达`));
+      screen.getByText(
+        `每天 ${summary}，有事要报告的 Synth 会静音发送一条摘要：已完成的工作和等待你处理的事项。没有内容时不会发送。`,
+      );
+    },
+  );
+
+  // The same table is pinned on the server, which decides when it is sent.
+  it.each([
+    ["21:00", "07:00", "08:00", null],
+    ["21:00", "09:00", "08:00", "09:00"],
+    ["21:00", "08:00", "08:00", null],
+    ["21:00", "07:00", "21:00", "07:00"],
+    ["21:00", "07:00", "20:59", null],
+    ["21:00", "07:00", "23:30", "07:00"],
+    ["01:00", "09:00", "08:00", "09:00"],
+    ["12:00", "14:00", "13:00", "14:00"],
+    ["12:00", "14:00", "08:00", "14:00"],
+    ["12:00", "14:00", "15:00", null],
+  ])(
+    "quiet from %s to %s, summary at %s: it comes at the end of them: %s",
+    (quiet_start, quiet_end, summary_time, end) => {
+      browser("en-GB");
+      draw({ quiet_start, quiet_end, summary_time });
+      screen.getByText(
+        `At ${end ? `${end}, when your quiet hours end` : summary_time}, each synth with something to report sends one message without sound: what was finished and what waits for you. Nothing is sent on a day with nothing to say.`,
+      );
+      cleanup();
+
+      i18n.t = createZhCN("HartMesh");
+      draw({ quiet_start, quiet_end, summary_time });
+      screen.getByText(
+        `每天 ${end ? `${end} 静音时段结束时` : summary_time}，有事要报告的 Synth 会静音发送一条摘要：已完成的工作和等待你处理的事项。没有内容时不会发送。`,
+      );
+    },
+  );
+
+  it("names the summary's own time while there are no quiet hours", () => {
+    browser("en-GB");
+    draw({ quiet_enabled: false, quiet_end: "09:00" });
+    screen.getByText(/^At 08:00, each synth/);
   });
 });
 

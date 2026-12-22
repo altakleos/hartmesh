@@ -98,9 +98,10 @@ afterEach(() => {
   clearClients();
   rs.unstubAllGlobals();
 });
-it("shows an own synth and its Telegram avatar", () => {
+it("shows a connected synth by its state and its Telegram avatar", () => {
   show(entry);
-  expect(screen.getByText("Your synth")).toBeDefined();
+  expect(screen.getByText("Connected as Rosa")).toBeDefined();
+  expect(screen.queryByText("Your synth")).toBeNull();
   const picture = pictureOf(entry.name, entry.id);
   const swatch = document.createElement("span");
   swatch.style.backgroundColor = picture.color;
@@ -116,7 +117,7 @@ it("shows an own synth and its Telegram avatar", () => {
   ).toBe(false);
 });
 it("resolves a colleague's name through the existing person directory", async () => {
-  show({ ...entry, owner_id: "bob", access: "shared" });
+  show({ ...entry, owner_id: "bob", access: "shared" }, true);
   await screen.findByText("Synth, owned by Bob");
   expect(
     rs

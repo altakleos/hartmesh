@@ -15,6 +15,11 @@ const strings = enUS.telegramBots;
 const READY = { enabled: true, bots: "ready", reason: null };
 const NAME = strings.chatName;
 const OPEN_CHAT = strings.action.openChat;
+// What a screen reader hears of the short links on a row.
+const openName = (name: string) => `${strings.action.open}: ${name}`;
+const connectName = (name: string) => `${strings.action.connect}: ${name}`;
+const setupName = (name: string) =>
+  `Change setup: ${strings.row.menuTitle({ name })}`;
 const DEEP_LINK = "/workspace?settings=channels";
 // Built at run time: no tracked file may hold text of a token's shape.
 const TOKEN = `${"1".repeat(9)}:${"A".repeat(35)}`;
@@ -193,8 +198,7 @@ async function openSetup(page: Page) {
   await page.goto(DEEP_LINK);
   await expect(section(page)).toBeVisible();
   await page
-    .getByRole("button", { name: strings.action.connect, exact: true })
-    .first()
+    .getByRole("button", { name: connectName(NAME), exact: true })
     .click();
 }
 
@@ -379,7 +383,7 @@ test.describe("Telegram bots", () => {
       await expect(setup).toHaveCount(0);
       await expect(
         page.locator('[data-telegram-target="chat"]').getByRole("link", {
-          name: strings.action.open,
+          name: openName(NAME),
           exact: true,
         }),
       ).toBeFocused();
@@ -551,32 +555,20 @@ test.describe("Telegram bots", () => {
         strings.action.tryNow,
       ],
       [{ health: "unreachable" }, strings.state.unreachable, null],
-      [
-        { state: "blocked" },
-        strings.state.blocked({ name: NAME }),
-        strings.action.open,
-      ],
+      [{ state: "blocked" }, strings.state.blocked({ name: NAME }), "Open"],
       [
         { ...WAITING, connect_expires_at: "2020-01-01T00:00:00Z" },
         strings.state.expired,
         strings.action.newLink,
       ],
       [{ ...WAITING }, strings.state.waiting, OPEN_CHAT],
-      [
-        { delivery_failed: 1 },
-        strings.state.deliveryFailed,
-        strings.action.open,
-      ],
+      [{ delivery_failed: 1 }, strings.state.deliveryFailed, "Open"],
       [
         { profile_synced: false },
         strings.state.profileStale,
         strings.action.applyProfile,
       ],
-      [
-        {},
-        strings.state.connected({ telegramName: "Rosa" }),
-        strings.action.open,
-      ],
+      [{}, strings.state.connected({ telegramName: "Rosa" }), "Open"],
     ];
     const state = await mockTelegram(page);
     for (const [fields, sentence, button] of rows) {
@@ -713,9 +705,7 @@ test.describe("Telegram bots", () => {
       },
     });
     await page.goto(DEEP_LINK);
-    const menu = page.getByRole("button", {
-      name: strings.row.menu({ name: NAME }),
-    });
+    const menu = page.getByRole("button", { name: setupName(NAME) });
 
     await menu.click();
     await page
@@ -885,23 +875,23 @@ test.describe("Telegram bots", () => {
         await expect(page.getByTestId("telegram-notice")).toContainText(
           sentence,
         );
-        const connect = page.getByRole("button", {
-          name: strings.action.connect,
-          exact: true,
-        });
+        const row = page.locator('[data-telegram-target="chat"]');
         if (telegram.reason === "off" || telegram.reason === "secret-missing") {
-          await expect(connect).toHaveCount(0);
+          await expect(row).toHaveCount(0);
           await expect(section(page)).toHaveCount(0);
           await expect(page.getByText(/Reference for support/)).toHaveCount(0);
         } else {
-          await expect(connect.first()).toBeDisabled();
+          await expect(row).toContainText(sentence);
         }
+        await expect(
+          page.getByRole("button", { name: connectName(NAME) }),
+        ).toHaveCount(0);
       }
     },
   );
 
   test(
-    "shows a full card with a local time and a lasting removal announcement",
+    "Change setup shows the last message in local time, and a removal is announced",
     { tag: "@phone" },
     async ({ page }) => {
       await page.setViewportSize({ width: 360, height: 640 });
@@ -918,9 +908,9 @@ test.describe("Telegram bots", () => {
       });
       await page.goto(DEEP_LINK);
       const card = page.locator('[data-telegram-target="chat"]');
-      const chat = card.getByRole("link", { name: strings.action.open });
-      const menu = card.getByRole("button", {
-        name: strings.row.menu({ name: NAME }),
+      const menu = card.getByRole("button", { name: setupName(NAME) });
+      const actions = page.getByRole("dialog", {
+        name: strings.row.menuTitle({ name: NAME }),
       });
       await expect(
         card.getByText(strings.state.connected({ telegramName: "Rosa" })),
@@ -933,17 +923,11 @@ test.describe("Telegram bots", () => {
           }).format(new Date(value)),
         message.toISOString(),
       );
-      await expect(
-        card.getByText(strings.row.lastToday({ time: localTime })),
-      ).toBeVisible();
-      const bounds = (await card.boundingBox())!;
-      const chatBounds = (await chat.boundingBox())!;
-      const menuBounds = (await menu.boundingBox())!;
-      expect(chatBounds.width + menuBounds.width).toBeGreaterThan(
-        bounds.width - 48,
+      await menu.click();
+      await expect(actions).toContainText("@fixture_bot");
+      await expect(actions).toContainText(
+        strings.row.lastToday({ time: localTime }),
       );
-      expect(chatBounds.height).toBeGreaterThanOrEqual(44);
-      expect(menuBounds.height).toBeGreaterThanOrEqual(44);
 
       const earlier = new Date(message);
       earlier.setMonth(earlier.getMonth() - 2, 5);
@@ -957,15 +941,10 @@ test.describe("Telegram bots", () => {
           }).format(new Date(value)),
         earlier.toISOString(),
       );
-      await expect(
-        card.getByText(
-          strings.row.lastUsed({ date: localDate, time: localTime }),
-        ),
-      ).toBeVisible();
       await menu.click();
-      const actions = page.getByRole("dialog", {
-        name: strings.row.menuTitle({ name: NAME }),
-      });
+      await expect(actions).toContainText(
+        strings.row.lastUsed({ date: localDate, time: localTime }),
+      );
       const names = await actions.getByRole("button").allTextContents();
       expect(names.filter((name) => name !== "Close")).toEqual([
         strings.action.pasteToken,
@@ -1040,8 +1019,11 @@ test.describe("Telegram bots", () => {
   test("administrator sees counts and no username", async ({ page }) => {
     await mockTelegram(page, { bots: [bot()] });
     await page.goto(DEEP_LINK);
-    // The person's own page shows the username, and no numbers of the company.
+    // The person's own page has the username behind Change setup, and no
+    // numbers of the company.
+    await page.getByRole("button", { name: setupName(NAME) }).click();
     await expect(page.getByText("@fixture_bot")).toBeVisible();
+    await page.keyboard.press("Escape");
     const counts = page.getByText(
       "3 bots for 2 people: 2 working, 1 needs its owner's attention.",
     );
@@ -1272,7 +1254,7 @@ test.describe("Telegram bots", () => {
       await page.goto(DEEP_LINK);
       await expect(section(page)).toBeVisible();
       const opener = page
-        .getByRole("button", { name: strings.action.connect, exact: true })
+        .getByRole("button", { name: connectName(NAME), exact: true })
         .first();
       await opener.focus();
       await page.keyboard.press("Enter");
@@ -1336,9 +1318,7 @@ test.describe("Telegram bots", () => {
       });
       await page.goto(DEEP_LINK);
       await expect(section(page)).toBeVisible();
-      const menu = page.getByRole("button", {
-        name: strings.row.menu({ name }),
-      });
+      const menu = page.getByRole("button", { name: setupName(name) });
       await menu.scrollIntoViewIfNeeded();
       const box = await menu.boundingBox();
       expect(box!.x + box!.width).toBeLessThanOrEqual(390);
@@ -1537,7 +1517,7 @@ test.describe("Telegram synth bots", () => {
           instanceRow(page, id).getByRole("button", {
             name: strings.action.connect,
           }),
-        ).toBeDisabled();
+        ).toHaveCount(0);
     }
   });
 
@@ -1617,7 +1597,7 @@ test.describe("Telegram synth bots", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.goto(DEEP_LINK);
     await expect(instanceRow(page)).toContainText(
-      strings.state.notAllowed({ name: "Mira" }),
+      "You turned Telegram off for Mira. Your bot is kept and works again when Telegram is turned on.",
     );
     state.bots = [];
     state.instances[0] = telegramInstance({
@@ -1635,12 +1615,12 @@ test.describe("Telegram synth bots", () => {
       }),
     );
     await page.reload();
-    await expect(
-      instanceRow(page).getByRole("button", { name: strings.action.connect }),
-    ).toBeDisabled();
     await expect(instanceRow(page)).toContainText(
       strings.state.notAllowedConnect({ name: "Mira" }),
     );
+    await expect(
+      instanceRow(page).getByRole("button", { name: strings.action.connect }),
+    ).toHaveCount(0);
   });
 
   test("deleted instance notices are acknowledged once only while visible and stay until Settings closes", async ({

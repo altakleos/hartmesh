@@ -17,6 +17,11 @@ The welcome card is `InputBox`'s `extraFooter`, drawn out of flow. The welcome l
 anchors the composer by its bottom, so anything added in flow pushes the greeting and
 the starters off a laptop's screen.
 
+A bot's row is the shared `LowRow`: a short state beside its links, other sentences whole
+under it. `lineWarns` colours only what the person must act on, so late messages stay
+outside `needsAttention`. Links are keyed by act to keep the focus. `summaryWaits`
+mirrors the server's `due_date`; one table pins both.
+
 Refusals are shown by `reason` through `telegramRefusalKey`, never by `detail`.
 Texts live under `telegramBots` as dotted keys, and `telegramText` resolves them. A
 text that says whom to ask takes the reader's role, because no text sends a user to
@@ -62,8 +67,7 @@ refreshes the synth. Policy query keys share the bot refresh prefix.
 Synth rows consume the current view's status and execution readiness. Verified changes take
 effect before poller health catches up, after transport/policy faults; undefined
 instance means not loaded and explicit null means a completed discovery found none. Policy-off, paused,
-unavailable execution and protected delivery have distinct states. Keep existing
-delivery attention rows when extending the table. Settings mounts these views after complete discovery; current detail governs
+unavailable execution and protected delivery have distinct states. Settings mounts these views after complete discovery; current detail governs
 Connect and setup, and a pending deep link survives failed reads for explicit retry.
 The sidebar reads its owned instance targets through the same bounded detail cache,
 so paused targets do not count as lost-access attention. `targetRowsOf` accepts verified synth rows,

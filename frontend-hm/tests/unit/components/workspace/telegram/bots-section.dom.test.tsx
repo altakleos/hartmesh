@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 
 rs.mock("@/core/api/fetcher", () => ({ fetch: rs.fn() }));
@@ -66,6 +67,7 @@ import { WorkspaceSettingsDeepLink } from "@/components/workspace/workspace-sett
 import { fetch } from "@/core/api/fetcher";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import { createEnUS } from "@/core/i18n/locales/en-US";
+import { createZhCN } from "@/core/i18n/locales/zh-CN";
 import type { BotList, Settings } from "@/core/telegram-bots/api";
 import { telegramTargetOf } from "@/core/telegram-bots/web-pages";
 
@@ -147,7 +149,7 @@ function OpenedSetup() {
 const renderOpened = () => render(<OpenedSetup />);
 
 const rowsShown = () =>
-  Array.from(document.querySelectorAll("[data-telegram-row] .break-words")).map(
+  Array.from(document.querySelectorAll("[data-telegram-row] bdi")).map(
     (element) => element.textContent,
   );
 
@@ -176,7 +178,7 @@ afterEach(() => {
 async function openRowAction(action: string, name = "HartMesh") {
   fireEvent.click(
     await screen.findByRole("button", {
-      name: `More actions for ${name}'s bot`,
+      name: `Change setup: ${name}'s bot`,
     }),
   );
   fireEvent.click(await screen.findByRole("button", { name: action }));
@@ -202,7 +204,7 @@ describe("the Telegram section", () => {
     );
   });
 
-  it("shows the notice of each reason and disables every Connect", async () => {
+  it("shows the notice of each reason and offers no Connect", async () => {
     const reasons: [string, string][] = [
       ["secret-invalid", "the setting that encrypts their tokens is not valid"],
       ["host-changed", "the move is not confirmed yet"],
@@ -215,10 +217,10 @@ describe("the Telegram section", () => {
       expect(status.textContent).toContain(sentence);
       expect(status.textContent).toContain("Ask an administrator.");
       expect(status.textContent).not.toContain(reason);
-      const connect = await screen.findByRole("button", {
-        name: "Connect Telegram",
-      });
-      expect((connect as HTMLButtonElement).disabled).toBe(true);
+      await waitFor(() => expect(rowsShown()).toEqual(["HartMesh"]));
+      const row = document.querySelector("[data-telegram-row]")!;
+      expect(row.textContent).toContain(sentence);
+      expect(row.querySelector("button")).toBeNull();
       expect(calls.some(({ url }) => url.endsWith("/admin/summary"))).toBe(
         false,
       );
@@ -253,7 +255,7 @@ describe("the Telegram section", () => {
         );
         expect(status.textContent).not.toContain("Reference for support");
         expect(
-          screen.queryByRole("button", { name: "Connect Telegram" }),
+          screen.queryByRole("button", { name: /^Connect Telegram/ }),
         ).toBeNull();
         expect(screen.queryByRole("list")).toBeNull();
         cleanup();
@@ -317,10 +319,10 @@ describe("the Telegram section", () => {
     agents.list = [{ name: "alpha" }];
     start(READY, listOf([bot()], { limits: { per_person: 1, used: 1 } }));
     await screen.findByText("1 of 1 bot");
-    const connect = await screen.findByRole("button", {
-      name: "Connect Telegram",
-    });
-    expect((connect as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(rowsShown()).toEqual(["HartMesh", "alpha"]));
+    expect(
+      screen.queryByRole("button", { name: /^Connect Telegram/ }),
+    ).toBeNull();
     expect(
       screen.getAllByText(/You have 1 Telegram bot,/).length,
     ).toBeGreaterThan(0);
@@ -353,7 +355,7 @@ describe("the Telegram section", () => {
     );
     expect(screen.queryByText("Not connected")).toBeNull();
     expect(
-      screen.queryByRole("button", { name: "Connect Telegram" }),
+      screen.queryByRole("button", { name: /^Connect Telegram/ }),
     ).toBeNull();
     screen.getByText("Loading...");
   });
@@ -374,7 +376,7 @@ describe("the Telegram section", () => {
     screen.getByText(/could not be loaded/);
     fail = false;
     fireEvent.click(retry);
-    await screen.findByRole("button", { name: "Connect Telegram" });
+    await screen.findByRole("button", { name: "Connect Telegram: HartMesh" });
   });
 
   it("offers That was me only after the conflict ended", async () => {
@@ -613,7 +615,7 @@ describe("the Telegram section", () => {
     agents.isLoading = true;
     renderOpened();
     start(READY, listOf([]));
-    await screen.findByRole("button", { name: "Connect Telegram" });
+    await screen.findByRole("button", { name: "Connect Telegram: HartMesh" });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(window.location.search).toBe(`?${navigation.query}`);
     expect(screen.queryByTestId("set-up-for")).toBeNull();
@@ -1023,8 +1025,8 @@ it("discovers own synths before shared ones and custom agents, excluding unfinis
   await waitFor(() =>
     expect(
       screen
-        .getAllByRole<HTMLButtonElement>("button", { name: "Connect Telegram" })
-        .filter((button) => !button.disabled),
+        .getAllByRole("button", { name: /^Connect Telegram: / })
+        .filter((button) => button.getAttribute("aria-disabled") !== "true"),
     ).toHaveLength(5),
   );
 });
@@ -1054,10 +1056,146 @@ it("does not open an instance deep link until its current detail permits Connect
   const row = document.querySelector(
     '[data-telegram-target="agent.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]',
   )!;
-  expect(row.querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
+  expect(row.querySelector("bdi")?.textContent).toBe("Mira");
+  expect(row.querySelector("button")).toBeNull();
 });
 
-it("disables Connect where synths are not offered", async () => {
+it("holds Connect in its place while the synth is read, without a second line", async () => {
+  let detailed!: (answer: Response) => void;
+  start(READY, undefined, {
+    "GET /api/features": () =>
+      json({ telegram: READY, agent_instances: INSTANCE_FEATURE }),
+    "GET /api/agent-instances?limit=100&offset=0": () =>
+      json({ instances: [instance()] }),
+    [`GET /api/agent-instances/${"a".repeat(32)}`]: () =>
+      new Promise((resolve) => {
+        detailed = resolve;
+      }),
+  });
+  renderOpened();
+  const connect = await screen.findByRole("button", {
+    name: "Connect Telegram: Mira",
+  });
+  await waitFor(() => expect(detailed).toBeDefined());
+  const row = connect.closest("[data-telegram-row]")!;
+  const shown = row.textContent;
+  expect(shown).toContain("Your synthConnect");
+  expect(shown).not.toContain("Loading");
+  expect(connect.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(connect);
+  expect(screen.queryByTestId("set-up-for")).toBeNull();
+  await act(async () => detailed(json(instance())));
+  await waitFor(() =>
+    expect(connect.getAttribute("aria-disabled")).not.toBe("true"),
+  );
+  expect(connect.isConnected).toBe(true);
+  expect(row.textContent).toBe(shown);
+  fireEvent.click(connect);
+  await screen.findByTestId("set-up-for");
+});
+
+it("keeps a bot whose target is gone, with Change setup and Remove bot", async () => {
+  start(
+    READY,
+    listOf([
+      bot({ agent_kind: "instance", agent_ref: null, agent_name: null }),
+    ]),
+  );
+  await waitFor(() =>
+    expect(rowsShown()).toEqual(["HartMesh", "@chat_abc_bot"]),
+  );
+  const row = document.querySelectorAll<HTMLElement>("[data-telegram-row]")[1]!;
+  within(row).getByRole("button", { name: "Remove bot" });
+  fireEvent.click(
+    within(row).getByRole("button", {
+      name: "Change setup: @chat_abc_bot's bot",
+    }),
+  );
+  await screen.findByRole("dialog", { name: "@chat_abc_bot's bot" });
+});
+
+it("keeps the focus on Change setup when a waiting bot connects by itself", async () => {
+  let list = listOf([
+    bot({
+      state: "waiting_connect",
+      connected_as: null,
+      connect_expires_at: ago(-600),
+    }),
+  ]);
+  start(READY, undefined, { [LIST]: () => json(list) });
+  const change = await screen.findByRole("button", {
+    name: "Change setup: HartMesh's bot",
+  });
+  change.focus();
+  list = listOf([bot()]);
+  await act(async () => {
+    await queries().invalidateQueries({ queryKey: ["telegram-bots"] });
+  });
+  await screen.findByRole("link", { name: "Open in Telegram: HartMesh" });
+  expect(document.activeElement).toBe(change);
+});
+
+it.each([
+  ["Telegram is off for the synth", "policy"],
+  ["synths cannot run", "execution"],
+])(
+  "gives the focus to the row after Remove bot where %s, and once only",
+  async (_name, cause) => {
+    const id = "a".repeat(32);
+    const synth = instance({ access: "shared", owner_id: "bob" });
+    const policies =
+      cause === "policy" ? [{ instance_id: id, policy: "off" as const }] : [];
+    let list = listOf([bot({ agent_kind: "instance", agent_ref: id })], {
+      policies,
+    });
+    let execution = cause === "execution" ? "unavailable" : "ready";
+    start(READY, undefined, {
+      [LIST]: () => json(list),
+      "GET /api/features": () =>
+        json({
+          telegram: READY,
+          agent_instances: {
+            ...INSTANCE_FEATURE,
+            execution,
+            reason: execution === "ready" ? null : "operator-hold",
+          },
+        }),
+      "GET /api/agent-instances?limit=100&offset=0": () =>
+        json({ instances: [synth] }),
+      [`GET /api/agent-instances/${id}`]: () => json(synth),
+      "DELETE /api/telegram-bots/link-a": () => {
+        list = listOf([], { policies });
+        return new Response(null, { status: 204 });
+      },
+    });
+    await waitFor(() => expect(rowsShown()).toContain("Mira"));
+    await openRowAction("Remove bot", "Mira");
+    const question = await screen.findByRole("alertdialog");
+    fireEvent.click(
+      within(question).getByRole("button", { name: "Remove bot" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    const row = document.querySelector<HTMLElement>(
+      `[data-telegram-target="agent.${id}"]`,
+    )!;
+    await waitFor(() => expect(document.activeElement).toBe(row));
+
+    // Connect comes back later, when the person is somewhere else.
+    const elsewhere = await screen.findByRole("button", {
+      name: "Connect Telegram: HartMesh",
+    });
+    elsewhere.focus();
+    list = listOf([]);
+    execution = "ready";
+    await act(async () => {
+      await queries().invalidateQueries();
+    });
+    await screen.findByRole("button", { name: "Connect Telegram: Mira" });
+    expect(document.activeElement).toBe(elsewhere);
+  },
+);
+
+it("offers no Connect where synths are not offered", async () => {
   start(READY, undefined, {
     "GET /api/features": () =>
       json({
@@ -1078,7 +1216,123 @@ it("disables Connect where synths are not offered", async () => {
   await waitFor(() =>
     expect(row.textContent).toContain("Synths are not offered here."),
   );
-  expect(row.querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
+  expect(row.querySelector("button")).toBeNull();
+});
+
+describe.each([
+  [
+    "English",
+    createEnUS,
+    {
+      off: "You turned Telegram off for Mira.",
+      kept: "Your bot is kept and works again when Telegram is turned on.",
+      change: "Change it",
+    },
+  ],
+  [
+    "Chinese",
+    createZhCN,
+    {
+      off: "你已为 Mira 关闭 Telegram。",
+      kept: "你的机器人会保留，重新开启 Telegram 后即可恢复使用。",
+      change: "更改",
+    },
+  ],
+] as const)("Telegram turned off for a synth, in %s", (_name, create, own) => {
+  const strings = create("HartMesh").telegramBots;
+  const SYNTH = "a".repeat(32);
+
+  async function row(withBot: boolean, access: "owner" | "shared") {
+    i18n.t = create("HartMesh");
+    const synth = instance(
+      access === "owner" ? {} : { access, owner_id: "bob" },
+    );
+    start(
+      READY,
+      listOf(
+        withBot
+          ? [
+              bot({
+                agent_kind: "instance",
+                agent_ref: SYNTH,
+                health: "policy_off",
+                policy: "off",
+              }),
+            ]
+          : [],
+        { policies: [{ instance_id: SYNTH, policy: "off" }] },
+      ),
+      {
+        "GET /api/features": () =>
+          json({ telegram: READY, agent_instances: INSTANCE_FEATURE }),
+        "GET /api/agent-instances?limit=100&offset=0": () =>
+          json({ instances: [synth] }),
+        [`GET /api/agent-instances/${SYNTH}`]: () => json(synth),
+      },
+    );
+    await waitFor(() => expect(rowsShown()).toContain("Mira"));
+    return document.querySelector<HTMLElement>(
+      `[data-telegram-target="agent.${SYNTH}"]`,
+    )!;
+  }
+  afterEach(() => {
+    i18n.t = createEnUS("HartMesh");
+  });
+
+  it.each([true, false])(
+    "its owner reads who did it and reaches the setting, with a bot: %s",
+    async (withBot) => {
+      const shown = await row(withBot, "owner");
+      await waitFor(() => expect(shown.textContent).toContain(own.off));
+      expect(shown.textContent?.includes(own.kept)).toBe(withBot);
+      expect(shown.textContent).not.toContain(
+        strings.state.notAllowedConnect({ name: "Mira" }),
+      );
+      // Nothing is broken, so nothing warns.
+      expect(shown.querySelector(".text-warn")).toBeNull();
+      expect(
+        within(shown)
+          .getByRole("link", { name: own.change })
+          .getAttribute("href"),
+      ).toBe(
+        `/workspace/instances?instance=${SYNTH}&tab=settings&section=telegram`,
+      );
+      if (!withBot) {
+        expect(within(shown).queryByRole("button")).toBeNull();
+        return;
+      }
+      // The bot is kept, and so is what could be done with it.
+      fireEvent.click(within(shown).getByRole("button"));
+      const dialog = await screen.findByRole("dialog", {
+        name: strings.row.menuTitle({ name: "Mira" }),
+      });
+      const acts = Object.values(strings.action);
+      expect(
+        within(dialog)
+          .getAllByRole("button")
+          .map((button) => button.textContent ?? "")
+          .filter((text) => acts.includes(text)),
+      ).toEqual([
+        strings.action.pasteToken,
+        strings.action.otherAccount,
+        strings.action.remove,
+      ]);
+    },
+  );
+
+  it.each([true, false])(
+    "others read the usual sentence and has no such button, with a bot: %s",
+    async (withBot) => {
+      const shown = await row(withBot, "shared");
+      const sentence = withBot
+        ? strings.state.notAllowed({ name: "Mira" })
+        : strings.state.notAllowedConnect({ name: "Mira" });
+      await waitFor(() => expect(shown.textContent).toContain(sentence));
+      expect(shown.textContent).not.toContain(own.off);
+      expect(within(shown).queryByText(own.change)).toBeNull();
+      expect(within(shown).queryByRole("link")).toBeNull();
+    },
+  );
 });
 
 it("keeps an instance deep link pending through delayed discovery and current detail", async () => {
