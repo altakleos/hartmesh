@@ -2976,7 +2976,17 @@ export function createZhCN(product: string): Translations {
           discardJson: "放弃表单更改并打开 JSON 编辑器",
           changed: "编辑期间此连接已更改。请重新打开以查看当前设置。",
           add: "添加连接",
-          edit: "编辑连接",
+          setUp: (name) => `设置 ${name}`,
+          changeSetup: "更改设置",
+          remove: "移除此连接",
+          switchOn: (name) => `为公司开启 ${name}`,
+          switchOffTitle: (name) => `关闭 ${name}？`,
+          switchOffBody: (name, n) =>
+            `任何人的聊天都将无法使用 ${name}${n ? `，${n} 个 Synth 也将无法使用它` : ""}。它会保留，重新开启后即可恢复。`,
+          switchOff: "关闭",
+          switchingOff: "正在关闭…",
+          notSwitched: (name, on, why) =>
+            `无法${on ? "开启" : "关闭"} ${name}。${why ?? "请重试。"}`,
           formDescription: "使用外部服务的 MCP 地址建立连接。",
           name: "名称",
           url: "地址",
@@ -3017,7 +3027,7 @@ export function createZhCN(product: string): Translations {
         empty: "尚未按地址添加任何连接。",
         addServer: "添加服务器",
         addServerDescription:
-          "粘贴 MCP 服务器提供的 JSON 定义。直接的服务器映射和带 `mcpServers` 外层的写法都可以。已有名称请通过“编辑”修改。",
+          "粘贴 MCP 服务器提供的 JSON 定义。直接的服务器映射和带 `mcpServers` 外层的写法都可以。已有名称请通过“更改设置”修改。",
         addServerPlaceholder: `{
   "mcpServers": {
     "my-server": {
@@ -3038,7 +3048,7 @@ export function createZhCN(product: string): Translations {
           "编辑“{name}”的完整 JSON 定义。服务器名称不可修改；如需重命名，请添加新服务器后移除当前服务器。",
         editSingleServer: "每次只能编辑一个 MCP 服务器。",
         editServerNameMismatch: "编辑时请保留现有服务器名称“{name}”。",
-        serverAlreadyExists: "MCP 服务器“{name}”已存在，请使用“编辑”。",
+        serverAlreadyExists: "MCP 服务器“{name}”已存在，请使用“更改设置”。",
         removeServer: "移除 MCP 服务器",
         removeServerDescription:
           "确定移除“{name}”吗？聊天、自定义智能体和 Synth 将无法再使用它的工具。",

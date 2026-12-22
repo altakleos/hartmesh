@@ -145,7 +145,16 @@ function openAddDialog() {
 }
 
 function openEditDialog(name: string) {
-  fireEvent.click(screen.getByRole("button", { name: `Edit ${name}` }));
+  fireEvent.click(
+    screen.getByRole("button", { name: `Change setup: ${name}` }),
+  );
+}
+
+function openRemoval(name: string) {
+  openEditDialog(name);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove this connection" }),
+  );
 }
 
 function definitionTextbox(): HTMLTextAreaElement {
@@ -180,8 +189,12 @@ describe("ToolSettingsPage MCP switches", () => {
     const switches = screen.getAllByRole("switch");
     expect(switches).toHaveLength(2);
     for (const item of switches) {
-      expect((item as HTMLButtonElement).disabled).toBe(true);
+      // Held, not disabled: the one that was pressed keeps the focus.
+      expect(item.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(item);
     }
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mcpMockState.mutate).not.toHaveBeenCalled();
   });
 
   it("submits only the selected server state when idle", () => {
@@ -195,8 +208,9 @@ describe("ToolSettingsPage MCP switches", () => {
     expect((githubSwitch as HTMLButtonElement).disabled).toBe(false);
 
     fireEvent.click(githubSwitch!);
+    fireEvent.click(screen.getByRole("button", { name: "Switch off" }));
 
-    expect(mcpMockState.mutate).toHaveBeenCalledWith({
+    expect(mcpMockState.mutate.mock.lastCall?.[0]).toEqual({
       serverName: "github",
       enabled: false,
     });
@@ -369,7 +383,7 @@ describe("ToolSettingsPage remove server", () => {
     twoServers();
 
     render(<ToolSettingsPage />);
-    fireEvent.click(screen.getByRole("button", { name: "Delete github" }));
+    openRemoval("github");
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
     expect(lastMutation()).toEqual({
@@ -382,7 +396,7 @@ describe("ToolSettingsPage remove server", () => {
     twoServers();
 
     render(<ToolSettingsPage />);
-    fireEvent.click(screen.getByRole("button", { name: "Delete github" }));
+    openRemoval("github");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     expect(mcpMockState.updateMutate).not.toHaveBeenCalled();
@@ -392,9 +406,7 @@ describe("ToolSettingsPage remove server", () => {
     setServers({ "": { enabled: false, description: "Legacy server" } });
 
     render(<ToolSettingsPage />);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Delete (empty name)" }),
-    );
+    openRemoval("(empty name)");
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
     expect(lastMutation()).toEqual({
@@ -419,12 +431,14 @@ it("denies local controls without delegation while retaining remote owner prefer
   expect(
     screen.getByText("Customization requires provider enablement."),
   ).toBeTruthy();
-  expect(disabled(screen.getByRole("button", { name: "Edit github" }))).toBe(
-    true,
-  );
-  expect(disabled(screen.getByRole("button", { name: "Edit remote" }))).toBe(
-    false,
-  );
+  const setup = (name: string) =>
+    screen
+      .getByRole("button", { name: `Change setup: ${name}` })
+      .getAttribute("aria-disabled");
+  expect(setup("github")).toBe("true");
+  expect(setup("remote")).toBeNull();
+  openEditDialog("github");
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("retains remote transport-alias definitions without local delegation", () => {
@@ -489,7 +503,7 @@ describe("remote connection forms", () => {
     await act(async () =>
       callbacks.onSuccess({ mcp_servers: mcpMockState.servers }),
     );
-    await screen.findByRole("button", { name: "Edit reference" });
+    await screen.findByRole("button", { name: "Change setup: reference" });
     expect(screen.getByRole("status").textContent).toContain(
       "Saved. The connection was refused.",
     );
@@ -548,9 +562,9 @@ describe("remote connection forms", () => {
           settle = resolve;
         }),
     );
-    twoServers();
+    setServers({ remote: DURABLE_TASK_SERVER });
     const view = render(<ToolSettingsPage />);
-    fireEvent.click(screen.getByRole("button", { name: "Check remote" }));
+    fireEvent.click(screen.getByRole("button", { name: "Check: remote" }));
     const signal = mcpMockState.check.mock.lastCall?.[1] as AbortSignal;
     mcpMockState.actor = "other";
     view.rerender(<ToolSettingsPage />);
@@ -599,7 +613,7 @@ it.each(["pending", "completed"])(
     };
     setServers({ remote: old });
     const view = render(<ToolSettingsPage />);
-    fireEvent.click(screen.getByRole("button", { name: "Check remote" }));
+    fireEvent.click(screen.getByRole("button", { name: "Check: remote" }));
     if (when === "completed") {
       await act(async () => finish({ status: "connected", tool_count: 3 }));
       expect(screen.getByRole("status").textContent).toContain(
@@ -621,9 +635,9 @@ it.each(["pending", "completed"])(
     expect(screen.queryByRole("status")).toBeNull();
     expect(
       screen
-        .getByRole("button", { name: "Check remote" })
-        .hasAttribute("disabled"),
-    ).toBe(false);
+        .getByRole("button", { name: "Check: remote" })
+        .getAttribute("aria-disabled"),
+    ).toBeNull();
   },
 );
 
@@ -681,22 +695,37 @@ it("shows affected agent counts on the correct connection and explains removal",
   twoServers();
   mcpMockState.counts = { remote: 2 };
   render(<ToolSettingsPage />);
-  expect(screen.getByText("Switched on for 2 synths")).toBeDefined();
-  fireEvent.click(screen.getByRole("button", { name: "Delete remote" }));
+  openEditDialog("github");
+  expect(screen.getByRole("dialog").textContent).not.toContain("synth");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  openEditDialog("remote");
   expect(screen.getByRole("dialog").textContent).toContain(
-    "2 synths will lose",
+    "Switched on for 2 synths",
   );
-  expect(screen.getByRole("dialog").textContent).toContain("same name");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove this connection" }),
+  );
+  const question = screen.getAllByRole("dialog").at(-1)!;
+  expect(question.textContent).toContain("2 synths will lose");
+  expect(question.textContent).toContain("same name");
 });
 
 it("withdraws cached counts and removal warnings when the deployment turns connections off", () => {
   twoServers();
   mcpMockState.counts = { remote: 2 };
   const view = render(<ToolSettingsPage />);
-  expect(screen.getByText("Switched on for 2 synths")).toBeDefined();
+  openEditDialog("remote");
+  const words = () =>
+    screen
+      .getAllByRole("dialog")
+      .map((item) => item.textContent)
+      .join(" ");
+  expect(words()).toContain("Switched on for 2 synths");
   mcpMockState.connections = false;
   view.rerender(<ToolSettingsPage />);
-  expect(screen.queryByText(/Switched on/)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Delete remote" }));
-  expect(screen.getByRole("dialog").textContent).not.toContain("2 synths");
+  expect(words()).not.toContain("Switched on");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove this connection" }),
+  );
+  expect(words()).not.toContain("2 synths");
 });

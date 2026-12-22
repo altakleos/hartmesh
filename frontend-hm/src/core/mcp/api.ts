@@ -5,7 +5,12 @@ import type { MCPConfig, MCPServerConfig } from "./types";
 
 export class MCPConfigRequestError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  constructor(
+    status: number,
+    message: string,
+    /** The change was made, and the message says what is left to do. */
+    readonly saved = false,
+  ) {
     super(message);
     this.name = "MCPConfigRequestError";
     this.status = status;
@@ -120,7 +125,9 @@ export async function updateMCPServerState(
   if (!response.ok) {
     throw new MCPConfigRequestError(
       response.status,
-      await readErrorDetail(response, "Failed to update MCP server"),
+      // Empty where the server gave no reason: the page has its own sentence.
+      await readErrorDetail(response, ""),
+      response.headers.get("X-MCP-Config-Saved") === "true",
     );
   }
   return response.json() as Promise<MCPConfig>;

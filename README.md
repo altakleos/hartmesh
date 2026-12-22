@@ -2259,7 +2259,10 @@ Administrators can open **Settings → Connections → Add by address** to enter
 remote MCP service’s HTTPS address and optional service-account token.
 **Save and check** reports how many tools the service offers. A failed check
 leaves the connection saved for editing. Use **Check** to try again, or
-**Paste a JSON definition instead** for advanced configurations.
+**Paste a JSON definition instead** for advanced configurations. Each entry shows
+the host of its address. **Change setup** opens its fields, with **Remove this
+connection** at the end. A question comes before an entry is switched off; its
+setup stays saved.
 Provider support links in workspace notices use the same touch and pointer
 target sizes as other workspace controls.
 

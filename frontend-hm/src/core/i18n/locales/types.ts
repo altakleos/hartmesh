@@ -2536,7 +2536,16 @@ export interface Translations {
         discardJson: string;
         changed: string;
         add: string;
-        edit: string;
+        setUp: (name: string) => string;
+        changeSetup: string;
+        remove: string;
+        switchOn: (name: string) => string;
+        switchOffTitle: (name: string) => string;
+        switchOffBody: (name: string, n: number) => string;
+        switchOff: string;
+        switchingOff: string;
+        /** `why` is the server's own sentence, where it gave one. */
+        notSwitched: (name: string, on: boolean, why?: string) => string;
         formDescription: string;
         name: string;
         url: string;

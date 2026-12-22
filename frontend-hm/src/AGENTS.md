@@ -75,14 +75,13 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
    callbacks. Picker and submission share model fallback; an authoritative empty
    catalog preserves the draft and prevents sending.
    Settings > Connections > Add by address MCP switch calls the targeted `PATCH /api/mcp/config`
-   mutation, disables switches until that mutation's success refetch completes,
-   displays the backend error `detail` through a toast, and invalidates
-   `["mcpConfig"]` only after success.
+   mutation and holds the switches until its answer. The row shows a refusal,
+   with the backend `detail` of a 4xx; `["mcpConfig"]` is read again either way.
    Server management uses targeted `POST /api/mcp/config/servers`,
    `PUT /api/mcp/config/server`, and bodyless
    `DELETE /api/mcp/config/servers/{server_name}` mutations. Delete names are
    percent-encoded, including legacy empty and slash-containing names; every
-   successful mutation invalidates the account/role-scoped `["mcpConfig", …]` after the response.
+   write puts its answer in `["mcpConfig", …]`, then invalidates it without waiting.
    The remote form edits the complete masked definition. Preserve existing header
    spelling and the exact mask. Check only a saved name and render fixed result codes.
    Agent connection queries are account-, permission- and generation-scoped.

@@ -129,7 +129,10 @@ test.describe("MCP server settings", () => {
       exact: true,
     });
     await expect(settingsDialog).toBeVisible();
-    await settingsDialog.getByRole("button", { name: "Edit remote" }).click();
+    const setup = settingsDialog.getByRole("button", {
+      name: "Change setup: remote",
+    });
+    await setup.click();
 
     const editor = page.getByRole("dialog", { name: "Edit MCP server" });
     const definitionBox = editor.getByRole("textbox");
@@ -141,9 +144,8 @@ test.describe("MCP server settings", () => {
     await editor.getByRole("button", { name: "Save" }).click();
 
     await expect(editor).toBeHidden();
-    await expect(
-      settingsDialog.getByText("Updated remote tools"),
-    ).toBeVisible();
+    await setup.click();
+    await expect(definitionBox).toHaveValue(/Updated remote tools/);
     expect(submittedUpdate).toEqual({
       server_name: "remote",
       server: {
@@ -195,7 +197,9 @@ for (const delegated of [false, true]) {
       exact: true,
     });
     await expect(settings).toBeVisible();
-    const localEdit = settings.getByRole("button", { name: "Edit local" });
+    const localEdit = settings.getByRole("button", {
+      name: "Change setup: local",
+    });
     if (delegated) await expect(localEdit).toBeEnabled();
     else {
       await expect(localEdit).toBeDisabled();
@@ -204,7 +208,7 @@ for (const delegated of [false, true]) {
       ).toBeVisible();
     }
     await expect(
-      settings.getByRole("button", { name: "Edit remote" }),
+      settings.getByRole("button", { name: "Change setup: remote" }),
     ).toBeEnabled();
   });
 }
@@ -250,7 +254,9 @@ test("closes local management after effective discovery becomes unavailable", as
     name: "Add by address",
     exact: true,
   });
-  const localEdit = settings.getByRole("button", { name: "Edit local" });
+  const localEdit = settings.getByRole("button", {
+    name: "Change setup: local",
+  });
   await expect(localEdit).toBeEnabled();
   unavailable = true;
   await page.evaluate(() =>
@@ -259,7 +265,7 @@ test("closes local management after effective discovery becomes unavailable", as
   await expect.poll(() => failedReads).toBeGreaterThan(0);
   await expect(localEdit).toBeDisabled({ timeout: 10000 });
   await expect(
-    settings.getByRole("button", { name: "Edit remote" }),
+    settings.getByRole("button", { name: "Change setup: remote" }),
   ).toBeEnabled();
 });
 
@@ -334,8 +340,8 @@ test("saves and checks a remote connection, then edits its description without r
   await expect(settings.getByRole("status")).toContainText(
     "Saved. The connection was refused.",
   );
-  await settings.getByRole("button", { name: "Edit notes" }).click();
-  const edit = page.getByRole("dialog", { name: "Edit connection" });
+  await settings.getByRole("button", { name: "Change setup: notes" }).click();
+  const edit = page.getByRole("dialog", { name: "Set up notes" });
   await expect(edit.getByLabel("Name", { exact: true })).toBeDisabled();
   await edit
     .getByLabel("Description (optional)", { exact: true })

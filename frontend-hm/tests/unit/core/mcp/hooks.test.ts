@@ -122,14 +122,16 @@ describe("MCP server state mutation", () => {
     expect(mockedToastError).not.toHaveBeenCalled();
   });
 
-  it("shows the backend error detail when a targeted update fails", async () => {
+  it("leaves a refused switch to its row, and reads the list again", async () => {
     const detail =
       "MCP server 'semantic-scholar' uses disallowed stdio command 's2-mcp-server'.";
     mockedFetch.mockResolvedValue(
       new Response(JSON.stringify({ detail }), { status: 400 }),
     );
     const client = makeClient();
-    const invalidateQueries = rs.spyOn(client, "invalidateQueries");
+    const invalidateQueries = rs
+      .spyOn(client, "invalidateQueries")
+      .mockResolvedValue();
     const mutation = client
       .getMutationCache()
       .build(client, getEnableMCPServerMutationOptions(client));
@@ -138,8 +140,10 @@ describe("MCP server state mutation", () => {
       mutation.execute({ serverName: "semantic-scholar", enabled: true }),
     ).rejects.toThrow(detail);
 
-    expect(mockedToastError).toHaveBeenCalledWith(detail);
-    expect(invalidateQueries).not.toHaveBeenCalled();
+    expect(mockedToastError).not.toHaveBeenCalled();
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["mcpConfig"],
+    });
   });
 });
 
