@@ -1,5 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -36,9 +42,16 @@ type Removal = {
   focusTitle?: () => void;
 };
 
-export function RemoveLink(props: Removal) {
+export function RemoveLink(
+  props: Removal & {
+    /** Told whether its question is open. */
+    asked?: (open: boolean) => void;
+  },
+) {
   const { disconnect, removeKeys } = useAppText();
   const [open, setOpen] = useState(false);
+  const { asked } = props;
+  useEffect(() => asked?.(open), [asked, open]);
   const button = useRef<HTMLButtonElement>(null);
   return (
     <>
@@ -46,7 +59,11 @@ export function RemoveLink(props: Removal) {
         ref={button}
         aria-describedby={props.row ? "account-" + props.row.id : undefined}
         variant="outline"
-        className="h-auto max-w-full whitespace-normal"
+        className={
+          props.row
+            ? "h-auto max-w-full whitespace-normal"
+            : "border-bad text-bad h-auto max-w-full whitespace-normal"
+        }
         onClick={() => setOpen(true)}
       >
         {props.row ? disconnect : removeKeys}

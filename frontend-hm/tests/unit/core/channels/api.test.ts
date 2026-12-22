@@ -277,6 +277,23 @@ test("an acknowledged shutdown must identify the provider and confirm it is off"
 });
 
 test("channel setup and issuance preserve refusal status without exposing server details", async () => {
+  mockedFetch.mockResolvedValueOnce(
+    jsonResponse(400, {
+      detail: {
+        code: "keys-swapped",
+        message: "private diagnostic",
+        params: { fields: ["bot_token", 7, { private: 1 }, "app_token"] },
+      },
+    }),
+  );
+  await expect(
+    configureChannelProvider("slack", { token: "example" }),
+  ).rejects.toMatchObject({
+    code: "channel_setup_rejected",
+    detail: "",
+    params: { reason: "keys-swapped", fields: ["bot_token", "app_token"] },
+  });
+
   for (const [status, request] of [
     [409, () => connectChannelProvider("slack")],
     [429, () => connectChannelProvider("slack")],

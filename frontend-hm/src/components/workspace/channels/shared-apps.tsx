@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useContext,
@@ -24,11 +25,14 @@ import { useTelegram } from "@/core/features/hooks";
 import { useTelegramBots } from "@/core/telegram-bots/hooks";
 import { telegramPaused } from "@/core/telegram-bots/rows";
 
+import { replaceChatApp } from "../settings/settings-dialog-store";
 import type { useSettingsChannels } from "../settings/use-settings-channels";
 
+import { AppReady } from "./app-ready";
+import { AppSetup } from "./app-setup";
 import { PictureContext } from "./channel-provider-icon";
 import { CompanyLink } from "./company-link";
-import { CompanyList } from "./company-list";
+import { CompanyList, type Removed } from "./company-list";
 import { useAppText } from "./copy";
 import { AppRow, LoadFailed, PANEL } from "./parts";
 import { PersonalApp } from "./personal-app";
@@ -40,6 +44,12 @@ type Props = ReturnType<typeof useSettingsChannels> & {
   telegramWarns?: boolean;
   focusTitle?: () => void;
 };
+/** A page of an app that has nothing to show gives way to the list. */
+function ToList() {
+  useEffect(() => replaceChatApp("company"), []);
+  return null;
+}
+
 export function SharedApps(props: Props) {
   const { user } = useAuth();
   if (!user) return null;
@@ -70,7 +80,8 @@ function Apps({
     useAppText();
   const client = useQueryClient();
   const [tickets, setTickets] = useState(() => loadTickets(owner));
-  const [first = "", second] = app?.split("/") ?? [];
+  const [first = "", second, third] = app?.split("/") ?? [];
+  const [removed, setRemoved] = useState<Removed>();
   const company = admin && first === "company";
   const group = groups.get(first);
   const provider = group?.provider;
@@ -95,6 +106,45 @@ function Apps({
     setTickets(next);
   }
   const { isStarting } = useStartingApps();
+  const companyPage = () => {
+    if (third !== "setup" && third !== "ready") return null;
+    const target = groups.get(second ?? "");
+    const p = target?.provider;
+    const shown =
+      p && second !== "telegram" && p.connected_count !== undefined
+        ? third === "setup"
+          ? !p.withdrawn
+          : isOn(p)
+        : false;
+    if (!shown)
+      return error ? (
+        <LoadFailed
+          again={() => {
+            focusTitle?.();
+            void reconcileChannels(client);
+          }}
+        />
+      ) : loading ? (
+        <p role="status">{common.loading}</p>
+      ) : (
+        <ToList />
+      );
+    return third === "setup" ? (
+      <AppSetup
+        key={p!.provider}
+        p={p!}
+        focusTitle={focusTitle}
+        forget={() => change(p!.provider)}
+        removed={() => setRemoved({ id: p!.provider, name: p!.display_name })}
+      />
+    ) : (
+      <AppReady
+        p={p!}
+        connected={target!.connections.some((x) => x.status === "connected")}
+        starting={isStarting(p!.provider)}
+      />
+    );
+  };
   // The company's list and an app's own page follow it themselves.
   const overview =
     !company && (first === "telegram" ? !telegramKnown : !provider);
@@ -151,7 +201,8 @@ function Apps({
         />
       )}
       {company ? (
-        second === "telegram" && telegramKnown ? (
+        (companyPage() ??
+        (second === "telegram" && telegramKnown ? (
           <TelegramDetails focusTitle={focusTitle} />
         ) : (
           <CompanyList
@@ -161,8 +212,10 @@ function Apps({
             error={error}
             focusTitle={focusTitle}
             forget={change}
+            removed={removed}
+            setRemoved={setRemoved}
           />
-        )
+        )))
       ) : loading && !groups.size ? (
         <p role="status">{common.loading}</p>
       ) : group && provider && first !== "telegram" ? (
