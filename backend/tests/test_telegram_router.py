@@ -18,6 +18,8 @@ from telegram.error import InvalidToken, NetworkError
 from app.gateway.auth_disabled import AUTH_SOURCE_SESSION
 from app.telegram_bots import router as module
 from app.telegram_bots.links import CONNECT_CODES_MAX
+from deerflow.persistence.channel_runtime_configs.switches import current as current_switches
+from deerflow.persistence.channel_runtime_configs.switches import set_switch
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkEventRow, TelegramBotLinkRow, TelegramDeploymentRow, TelegramPersonSettingsRow
 
 OWNER = "owner-a"
@@ -746,10 +748,14 @@ async def test_inaccessible_synth_bot_keeps_its_bot_identity_without_the_target(
 async def test_company_pause_is_admin_only_and_disallows_add_or_connect(api, monkeypatch):
     path = "/api/telegram-bots"
     api.supervisor.refresh_switch = AsyncMock()
-    monkeypatch.setattr(module, "require_admin_user", AsyncMock(return_value=SimpleNamespace(email="manager@example.test")))
+    monkeypatch.setattr(module, "require_admin_user", AsyncMock(return_value=SimpleNamespace(id="manager-id", email="manager@example.test")))
     monkeypatch.setattr(module, "get_app_config", lambda: SimpleNamespace(models=[], model_extra={}))
     monkeypatch.setattr(module, "load_config", lambda config: api.supervisor.config)
     api.supervisor.status = lambda: {"bots": 0, "people": 0, "polling": 0, "failing": 0, "held": 0}
+    repeated = await api.client.put(path + "/admin/switch", json={"switched_on": True})
+    assert repeated.status_code == 200 and repeated.json() == {"switched_on": True}
+    assert "switched_by" not in (await api.client.get(path + "/admin/summary")).json()
+    api.supervisor.refresh_switch.reset_mock()
     assert (await api.client.put(path + "/admin/switch", json={"switched_on": False})).status_code == 200
     api.supervisor.refresh_switch.assert_awaited_once()
     refused = await api.client.post(path, json=added())
@@ -758,6 +764,78 @@ async def test_company_pause_is_admin_only_and_disallows_add_or_connect(api, mon
     public = (await api.client.get(path)).json()
     assert not public["switched_on"] and {"switched_by", "switched_at"}.isdisjoint(public)
     summary = (await api.client.get(path + "/admin/summary")).json()
-    assert not summary["switched_on"] and summary["switched_by"] == "manager@example.test" and summary["switched_at"]
+    assert not summary["switched_on"] and summary["switched_by"] == "manager-id" and summary["switched_at"]
     assert (await api.client.put(path + "/admin/switch", json={"switched_on": True})).status_code == 200
     assert (await api.client.get(path)).json()["switched_on"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [{"switched_on": "false"}, {"switched_on": 0}, {"switched_on": 1}, {"switched_on": None}, {}, {"switched_on": False, "reason": "x"}])
+async def test_the_switch_takes_one_real_boolean_and_nothing_else(api, monkeypatch, body):
+    api.supervisor.refresh_switch = AsyncMock()
+    monkeypatch.setattr(module, "require_admin_user", AsyncMock(return_value=SimpleNamespace(id="manager-id")))
+    refused = await api.client.put("/api/telegram-bots/admin/switch", json=body)
+    assert refused.status_code == 400 and refused.json()["reason"] == "invalid-request"
+    assert await current_switches(api.db.sessions) == {}
+    api.supervisor.refresh_switch.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_telegram_off_for_the_deployment_goes_before_the_switch(api, monkeypatch):
+    api.supervisor.refresh_switch = AsyncMock()
+    monkeypatch.setattr(module, "require_admin_user", AsyncMock(return_value=SimpleNamespace(id="manager-id")))
+    await set_switch(api.db.sessions, "telegram", False, "manager-id")
+    saved = await current_switches(api.db.sessions)
+    api.state.reason = "off"
+    refused = await api.client.put("/api/telegram-bots/admin/switch", json={"switched_on": True})
+    assert refused.status_code == 409 and refused.json()["reason"] == "telegram-off"
+    assert await current_switches(api.db.sessions) == saved
+
+
+@pytest.mark.asyncio
+async def test_a_switch_that_cannot_be_applied_at_once_is_still_stored(api, monkeypatch):
+    api.supervisor.refresh_switch = AsyncMock(side_effect=ConnectionError("database is restarting"))
+    monkeypatch.setattr(module, "require_admin_user", AsyncMock(return_value=SimpleNamespace(id="manager-id")))
+    answer = await api.client.put("/api/telegram-bots/admin/switch", json={"switched_on": False})
+    assert answer.status_code == 200 and answer.json() == {"switched_on": False}
+    assert not (await current_switches(api.db.sessions))["telegram"].switched_on
+
+
+@pytest.mark.asyncio
+async def test_a_person_can_disconnect_while_telegram_is_paused(api):
+    bot = (await add(api))["bot"]
+    await bound(api, await api.db.links.get(bot["id"]))
+    await set_switch(api.db.sessions, "telegram", False, "manager-id")
+    answer = await api.client.post(f"/api/telegram-bots/{bot['id']}/disconnect")
+    assert answer.status_code == 200 and answer.json()["connect"] is None
+    assert answer.json()["bot"]["state"] == "waiting_connect" and answer.json()["bot"]["connect_expires_at"] is None
+    refused = await api.client.post(f"/api/telegram-bots/{bot['id']}/connect")
+    assert refused.status_code == 409 and refused.json()["reason"] == "telegram-off"
+
+
+@pytest.mark.asyncio
+async def test_a_replacement_saved_just_before_the_pause_is_not_refused(api, monkeypatch):
+    bot = (await add(api))["bot"]
+    saved = api.supervisor.adopt_token
+
+    async def paused_meanwhile(*args, **kwargs):
+        await set_switch(api.db.sessions, "telegram", False, "manager-id")
+        return await saved(*args, **kwargs)
+
+    monkeypatch.setattr(api.supervisor, "adopt_token", paused_meanwhile)
+    api.state.identity = (987654321, "other_fixture_bot", None)
+    answer = await replace(api, bot["id"])
+    assert not (await current_switches(api.db.sessions))["telegram"].switched_on
+    assert answer.status_code == 200 and answer.json()["replacement_status"] == "committed" and "connect" not in answer.json()
+    assert await api.db.links.get(answer.json()["bot"]["id"]) is not None
+
+
+@pytest.mark.asyncio
+async def test_the_features_answer_says_off_during_a_pause(api, monkeypatch):
+    monkeypatch.setattr(module, "section_present", lambda config: True)
+    monkeypatch.setattr(module, "load_config", lambda config: api.supervisor.config)
+    monkeypatch.setattr(module, "voice_rows", lambda config: [])
+    for paused, bots, reason in ((False, "ready", None), (True, "unavailable", "off")):
+        api.supervisor.paused = paused
+        feature = module.telegram_feature(api.app, SimpleNamespace())
+        assert (feature.bots, feature.reason) == (bots, reason)

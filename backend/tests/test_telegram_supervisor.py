@@ -1530,11 +1530,17 @@ async def test_reply_created_after_resume_still_checks_the_original_message_date
     link = await bind_link(db, await add_link(db))
     await set_switch(db.sessions, "telegram", False, "admin")
     state = await set_switch(db.sessions, "telegram", True, "admin")
-    supervisor.company_switch = state
-    supervisor._send_ready = True
     origin = {"link_id": link.id, "chat_id": link.chat_id, "message_id": 101}
-    item = SimpleNamespace(created_at=state.changed_at, payload={"reply_basis": {"publication": {"origins": [origin]}}})
-    assert await supervisor.eligibility(link, item) == DeliveryEligibility.skip("policy-off")
+    item = SimpleNamespace(created_at=state.changed_at, dedupe_key="reply:fixture", payload={"reply_basis": {"publication": {"origins": [origin]}}})
+    try:
+        await supervisor.check()
+        await supervisor.start()
+        assert supervisor.send_allowed()
+        # What the sender asks before each part, the company's pause included.
+        assert await supervisor.sender.eligibility(link, item) == DeliveryEligibility.skip("policy-off")
+    finally:
+        await supervisor.begin_shutdown()
+        await supervisor.stop()
 
 
 async def test_resume_preserves_a_separate_synth_policy_across_two_owners(db, monkeypatch):
@@ -1574,12 +1580,16 @@ async def test_resume_preserves_a_separate_synth_policy_across_two_owners(db, mo
         supervisor._channel_factory = per_link_factory(records, restoring=True)
         await set_switch(db.sessions, "telegram", True, "admin")
         await asyncio.wait_for(supervisor.refresh_switch(), 6)
-        assert set(records) == active
+        async with asyncio.timeout(6):  # the bots start behind the request
+            while set(records) != active or not all(record.updates.calls for record in records.values()):
+                await asyncio.sleep(0.01)
         assert (await db.links.get(held.id)).health == "policy_off"
         for bot in bots[:2]:
             assert supervisor.channel(bot.id) is records[bot.id].channel
             assert (await db.links.get(bot.id)).connection_id == bot.connection_id
-            assert records[bot.id].updates.calls[0].parameters["offset"] == -1
+            # Read and judged one by one: a blind offset=-1 also discards what was written after the resume.
+            first = records[bot.id].updates.calls[0].parameters
+            assert first["timeout"] == 0 and "offset" not in first
             assert all(call.endpoint != "sendMessage" for call in records[bot.id].normal.calls)
     finally:
         await supervisor.begin_shutdown()

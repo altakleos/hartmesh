@@ -547,7 +547,7 @@ def _callback_owner(payload, callback_id: str) -> tuple[dict, CallbackInputStage
         owner = _owner_json(payload[CALLBACK_PUBLICATION_KEY])
         version = owner.get("version") if type(owner) is dict else None
         keys = _CALLBACK_OWNER_KEYS | ({"submission"} if type(version) is int and version == 2 else set())
-        if type(owner) is not dict or set(owner) not in (keys, keys | {"recovery"}) or type(owner["version"]) is not int or owner["version"] not in (1, 2) or type(owner["update_id"]) is not int or owner["update_id"] < 0:
+        if type(owner) is not dict or set(owner) - {"recovery", "pressed_at"} != keys or type(owner["version"]) is not int or owner["version"] not in (1, 2) or type(owner["update_id"]) is not int or owner["update_id"] < 0:
             raise ValueError
         if type(callback_id) is not str or not _PUBLICATION_HEX.fullmatch(callback_id) or owner["turn_id"] != callback_id:
             raise ValueError
@@ -581,6 +581,9 @@ def _callback_owner(payload, callback_id: str) -> tuple[dict, CallbackInputStage
             if type(owner["closed_at"]) is not str or datetime.fromisoformat(owner["closed_at"]).tzinfo is None:
                 raise ValueError
         if owner["state"] == "done" and (owner["route_complete"] is not True or owner["closed_at"] is None):
+            raise ValueError
+        # Absent on presses saved by earlier versions.
+        if "pressed_at" in owner and (type(owner["pressed_at"]) is not str or datetime.fromisoformat(owner["pressed_at"]).tzinfo is None):
             raise ValueError
         record = None
         source = owner["source_publication"]
@@ -1246,6 +1249,7 @@ class InboxRepository:
                     "route_complete": False,
                     "state": "accepted",
                     "closed_at": None,
+                    "pressed_at": _now().isoformat(),
                 }
                 row = await writer.get(TelegramCallbackRow, callback_id)
                 if any("work_action_id" in item.payload or CALLBACK_PUBLICATION_KEY in item.payload and item.id != callback_id for item in group.rows):
@@ -1304,6 +1308,7 @@ class InboxRepository:
                 "route_complete": False,
                 "state": "accepted",
                 "closed_at": None,
+                "pressed_at": _now().isoformat(),
             }
             if any("work_action_id" in item.payload or CALLBACK_PUBLICATION_KEY in item.payload for item in group.rows):
                 raise ValueError("submission-conflict")
@@ -1474,6 +1479,7 @@ class InboxRepository:
                     "route_complete": False,
                     "state": "accepted",
                     "closed_at": None,
+                    "pressed_at": _now().isoformat(),
                 }
                 row.payload = {**deepcopy(row.payload), CALLBACK_PUBLICATION_KEY: owner}
                 _data, saved = _callback_owner(row.payload, callback_id)
@@ -1565,6 +1571,7 @@ class InboxRepository:
             "route_complete": False,
             "state": "accepted",
             "closed_at": None,
+            "pressed_at": _now().isoformat(),
         }
         if basis["inputs"]["submission"] is not None:
             owner.update(version=2, submission=deepcopy(basis["inputs"]["submission"]))
@@ -1689,6 +1696,7 @@ class InboxRepository:
                         "route_complete": False,
                         "state": "accepted",
                         "closed_at": None,
+                        "pressed_at": _now().isoformat(),
                     }
                     if source is not None and previous.owner_callback_id is not None:
                         _source_row, source_data = await self._callback_state(previous, session)

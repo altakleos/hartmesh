@@ -12,9 +12,9 @@ legacy-channel closure; an absent environment key means on. See
 `deploy/compose/README.md`.
 
 Keep startup out of config loading. Use socket-free fakes and test credentials.
-The installation pause is separate from each bot's policy; watch it even when
-no bot polls. Gate codes and binding inside the writer. Check the original
-inbound time again before a late answer.
+The installation pause is not a bot's policy; watch it even when no bot polls.
+Call `require_telegram` in the writer, before code rows. `company_pause.py`
+judges a late answer by its message or press; `resume_backlog.py` drops old updates.
 Recheck access and connection names for replies, profile writes and notices.
 Hide inaccessible synth IDs. Paused synths allow retained-file reads.
 Use `authority.internal_request` only after live owner ceilings and bot-scope checks.

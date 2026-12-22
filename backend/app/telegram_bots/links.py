@@ -418,6 +418,9 @@ class LimitDeployment(Exception):
         super().__init__("limit-deployment")
 
 
+RESUME_NOTICE_KEY = "company_resume"  # In a link's `notices`: the switch-on whose backlog this bot has taken.
+
+
 class TelegramPaused(Exception):
     """The company disabled this transport before the operation committed."""
 
@@ -1880,6 +1883,8 @@ class BotLinkRepository:
                 if previous is not None:
                     return previous
                 fresh = True
+                # Before any code row: a pause takes its lock first and the codes after it.
+                await require_telegram(session)
                 row = await self._locked(session, old_link_id)
                 if row.owner_user_id != owner_user_id:
                     raise ValueError("link-not-found")
@@ -1920,19 +1925,24 @@ class BotLinkRepository:
             self._health_revisions.pop(changed_link or old_link_id, None)
             return receipt
 
-    async def origins_since(self, link_id: str, origins: list[dict], since: datetime) -> bool:
-        """A reply may be queued after a pause for a turn admitted before it."""
-        async with reader_session(self.session_factory) as session:
-            for origin in origins:
-                if not isinstance(origin, dict) or origin.get("link_id") != link_id:
-                    return False
-                mark = await session.get(TelegramInboundMarkRow, (link_id, origin.get("message_id"), origin.get("chat_id")))
-                if not mark:
-                    return False
-                stamp = mark.accepted_at
-                if (stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)) < since:
-                    return False
-        return True
+    async def forget_ended_code(self, link_id: str) -> None:
+        """A pause ends every connection code at once: stop showing one this bot no longer has."""
+        async with self._owner_writer(await self._owner_of(link_id)) as session:
+            row = await self._locked(session, link_id)
+            codes = await session.scalars(select(ChannelOAuthStateRow).where(ChannelOAuthStateRow.owner_user_id == row.owner_user_id, ChannelOAuthStateRow.provider == "telegram", ChannelOAuthStateRow.consumed_at.is_(None)))
+            if not any(code.metadata_json.get("telegram_bot_link_id") == row.id for code in codes):
+                row.connect_expires_at, row.updated_at = None, _now()
+
+    async def record_resume(self, link_id: str, *, token_revision: int, since: datetime) -> None:
+        """Remember that nothing from before ``since`` waits at Telegram for this bot any more."""
+        try:
+            owner = await self._owner_of(link_id)
+        except ValueError:
+            return
+        async with self._owner_writer(owner) as session:
+            row = await session.get(TelegramBotLinkRow, link_id, populate_existing=True)
+            if row is not None and row.token_revision == token_revision:
+                row.notices, row.updated_at = {**row.notices, RESUME_NOTICE_KEY: since.isoformat()}, _now()
 
     async def _close_deliveries(self, session: AsyncSession, link_id: str) -> None:
         inputs = await session.scalars(select(TelegramInboundMarkRow).where(TelegramInboundMarkRow.link_id == link_id, TelegramInboundMarkRow.route_complete.is_(True), TelegramInboundMarkRow.state == "reply_pending"))

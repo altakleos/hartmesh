@@ -687,9 +687,13 @@ async def switch_bots(request: Request, change: SwitchChange, _owner: str = Depe
         raise Refusal("telegram-off")
 
     async def apply():
-        state = await set_switch(supervisor.session_factory, "telegram", change.switched_on, actor.email)
-        await supervisor.refresh_switch()
-        return {"switched_on": state.switched_on}
+        state = await set_switch(supervisor.session_factory, "telegram", change.switched_on, str(actor.id))
+        try:
+            await supervisor.refresh_switch()
+        except Exception as error:
+            # Stored already: the next read, seconds from now, follows it.
+            logger.warning("telegram_bots company_switch_deferred error=%s", type(error).__name__)
+        return {"switched_on": state is None or state.switched_on}
 
     return await await_drained(apply())
 
@@ -866,7 +870,7 @@ async def replace_token(link_id: str, request: Request, owner: str = Depends(_ca
         if successor.id != receipt["old_link_id"] and successor.state == "waiting_connect":
             try:
                 answer["connect"] = _connect(await links.mint_code(successor))
-            except (TooManyCodes, ValueError):
+            except (TelegramPaused, TooManyCodes, ValueError):
                 pass  # The replacement stands; route 5 obtains its address.
         return answer
 
