@@ -1,4 +1,4 @@
-"""The census counts a run this process is starting as its own, whatever the order of the two."""
+"""The census counts every run this process held during it as its own, also one that starts or ends meanwhile."""
 
 import asyncio
 import functools
@@ -62,8 +62,7 @@ def assert_own(world):
 
 
 def assert_no_start_left(manager):
-    with manager.watch_starts() as started:
-        assert not started
+    assert not manager._starting and not manager._held_watches
 
 
 async def end(world, *records):
@@ -140,6 +139,72 @@ async def test_a_start_that_ends_between_the_two_readings_is_not_foreign(output_
     assert len(rows) == (outcome != "completed")
     assert world.host.foreign_run_blocks == (frozenset() if outcome in ("attached", "assembled", "completed") else {rows[0]["run_id"]})
     await end(world, None if starting.cancelled() or starting.exception() else starting.result())
+
+
+@pytest.mark.parametrize("ending", ["record-removed", "task-done"])
+async def test_a_held_run_that_ends_between_the_two_readings_is_not_foreign(output_store, monkeypatch, ending):
+    world = gateway(output_store.repository, monkeypatch)
+    record = await start(world)
+    list_inflight = world.store.list_inflight
+
+    async def read_then_end():
+        rows = await list_inflight()
+        assert [row["run_id"] for row in rows] == [record.run_id]
+        await end(world, record)
+        if ending == "record-removed":
+            await world.manager.cleanup(record.run_id, delay=0)
+        assert (record.run_id in world.manager._runs) == (ending == "task-done") and record.task.done()
+        return rows
+
+    monkeypatch.setattr(world.store, "list_inflight", read_then_end)
+    assert len(await world.host.inventory_runs()) == 1
+    assert_own(world)
+
+    # Its row is still pending. It was dead before the next watch opened, so that census finds it.
+    monkeypatch.setattr(world.store, "list_inflight", list_inflight)
+    await world.host.inventory_runs()
+    assert world.host.foreign_run_blocks == {record.run_id}
+    assert not world.host.workspace_qualified and world.host.accounting_retry
+
+
+async def test_a_reservation_released_between_the_two_readings_is_not_foreign(output_store, monkeypatch):
+    world = gateway(output_store.repository, monkeypatch)
+    reserved, release = asyncio.Event(), asyncio.Event()
+
+    async def reserve():
+        async with world.manager.reserve_thread_operation("chat", kind=ThreadOperationKind.checkpoint_write, user_id="u"):
+            reserved.set()
+            await release.wait()
+
+    holder = asyncio.create_task(reserve())
+    await asyncio.wait_for(reserved.wait(), 10)
+
+    async def finish():
+        release.set()
+        await holder
+
+    after(monkeypatch, world.store, "list_inflight", finish)
+    assert len(await world.host.inventory_runs()) == 1
+    assert_own(world)
+
+
+async def test_a_run_that_ends_while_its_evidence_is_reread_is_not_foreign(output_store, monkeypatch):
+    world = gateway(output_store.repository, monkeypatch)
+    record = await start(world)
+    evidence = {"run_id": record.run_id, "thread_id": "chat", "version": 1}
+
+    async def publish():
+        await world.manager.record_assembly_evidence(record.run_id, evidence)
+
+    async def complete():
+        await world.manager.set_status(record.run_id, RunStatus.success)
+        await end(world, record)
+
+    after(monkeypatch, world.store, "list_inflight", publish)
+    after(monkeypatch, world.manager, "read_published_snapshot", complete)
+    await world.host.inventory_runs()
+    assert record.task.done()
+    assert_own(world)
 
 
 @pytest.mark.parametrize("delay", [0, 1, 4, 12, 40])
@@ -237,8 +302,7 @@ async def test_a_start_that_makes_no_run_leaves_nothing_behind(output_store, mon
         elif ending == "cancelled":
             starting = asyncio.create_task(start(world, "other-chat"))
             await asyncio.wait_for(reached.wait(), 10)
-            with world.manager.watch_starts() as started:
-                assert len(started) == 1
+            assert len(world.manager._starting) == 1
             starting.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await starting

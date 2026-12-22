@@ -589,7 +589,8 @@ reclaimed row. A resident census rereads an assembly-only discrepancy under the
 same snapshot gate.
 
 Hold `RunManager.starting(run_id)` from before the row can commit until the task is
-attached; the census counts such runs as its own (`test_resident_inventory_starting_runs.py`).
+attached. A census counts every run held at any moment of it as its own, also one that
+ends before the comparison (`test_resident_inventory_starting_runs.py`).
 
 HartMesh keeps the specialized `artifact_delivery_incomplete` stream verdict and
 durable stop reason. A terminal delivery-receipt persistence failure emits the

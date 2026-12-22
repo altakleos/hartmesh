@@ -493,7 +493,7 @@ class RunManager:
         self._snapshot_locks = AsyncKeyedLockTable[str]()
         self._pending_admissions: dict[str, dict[str, int]] = {}
         self._starting: set[str] = set()
-        self._start_watches: dict[object, set[str]] = {}
+        self._held_watches: dict[object, set[str]] = {}
         # Only operations whose bodies have exited enter this ledger. Retain
         # their captured owner without retaining the completed request task.
         # A later same-thread admission retries release under its existing gate.
@@ -655,26 +655,27 @@ class RunManager:
         or the start has ended. Neither step suspends.
         """
         self._starting.add(run_id)
-        for seen in self._start_watches.values():
-            seen.add(run_id)
+        for held in self._held_watches.values():
+            held.add(run_id)
         try:
             yield
         finally:
             self._starting.discard(run_id)
 
     @contextmanager
-    def watch_starts(self) -> Iterator[set[str]]:
-        """Collect every run this process is starting at any moment of the block.
+    def watch_held_runs(self) -> Iterator[set[str]]:
+        """Collect every run this process holds at any moment of the block.
 
-        Read the store inside it: a row whose start ended after that reading
-        is still in the set.
+        It holds a run while starting it and while its task is live. Read the
+        store inside the block: a run that ends after that is still in the set.
         """
-        watch, seen = object(), set(self._starting)
-        self._start_watches[watch] = seen
+        watch = object()
+        held = self._starting | {run_id for run_id, record in self._runs.items() if record.task is not None and not record.task.done()}
+        self._held_watches[watch] = held
         try:
-            yield seen
+            yield held
         finally:
-            del self._start_watches[watch]
+            del self._held_watches[watch]
 
     @asynccontextmanager
     async def _admission_scope(self, thread_id: str, run_id: str) -> AsyncIterator[None]:
