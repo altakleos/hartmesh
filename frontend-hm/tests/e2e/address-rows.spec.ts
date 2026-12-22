@@ -379,3 +379,33 @@ test("@workspace-smoke the keyboard goes through a row, its question and its rem
   ).toBeFocused();
   expect(state.writes).toEqual(["DELETE parts"]);
 });
+
+for (const [what, title] of [
+  ["a question", "Switch parts off?"],
+  ["a setup", "Set up parts"],
+] as const)
+  test(`@workspace-smoke ${what} opened again after Back and Forward closes on one Back`, async ({
+    page,
+  }) => {
+    await addressPage(page);
+    const opener =
+      what === "a question"
+        ? row(page, "parts").getByRole("switch", {
+            name: "Switch parts on for the company",
+          })
+        : row(page, "parts").getByRole("button", {
+            name: "Change setup: parts",
+          });
+    const window = page.getByRole("dialog", { name: title });
+    await opener.press("Enter");
+    await expect(window).toBeVisible();
+    await page.goBack();
+    await expect(window).toHaveCount(0);
+    await page.goForward();
+    await expect(window).toHaveCount(0);
+    await opener.press("Enter");
+    await expect(window).toBeVisible();
+    await page.goBack();
+    await expect(window).toHaveCount(0);
+    await expect(list(page)).toBeVisible();
+  });
