@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
 
 import {
   getSettingsDialogSnapshot,
+  leaveSettingsThen,
   openSettingsDialog,
   setSettingsDialogOpen,
   subscribeSettingsDialog,
@@ -68,4 +69,19 @@ test("resolves a legacy providerKeys URL to aiModels", () => {
     open: true,
     section: "aiModels",
   });
+});
+
+test("a wait to leave ends with the page", () => {
+  const go = rs.spyOn(window.history, "go").mockImplementation(() => undefined);
+  const navigate = rs.fn();
+  openSettingsDialog("customAgents");
+  leaveSettingsThen(navigate);
+  window.dispatchEvent(new Event("pagehide"));
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  expect(navigate).not.toHaveBeenCalled();
+
+  leaveSettingsThen(navigate);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  expect(navigate).toHaveBeenCalledTimes(1);
+  expect(go).toHaveBeenCalledTimes(2);
 });

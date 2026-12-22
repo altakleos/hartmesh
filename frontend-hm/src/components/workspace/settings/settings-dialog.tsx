@@ -610,19 +610,11 @@ export function SettingsDialog({
                     {active === "memory" && <MemorySettingsPage />}
                     {active === "connections" && <ConnectionsSettingsPage />}
                     {active === "subagents" && <SubagentSettingsPage />}
-                    {active === "skills" && (
-                      <SkillSettingsPage
-                        onClose={() => dialogProps.onOpenChange?.(false)}
-                      />
-                    )}
+                    {active === "skills" && <SkillSettingsPage />}
                     {active === "notification" && (
                       <NotificationSettingsPage notification={notification} />
                     )}
-                    {active === "customAgents" && (
-                      <CustomAgentsSettingsPage
-                        onClose={() => dialogProps.onOpenChange?.(false)}
-                      />
-                    )}
+                    {active === "customAgents" && <CustomAgentsSettingsPage />}
                     {active === "channels" && (
                       <ChannelsSettingsPage
                         {...channels}
