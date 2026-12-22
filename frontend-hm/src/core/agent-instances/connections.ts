@@ -22,11 +22,11 @@ export type ConnectionReason =
   | "ambiguous";
 interface VisibleConnection extends ServiceMark {
   name: string;
-  host: string;
   service_name?: string | null;
 }
 export interface ManagedConnection extends VisibleConnection {
   id: string;
+  host: string;
   description: string;
   service_id?: string | null;
   account_label?: string | null;

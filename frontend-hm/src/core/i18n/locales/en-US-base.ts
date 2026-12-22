@@ -319,8 +319,7 @@ export function createEnUS(product: string): Translations {
         heading: "Company connections",
         intro: (name) =>
           `Switch on a company connection to let ${name} use it in every conversation and assignment. It acts with the company's account.`,
-        adminControl:
-          "An administrator controls where each connection points and which account it uses. The administrator can change both at any time.",
+        off: "Switched off",
         empty:
           "Your company has no connections yet. An administrator can add one in Settings under Connections.",
         loadFailed: "Could not load the current connections.",

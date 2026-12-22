@@ -96,7 +96,7 @@ async def test_a_person_the_synth_is_shared_with_sees_which_connections_it_uses_
     [row] = (await ask(owner_app, "GET", path)).json()["connections"]
     await ask(owner_app, "PUT", f"{path}/{row['id']}")
     answer = (await ask(shared_app, "GET", path)).json()
-    assert answer == {"connections": [{"name": "records", "service_name": None, "host": "127.0.0.1", "picture": None, "glyph": None}]}
+    assert answer == {"connections": [{"name": "records", "service_name": None, "picture": None, "glyph": None}]}
     assert "chat_member_count" not in (await ask(owner_app, "GET", path)).json()
 
 
@@ -110,7 +110,7 @@ async def test_a_synth_without_an_owner_keeps_its_connections_for_its_people_and
     await ask(owner_app, "PUT", f"{path}/{row['id']}")
     await ownerless(sf, agent)
     shared_app = application(agents, authority, threads, monkeypatch, BOB)
-    assert (await ask(shared_app, "GET", path)).json() == {"connections": [{"name": "records", "service_name": None, "host": "127.0.0.1", "picture": None, "glyph": None}]}
+    assert (await ask(shared_app, "GET", path)).json() == {"connections": [{"name": "records", "service_name": None, "picture": None, "glyph": None}]}
     for method in ("PUT", "DELETE"):
         refused = await ask(shared_app, method, f"{path}/{row['id']}")
         assert (refused.status_code, refused.json()["reason"]) == (409, "ownerless")

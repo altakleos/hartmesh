@@ -91,7 +91,9 @@ test("switching off needs no confirmation, and says who switched it on", async (
     row({ given: true, given_by: "kim", given_at: "2026-11-02T10:00:00Z" }),
   ];
   owner();
-  await screen.findByText(copy.givenBy("Kim", "Nov 2, 2026"));
+  await screen.findByText(
+    "calendar.example · " + copy.givenBy("Kim", "Nov 2, 2026"),
+  );
   fireEvent.click(await toggle());
   await waitFor(() => expect(writes()).toHaveLength(1));
   expect(writes()[0]![1]!.method).toBe("DELETE");
@@ -108,17 +110,15 @@ test.each([
   rows = [row({ can_give: false, reason })];
   owner();
   await screen.findByText(
-    reason === "agent-credential"
-      ? copy.credentialReserved
-      : copy.reasons[reason],
+    "calendar.example · " +
+      (reason === "agent-credential"
+        ? copy.credentialReserved
+        : copy.reasons[reason]),
   );
   expect((await toggle()).disabled).toBe(true);
 });
 test("a person it is shared with reads one line and switches nothing", async () => {
-  rows = [
-    { name: "Calendar", host: "c" },
-    { name: "Mail", host: "m" },
-  ];
+  rows = [{ name: "Calendar" }, { name: "Mail" }];
   const shared = { access: "shared", owner_id: "kim" } as const;
   let view = renderSynth(<ConnectionsReadOnly instance={synthView(shared)} />);
   await screen.findByText(
