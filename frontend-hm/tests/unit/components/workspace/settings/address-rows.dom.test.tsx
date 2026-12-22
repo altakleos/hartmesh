@@ -243,6 +243,68 @@ for (const zh of [false, true]) {
 
     it.each([
       [
+        0,
+        "Your change applies to every synth that has this connection, from its next action.",
+        "此更改将在使用此连接的每个 Synth 的下一次操作时生效。",
+      ],
+      [
+        1,
+        "Your change applies to every synth that has this connection, from its next action. 1 shared synth has it now.",
+        "此更改将在使用此连接的每个 Synth 的下一次操作时生效。目前有 1 个共享 Synth 在使用它。",
+      ],
+      [
+        3,
+        "Your change applies to every synth that has this connection, from its next action. 3 shared synths have it now.",
+        "此更改将在使用此连接的每个 Synth 的下一次操作时生效。目前有 3 个共享 Synth 在使用它。",
+      ],
+    ])(
+      "says after a change who it applies to, with %s shared synths",
+      async (given, en, cn) => {
+        servers = { parts: entry({ enabled: false }) };
+        counts = { parts: given };
+        await open(zh);
+        fireEvent.click(flip());
+        await inRow().findByText(say(en, cn), { exact: true });
+      },
+    );
+
+    it.each([
+      [
+        0,
+        "Remove “parts”? No chat and no synth can use it any more. If you add a connection with the same name later, each synth's owner must switch it on again.",
+        "要移除「parts」吗？任何聊天和 Synth 都将无法再使用它。日后即使添加同名连接，各 Synth 的所有者也需要重新开启。",
+      ],
+      [
+        1,
+        "Remove “parts”? No chat and no synth can use it any more. 1 shared synth has it now. If you add a connection with the same name later, each synth's owner must switch it on again.",
+        "要移除「parts」吗？任何聊天和 Synth 都将无法再使用它。目前有 1 个共享 Synth 在使用它。日后即使添加同名连接，各 Synth 的所有者也需要重新开启。",
+      ],
+      [
+        3,
+        "Remove “parts”? No chat and no synth can use it any more. 3 shared synths have it now. If you add a connection with the same name later, each synth's owner must switch it on again.",
+        "要移除「parts」吗？任何聊天和 Synth 都将无法再使用它。目前有 3 个共享 Synth 在使用它。日后即使添加同名连接，各 Synth 的所有者也需要重新开启。",
+      ],
+    ])(
+      "asks before removing where %s shared synths have it",
+      async (given, en, cn) => {
+        counts = { parts: given };
+        await open(zh);
+        fireEvent.click(
+          inRow().getByRole("button", {
+            name: `${say("Change setup", "更改设置")}${colon}parts`,
+          }),
+        );
+        fireEvent.click(
+          dialog().getByRole("button", {
+            name: say("Remove this connection", "移除此连接"),
+          }),
+        );
+        dialog().getByText(say(en, cn), { exact: true });
+      },
+    );
+
+    it.each([
+      [
         undefined,
         "No chat and no synth can use parts. It is kept: switching it on again brings it back.",
         "任何聊天和 Synth 都将无法使用 parts。它会保留，重新开启后即可恢复。",
@@ -609,9 +671,7 @@ describe("checking an entry", () => {
       /^Saved\. The connection was refused\./,
     );
     expect(warning.closest(".text-warn")).not.toBeNull();
-    inRow().getByText("Your change applies to 1 synth from its next action.", {
-      exact: false,
-    });
+    inRow().getByText("1 shared synth has it now.", { exact: false });
     expect(writes().map(({ act }) => act)).toEqual([
       "PUT /api/mcp/config/server",
       CHECK,
@@ -630,7 +690,7 @@ describe("checking an entry", () => {
       target: { value: "Orders" },
     });
     fireEvent.click(dialog().getByRole("button", { name: "Save and check" }));
-    expect((await inRow().findByText("Saved.")).closest(".text-warn")).toBe(
+    expect((await inRow().findByText(/^Saved\./)).closest(".text-warn")).toBe(
       null,
     );
     inRow().getByText("mcp.parts.example", { exact: true });
@@ -831,10 +891,7 @@ describe("the switch of an entry", () => {
     expect(writes()).toEqual([
       { act: SWITCH, body: { server_name: "parts", enabled: true } },
     ]);
-    await inRow().findByText(
-      "Your change applies to 2 synths from their next action.",
-      { exact: false },
-    );
+    await inRow().findByText("2 shared synths have it now.", { exact: false });
   });
 
   it("believes the list when the answer was lost on the way", async () => {
@@ -875,7 +932,7 @@ describe("a change that was made, when the list cannot be read again", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(isOn()).toBe("false");
     // The numbers of synths were read before, and still hold.
-    inRow().getByText(/applies to 2 synths/);
+    inRow().getByText(/2 shared synths have it now/);
     expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.click(flip());
     await waitFor(() => expect(isOn()).toBe("true"));
@@ -1116,7 +1173,7 @@ describe("removing an entry", () => {
       dialog().getByRole("button", { name: "Remove this connection" }),
     );
     dialog().getByText(
-      'Remove "parts"? Its tools stop being available in chats, to custom agents and to synths.',
+      "Remove “parts”? No chat and no synth can use it any more. If you add a connection with the same name later, each synth's owner must switch it on again.",
     );
     fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
     expect(

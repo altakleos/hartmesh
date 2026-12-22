@@ -76,7 +76,6 @@ rs.mock("@/core/i18n/hooks", () => ({
           editServerNameMismatch: 'Keep the name "{name}"',
           serverAlreadyExists: 'Server "{name}" already exists',
           removeServer: "Remove MCP server",
-          removeServerDescription: 'Remove "{name}"?',
           unnamedServer: "(empty name)",
         },
       },
@@ -692,17 +691,17 @@ it("shows a saved diagnostic only after the refreshed list matches the returned 
   await act(async () =>
     callbacks.onSuccess({ mcp_servers: { notes: updated } }),
   );
-  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByText(/Saved\./)).toBeNull();
   setServers({ notes: updated });
   view.rerender(<ToolSettingsPage />);
-  expect(screen.getByRole("status").textContent).toContain(
-    "Saved. Connected. 2 tools.",
-  );
+  expect(
+    screen.getByText("Saved. Connected. 2 tools.").getAttribute("role"),
+  ).toBe("status");
   setServers({});
   view.rerender(<ToolSettingsPage />);
   setServers({ notes: updated });
   view.rerender(<ToolSettingsPage />);
-  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByText(/Saved\./)).toBeNull();
   expect(mcpMockState.check).toHaveBeenCalledTimes(1);
 });
 
@@ -721,7 +720,7 @@ it("shows affected agent counts on the correct connection and explains removal",
     screen.getByRole("button", { name: "Remove this connection" }),
   );
   const question = screen.getAllByRole("dialog").at(-1)!;
-  expect(question.textContent).toContain("2 synths will lose");
+  expect(question.textContent).toContain("2 shared synths have it now.");
   expect(question.textContent).toContain("same name");
 });
 
@@ -742,5 +741,5 @@ it("withdraws cached counts and removal warnings when the deployment turns conne
   fireEvent.click(
     screen.getByRole("button", { name: "Remove this connection" }),
   );
-  expect(words()).not.toContain("2 synths");
+  expect(words()).not.toContain("shared synth");
 });

@@ -144,7 +144,9 @@ export function AgentWelcome({
                 </div>
               </div>
             ))}
-          <p>{copy.body}</p>
+          <p>
+            {detail?.memory_enabled === false ? copy.bodyMemoryOff : copy.body}
+          </p>
           {detail?.sharing === "private" && (
             <p>{t.synths.privateNotice(binding.name)}</p>
           )}

@@ -8,6 +8,9 @@ import type { Translations } from "./types";
 
 export const smallSize = "less than 1 KB";
 
+const sharedHaveIt = (n: number) =>
+  `${n} shared ${n === 1 ? "synth has" : "synths have"} it now.`;
+
 export function createEnUS(product: string): Translations {
   const storageWait = (provider: string | null) =>
     provider
@@ -374,6 +377,8 @@ export function createEnUS(product: string): Translations {
       welcome: {
         title: (name) => `${name} is ready`,
         body: "It keeps files and a memory from one conversation to the next. It can read Company shared.",
+        bodyMemoryOff:
+          "It keeps files from one conversation to the next. It can read Company shared.",
         onlyYouOwn: "So far only you can use it.",
         shareLater: "You can share it now or later.",
         sharedHere: (count) =>
@@ -3251,13 +3256,9 @@ export function createEnUS(product: string): Translations {
           givenInLine: (n) =>
             `Switched on for ${n} shared ${n === 1 ? "synth" : "synths"}`,
           changedFor: (n) =>
-            n === 1
-              ? "Your change applies to 1 synth from its next action."
-              : `Your change applies to ${n} synths from their next action.`,
-          removeGiven: (name, n) =>
-            n === 1
-              ? `Remove “${name}”? Its tools will stop being available in chats, and 1 synth will lose this connection. If you add a connection with the same name later, its owner must switch it on again.`
-              : `Remove “${name}”? Its tools will stop being available in chats, and ${n} synths will lose this connection. If you add a connection with the same name later, their owners must switch it on again.`,
+            `Your change applies to every synth that has this connection, from its next action.${n ? ` ${sharedHaveIt(n)}` : ""}`,
+          removeBody: (name, n) =>
+            `Remove “${name}”? No chat and no synth can use it any more.${n ? ` ${sharedHaveIt(n)}` : ""} If you add a connection with the same name later, each synth's owner must switch it on again.`,
           discardJson: "Discard form changes and open JSON",
           changed:
             "This connection changed while you were editing. Open it again to see its current settings.",
@@ -3268,7 +3269,7 @@ export function createEnUS(product: string): Translations {
           switchOn: (name) => `Switch ${name} on for the company`,
           switchOffTitle: (name) => `Switch ${name} off?`,
           switchOffBody: (name, n) =>
-            `No chat and no synth can use ${name}.${n ? ` ${n} shared ${n === 1 ? "synth has" : "synths have"} it now.` : ""} It is kept: switching it on again brings it back.`,
+            `No chat and no synth can use ${name}.${n ? ` ${sharedHaveIt(n)}` : ""} It is kept: switching it on again brings it back.`,
           switchOff: "Switch off",
           switchingOff: "Switching off…",
           notSwitched: (name, on, why) =>
@@ -3346,8 +3347,6 @@ export function createEnUS(product: string): Translations {
         serverAlreadyExists:
           'MCP server "{name}" already exists. Use Change setup instead.',
         removeServer: "Remove MCP server",
-        removeServerDescription:
-          'Remove "{name}"? Its tools stop being available in chats, to custom agents and to synths.',
         unnamedServer: "(empty name)",
       },
       subagents: {

@@ -526,7 +526,8 @@ function MCPServerList({
               result.status === "failed");
           const notes = [
             result === null ? said : "",
-            changedName === name && affected(name)
+            // Private synths may have it too, so this does not hang on the number.
+            changedName === name && counts
               ? copy.changedFor(affected(name))
               : "",
           ].filter(Boolean);
@@ -778,15 +779,10 @@ function MCPServerList({
           <DialogHeader>
             <DialogTitle>{t.settings.tools.removeServer}</DialogTitle>
             <DialogDescription>
-              {affected(pendingRemoval)
-                ? copy.removeGiven(
-                    displayServerName(pendingRemoval),
-                    affected(pendingRemoval),
-                  )
-                : t.settings.tools.removeServerDescription.replace(
-                    "{name}",
-                    displayServerName(pendingRemoval),
-                  )}
+              {copy.removeBody(
+                displayServerName(pendingRemoval),
+                affected(pendingRemoval),
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

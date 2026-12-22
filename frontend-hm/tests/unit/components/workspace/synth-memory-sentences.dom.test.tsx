@@ -32,7 +32,13 @@ rs.mock("@/components/workspace/people-picker", () => ({
   PeoplePicker: () => null,
 }));
 rs.mock("@/core/agent-instances/synths", { spy: true });
+rs.mock("@/components/ai-elements/prompt-input", () => ({
+  usePromptInputController: () => ({
+    textInput: { value: "", setInput: rs.fn() },
+  }),
+}));
 
+import { AgentWelcome } from "@/components/workspace/chats/agent-welcome";
 import { ConversationPrivacy } from "@/components/workspace/chats/conversation-privacy";
 import { AgentHeader } from "@/components/workspace/instances/agent-header";
 import { ShareDialog } from "@/components/workspace/instances/share-dialog";
@@ -54,6 +60,10 @@ const locales = {
     ownerless:
       "Nova's memory is switched off: it neither learns nor uses what it remembered. Its next owner can switch it on.",
     line: "Only the people in this conversation can read it. Nova's memory is switched off: while it is, Nova learns nothing here.",
+    welcome:
+      "It keeps files and a memory from one conversation to the next. It can read Company shared.",
+    welcomeOff:
+      "It keeps files from one conversation to the next. It can read Company shared.",
   },
   "zh-CN": {
     copy: zhCN.synths,
@@ -64,6 +74,8 @@ const locales = {
     ownerless:
       "Nova 的记忆已关闭：它既不会学习新内容，也不会使用已记住的内容。它的下一位所有者可以开启。",
     line: "只有本对话中的人可以阅读此对话。Nova 的记忆已关闭，关闭期间 Nova 不会记住这里的内容。",
+    welcome: "它会在对话之间保留文件和记忆，也可以读取公司共享。",
+    welcomeOff: "它会在对话之间保留文件，也可以读取公司共享。",
   },
 } as const;
 
@@ -129,6 +141,28 @@ for (const [locale, words] of Object.entries(locales) as [
           ? words.line
           : words.copy.conversation.privacy("Nova"),
       );
+      view.unmount();
+    }
+  });
+
+  test(`${locale}: the welcome of a new synth`, () => {
+    for (const memory_enabled of values) {
+      const instance = synthDetail({ memory_enabled });
+      const view = renderSynth(
+        <AgentWelcome
+          binding={{ ...instance, requester_id: "owner-1" }}
+          detail={instance}
+          threadId="thread"
+        />,
+        locale,
+      );
+      const off = memory_enabled === false;
+      expect(
+        screen.getByText(off ? words.welcomeOff : words.welcome),
+      ).toBeDefined();
+      expect(
+        screen.queryByText(off ? words.welcome : words.welcomeOff),
+      ).toBeNull();
       view.unmount();
     }
   });
