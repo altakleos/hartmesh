@@ -114,6 +114,13 @@ export function PersonalApp({
     if (connecting && currentCode)
       steps.current?.focus({ preventScroll: true });
   }, [connecting, currentCode]);
+  const tryIt = useRef<HTMLHeadingElement>(null);
+  // What was pressed goes with the wait: the focus moves to what came instead.
+  useLayoutEffect(() => {
+    const heading = tryIt.current;
+    if (result && heading && document.activeElement?.contains(heading))
+      heading.focus({ preventScroll: true });
+  }, [result]);
   const callbacks = useRef({ account, update, p });
   useEffect(() => {
     callbacks.current = { account, update, p };
@@ -254,12 +261,20 @@ export function PersonalApp({
     }
   }
   useEffect(() => {
-    if (connecting && !stopped && take?.() && !ticket) void issue();
+    // A group can be named first, so there the page waits for the press.
+    if (
+      connecting &&
+      !stopped &&
+      take?.() &&
+      !ticket &&
+      !p.proactive_group_notifications
+    )
+      void issue();
     // Once, when the app can be connected.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connecting, stopped]);
-  const action = stopped ? null : (
-    <div className="bg-background mt-auto grid gap-2 border-t py-3">
+  const actions = stopped ? null : (
+    <>
       {problem && <p role="alert">{problem}</p>}
       {p.proactive_group_notifications && !ticket && (
         <label>
@@ -292,6 +307,11 @@ export function PersonalApp({
                   ? say("Connect another account", "连接其他账号")
                   : say(`Connect ${name}`, `连接 ${name}`)}
       </Button>
+    </>
+  );
+  const action = actions && (
+    <div className="bg-background mt-auto grid gap-2 border-t py-3">
+      {actions}
     </div>
   );
   const outcome = result
@@ -346,7 +366,9 @@ export function PersonalApp({
   );
   const success = result && (
     <section className="flex flex-col gap-2">
-      <h3 className="font-semibold">{say("Try it now", "现在试一试")}</h3>
+      <h3 ref={tryIt} tabIndex={-1} className="font-semibold">
+        {say("Try it now", "现在试一试")}
+      </h3>
       <p>{say(`${writeTo}, for example:`, `${writeTo}，例如：`)}</p>
       <SendMessage
         p={p}
@@ -418,6 +440,32 @@ export function PersonalApp({
     );
   if (connecting && !stopped) {
     const text = (ticket?.group ? "/connect " : "connect ") + ticket?.code;
+    // A sentence that says "it" stands under the message it speaks of.
+    const before = !ticket?.group && !!p.bot_name;
+    const where = (
+      <p ref={steps} tabIndex={-1}>
+        {ticket?.group ? (
+          say(
+            `Send it in the ${ticket.group} group in ${name}.`,
+            `请发送至 ${name} 中的 ${ticket.group} 群组。`,
+          )
+        ) : p.bot_name ? (
+          <>
+            {say(
+              "Send this message to ",
+              `在 ${name} 中通过私信将这条消息发送给 `,
+            )}
+            <strong className="font-bold">{p.bot_name}</strong>
+            {say(` in ${name}, as a direct message.`, "。")}
+          </>
+        ) : (
+          say(
+            `Open ${name} and send it as a direct message to your company's bot. An administrator can tell you the bot's name.`,
+            `打开 ${name}，通过私信发送给公司的机器人。管理员可以告诉你机器人的名称。`,
+          )
+        )}
+      </p>
+    );
     if (ticket && !currentCode)
       return (
         <>
@@ -438,36 +486,18 @@ export function PersonalApp({
         {success ||
           (ticket ? (
             <>
-              <p ref={steps} tabIndex={-1}>
-                {ticket.group ? (
-                  say(
-                    `Send it in the ${ticket.group} group in ${name}.`,
-                    `请发送至 ${name} 中的 ${ticket.group} 群组。`,
-                  )
-                ) : p.bot_name ? (
-                  <>
-                    {say(
-                      "Send this message to ",
-                      `在 ${name} 中通过私信将这条消息发送给 `,
-                    )}
-                    <strong className="font-bold">{p.bot_name}</strong>
-                    {say(` in ${name}, as a direct message.`, "。")}
-                  </>
-                ) : (
-                  say(
-                    `Open ${name} and send it as a direct message to your company's bot. An administrator can tell you the bot's name.`,
-                    `打开 ${name}，通过私信发送给公司的机器人。管理员可以告诉你机器人的名称。`,
-                  )
-                )}
-              </p>
+              {before && where}
               <SendMessage
                 key={ticket.code}
-                p={p}
+                // The bot's own address would not lead to a group.
+                p={ticket.group ? { ...p, open: null } : p}
                 text={text}
                 box="bg-muted rounded-lg p-3"
                 main
                 otherDevice={!ticket.group}
-              />
+              >
+                {!before && where}
+              </SendMessage>
               <div className="bg-accent rounded-xl p-3">
                 <span aria-hidden="true">{waitLine}</span>
                 <p className="text-sm">
@@ -501,12 +531,10 @@ export function PersonalApp({
               </p>
             </>
           ) : (
-            <>
-              {expiryNotice}
-              {action}
-            </>
+            expiryNotice
           ))}
         <FootBar>
+          {!success && !ticket && actions}
           <Button
             variant={success ? "default" : "outline"}
             onClick={() => {
@@ -576,10 +604,11 @@ export function PersonalApp({
           )}
           {!p.withdrawn && admin && <CompanyButton />}
         </Notice>
-      ) : rows.length ? (
+      ) : result || rows.length ? (
         <>
-          <p>{say(`${writeTo}.`, `${writeTo}。`)}</p>
-          {p.open && (
+          {/* Who closed the wait and came back reads it here instead. */}
+          {success || <p>{say(`${writeTo}.`, `${writeTo}。`)}</p>}
+          {!result && p.open && (
             <Button
               type="button"
               variant="outline"

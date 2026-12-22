@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 
 rs.mock("@/core/api/fetcher", () => ({ fetch: rs.fn() }));
 rs.mock("@/core/config", () => ({ getBackendBaseURL: () => "" }));
@@ -32,6 +32,7 @@ import {
   closeChannels,
   Installation,
   openChannels,
+  queries,
 } from "./support";
 
 const CODE = "Ab_-0123456789abcdefgh";
@@ -299,6 +300,127 @@ for (const zh of [false, true])
       },
     );
   });
+
+/** Connects the account that the waiting page asked for. */
+const confirm = () => {
+  place.receipt = "first";
+  place.accounts = [account()];
+};
+const tryIt = () =>
+  screen.findByRole("heading", { name: "Try it now" }, { timeout: 4000 });
+const copyAndOpen = "Copy and open Slack";
+const after = (first: Node, second: Node) =>
+  !!(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+async function waiting(overrides = {}) {
+  place.apps = [slack(overrides)];
+  openChannels("slack", { admin: false });
+  fireEvent.click(await screen.findByRole("button", { name: "Connect Slack" }));
+  await screen.findByText(/connect Ab_/);
+}
+
+it("says what to write first to who closed the wait and came back", async () => {
+  await waiting();
+  fireEvent.click(button("Close"));
+  await screen.findByRole("button", { name: "Waiting for your message" });
+  confirm();
+  await tryIt();
+  expect(text()).toContain("Connected: Robin Vale.");
+  expect(screen.queryByText("Write to Skipper in Slack.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open Slack" })).toBeNull();
+  screen.getByRole("button", { name: copyAndOpen });
+});
+
+it("keeps the focus on the page when the account connects", async () => {
+  await waiting();
+  button(copyAndOpen).focus();
+  confirm();
+  const heading = await tryIt();
+  await waitFor(() => expect(document.activeElement).toBe(heading));
+});
+
+it("says that the message was copied, and not that the app was opened", async () => {
+  await waiting();
+  expect(text()).not.toContain("Copied");
+  fireEvent.click(button("Copy the message"));
+  expect(
+    screen.getAllByRole("status").map((status) => status.textContent),
+  ).toContain("Copied");
+  expect(button(copyAndOpen)).toBeTruthy();
+});
+
+it("puts a sentence about the message under it, for an unnamed bot", async () => {
+  await waiting({ bot_name: null });
+  const sentence = screen.getByText(/direct message to your company's bot/);
+  expect(after(screen.getByText(MESSAGE), sentence)).toBe(true);
+  expect(document.activeElement).toBe(sentence);
+});
+
+it("opens no bot for a message that belongs in a group", async () => {
+  place.apps = [slack({ proactive_group_notifications: true })];
+  openChannels("slack", { admin: false });
+  fireEvent.change(await screen.findByRole("textbox"), {
+    target: { value: "Night shift" },
+  });
+  fireEvent.click(button("Connect Slack"));
+  const message = await screen.findByText(`/${MESSAGE}`);
+  expect(
+    after(
+      message,
+      screen.getByText("Send it in the Night shift group in Slack."),
+    ),
+  ).toBe(true);
+  fireEvent.click(button("Copy the message"));
+  expect(done).toEqual([`copy /${MESSAGE}`]);
+  expect(screen.queryByRole("button", { name: /open/i })).toBeNull();
+});
+
+it("shows one bar at the foot of a code that has run out", async () => {
+  place.answers["POST /api/channels/slack/connect"] = () =>
+    new Response(
+      JSON.stringify({
+        provider: "slack",
+        code: CODE,
+        attempt_id: "receipt",
+        expires_in: 0.05,
+      }),
+    );
+  place.apps = [slack()];
+  openChannels("slack/connect", { admin: false });
+  fireEvent.click(await screen.findByRole("button", { name: "Connect Slack" }));
+  await screen.findByRole("button", { name: "Get a new code" });
+  expect(document.querySelectorAll(".border-t")).toHaveLength(1);
+});
+
+const ready = async (overrides = {}) => {
+  place.admin = true;
+  auth.user = { id: "admin-1", system_role: "admin", permissions: [] };
+  place.apps = [slack(overrides)];
+  openChannels("company/slack/ready");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Connect my account" }),
+  );
+};
+
+it("waits for the group where there is one to fill in", async () => {
+  await ready({ proactive_group_notifications: true });
+  await screen.findByRole("textbox");
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  expect(issued()).toBe(0);
+  expect(document.querySelectorAll(".border-t")).toHaveLength(1);
+});
+
+it("connects once the app that was asked for runs", async () => {
+  await ready({ running: false });
+  await waitFor(() =>
+    expect(window.location.search).toContain("slack%2Fconnect"),
+  );
+  expect(issued()).toBe(0);
+  place.apps = [slack()];
+  await act(() => queries().refetchQueries({ queryKey: ["channelProviders"] }));
+  await screen.findByText(MESSAGE);
+  expect(issued()).toBe(1);
+});
 
 it("goes from the set-up to the connecting without another press", async () => {
   place.admin = true;

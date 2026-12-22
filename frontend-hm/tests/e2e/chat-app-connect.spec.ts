@@ -113,6 +113,18 @@ for (const [width, height, zh] of [
     await expect(panel.getByText(`connect ${CODE}`)).toBeVisible();
     const copyAndOpen = button(say("Copy and open Slack", "复制并打开 Slack"));
     await expect(copyAndOpen).toBeInViewport({ ratio: 1 });
+    // A finger has 44 px for the small link, above and below its line.
+    const small = button(say("Copy the message", "复制消息"));
+    expect(
+      await small.evaluate((link) => {
+        const box = link.getBoundingClientRect();
+        const middle = box.top + box.height / 2;
+        return [-21, 21].every(
+          (away) =>
+            document.elementFromPoint(box.left + 4, middle + away) === link,
+        );
+      }),
+    ).toBe(true);
     await pressToOpen(copyAndOpen);
     await expect(
       button(say("Copied. Open Slack again", "已复制。再次打开 Slack")),

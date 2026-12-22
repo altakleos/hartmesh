@@ -69,18 +69,22 @@ export function SendMessage({
   const { say } = useAppText();
   const name = p.display_name;
   const ref = useRef<HTMLElement>(null);
+  // Copied and left at that, or copied and the app opened with it.
   const [copied, setCopied] = useState(false);
+  const [opened, setOpened] = useState(false);
   const [refused, setRefused] = useState(false);
   function send(open?: string | null) {
     const done = () => {
-      setCopied(true);
       setRefused(false);
-      if (open) openApp(open);
+      if (!open) return setCopied(true);
+      setOpened(true);
+      openApp(open);
     };
     const element = ref.current!;
     if (copyNow(element, text)) return done();
     const refuse = () => {
       setCopied(false);
+      setOpened(false);
       setRefused(true);
       element.focus();
       window.getSelection()?.selectAllChildren(element);
@@ -89,6 +93,13 @@ export function SendMessage({
     void navigator.clipboard.writeText(text).then(done, refuse);
   }
   const copyIt = say("Copy the message", "复制消息");
+  const done = say("Copied", "已复制");
+  const elsewhere = !!(otherDevice && p.open && p.find);
+  const status = (
+    <span role="status" className={elsewhere ? "font-semibold" : "sr-only"}>
+      {copied ? done : ""}
+    </span>
+  );
   return (
     <>
       <code
@@ -106,11 +117,11 @@ export function SendMessage({
         onClick={() => send(p.open)}
       >
         {p.open
-          ? copied
+          ? opened
             ? say(`Copied. Open ${name} again`, `已复制。再次打开 ${name}`)
             : say(`Copy and open ${name}`, `复制并打开 ${name}`)
           : copied
-            ? say("Copied", "已复制")
+            ? done
             : copyIt}
       </Button>
       {refused && (
@@ -118,19 +129,21 @@ export function SendMessage({
           {say("Select the message and copy it.", "请选择并复制消息。")}
         </p>
       )}
-      {otherDevice && p.open && p.find && (
+      {!elsewhere && status}
+      {elsewhere && (
         <p className="text-muted-foreground text-sm">
           {say(`${name} is on another device? `, `${name} 在另一台设备上？请`)}
           <button
             type="button"
-            className="text-primary cursor-pointer underline underline-offset-2"
+            // The area for a finger reaches over the lines around, unseen.
+            className="text-primary relative cursor-pointer underline underline-offset-2 before:absolute before:inset-x-0 before:-inset-y-3 before:content-['']"
             onClick={() => send()}
           >
             {copyIt}
           </button>
           {say(" and ", "，然后")}
-          <PackText text={p.find} />
-          {say(".", "。")}
+          <PackText text={p.find!} />
+          {say(".", "。")} {status}
         </p>
       )}
     </>
