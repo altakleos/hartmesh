@@ -25,7 +25,7 @@ for that feature.
 | `/workspace/agents`, `/workspace/agents/new`, `/workspace/agents/[agent_name]/chats/[thread_id]` | Custom-agent selection, creation and conversations, subject to configuration and permissions. |
 | `/workspace/scheduled-tasks` | Scheduled-task management. |
 | `/artifacts/view` | Standalone artifact rendering. |
-| Settings dialog | Account/provider keys, appearance, notifications, memory, channels and developer settings. The deployment profile and role control visibility; the Gateway enforces authorization. |
+| Settings dialog | Account, AI models (models, their keys and web search), appearance, notifications, memory, channels and developer settings. The deployment profile and role control visibility; the Gateway enforces authorization. |
 | Projects, document shelves, project trash and server-side preferences | Gateway APIs and persistence are present. Project/trash pages and the upstream preference editor are outside the current product UI. Account export includes owned active/archived project definitions and active shelf documents created through those APIs; trash is excluded. |
 | Upstream landing pages, documentation site and public showcase navigation | Kept in the upstream reference. HartMesh opens its workspace; bundled static-demo fixtures serve development and tests. |
 

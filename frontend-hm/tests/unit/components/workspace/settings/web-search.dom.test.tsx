@@ -1311,3 +1311,232 @@ it("marks the field only for a fault of the key", async () => {
     expect(field.getAttribute("aria-invalid")).toBe(invalid);
   }
 });
+
+describe("An old answer after a failed read", () => {
+  const failing = { ...owned, rows: [builtin, limited] };
+  it("goes when the read is tried again", async () => {
+    answer(failing);
+    show();
+    await screen.findByText(/has reached its limit/);
+    refuse("at_limit");
+    answer({}, 503);
+    await press("Check again");
+    await screen.findByText(/still at its limit/);
+    answer(failing);
+    await press("Try again");
+    await settle();
+    expect(screen.queryByText(/^Checked at/)).toBeNull();
+  });
+  it("is not told about a search that just answered", async () => {
+    const outage = { ...owned, rows: [silent, limited] };
+    answer(outage);
+    show();
+    await screen.findByText(/Nobody here can search/);
+    answer({ ...owned, rows: [builtin, limited] });
+    refuse("at_limit");
+    answer({}, 503);
+    await press("Check again");
+    await screen.findByText("Web search could not be checked.");
+    await settle();
+    expect(screen.queryByText(/still no answer/)).toBeNull();
+    expect(
+      within(screen.getByRole("group", { name: /Nobody here/ })).getByRole(
+        "alert",
+      ).textContent,
+    ).toBe("The check didn't finish. Try again in a minute.");
+  });
+  it("is not told when the other of two searches just answered", async () => {
+    const outage = { ...owned, rows: [silent, limited] };
+    answer(outage);
+    show();
+    await screen.findByText(/Nobody here can search/);
+    refuse("not_answering");
+    answer({ ...owned, rows: [silent, company] });
+    answer({}, 503);
+    await press("Check again");
+    await screen.findByText("Web search could not be checked.");
+    await settle();
+    expect(screen.queryByText(/still no answer/)).toBeNull();
+    expect(
+      within(screen.getByRole("group", { name: /Nobody here/ })).getByRole(
+        "alert",
+      ).textContent,
+    ).toBe("The check didn't finish. Try again in a minute.");
+  });
+  it("does not take the focus from a later check", async () => {
+    answer(failing);
+    show();
+    await screen.findByText(/has reached its limit/);
+    refuse("at_limit");
+    answer({}, 503);
+    await press("Check again");
+    answer({}, 503);
+    await press("Try again");
+    await settle();
+    const button = screen.getByRole("button", { name: "Check again" });
+    button.focus();
+    refuse("at_limit");
+    answer(failing);
+    fireEvent.click(button);
+    await settle();
+    expect(screen.queryByText("Web search could not be checked.")).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+});
+
+it("forgets where the button stood when the width changes during a check", async () => {
+  answer({ ...owned, rows: [builtin, limited] });
+  show();
+  const button = await screen.findByRole("button", { name: "Check again" });
+  rs.spyOn(button, "getBoundingClientRect").mockReturnValue({
+    bottom: 160,
+  } as DOMRect);
+  const { reply } = hold();
+  fireEvent.click(button);
+  const width = window.innerWidth;
+  try {
+    window.innerWidth = width + 100;
+    fireEvent(window, new Event("resize"));
+    await act(async () => reply(owned));
+    const line = await screen.findByText("Maple works again.");
+    expect(line.style.top).toBe("");
+  } finally {
+    window.innerWidth = width;
+  }
+});
+
+describe("What an administrator reads", () => {
+  it.each([
+    [
+      "at_limit",
+      false,
+      "Maple has reached its limit. The built-in search answers for now.",
+    ],
+    [
+      "refused",
+      false,
+      "Maple does not accept its key. The built-in search answers for now.",
+    ],
+    [
+      "not_answering",
+      false,
+      "Maple is not answering. The built-in search answers for now.",
+    ],
+    ["at_limit", true, "Maple 已达到使用上限，目前由内置搜索代替。"],
+    ["refused", true, "Maple 不接受其密钥，目前由内置搜索代替。"],
+    ["not_answering", true, "Maple 没有响应，目前由内置搜索代替。"],
+  ])(
+    "warns that the chosen search is %s (Chinese: %s)",
+    async (state, zh, line) => {
+      answer({ ...owned, rows: [builtin, { ...company, state }] });
+      show(zh);
+      expect(await screen.findByRole("group", { name: line })).toBeTruthy();
+    },
+  );
+
+  it.each([
+    [
+      false,
+      "Add a key",
+      "Check and use this key",
+      "If the key works, every web search here uses it from then on.",
+    ],
+    [
+      true,
+      "添加密钥",
+      "检查并使用此密钥",
+      "如果密钥有效，此后这里的所有网页搜索都会使用它。",
+    ],
+  ])(
+    "warns of the switch before a new key is saved (Chinese: %s)",
+    async (zh, add, save, line) => {
+      answer(data);
+      show(zh);
+      await press(add);
+      await press("Maple");
+      expect(screen.getByRole("button", { name: save })).toBeTruthy();
+      expect(screen.getByText(line)).toBeTruthy();
+    },
+  );
+
+  it.each([
+    [
+      false,
+      /^Maple key ending/,
+      "Remove this key…",
+      "The key itself goes on working at Maple. If nothing else uses it, delete it in your company's Maple account.",
+    ],
+    [
+      true,
+      /^Maple/,
+      "移除此密钥…",
+      "该密钥在 Maple 仍然有效。如果没有其他用途，请在贵公司的 Maple 账户中将其删除。",
+    ],
+  ])(
+    "says before a removal that the key stays good (Chinese: %s)",
+    async (zh, row, remove, line) => {
+      answer(owned);
+      show(zh);
+      await press(row);
+      await press(remove);
+      expect(
+        within(await screen.findByRole("dialog")).getByText(line),
+      ).toBeTruthy();
+    },
+  );
+
+  it.each([
+    [
+      false,
+      "Keeper manages the keys here. To use a key of your own, ask Keeper.",
+      "Ask Keeper to replace this key, or remove it.",
+    ],
+    [
+      true,
+      "这里的密钥由 Keeper 管理。如需使用自己的密钥，请联系 Keeper。",
+      "请让 Keeper 更换此密钥，或者移除它。",
+    ],
+  ])(
+    "names whom to ask about a managed key (Chinese: %s)",
+    async (zh, line, hint) => {
+      gateway.branding = { providerName: "Keeper", supportURL: null };
+      answer({
+        ...owned,
+        provider_keeps_keys: true,
+        rows: [builtin, { ...company, state: "refused" }],
+      });
+      show(zh);
+      expect(await screen.findByText(line)).toBeTruthy();
+      expect(screen.getByText(hint)).toBeTruthy();
+    },
+  );
+
+  it("names the provider beside a search it set up", async () => {
+    gateway.branding = { providerName: "Keeper", supportURL: null };
+    answer({
+      ...data,
+      chosen: provider.id,
+      rows: [builtin, { ...provider, state: "working", since: null }],
+    });
+    show();
+    const radio = await screen.findByRole("radio", { name: /Maple/ });
+    expect(radio.closest("label")!.textContent).toBe("MapleFrom Keeper");
+  });
+
+  it("draws the picture an entry brings", async () => {
+    const picture = "/api/ai-models/web-search/pictures/index";
+    answer({
+      ...owned,
+      rows: [builtin, { ...company, picture }],
+      offers: [{ ...offer, id: "other", name: "Birch", picture }],
+    });
+    show();
+    const drawn = async (name: string | RegExp) =>
+      (await screen.findByRole("button", { name }))
+        .querySelector("img")
+        ?.getAttribute("src");
+    expect(await drawn(/^Maple key ending/)).toContain(picture);
+    await press("Add a key");
+    expect(await drawn("Birch")).toContain(picture);
+  });
+});

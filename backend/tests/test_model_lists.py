@@ -16,7 +16,7 @@ from test_compose_operator_models import PROFILE, _base_environ
 
 from app.connections import cli
 from app.connections.store import ConnectionStore
-from app.gateway.provider_keys.cipher import WRAPPING_KEY_ENV, ProviderKeyCipher
+from app.gateway.provider_keys.cipher import PREVIOUS_WRAPPING_KEY_ENV, WRAPPING_KEY_ENV, ProviderKeyCipher
 from app.gateway.provider_keys.profile import ProfileRenderer, RenderRefused
 from deerflow.persistence.company_models import CompanyModelEvent, CompanyModelKey
 from deerflow.persistence.provider_keys import ProviderKeyRow
@@ -185,19 +185,34 @@ def _saved_search_key(key_store, monkeypatch, sealed_with="w" * 44):
         session.add(ProviderKeyRow(variable="TAVILY_API_KEY", ciphertext=sealed, changed_at=datetime.now(UTC), changed_by="Admin"))
 
 
+_GIVE_IT = "Give the secret the key was saved under, and the next Gateway start moves it"
+
+
 @pytest.mark.parametrize(
-    "sealed_with, secret, reason",
+    "sealed_with, secret, previous, reason",
     [
-        ("w" * 44, "w" * 44, "the Gateway moves it when it starts; if it could not, its log says why"),
-        ("v" * 44, "w" * 44, "no secret given opens it"),
-        ("w" * 44, None, f"{WRAPPING_KEY_ENV} is not set, and the Gateway start after it is set moves it"),
+        ("w" * 44, "w" * 44, None, "the Gateway moves it when it starts; if it could not, its log says why"),
+        ("v" * 44, "w" * 44, None, "no secret given opens it"),
+        ("w" * 44, None, None, f"{WRAPPING_KEY_ENV} is not set, and the Gateway start after it is set moves it"),
+        ("w" * 44, "w" * 31, None, f"{WRAPPING_KEY_ENV} is shorter than 32 characters. {_GIVE_IT}"),
+        ("w" * 44, "n" * 44, "w" * 31, f"{PREVIOUS_WRAPPING_KEY_ENV} is shorter than 32 characters. {_GIVE_IT}"),
+        ("w" * 44, "n" * 31, "w" * 31, f"{WRAPPING_KEY_ENV} and {PREVIOUS_WRAPPING_KEY_ENV} are shorter than 32 characters. {_GIVE_IT}"),
+        (
+            "w" * 44,
+            None,
+            "w" * 31,
+            f"{WRAPPING_KEY_ENV} is not set, and {PREVIOUS_WRAPPING_KEY_ENV} is shorter than 32 characters. Give the secret the key was saved under as {WRAPPING_KEY_ENV}, and the next Gateway start moves it",
+        ),
     ],
-    ids=["before-the-start-or-after-a-failed-import", "another-secret", "no-secret"],
+    ids=["before-the-start-or-after-a-failed-import", "another-secret", "no-secret", "short-secret", "short-previous", "both-short", "no-secret-and-short-previous"],
 )
-def test_a_search_key_left_in_the_old_store_is_named_and_hides_the_environments(site, key_store, no_search_keys, monkeypatch, capsys, sealed_with, secret, reason):
+def test_a_search_key_left_in_the_old_store_is_named_and_hides_the_environments(site, key_store, no_search_keys, monkeypatch, capsys, sealed_with, secret, previous, reason):
     _saved_search_key(key_store, monkeypatch, sealed_with)
-    if secret is None:
-        monkeypatch.delenv(WRAPPING_KEY_ENV)
+    for name, value in ((WRAPPING_KEY_ENV, secret), (PREVIOUS_WRAPPING_KEY_ENV, previous)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
     monkeypatch.setenv("TAVILY_API_KEY", "synthetic-environment-key")
     result = _searches(capsys)
     assert result["web_search"] == [f"{BUILT_IN} · chosen", f"Not moved: the search key saved for TAVILY_API_KEY: {reason}. No search uses it or that setting until then."]

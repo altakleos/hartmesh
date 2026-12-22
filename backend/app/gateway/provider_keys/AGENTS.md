@@ -18,6 +18,10 @@ and deletes only matching original rows. False means an import needs retry.
 that preserve `builtin_search_tools`. A key left behind is unused and still
 masks its `.env` value (`retained`), as `cn models` reports.
 
+Each Gateway process holds the chosen search in memory and rereads it only
+after its own change. The bundle runs one worker; with two, one would go on
+with the old choice.
+
 `ProviderKeyService` applies runtime configuration before persisting a provider
 key change. Under its mutation lock, drain installation, database commit, and
 failure rollback as one operation with `await_drained`. Cancellation of the

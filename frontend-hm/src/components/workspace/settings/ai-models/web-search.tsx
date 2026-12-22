@@ -256,6 +256,8 @@ function Settings({
     fix(data);
     const current = {};
     visit.current = current;
+    // A retry that failed must not take the focus after this.
+    retried.current = false;
     const { signal } = lifetime;
     const { version } = data;
     act(action);
@@ -350,6 +352,7 @@ function Settings({
     if (!turn) return;
     const { bottom } = button.getBoundingClientRect();
     const spot = bottom - root.current!.getBoundingClientRect().top;
+    const width = window.innerWidth;
     const first = held?.warning ?? warning(data!);
     const standsLow = (now: Searches) =>
       status(now).sentence ? warning(now) !== first : null;
@@ -411,10 +414,14 @@ function Settings({
       // The warning names what fails, so that one sentence is enough.
       if (problem)
         fail(problem === words.changed ? words.notices.failed : problem);
+      // What is shown is older than an answer whose reread failed.
+      else if (unread && answers.some(({ next }) => next))
+        fail(words.notices.failed);
       else report(still()[issue.state]);
     } else {
       // The pressed button is gone. What is told in its place takes the focus.
-      place(spot);
+      // At a new width the button stood elsewhere.
+      place(window.innerWidth === width ? spot : null);
       say([...lines, problem].filter(Boolean).join("\n"));
     }
     turn.end();
@@ -435,6 +442,11 @@ function Settings({
         onClick={() => {
           if (query.isFetching) return;
           retried.current = true;
+          // What the last check told is about to be read anew.
+          if (last === "check") {
+            report("");
+            fail("");
+          }
           // Without data this button goes at once.
           if (data) fix(data);
           else root.current?.focus({ preventScroll: true });
@@ -695,14 +707,17 @@ function Settings({
               }}
               onConfirm={() => void submit({ action: "remove", id }, chosen)}
             >
-              <p>
-                {data.chosen === id
-                  ? fill(copy.back, { name: replacement })
-                  : copy.stays}
-              </p>
-              <p>{company.deleted}</p>
-              <p>{fill(copy.account, { name: chosen.name })}</p>
-              {feedback}
+              {/* The question is drawn outside this page and its wrapping. */}
+              <div className="space-y-4 [overflow-wrap:anywhere]">
+                <p>
+                  {data.chosen === id
+                    ? fill(copy.back, { name: replacement })
+                    : copy.stays}
+                </p>
+                <p>{company.deleted}</p>
+                <p>{fill(copy.account, { name: chosen.name })}</p>
+                {feedback}
+              </div>
             </ActionDialog>
           )}
         </>

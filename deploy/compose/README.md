@@ -5523,7 +5523,9 @@ the secret itself and no secret lands on disk. Fragment tools replace the
 template's keyless defaults (the profile's own SearXNG for search and image
 search, § "Web search"; the Gateway's own fetch, § "Web fetch") by name; when several present
 keys provide the same tool, the first fragment in file order wins, which is
-why the files are numbered.
+why the files are numbered. That is the rendered file. When a search or a page
+is asked for, the one chosen under **Web search** answers, and the profile's own
+tool does what it does not offer (§ "Provider keys in the product").
 
 Every `web_search`, `image_search` and `web_fetch`, keyed or keyless, is held
 to one rule by the Gateway when it assembles the tools, whichever company is
@@ -5645,8 +5647,8 @@ Nothing keyless is both best and reliable. Gating is by address reputation,
 so a tenant may meet different thresholds, and every engine here reads a
 page or endpoint meant for a browser rather than an API with terms. A search
 key (`providers/tools/`: Tavily, Serper, Brave, Exa, Firecrawl, Serply,
-GroundRoute, Tencent WSA, FastCRW) is the supported upgrade; when one is
-present its fragment replaces this tool by name.
+GroundRoute, Tencent WSA, FastCRW) is the supported upgrade; once it is the
+one chosen, it answers first and this tool stands behind it.
 
 The engine set is release content, not a tenant setting: `settings.yml` is
 mounted read-only from the bundle and the next upgrade restores it, and no
@@ -5927,8 +5929,9 @@ same transaction records each saved model written, by name and revision. The
 moved models then leave the saved-models file
 (`home/managed-models/catalog.enc`), which is removed once it is empty, and
 its key file after it. If the move fails or is stopped, nothing is lost: what
-has not moved keeps working where it was, and the following start completes
-it; the Gateway log says why it stopped. Keys are matched by decrypted value,
+has not moved stays where it was, and the following start completes it; the
+Gateway log says why it stopped. Until then a model key or saved model there
+keeps working, and a search key there is unused. Keys are matched by decrypted value,
 so a later start writes no second key for a value, and a recorded model still
 in the file is only taken out of it: a change an administrator made since to
 its key is kept, and until then the file does not serve that model. In a

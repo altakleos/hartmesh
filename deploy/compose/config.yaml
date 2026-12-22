@@ -416,9 +416,10 @@ tool_groups:
   - name: file:write
   - name: bash
 
-# Keyless defaults. A providers/tools fragment whose key is present replaces
-# the entry with the same name (first fragment in file order wins), so a
-# tenant with no search key still has web_search, web_fetch and image_search.
+# Keyless defaults, so an install with no search key still has web_search,
+# web_fetch and image_search. A providers/tools fragment whose key is present
+# replaces the entry of the same name in the rendered file; the search chosen
+# under "Web search" answers, and these stand in for what it does not.
 # web_search and image_search are both the profile's own SearXNG
 # (compose.yaml: searxng), reached only over the app network: several engines
 # behind one tool, so one engine refusing automated traffic does not take

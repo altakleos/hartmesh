@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import type { Searches } from "@/core/ai-models/web-search";
+
 import { providerOnly } from "../fixtures/ai-models";
 import { builtIn, chosenOwn, offer, own } from "../fixtures/web-search";
 
@@ -152,3 +154,83 @@ test("long search names wrap in the Chinese key form @phone", async ({
     }),
   ).toBe(true);
 });
+
+/** Controls and text that do not fit the page or that cover each other. */
+const spills = (page: Page) =>
+  page.evaluate(() => {
+    const shown = [
+      ...document.querySelectorAll<HTMLElement>(
+        "[role=dialog] :is(h2, h3, p, strong, label, button, a, input, span, [role=group] div)",
+      ),
+    ].filter((node) => {
+      const { width, height } = node.getBoundingClientRect();
+      return width > 1 && height > 1 && !node.closest("[aria-hidden=true]");
+    });
+    const named = (node: Element) =>
+      `${node.tagName} ${node.textContent?.slice(0, 30)}`;
+    const out = shown.filter((node) => {
+      const { left, right } = node.getBoundingClientRect();
+      // Text wider than its box is cut off or runs over what is beside it.
+      const cut =
+        node.tagName !== "INPUT" && node.scrollWidth - node.clientWidth > 1;
+      return left < -1 || right > window.innerWidth + 1 || cut;
+    });
+    const controls = shown.filter((node) => node.matches("button, a, input"));
+    const over = controls.flatMap((one, i) =>
+      controls.slice(i + 1).flatMap((other) => {
+        if (one.contains(other) || other.contains(one)) return [];
+        if (one.closest("[role=dialog]") !== other.closest("[role=dialog]"))
+          return [];
+        const a = one.getBoundingClientRect();
+        const b = other.getBoundingClientRect();
+        const lies =
+          Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+          Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+        return lies ? [`${named(one)} over ${named(other)}`] : [];
+      }),
+    );
+    return [...out.map(named), ...over];
+  });
+
+for (const zh of [false, true]) {
+  test(`long search names fit every page${zh ? " in Chinese" : ""} @phone`, async ({
+    page,
+  }) => {
+    const { dialog, button } = await open(page, zh);
+    const data: Searches = {
+      ...chosenOwn(),
+      offers: [{ ...offer, id: "more", name: "B".repeat(40) }],
+      rows: [
+        ...builtIn().rows,
+        { ...own, name: LONG, state: "refused" },
+        {
+          ...own,
+          id: "provider:index",
+          source: "provider",
+          name: "C".repeat(40),
+        },
+      ],
+    };
+    await page.unroute("**/api/ai-models/web-search");
+    await page.route("**/api/ai-models/web-search", (route) =>
+      route.fulfill({ json: data }),
+    );
+    await page.reload();
+    const words = zh
+      ? { add: "添加密钥", remove: "移除此密钥…" }
+      : { add: "Add a key", remove: "Remove this key…" };
+    // The list, with the warning about the chosen search above it.
+    await expect(dialog.getByRole("group")).toContainText(LONG);
+    expect(await spills(page)).toEqual([]);
+    await press(page, button(words.add));
+    await expect(button("B".repeat(40))).toBeVisible();
+    expect(await spills(page)).toEqual([]);
+    await page.goBack();
+    await press(page, button(new RegExp(`^${LONG}`)));
+    await expect(button(words.remove)).toBeVisible();
+    expect(await spills(page)).toEqual([]);
+    await press(page, button(words.remove));
+    await expect(page.getByRole("dialog").last()).toContainText(LONG);
+    expect(await spills(page)).toEqual([]);
+  });
+}

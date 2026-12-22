@@ -258,3 +258,28 @@ def test_a_key_added_while_running_answers_until_its_limit_and_again_afterwards(
                 assert len(primary.requests) == asked + 2 and len(local.requests) == 3
 
     asyncio.run(scenario())
+
+
+def test_one_refusing_source_of_the_built_in_search_sets_nothing(running):
+    engines = [{"name": name, "categories": ["general"], "enabled": True} for name in ("alpha", "beta")]
+
+    def silent(*names):
+        # One body answers both the search and the instance's list of sources.
+        return Answer(200, {"results": [], "unresponsive_engines": [[name, "access denied"] for name in names], "engines": engines})
+
+    async def scenario():
+        async with SearchStandIn() as local:
+            config = _at(local)
+            async with running(config) as state:
+                service, tool = state.search_service, _search(config)
+                local.answer = silent("alpha")
+                assert (await tool.ainvoke(_call())).status == "success"
+                await service.health.drain()
+                assert not service.needs_attention()
+                assert (await service.describe())["rows"][0]["state"] == "working"
+                local.answer = silent("alpha", "beta")
+                assert (await tool.ainvoke(_call())).status == "error"
+                await service.health.drain()
+                assert service.needs_attention()
+
+    asyncio.run(scenario())

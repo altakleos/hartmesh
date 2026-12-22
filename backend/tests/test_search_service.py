@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
+from test_search_catalog import COMPOSE, write
 from test_web_search_keys import AUTHOR
 from test_web_search_keys import store as store
 
@@ -12,6 +13,8 @@ from deerflow.config.search_catalog import load_searches
 from deerflow.config.tool_config import ToolConfig
 from deerflow.persistence.company_models import CompanyModelCheck, SearchHealth
 from deerflow.persistence.provider_keys import ProviderKeyRow
+
+PICTURE = COMPOSE / "examples/product/models/providers/harbor.png"
 
 
 @pytest_asyncio.fixture
@@ -130,13 +133,14 @@ async def test_confirmed_limit_parks_key_but_never_stops_builtin(env):
 
 
 @pytest.mark.asyncio
-async def test_command_and_gateway_agree_on_failing_key_and_never_show_its_value(env):
+@pytest.mark.parametrize("result,word", [(SearchResult("refused", 403, "key_refused"), "refused"), (SearchResult("limit", 429, "limit_reached"), "at limit")])
+async def test_command_and_gateway_agree_on_failing_key_and_never_show_its_value(env, result, word):
     from sqlalchemy.orm import Session
 
     env.environ.update(TAVILY_API_KEY="synthetic-only")
     service = await start(env)
     _, record, _ = await service.resolve("web_search")
-    env.result = SearchResult("refused", 403, "key_refused")
+    env.result = result
     await record(False, env.result)
     await service.health.drain()
     async with env.store.kw["bind"].connect() as db:
@@ -147,7 +151,7 @@ async def test_command_and_gateway_agree_on_failing_key_and_never_show_its_value
 
         lines, failing = await db.run_sync(report)
         assert len(failing) == 1
-        assert any("Tavily" in line and "chosen" in line and "refused" in line and "since" in line for line in lines)
+        assert any("Tavily" in line and "chosen" in line and word in line and "since" in line for line in lines)
         assert any("limit not recognised" in line for line in lines)
         assert "synthetic-only" not in repr((lines, failing))
         env.environ["TAVILY_API_KEY"] = "rotated"
@@ -269,3 +273,27 @@ async def test_failed_manual_check_returns_error_without_resetting_wait(env, inc
     with pytest.raises(company.Conflict, match=code):
         await service.change(AUTHOR, "check", "provider:tavily", 0)
     assert service.health.get(target) == before
+
+
+@pytest.mark.asyncio
+async def test_removal_names_the_other_search_that_takes_over_and_it_is_then_chosen(env):
+    env.environ.update(EXA_API_KEY="operator-test")
+    service = await start(env)
+    saved = await service.change(AUTHOR, "add", "tavily", 0, "company-test")
+    assert (saved["chosen"], saved["after_removal"]) == ("company:tavily", "Exa")
+    removed = await service.change(AUTHOR, "remove", "company:tavily", saved["version"])
+    assert removed["chosen"] == "provider:exa"
+    selected, _, _ = await service.resolve("web_search")
+    assert selected.model_extra["api_key"].get_secret_value() == "operator-test"
+
+
+@pytest.mark.asyncio
+async def test_a_pack_entry_is_listed_with_its_picture(env, tmp_path):
+    file = write(tmp_path, picture="coast.png")
+    file.with_suffix(".png").write_bytes(PICTURE.read_bytes())
+    env.catalog = load_searches(tmp_path)
+    service = await start(env)
+    address = "/api/ai-models/web-search/pictures/coast"
+    assert {offer["id"]: offer["picture"] for offer in (await service.describe())["offers"]}["coast"] == address
+    saved = await service.change(AUTHOR, "add", "coast", 0, "company-test")
+    assert (saved["rows"][-1]["id"], saved["rows"][-1]["picture"]) == ("company:coast", address)
