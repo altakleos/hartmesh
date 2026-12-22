@@ -533,10 +533,63 @@ for (const zh of [false, true]) {
       expect(
         within(window).queryByRole("button", { name: say("Check", "检查") }),
       ).toBeNull();
-      within(window).getByRole("button", { name: say("Done", "完成") });
+      // The broken one is repaired from here; the others are only closed.
+      expect(
+        !!within(window).queryByRole("button", {
+          name: say("Reconnect", "重新连接"),
+        }),
+      ).toBe(kind === "broken");
+      expect(
+        !!within(window).queryByRole("button", { name: say("Done", "完成") }),
+      ).toBe(kind !== "broken");
       within(window).getByRole("button", {
         name: say("Disconnect", "断开连接"),
       });
+    });
+
+    it.each<[string, ServiceView, string]>([
+      [
+        "signing in",
+        withCompany("sample-mail", broke),
+        say("Connect Sample Mail for the company?", "为公司连接 Sample Mail？"),
+      ],
+      [
+        "a key",
+        withCompany(
+          "sample-pay",
+          byKey({ state: "needs-reconnect", state_reason: "key-refused" }),
+        ),
+        say(
+          "Connect Sample Pay for the company with a key",
+          "使用密钥为公司连接 Sample Pay",
+        ),
+      ],
+    ])(
+      "asks from Details what the row's Reconnect asks, for %s",
+      async (_, row, name) => {
+        const { window } = await open(row);
+        const main = within(window).getByRole("button", {
+          name: say("Reconnect", "重新连接"),
+        });
+        fireEvent.click(main);
+        const question = await screen.findByRole("dialog", { name });
+        expect(mock.start).not.toHaveBeenCalled();
+        press(question, say("Cancel", "取消"));
+        await waitFor(() => expect(question.isConnected).toBe(false));
+        expect(window.isConnected).toBe(true);
+        await waitFor(() => expect(document.activeElement).toBe(main));
+      },
+    );
+
+    it("keeps Reconnect held where there is no address to come back to", async () => {
+      const { window } = await open(withCompany("sample-mail", broke), {
+        reason: "no-public-host",
+      });
+      expect(
+        within(window).getByRole<HTMLButtonElement>("button", {
+          name: say("Reconnect", "重新连接"),
+        }).disabled,
+      ).toBe(true);
     });
 
     it("checks from Details and says there what came of it", async () => {
@@ -900,6 +953,50 @@ it("says that a key was saved where only the answer to it was lost", async () =>
   expect(screen.queryByText(/nothing was changed/)).toBeNull();
   expect(screen.getAllByRole("dialog")).toEqual([panel]);
   expect(readRow(panel, "Sample Pay").state).toBe("Connected");
+});
+
+it.each<[string, "needs-reconnect" | "connected"]>([
+  ["closes it all and says so where the key was saved", "connected"],
+  ["keeps the refusal where the key was not saved", "needs-reconnect"],
+])("after an unanswered new key from Details %s", async (_, state) => {
+  const refused = byKey({
+    state: "needs-reconnect",
+    state_reason: "key-refused",
+  });
+  mock.load.mockResolvedValue(answer([withCompany("sample-pay", refused)]));
+  await mount(<ConnectionsSettingsPage />);
+  const panel = await openList("Company connections");
+  fireEvent.click(
+    within(panel).getByRole("button", { name: "Details: Sample Pay" }),
+  );
+  const details = await screen.findByRole("dialog", { name: "Sample Pay" });
+  fireEvent.click(within(details).getByRole("button", { name: "Reconnect" }));
+  const form = await screen.findByRole("dialog", { name: /with a key$/ });
+  fireEvent.change(form.querySelector("input")!, {
+    target: { value: "test-only" },
+  });
+  mock.saveKey.mockImplementation(async () => {
+    if (state === "connected")
+      mock.load.mockResolvedValue(answer([withCompany("sample-pay", byKey())]));
+    throw new Error("lost");
+  });
+  const reads = mock.load.mock.calls.length;
+  fireEvent.click(within(form).getByRole("button", { name: "Save and check" }));
+  if (state === "connected") {
+    await within(panel).findByText("Sample Pay is connected.");
+    await waitFor(() => expect(screen.getAllByRole("dialog")).toEqual([panel]));
+    expect(screen.queryByText(/nothing was changed/)).toBeNull();
+  } else {
+    await within(form).findByRole("alert");
+    await waitFor(() =>
+      expect(mock.load.mock.calls.length).toBeGreaterThan(reads),
+    );
+    // The list has been read again, and the refusal still holds.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(form.isConnected).toBe(true);
+    within(form).getByRole("alert");
+    expect(screen.queryByText("Sample Pay is connected.")).toBeNull();
+  }
 });
 
 describe.each<[string, () => Promise<never>]>([

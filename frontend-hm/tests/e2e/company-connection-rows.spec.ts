@@ -460,3 +460,48 @@ test("@workspace-smoke whoever lost the role meanwhile reads the refusal and see
     page.getByRole("heading", { name: "For the company" }),
   ).toHaveCount(0);
 });
+
+test("@workspace-smoke Reconnect in Details asks above it, and Back closes one window at a time, also after a reload", async ({
+  page,
+}) => {
+  await connections(page, [
+    working("sample-mail", {
+      company: connection({
+        state: "needs-reconnect",
+        state_reason: "token-refused",
+      }),
+    }),
+  ]);
+  const details = page.getByRole("dialog", {
+    name: "Sample Mail",
+    exact: true,
+  });
+  const question = page.getByRole("dialog", {
+    name: "Connect Sample Mail for the company?",
+  });
+  const ask = async () => {
+    const list = await open(page);
+    await act(list, "Details: Sample Mail").press("Enter");
+    const main = act(details, "Reconnect");
+    await expectPressableTarget(main, 36);
+    await main.press("Enter");
+    await expect(question).toBeVisible();
+    return { list, main };
+  };
+  await ask();
+  await page.reload();
+  await expect(question).toHaveCount(0);
+  const { list, main } = await ask();
+  await page.goBack();
+  await expect(question).toHaveCount(0);
+  await expect(details).toBeVisible();
+  await expect(main).toBeFocused();
+  await page.goBack();
+  await expect(details).toHaveCount(0);
+  await expect(list).toBeVisible();
+  await page.goBack();
+  await expect(list).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Company connections", exact: true }),
+  ).toBeVisible();
+});

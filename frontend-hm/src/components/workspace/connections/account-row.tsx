@@ -189,15 +189,17 @@ export function AccountRow({
   const [message, setMessage] = useState("");
   const [done, setDone] = useState("");
   // Another administrator can be first, or the answer was lost on its way.
-  const settled = connecting
-    ? !!error && row.company?.state === "connected"
-    : !!opened && !row.company;
+  const repaired =
+    (dialog === "company" || dialog === "key") &&
+    !!error &&
+    row.company?.state === "connected";
+  const settled = repaired || (!connecting && !!opened && !row.company);
   const over = company && !busy && (!!done || settled);
   const tell = useEffectEvent(() => {
     notify(
       done ||
         fmt(
-          connecting
+          repaired
             ? copy.return.connected
             : refusal(copy, "not-connected", admin),
         ),
@@ -378,13 +380,15 @@ export function AccountRow({
       {error && !dialog && <p role="alert">{error}</p>}
     </>
   );
+  // Asked from the window, a cancelled question leads back to its button.
+  const asker = connecting ? sheet.opener : primaryAction;
   const questions = (
     <>
       {dialog === "company" && (
         <CompanyWarning
           row={row}
           introduces={introduces}
-          returnFocus={sheet.opener}
+          returnFocus={asker}
           busy={busy}
           onClose={close}
           onConfirm={start}
@@ -458,7 +462,7 @@ export function AccountRow({
           confirm={copy.key.save}
           busy={busy}
           disabled={!row.key_fields?.length}
-          returnFocus={sheet.opener}
+          returnFocus={asker}
           onClose={close}
           onConfirm={() =>
             void run(
@@ -510,7 +514,7 @@ export function AccountRow({
     </>
   );
   if (connecting) return questions;
-  const canStart = !company && !keptOnly && (!c || reconnect);
+  const canStart = !keptOnly && (company ? reconnect : !c || reconnect);
   return (
     <Dialog open onOpenChange={(open) => !open && sheet.close()}>
       <DialogContent
@@ -565,10 +569,15 @@ export function AccountRow({
               }
               onClick={() => {
                 setMessage("");
-                start();
+                // The company's is asked about first, as from its row.
+                if (!company) start();
+                else {
+                  setError("");
+                  setDialog(method === "key" ? "key" : "company");
+                }
               }}
             >
-              {busy
+              {busy && !company
                 ? fmt(copy.sheets.opening)
                 : c
                   ? copy.reconnect

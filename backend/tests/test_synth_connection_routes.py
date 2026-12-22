@@ -68,7 +68,10 @@ async def test_only_the_owner_switches_a_company_connection_on_or_off(instances,
     owner_app, shared_app = (application(agents, authority, threads, monkeypatch, actor) for actor in (ALICE, BOB))
     path = f"/api/agent-instances/{agent.id}/connections"
     [row] = (await ask(owner_app, "GET", path)).json()["connections"]
-    assert set(row) == {"id", "name", "host", "service_id", "service_name", "account_label", "description", "given", "given_at", "given_by", "can_give", "reason", "picture", "glyph", "limited", "limit_note"} and not row["given"]
+    assert (
+        set(row) == {"id", "name", "host", "service_id", "service_name", "account_label", "description", "given", "given_at", "given_by", "can_give", "reason", "picture", "glyph", "limited", "limit_note", "service_description"}
+        and not row["given"]
+    )
 
     for method in ("PUT", "DELETE"):
         denied = await ask(shared_app, method, f"{path}/{row['id']}")

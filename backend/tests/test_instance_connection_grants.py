@@ -29,6 +29,7 @@ def test_grant_round_trip_and_same_name_replacement(tmp_path, monkeypatch):
     assert connections.list_connections("employee", manager=False) == [{"name": "records", "service_name": None, "picture": None, "glyph": None}]
     [given] = connections.list_connections("employee", manager=True)
     assert given["given"] and given["given_at"]
+    assert given["service_description"] is None
     assert "token-in-path" not in json.dumps(given) and "test-only" not in json.dumps(given)
     updated = copy.deepcopy(first)
     updated["mcpServers"]["records"]["enabled"] = False

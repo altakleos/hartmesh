@@ -49,6 +49,7 @@ const service = (overrides: Partial<Row> = {}) =>
     limited: true,
     limit_note: mail.limit_notes?.company ?? null,
     description: "Sample Mail (company) Read and draft messages.",
+    service_description: mail.description,
     ...overrides,
   });
 const GIVEN = {
@@ -276,7 +277,8 @@ for (const admin of [true, false])
     const question = page.getByRole("dialog", {
       name: "Switch on Sample Mail for Researcher?",
     });
-    await expect(question).toContainText("Read and draft messages.");
+    await expect(question).toContainText(mail.description!.en);
+    await expect(question).not.toContainText("(company)");
     if (admin)
       await expect(question).toContainText(`Company account: ${ACCOUNT}`);
     else await expect(question).not.toContainText(ACCOUNT);
@@ -309,3 +311,48 @@ for (const admin of [true, false])
     await expect(other).toBeFocused();
     expect(writes).toEqual(["PUT parts", "DELETE parts"]);
   });
+
+test("@workspace-smoke Details of a connection that is on fits large text, and Back closes it, also after a reload", async ({
+  page,
+  isMobile,
+}) => {
+  await page.setViewportSize(
+    isMobile ? { width: 320, height: 568 } : { width: 1280, height: 800 },
+  );
+  const parts = connection({ id: "parts", ...GIVEN });
+  const writes = await synthPage(page, [parts]);
+  const address = page.url();
+  await page.addStyleTag({ content: "html{font-size:200%!important}" });
+  const link = row(page, parts).getByRole("button", { name: "Details: parts" });
+  await expectPressableTarget(link, isMobile ? 44 : 24);
+  const window = page.getByRole("dialog", { name: "parts", exact: true });
+  const openIt = async () => {
+    await link.focus();
+    await page.keyboard.press("Enter");
+    await expect(window).toContainText("Switched on by you, Dec 3, 2026");
+  };
+  await openIt();
+  await settled(page);
+  await expectUncoveredFocus(window);
+  expect(
+    await window.evaluate((e) => e.scrollWidth - e.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  await expectPressableTarget(
+    window.getByRole("button", { name: "Done" }),
+    isMobile ? 44 : 24,
+  );
+  await page.goBack();
+  await expect(window).toHaveCount(0);
+  await expect(link).toBeFocused();
+
+  await openIt();
+  await page.reload();
+  await expect(row(page, parts)).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await openIt();
+  await page.goBack();
+  await expect(window).toHaveCount(0);
+  await expect(row(page, parts)).toBeVisible();
+  expect(page.url()).toBe(address);
+  expect(writes).toEqual([]);
+});

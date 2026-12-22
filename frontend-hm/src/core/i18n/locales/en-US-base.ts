@@ -3256,7 +3256,7 @@ export function createEnUS(product: string): Translations {
           switchOn: (name) => `Switch ${name} on for the company`,
           switchOffTitle: (name) => `Switch ${name} off?`,
           switchOffBody: (name, n) =>
-            `Nobody's chats can use ${name}${n ? `, and ${n} ${n === 1 ? "synth" : "synths"} cannot use it either` : ""}. It is kept: switching it on again brings it back.`,
+            `No chat and no synth can use ${name}.${n ? ` ${n} shared ${n === 1 ? "synth has" : "synths have"} it now.` : ""} It is kept: switching it on again brings it back.`,
           switchOff: "Switch off",
           switchingOff: "Switching off…",
           notSwitched: (name, on, why) =>
