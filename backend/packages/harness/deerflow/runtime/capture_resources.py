@@ -407,14 +407,25 @@ class OwnedCheckpointSaver(_Facade, BaseCheckpointSaver):
     def alist(self, config, *, filter=None, before=None, limit=None):
         return _OwnedAsyncIterator(self, lambda: self._inner.alist(config, filter=filter, before=before, limit=limit))
 
+    async def _write(self, method, *args):
+        """Finish a SQLite write before a cancellation goes on.
+
+        The saver's one connection outlives the call: cut off before its commit,
+        it would keep the database's write lock until the next checkpoint.
+        """
+        call = self._async(method, *args)
+        if type(self.source_saver).__module__ == "langgraph.checkpoint.sqlite.aio":
+            return await await_drained(call)
+        return await call
+
     async def aput(self, config, checkpoint, metadata, new_versions):
-        return await self._async("aput", config, checkpoint, metadata, new_versions)
+        return await self._write("aput", config, checkpoint, metadata, new_versions)
 
     async def aput_writes(self, config, writes, task_id, task_path=""):
-        return await self._async("aput_writes", config, writes, task_id, task_path)
+        return await self._write("aput_writes", config, writes, task_id, task_path)
 
     async def adelete_thread(self, thread_id):
-        return await self._async("adelete_thread", thread_id)
+        return await self._write("adelete_thread", thread_id)
 
     async def adelete_for_runs(self, run_ids):
         return await self._async("adelete_for_runs", run_ids)
