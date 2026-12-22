@@ -267,6 +267,14 @@ def _auto_user_context(request):
         reset_current_user(token)
 
 
+@pytest.fixture(autouse=True)
+def _no_remembered_protocol_forms():
+    """A stub can get the port that a stub of another protocol form had before."""
+    yield
+    if (module := sys.modules.get("deerflow.mcp.stateless_http")) is not None:
+        module.forms.clear()
+
+
 def _settle_heap() -> None:
     gc.collect()
     gc.freeze()
