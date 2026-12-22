@@ -27,6 +27,7 @@ from deerflow.persistence.channel_connections.model import ChannelOAuthStateRow
 from deerflow.persistence.channel_leases import ChannelLeaseRow
 from deerflow.persistence.channel_runtime_configs import ChannelRuntimeConfigRow, switches
 from deerflow.persistence.channel_runtime_configs.switches import ChannelSwitchRow, set_switch
+from deerflow.persistence.engine import SQLITE_CONNECT_ARGS
 
 pytestmark = pytest.mark.asyncio
 
@@ -62,7 +63,7 @@ def transports(monkeypatch):
 
 @pytest_asyncio.fixture
 async def engine(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/apps.db")
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/apps.db", connect_args=SQLITE_CONNECT_ARGS)
     async with engine.begin() as db:
         await db.run_sync(Base.metadata.create_all, tables=[model.__table__ for model in (ChannelLeaseRow, ChannelRuntimeConfigRow, ChannelSwitchRow, ChannelOAuthStateRow)])
     try:

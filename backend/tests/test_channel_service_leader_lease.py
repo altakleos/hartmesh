@@ -30,6 +30,7 @@ from app.channels.store import JsonChannelStore
 from deerflow import reflection
 from deerflow.persistence.base import Base
 from deerflow.persistence.channel_leases import ChannelLeaseRow, SqlChannelLeaseRepository
+from deerflow.persistence.engine import SQLITE_CONNECT_ARGS
 
 pytestmark = pytest.mark.asyncio
 
@@ -80,7 +81,7 @@ def fake_transports(monkeypatch):
 
 @pytest_asyncio.fixture
 async def engine(tmp_path) -> AsyncIterator[AsyncEngine]:
-    engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'leases.db').as_posix()}")
+    engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'leases.db').as_posix()}", connect_args=SQLITE_CONNECT_ARGS)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all, tables=[ChannelLeaseRow.__table__])
     try:
@@ -98,6 +99,7 @@ CHANNELS = {"telegram": {"enabled": True, "bot_token": "t-1"}, "discord": {"enab
 
 def _service(engine, owner: str, tmp_path: Path, *, clock=None, channels=None, repo=None, lease_seconds: int = 30, grace_seconds: int = 10, supervise: bool = False) -> ChannelService:
     leadership = ChannelLeadership(repo or _repo(engine), owner_id=owner, lease_seconds=lease_seconds, grace_seconds=grace_seconds, clock=clock or time.monotonic)
+    leadership.operation_timeout = 30  # the database is real: a slow machine must not run into the limit
     service = ChannelService(channels_config={name: dict(block) for name, block in (channels or CHANNELS).items()}, store=JsonChannelStore(tmp_path / owner / "store.json"), leadership=leadership)
 
     async def noop() -> None:
@@ -448,7 +450,7 @@ async def test_an_active_lease_without_a_database_refuses_to_build(monkeypatch):
 
 
 class _SlowRepo(SqlChannelLeaseRepository):
-    """The next call of each kind in ``slow`` outlasts the 0.5 s limit; ``refused`` counts answered refusals."""
+    """The next call of each kind in ``slow`` runs out of time; ``refused`` counts answered refusals."""
 
     def __init__(self, engine) -> None:
         super().__init__(async_sessionmaker(engine, expire_on_commit=False))
@@ -458,7 +460,7 @@ class _SlowRepo(SqlChannelLeaseRepository):
     async def _delay(self, call: str) -> None:
         if call in self.slow:
             self.slow.discard(call)
-            await asyncio.sleep(0.6)
+            raise TimeoutError
 
     async def acquire(self, *args, **kwargs):
         await self._delay("acquire")
@@ -475,9 +477,10 @@ class _SlowRepo(SqlChannelLeaseRepository):
 async def test_a_crashed_holder_is_replaced_within_one_lease_period(engine, tmp_path, monkeypatch, slow):
     """End to end with the real supervision loop: the holder dies without releasing (kill -9).
 
-    Lease time passes only when the test says so, on both sides, and a call that
-    runs into its limit is tried again on the next tick, so the speed of the
-    machine decides nothing. ``slow`` makes one call of each kind run into it.
+    Lease time passes only when the test says so, on both sides, and the real
+    limit of a lease call is out of reach, so the speed of the machine decides
+    nothing. ``slow`` lets one call of each kind fail as if it had run into that
+    limit; ``test_channel_leadership.py`` covers the limit itself.
     """
     clock = Clock()
     monkeypatch.setattr("deerflow.persistence.channel_leases.sql.db_now", lambda dialect: sa.literal(clock.now, sa.Double))
@@ -504,7 +507,7 @@ async def test_a_crashed_holder_is_replaced_within_one_lease_period(engine, tmp_
         await until(lambda: "telegram" in _running(a))
         await b.start()
         slow_down(repos[0], "renew")
-        for _ in range(4):  # past the first lease and its grace: B must not take a live lease
+        for _ in range(5):  # past the first lease and its grace: B must not take a live lease
             clock.now += 1
             await until(lambda: a._leadership._held["telegram"].deadline == clock.now + 3)
         await refused_twice_more()
