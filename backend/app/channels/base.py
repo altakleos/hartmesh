@@ -11,7 +11,7 @@ from concurrent.futures import CancelledError as FutureCancelledError
 from concurrent.futures import Future
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from app.channels.commands import extract_connect_code
 from app.channels.message_bus import (
@@ -27,11 +27,43 @@ from app.channels.message_bus import (
     OutboundMessage,
     ResolvedAttachment,
 )
-from deerflow.persistence.channel_runtime_configs.switches import ChannelSwitch
+
+if TYPE_CHECKING:
+    from deerflow.persistence.channel_runtime_configs.switches import ChannelSwitch
 
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+
+# When a request was written, kept in its metadata up to the answer.
+_WRITTEN_KEY = "_channel_written"
+
+
+def _written_time(sent: Any) -> datetime | None:
+    """Read a provider's time; ``None`` when there is none anybody can read.
+
+    Apps disagree on the unit, even within one app (Feishu messages carry
+    milliseconds, its card clicks microseconds), so its size decides.
+    """
+    try:
+        if isinstance(sent, datetime):
+            stamp = sent
+        elif isinstance(sent, str) and "T" in sent:
+            stamp = datetime.fromisoformat(sent)
+        else:
+            number = float(sent)
+            stamp = datetime.fromtimestamp(number / (1e6 if number >= 1e14 else 1e3 if number >= 1e11 else 1), UTC)
+    except (OSError, TypeError, ValueError, OverflowError):
+        return None
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
+
+
+def written_while_on(msg: InboundMessage | OutboundMessage, state: ChannelSwitch | None) -> bool:
+    """Whether the request behind *msg* was written since the app was last switched on."""
+    if state is None:
+        return True
+    written = msg.metadata.get(_WRITTEN_KEY)
+    return isinstance(written, str) and state.permits(datetime.fromisoformat(written))
 
 
 def attachment_delivery_text(msg: OutboundMessage, failed: list[ResolvedAttachment], *, unsupported: bool = False) -> str:
@@ -156,9 +188,15 @@ class Channel(ABC):
         self._threadsafe_submission_intake_open = True
 
     _switch: ChannelSwitch | None = None
+    _follows_switch = False
     _retired = False
 
+    @property
+    def retired(self) -> bool:
+        return self._retired
+
     def set_switch(self, state: ChannelSwitch | None) -> None:
+        self._follows_switch = True
         self._switch = state
 
     def retire_transport(self) -> None:
@@ -168,24 +206,13 @@ class Channel(ABC):
         if self._retired:
             return False
         state = self._switch
-        if state is None:
-            return True
-        if not state.switched_on or sent is None:
-            return state.switched_on
-        try:
-            if isinstance(sent, datetime):
-                stamp = sent
-            elif isinstance(sent, str) and "T" in sent:
-                stamp = datetime.fromisoformat(sent)
-            else:
-                number = float(sent)
-                stamp = datetime.fromtimestamp(number / 1000 if number >= 1e11 else number, UTC)
-            return state.permits(stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC))
-        except (OSError, TypeError, ValueError, OverflowError):
-            return False
+        if state is None or not state.switched_on:
+            return state is None
+        written = _written_time(sent)
+        return written is None or state.permits(written)
 
     def accepts_reply(self, msg: OutboundMessage) -> bool:
-        return not self._retired and (self._switch is None or self._switch.switched_on and msg.metadata.get("_channel_since") == self._switch.changed_at.isoformat())
+        return not self._retired and written_while_on(msg, self._switch)
 
     @property
     def is_running(self) -> bool:
@@ -535,10 +562,15 @@ class Channel(ABC):
         thread_ts: str | None = None,
         files: list[dict[str, Any]] | None = None,
         metadata: dict[str, Any] | None = None,
+        sent: Any = None,
     ) -> InboundMessage:
-        """Convenience factory for creating InboundMessage instances."""
-        if self._switch:
-            metadata = {**(metadata or {}), "_channel_since": self._switch.changed_at.isoformat()}
+        """Convenience factory for creating InboundMessage instances.
+
+        *sent* is the provider's time of the message; its arrival counts when
+        there is none.
+        """
+        if self._follows_switch:
+            metadata = {**(metadata or {}), _WRITTEN_KEY: (_written_time(sent) or datetime.now(UTC)).isoformat()}
         return InboundMessage(
             channel_name=self.name,
             chat_id=chat_id,
@@ -616,13 +648,14 @@ class Channel(ABC):
             try:
                 await self.send(reply)
             except Exception:
-                logger.exception("Failed to send outbound message on channel %s", self.name)
+                if not self._retired:
+                    logger.exception("Failed to send outbound message on channel %s", self.name)
                 return  # Do not attempt file uploads when the text message failed
 
             if unsupported:
                 return
             failed = await self._send_attachments(msg)
-            if failed:
+            if failed and not self._retired:
                 await self._send_attachment_feedback(msg, failed)
 
     async def _send_attachments(self, msg: OutboundMessage) -> list[ResolvedAttachment]:
@@ -630,7 +663,7 @@ class Channel(ABC):
         failed: list[ResolvedAttachment] = []
         for attachment in msg.attachments:
             if self._retired:
-                return
+                break
             try:
                 if await self.send_file(msg, attachment):
                     continue

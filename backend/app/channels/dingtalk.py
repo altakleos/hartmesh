@@ -367,6 +367,8 @@ class DingTalkChannel(Channel):
                     is_finalize=msg.is_final,
                 )
             except Exception:
+                if self._retired:
+                    return
                 logger.warning("[DingTalk] card stream failed, falling back to sampleMarkdown")
                 if msg.is_final:
                     self._card_track_ids.pop(source_key, None)
@@ -417,7 +419,7 @@ class DingTalkChannel(Channel):
 
         try:
             media_id = await self._upload_media(attachment.actual_path, "image" if attachment.is_image else "file")
-            if not media_id:
+            if not media_id or self._retired:
                 return False
 
             if attachment.is_image:
@@ -621,7 +623,8 @@ class DingTalkChannel(Channel):
 
     def _on_chatbot_message(self, message: Any) -> None:
         raw = getattr(message, "_df_raw_data", None)
-        if not self.accepts_message(getattr(message, "create_at", None) or (raw.get("createAt") if isinstance(raw, dict) else None)):
+        sent = getattr(message, "create_at", None) or (raw.get("createAt") if isinstance(raw, dict) else None)
+        if not self.accepts_message(sent):
             return
         if not self._running:
             return
@@ -724,6 +727,7 @@ class DingTalkChannel(Channel):
                     "sender_nick": sender_nick,
                     "message_id": msg_id,
                 },
+                sent=sent,
             )
             inbound.topic_id = topic_id
 

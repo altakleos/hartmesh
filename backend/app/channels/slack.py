@@ -610,6 +610,7 @@ class SlackChannel(Channel):
                 "message_id": event.get("ts"),
                 "client_msg_id": event.get("client_msg_id"),
             },
+            sent=event.get("ts"),
         )
         inbound.topic_id = thread_ts
 

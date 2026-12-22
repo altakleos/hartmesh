@@ -487,6 +487,7 @@ class QQChannel(Channel):
             msg_type=InboundMessageType.COMMAND if is_known_channel_command(text) else InboundMessageType.CHAT,
             thread_ts=message_id,
             metadata={"message_id": message_id},
+            sent=timestamp,
         )
         inbound.topic_id = f"{self._app_id}:{sender}"
         inbound.workspace_id = workspace
@@ -595,6 +596,8 @@ class QQChannel(Channel):
                 raise QQAPIError("QQ passive reply quota exhausted")
             raw = msg.text.encode("utf-8")
             for index in range(remaining):
+                if self._retired:
+                    return
                 if context.expires_at <= time.monotonic():
                     raise QQAPIError("QQ passive reply window expired")
                 if index == remaining - 1 and len(raw) > MAX_TEXT_BYTES:

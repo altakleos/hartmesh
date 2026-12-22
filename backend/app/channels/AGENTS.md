@@ -7,9 +7,12 @@ Slack validates both credentials within a single ten-second deadline before repl
 the live socket. Refusal suspends automatic starts until reconfiguration or restart.
 
 Catalog transports read channel_switches before startup and watch for changes
-independently of lease renewal. Keep the resume timestamp in inbound metadata
-through dispatch and delivery. Check provider timestamps before admission or
-acknowledgements. A paused app retains its credentials and user associations.
+independently of lease renewal. An unreadable switch starts nothing. Keep the time a
+message was written in inbound metadata: the manager judges its answer by it, also
+when a poll saw the pause late. Check provider timestamps before admission or
+acknowledgements, and `_retired` before every part, file and reaction. A paused app
+retains its credentials and user associations. First keys and the switch commit
+together (`_new_keys_writer`); keys saved beside usable ones leave the switch alone.
 
 Slack snapshots outbound file bytes off the event loop and reuses them after a
 confirmed HTTP 429. Text and upload retries honor the bounded Retry-After

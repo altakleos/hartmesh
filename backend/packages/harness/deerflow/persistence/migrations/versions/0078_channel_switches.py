@@ -15,7 +15,7 @@ def upgrade() -> None:
             "channel_switches",
             sa.Column("provider", sa.String(64), primary_key=True),
             sa.Column("switched_on", sa.Boolean(), nullable=False),
-            sa.Column("actor", sa.String(255), nullable=False),
+            sa.Column("actor", sa.String(128), nullable=False),
             sa.Column("changed_at", sa.DateTime(timezone=True), nullable=False),
         )
 

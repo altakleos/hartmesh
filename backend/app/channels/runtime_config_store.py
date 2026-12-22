@@ -319,6 +319,14 @@ class SqlChannelRuntimeConfigStore:
             return (await asyncio.to_thread(self.versions)).get(provider)
         return await session.run_sync(self._repo.version_in_session, provider)
 
+    async def save_in_session(self, provider: str, config: dict[str, Any], session: AsyncSession) -> bool:
+        """Save credentials in the caller's transaction when both use the application database."""
+        if not self._repo.shares_database(session.sync_session):
+            return False
+        ciphertext = await asyncio.to_thread(self._encrypt, config)
+        await session.run_sync(self._repo.save_in_session, provider, config_ciphertext=ciphertext, disconnected=False, now=time.time())
+        return True
+
     async def disconnect_in_session(self, provider: str, session: AsyncSession) -> bool:
         """Write the tombstone alongside the revocation when both use the application database."""
         if not self._repo.shares_database(session.sync_session):

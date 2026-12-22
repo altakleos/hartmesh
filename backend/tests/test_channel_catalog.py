@@ -4,6 +4,8 @@ import json
 import os
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 import yaml
@@ -328,11 +330,20 @@ def test_switch_keeps_bindings_and_distinguishes_a_pause_from_deleted_keys(root,
             assert c.post(path + "/runtime-config", json=keys).status_code == 200
             assert row(c)["switched_on"]
             c.portal.call(bind)
-            assert switch(c, False).status_code == 200
+            repeated = switch(c, True)
+            assert repeated.status_code == 200 and repeated.json() == {"switched_on": True}
+            first = row(c)
+            assert first["switched_by"] == str(_user().id) and first["switched_at"]
+            with monkeypatch.context() as unreachable:
+                # Stored is switched off, whatever this instance manages to read back.
+                service = SimpleNamespace(refresh_switch=AsyncMock(side_effect=TimeoutError))
+                unreachable.setattr("app.channels.service.get_channel_service", lambda: service)
+                assert switch(c, False).status_code == 200
+                service.refresh_switch.assert_awaited_once_with("slack")
             paused = row(c)
             assert paused["configured"] and paused["enabled"] and not paused["switched_on"]
             assert paused["connected_count"] == 1 and not paused["connectable"] and not paused["running"]
-            assert paused["switched_by"] == _user().email and paused["switched_at"]
+            assert paused["switched_by"] == str(_user().id) and paused["switched_at"] > first["switched_at"]
             saved = c.post(path + "/runtime-config", json=keys)
             assert saved.status_code == 200
             assert not saved.json()["switched_on"]

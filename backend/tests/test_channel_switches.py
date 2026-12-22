@@ -68,6 +68,16 @@ async def test_pause_cancels_only_its_codes_and_advances_the_runtime_version(ses
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["slack", "telegram"])
+async def test_switching_on_what_is_on_already_names_nobody(sessions, provider):
+    assert await set_switch(sessions, provider, True, "admin") is None
+    assert await current(sessions) == {}
+    async with sessions() as db:
+        assert (await db.get(ChannelRuntimeConfigRow, "slack")).version == 2
+        assert provider in set(await db.scalars(select(ChannelOAuthStateRow.provider)))
+
+
+@pytest.mark.asyncio
 async def test_telegram_has_no_shared_key_requirement(sessions):
     for name in ("discord", "missing"):
         with pytest.raises(MissingConfiguration):

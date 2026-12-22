@@ -419,8 +419,6 @@ class WeComChannel(Channel):
         if msg.channel_name != self.name:
             return
 
-        if not self.accepts_reply(msg):
-            return
         await super()._on_outbound(msg)
         if msg.is_final:
             self._clear_ws_context(msg.thread_ts)
@@ -470,7 +468,7 @@ class WeComChannel(Channel):
                 path=str(attachment.actual_path),
                 size=attachment.size,
             )
-            if not media_id:
+            if not media_id or self._retired:
                 return False
 
             body = {media_type: {"media_id": media_id}, "msgtype": media_type}
@@ -573,7 +571,8 @@ class WeComChannel(Channel):
             return
 
         body = frame.get("body", {}) or {}
-        if not self.accepts_message(body.get("create_time") or body.get("createtime")):
+        sent = body.get("create_time") or body.get("createtime")
+        if not self.accepts_message(sent):
             return
         msg_id = body.get("msgid")
         if not msg_id:
@@ -626,6 +625,7 @@ class WeComChannel(Channel):
             thread_ts=msg_id,
             files=files or [],
             metadata=inbound_metadata,
+            sent=sent,
         )
         inbound.topic_id = user_id  # one thread per member in each conversation
 

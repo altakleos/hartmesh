@@ -1,3 +1,9 @@
+`0078_channel_switches` follows `0077_search_health`. It adds an empty table, one
+row per chat app an administrator switched: state, the account id (without a
+foreign key) and the time. No row means on, so there is no backfill. Any row
+blocks downgrade: an earlier release would start a paused app.
+Tests: `test_channel_switches.py`.
+
 `0076_search_keys` defaults to model keys. Search keys or history block downgrade.
 
 `0067_batch_item_retry_generation` follows `0066_brief_changed_at`. A nullable

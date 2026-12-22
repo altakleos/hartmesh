@@ -1927,10 +1927,20 @@ word beside its `detail`, except the administrator check of `admin/summary`.
 | `DELETE /api/telegram-bots/{link_id}` | Remove it |
 | `GET`, `PUT /api/telegram-bots/settings` | Read or change the caller's language, time zone, quiet hours, notifications and summary |
 | `GET /api/telegram-bots/admin/summary` | An administrator's counts |
+| `PUT /api/telegram-bots/admin/switch` | An administrator pauses or resumes Telegram for everybody |
+
+`PUT /api/telegram-bots/admin/switch` takes exactly `{"switched_on": true}` or
+`false` and answers with the same field. Anything else is a `400`. Switching on what
+is on already stores nothing. With `HARTMESH_TELEGRAM=off` it answers `409` with
+`telegram-off`, and so do the routes that add, connect or retry a bot or replace its
+token during a pause. `GET /api/telegram-bots` carries `switched_on`; only
+`admin/summary` adds `switched_by`, an account id, and `switched_at`, both absent
+until somebody switches. Disconnecting works during a pause and then answers
+`"connect": null`. A token replaced just before a pause answers without `connect`.
 
 `GET /api/features` carries `telegram`, null where the deployment has no such
-section, with `enabled`, `bots` (`ready` or `unavailable`), `reason`, `voice`
-(`available` or `unavailable`) and `voice_provider`.
+section, with `enabled`, `bots` (`ready` or `unavailable`), `reason` (`off` during a
+pause too), `voice` (`available` or `unavailable`) and `voice_provider`.
 
 ---
 
@@ -2189,6 +2199,22 @@ the holder applies it on its next renewal tick). With a SQLite or
 PostgreSQL database the values are stored encrypted with
 `DEER_FLOW_CREDENTIALS_KEY` and shared by every Gateway instance; without a
 usable key a save answers `503`. See `backend/docs/IM_CHANNEL_CONNECTIONS.md`.
+
+**Pausing a shared app.** `PUT /api/channels/{provider}/switch` is admin-only and
+takes exactly `{"switched_on": true}` or `false`; other types or fields are a `422`.
+It answers with the same field once the change is stored, waiting at most a few
+seconds for the app to close. Codes that wait for this app end; keys and accounts
+stay. An app without usable keys answers `409`. Telegram, an app this deployment
+does not offer or no longer offers, and a deployment without a chat app catalogue
+answer `404`. Switching on what is on already stores nothing.
+
+Each item of `GET /api/channels/providers` carries `switched_on`. Administrators
+also get `switched_by`, an account id, and `switched_at`, both null until somebody
+switches. While an app is off, `running` and `connectable` are false,
+`unavailable_reason` is null, and `POST /api/channels/{provider}/connect` answers
+`409`. Saving the first usable keys switches the app on in that administrator's
+name. Keys saved beside usable ones are checked and kept, and the switch stays as it
+was. Removing the keys forgets the switch.
 
 ---
 

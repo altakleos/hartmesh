@@ -29,6 +29,7 @@ from langgraph_sdk.errors import APIStatusError, ConflictError
 
 from app.channels import buzz_run_policy as _buzz_run_policy  # noqa: F401
 from app.channels import feishu_run_policy as _feishu_run_policy  # noqa: F401
+from app.channels.base import written_while_on
 from app.channels.capabilities import CHANNEL_CAPABILITIES
 from app.channels.commands import KNOWN_CHANNEL_COMMANDS
 from app.channels.connection_identity import fallback_store_channel, lookup_thread_id
@@ -2982,8 +2983,7 @@ class ChannelManager:
             await cleanup_inbound_files(msg.files)
 
     async def _dispatch_message(self, msg: InboundMessage) -> None:
-        state = self.app_switches.get(msg.channel_name)
-        if state and (not state.switched_on or msg.metadata.get("_channel_since") != state.changed_at.isoformat()):
+        if not written_while_on(msg, self.app_switches.get(msg.channel_name)):
             return
         try:
             execution = _capture_execution(msg)
