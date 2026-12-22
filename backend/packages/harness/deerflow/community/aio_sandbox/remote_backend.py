@@ -25,7 +25,7 @@ from pathlib import PurePosixPath
 
 import requests
 
-from deerflow.community.provider_credentials import REDACTION_MARKER, redact_secret
+from deerflow.community.provider_credentials import redact_secret
 from deerflow.config.paths import sandbox_data_thread_id
 from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH
 from deerflow.integrations.lark_cli import (
@@ -249,14 +249,9 @@ class RemoteSandboxBackend(SandboxBackend):
         """Error text with the configured key scrubbed out.
 
         Transport refusals quote the offending header value, and these
-        messages reach the error log and the model-visible tool result. The
-        quoted value is repr-escaped, so a key with interior control characters
-        appears in escaped form; scrub both spellings.
+        messages reach the error log and the model-visible tool result.
         """
-        text = redact_secret(exc, self._api_key)
-        if self._api_key:
-            text = text.replace(repr(self._api_key)[1:-1], REDACTION_MARKER)
-        return text
+        return redact_secret(exc, self._api_key)
 
     def _requires_shell_capacity_replacement(self, payload: dict[str, object]) -> bool:
         if self._required_shell_sessions == 0:

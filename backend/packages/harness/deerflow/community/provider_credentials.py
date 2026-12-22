@@ -116,10 +116,13 @@ def redact_secret(value: object, secret: str | None) -> str:
     Applied to error text, provider payloads and configured base URLs alike, so
     a key embedded in a URL or an exception message cannot reach a log. A
     ``None`` secret leaves the text untouched rather than raising.
+
+    A client that refuses a header quotes its value as a repr, so a key with a
+    line break inside appears escaped; both spellings are replaced.
     """
     text = str(value)
     if secret:
-        text = text.replace(secret, REDACTION_MARKER)
+        text = text.replace(secret, REDACTION_MARKER).replace(repr(secret)[1:-1], REDACTION_MARKER)
     return text
 
 

@@ -305,3 +305,35 @@ def _assert_no_person_reads_the_key(error: BaseException, monkeypatch, caplog, *
     shown.append(caplog.text)
 
     assert all(KEY not in text for text in shown)
+
+
+@pytest.mark.parametrize("quoted", [f"Illegal header value b'Bearer {KEY}\\n'", f"0, headers={{'x-api-key': '{KEY}'}}"])
+def test_a_tools_error_reaches_the_conversation_without_the_key(quoted: str) -> None:
+    from types import SimpleNamespace
+
+    from deerflow.agents.middlewares.tool_error_handling_middleware import ToolErrorHandlingMiddleware
+    from deerflow.sandbox.tools import _sanitize_error
+
+    address = "https://files.example.com/a/b"
+    error = RuntimeError(f"{quoted} at {address}")
+    message = ToolErrorHandlingMiddleware()._build_error_message(SimpleNamespace(tool_call={"name": "t", "id": "c"}), error)
+
+    for text in (message.content, _sanitize_error(error)):
+        assert KEY not in text
+        # The model needs the rest to act on, addresses included.
+        assert "RuntimeError" in text and "<redacted>" in text and address in text
+
+
+@pytest.mark.parametrize(
+    ("module", "provider"),
+    [("e2b_sandbox.e2b_sandbox_provider", "E2BSandboxProvider"), ("opensandbox.provider", "OpenSandboxProvider"), ("tenki.provider", "TenkiSandboxProvider")],
+)
+def test_a_sandbox_services_key_is_read_without_outer_white_space(module: str, provider: str, monkeypatch) -> None:
+    import importlib
+    from types import SimpleNamespace
+
+    loaded = importlib.import_module(f"deerflow.community.{module}")
+    cls = getattr(loaded, provider)
+    monkeypatch.setattr(loaded, "get_app_config", lambda: SimpleNamespace(sandbox=SimpleNamespace(api_key=f" {KEY}\n"), skills=SimpleNamespace(container_path="/mnt/skills")))
+
+    assert cls._load_config(object.__new__(cls))["api_key"] == KEY

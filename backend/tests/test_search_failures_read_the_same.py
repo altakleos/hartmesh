@@ -167,6 +167,27 @@ async def test_working_results_pass_unchanged(monkeypatch, row, tool):
     assert _content(message) == direct and direct != UNAVAILABLE_MESSAGES[tool]
 
 
+KEYED_CASES = [(row, tool) for row, tool in CASES if "api_key" in row.extra]
+
+
+@pytest.mark.parametrize("raw", ["SyntheticKey-1\r\n", " SyntheticKey-1 ", "SyntheticKey-1\nSyntheticKey-2"], ids=["line-break-after", "spaces-around", "line-break-inside"])
+@pytest.mark.parametrize(("row", "tool"), KEYED_CASES, ids=[f"{row.provider}-{tool}" for row, tool in KEYED_CASES])
+async def test_a_key_no_client_would_send_is_read_by_nobody(monkeypatch, caplog, row, tool, raw):
+    """White space around a key is not sent; a key broken inside is refused by the client, whose error quotes it."""
+    caplog.set_level(logging.DEBUG)
+    # As written by the Gateway: its handlers carry this filter.
+    caplog.handler.addFilter(UrlRedactionFilter())
+    async with SearchStandIn() as standin:
+        guarded = _install(monkeypatch, row, tool, standin.base, api_key=raw)
+        standin.answer = Answer(200, row.results(tool))
+        message, events = await _call(guarded, row, tool)
+        assert bool(standin.requests) is (raw.strip() == "SyntheticKey-1")
+    if raw.strip() != "SyntheticKey-1":
+        assert _content(message) == UNAVAILABLE_MESSAGES[tool]
+    for text in (message.model_dump_json(), json.dumps(events, default=str), _text_of(caplog.records)):
+        assert "SyntheticKey" not in text
+
+
 def _threads_in(provider: str) -> list[str]:
     marker = f"deerflow/community/{provider}/"
     busy = []

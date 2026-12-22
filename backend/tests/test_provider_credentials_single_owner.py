@@ -170,6 +170,38 @@ def test_redact_secret_stringifies_non_strings() -> None:
     assert owner.redact_secret(ValueError(f"boom {PROVIDER_KEY}"), PROVIDER_KEY) == f"boom {owner.REDACTION_MARKER}"
 
 
+def test_redact_secret_replaces_a_key_quoted_with_its_line_break_escaped() -> None:
+    """A client that refuses a key broken inside quotes it as a repr."""
+    key = f"{PROVIDER_KEY}\nsecond-half"
+    assert owner.redact_secret(ValueError(f"Illegal header value {key.encode()!r}"), key) == f"Illegal header value b'{owner.REDACTION_MARKER}'"
+
+
+@pytest.mark.parametrize("provider", sorted(PROVIDER_FACES))
+def test_a_key_broken_inside_is_not_in_the_retrieval_error(provider: str) -> None:
+    import asyncio
+
+    client = PROVIDER_FACES[provider]["client"](base_url="http://127.0.0.1:9", api_key=f"{PROVIDER_KEY}\nsecond-half", timeout=1, transport=_refusing_transport())
+    with pytest.raises(Exception) as caught:
+        asyncio.run(client._request("GET", "/x"))
+    assert "Illegal header value" in str(caught.value)
+    assert PROVIDER_KEY not in str(caught.value) and "second-half" not in str(caught.value)
+
+
+def _refusing_transport():
+    """h11's own check of the headers, with nothing sent."""
+    import h11
+    import httpx
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        try:
+            h11.Request(method="GET", target="/", headers=request.headers.raw)
+        except h11.LocalProtocolError as error:
+            raise httpx.LocalProtocolError(str(error)) from None
+        raise AssertionError("the header was accepted")
+
+    return httpx.MockTransport(refuse)
+
+
 def test_marker_and_message_are_the_contract_strings() -> None:
     assert owner.REDACTION_MARKER == "[REDACTED]"
     assert owner.URL_USERINFO_ERROR == "base_url must not contain username or password information"

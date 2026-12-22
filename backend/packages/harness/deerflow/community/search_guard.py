@@ -33,6 +33,7 @@ from langgraph.errors import GraphBubbleUp
 from langgraph.types import Command
 
 from deerflow.config.tool_config import GUARDED_TOOLS, timeout_problem
+from deerflow.logging_config import redact_header_values
 
 logger = logging.getLogger(__name__)
 
@@ -214,6 +215,13 @@ def _is_fetch_reply(reply: object) -> bool:
     return isinstance(reply, Command) or (isinstance(reply, str) and bool(reply.strip()))
 
 
+def _without_header_values(reply: Any) -> Any:
+    """A fetch answers a failure as ``Error: ...``, often with its client's own text, which can quote the key it sent."""
+    if isinstance(reply, tuple):
+        return (_without_header_values(reply[0]), *reply[1:])
+    return redact_header_values(reply) if isinstance(reply, str) and reply.startswith("Error: ") else reply
+
+
 def guard_search_tool(tool: BaseTool, use: str, extra: dict[str, Any] | None, *, on_failure: Callable[[str, int | str | None], None] | None = None) -> BaseTool:
     """Return a copy of ``tool`` held to the rules above. The original is left as it is."""
     from deerflow.tools.sync import make_sync_tool_wrapper
@@ -276,6 +284,6 @@ def guard_search_tool(tool: BaseTool, use: str, extra: dict[str, Any] | None, *,
             raise failed("error", type(e).__name__) from None
         if not recognised(reply):
             raise failed("unreadable")
-        return reply
+        return _without_header_values(reply)
 
     return tool.model_copy(update={"handle_tool_error": unavailable, "coroutine": guarded, "func": make_sync_tool_wrapper(guarded, name, logged_errors=(ToolException,))})

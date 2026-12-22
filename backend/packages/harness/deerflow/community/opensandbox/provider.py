@@ -32,6 +32,7 @@ from deerflow.sandbox.identity import derive_sandbox_scope_token
 from deerflow.sandbox.sandbox import Sandbox, _validate_extra_env
 from deerflow.sandbox.sandbox_provider import SandboxProvider
 
+from ..provider_credentials import resolve_api_key
 from ..warm_pool_lifecycle import WarmPoolLifecycleMixin
 from .sandbox import _MAX_DOWNLOAD_SIZE, OpenSandboxSandbox, execution_stdout, format_execution
 
@@ -162,7 +163,7 @@ class OpenSandboxProvider(WarmPoolLifecycleMixin[OpenSandboxSandbox], SandboxPro
                 resources[key.strip()] = quantity
             return resources or None
 
-        api_key = option("api_key")
+        api_key = resolve_api_key(option("api_key"))
         domain = option("domain")
         protocol = option("protocol") or "http"
         effective_domain = domain or os.environ.get("OPEN_SANDBOX_DOMAIN")

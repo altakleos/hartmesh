@@ -239,6 +239,71 @@ async def test_fastcrw_without_its_own_key_never_sends_the_firecrawl_key(configu
     assert firecrawl_key not in caplog.text
 
 
+class _SyncLoopbackTransport(httpx.HTTPTransport):
+    def __init__(self, base_url: str) -> None:
+        super().__init__()
+        self._base = httpx.URL(base_url)
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        request.url = request.url.copy_with(scheme=self._base.scheme, host=self._base.host, port=self._base.port)
+        return super().handle_request(request)
+
+
+# provider, tool, the variable its key is read from; crawl4ai reads its entry only
+GUARDED_CASES = [
+    ("crawl4ai", "web_fetch", None),
+    ("deepseek", "web_search", "DEEPSEEK_API_KEY"),
+    ("infoquest", "image_search", "INFOQUEST_API_KEY"),
+    ("infoquest", "web_fetch", "INFOQUEST_API_KEY"),
+    ("infoquest", "web_search", "INFOQUEST_API_KEY"),
+    ("jina_ai", "web_fetch", "JINA_API_KEY"),
+    ("sofya", "web_fetch", "SOFYA_API_KEY"),
+    ("sofya", "web_search", "SOFYA_API_KEY"),
+    ("specstream", "web_fetch", "SPECSTREAM_API_KEY"),
+    ("specstream", "web_search", "SPECSTREAM_API_KEY"),
+    ("unbrowse", "web_fetch", "UNBROWSE_API_KEY"),
+    ("webz", "web_search", "WEBZ_API_KEY"),
+    ("youcom", "web_search", "YDC_API_KEY"),
+]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("raw", [RAW_KEY, f" {KEY} ", f"{KEY}\nsecond-half"], ids=["line-break-after", "spaces-around", "line-break-inside"])
+@pytest.mark.parametrize(("provider", "tool_name", "env_name"), GUARDED_CASES, ids=[f"{case[0]}-{case[1]}" for case in GUARDED_CASES])
+async def test_no_tool_message_holds_a_key(provider, tool_name, env_name, raw, request, monkeypatch, caplog):
+    """A key broken inside is still refused by the client; its error, which quotes the key, is not passed on."""
+    import importlib
+
+    from deerflow.community.search_guard import guard_search_tool
+    from deerflow.config.pii_redaction_config import PiiRedactionConfig
+    from deerflow.logging_config import UrlRedactionFilter
+
+    # Imported before the client is replaced: a tool may name its class in annotations.
+    tools = importlib.import_module(f"deerflow.community.{provider}.tools")
+    loopback_httpx = request.getfixturevalue("loopback_httpx")
+    original = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda *args, **kwargs: original(*args, transport=_SyncLoopbackTransport(loopback_httpx.url), **kwargs))
+    entry = {"base_url": loopback_httpx.url, "network_isolation_confirmed": True, "token": raw} if env_name is None else {}
+    config = _app_config(entry)
+    config.pii_redaction = PiiRedactionConfig()
+    monkeypatch.setattr(tools, "get_app_config", lambda: config)
+    if hasattr(tools, "validate_public_http_url"):
+        monkeypatch.setattr(tools, "validate_public_http_url", lambda url, **kwargs: None)
+    if env_name is not None:
+        monkeypatch.setenv(env_name, raw)
+    caplog.set_level(logging.DEBUG)
+    # As written by the Gateway: its handlers carry this filter.
+    caplog.handler.addFilter(UrlRedactionFilter())
+    tool = guard_search_tool(getattr(tools, f"{tool_name}_tool"), f"deerflow.community.{provider}.tools:{tool_name}_tool", {})
+    args = {"url": "https://example.com"} if tool_name == "web_fetch" else {"query": "q"}
+
+    message = await tool.ainvoke({"type": "tool_call", "name": tool_name, "id": "call-1", "args": args})
+
+    assert bool(loopback_httpx.recorder.headers) is (raw.strip() == KEY), message.content
+    for text in (message.model_dump_json(), caplog.text):
+        assert KEY not in text and "second-half" not in text
+
+
 BLANK_ENV_CASES = [
     ("tavily", "TAVILY_API_KEY", _tavily),
     ("exa", "EXA_API_KEY", _exa),

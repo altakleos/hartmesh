@@ -420,6 +420,18 @@ def _redact_credential_header_values(text: str) -> str:
     return "".join(parts) + text[last:]
 
 
+def _redact_header_values(text: str) -> str:
+    return _redact_credential_header_values(_redact_refused_header_values(text))
+
+
+def redact_header_values(text: str) -> str:
+    """Blank credential headers' values in ``text`` and keep its addresses, for an error the model acts on. Never raises."""
+    try:
+        return _redact_header_values(text)
+    except Exception:
+        return "<withheld: header redaction failed>"
+
+
 # The two scheme-bearing patterns start with a character class, so re.sub
 # retries the match at every position of a long token — a letter run with no
 # ``://`` makes each attempt walk to the end of the run, which is quadratic
@@ -553,8 +565,7 @@ class UrlRedactionFilter(logging.Filter):
             # marker branch covers the exception text, whose last line repeats
             # that block outside the warning's prefix.
             redacted = _redact_credential_headers(redacted)
-        redacted = _redact_refused_header_values(redacted)
-        redacted = _redact_credential_header_values(redacted)
+        redacted = _redact_header_values(redacted)
         redacted = _redact_scheme_bearing(_URLLIB3_REQUEST_LINE_RE, _redact_request_line, redacted)
         redacted = _redact_increment_retry(redacted)
         redacted = _URLLIB3_RETRY_TARGET_RE.sub(_redact_retry_target, redacted)
