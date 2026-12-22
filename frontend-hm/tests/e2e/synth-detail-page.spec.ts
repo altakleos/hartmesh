@@ -155,7 +155,36 @@ for (const [locale, names] of [
   ["en-US", ["Settings", "Assignments"]],
   ["zh-CN", ["设置", "任务"]],
 ] as const) {
-  test(`${locale}: the way back is whole at 320px with text twice as large @phone`, async ({
+  test(`${locale}: the way back is whole at 320px and 390px with text twice as large @phone`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await context.addCookies([
+      { name: "locale", value: locale, url: baseURL! },
+    ]);
+    const state = await setupAgents(page);
+    state.work = [assignment()];
+    for (const [width, name, address] of [
+      [320, names[0], `${detail}&tab=settings&section=brief`],
+      [320, names[1], `${detail}&tab=work&work=${WORK_ID}`],
+      [390, names[0], `${detail}&tab=settings&section=brief`],
+      [390, names[1], `${detail}&tab=work&work=${WORK_ID}`],
+    ] as const) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(address);
+      await page.addStyleTag({ content: "html{font-size:200%!important}" });
+      const back = page.locator("header").getByRole("link", { name });
+      await expectSeenWhole(back.locator("span"));
+      // The menu button leaves its focus ring, 3px wide, room at the edge.
+      const menu = page.locator('header [data-sidebar="trigger"]');
+      expect((await menu.boundingBox())!.x).toBeGreaterThanOrEqual(3);
+    }
+  });
+}
+
+for (const locale of ["en-US", "zh-CN"]) {
+  test(`${locale}: no page of a synth is wider than a 320px window with text twice as large @phone`, async ({
     page,
     context,
     baseURL,
@@ -164,16 +193,34 @@ for (const [locale, names] of [
     await context.addCookies([
       { name: "locale", value: locale, url: baseURL! },
     ]);
-    const state = await setupAgents(page);
+    const state = await setupAgents(page, {
+      instance: agent({ name: longName, sharing: "shared" }),
+    });
     state.work = [assignment()];
-    for (const [name, address] of [
-      [names[0], `${detail}&tab=settings&section=brief`],
-      [names[1], `${detail}&tab=work&work=${WORK_ID}`],
+    await page.route(
+      new RegExp(`/api/agent-instances/${AGENT_ID}/(my-)?connections$`),
+      (route) => route.fulfill({ json: { connections: [] } }),
+    );
+    const content = page.locator("[data-synth-detail-scroll]");
+    // Each address with what shows that its content has arrived.
+    for (const [address, arrived] of [
+      ["", "#synth-page-name"],
+      ["&tab=work", "h2"],
+      [`&tab=work&work=${WORK_ID}`, "h1"],
+      ["&tab=work&assignment=new", 'button[type="submit"]'],
+      ["&tab=settings&section=memory", '[role="switch"]'],
     ] as const) {
-      await page.goto(address);
+      await page.goto(detail + address);
       await page.addStyleTag({ content: "html{font-size:200%!important}" });
-      const back = page.locator("header").getByRole("link", { name });
-      await expectSeenWhole(back.locator("span"));
+      await expect(
+        content.locator(arrived).filter({ visible: true }).first(),
+      ).toBeVisible();
+      await expect
+        .poll(
+          () => content.evaluate((box) => box.scrollWidth - box.clientWidth),
+          { message: address },
+        )
+        .toBeLessThanOrEqual(0);
     }
   });
 }

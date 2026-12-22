@@ -76,8 +76,10 @@ function MemorySwitch({
     applied.body.generation >= instance.generation;
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between gap-3">
-        <label htmlFor={id}>{copy.memorySwitch(instance.name)}</label>
+      <div className="flex items-center justify-between gap-3 @max-[13rem]:flex-wrap">
+        <label htmlFor={id} className="min-w-0 wrap-anywhere">
+          {copy.memorySwitch(instance.name)}
+        </label>
         <Switch
           id={id}
           checked={instance.memory_enabled === true}

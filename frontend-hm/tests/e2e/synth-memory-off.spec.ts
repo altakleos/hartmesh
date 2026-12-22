@@ -59,9 +59,6 @@ for (const [width, height, text] of [
     ) => {
       // The phone projects select the smoke tag too.
       test.skip(width === 1280 && !!test.info().project.use.isMobile);
-      // Known fault: here "New conversation" does not wrap and widens the
-      // settings page past the window, so its sentences run off the side.
-      test.fail(width === 320 && locale === "en-US");
       await page.setViewportSize({ width, height });
       await context.addCookies([
         { name: "locale", value: locale, url: baseURL! },

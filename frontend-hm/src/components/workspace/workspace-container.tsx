@@ -74,10 +74,10 @@ export function WorkspaceHeader({
       )}
       {...props}
     >
-      {/* Under 12rem, a small phone with large text, a way back gets the
+      {/* Under 13rem, a phone with large text, a way back gets the
           padding's room and wraps before it is cut. */}
       <div className="@container w-full min-w-0">
-        <div className="flex min-w-0 items-center gap-2 px-2 sm:px-4 @max-[12rem]:gap-0 @max-[12rem]:px-0 @max-[12rem]:*:gap-0 @max-[12rem]:*:px-0! @max-[12rem]:[&_.truncate]:wrap-anywhere @max-[12rem]:[&_.truncate]:whitespace-normal">
+        <div className="flex min-w-0 items-center gap-2 px-2 sm:px-4 @max-[13rem]:gap-0 @max-[13rem]:px-0.5 @max-[13rem]:*:gap-0 @max-[13rem]:*:px-0! @max-[13rem]:[&_.truncate]:wrap-anywhere @max-[13rem]:[&_.truncate]:whitespace-normal">
           <SidebarTrigger />
           {backLink ??
             (title ? (
