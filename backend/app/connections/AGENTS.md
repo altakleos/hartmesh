@@ -11,6 +11,10 @@ values and expired sign-ins after migrations. Compute attention for the caller:
 each faulty service once, by name, and only what that person can repair.
 New company address definitions reserve catalogue IDs and the `my_` prefix.
 
+The provider's app (`shared`, `sign_in_service.py`) stays closed by
+`PROVIDER_APPS_READY`. `tests/test_provider_app_as_before.py` compares whole
+recorded answers: only the operator may read more.
+
 The public GET callback resolves the session cookie and redirects with a return
 marker. The signed-in person reads the recorded outcome through the private
 connection list. Registration, exchange and cancellation use the restricted

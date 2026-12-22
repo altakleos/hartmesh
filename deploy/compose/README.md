@@ -105,6 +105,7 @@ get explicit `environment:` entries and never see a provider key.
 | `HARTMESH_MODELS_FILE` | The path of the operator's own model file, read by `gateway/render_config.py` at every Gateway start. Version 2 overlays the shared list. An unversioned file replaces it. With neither file the bundle supplies the models. See Operator-managed models. |
 | `HARTMESH_PROVIDER_KEYS_SECRET` | The wrapping key for provider keys an administrator sets in the product and for the tokens of Telegram bots people connect, at least 32 characters (`openssl rand -base64 32`). Absent -- which is what every existing tenant `.env` is -- nothing changes and the product refuses to store a key, saying why, and no Telegram bot can be added or polled (§ "Telegram bots"). Best supplied from the environment of the `docker compose` command rather than this file, which shares a disk with the database it protects (§ "Provider keys in the product"). |
 | `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS` | Only while rotating that key: the old value, so keys wrapped under it are read and rewrapped under the new one at the next start (§ "Provider keys in the product"). |
+| `HARTMESH_SIGN_IN_SERVICE_ID`, `HARTMESH_SIGN_IN_SERVICE_SECRET` | How this installation identifies itself to the provider's sign-in service: each one line of printable ASCII without spaces, the ID without a colon. Read and reported only: this release offers no app of the provider yet (§ "The provider's apps"). Absent, nothing changes. |
 | `HARTMESH_PRIVATE_ENDPOINTS` | Private endpoints that an MCP connection or a custom model made in the product may use although they are not public: exact `host:port` pairs separated by commas, for example `mcp.internal.example:8443,10.0.4.7:9000`. No wildcard, and the port is always written. Absent -- which is what every existing tenant `.env` is -- none. An entry that is not a `host:port` pair is ignored and logged; it allows nothing and never stops a start. Read at Gateway start (§ "MCP connections"). |
 | `HARTMESH_BATCHES` | `off` (default) or `on`. Enables personal background batches and large jobs in agent conversations. [Limits and pre-disable procedure](#large-jobs-in-conversations). |
 | `HARTMESH_AGENT_CONNECTIONS` | Bundles with this switch accept `on` (default) or `off`. It controls all service connection calls by synths. [Operation and rollback](#agent-connection-grants). |
@@ -144,8 +145,8 @@ they reach the Gateway through `env_file` and are read inside the container by
 rather than a hole in the rendered Compose document.
 The resolver source and its Gateway environment value share the same
 interpolation, so validation reads the file Docker will bind into the sandbox.
-`HARTMESH_PROVIDER_KEYS_SECRET` and its `_PREVIOUS` are interpolated by
-`compose.yaml` with an empty default and reach only the Gateway, so they may
+`HARTMESH_PROVIDER_KEYS_SECRET`, its `_PREVIOUS` and the two
+`HARTMESH_SIGN_IN_SERVICE_*` keys are interpolated by `compose.yaml` with an empty default and reach only the Gateway, so they may
 come from the environment of the `docker compose` command itself: the shell's
 value wins over the `--env-file` one, and absent from both they are simply
 unset.
@@ -4955,10 +4956,10 @@ fictional services on `example.com`.
 
 | File | Contents |
 | --- | --- |
-| `pack.json` | Format 2 and optional revision label |
+| `pack.json` | Format 2, optional revision label and optional `sign_in_service` |
 | `connections/connections.json` | Ordered categories in the format 1 index |
 | `connections/services/<id>.json` | One service's connection settings, optional display information and optional `omitted` rule |
-| `connections/clients/<key>.json` | Optional vendor label, setup guide, disconnect notes, `blocked` rule and `approvals_address` for a client registration |
+| `connections/clients/<key>.json` | Optional vendor label, setup guide, disconnect notes, `blocked` rule, `approvals_address` and `shared` for a client registration |
 | `connections/pictures/<name>.png` or `.jpg` | Optional picture used by a service |
 | `themes/themes.json` | Optional ordered categories and default theme |
 | `themes/<id>/theme.json` | English and Chinese names, drawing settings, dark palette and optional light palette |
@@ -4986,6 +4987,33 @@ at startup also fails the offline check.
 The pack holds connection definitions. Store client IDs and secrets through
 the existing Connections setup or `cn set-client`. Use stable service IDs,
 client keys and key-field names when editing the catalogue.
+
+#### The provider's apps
+
+A provider may have one app of its own at a vendor and a sign-in service for
+it. This release reads and checks what belongs to that. It does not offer the
+app yet, and nobody but the operator sees anything of it. Earlier releases
+report the two additions to the pack as unknown fields and ignore them.
+
+- `sign_in_service` in `pack.json`: `{"address": "https://sign-in.example.test"}`,
+  an HTTPS address with a lower-case host name and no path.
+- `shared` in a client file, for a client set up by hand: `verified` (the test
+  day, or null), and optionally `trouble` (help for administrators, `en` and `zh`) and
+  `work_account_claim` (present in a work account's `id_token` only; every
+  service of the client must then ask for `openid`). One bad value is one
+  problem line, and only the provider's app is left out.
+- `HARTMESH_SIGN_IN_SERVICE_ID` and `HARTMESH_SIGN_IN_SERVICE_SECRET`.
+
+Where any of these is there, the start log, and `sign_in_service.lines` in
+`cn status` and `cn pack`, say which are set, `missing` or `unreadable`:
+
+```
+sign-in service: address https://sign-in.example.test, ID set, secret missing
+sample-suite: the pack has the provider's app (tested 2026-12-01); this release does not offer it
+```
+
+The ID and the secret themselves are never printed. The renderer's summary
+adds `sign-in service ID set, secret missing` when one of them is set.
 
 #### What a service leaves out and blocks
 

@@ -152,6 +152,10 @@ services:
       # product (README: "Provider keys in the product").
       HARTMESH_PROVIDER_KEYS_SECRET: ${HARTMESH_PROVIDER_KEYS_SECRET:-}
       HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS: ${HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS:-}
+      # How this installation identifies itself to the provider's sign-in service, on
+      # the same terms; absent, no app of the provider can be offered.
+      HARTMESH_SIGN_IN_SERVICE_ID: ${HARTMESH_SIGN_IN_SERVICE_ID:-}
+      HARTMESH_SIGN_IN_SERVICE_SECRET: ${HARTMESH_SIGN_IN_SERVICE_SECRET:-}
       # Seeded once from extensions_config.json; the Gateway edits it at runtime.
       DEER_FLOW_EXTENSIONS_CONFIG_PATH: ${HARTMESH_DATA_DIR}/home/extensions_config.json
       DEER_FLOW_TENANT_ID: ${HARTMESH_TENANT:?HARTMESH_TENANT is a required .env key}

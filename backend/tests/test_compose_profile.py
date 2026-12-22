@@ -85,7 +85,7 @@ OPTIONAL_KEYS = {"HARTMESH_APP_SUBNET", "HARTMESH_SANDBOX_RESOLV_CONF"}
 # Optional secrets compose.yaml interpolates with an empty default, so they can
 # come from the environment of the `docker compose` command and stay off the
 # data disk the .env lives on (README: "Provider keys in the product").
-COMMAND_ENVIRONMENT_KEYS = {"HARTMESH_PROVIDER_KEYS_SECRET", "HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS"}
+COMMAND_ENVIRONMENT_KEYS = {"HARTMESH_PROVIDER_KEYS_SECRET", "HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS", "HARTMESH_SIGN_IN_SERVICE_ID", "HARTMESH_SIGN_IN_SERVICE_SECRET"}
 # An optional list compose.yaml interpolates with an empty default and hands to
 # the Gateway under the name it reads; absent means no entry (README: "MCP
 # connections"). See tests/test_compose_tenant_written_endpoints.py.
@@ -2107,6 +2107,33 @@ def test_connections_use_the_public_host_and_an_explicit_verification_setting(re
     assert "not set" in render_config.connection_summary(document, env)
     summary = render_config.connection_summary(document, {**env, "HARTMESH_PROVIDER_KEYS_SECRET": "a" * 32})
     assert summary == ("connections=on; " if expected else "connections=on, no sign-in (HARTMESH_PUBLIC_HOST is not a public host name); ")
+
+
+@pytest.mark.parametrize(
+    ("client_id", "secret", "expected"),
+    [("", " ", ""), ("fictional-id", "", "sign-in service ID set, secret missing; "), ("", "fictional-secret", "sign-in service ID missing, secret set; "), ("fictional-id", "fictional-secret", "sign-in service ID set, secret set; ")],
+)
+def test_the_summary_says_which_sign_in_service_settings_are_there(render_config, client_id, secret, expected):
+    """An installation without them starts with the line it had before, and no value is printed or written."""
+    env = {**_base_environ(), "HARTMESH_SIGN_IN_SERVICE_ID": client_id, "HARTMESH_SIGN_IN_SERVICE_SECRET": secret}
+    assert render_config.sign_in_service_summary(env) == expected
+    document, _ = render_config.render(yaml.safe_load(TEMPLATE.read_text(encoding="utf-8")), (), env)
+    assert "fictional-" not in json.dumps(document, default=str)
+
+
+def test_the_start_line_is_as_before_without_a_sign_in_service(render_config, tmp_path, monkeypatch, capsys):
+    """Two settings add one part to the line; every other part keeps its words and its spaces."""
+    for name, value in _base_environ().items():
+        monkeypatch.setenv(name, value)
+    args = ["--template", str(TEMPLATE), "--catalog", str(CATALOG), "--output", str(tmp_path / "config.yaml")]
+    assert render_config.main(args) == 0
+    before = capsys.readouterr().out
+    assert re.search(r"; sign-in=\S+ \([^)]*\); provider keys found: [^;]+; sandbox ready_timeout=", before)
+    assert "sign-in service" not in before
+    monkeypatch.setenv("HARTMESH_SIGN_IN_SERVICE_ID", "fictional-id")
+    monkeypatch.setenv("HARTMESH_SIGN_IN_SERVICE_SECRET", "fictional-secret")
+    assert render_config.main(args) == 0
+    assert capsys.readouterr().out.replace("sign-in service ID set, secret set; ", "", 1) == before
 
 
 def test_connections_refuse_template_overrides_and_invalid_verification_values(render_config):

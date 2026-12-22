@@ -716,6 +716,13 @@ def connection_summary(document: Mapping[str, Any], environ: Mapping[str, str]) 
     return "connections=on; "
 
 
+def sign_in_service_summary(environ: Mapping[str, str]) -> str:
+    """Which of the two settings are there, never a value; nothing without either."""
+    names = {"ID": "HARTMESH_SIGN_IN_SERVICE_ID", "secret": "HARTMESH_SIGN_IN_SERVICE_SECRET"}
+    states = {label: "set" if environ.get(name, "").strip() else "missing" for label, name in names.items()}
+    return f"sign-in service ID {states['ID']}, secret {states['secret']}; " if "set" in states.values() else ""
+
+
 def telegram_summary(document: Mapping[str, Any], environ: Mapping[str, str]) -> str:
     if not document.get("telegram_bots", {}).get("enabled", False):
         return "telegram=off; "
@@ -1355,7 +1362,7 @@ def main(argv: list[str] | None = None) -> int:
         sign_in_line += f" (registration {select_local_registration(os.environ)})"
     summary = (
         f"models from {source}; egress={select_egress(os.environ)}; {storage_summary(document)}{telegram_summary(document, os.environ)}"
-        f"{connection_summary(document, os.environ)}{sign_in_line}; provider keys found: {providers}; "
+        f"{connection_summary(document, os.environ)}{sign_in_service_summary(os.environ)}{sign_in_line}; provider keys found: {providers}; "
         f"sandbox ready_timeout={budget}s, capacity_wait_timeout={slot_wait}s; {bundle_line}; {pack_line}"
     )
     if args.check:

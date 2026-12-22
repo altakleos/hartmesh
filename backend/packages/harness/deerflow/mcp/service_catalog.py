@@ -119,7 +119,22 @@ class ServiceBlockRule(_Model):
     admin: LocalizedText
 
 
+# Signing in with the provider's app is built in parts, and no setting opens it
+# before the last one. The pack is read and checked, and the operator told.
+PROVIDER_APPS_READY = False
+
+
+class SharedApp(_Model):
+    """The provider's own app at a vendor, used through the provider's sign-in service."""
+
+    verified: str | None = None
+    trouble: LocalizedText | None = None
+    # Present in a work account's ``id_token`` only.
+    work_account_claim: str | None = None
+
+
 class ServiceClientDisplay(_Model):
+    shared: SharedApp | None = None
     vendor: str | None = None
     guide: SetupGuide | None = None
     disconnect_note: dict[str, LocalizedText] = Field(default_factory=dict)
@@ -246,6 +261,8 @@ class ServiceCatalog:
         self._valid = {entry.id: entry for entry in valid}
         self._offered = {key: entry for key, entry in self._valid.items() if entry.verified or verification}
         self.invalid_ids = invalid_ids
+        self.verification = verification
+        self.sign_in_address: str | None = None
         self.report = PackReport(None)
         self.categories: tuple[ServiceCategory, ...] = ()
         self._clients: dict[str, ServiceClientDisplay] = {}
@@ -260,6 +277,10 @@ class ServiceCatalog:
 
     def client_display(self, client_key: str) -> ServiceClientDisplay:
         return self._clients.get(client_key, ServiceClientDisplay()).model_copy(deep=True)
+
+    def shared_apps(self) -> dict[str, SharedApp]:
+        """The provider's apps the pack holds, by client key, offered or not."""
+        return {key: client.shared for key, client in sorted(self._clients.items()) if client.shared is not None}
 
     @property
     def catalogue_state(self) -> str:
