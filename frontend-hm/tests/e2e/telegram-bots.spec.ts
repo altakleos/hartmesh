@@ -1040,15 +1040,16 @@ test.describe("Telegram bots", () => {
   test("administrator sees counts and no username", async ({ page }) => {
     await mockTelegram(page, { bots: [bot()] });
     await page.goto(DEEP_LINK);
+    // The person's own page shows the username, and no numbers of the company.
+    await expect(page.getByText("@fixture_bot")).toBeVisible();
     const counts = page.getByText(
-      strings.admin.counts({
-        bots: 3,
-        people: 2,
-        polling: 2,
-        failing: 1,
-        held: 0,
-      }),
+      "3 bots for 2 people: 2 working, 1 needs its owner's attention.",
     );
+    await expect(counts).toHaveCount(0);
+    await page
+      .getByRole("button", { name: /Apps for the company.*1 of 1 switched on/ })
+      .click();
+    await page.getByRole("button", { name: "Details: Telegram" }).click();
     await expect(counts).toBeVisible();
     await expect(
       page.getByText(strings.admin.limits({ perPerson: 10, limit: 100 })),
@@ -1056,8 +1057,7 @@ test.describe("Telegram bots", () => {
     await expect(
       page.getByText(/one of the AI services already used here/),
     ).toBeVisible();
-    // The person's own row shows the username; the block around the counts must not.
-    await expect(page.getByText("@fixture_bot")).toBeVisible();
+    await expect(page.getByText("@fixture_bot")).toHaveCount(0);
     await expect(counts.locator("..")).not.toContainText("@");
   });
 

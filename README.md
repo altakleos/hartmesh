@@ -2514,9 +2514,11 @@ own accounts. Copy the message into a direct chat with the bot. Keep the
 browser tab so you can return to the same code. Use only a code you made
 yourself. A disconnect leaves your earlier conversations in Chats.
 
-Administrators manage shared keys under **Apps for the company**. Turning
-an app off there deletes its keys and disconnects everyone. Removing it
-from the operator's list instead preserves the settings and connections.
+Administrators see every chat app under **Apps for the company**, Telegram
+first, and switch each one on or off for everybody. Switching an app off asks
+first and keeps its keys, accounts and chats. **Change setup** holds the keys;
+removing them there disconnects everyone. Removing an app from the operator's
+list instead preserves the settings and connections.
 Upgrade all Gateways together
 and refresh Settings before managing channels. See the
 [connection and upgrade guide](backend/docs/IM_CHANNEL_CONNECTIONS.md#connect-flow).

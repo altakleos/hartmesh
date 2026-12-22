@@ -68,6 +68,24 @@ async function prepare(
       },
     }),
   );
+  await page.route("**/api/telegram-bots/admin/summary", (r) =>
+    r.fulfill({
+      status: state.admin ? 200 : 403,
+      json: {
+        switched_on: true,
+        enabled: true,
+        reason: null,
+        bots: 1,
+        people: 1,
+        polling: 1,
+        failing: 0,
+        held: 0,
+        limits: { per_person: 10, deployment: 100 },
+        voice: "unavailable",
+        voice_provider: null,
+      },
+    }),
+  );
   await page.route("**/api/channels/providers", (r) =>
     r.fulfill({ json: { enabled: true, providers: [p] } }),
   );
@@ -264,8 +282,10 @@ for (const zh of [false, true]) {
     await expect(
       page.getByText(zh ? "尚未测试" : "Not tested yet", { exact: true }),
     ).toBeVisible();
-    await pressControl(page, button(/^Slack/));
-    await pressControl(page, button(zh ? "更改密钥" : "Change keys"));
+    await pressControl(
+      page,
+      button(zh ? "更改设置：Slack" : "Change setup: Slack"),
+    );
     const input = page.getByLabel(zh ? "机器人令牌" : "Bot token");
     await expect(input).toHaveValue("");
     await input.fill("sample-value");
@@ -283,7 +303,7 @@ for (const zh of [false, true]) {
       await wait;
       return r.fulfill({ status: 400, json: {} });
     });
-    await pressControl(page, button(zh ? "保存并启动" : "Save and start"));
+    await pressControl(page, button(zh ? "保存" : "Save"));
     await expect(input).toHaveAttribute("readonly", "");
     await page.keyboard.press("Escape");
     await expect(input).toBeVisible();
@@ -301,8 +321,8 @@ for (const zh of [false, true]) {
       (r) => r.fulfill({ status: 424, json: {} }),
       { times: 1 },
     );
-    await pressControl(page, button(zh ? "保存并启动" : "Save and start"));
-    await expect(page.getByRole("alert")).toContainText(
+    await pressControl(page, button(zh ? "保存" : "Save"));
+    await expect(page.getByRole("alert").last()).toContainText(
       zh
         ? "无法连接 Slack，密钥未保存。请重试。"
         : "Slack could not be reached, so the keys were not saved. Try again.",
@@ -321,14 +341,31 @@ for (const zh of [false, true]) {
     await pressControl(page, button(zh ? "取消" : "Cancel"));
     await pressControl(page, button(zh ? "重试" : "Try again"));
     await expect(unavailable).not.toBeAttached();
-    const off = zh ? "为所有人关闭" : "Turn off for everyone";
-    await pressControl(page, button(off));
+    const remove = zh ? "移除密钥" : "Remove the keys";
+    await pressControl(
+      page,
+      button(zh ? "更改设置：Slack" : "Change setup: Slack"),
+    );
+    await pressControl(page, button(remove));
     await expect(
-      page.getByText(/All 4 connected accounts|全部 4 个已连接/),
+      page.getByText(/all 4 connected accounts|已连接的 4 个账号/),
     ).toBeVisible();
-    await pressControl(page, button(off));
+    await pressControl(page, button(remove));
     await expect(
-      page.getByText(/turned off for everyone|已为所有人关闭/),
+      page.getByText(
+        zh
+          ? "Slack 的密钥已移除，所有账号均已断开连接。"
+          : "The Slack keys are removed, and every account is disconnected.",
+      ),
+    ).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    await expect(
+      page.getByRole("heading", {
+        name: zh ? "公司的应用" : "Apps for the company",
+      }),
+    ).toBeFocused();
+    await expect(
+      page.getByText(zh ? "未设置" : "Not set up", { exact: true }),
     ).toBeVisible();
   });
 }
@@ -355,6 +392,8 @@ for (const zh of [false, true]) {
     s.refusal = 0;
     s.expired = true;
     const before = s.reads;
+    // A short window shows the longer reason and not the button under it.
+    await button(zh ? "重试" : "Try again").scrollIntoViewIfNeeded();
     await pressControl(page, button(zh ? "重试" : "Try again"));
     await expect(
       panel.getByText(/Nothing was connected|未连接任何账号/),
@@ -402,7 +441,7 @@ for (const zh of [false, true]) {
       await expect(actions).toHaveCount(4);
       await expect(
         panel.getByRole("button", {
-          name: /Turn off|关闭所有|Change keys|更改密钥|Connect Slack|连接 Slack/,
+          name: /Remove the keys|移除密钥|Change setup|更改设置|Connect Slack|连接 Slack/,
         }),
       ).toHaveCount(0);
       for (const a of await actions.all()) await expectPressableTarget(a, 36);
@@ -482,7 +521,7 @@ test("@workspace-smoke a withdrawn app only offers to remove a personal link", a
   );
   await expect(
     panel.getByRole("button", {
-      name: /Connect another|Connect Slack|Turn off|Set up/,
+      name: /Connect another|Connect Slack|Remove the keys|[Ss]et ?up/,
     }),
   ).toHaveCount(0);
   const remove = () =>
@@ -492,7 +531,7 @@ test("@workspace-smoke a withdrawn app only offers to remove a personal link", a
   await expect(panel.getByText("Morgan Lee is disconnected.")).toBeVisible();
   await expect(remove()).toHaveCount(0);
 });
-test("@workspace-smoke a refused company shutdown rechecks the count before a retry", async ({
+test("@workspace-smoke a refused removal of the keys rechecks the count before a retry", async ({
   page,
 }) => {
   const s = await prepare(page, true, false);
@@ -503,12 +542,16 @@ test("@workspace-smoke a refused company shutdown rechecks the count before a re
   await page.goto(url + "&chat_app=company/slack");
   const dialog = page.getByRole("dialog").last();
   const button = () =>
-    dialog.getByRole("button", { name: "Turn off for everyone", exact: true });
+    dialog.getByRole("button", { name: "Remove the keys", exact: true });
+  await pressControl(
+    page,
+    dialog.getByRole("button", { name: "Change setup: Slack" }),
+  );
   await pressControl(page, button());
-  await expect(dialog.getByText(/All 4 connected accounts/)).toBeVisible();
+  await expect(dialog.getByText(/all 4 connected accounts/)).toBeVisible();
   await pressControl(page, button());
-  await expect(dialog.getByText(/could not be turned off/)).toBeVisible();
-  await expect(dialog.getByText(/All 3 connected accounts/)).toBeVisible();
+  await expect(dialog.getByText(/could not be removed/)).toBeVisible();
+  await expect(dialog.getByText(/all 3 connected accounts/)).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Try again" })).toBeVisible();
   await page.goBack();
   await expect(button()).toBeFocused();

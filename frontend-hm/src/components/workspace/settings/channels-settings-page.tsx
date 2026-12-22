@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { TelegramBotsSection } from "@/components/workspace/telegram/bots-section";
 import { TelegramSetupFromSettings } from "@/components/workspace/telegram/setup-host";
+import { useAuth } from "@/core/auth/AuthProvider";
 import {
   useDisconnectChannelConnection,
   useDisconnectChannelProvider,
@@ -27,6 +28,7 @@ import type { ChannelConnection } from "@/core/channels/types";
 import { useI18n } from "@/core/i18n/hooks";
 
 import { ChannelProviderIcon } from "../channels/channel-provider-icon";
+import { CompanyLink } from "../channels/company-link";
 import { SharedApps } from "../channels/shared-apps";
 import { useChannelConnectFlow } from "../channels/use-channel-connect-flow";
 
@@ -330,7 +332,11 @@ type PageProps = ReturnType<typeof useSettingsChannels> & {
   telegramSummary?: string;
 };
 export function ChannelsSettingsPage(props: PageProps) {
-  if (props.shared && !props.telegramOnly)
+  const { user } = useAuth();
+  const { shared, telegramOnly } = props;
+  const administrator = user?.system_role === "admin";
+  const company = administrator && props.app?.split("/")[0] === "company";
+  if (telegramOnly ? company : shared)
     return (
       <SharedApps
         {...props}
@@ -345,9 +351,16 @@ export function ChannelsSettingsPage(props: PageProps) {
         }
       />
     );
-  return <LocalChannels {...props} />;
+  return (
+    <LocalChannels
+      {...props}
+      companyLink={administrator && telegramOnly && !props.pendingList}
+    />
+  );
 }
 function LocalChannels({
+  companyLink,
+  pendingList,
   telegramKnown,
   telegramEnabled,
   telegramOnly,
@@ -356,7 +369,10 @@ function LocalChannels({
   error,
   retryProviders,
   focusSection,
-}: ReturnType<typeof useSettingsChannels> & { focusSection?: () => void }) {
+}: ReturnType<typeof useSettingsChannels> & {
+  companyLink?: boolean;
+  focusSection?: () => void;
+}) {
   const { t } = useI18n();
 
   const heading = useRef<HTMLHeadingElement>(null);
@@ -368,7 +384,9 @@ function LocalChannels({
     <div className="space-y-8">
       {telegramKnown && (
         <>
-          <TelegramBotsSection />
+          {/* The numbers of the company have a page of their own, except where
+              the configuration decides about the apps. */}
+          <TelegramBotsSection companyPage={telegramOnly} />
           <TelegramSetupFromSettings />
         </>
       )}
@@ -434,6 +452,15 @@ function LocalChannels({
             </div>
           )}
         </SettingsSection>
+      )}
+      {companyLink && (
+        <section className="space-y-3">
+          <CompanyLink
+            groups={groups}
+            telegramKnown={telegramKnown}
+            pendingList={pendingList}
+          />
+        </section>
       )}
     </div>
   );

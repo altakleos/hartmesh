@@ -13,28 +13,31 @@ import {
   storeTickets,
   type Ticket,
 } from "@/core/channels/code-store";
-import { reconcileChannels } from "@/core/channels/hooks";
+import {
+  reconcileChannels,
+  useFollowDirectory,
+  useStartingApps,
+} from "@/core/channels/hooks";
 import type { ChannelProvider } from "@/core/channels/types";
 import { useTelegram } from "@/core/features/hooks";
 import { useTelegramBots } from "@/core/telegram-bots/hooks";
 import { telegramPaused } from "@/core/telegram-bots/rows";
 
-import { ServiceTile } from "../connections/parts";
 import type { useSettingsChannels } from "../settings/use-settings-channels";
 
 import { PictureContext } from "./channel-provider-icon";
-import { CompanyApp } from "./company-app";
+import { CompanyLink, isOn } from "./company-link";
+import { CompanyList } from "./company-list";
 import { useAppText } from "./copy";
 import { AppRow, LoadFailed, PANEL } from "./parts";
 import { PersonalApp } from "./personal-app";
+import { TelegramDetails } from "./telegram-details";
 type Props = ReturnType<typeof useSettingsChannels> & {
   app?: string;
   telegram: ReactNode;
   telegramSummary?: string;
   focusTitle?: () => void;
 };
-const isOn = (p: ChannelProvider) =>
-  !p.withdrawn && p.configured && p.switched_on !== false;
 export function SharedApps(props: Props) {
   const { user } = useAuth();
   if (!user) return null;
@@ -55,63 +58,22 @@ function Apps({
   loading,
   error,
   telegramKnown,
-  telegramEnabled,
   pendingList,
   telegram,
   telegramSummary,
   focusTitle,
 }: Props & { owner: string; admin: boolean }) {
-  const {
-    say,
-    count,
-    companyStatus,
-    waiting,
-    product,
-    stopped,
-    gone,
-    switchedOff,
-    common,
-    company,
-  } = useAppText();
+  const { say, count, waiting, product, stopped, gone, switchedOff, common } =
+    useAppText();
   const client = useQueryClient();
   const [tickets, setTickets] = useState(() => loadTickets(owner));
-  const [first, id] = app?.split("/") ?? [];
-  const business = admin && first === "company";
-  const key = (business ? id : first) ?? "";
-  const group = groups.get(key);
+  const [first = "", second] = app?.split("/") ?? [];
+  const company = admin && first === "company";
+  const group = groups.get(first);
   const provider = group?.provider;
   const pictures = useContext(PictureContext);
-  const entries = [...groups.values()].flatMap((g) =>
-    g.provider && g.provider.provider !== "telegram" ? [g.provider] : [],
-  );
-  const offered = entries.filter((p) => !p.withdrawn);
-  const configured = offered.filter(isOn);
   const paused = telegramPaused(useTelegram());
   const { data: bots } = useTelegramBots();
-  const telegramCount = Number(
-    telegramEnabled || !!groups.get("telegram")?.provider?.enabled,
-  );
-  const on = configured.length + (paused ? 0 : telegramCount);
-  const total = offered.length + telegramCount;
-  const attention = configured.filter((p) => !p.running).length;
-  const summary = pendingList
-    ? undefined
-    : !on
-      ? say("None switched on", "尚未开启任何应用")
-      : !attention
-        ? say(
-            `${on} of ${total} switched on`,
-            `已开启 ${on} 项，共 ${total} 项`,
-          )
-        : attention === 1
-          ? say(
-              `${on} of ${total} switched on, 1 needs attention`,
-              `已开启 ${on} 项，共 ${total} 项，1 项需要处理`,
-            )
-          : say(
-              `${on} of ${total} switched on, ${attention} need attention`,
-              `已开启 ${on} 项，共 ${total} 项，${attention} 项需要处理`,
-            );
   const alive = useRef(false);
   const latest = useRef(tickets);
   useLayoutEffect(() => {
@@ -120,15 +82,29 @@ function Apps({
       alive.current = false;
     };
   }, []);
-  function change(ticket?: Ticket) {
+  function change(id: string, ticket?: Ticket) {
     if (!alive.current) return;
     const next = { ...latest.current };
-    if (ticket) next[key] = ticket;
-    else delete next[key];
+    if (ticket) next[id] = ticket;
+    else delete next[id];
     latest.current = next;
     storeTickets(owner, next);
     setTickets(next);
   }
+  const { isStarting } = useStartingApps();
+  // The company's list and an app's own page follow it themselves.
+  const overview =
+    !company && (first === "telegram" ? !telegramKnown : !provider);
+  useFollowDirectory(
+    overview &&
+      [...groups.values()].some(
+        ({ provider: p }) =>
+          p &&
+          !(p.provider === "telegram" && telegramKnown) &&
+          isOn(p) &&
+          !p.running,
+      ),
+  );
   if (first === "telegram" && telegramKnown) return telegram;
   // What a person cannot connect stands here only for what they have in it.
   const listed = [
@@ -145,8 +121,9 @@ function Apps({
   });
   const anyOff =
     (telegramKnown && paused) ||
-    entries.some(
-      (p) => p.configured && !p.withdrawn && p.switched_on === false,
+    [...groups.values()].some(
+      ({ provider: p }) =>
+        p?.configured && !p.withdrawn && p.switched_on === false,
     );
   const stateOf = (p: ChannelProvider, n: number) =>
     pendingList
@@ -155,14 +132,14 @@ function Apps({
         ? gone
         : p.configured && p.switched_on === false
           ? switchedOff
-          : !p.running
+          : !p.running && !isStarting(p.provider)
             ? stopped
             : (tickets[p.provider]?.until ?? 0) > Date.now()
               ? waiting
               : count(n);
   return (
     <div className="flex min-h-full flex-col gap-3 md:min-h-[calc(100%_-_60px)]">
-      {error && (
+      {!!error && !company && (
         <LoadFailed
           again={() => {
             focusTitle?.();
@@ -170,67 +147,39 @@ function Apps({
           }}
         />
       )}
-      {loading && !groups.size ? (
+      {company ? (
+        second === "telegram" && telegramKnown ? (
+          <TelegramDetails focusTitle={focusTitle} />
+        ) : (
+          <CompanyList
+            groups={groups}
+            telegramKnown={telegramKnown}
+            loading={loading}
+            error={error}
+            focusTitle={focusTitle}
+            forget={change}
+          />
+        )
+      ) : loading && !groups.size ? (
         <p role="status">{common.loading}</p>
-      ) : group && provider && key !== "telegram" ? (
-        <>
-          {business && (
-            <div className="flex items-center gap-3">
-              <ServiceTile
-                name={provider.display_name}
-                picture={provider.picture_url}
-              />
-              <strong>{provider.display_name}</strong>
-            </div>
-          )}
-          {business ? (
-            <CompanyApp
-              clearTicket={() => change()}
-              pendingList={pendingList}
-              key={key}
-              p={provider}
-              focusTitle={focusTitle}
-            />
-          ) : (
-            <PersonalApp
-              key={key}
-              p={pendingList ? { ...provider, running: false } : provider}
-              pendingList={pendingList}
-              rows={group.connections}
-              connecting={id === "connect"}
-              ticket={tickets[key]}
-              update={change}
-              focusTitle={focusTitle}
-            />
-          )}
-        </>
-      ) : pendingList && business ? null : business ? (
-        <>
-          <p>
-            {say(
-              "Set an app up once. Each person then connects their own account.",
-              "每个应用只需设置一次，然后每个人连接自己的账号。",
-            )}
-          </p>
-          <div className={PANEL}>
-            {entries.map((p) => (
-              <AppRow
-                key={p.provider}
-                path={"company/" + p.provider}
-                provider={p}
-                name={p.display_name}
-                summary={companyStatus(p)}
-                mark={
-                  p.unverified ? say("Not tested yet", "尚未测试") : undefined
-                }
-              />
-            ))}
-          </div>
-        </>
+      ) : group && provider && first !== "telegram" ? (
+        <PersonalApp
+          key={first}
+          p={pendingList ? { ...provider, running: false } : provider}
+          pendingList={pendingList}
+          rows={group.connections}
+          connecting={second === "connect"}
+          ticket={tickets[first]}
+          update={(ticket) => change(first, ticket)}
+          focusTitle={focusTitle}
+        />
       ) : (
         <>
-          <p>
-            {entries.some((p) => p.requires_connection === false)
+          <p className="text-muted-foreground">
+            {[...groups.values()].some(
+              ({ provider: p }) =>
+                p?.provider !== "telegram" && p?.requires_connection === false,
+            )
               ? say(
                   `Write to ${product} from an app you already use.`,
                   `在常用应用中向 ${product} 发送消息。`,
@@ -286,14 +235,11 @@ function Apps({
             )
           )}
           {admin && (
-            <>
-              <h3 className="font-semibold">
-                {say("For administrators", "管理员专用")}
-              </h3>
-              <div className={PANEL}>
-                <AppRow path="company" name={company} summary={summary} />
-              </div>
-            </>
+            <CompanyLink
+              groups={groups}
+              telegramKnown={telegramKnown}
+              pendingList={pendingList}
+            />
           )}
         </>
       )}
