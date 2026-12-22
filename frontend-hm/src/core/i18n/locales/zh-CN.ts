@@ -2825,7 +2825,6 @@ export function createZhCN(product: string): Translations {
         customAgents: "自定义智能体",
         about: "关于",
         people: "人员和席位",
-        providerKeys: "服务提供方密钥",
       },
       navigation: {
         sectionsLabel: "设置分类",
@@ -3189,56 +3188,6 @@ export function createZhCN(product: string): Translations {
         addPersonCopy: "复制",
         addPersonCopied: "已复制",
         addPersonAnother: "再添加一位",
-      },
-      providerKeys: {
-        title: "服务商密钥",
-        description:
-          "用于网页搜索的密钥。在此设置的密钥会从下一条消息起替代工作区原有密钥，保存后不会再次显示。",
-        loading: "正在检查服务商密钥…",
-        loadError: "无法检查服务商密钥。请重试。",
-        retry: "重试",
-        groupTools: "网页搜索与抓取",
-        sourceProduct: "你的密钥",
-        sourceEnvironment: "初始配置",
-        sourceNone: "无密钥",
-        unreadable: "已保存的密钥无法读取",
-        unreadableHint:
-          "这里保存的密钥无法用本工作区当前的加密密钥解密，因此在你重新设置之前，该服务商没有密钥。移除它将恢复使用工作区初始配置的密钥（如有）。",
-        unreadableHintEnvironment:
-          "这里保存的密钥无法用本工作区当前的加密密钥解密。在你重新设置之前，将改用工作区初始配置的密钥。",
-        unreadableHintHostSetting:
-          "你保存的密钥仍然存储着，但本工作区目前无法解密它，因此不会使用它。托管你工作区的人恢复其密钥加密设置后，它会重新生效。移除它会永久丢弃该密钥。",
-        refusalNoWrappingKey:
-          "目前无法在这里保存密钥：本工作区尚未设置密钥加密。需要由托管你工作区的人进行设置。",
-        refusalWrappingKeyInvalid:
-          "目前无法在这里保存密钥：本工作区的密钥加密设置无效。需要由托管你工作区的人进行修复。",
-        refusalOperatorModelFile:
-          "托管你工作区的人负责选择 AI 模型，因此服务商密钥在那里管理，而不是在这里。",
-        refusalUnknownProvider:
-          "此服务提供方已不可用。请重新加载页面以查看最新列表。",
-        renderRefused:
-          "无法保存此密钥：你的工作区配置不接受它。没有做任何更改。",
-        removeConfirm:
-          "移除 {provider} 密钥？密钥无法再次显示，以后要使用需要重新粘贴。",
-        changed: "{who} 于 {date} 修改",
-        changedOn: "于 {date} 修改",
-        set: "添加密钥",
-        replace: "替换密钥",
-        remove: "移除",
-        save: "保存密钥",
-        saving: "保存中...",
-        cancel: "取消",
-        keyLabel: "{provider} 密钥",
-        keyPlaceholder: "粘贴密钥",
-        testNotTestable: "此服务商不支持在这里测试密钥。你仍可保存密钥。",
-        saved: "已保存。你的下一条消息将使用你的 {provider} 密钥。",
-        removedToEnvironment:
-          "已移除。{provider} 已恢复使用工作区初始配置的密钥。",
-        removedToNone: "已移除。{provider} 现在没有密钥。",
-        recentChanges: "最近的修改",
-        eventAdded: "{who} 添加了 {provider} 密钥",
-        eventReplaced: "{who} 替换了 {provider} 密钥",
-        eventRemoved: "{who} 移除了 {provider} 密钥",
       },
       acknowledge: {
         emptyTitle: "致谢",

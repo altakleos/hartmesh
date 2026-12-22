@@ -1,8 +1,8 @@
 """Provider keys an administrator sets in the product, applied over the deployment's environment.
 
-Only search keys can be saved here. Model credentials left behind by
-migration can still be applied and removed. See company.py for active
-model key management.
+A start applies the credentials migration left behind, and the only HTTP
+mutation clears one of them. See company.py and search_service.py for the
+keys administrators manage.
 
 The renderer and search tools use these values
 from the Gateway's process environment: ``config.yaml`` carries
@@ -67,7 +67,7 @@ EFFECTIVE_CONFIG_NAME = "config.effective.yaml"
 KEY_MAX_LENGTH = 4096
 # What a setting is given to render the rows it brings; never stored or sent.
 _PRESENT = "provider-key-placeholder"
-_MOVED = "Manage model keys in Settings → AI models."
+MOVED = "Manage keys in Settings → AI models."
 
 
 def _without_key(entry: Mapping[str, Any], variable: str) -> dict[str, Any]:
@@ -266,7 +266,7 @@ class ProviderKeyService:
     def _search_provider(self, provider_id: str) -> CatalogProvider:
         provider = self._provider(provider_id)
         if provider.kind == "models":
-            raise ProviderKeysRefused("moved", _MOVED)
+            raise ProviderKeysRefused("moved", MOVED)
         return provider
 
     async def check(self, provider_id: str, key: str) -> dict[str, Any]:
@@ -501,7 +501,7 @@ class ProviderKeyService:
         async with self._lock:
             stored = await self._repository.stored()
             if provider.kind == "models" and provider.variable not in stored:
-                raise ProviderKeysRefused("moved", _MOVED)
+                raise ProviderKeysRefused("moved", MOVED)
             self._refuse_unless_managed(needs_cipher=False)
             if provider.variable not in stored:
                 return {"action": "none", "provider": self._describe(provider, {}, True)}

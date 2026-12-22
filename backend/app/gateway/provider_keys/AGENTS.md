@@ -14,7 +14,9 @@ restriction from an HTTP status without a matching catalogue rule.
 the original profile and the bundled and installed search maps separately.
 It preserves the current choice, verifies the stored keys and audit events
 and deletes only matching original rows. False means an import needs retry.
-This helper is not yet invoked by Gateway startup.
+`search_service.register` runs it before the first selection, on profiles
+that preserve `builtin_search_tools`. A key left behind is unused and still
+masks its `.env` value (`retained`), as `cn models` reports.
 
 `ProviderKeyService` applies runtime configuration before persisting a provider
 key change. Under its mutation lock, drain installation, database commit, and
@@ -133,11 +135,11 @@ moved model after its own, and a Gateway may have been handed no file.
 ## Moving saved keys and models (`move.py`)
 
 `start_key_stores` runs at start, before the config is used:
-`rewrap`, `reopen_moved_keys`, `move_saved_keys`, `convert_moved_marks`, `load`,
-the service's `start`, `load_states`, then `load_choices`. The result says
-whether to reread the config. The move takes model keys
-saved under Provider keys and saved models (`catalog.enc`) to
-`company_model_keys`; search keys stay. `0069` adds the marks (`unreadable`,
+`rewrap`, `reopen_moved_keys`, `move_saved_keys`, `register_search`,
+`convert_moved_marks`, `load`, the service's `start`, `load_states`, then
+`load_choices`. The result says whether to reread the config. The move takes
+model keys saved under Provider keys and saved models (`catalog.enc`) to
+`company_model_keys`. `0069` adds the marks (`unreadable`,
 `setting`, `own_first`) and `company_moved_models`.
 
 - One transaction under `company._lock`: write, record each saved model's
@@ -160,13 +162,13 @@ saved under Provider keys and saved models (`catalog.enc`) to
 When a provider is missing, credentials and saved models stay in their
 original stores. Models rejected by `runtime_config()` also stay there.
 
-`ProviderKeyService` lists search and fetch settings. Its history reads
-`provider_key_events`, including older model changes. Return 409 `moved`
-for model settings on PUT and test. DELETE can clear an unmigrated
-`provider_keys` row under the mutation lock. If absent, return the same
-conflict. Never delete company credentials from this endpoint. Continue
-to enforce the operator policy on remaining writes. The catalogue and
-picture endpoints require an administrator session. Writes to
+Under `/api/provider-keys`, only the catalogue, its pictures and cleanup
+remain, behind administrator sessions. The former list, events, PUT and test
+answer 409 `moved` without reading the body. DELETE clears only an unmigrated
+`provider_keys` row, for a model or a search, under the mutation lock and the
+operator policy, then releases the setting it masked. With no such row it
+answers the same conflict. Never delete company credentials there. No route
+reaches `ProviderKeyService.put`, `check` or `events`. Writes to
 `/api/managed-models` answer `409 saved_models_moved`.
 
 Rollback is the pre-upgrade backup. `cn models`

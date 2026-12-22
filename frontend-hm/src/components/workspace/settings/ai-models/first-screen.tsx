@@ -8,11 +8,10 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { dateText } from "@/core/agent-instances/dates";
 import { AIModelsRefusal, switchModel } from "@/core/ai-models/api";
-import { useSearchKeys, useSlow } from "@/core/ai-models/hooks";
+import { useSlow } from "@/core/ai-models/hooks";
 import {
   keysLine,
   saidOnce,
-  searchLine,
   sourceLine,
   switchQuestion,
   topSentence,
@@ -24,12 +23,12 @@ import { useI18n } from "@/core/i18n/hooks";
 
 import { ServiceTile } from "../../connections/parts";
 import { LowRow } from "../low-row";
-import { providerName } from "../provider-keys-section";
 
 import type { AIModelsLayer } from "./layer";
 import { Notice } from "./notice";
 import { Notices } from "./notices";
 import { Question } from "./switch-question";
+import { useSearchLead } from "./web-search-status";
 
 type Copy = SourceContext["copy"];
 export { Notice };
@@ -151,9 +150,8 @@ export function FirstScreen(
   const { pending, slow, refusal } = edit;
   const { locale } = useI18n();
   const copy = context.copy;
-  const { search, retry } = useSearchKeys();
-  const searchSlow = useSlow(search.isFetching);
-  const searchSays = search.isError || searchSlow;
+  const search = useSearchLead();
+  const searchSays = search.warning || !!search.retry;
   const searchLead = useRef<HTMLButtonElement>(null);
   const [asking, setAsking] = useState<Asking | null>(null);
   const rows = models.rows;
@@ -205,13 +203,7 @@ export function FirstScreen(
     {
       id: "search",
       label: copy.lead.search,
-      state: search.isError
-        ? copy.load.searchFailed
-        : searchSlow
-          ? copy.load.slow
-          : search.data
-            ? searchLine(search.data.providers, providerName, copy)
-            : copy.load.search,
+      state: search.text,
     },
   ];
 
@@ -321,6 +313,12 @@ export function FirstScreen(
                   </span>
                   {item.state && (
                     <span className="text-muted-foreground block text-xs [overflow-wrap:anywhere]">
+                      {item.id === "search" && search.warning && (
+                        <span
+                          aria-hidden
+                          className="bg-warn me-1 inline-block size-2 rounded-full"
+                        />
+                      )}
                       {item.state}
                     </span>
                   )}
@@ -330,14 +328,14 @@ export function FirstScreen(
                   className="size-4 shrink-0"
                 />
               </button>
-              {item.id === "search" && searchSays && (
+              {item.id === "search" && search.retry && (
                 <Button
                   type="button"
                   variant="outline"
                   className="mx-4 mb-3"
                   onClick={() => {
                     searchLead.current?.focus();
-                    void retry();
+                    void search.retry?.();
                   }}
                 >
                   {copy.load.retry}

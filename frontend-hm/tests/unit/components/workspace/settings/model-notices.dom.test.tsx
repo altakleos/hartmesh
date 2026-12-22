@@ -20,6 +20,7 @@ import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 
 import { key, read, row, PROVIDER } from "../../../../fixtures/ai-models";
+import { builtIn } from "../../../../fixtures/web-search";
 
 const env = rs.hoisted(() => ({
   name: "Sample Host" as string | null,
@@ -33,10 +34,6 @@ rs.mock("@/core/features/hooks", () => ({
   useBranding: () => ({ providerName: env.name, supportURL: env.url }),
 }));
 rs.mock("@/core/api/fetcher", () => ({ fetch: env.request }));
-rs.mock("@/components/workspace/settings/provider-keys-section", () => ({
-  ProviderKeysSection: () => null,
-  providerName: (id: string) => id,
-}));
 
 const owner = { kind: "company", id: "k", model_provider: "relayco" };
 const hosted = { kind: "provider", model_provider: "relayco" };
@@ -142,6 +139,7 @@ beforeEach(() => {
         provider_managed: state.managed,
         problem: state.problem,
       });
+    if (path.endsWith("/web-search")) return reply(builtIn());
     if (path.endsWith("/catalog"))
       return reply({
         providers: state.catalog
@@ -561,7 +559,7 @@ it("routes a rejected key directly to replacement", async () => {
 const steps = [
   ["GET", "/ai-models", "list"],
   ["GET", "/company-model-keys", "keys"],
-  ["GET", "/provider-keys", "search"],
+  ["GET", "/web-search", "search"],
   ["PUT", "/switch", "switch"],
   ["PUT", "/default", "default"],
   ["GET", "/catalog", "catalog"],
@@ -637,7 +635,8 @@ for (const interrupted of [false, true]) {
       else mount();
       if (interrupted) {
         await act(async () => {
-          await rs.advanceTimersByTimeAsync(10500);
+          // The read of web search gives up by itself after ten seconds.
+          await rs.advanceTimersByTimeAsync(step === "search" ? 9500 : 10500);
         });
         expect(document.body.textContent).toMatch(
           /taking longer|Still waiting/,

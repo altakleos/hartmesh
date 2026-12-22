@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useAIModels, useSlow } from "@/core/ai-models/hooks";
@@ -11,7 +11,6 @@ import { useBranding } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { MODELS_QUERY_KEY } from "@/core/models/hooks";
 
-import { ProviderKeysSection } from "../provider-keys-section";
 import { closeSettingsLayers } from "../settings-dialog-store";
 
 import { AddKey } from "./add-key";
@@ -19,18 +18,27 @@ import { modelSettingsCopy } from "./copy";
 import { DefaultModel } from "./default-model";
 import { FirstScreen, Notice } from "./first-screen";
 import { KeysList, type Selection } from "./keys-list";
-import { openAIModelsLayer, useAIModelsLayer } from "./layer";
+import {
+  isSearchLayer,
+  openAIModelsLayer,
+  openSearchLayer,
+  useAIModelsLayer,
+} from "./layer";
+import { WebSearch } from "./web-search";
 
-type TitleProps = { onTitle?: (name?: string) => void };
+type TitleProps = {
+  onTitle?: (name?: string) => void;
+  onPosition?: (text: string) => void;
+};
 
-export function AIModelsSection({ onTitle }: TitleProps = {}) {
+export function AIModelsSection({ onTitle, onPosition }: TitleProps = {}) {
   const { user } = useAuth();
   return user?.system_role === "admin" ? (
-    <Screens key={user.id} onTitle={onTitle} />
+    <Screens key={user.id} onTitle={onTitle} onPosition={onPosition} />
   ) : null;
 }
 
-function Screens({ onTitle }: TitleProps) {
+function Screens({ onTitle, onPosition }: TitleProps) {
   const { locale } = useI18n();
   const copy = modelSettingsCopy(locale);
   const { providerName } = useBranding();
@@ -63,6 +71,15 @@ function Screens({ onTitle }: TitleProps) {
     select(key);
     openAIModelsLayer("detail");
   }
+
+  // A key form a reload interrupted no longer knows its search: start over.
+  const searching = useRef(false);
+  useLayoutEffect(() => {
+    const search = isSearchLayer(layer);
+    if (search && !searching.current && layer !== "searchOffers")
+      openSearchLayer("search");
+    searching.current = search;
+  }, [layer]);
 
   // Back from a screen that leads on: focus the row that opened it.
   useEffect(() => {
@@ -110,8 +127,15 @@ function Screens({ onTitle }: TitleProps) {
   );
 
   let body;
-  if (layer === "search") {
-    body = <ProviderKeysSection />;
+  if (isSearchLayer(layer)) {
+    body = (
+      <WebSearch
+        page={layer}
+        open={openSearchLayer}
+        onTitle={onTitle}
+        onPosition={onPosition}
+      />
+    );
   } else if (!query.data || (query.isError && !keep)) {
     return query.isError ? (
       failed
@@ -193,7 +217,11 @@ function Screens({ onTitle }: TitleProps) {
     <div
       ref={root}
       className={
-        layer === "choose" || layer === "check" || editing
+        layer === "choose" ||
+        layer === "check" ||
+        editing ||
+        layer === "searchAdd" ||
+        layer === "searchReplace"
           ? "flex min-h-0 flex-1 flex-col gap-4"
           : "space-y-4"
       }

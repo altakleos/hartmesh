@@ -89,6 +89,158 @@ def test_overlay_and_check(site, capsys):
     assert renderer.render(env) == original
 
 
+def test_search_report_uses_effective_config_and_fresh_database_without_probing(site, key_store, monkeypatch, capsys):
+    from datetime import UTC, datetime
+
+    from sqlalchemy import inspect, select
+    from test_search_catalog import write
+
+    from app.gateway.provider_keys import search_service
+    from app.gateway.provider_keys.service import EFFECTIVE_CONFIG_NAME
+    from deerflow.persistence.company_models import SearchChange
+
+    renderer, shared, candidate, env = site
+    write(shared.parent.parent)
+    rendered = renderer.render(dict(env, HARTMESH_MODELS_FILE=str(candidate)))
+    Path(env["DEER_FLOW_CONFIG_PATH"]).with_name(EFFECTIVE_CONFIG_NAME).write_text(rendered)
+    monkeypatch.setenv("COAST_TOKEN", "synthetic-search-value")
+    calls = []
+
+    def report(session, config, environ, catalog):
+        assert session.in_transaction()
+        assert config == yaml.safe_load(rendered)
+        assert environ["COAST_TOKEN"] == "synthetic-search-value"
+        assert environ is not os.environ
+        assert catalog.searches["coast"].name == "Coast"
+        calls.append(True)
+        if not inspect(session.connection()).has_table("web_search_changes"):
+            return ["No stored choice"], []
+        event = session.scalar(select(SearchChange))
+        return [event.provider, event.source], ["Search key refused"]
+
+    monkeypatch.setattr(search_service, "operator_report", report)
+    assert cli.main(["models", "--check", str(candidate)]) == 0
+    assert "web_search" not in json.loads(capsys.readouterr().out)
+    assert not calls
+    assert cli.main(["models"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["web_search"] == ["No stored choice"]
+    assert result["failing"] == []
+    with key_store.transaction(write=True) as session:
+        SearchChange.__table__.create(session.connection())
+        session.add(SearchChange(provider="coast", source="operator", occurred_at=datetime.now(UTC), actor="admin", actor_id="one", action="choose"))
+    assert cli.main(["models"]) == 1
+    reply = capsys.readouterr().out
+    assert "synthetic-search-value" not in reply
+    result = json.loads(reply)
+    assert result["web_search"] == ["coast", "operator"]
+    assert result["failing"] == ["Search key refused"]
+    assert result["returncode"] == 1 and len(calls) == 2
+    with key_store.transaction() as session:
+        assert list(session.scalars(select(SearchChange.action))) == ["choose"]
+
+
+def test_search_and_model_failures_are_both_reported(site, monkeypatch, capsys):
+    from app.gateway.provider_keys import search_service
+
+    _, _, _, env = site
+    path = Path(env["DEER_FLOW_CONFIG_PATH"])
+    config = yaml.safe_load(path.read_text())
+    config["models"] = []
+    path.write_text(yaml.safe_dump(config))
+    monkeypatch.setattr(search_service, "operator_report", lambda *args: (["No reply"], ["Search unavailable"]))
+    assert cli.main(["models"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["web_search"] == ["No reply"]
+    assert set(result["failing"]) == {"no model can answer", "Search unavailable"}
+
+
+BUILT_IN = "Built-in search · builtin"
+OLD_KEY = "synthetic-saved-search-key-0001"
+
+
+@pytest.fixture
+def no_search_keys(monkeypatch):
+    from deerflow.config.search_catalog import carried
+
+    for item in carried().values():
+        for setting in item.key.settings:
+            monkeypatch.delenv(setting, raising=False)
+
+
+def _searches(capsys, status=0):
+    assert cli.main(["models"]) == status
+    reply = capsys.readouterr().out
+    for value in (OLD_KEY, "synthetic-environment-key"):
+        assert value not in reply
+    return json.loads(reply)
+
+
+def _saved_search_key(key_store, monkeypatch, sealed_with="w" * 44):
+    from datetime import UTC, datetime
+
+    monkeypatch.setenv(WRAPPING_KEY_ENV, "w" * 44)
+    with key_store.transaction(write=True) as session:
+        sealed = ProviderKeyCipher(sealed_with).wrap("TAVILY_API_KEY", OLD_KEY)
+        session.add(ProviderKeyRow(variable="TAVILY_API_KEY", ciphertext=sealed, changed_at=datetime.now(UTC), changed_by="Admin"))
+
+
+@pytest.mark.parametrize(
+    "sealed_with, secret, reason",
+    [
+        ("w" * 44, "w" * 44, "the Gateway moves it when it starts; if it could not, its log says why"),
+        ("v" * 44, "w" * 44, "no secret given opens it"),
+        ("w" * 44, None, f"{WRAPPING_KEY_ENV} is not set, and the Gateway start after it is set moves it"),
+    ],
+    ids=["before-the-start-or-after-a-failed-import", "another-secret", "no-secret"],
+)
+def test_a_search_key_left_in_the_old_store_is_named_and_hides_the_environments(site, key_store, no_search_keys, monkeypatch, capsys, sealed_with, secret, reason):
+    _saved_search_key(key_store, monkeypatch, sealed_with)
+    if secret is None:
+        monkeypatch.delenv(WRAPPING_KEY_ENV)
+    monkeypatch.setenv("TAVILY_API_KEY", "synthetic-environment-key")
+    result = _searches(capsys)
+    assert result["web_search"] == [f"{BUILT_IN} · chosen", f"Not moved: the search key saved for TAVILY_API_KEY: {reason}. No search uses it or that setting until then."]
+    assert result["failing"] == []
+
+
+def test_searches_from_every_source_are_listed_with_the_one_chosen(site, key_store, no_search_keys, monkeypatch, capsys):
+    import asyncio
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.gateway.provider_keys import company, search_keys
+    from deerflow.config.search_catalog import carried
+    from deerflow.persistence.company_models import SearchChange, SearchHealth
+
+    monkeypatch.setenv(WRAPPING_KEY_ENV, "w" * 44)
+    monkeypatch.setenv("EXA_API_KEY", "synthetic-environment-key")
+    with key_store.transaction(write=True) as session:
+        for table in (SearchChange, SearchHealth):
+            table.__table__.create(session.connection())
+        path = session.get_bind().url.database
+
+    async def add():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
+        actor = company.Actor("one", "Admin")
+        await search_keys.add(async_sessionmaker(engine, expire_on_commit=False), actor, "tavily", search_keys.destination(carried()["tavily"]), OLD_KEY, version=0)
+        await engine.dispose()
+
+    asyncio.run(add())
+    result = _searches(capsys)
+    lines = result["web_search"]
+    assert [line.split(" · ")[:2] for line in lines] == [["Built-in search", "builtin"], ["Tavily", "company"], ["Exa", "provider"]]
+    assert [line for line in lines if "chosen" in line] == [lines[1]]
+    assert all("limit not recognised" in line for line in lines[1:]) and "limit" not in lines[0]
+    now = datetime.now(UTC)
+    with key_store.transaction(write=True) as session:
+        session.add(SearchHealth(source="builtin", generation="local", kind="not_answering", since=now, checked=now, wait=5))
+    result = _searches(capsys, status=1)
+    assert result["failing"] == result["web_search"][:1]
+    assert "not answering since" in result["failing"][0]
+
+
 @pytest.mark.parametrize(
     "fault",
     [

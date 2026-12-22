@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -9,12 +9,7 @@ import { selectAIModelsAttention } from "@/core/features/api";
 import { useFeatures } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 
-import {
-  loadAIModels,
-  loadCompanyKeys,
-  loadSearchKeys,
-  loadSummary,
-} from "./api";
+import { loadAIModels, loadCompanyKeys, loadSummary } from "./api";
 import { firstKeyProvider } from "./source-line";
 
 function useAdministrator() {
@@ -47,19 +42,6 @@ export function useAIModels(editingKey = false, enabled = true) {
     enabled: administrator && enabled,
     retry: false,
   });
-}
-
-export function useSearchKeys() {
-  const { administrator, id } = useAdministrator();
-  const client = useQueryClient();
-  const queryKey = ["ai-models", id, "search"];
-  const search = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => loadSearchKeys(signal),
-    enabled: administrator,
-    retry: false,
-  });
-  return { search, retry: () => client.resetQueries({ queryKey }) };
 }
 
 export function useAIModelsEntryValue(): string | undefined {

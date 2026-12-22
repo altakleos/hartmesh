@@ -43,7 +43,11 @@ import { cn } from "@/lib/utils";
 
 import { accountCount, channelHeading } from "../channels/labels";
 
-import { closeAIModelsLayer, useAIModelsLayer } from "./ai-models/layer";
+import {
+  closeAIModelsLayer,
+  isSearchLayer,
+  useAIModelsLayer,
+} from "./ai-models/layer";
 import {
   backFromChatApp,
   useSettingsDialog,
@@ -279,6 +283,7 @@ export function SettingsDialog({
   const aiModels = active === "aiModels" && administrator;
   const aiLayer = useAIModelsLayer(aiModels);
   const [keyTitle, setKeyTitle] = useState<string>();
+  const [searchStep, setSearchStep] = useState("");
   const step =
     aiLayer === "add"
       ? 1
@@ -287,22 +292,27 @@ export function SettingsDialog({
         : aiLayer === "choose"
           ? 3
           : 0;
-  const position = step ? (
-    <span className="text-muted-foreground text-xs">
-      {fill(t.aiModels.company.step, { n: step })}
-    </span>
+  const positionText = isSearchLayer(aiLayer)
+    ? searchStep
+    : step
+      ? fill(t.aiModels.company.step, { n: step })
+      : "";
+  const position = positionText ? (
+    <span className="text-muted-foreground text-xs">{positionText}</span>
   ) : null;
   const attention = useAIModelsAttention();
   const innerTitle = sub
     ? channelHeading(sub, channels.groups, locale === "zh-CN", administrator)
     : aiLayer
-      ? aiLayer === "detail"
-        ? (keyTitle ?? t.aiModels.lead.keys)
-        : aiLayer === "models" || aiLayer === "replace"
-          ? t.aiModels.company[aiLayer]
-          : aiLayer === "add" || aiLayer === "check" || aiLayer === "choose"
-            ? t.aiModels.noModel.button
-            : t.aiModels.lead[aiLayer]
+      ? isSearchLayer(aiLayer)
+        ? (keyTitle ?? t.aiModels.lead.search)
+        : aiLayer === "detail"
+          ? (keyTitle ?? t.aiModels.lead.keys)
+          : aiLayer === "models" || aiLayer === "replace"
+            ? t.aiModels.company[aiLayer]
+            : aiLayer === "add" || aiLayer === "check" || aiLayer === "choose"
+              ? t.aiModels.noModel.button
+              : t.aiModels.lead[aiLayer]
       : undefined;
   const back = sub ? backFromChatApp : aiLayer ? closeAIModelsLayer : null;
   const activeLabel =
@@ -316,7 +326,9 @@ export function SettingsDialog({
   const innerRef = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     if (sub || aiLayer) {
-      (desktop ? innerRef : titleRef).current?.focus({ preventScroll: true });
+      // A page that opens with a result has put the focus on it already.
+      if (!contentRef.current?.querySelector("[role=status]:focus"))
+        (desktop ? innerRef : titleRef).current?.focus({ preventScroll: true });
       if (contentRef.current) contentRef.current.scrollTop = 0;
     }
   }, [sub, aiLayer, desktop]);
@@ -456,25 +468,28 @@ export function SettingsDialog({
               <ArrowLeftIcon />
             </Button>
           )}
-          {/* On phones, the active model view takes over the dialog heading. */}
-          <DialogTitle
-            ref={titleRef}
-            tabIndex={-1}
-            asChild={aiModels && !desktop && !showList}
-            className={cn(
-              "min-w-0 flex-1 focus:outline-none",
-              aiLayer && !desktop ? "[overflow-wrap:anywhere]" : "truncate",
-            )}
-          >
-            {aiModels && !desktop && !showList ? (
-              <h1>{activeLabel}</h1>
-            ) : desktop || showList ? (
-              t.settings.title
-            ) : (
-              activeLabel
-            )}
-          </DialogTitle>
-          {!desktop && position}
+          {/* The step moves under a title that needs the whole line. */}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
+            {/* On phones, the active model view takes over the dialog heading. */}
+            <DialogTitle
+              ref={titleRef}
+              tabIndex={-1}
+              asChild={aiModels && !desktop && !showList}
+              className={cn(
+                "min-w-0 flex-auto focus:outline-none",
+                aiLayer && !desktop ? "[overflow-wrap:anywhere]" : "truncate",
+              )}
+            >
+              {aiModels && !desktop && !showList ? (
+                <h1>{activeLabel}</h1>
+              ) : desktop || showList ? (
+                t.settings.title
+              ) : (
+                activeLabel
+              )}
+            </DialogTitle>
+            {!desktop && position}
+          </div>
           <DialogClose asChild>
             <Button
               type="button"
@@ -505,7 +520,11 @@ export function SettingsDialog({
               tabIndex={active === "about" ? 0 : undefined}
               className={cn(
                 "min-h-0 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain p-4 [overflow-wrap:anywhere] md:px-6",
-                (step > 1 || aiLayer === "models" || aiLayer === "replace") &&
+                (step > 1 ||
+                  aiLayer === "models" ||
+                  aiLayer === "replace" ||
+                  aiLayer === "searchReplace" ||
+                  aiLayer === "searchAdd") &&
                   "flex flex-col",
               )}
             >
@@ -578,7 +597,12 @@ export function SettingsDialog({
                     {active === "people" && administrator && (
                       <PeopleSettingsPage />
                     )}
-                    {aiModels && <AIModelsPage onTitle={setKeyTitle} />}
+                    {aiModels && (
+                      <AIModelsPage
+                        onTitle={setKeyTitle}
+                        onPosition={setSearchStep}
+                      />
+                    )}
                   </>
                 )}
               </DialogHistory.Provider>

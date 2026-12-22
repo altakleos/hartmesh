@@ -2394,7 +2394,6 @@ export interface Translations {
       customAgents: string;
       about: string;
       people: string;
-      providerKeys: string;
     };
     navigation: {
       sectionsLabel: string;
@@ -2719,45 +2718,6 @@ export interface Translations {
       addPersonCopy: string;
       addPersonCopied: string;
       addPersonAnother: string;
-    };
-    providerKeys: {
-      title: string;
-      description: string;
-      loading: string;
-      loadError: string;
-      retry: string;
-      groupTools: string;
-      sourceProduct: string;
-      sourceEnvironment: string;
-      sourceNone: string;
-      unreadable: string;
-      unreadableHint: string;
-      unreadableHintEnvironment: string;
-      unreadableHintHostSetting: string;
-      refusalNoWrappingKey: string;
-      refusalWrappingKeyInvalid: string;
-      refusalOperatorModelFile: string;
-      refusalUnknownProvider: string;
-      renderRefused: string;
-      removeConfirm: string;
-      changed: string;
-      changedOn: string;
-      set: string;
-      replace: string;
-      remove: string;
-      save: string;
-      saving: string;
-      cancel: string;
-      keyLabel: string;
-      keyPlaceholder: string;
-      testNotTestable: string;
-      saved: string;
-      removedToEnvironment: string;
-      removedToNone: string;
-      recentChanges: string;
-      eventAdded: string;
-      eventReplaced: string;
-      eventRemoved: string;
     };
     acknowledge: {
       emptyTitle: string;

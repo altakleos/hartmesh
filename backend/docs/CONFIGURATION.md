@@ -717,6 +717,18 @@ change. A `429 too_many` response means checks must wait. The routes
 return `503 unavailable` if the Gateway has no search service.
 Search pictures require the same administrator session.
 
+The search used is the administrator's choice, then `web_search.default` in
+the model lists, then the first search with a key in catalogue order (a
+company key before one in the environment), then the built-in one. Tools read
+it at each call, and the built-in search answers in the same call when the
+chosen one fails. `cn models` reports it under `web_search`.
+
+The earlier list, history, PUT and test under `/api/provider-keys` answer
+`409 moved`. Model provider pictures and the catalogue remain under
+`/api/provider-keys/catalog`. `DELETE /api/provider-keys/{provider}` clears
+only a credential the move below left behind, where the operator's policy
+permits, and leaves company keys and the stored history alone.
+
 #### Models switched off and the default model
 
 The routes under `/api/ai-models` (`PUT /switch`, `PUT /default`) let an
@@ -766,7 +778,10 @@ earlier release saved into the company model keys:
   key for the setting, the company key is marked used first, which is the
   order the earlier release applied. An earlier-form `HARTMESH_MODELS_FILE`
   never applied stored keys, so under one the company key carries no rows.
-  Search keys are not moved.
+- **A search key saved there** becomes the company's key for its service, so
+  the same search goes on answering. A key whose service the installation
+  changed or no longer describes stays, unused, and still keeps the
+  environment's key for its setting out.
 - **A saved model** becomes a model of the company's key at its provider or
   address. It keeps its name, its place and every setting it was saved with,
   so a person's or an agent's chosen model still names it. A disabled model
@@ -781,13 +796,14 @@ earlier release saved into the company model keys:
   models stay in the saved-models file, so their keys are not sealed under a
   secret that may be the wrong one; `cn models` says so. Start with the secret
   the keys were sealed under as `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS`, or
-  remove that key (under Provider keys for a setting's key, under the company
+  remove that key (with the DELETE endpoint above while it is still under
+  Provider keys, under the company
   keys otherwise), and the next start moves them. A company key the current secret does
   not open is also named by `cn models`; the previous secret reads it again.
 
 A key or saved model whose provider the installation's catalogue no longer
 describes is not moved: the key stays under Provider keys, where it can be
-removed but not replaced (`409 unknown_provider`), and the model stays in the
+removed but not replaced, and the model stays in the
 saved-models file. So does a saved model this release cannot build; the
 Gateway log names it. A setting whose value is already another setting's
 company key at one of its providers stays under Provider keys too: a company
@@ -814,24 +830,11 @@ and the saved-models routes still answer `409 saved_models_moved` to every
 save and import. Once the secret is set, the next start moves what the rules
 above move.
 
-After the move, **Settings → Provider keys** still sets, replaces and removes a
-model provider's key, now as one of the company's keys, used first. Its history
-shows those changes, and the ones made before the move. A key can carry more
-than the setting's own models: a saved model of the same value, or a model
-added to it under the company's keys. Replacing or removing the key changes
-only the setting's models; every other model keeps its value, on a key that
-no setting stands for; that key is deleted only when nothing is left on it. A
-value that is already one of the company's keys at that provider joins that
-key, unless it stands for another setting: the key keeps who added it, takes
-the setting and its models, and is used first as a whole, its other models
-included. When the setting leaves it, the key gets back its own used-first
-mark, or the one an administrator gave it since. The move, and a later start
-that reads an unreadable key again, also join equal keys and keep who added
-the key; there the key becomes used first only if the moved key was. Removing
-a key under Provider keys also removes one that a Gateway still on the earlier
-release saved there after the move. Where the customer's `HARTMESH_MODELS_FILE` leaves model
-keys to the provider (the earlier form, or `company_keys: {allowed: false}`),
-it refuses as before. Search keys are still saved there.
+After the move, **Settings → AI models** manages every key. A value that is
+already one of the company's keys at that provider joins that key, unless it
+stands for another setting: the key keeps who added it, and becomes used first
+only if the moved key was. A later start that reads an unreadable key again
+does the same.
 
 **Rolling back.** The Provider keys rows and the saved-models file are not
 kept. To return to the earlier release, restore the pre-upgrade backup; keys
@@ -848,8 +851,8 @@ key saved under Provider keys and each saved model not moved, one line each
 with why: its model provider is not in the catalogue, another setting's company
 key already holds its value, this release cannot build it, the secret is not
 set, a key neither secret opens holds the saved models, the saved-models file
-cannot be read, or the Gateway log explains it. Search keys and dropped models
-are not listed. Otherwise it says that a saved-models file left on disk is no
+cannot be read, or the Gateway log explains it. Search keys not moved are
+listed under `web_search`; dropped models are not listed. Otherwise it says that a saved-models file left on disk is no
 longer served. A custom model saved with no key shows `no key` and no
 characters. A moved key's `added_by` is who saved it under Provider keys; a
 saved model's key gives none, and the move's own name appears only in the

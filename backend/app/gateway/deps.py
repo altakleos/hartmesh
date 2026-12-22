@@ -1029,7 +1029,14 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
             # configuration lays its keys over the lists. The configuration
             # read before is read again when a stored key was applied or the
             # company's keys are held.
-            app.state.provider_keys, reread = await start_key_stores(provider_keys_sf, startup_config)
+            options = {}
+            if getattr(startup_config, "builtin_search_tools", None) and startup_config.get_builtin_search_tool("web_search"):
+                from functools import partial
+
+                from app.gateway.provider_keys.search_service import register
+
+                options["register_search"] = partial(register, app, stack)
+            app.state.provider_keys, reread = await start_key_stores(provider_keys_sf, startup_config, **options)
             if reread:
                 app.state.provider_keys_applied = True
                 config = get_app_config()

@@ -26,10 +26,6 @@ rs.mock("@/core/features/hooks", () => ({
   useBranding: () => ({ providerName: "Northwind" }),
   useFeatures: () => ({ data: false }),
 }));
-rs.mock("@/components/workspace/settings/provider-keys-section", () => ({
-  ProviderKeysSection: () => null,
-  providerName: (id: string) => id,
-}));
 
 import { AIModelsSection } from "@/components/workspace/settings/ai-models/ai-models-section";
 import { closeAIModelsLayer } from "@/components/workspace/settings/ai-models/layer";
@@ -40,6 +36,7 @@ import { aiModelsEn } from "@/core/i18n/locales/ai-models-en";
 import { enUS } from "@/core/i18n/locales/en-US";
 
 import { key, PROVIDER, read, row } from "../../../../fixtures/ai-models";
+import { builtIn } from "../../../../fixtures/web-search";
 
 const source = key("k1", "relayco");
 const shared = row("blue", {
@@ -115,6 +112,7 @@ async function show(
       return (await answers.shift()) ?? Response.error();
     }
     if (url.endsWith("/ai-models")) return Response.json({ ...data, notices });
+    if (url.endsWith("/web-search")) return Response.json(builtIn());
     if (url.endsWith("/company-model-keys"))
       return Response.json({ keys, provider_managed: false, problem: null });
     return Response.json({ providers: [] });

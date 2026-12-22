@@ -60,3 +60,7 @@ and operator diagnostics out of browser responses.
 `ConnectionService.searches` is a startup snapshot. For `cn pack --candidate`
 read the proposed catalogue separately under the same verification setting.
 Report its problems under `searches` and include them in the pack verdict.
+`cn models` reads the running configuration and calls `operator_report` in
+the model states transaction. Keep the command independent of Gateway
+memory, include `web_search` even when the model merge fails and append
+search failures to `failing`. Candidate previews and model probes bypass it.

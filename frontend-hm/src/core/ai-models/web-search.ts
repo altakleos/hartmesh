@@ -76,14 +76,32 @@ export type SearchChange = { id: string } & (
 
 const path = "/api/ai-models/web-search";
 export const searchCache = (account: string) => ["web-search", account];
+
+/** Read, and end in time even when a stalled reply ignores being aborted. */
+async function readSearches(signal: AbortSignal) {
+  const limit = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      limit.abort();
+      reject(new DOMException("Expired", "TimeoutError"));
+    }, 10_000);
+  });
+  try {
+    return await Promise.race([
+      call(path, snapshot, { signal: AbortSignal.any([signal, limit.signal]) }),
+      late,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function useWebSearch() {
   const { user } = useAuth();
   return useQuery({
     queryKey: searchCache(user?.id ?? ""),
-    queryFn: ({ signal }) =>
-      call(path, snapshot, {
-        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-      }),
+    queryFn: ({ signal }) => readSearches(signal),
     enabled: user?.system_role === "admin",
     networkMode: "always",
     refetchOnWindowFocus: false,

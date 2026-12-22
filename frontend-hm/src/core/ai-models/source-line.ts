@@ -244,15 +244,3 @@ export function keysLine(models: AIModels, context: SourceContext): string {
     ? lead.keysOne
     : fillEntry(lead.keysMany, { n: models.keys.length });
 }
-
-/** Search priority follows the Gateway's provider list. */
-export function searchLine(
-  providers: { provider: string; kind: string; source: string }[],
-  name: (id: string) => string,
-  copy: Copy,
-): string {
-  const set = providers.find(
-    (item) => item.kind === "tools" && item.source !== "none",
-  );
-  return set ? name(set.provider) : copy.lead.builtIn;
-}

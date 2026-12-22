@@ -1631,7 +1631,7 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     app.include_router(managed_models.router)
     app.include_router(models.router)
 
-    # Provider keys set in the product (compose profile) at /api/provider-keys
+    # Model provider catalogue, and cleanup of leftover keys, at /api/provider-keys
     app.include_router(provider_keys.router)
 
     # Features API is mounted at /api/features

@@ -30,6 +30,7 @@ const CLOSED: SettingsDialogState = {
 let snapshot = CLOSED;
 let stripLinkOnReturn = false;
 let closingLayers = false;
+let returningLayer: string | undefined;
 const listeners = new Set<() => void>();
 
 function settingsHistory(): SettingsHistory | undefined {
@@ -218,6 +219,27 @@ export function pushSettingsLayer(layer: string) {
   });
 }
 
+/** Go back to an open layer, closing those above it. False if it is not open. */
+export function returnToSettingsLayer(layer: string) {
+  const layers = settingsHistory()?.layers ?? [];
+  const at = layers.lastIndexOf(layer);
+  if (at < 0) return false;
+  if (at < layers.length - 1 && !returningLayer) {
+    // Name the destination at once. Otherwise a confirmation that unmounts
+    // meanwhile also goes Back for its own entry.
+    returningLayer = layer;
+    window.addEventListener(
+      "popstate",
+      () => {
+        returningLayer = undefined;
+      },
+      { once: true },
+    );
+    window.history.go(at + 1 - layers.length);
+  }
+  return true;
+}
+
 /** Return from nested sheets to the current section before leaving the page. */
 export function closeSettingsLayers(after?: () => void) {
   const count = settingsHistory()?.layers?.length ?? 0;
@@ -243,7 +265,9 @@ export function isSettingsLayerActive(layer: string) {
 }
 
 export function activeSettingsLayer() {
-  return closingLayers ? undefined : settingsHistory()?.layers?.at(-1);
+  return closingLayers
+    ? undefined
+    : (returningLayer ?? settingsHistory()?.layers?.at(-1));
 }
 
 export function useSettingsDialog() {

@@ -10,9 +10,9 @@ import pytest
 import yaml
 from _config_singleton_guard import restore_config_singletons  # noqa: F401 -- autouse fixture
 from test_move_saved_keys import provider as provider
-from test_provider_keys_routes import PROFILE, _admin, _csrf, _put, _test, gateway  # noqa: F401 - fixture
+from test_provider_keys_routes import MOVED, PROFILE, WEB, _admin, _change, _csrf, _install_search, _put, _test, gateway  # noqa: F401 - fixture
 
-from app.gateway.provider_keys import company
+from app.gateway.provider_keys import company, search_keys
 from app.gateway.provider_keys.move import start_key_stores
 from app.gateway.provider_keys.profile import ProfileRenderer
 from deerflow.config.app_config import get_app_config, reset_app_config
@@ -57,6 +57,10 @@ def earlier_rows() -> set[str]:
     return set(asyncio.run(ProviderKeyRepository(get_session_factory()).stored()))
 
 
+def _history(limit=50):
+    return asyncio.run(ProviderKeyRepository(get_session_factory()).events(limit=limit))
+
+
 def _legacy(value=SAVED):
     from app.gateway.provider_keys.cipher import ProviderKeyCipher
 
@@ -66,7 +70,7 @@ def _legacy(value=SAVED):
 
 def _moved(response):
     assert response.status_code == 409
-    assert response.json()["detail"] == {"code": "moved", "message": "Manage model keys in Settings → AI models."}
+    assert response.json() == MOVED
 
 
 @pytest.mark.parametrize("request_key", [_put, _test])
@@ -76,7 +80,7 @@ def test_model_key_requests_redirect_administrators(gateway, monkeypatch, reques
     _moved(request_key(admin, "deepseek", {"key": SAVED}))
     assert not provider.seen
     assert not keys() and not earlier_rows()
-    assert admin.get("/api/provider-keys/events").json()["events"] == []
+    assert _history() == []
 
 
 def test_delete_clears_only_the_legacy_copy(gateway, monkeypatch):  # noqa: F811
@@ -91,8 +95,12 @@ def test_delete_clears_only_the_legacy_copy(gateway, monkeypatch):  # noqa: F811
     (after,) = keys()
     assert (before.id, before.version) == (after.id, after.version)
     assert company.read_key(after, company.cipher()).key == SAVED
-    events = admin.get("/api/provider-keys/events").json()["events"]
+    events = _history()
     assert [(event["variable"], event["action"]) for event in events] == [("DEEPSEEK_API_KEY", action) for action in ("removed", "added", "added")]
+    assert _history(1) == events[:1]
+    for limit in (0, 201):
+        with pytest.raises(ValueError):
+            _history(limit)
 
 
 def test_delete_cannot_remove_a_migrated_key(gateway, monkeypatch):  # noqa: F811
@@ -111,20 +119,21 @@ def test_status_includes_only_search_settings(gateway, monkeypatch):  # noqa: F8
     _legacy()
     admin = _admin(started(gateway, monkeypatch))
     _legacy(OTHER)
-    providers = admin.get("/api/provider-keys").json()["providers"]
-    assert {row["kind"] for row in providers} == {"tools"}
-    assert [row["provider"] for row in providers] == [item.id for item in ProfileRenderer(PROFILE).providers if item.kind == "tools"]
+    _install_search(gateway, monkeypatch)
+    view = admin.get(WEB).json()
+    assert [row["source"] for row in view["rows"]] == ["builtin"]
+    assert [row["id"] for row in view["offers"]] == [item.id for item in ProfileRenderer(PROFILE).providers if item.kind == "tools"]
 
 
 def test_history_excludes_company_updates(gateway, monkeypatch):  # noqa: F811
     _legacy()
-    admin = _admin(started(gateway, monkeypatch))
+    _admin(started(gateway, monkeypatch))
     (row,) = keys()
     asyncio.run(company.change(get_session_factory(), row, company.Actor("admin", "Admin"), "replaced", key=OTHER))
     assert asyncio.run(company.events(get_session_factory()))[0]["action"] == "replaced"
-    events = admin.get("/api/provider-keys/events?limit=1").json()["events"]
+    events = _history(1)
     assert [event["action"] for event in events] == ["added"]
-    assert admin.get("/api/provider-keys/events").json()["events"] == events
+    assert _history() == events
 
 
 def _operator_file(tmp_path: Path, **fields) -> str:
@@ -134,37 +143,59 @@ def _operator_file(tmp_path: Path, **fields) -> str:
     return str(path)
 
 
-def test_provider_keys_put_is_409_when_company_keys_are_disallowed(gateway, monkeypatch, tmp_path):  # noqa: F811
+def test_no_search_key_is_added_or_replaced_where_the_provider_keeps_the_keys(gateway, monkeypatch, tmp_path):  # noqa: F811
     app = started(gateway, monkeypatch)
     admin = _admin(app)
     _legacy()
+    app = started(gateway, monkeypatch, DEEPSEEK_API_KEY=SEED)
+    _install_search(app, monkeypatch)
+    assert _change(admin, "add", 0, SEARCH).is_success
+
     app = started(gateway, monkeypatch, DEEPSEEK_API_KEY=SEED, HARTMESH_MODELS_FILE=_operator_file(tmp_path, company_keys={"allowed": False}))
-    assert admin.get("/api/provider-keys").json()["refusal"]["code"] == "operator_model_file"
+    probe = _install_search(app, monkeypatch)
+    view = admin.get(WEB).json()
+    assert view["provider_keeps_keys"] and view["offers"] == []
     _moved(_put(admin, "deepseek", {"key": OTHER}))
     _moved(admin.request("DELETE", "/api/provider-keys/deepseek", headers=_csrf(admin)))
-    assert _put(admin, "tavily", {"key": SEARCH}).json()["detail"]["code"] == "operator_model_file"
+    assert _change(admin, "replace", 1, OTHER).status_code == 422
+    assert _change(admin, "remove", 1).is_success
+    assert _change(admin, "add", 2, SEARCH).status_code == 422
+    probe.assert_not_called()
     app = started(gateway, monkeypatch, HARTMESH_MODELS_FILE=_operator_file(tmp_path))
-    assert admin.get("/api/provider-keys").json()["refusal"] is None
-    assert _put(admin, "tavily", {"key": SEARCH}).is_success
+    _install_search(app, monkeypatch)
+    assert not admin.get(WEB).json()["provider_keeps_keys"]
+    assert _change(admin, "add", 2, SEARCH).is_success
 
 
-def test_search_key_put_writes_the_provider_keys_table(gateway, monkeypatch):  # noqa: F811
+def test_the_providers_policy_still_protects_an_unmigrated_model_key(gateway, monkeypatch, tmp_path):  # noqa: F811
+    app = started(gateway, monkeypatch, DEEPSEEK_API_KEY=SEED, HARTMESH_MODELS_FILE=_operator_file(tmp_path, company_keys={"allowed": False}))
+    admin = _admin(app)
+    _legacy()
+    before = _history()
+    blocked = admin.delete("/api/provider-keys/deepseek", headers=_csrf(admin))
+    assert (blocked.status_code, blocked.json()["detail"]["code"]) == (409, "operator_model_file")
+    assert earlier_rows() == {"DEEPSEEK_API_KEY"}
+    assert _history() == before
+
+
+def test_search_changes_only_write_the_company_search_store(gateway, monkeypatch):  # noqa: F811
     app = started(gateway, monkeypatch)
     admin = _admin(app)
-
-    tested = _test(admin, "tavily", {"key": SEARCH})
-    assert tested.json()["result"] == "not_testable"
+    _install_search(app, monkeypatch)
+    original = get_app_config().get_tool_config("web_search").model_dump()
     assert not earlier_rows()
-    added = _put(admin, "tavily", {"key": SEARCH})
-    assert (added.status_code, added.json()["provider"]["source"]) == (200, "product"), added.text
-    assert earlier_rows() == {"TAVILY_API_KEY"}
-    assert keys() == []
-    assert get_app_config().get_tool_config("web_search").model_dump()["api_key"] == SEARCH
-    assert _put(admin, "tavily", {"key": OTHER}).json()["action"] == "replaced"
-    assert get_app_config().get_tool_config("web_search").model_dump()["api_key"] == OTHER
-    assert admin.request("DELETE", "/api/provider-keys/tavily", headers=_csrf(admin)).json()["action"] == "removed"
+    for version, action, value in ((0, "add", SEARCH), (1, "replace", OTHER)):
+        result = _change(admin, action, version, value)
+        assert (result.status_code, result.json()["chosen"]) == (200, "company:tavily")
+        assert not earlier_rows()
+        assert keys() == []
+        (saved,) = asyncio.run(search_keys.read(get_session_factory())).keys
+        assert company.read_key(saved, company.cipher()).key == value
+        assert get_app_config().get_tool_config("web_search").model_dump() == original
+    assert _change(admin, "remove", 2).json()["chosen"] == "builtin"
+    assert not asyncio.run(search_keys.read(get_session_factory())).keys
     assert not earlier_rows()
-    assert [event["action"] for event in admin.get("/api/provider-keys/events").json()["events"]] == ["removed", "replaced", "added"]
+    assert _history() == []
 
 
 @pytest.mark.parametrize(
@@ -189,8 +220,8 @@ def test_managed_model_writes_answer_409(gateway, monkeypatch, method, path, bod
 def test_events_include_provider_key_events_from_before_the_move(gateway, monkeypatch):  # noqa: F811
     _legacy()
     app = started(gateway, monkeypatch)
-    admin = _admin(app)
+    _admin(app)
     assert earlier_rows() == set() and len(keys()) == 1
 
-    events = admin.get("/api/provider-keys/events").json()["events"]
+    events = _history()
     assert [(event["variable"], event["action"], event["actor_email"]) for event in events] == [("DEEPSEEK_API_KEY", "added", "earlier@example.com")]

@@ -134,7 +134,6 @@ export const modelSummaryEn = {
     keyLimit: "{modelProvider} key is at its limit",
     keyRefused: "{modelProvider} key is not accepted",
     keySilent: "{modelProvider} is not answering",
-    builtIn: "Built-in search",
   },
   noModel: {
     title: "There is no AI model yet",
