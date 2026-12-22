@@ -586,7 +586,7 @@ Segurança: passe credenciais MCP por requisição apenas por `config.context.se
 
 O DeerFlow aceita receber tarefas de aplicativos de mensagem. Os canais iniciam sozinhos quando configurados, e nenhum deles exige IP público.
 
-O DeerFlow também pode expor, na interface do workspace, conexões de canais de IM que pertencem ao usuário. Com `channel_connections` habilitado, usuários logados podem vincular Telegram, Slack, Discord, Feishu/Lark, DingTalk, WeChat, WeCom, QQ ou Buzz pela barra lateral / Settings > Channels. Isso reutiliza os transportes de saída `channels.*` existentes, então não é preciso IP público nem URL de callback do provedor. As mensagens de IM recebidas passam a rodar sob a conta de usuário do DeerFlow conectada. Veja [IM Channel Connections](backend/docs/IM_CHANNEL_CONNECTIONS.md) para a configuração e as notas de segurança.
+O DeerFlow também pode expor, na interface do workspace, conexões de canais de IM que pertencem ao usuário. Com `channel_connections` habilitado, usuários logados podem vincular Telegram, Slack, Discord, Feishu/Lark, DingTalk, WeChat, WeCom, QQ ou Buzz em Settings > Channels. Isso reutiliza os transportes de saída `channels.*` existentes, então não é preciso IP público nem URL de callback do provedor. As mensagens de IM recebidas passam a rodar sob a conta de usuário do DeerFlow conectada. Veja [IM Channel Connections](backend/docs/IM_CHANNEL_CONNECTIONS.md) para a configuração e as notas de segurança.
 
 | Canal | Transporte | Dificuldade |
 |---------|-----------|------------|

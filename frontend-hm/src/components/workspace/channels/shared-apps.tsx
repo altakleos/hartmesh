@@ -37,6 +37,7 @@ type Props = ReturnType<typeof useSettingsChannels> & {
   app?: string;
   telegram: ReactNode;
   telegramSummary?: string;
+  telegramWarns?: boolean;
   focusTitle?: () => void;
 };
 export function SharedApps(props: Props) {
@@ -62,6 +63,7 @@ function Apps({
   pendingList,
   telegram,
   telegramSummary,
+  telegramWarns,
   focusTitle,
 }: Props & { owner: string; admin: boolean }) {
   const { say, count, waiting, product, stopped, gone, switchedOff, common } =
@@ -204,18 +206,20 @@ function Apps({
                       }}
                       name="Telegram"
                       summary={telegramSummary}
+                      warn={telegramWarns}
                     />
                   );
+                if (!p) return null;
+                const state = stateOf(p, groups.get(id)!.connections.length);
                 return (
-                  p && (
-                    <AppRow
-                      key={id}
-                      path={id}
-                      provider={p}
-                      name={p.display_name}
-                      summary={stateOf(p, groups.get(id)!.connections.length)}
-                    />
-                  )
+                  <AppRow
+                    key={id}
+                    path={id}
+                    provider={p}
+                    name={p.display_name}
+                    summary={state}
+                    warn={state === stopped}
+                  />
                 );
               })}
             </div>

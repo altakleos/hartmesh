@@ -221,6 +221,12 @@ for (const [width, height] of [
         expect(
           await value.evaluate((node) => node.scrollWidth - node.clientWidth),
         ).toBeLessThanOrEqual(1);
+        const models = list.getByRole("button", {
+          name: say("AI models", "AI 模型"),
+        });
+        await models.scrollIntoViewIfNeeded();
+        await expect(models).toContainText(say("Needs attention", "需要处理"));
+        await expect(mark(models)).toBeVisible();
         expect(await sideways(list)).toBeLessThanOrEqual(1);
       }
     });
@@ -273,9 +279,13 @@ test("@workspace-smoke the keyboard goes from the name to Settings and back", as
   const dialog = page.getByRole("dialog", { name: "Robin Vale" });
   const settings = dialog.getByRole("button", { name: /^Settings\s+To check/ });
   await expect(settings).toBeVisible();
-  await settings.evaluate((node: HTMLElement) =>
-    node.focus({ preventScroll: true }),
-  );
+  await still(dialog);
+  const there = () =>
+    settings.evaluate((node) => node === document.activeElement);
+  const all = await dialog.getByRole("button").count();
+  for (let step = 0; step < all && !(await there()); step++)
+    await page.keyboard.press("Tab");
+  await expect(settings).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(
@@ -283,23 +293,26 @@ test("@workspace-smoke the keyboard goes from the name to Settings and back", as
   ).toBeFocused();
 });
 
-for (const [width, height] of [
-  [320, 568],
-  [360, 640],
+for (const [width, height, zh] of [
+  [320, 568, false],
+  [360, 640, false],
+  [320, 568, true],
 ] as const)
-  test(`@workspace-smoke large text at ${width} px leaves what has the focus below the title`, async ({
+  test(`@workspace-smoke large text at ${width} px leaves what has the focus below the title, Chinese ${zh}`, async ({
     page,
     isMobile,
   }) => {
     test.skip(!isMobile, "The other projects show a wide screen");
     await page.setViewportSize({ width, height });
-    await open(page, EVERYTHING, LONG_NAME);
+    await open(page, { ...EVERYTHING, zh }, LONG_NAME);
     await page.addStyleTag({ content: "html{font-size:200%!important}" });
     await openMenu(page, LONG_NAME);
     await nameButton(page).scrollIntoViewIfNeeded();
     await pressControl(page, nameButton(page));
     const dialog = page.getByRole("dialog", { name: LONG_NAME });
-    await expect(dialog.getByText(/^To check/)).toBeVisible();
+    await expect(
+      dialog.getByText(zh ? /^需要处理/ : /^To check/),
+    ).toBeVisible();
     await still(dialog);
 
     // Close stands beside the title and stays there; the rest scrolls under it.
@@ -341,6 +354,40 @@ for (const [width, height] of [
       expect([...reached].sort()).toEqual([...rows].sort());
     }
   });
+
+test("@workspace-smoke coming back to the browser leaves the account window where it was read", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "The other projects show a wide screen");
+  await page.setViewportSize({ width: 320, height: 568 });
+  await open(page, EVERYTHING, LONG_NAME);
+  await page.addStyleTag({ content: "html{font-size:200%!important}" });
+  await openMenu(page, LONG_NAME);
+  await nameButton(page).scrollIntoViewIfNeeded();
+  await pressControl(page, nameButton(page));
+  const dialog = page.getByRole("dialog", { name: LONG_NAME });
+  const settings = dialog.getByRole("button", { name: /^Settings/ });
+  await still(dialog);
+  // Away and back with the keys, so that the focus is one that is shown.
+  await settings.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(settings).toBeFocused();
+  expect(
+    await settings.evaluate((node) => node.matches(":focus-visible")),
+  ).toBe(true);
+  // The person reads on to the end, and the focus stays behind.
+  const [before, after] = await settings.evaluate((node) => {
+    const window_ = node.closest('[role="dialog"]')!;
+    window_.scrollTop = window_.scrollHeight;
+    const read = window_.scrollTop;
+    // What a browser sends to what has the focus when its window returns.
+    node.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    return [read, window_.scrollTop];
+  });
+  expect(after).toBe(before);
+});
 
 test("@workspace-smoke nothing moves when the mark comes or goes", async ({
   page,

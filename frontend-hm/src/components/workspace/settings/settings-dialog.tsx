@@ -30,15 +30,18 @@ import {
 import { DialogHistory } from "@/components/ui/dialog-history";
 import { useAIModelsAttention } from "@/core/ai-models/hooks";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { useStartingApps } from "@/core/channels/hooks";
 import { fill } from "@/core/connections/presentation";
 import {
   useAgentInstances,
   useDeveloperSurfacesVisible,
   useWorkspacePresentation,
 } from "@/core/features";
-import { useCustomerAdministration } from "@/core/features/hooks";
+import { useCustomerAdministration, useTelegram } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { useNotification } from "@/core/notification/hooks";
+import { useTelegramBots } from "@/core/telegram-bots/hooks";
+import { telegramPaused } from "@/core/telegram-bots/rows";
 import { cn } from "@/lib/utils";
 
 import { accountSummary, channelHeading } from "../channels/labels";
@@ -204,6 +207,9 @@ export function SettingsDialog({
   const agents = useAgentInstances();
   const notification = useNotification();
   const needs = useAttention();
+  const telegram = useTelegram();
+  const bots = useTelegramBots();
+  const { isStarting } = useStartingApps();
   const rowValues = useSettingsRowValues(notification, needs.bots);
   const copy = t.settings.navigation;
   const labels = t.settings.sections;
@@ -211,6 +217,7 @@ export function SettingsDialog({
   const channelLabel = telegramOnly
     ? t.telegramBots.sectionLabel
     : labels.channels;
+  const ownBots = channels.telegramKnown ? (bots.data?.bots ?? []) : [];
   // A bot count or status says nothing about other personal channel bindings.
   const values = telegramOnly
     ? rowValues
@@ -219,7 +226,20 @@ export function SettingsDialog({
         channels:
           needs.channels ??
           (channels.shared && !channels.loading && !channels.error
-            ? accountSummary(channels.groups, locale === "zh-CN")
+            ? accountSummary(channels.groups, locale, isStarting, {
+                managed: channels.telegramKnown,
+                ready:
+                  telegram.enabled &&
+                  telegram.bots === "ready" &&
+                  !telegramPaused(telegram),
+                connected: ownBots.filter((bot) => bot.state === "connected")
+                  .length,
+                waiting: ownBots.some((bot) => bot.state === "waiting_connect")
+                  ? copy.telegramWaiting
+                  : undefined,
+                unread:
+                  telegram.isLoading || (channels.telegramKnown && !bots.data),
+              })
             : undefined),
       };
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -602,6 +622,9 @@ export function SettingsDialog({
                         {...channels}
                         app={sub}
                         telegramSummary={rowValues.channels}
+                        telegramWarns={
+                          needs.bots > 0 && !telegramPaused(telegram)
+                        }
                         focusTitle={() =>
                           (desktop ? innerRef : titleRef).current?.focus({
                             preventScroll: true,

@@ -10,6 +10,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { hasCeiling } from "@/core/agent-instances/presentation";
@@ -29,6 +30,8 @@ import {
   telegramBotsQueryPrefix,
   useRefreshTelegramBots,
 } from "@/core/telegram-bots/hooks";
+
+import { BELOW_TITLE } from "./row-dialogs";
 
 /** The owner's setting; the service still checks that it is the owner's. */
 export function TelegramPolicySection({ instance }: { instance: SynthView }) {
@@ -182,8 +185,12 @@ function PolicyControls({
               if (!busy) setConfirm(open);
             }}
           >
-            <DialogContent>
-              <DialogTitle>{copy.offConfirm.title(name)}</DialogTitle>
+            <DialogContent className={BELOW_TITLE}>
+              <DialogHeader>
+                <DialogTitle className="line-clamp-2">
+                  {copy.offConfirm.title(name)}
+                </DialogTitle>
+              </DialogHeader>
               <DialogDescription>
                 {data.connected === 0
                   ? copy.offConfirm.none

@@ -279,6 +279,42 @@ describe("the times in the sentences", () => {
     },
   );
 
+  it("follows a quiet-hours switch while it is being saved", () => {
+    browser("en-GB");
+    rs.mocked(fetch).mockImplementation(() => new Promise(() => undefined));
+    draw({ quiet_end: "09:00" });
+    screen.getByText(/^At 09:00, when your quiet hours end,/);
+    fireEvent.click(screen.getByRole("switch", { name: "Quiet hours" }));
+    screen.getByText(/^At 08:00, each synth/);
+  });
+
+  it("keeps both sentences on one end of the quiet hours while it is saved, and after a refusal", async () => {
+    browser("en-GB");
+    let answer!: (response: Response) => void;
+    rs.mocked(fetch).mockImplementation(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    draw({});
+    const sentences = () => [
+      screen.getByText(/messages arrive without sound/).textContent,
+      screen.getByText(/each synth with something to report/).textContent,
+    ];
+    const to = screen.getByLabelText("To");
+    fireEvent.change(to, { target: { value: "09:00" } });
+    fireEvent.blur(to);
+    let [quiet, summary] = sentences();
+    expect(quiet).toContain("From 21:00 to 09:00");
+    expect(summary).toContain("At 09:00, when your quiet hours end");
+    await act(async () =>
+      answer(json({ detail: "no", reason: "invalid-time" }, 400)),
+    );
+    await waitFor(() =>
+      expect(sentences()[0]).toContain("From 21:00 to 07:00"),
+    );
+    [quiet, summary] = sentences();
+    expect(summary).toContain("At 08:00, each synth");
+  });
+
   it("names the summary's own time while there are no quiet hours", () => {
     browser("en-GB");
     draw({ quiet_enabled: false, quiet_end: "09:00" });

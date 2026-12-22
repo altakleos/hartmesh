@@ -160,8 +160,8 @@ export function useStorage() {
   };
 }
 
-export function useAgentInstances() {
-  const query = useFeatures(selectAgentInstances);
+export function useAgentInstances(enabled = true) {
+  const query = useFeatures(selectAgentInstances, { enabled });
   return {
     ...(query.isError
       ? selectAgentInstances(undefined)

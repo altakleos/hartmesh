@@ -3306,7 +3306,7 @@ export function createZhCN(product: string): Translations {
         },
         save: "保存",
         offConfirm: {
-          title: ({ name }) => `为 ${name} 关闭 Telegram？`,
+          title: ({ name }) => `关闭 Telegram：${name}？`,
           none: "还没有人连接机器人。关闭后将无法连接。",
           some: ({ count }) =>
             `${count} 个机器人将立即停止回复，并在 Telegram 中通知各自的用户一次。重新开启 Telegram 后即可恢复，无需重新设置。`,
@@ -3394,7 +3394,7 @@ export function createZhCN(product: string): Translations {
       setup: {
         protected: ({ name }) =>
           `${name} 的所有者已为 ${name} 在 Telegram 上关闭转发和保存。${name} 主动发送的消息需要点按后才显示详情。`,
-        title: ({ name }) => `将 ${name} 连接到 Telegram`,
+        title: ({ name }) => `连接到 Telegram：${name}`,
         step: ({ number }) => `第 ${number} 步，共 3 步`,
         continue: "继续",
         intro: ({ name }) =>
@@ -3571,7 +3571,7 @@ export function createZhCN(product: string): Translations {
           `Telegram 显示的名称最多 64 个字符；此机器人名为 ${shortened}。`,
       },
       token: {
-        title: ({ name }) => `为 ${name} 的机器人粘贴新令牌`,
+        title: ({ name }) => `粘贴新令牌：${name} 的机器人`,
         body: "如需新令牌，请向 BotFather 发送 /revoke 并选择此机器人。同一机器人的新令牌不会改变其他内容。其他机器人的令牌会在新连接保存后替换此机器人：之后你需要打开新聊天并按一次 Start。如果保存失败，你当前的机器人会保留。",
         retryPaste: "操作可能没有完成。请重新粘贴同一令牌，不会重复执行。",
         pasteOnceMore: "请再粘贴一次同一令牌，即可在这里使用此机器人。",

@@ -854,3 +854,65 @@ test(
     await expect(actionRow(page, "Delete…")).toBeFocused();
   },
 );
+
+for (const zh of [false, true])
+  test(
+    `the question before Telegram is turned off fits large text, Chinese ${zh}`,
+    { tag: tags },
+    async ({ page, isMobile }) => {
+      await page.setViewportSize({ width: 320, height: 640 });
+      await setup(page, agent({ name: longName }));
+      if (zh)
+        await page.addInitScript(() => {
+          document.cookie = "locale=zh-CN; path=/";
+        });
+      await page.route("**/api/telegram-bots/instances/*/policy", (route) =>
+        route.fulfill({
+          json: { policy: "allowed", people: 1, connected: 1 },
+        }),
+      );
+      await page.goto(`${settings}&section=telegram`);
+      await press(page, page.getByRole("radio", { name: zh ? "否" : "No" }));
+      await press(
+        page,
+        page.getByRole("button", { name: zh ? "保存" : "Save", exact: true }),
+      );
+      const dialog = page.getByRole("dialog", {
+        name: zh ? /^关闭 Telegram/ : /^Turn Telegram off/,
+      });
+      await expect(dialog).toBeVisible();
+      await page.addStyleTag({ content: "html{font-size:200%!important}" });
+      // Two lines at most, and the act in them.
+      const lines = await dialog
+        .locator('[data-slot="dialog-title"]')
+        .evaluate(
+          (title) =>
+            title.getBoundingClientRect().height /
+            parseFloat(getComputedStyle(title).lineHeight),
+        );
+      expect(lines).toBeLessThanOrEqual(2.1);
+      // In Chinese the whole act stands before the name, where no cut reaches.
+      // Beside a desktop's scrollbar the word "Telegram" alone needs two lines.
+      if (zh && isMobile)
+        expect(
+          await dialog
+            .locator('[data-slot="dialog-title"]')
+            .evaluate((title) => {
+              const range = document.createRange();
+              range.setStart(title.firstChild!, 0);
+              range.setEnd(title.firstChild!, "关闭 Telegram".length);
+              const { bottom } = title.getBoundingClientRect();
+              return [...range.getClientRects()].every(
+                (line) => line.bottom <= bottom + 1,
+              );
+            }),
+        ).toBe(true);
+      await checkNoHorizontalScroll(dialog);
+      for (const button of await dialog.getByRole("button").all()) {
+        await button.evaluate((element) =>
+          element.scrollIntoView({ block: "nearest" }),
+        );
+        await expect(button).toBeInViewport({ ratio: 1 });
+      }
+    },
+  );

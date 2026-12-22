@@ -64,7 +64,11 @@ rs.mock("@/core/features/hooks", () => ({
   useFeatures: () => ({ data: undefined }),
 }));
 
+rs.mock("@/core/telegram-bots/hooks", () => ({
+  useTelegramBots: () => ({}),
+}));
 rs.mock("@/core/channels/hooks", () => ({
+  useStartingApps: () => ({ isStarting: () => false }),
   useChannelConnections: () => ({
     connections: channels.connections,
     isLoading: channels.accountsLoading,

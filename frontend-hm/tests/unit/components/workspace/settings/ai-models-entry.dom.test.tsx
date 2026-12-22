@@ -42,6 +42,10 @@ rs.mock("@/core/features/hooks", () => ({
     return { data: select({ ai_models_attention: state.attention }) };
   },
   useCustomerAdministration: () => ({ localSkillManagement: false }),
+  useTelegram: () => ({ enabled: false, known: false, isLoading: false }),
+}));
+rs.mock("@/core/telegram-bots/hooks", () => ({
+  useTelegramBots: () => ({}),
 }));
 rs.mock("@/core/features", () => ({
   useDeveloperSurfacesVisible: () => true,

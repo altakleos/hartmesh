@@ -39,11 +39,7 @@ import { TelegramAdminBlock } from "./admin-block";
 import { TelegramBotRow, TelegramExecutionNotice } from "./bot-row";
 import { TelegramInstanceSettingsRow } from "./instance-settings-row";
 import { TelegramRemovedNotices } from "./removed-notices";
-import {
-  TelegramRowDialog,
-  type TelegramRowDialogState,
-  WRAPS,
-} from "./row-dialogs";
+import { TelegramRowDialog, type TelegramRowDialogState } from "./row-dialogs";
 import { TelegramSettingsBlock } from "./settings-block";
 import {
   openTelegramSetup,
@@ -51,6 +47,7 @@ import {
   useTelegramPageState,
 } from "./setup-dialog-store";
 import { TelegramTokenDialog } from "./token-dialog";
+import { WRAPS } from "./wraps";
 
 const LIST_INTERVAL_MS = 10_000;
 
@@ -176,12 +173,15 @@ export function TelegramBotsSection({
     const row = [
       ...document.querySelectorAll<HTMLElement>("[data-telegram-target]"),
     ].find((element) => element.dataset.telegramTarget === removed.target);
-    // The row can go with its bot; what is said about it stays.
-    (
-      row?.querySelector<HTMLElement>("[data-telegram-connect]") ??
-      row ??
-      statusLine.current
-    )?.focus({ preventScroll: true });
+    // A list read late leaves the person where they have gone since.
+    const at = document.activeElement;
+    if (!at || at === document.body || at.matches('[role$="dialog"]'))
+      // The row can go with its bot; what is said about it stays.
+      (
+        row?.querySelector<HTMLElement>("[data-telegram-connect]") ??
+        row ??
+        statusLine.current
+      )?.focus({ preventScroll: true });
     setRemoved(null);
   }, [removed, data, dialog]);
 

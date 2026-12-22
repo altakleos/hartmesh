@@ -448,14 +448,14 @@ describe("the row Channels beside an app that is switched off", () => {
   const off = { switched_on: false, running: false, connectable: false };
   const qq = () => account({ id: "second", provider: "qq" });
   it.each([
-    [false, [account(), qq()], "1 account connected"],
+    [false, [account(), qq()], "QQ"],
     [false, [account()], "1 account kept"],
     [false, [account(), account({ id: "third" })], "2 accounts kept"],
     [true, [account()], "保留 1 个账号"],
     [true, [account(), account({ id: "third" })], "保留 2 个账号"],
   ])("says what works or is kept, Chinese %s, case %#", async (...row) => {
     const [zh, accounts, words] = row;
-    place.apps = [app(off), app({ provider: "qq" })];
+    place.apps = [app(off), app({ provider: "qq", display_name: "QQ" })];
     place.accounts = accounts;
     place.telegram = null;
     show({ zh });
@@ -866,5 +866,179 @@ describe("the reads behind the mark", () => {
     expect(mark(nameButton())).toBeNull();
     await pass(6_000);
     expect(nameButton().getAttribute("aria-label")).toBe(spoken(false, 1));
+  });
+});
+
+describe.each([false, true])("the line under Channels, Chinese %s", (zh) => {
+  const say = (en: string, cn: string) => (zh ? cn : en);
+  const section = say("Channels", "渠道");
+  const nothing = say("Not connected", "未连接");
+  const off = () =>
+    app({
+      switched_on: false,
+      running: false,
+      connectable: false,
+    });
+  const line = async () => {
+    show({ zh });
+    await settled();
+    fireEvent.click(openWindow());
+    await screen.findByRole("button", { name: section });
+    await settled();
+    return rowValue(section)?.textContent;
+  };
+
+  it.each([
+    [
+      "a Telegram bot alone",
+      () => void (place.bots = [bot()]),
+      "Telegram",
+      "Telegram",
+    ],
+    [
+      "a bot and an account, sorted as on the page",
+      () => {
+        place.apps = [app(), app({ provider: "telegram", display_name: "TG" })];
+        place.accounts = [account()];
+        place.bots = [bot()];
+      },
+      "Slack, Telegram",
+      "Slack、Telegram",
+    ],
+    [
+      "Telegram first where the answer does not place it",
+      () => {
+        place.accounts = [account()];
+        place.bots = [bot(), bot({ id: "link-b" })];
+      },
+      "Telegram, Slack",
+      "Telegram、Slack",
+    ],
+    [
+      "an account of an app that is stopped, for a person",
+      () => {
+        become("user");
+        place.apps = [stopped()];
+        place.accounts = [account({ provider: "discord" })];
+      },
+      "1 account kept",
+      "保留 1 个账号",
+    ],
+    [
+      "an account of an app that is withdrawn",
+      () => {
+        place.apps = [app({ withdrawn: true, connectable: false })];
+        place.accounts = [account()];
+      },
+      "1 account kept",
+      "保留 1 个账号",
+    ],
+    [
+      "a bot while the installation cannot run Telegram",
+      () => {
+        place.telegram = {
+          ...READY,
+          bots: "unavailable",
+          reason: "secret-missing",
+        };
+        place.bots = [bot()];
+      },
+      "1 account kept",
+      "保留 1 个账号",
+    ],
+    [
+      "a kept account beside a working bot",
+      () => {
+        place.apps = [off()];
+        place.accounts = [account()];
+        place.bots = [bot()];
+      },
+      "Telegram",
+      "Telegram",
+    ],
+    [
+      "a bot kept while Telegram is switched off",
+      () => {
+        place.telegram = PAUSED;
+        place.bots = [bot()];
+      },
+      "1 account kept",
+      "保留 1 个账号",
+    ],
+    [
+      "a kept account beside a bot that waits",
+      () => {
+        place.apps = [off()];
+        place.accounts = [account()];
+        place.bots = [bot({ state: "waiting_connect", connected_as: null })];
+      },
+      "1 account kept",
+      "保留 1 个账号",
+    ],
+    [
+      "a bot that only waits for Start",
+      () =>
+        void (place.bots = [
+          bot({
+            state: "waiting_connect",
+            connected_as: null,
+            connect_expires_at: ago(-600),
+          }),
+        ]),
+      "Waiting for you to press Start",
+      "等待你按下开始",
+    ],
+    ["nothing at all", () => undefined, "Not connected", "未连接"],
+  ] as const)("%s", async (_, set, en, cn) => {
+    set();
+    expect(await line()).toBe(say(en, cn));
+  });
+
+  it("names an app that is just starting", async () => {
+    place.apps = [stopped()];
+    place.accounts = [account({ provider: "discord" })];
+    show({ zh });
+    await settled();
+    fireEvent.click(screen.getByText("Switch Discord on"));
+    fireEvent.click(openWindow());
+    await screen.findByRole("button", { name: section });
+    await waitFor(() => expect(rowValue(section)?.textContent).toBe("Discord"));
+  });
+
+  it.each([
+    ["being read", () => new Promise<Response>(() => undefined)],
+    ["not to be read", () => json({}, 500)],
+  ])("does not deny a bot while the bots are %s", async (_, answer) => {
+    place.answers["GET /api/telegram-bots"] = answer;
+    show({ zh });
+    await waitFor(() =>
+      expect(place.reads("/api/channels/providers")).toBeGreaterThan(0),
+    );
+    fireEvent.click(openWindow());
+    await screen.findByRole("button", { name: section });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(rowValue(section)?.textContent ?? "").not.toContain(nothing);
+  });
+
+  it("warns on the Channels list where an app or a bot does not work", async () => {
+    place.apps = [app(), stopped()];
+    place.bots = [heldBot()];
+    show({ zh });
+    await settled();
+    fireEvent.click(openWindow());
+    fireEvent.click(await screen.findByRole("button", { name: section }));
+    const words = [
+      say("1 to check", "1 个需要处理"),
+      say("Not working at the moment", "暂时无法使用"),
+    ];
+    for (const text of words)
+      expect(
+        (await screen.findByText(text)).classList.contains("text-warn"),
+      ).toBe(true);
+    expect(
+      screen
+        .getByText(say("Not connected", "未连接"))
+        .classList.contains("text-warn"),
+    ).toBe(false);
   });
 });

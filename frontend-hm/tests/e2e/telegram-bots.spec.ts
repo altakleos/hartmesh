@@ -970,19 +970,20 @@ test.describe("Telegram bots", () => {
     },
   );
 
-  test(
-    "keeps setup within the window at compact widths and in both themes",
-    { tag: "@phone" },
-    async ({ page }) => {
-      await mockTelegram(page);
-      for (const [width, height] of [
-        [320, 640],
-        [360, 480],
-        [375, 640],
-        [768, 800],
-        [1280, 800],
-      ]) {
-        await page.setViewportSize({ width: width!, height: height! });
+  // A case for each width: together they took most of one case's time.
+  for (const [width, height] of [
+    [320, 640],
+    [360, 480],
+    [375, 640],
+    [768, 800],
+    [1280, 800],
+  ] as const)
+    test(
+      `keeps setup within the window at ${width} px and in both themes`,
+      { tag: "@phone" },
+      async ({ page }) => {
+        await mockTelegram(page);
+        await page.setViewportSize({ width, height });
         for (const theme of ["light", "dark"]) {
           await page.emulateMedia({ colorScheme: theme as "light" | "dark" });
           await openSetup(page);
@@ -998,8 +999,8 @@ test.describe("Telegram bots", () => {
               height: element.getBoundingClientRect().height,
               overflow: element.scrollWidth - element.clientWidth,
             }));
-            expect(geometry.width).toBeLessThanOrEqual(width!);
-            expect(geometry.height).toBeLessThanOrEqual(height! - 23.9);
+            expect(geometry.width).toBeLessThanOrEqual(width);
+            expect(geometry.height).toBeLessThanOrEqual(height - 23.9);
             expect(geometry.overflow).toBeLessThanOrEqual(1);
           };
           await check(strings.setup.continue);
@@ -1012,9 +1013,8 @@ test.describe("Telegram bots", () => {
           await expect(page).not.toHaveURL(/telegram=/);
           await expect(section(page)).toBeVisible();
         }
-      }
-    },
-  );
+      },
+    );
 
   test("administrator sees counts and no username", async ({ page }) => {
     await mockTelegram(page, { bots: [bot()] });

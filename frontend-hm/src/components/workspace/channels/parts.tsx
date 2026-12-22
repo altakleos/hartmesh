@@ -3,6 +3,7 @@ import { useContext, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { ChannelProvider } from "@/core/channels/types";
+import { cn } from "@/lib/utils";
 
 import { ServiceTile } from "../connections/parts";
 import { openChatApp } from "../settings/settings-dialog-store";
@@ -17,11 +18,14 @@ export const PANEL =
 export function AppRow({
   name,
   summary,
+  warn,
   path,
   provider,
 }: {
   name: string;
   summary?: string;
+  /** The words say that something here does not work. */
+  warn?: boolean;
   path: string;
   provider?: Pick<ChannelProvider, "picture_url">;
 }) {
@@ -35,7 +39,14 @@ export function AppRow({
       {provider && <ServiceTile name={name} picture={provider.picture_url} />}
       <span className="min-w-0 flex-1">
         <span className="block font-semibold">{name}</span>
-        <span className="text-muted-foreground block text-sm">{summary}</span>
+        <span
+          className={cn(
+            "block text-sm",
+            warn ? "text-warn" : "text-muted-foreground",
+          )}
+        >
+          {summary}
+        </span>
       </span>
       <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
     </button>

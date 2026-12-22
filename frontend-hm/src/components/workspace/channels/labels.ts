@@ -1,3 +1,5 @@
+import { isOn } from "@/core/channels/provider-state";
+
 import type { Group } from "../settings/use-settings-channels";
 export function accountCount(n: number, zh: boolean) {
   return zh
@@ -9,17 +11,41 @@ export function accountCount(n: number, zh: boolean) {
       : "Not connected";
 }
 /**
- * Counts accounts of every app that is not switched off, also of one that is
- * stopped or withdrawn. With only accounts of switched off apps, says they are kept.
+ * What works for this person: app names as the Channels page sorts them. If
+ * nothing works, the accounts kept in apps that do not work, or else a bot that
+ * waits for Start. It denies nothing while the bots are unread.
  */
-export function accountSummary(groups: Map<string, Group>, zh: boolean) {
-  let working = 0,
-    kept = 0;
-  for (const { provider: p, connections } of groups.values())
-    if (p?.configured && !p.withdrawn && p.switched_on === false)
-      kept += connections.length;
-    else working += connections.length;
-  if (working || !kept) return accountCount(working, zh);
+export function accountSummary(
+  groups: Map<string, Group>,
+  locale: string,
+  isStarting: (id: string) => boolean,
+  telegram: {
+    /** The installation's bots have their own state, apart from any app. */
+    managed: boolean;
+    ready: boolean;
+    connected: number;
+    /** The words for a bot that waits, where one does. */
+    waiting?: string;
+    unread: boolean;
+  },
+) {
+  const bots = telegram.ready ? telegram.connected : 0;
+  // As on the list: Telegram comes first where the answer does not place it.
+  const names = bots && !groups.has("telegram") ? ["Telegram"] : [];
+  let kept = telegram.ready ? 0 : telegram.connected;
+  for (const [id, { provider: p, connections }] of groups) {
+    const managed = id === "telegram" && telegram.managed;
+    const works = managed
+      ? telegram.ready
+      : !!p && isOn(p) && (!!p.running || isStarting(id));
+    if (!works) kept += connections.length;
+    else if (connections.length || (managed && bots))
+      names.push(id === "telegram" ? "Telegram" : (p?.display_name ?? id));
+  }
+  if (names.length) return names.join(locale === "zh-CN" ? "、" : ", ");
+  if (telegram.unread) return undefined;
+  const zh = locale === "zh-CN";
+  if (!kept) return telegram.waiting ?? accountCount(0, zh);
   return zh
     ? `保留 ${kept} 个账号`
     : `${kept} account${kept === 1 ? "" : "s"} kept`;
