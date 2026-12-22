@@ -184,12 +184,11 @@ for (const [locale, names] of [
 }
 
 for (const locale of ["en-US", "zh-CN"]) {
-  test(`${locale}: no page of a synth is wider than a 320px window with text twice as large @phone`, async ({
+  test(`${locale}: no page of a synth is wider than a 320px or 390px window with text twice as large @phone`, async ({
     page,
     context,
     baseURL,
   }) => {
-    await page.setViewportSize({ width: 320, height: 568 });
     await context.addCookies([
       { name: "locale", value: locale, url: baseURL! },
     ]);
@@ -203,24 +202,28 @@ for (const locale of ["en-US", "zh-CN"]) {
     );
     const content = page.locator("[data-synth-detail-scroll]");
     // Each address with what shows that its content has arrived.
-    for (const [address, arrived] of [
+    const addresses = [
       ["", "#synth-page-name"],
       ["&tab=work", "h2"],
       [`&tab=work&work=${WORK_ID}`, "h1"],
       ["&tab=work&assignment=new", 'button[type="submit"]'],
       ["&tab=settings&section=memory", '[role="switch"]'],
-    ] as const) {
-      await page.goto(detail + address);
-      await page.addStyleTag({ content: "html{font-size:200%!important}" });
-      await expect(
-        content.locator(arrived).filter({ visible: true }).first(),
-      ).toBeVisible();
-      await expect
-        .poll(
-          () => content.evaluate((box) => box.scrollWidth - box.clientWidth),
-          { message: address },
-        )
-        .toBeLessThanOrEqual(0);
+    ] as const;
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const [address, arrived] of addresses) {
+        await page.goto(detail + address);
+        await page.addStyleTag({ content: "html{font-size:200%!important}" });
+        await expect(
+          content.locator(arrived).filter({ visible: true }).first(),
+        ).toBeVisible();
+        await expect
+          .poll(
+            () => content.evaluate((box) => box.scrollWidth - box.clientWidth),
+            { message: `${width} ${address}` },
+          )
+          .toBeLessThanOrEqual(0);
+      }
     }
   });
 }

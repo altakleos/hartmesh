@@ -523,46 +523,49 @@ function InstanceTabs({
   const router = useRouter();
   const links = useRef<Partial<Record<SynthTab, HTMLAnchorElement | null>>>({});
   return (
-    <nav
-      role="tablist"
-      aria-label={instance.name}
-      className="-mx-4 mt-4 grid grid-cols-2 border-b px-2 min-[360px]:flex min-[360px]:justify-between sm:mx-0 sm:px-0 md:justify-start md:gap-2"
-    >
-      {SYNTH_TABS.map((tab, index) => {
-        const active = tab === selected;
-        return (
-          <Link
-            key={tab}
-            id={`${id}-${tab}`}
-            ref={(node) => {
-              links.current[tab] = node;
-            }}
-            role="tab"
-            aria-selected={active}
-            aria-controls={`${id}-panel`}
-            tabIndex={active ? 0 : -1}
-            className="text-muted-foreground focus-visible:outline-ring aria-selected:border-primary aria-selected:text-foreground flex min-h-(--control-target-size) min-w-(--control-target-size) items-center justify-center border-b-[3px] border-transparent px-1.5 pt-[3px] text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 aria-selected:font-semibold md:px-3"
-            href={synthURL(instance.id, { tab })}
-            scroll={false}
-            onKeyDown={(event) => {
-              if (event.key !== "ArrowRight" && event.key !== "ArrowLeft")
-                return;
-              event.preventDefault();
-              const offset = event.key === "ArrowRight" ? 1 : -1;
-              const next =
-                SYNTH_TABS[
-                  (index + offset + SYNTH_TABS.length) % SYNTH_TABS.length
-                ]!;
-              links.current[next]?.focus({ preventScroll: true });
-              router.push(synthURL(instance.id, { tab: next }), {
-                scroll: false,
-              });
-            }}
-          >
-            {t.agentInstances.tabs[tab]}
-          </Link>
-        );
-      })}
-    </nav>
+    <div className="@container -mx-4 mt-4 sm:mx-0">
+      {/* Under 13rem, a phone with large text, the tabs take a second line. */}
+      <nav
+        role="tablist"
+        aria-label={instance.name}
+        className="grid grid-cols-2 border-b px-2 min-[360px]:flex min-[360px]:justify-between sm:px-0 md:justify-start md:gap-2 @max-[13rem]:flex-wrap"
+      >
+        {SYNTH_TABS.map((tab, index) => {
+          const active = tab === selected;
+          return (
+            <Link
+              key={tab}
+              id={`${id}-${tab}`}
+              ref={(node) => {
+                links.current[tab] = node;
+              }}
+              role="tab"
+              aria-selected={active}
+              aria-controls={`${id}-panel`}
+              tabIndex={active ? 0 : -1}
+              className="text-muted-foreground focus-visible:outline-ring aria-selected:border-primary aria-selected:text-foreground flex min-h-(--control-target-size) min-w-(--control-target-size) items-center justify-center border-b-[3px] border-transparent px-1.5 pt-[3px] text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 aria-selected:font-semibold md:px-3"
+              href={synthURL(instance.id, { tab })}
+              scroll={false}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowRight" && event.key !== "ArrowLeft")
+                  return;
+                event.preventDefault();
+                const offset = event.key === "ArrowRight" ? 1 : -1;
+                const next =
+                  SYNTH_TABS[
+                    (index + offset + SYNTH_TABS.length) % SYNTH_TABS.length
+                  ]!;
+                links.current[next]?.focus({ preventScroll: true });
+                router.push(synthURL(instance.id, { tab: next }), {
+                  scroll: false,
+                });
+              }}
+            >
+              {t.agentInstances.tabs[tab]}
+            </Link>
+          );
+        })}
+      </nav>
+    </div>
   );
 }
