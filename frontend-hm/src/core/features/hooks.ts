@@ -123,9 +123,14 @@ export function useMcpTasksEnabled() {
  */
 export function useTelegram(
   enabled = true,
-): TelegramFeature & { isLoading: boolean } {
+): TelegramFeature & { isLoading: boolean; unread: boolean } {
   const { data, isPending } = useFeatures(selectTelegram, { enabled });
-  return { ...(data ?? selectTelegram(undefined)), isLoading: isPending };
+  return {
+    ...(data ?? selectTelegram(undefined)),
+    isLoading: isPending,
+    // Also after a failed first read, which says nothing either.
+    unread: data === undefined,
+  };
 }
 
 export function useStorageSpacesEnabled() {

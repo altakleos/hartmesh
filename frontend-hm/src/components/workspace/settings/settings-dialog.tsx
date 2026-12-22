@@ -218,6 +218,8 @@ export function SettingsDialog({
     ? t.telegramBots.sectionLabel
     : labels.channels;
   const ownBots = channels.telegramKnown ? (bots.data?.bots ?? []) : [];
+  const botsReady =
+    telegram.enabled && telegram.bots === "ready" && !telegramPaused(telegram);
   // A bot count or status says nothing about other personal channel bindings.
   const values = telegramOnly
     ? rowValues
@@ -228,17 +230,16 @@ export function SettingsDialog({
           (channels.shared && !channels.loading && !channels.error
             ? accountSummary(channels.groups, locale, isStarting, {
                 managed: channels.telegramKnown,
-                ready:
-                  telegram.enabled &&
-                  telegram.bots === "ready" &&
-                  !telegramPaused(telegram),
+                ready: botsReady,
                 connected: ownBots.filter((bot) => bot.state === "connected")
                   .length,
-                waiting: ownBots.some((bot) => bot.state === "waiting_connect")
-                  ? copy.telegramWaiting
-                  : undefined,
+                waiting:
+                  botsReady &&
+                  ownBots.some((bot) => bot.state === "waiting_connect")
+                    ? copy.telegramWaiting
+                    : undefined,
                 unread:
-                  telegram.isLoading || (channels.telegramKnown && !bots.data),
+                  telegram.unread || (channels.telegramKnown && !bots.data),
               })
             : undefined),
       };

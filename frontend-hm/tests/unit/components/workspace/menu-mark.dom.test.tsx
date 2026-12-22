@@ -988,6 +988,15 @@ describe.each([false, true])("the line under Channels, Chinese %s", (zh) => {
       "Waiting for you to press Start",
       "等待你按下开始",
     ],
+    [
+      "a waiting bot whose Start cannot work, Telegram being off",
+      () => {
+        place.telegram = PAUSED;
+        place.bots = [bot({ state: "waiting_connect", connected_as: null })];
+      },
+      "Not connected",
+      "未连接",
+    ],
     ["nothing at all", () => undefined, "Not connected", "未连接"],
   ] as const)("%s", async (_, set, en, cn) => {
     set();
@@ -1017,6 +1026,20 @@ describe.each([false, true])("the line under Channels, Chinese %s", (zh) => {
     fireEvent.click(openWindow());
     await screen.findByRole("button", { name: section });
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(rowValue(section)?.textContent ?? "").not.toContain(nothing);
+  });
+
+  it("does not deny a bot where the installation gives no answer about Telegram", async () => {
+    place.answers["GET /api/features"] = () => json({}, 500);
+    place.bots = [bot()];
+    show({ zh });
+    // The first read and its two repeats.
+    await waitFor(() =>
+      expect(place.reads("/api/features")).toBeGreaterThanOrEqual(3),
+    );
+    fireEvent.click(openWindow());
+    await screen.findByRole("button", { name: section });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
     expect(rowValue(section)?.textContent ?? "").not.toContain(nothing);
   });
 
