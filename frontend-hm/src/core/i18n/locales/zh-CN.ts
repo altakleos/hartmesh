@@ -9,6 +9,8 @@ import type { Translations } from "./types";
 
 const smallSize = "小于 1 KB";
 
+const sharedHaveIt = (n: number) => `目前有 ${n} 个共享 Synth 在使用它。`;
+
 export function createZhCN(product: string): Translations {
   const storageWait = (provider: string | null) =>
     provider
@@ -358,6 +360,7 @@ export function createZhCN(product: string): Translations {
       welcome: {
         title: (name) => `${name} 已准备好`,
         body: "它会在对话之间保留文件和记忆，也可以读取公司共享。",
+        bodyMemoryOff: "它会在对话之间保留文件，也可以读取公司共享。",
         onlyYouOwn: "目前只有你可以使用它。",
         shareLater: "你可以现在共享，也可以稍后共享。",
         sharedHere: (count) => `已共享给 ${count} 人。`,
@@ -2990,9 +2993,10 @@ export function createZhCN(product: string): Translations {
         connection: {
           givenCount: (n) => `已为 ${n} 个共享 Synth 开启。`,
           givenInLine: (n) => `已为 ${n} 个共享 Synth 开启`,
-          changedFor: (n) => `此更改将在这 ${n} 个 Synth 的下一次操作时生效。`,
-          removeGiven: (name, n) =>
-            `要移除「${name}」吗？聊天中将无法使用其工具，${n} 个 Synth 将失去此连接。日后即使添加同名连接，它们的所有者也需要重新开启。`,
+          changedFor: (n) =>
+            `此更改将在使用此连接的每个 Synth 的下一次操作时生效。${n ? sharedHaveIt(n) : ""}`,
+          removeBody: (name, n) =>
+            `要移除「${name}」吗？任何聊天和 Synth 都将无法再使用它。${n ? sharedHaveIt(n) : ""}日后即使添加同名连接，各 Synth 的所有者也需要重新开启。`,
           discardJson: "放弃表单更改并打开 JSON 编辑器",
           changed: "编辑期间此连接已更改。请重新打开以查看当前设置。",
           add: "添加连接",
@@ -3002,7 +3006,7 @@ export function createZhCN(product: string): Translations {
           switchOn: (name) => `为公司开启 ${name}`,
           switchOffTitle: (name) => `关闭 ${name}？`,
           switchOffBody: (name, n) =>
-            `任何聊天和 Synth 都将无法使用 ${name}。${n ? `目前有 ${n} 个共享 Synth 在使用它。` : ""}它会保留，重新开启后即可恢复。`,
+            `任何聊天和 Synth 都将无法使用 ${name}。${n ? sharedHaveIt(n) : ""}它会保留，重新开启后即可恢复。`,
           switchOff: "关闭",
           switchingOff: "正在关闭…",
           notSwitched: (name, on, why) =>
@@ -3072,8 +3076,6 @@ export function createZhCN(product: string): Translations {
         editServerNameMismatch: "编辑时请保留现有服务器名称“{name}”。",
         serverAlreadyExists: "MCP 服务器“{name}”已存在，请使用“更改设置”。",
         removeServer: "移除 MCP 服务器",
-        removeServerDescription:
-          "确定移除“{name}”吗？聊天、自定义智能体和 Synth 将无法再使用它的工具。",
         unnamedServer: "（空名称）",
       },
       subagents: {

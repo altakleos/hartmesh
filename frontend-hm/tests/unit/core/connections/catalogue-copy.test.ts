@@ -47,8 +47,8 @@ function connectionMessages(t: Translations): [string, string][] {
     ["backgroundTasks.emptyHint", t.backgroundTasks.emptyHint],
     ["settings.tools.empty", t.settings.tools.empty],
     [
-      "settings.tools.removeServerDescription",
-      t.settings.tools.removeServerDescription,
+      "settings.tools.connection.removeBody",
+      t.settings.tools.connection.removeBody("Work", 1),
     ],
     [
       "synths.connections.callRefused.token",
@@ -124,7 +124,13 @@ test.each([
       ...t,
       settings: {
         ...t.settings,
-        tools: { ...t.settings.tools, removeServerDescription: message },
+        tools: {
+          ...t.settings.tools,
+          connection: {
+            ...t.settings.tools.connection,
+            removeBody: () => message,
+          },
+        },
       },
       connections: {
         ...t.connections,
@@ -140,7 +146,7 @@ test.each([
       "connections.setup.extra.message",
       "connections.state.warningForAdmin",
       "connections.suggest.details.explanation",
-      "settings.tools.removeServerDescription",
+      "settings.tools.connection.removeBody",
     ]);
   },
 );

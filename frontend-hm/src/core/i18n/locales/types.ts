@@ -366,6 +366,7 @@ export interface Translations {
     welcome: {
       title: (name: string) => string;
       body: string;
+      bodyMemoryOff: string;
       onlyYouOwn: string;
       shareLater: string;
       sharedHere: (count: number) => string;
@@ -2548,7 +2549,7 @@ export interface Translations {
         /** The same inside a row's line, without a full stop. */
         givenInLine: (n: number) => string;
         changedFor: (n: number) => string;
-        removeGiven: (name: string, n: number) => string;
+        removeBody: (name: string, n: number) => string;
         discardJson: string;
         changed: string;
         add: string;
@@ -2614,7 +2615,6 @@ export interface Translations {
       editServerNameMismatch: string;
       serverAlreadyExists: string;
       removeServer: string;
-      removeServerDescription: string;
       unnamedServer: string;
     };
     subagents: {
