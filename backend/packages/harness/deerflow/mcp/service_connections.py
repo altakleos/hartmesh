@@ -391,11 +391,13 @@ def service_connection_interceptor(definition):
 
 
 async def _list_tools(definition, headers):
+    from deerflow.mcp.remote_calls import listing_ceiling
     from deerflow.mcp.tools import get_mcp_tools_by_server
 
     name = _name(definition)
     admission = _Discovery(definition, headers)
     token = _discovery.set(admission)
+    ceiling = listing_ceiling.set(DISCOVERY_SECONDS)
     try:
         config = ExtensionsConfig(mcpServers={name: definition})
         grouped = await get_mcp_tools_by_server(config, server_names={name}, raise_on_error=True)
@@ -403,6 +405,7 @@ async def _list_tools(definition, headers):
             raise ServiceConnectionUnavailable("unreachable")
         return grouped[name].tools, admission.names
     finally:
+        listing_ceiling.reset(ceiling)
         _discovery.reset(token)
         admission.headers = {}
 
