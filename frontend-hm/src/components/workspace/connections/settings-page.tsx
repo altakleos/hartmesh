@@ -10,6 +10,7 @@ import {
   useState,
   type MouseEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -33,7 +34,7 @@ import { entryText, serviceGroups } from "@/core/connections/presentation";
 import type { Connections, ServiceView } from "@/core/connections/types";
 import { usePeople } from "@/core/people/hooks";
 
-import { AccountRow } from "./account-row";
+import { AccountRow, CompanyRow } from "./account-row";
 import { ServiceTile } from "./parts";
 import { ServiceAdminRow } from "./service-admin-row";
 import { returnNoticeKey, type ConnectionNotice } from "./workspace-return";
@@ -101,6 +102,8 @@ function Page({ id, role }: { id: string; role: string }) {
     useConnectionCopy();
   const client = useQueryClient();
   const [message, setMessage] = useState<ConnectionNotice | null>(null);
+  /** A company outcome that could not be told in the company's list. */
+  const [onPage, setOnPage] = useState<ConnectionNotice | null>(null);
   const { data: notice } = useQuery<ConnectionNotice | null>({
     queryKey: returnNoticeKey(id, role),
     queryFn: () => null,
@@ -111,6 +114,7 @@ function Page({ id, role }: { id: string; role: string }) {
     setMessage(notice);
     client.setQueryData(returnNoticeKey(id, role), null);
   }, [notice, client, id, role]);
+  const told = notice ?? message;
   // What was read before stays when it cannot be read again.
   const data = q.data;
   const failed = q.isError && (
@@ -131,9 +135,9 @@ function Page({ id, role }: { id: string; role: string }) {
     <div className="space-y-4">
       <p>{fmt(copy.page.description)}</p>
       <div className="space-y-6">
-        {(notice ?? message) && (
+        {told && !(told.company && admin && told !== onPage) && (
           <p role="status" className="bg-muted rounded-lg border p-3">
-            {(notice ?? message)?.text}
+            {told.text}
           </p>
         )}
         {q.isPending && <p role="status">{t.common.loading}</p>}
@@ -169,7 +173,8 @@ function Page({ id, role }: { id: string; role: string }) {
             notify={(text, service) =>
               setMessage({ text, service, connected: false })
             }
-            notice={notice ?? message}
+            notice={told}
+            tellOnPage={setOnPage}
           />
         ) : null}
       </div>
@@ -188,6 +193,7 @@ function Catalogue({
   toolSettings,
   notify,
   notice,
+  tellOnPage,
 }: {
   data: Connections | undefined;
   failed: ReactNode;
@@ -196,6 +202,7 @@ function Catalogue({
   toolSettings: boolean;
   notify: (text: string, focusService?: string) => void;
   notice: ConnectionNotice | null;
+  tellOnPage: (notice: ConnectionNotice) => void;
 }) {
   const { copy, t, fmt, locale, language } = useConnectionCopy();
   const [group, setGroup] = useState<Group | null>(null);
@@ -204,9 +211,27 @@ function Catalogue({
   const dropListNotice = (event: MouseEvent) => {
     if ((event.target as Element).closest("button")) setListNotice("");
   };
+  // The window of a company connection, over the list of them.
+  const [account, setAccount] = useState<{
+    row: ServiceView;
+    connecting: boolean;
+  } | null>(null);
+  const companyButton = useRef<HTMLButtonElement>(null);
+  const companyTitle = useRef<HTMLHeadingElement>(null);
+  const accountOpener = useRef<HTMLButtonElement>(null);
+  /** The first link of a service's row, or the title of the list without one. */
+  const rowLink = (id: string | undefined) =>
+    [
+      ...(companyTitle.current
+        ?.closest('[role="dialog"]')
+        ?.querySelectorAll<HTMLElement>("[data-service]") ?? []),
+    ]
+      .find((item) => item.dataset.service === id)
+      ?.querySelector("button") ?? companyTitle.current;
   function closeList() {
     setGroup(null);
     setListNotice("");
+    setAccount(null);
   }
   // An answer can say that the reader is no longer an administrator.
   const withheld =
@@ -295,9 +320,30 @@ function Catalogue({
   const selected =
     service &&
     (ordered.find((row) => row.service_id === service.service_id) ?? service);
+  const openAccount =
+    account &&
+    (ordered.find((row) => row.service_id === account.row.service_id) ?? {
+      // A withdrawn service leaves the list with its last connection.
+      ...account.row,
+      company: null,
+    });
+  // Somebody came back from signing in for the company.
+  useEffect(() => {
+    if (!notice?.company || !admin || focusedNotice.current === notice) return;
+    focusedNotice.current = notice;
+    if (service || (group && group !== "company")) {
+      // Something else was opened meanwhile, perhaps with a text typed in it.
+      tellOnPage(notice);
+      return;
+    }
+    if (!group) openedBy.current = companyButton.current;
+    setListNotice(notice.text);
+    setGroup("company");
+  }, [notice, admin, group, service, tellOnPage]);
   useEffect(() => {
     if (
       !notice?.service ||
+      notice.company ||
       group ||
       service ||
       focusedNotice.current === notice
@@ -353,6 +399,7 @@ function Catalogue({
         <NavigationRow
           label={label}
           detail={detail}
+          buttonRef={key === "company" ? companyButton : undefined}
           onClick={(element) => {
             openedBy.current = element;
             setGroup(key);
@@ -406,15 +453,10 @@ function Catalogue({
               const state = connection.state;
               const detail =
                 state === "connected"
-                  ? fmt(
-                      connection.account_label
-                        ? copy.row.connectedAs
-                        : copy.row.connectedOn,
-                      {
-                        date: dateText(connection.connected_at, locale),
-                        account: connection.account_label ?? "",
-                      },
-                    )
+                  ? (connection.account_label ??
+                    fmt(copy.row.connectedOn, {
+                      date: dateText(connection.connected_at, locale),
+                    }))
                   : state === "needs-reconnect"
                     ? copy.state.needsReconnect
                     : state === "switched-off"
@@ -524,9 +566,15 @@ function Catalogue({
             returnFocus={openedBy}
             className="[overflow-wrap:anywhere] md:max-w-[520px]"
             aria-describedby={undefined}
+            onOpenAutoFocus={(event) => {
+              if (group !== "company" || !listNotice) return;
+              event.preventDefault();
+              // The notice stays in view, also where the row is far down.
+              rowLink(notice?.service)?.focus({ preventScroll: true });
+            }}
           >
             <DialogHeader>
-              <DialogTitle>
+              <DialogTitle ref={companyTitle} tabIndex={-1}>
                 {group === "company"
                   ? copy.company.heading
                   : group === "services"
@@ -537,25 +585,49 @@ function Catalogue({
             {group !== "address" && failed}
             {group === "company" && (
               <section className="space-y-3">
+                <ListNotice text={listNotice} />
                 <p>
                   {issue ? copy.catalogue.noneToConnect : copy.company.help}
                 </p>
                 {company.length > 0 ? (
-                  <ul className="space-y-2">
+                  <ul onClickCapture={dropListNotice}>
                     {company.map((row) => (
-                      <AccountRow
+                      <CompanyRow
                         key={row.service_id}
                         row={row}
-                        scope="company"
                         reason={data?.reason ?? null}
-                        admin={admin}
-                        person={person}
-                        notify={notify}
+                        open={(button, connecting) => {
+                          accountOpener.current = button;
+                          setAccount({ row, connecting });
+                        }}
                       />
                     ))}
                   </ul>
                 ) : issue ? null : (
                   <p>{copy.company.empty}</p>
+                )}
+                {openAccount && (
+                  <AccountRow
+                    key={openAccount.service_id}
+                    row={openAccount}
+                    scope="company"
+                    connecting={account?.connecting}
+                    reason={data?.reason ?? null}
+                    admin={admin}
+                    person={person}
+                    notify={setListNotice}
+                    sheet={{
+                      close: () => setAccount(null),
+                      opener: {
+                        // The act can have taken the pressed link away.
+                        get current() {
+                          return accountOpener.current?.isConnected
+                            ? accountOpener.current
+                            : rowLink(openAccount.service_id);
+                        },
+                      },
+                    }}
+                  />
                 )}
               </section>
             )}
@@ -626,7 +698,7 @@ function NavigationRow({
   warning?: boolean;
   lineOnly?: boolean;
   onClick: (button: HTMLButtonElement) => void;
-  buttonRef?: (button: HTMLButtonElement | null) => void;
+  buttonRef?: Ref<HTMLButtonElement>;
 }) {
   const summary = useId();
   return (

@@ -4,6 +4,7 @@ import {
   exampleService,
   sampleCategories,
 } from "../fixtures/connection-catalogue";
+import { adminService, connection } from "../fixtures/connection-rows";
 
 import { dismissSavedOffer, savedOffer } from "./utils/connection-offer";
 import { mockLangGraphAPI } from "./utils/mock-api";
@@ -171,6 +172,14 @@ test("claims one sign-in return and renders administrator service detail as plai
       json: {
         ...ready,
         administrator: true,
+        services: [
+          adminService("sample-mail", 1, {
+            company: connection({
+              state: "needs-reconnect",
+              state_reason: "token-refused",
+            }),
+          }),
+        ],
         returned: returned
           ? {
               service_id: "sample-mail",

@@ -5151,19 +5151,19 @@ service results separately from local fixture results.
 
 1. On the test installation, set `HARTMESH_CONNECTION_VERIFY=on` in `.env` and `hm up -d --wait gateway`. The start line reads `connections: VERIFICATION MODE …`.
 2. `cn enable <service_id>`, which works for an unverified entry only in this mode. If the client is made by hand, follow its setup guide.
-3. For an entry offered by sign-in, do the following checks on **Settings → Connections**, for each kind of connection the entry offers: a person's with **Connect** under **Your connections**, the company's with **Connect for the company** under **Company connections**:
+3. For an entry offered by sign-in, do the following checks on **Settings → Connections**, for each kind of connection the entry offers: a person's with **Connect** under **Add a connection**, the company's with **Connect** on the service's row under **Company connections**. The buttons **Check** and **Disconnect** are in a window: a person's opens from the service's row, the company's from **Details** on it:
    1. sign in to the service through the entry;
-   2. press **Check** on the row and read the names of every tool the service lists in the answer of `POST /api/connections/<service_id>/check`, which carries them as `tool_names` in this mode only, for example in the browser's developer tools; keep them for step 6. Then call one of its tools from an ordinary chat;
+   2. press **Check** and read the names of every tool the service lists in the answer of `POST /api/connections/<service_id>/check`, which carries them as `tool_names` in this mode only, for example in the browser's developer tools; keep them for step 6. Then call one of its tools from an ordinary chat;
    3. let the access expire (wait out its lifetime, or set `access_expires_at` of the row in the past);
    4. call a tool again and see in `cn status` that the access was renewed and the connection stays connected;
    5. make the service refuse the access: at the service, remove the product from the apps the account has allowed. Call a tool; if the call still succeeds, let the access expire as in step 3.3 and call again. See the row show **Needs reconnecting**, press **Reconnect**, sign in again, and call a tool;
    6. **Disconnect**, and see that the service no longer lists the product's access where it offers cancellation.
 4. For an entry offered only with a typed key, do the steps of a key under **Company connections**:
    1. **Enter key**: type a key made at the service and press **Save and check**;
-   2. press **Check** and read `tool_names` as in step 3.2, and call one of its tools from an ordinary chat;
-   3. withdraw the key at the service, call a tool, and see the row show **Needs reconnecting**. If the row stays connected, because the service answers the withdrawn key with a refusal that changes no state (a 403), press **Disconnect**, then **Enter key**, type a new key made at the service, press **Save and check**, call a tool, and go on with step 4.5;
+   2. press **Details** on the row, then **Check**, and read `tool_names` as in step 3.2, and call one of its tools from an ordinary chat;
+   3. withdraw the key at the service, call a tool, and see the row show **Needs reconnecting**. If the row stays connected, because the service answers the withdrawn key with a refusal that changes no state (a 403), press **Details**, then **Disconnect**, then **Enter key** on the row, type a new key made at the service, press **Save and check**, call a tool, and go on with step 4.5;
    4. press **Reconnect**, type a new key made at the service, press **Save and check**, and call a tool;
-   5. **Disconnect**.
+   5. press **Details**, then **Disconnect**.
 5. Test both disconnect orders for two services that share one client, using the same service account. Connect and call a read-only tool on each. Disconnect Sample Mail and renew Sample Calendar. Connect Sample Mail again, disconnect Sample Calendar, and renew Sample Mail. Confirm each surviving call succeeds and its connection stays connected. If the service cancels both grants together, set both entries' `revocation_endpoint` to null and repeat; remove their shared access at the service only after both checks.
 6. Correct the candidate pack's tested values and tool lists, install it on the test installation and restart the Gateway. Repeat the affected checks.
 7. Write the verification day in the entry's `verified`, check the candidate pack and restart with the updated files.

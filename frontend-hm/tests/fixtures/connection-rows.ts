@@ -42,6 +42,17 @@ export function adminService(
   } as ServiceView;
 }
 
+/** The same service as everybody else's answer carries it. */
+export const memberService = (
+  id: string,
+  changes: Partial<ServiceView> = {},
+): ServiceView => ({
+  ...exampleService(id),
+  setup: undefined,
+  key_fields: undefined,
+  ...changes,
+});
+
 /** What the server says of a service that left the catalogue. */
 export const withdrawn = (
   id: string,

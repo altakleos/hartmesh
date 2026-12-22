@@ -260,8 +260,13 @@ export function CompanyWarning({
   onConfirm,
   onClose,
   approvals = false,
+  introduces = false,
+  returnFocus,
 }: {
   row: ServiceView;
+  /** Say first what the service does. */
+  introduces?: boolean;
+  returnFocus?: RefObject<HTMLElement | null>;
   busy: boolean;
   error: string;
   onConfirm: () => void;
@@ -269,7 +274,7 @@ export function CompanyWarning({
   /** Say that the vendor may ask for approval, where the pack says it keeps approvals. */
   approvals?: boolean;
 }) {
-  const { copy, fmt } = useConnectionCopy(row.name);
+  const { copy, fmt, language } = useConnectionCopy(row.name);
   const agents =
     approvals && row.approvals_address
       ? [copy.answers.companyActs, copy.answers.approvalsCompany]
@@ -281,7 +286,9 @@ export function CompanyWarning({
       onConfirm={onConfirm}
       onClose={onClose}
       busy={busy}
+      returnFocus={returnFocus}
     >
+      {introduces && <p>{entryText(row.description, language)}</p>}
       {[copy.company.warnEveryone, ...agents, copy.company.warnAccount].map(
         (line) => (
           <p key={line}>

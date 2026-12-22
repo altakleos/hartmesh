@@ -2248,8 +2248,9 @@ connection opens on **Done**. The same page shows which company connections are
 working. Administrators can switch
 services on, set up sign-in, and connect an account for the company. A company
 connection can be used in everyone’s chats and in the synths whose owners
-switch it on. During company setup, the title and the Cancel and Save buttons
-stay in view as the guide and fields scroll.
+switch it on. **Details** on its row opens **Check** and **Disconnect**.
+During company setup, the title and the Cancel and Save buttons stay in view as
+the guide and fields scroll.
 
 In an ordinary chat, HartMesh can suggest connecting a service that would help
 with your request. **Connect** opens personal sign-in and returns you to the
