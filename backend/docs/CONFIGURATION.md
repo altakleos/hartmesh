@@ -817,8 +817,9 @@ it only after every key has been read back from the database. The same
 transaction records each saved model written, by name and revision. The moved
 models then leave the saved-models file; the file is removed once it is empty,
 and its key file after it. A failed or interrupted move loses nothing: what
-was not moved keeps working from where it was, and a later start completes
-the move. Keys are matched by decrypted value, so a later start writes no
+was not moved stays where it was, and a later start completes the move. Until
+then a model key or saved model there keeps working, and a search key there
+is unused. Keys are matched by decrypted value, so a later start writes no
 second key for a value; a recorded model it still finds in the file is only
 taken out of it, so a change made since to its key is kept. Until then the
 file does not serve it: the model is served from the company's store alone. During a rolling

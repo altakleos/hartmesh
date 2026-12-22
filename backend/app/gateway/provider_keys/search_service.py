@@ -12,7 +12,14 @@ from pydantic import SecretStr
 from sqlalchemy import inspect, select
 
 from app.gateway.provider_keys import company, key_states, search_keys
-from app.gateway.provider_keys.cipher import ProviderKeyCipher, UnreadableProviderKey, WrappingKeyInvalid
+from app.gateway.provider_keys.cipher import (
+    PREVIOUS_WRAPPING_KEY_ENV,
+    WRAPPING_KEY_ENV,
+    WRAPPING_KEY_MIN_LENGTH,
+    ProviderKeyCipher,
+    UnreadableProviderKey,
+    WrappingKeyInvalid,
+)
 from app.gateway.provider_keys.search_health import Health, Target
 from app.gateway.provider_keys.service import KEY_MAX_LENGTH
 from deerflow.community.search_runtime import check_search
@@ -273,21 +280,34 @@ class SearchService:
         return await self.describe()
 
 
+def _too_short(environ):
+    """Why no secret can be used. Never advises a new one: a saved key needs its own."""
+    values = {name: environ.get(name, "").strip() for name in (WRAPPING_KEY_ENV, PREVIOUS_WRAPPING_KEY_ENV)}
+    short = [name for name, value in values.items() if value and len(value) < WRAPPING_KEY_MIN_LENGTH]
+    told = f"{' and '.join(short)} {'is' if len(short) == 1 else 'are'} shorter than {WRAPPING_KEY_MIN_LENGTH} characters"
+    give = "Give the secret the key was saved under"
+    if not values[WRAPPING_KEY_ENV]:
+        told = f"{WRAPPING_KEY_ENV} is not set, and {told}"
+        give = f"{give} as {WRAPPING_KEY_ENV}"
+    return f"{told}. {give}, and the next Gateway start moves it"
+
+
 def _unmoved(rows, environ):
     """Search keys an earlier release saved that are still where it saved them, with why."""
     from app.gateway.provider_keys import move
 
     settings = {setting for item in carried().values() for setting in item.key.settings}
+    invalid = None
     try:
         cipher = ProviderKeyCipher.from_environ(environ)
     except WrappingKeyInvalid:
-        cipher = None
+        cipher, invalid = None, _too_short(environ)
     for setting, ciphertext in sorted(rows.items()):
         if setting not in settings:
             continue
         reason = move.NEXT_START
         if cipher is None:
-            reason = move.NO_SECRET
+            reason = invalid or move.NO_SECRET
         else:
             try:
                 cipher.unwrap(setting, ciphertext)
