@@ -3251,6 +3251,8 @@ export function createEnUS(product: string): Translations {
           switchingOff: "Switching off…",
           notSwitched: (name, on, why) =>
             `${name} could not be switched ${on ? "on" : "off"}. ${why ?? "Try again."}`,
+          savedNotApplied: (provider) =>
+            `Your change was saved, but it may not be in effect yet. Ask ${provider} to restart ${product} before you rely on it.`,
           formDescription: "Connect an outside service using its MCP address.",
           name: "Name",
           url: "Address",

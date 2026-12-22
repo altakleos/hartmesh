@@ -98,6 +98,19 @@ test("switching off needs no confirmation, and says who switched it on", async (
   await waitFor(() => expect(writes()).toHaveLength(1));
   expect(writes()[0]![1]!.method).toBe("DELETE");
 });
+test("a connection just switched on says so before the list is read again", async () => {
+  rows = [row({ service_name: "Calendar", host: "" })];
+  owner();
+  const flip = await toggle();
+  rs.mocked(api.request).mockImplementation(async (_, init) =>
+    init?.method ? ({} as never) : new Promise<never>(() => undefined),
+  );
+  fireEvent.click(flip);
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: copy.give }),
+  );
+  await screen.findByText(/^Switched on by you, \w{3} \d{1,2}, \d{4}$/);
+});
 test.each([
   "switched-off",
   "not-remote",

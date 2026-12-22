@@ -177,7 +177,7 @@ export function ServiceAdminRow({
     );
   };
   // An answer can be lost although the change was made.
-  if (error && wanted === !off) {
+  if (error && !gone && wanted === !off) {
     setWanted(null);
     setError("");
   }

@@ -9,6 +9,7 @@ import {
 import { companyApps } from "./utils/company-apps";
 import { expectPressableTarget, pressControl } from "./utils/pressable-target";
 import { expectUncoveredFocus } from "./utils/uncovered-focus";
+import { expectWholeTitle } from "./utils/whole-title";
 
 /** 60 characters. */
 const LONG = "conversations-of-the-workshop-warehouse-and-the-head-offices";
@@ -273,6 +274,7 @@ for (const [width, height] of [
       await expect(remove).toBeVisible();
       await settled(page);
       await expectUncoveredFocus(form);
+      await expectWholeTitle(form);
       await expectPressableTarget(remove, touch ? 44 : 24);
       expect(await sideways(page)).toBeLessThanOrEqual(1);
       const cancel = form.getByRole("button", { name: zh ? "取消" : "Cancel" });
@@ -289,6 +291,7 @@ for (const [width, height] of [
       await expect(question).toBeVisible();
       await settled(page);
       await expectUncoveredFocus(question);
+      await expectWholeTitle(question);
       for (const act of await question.getByRole("button").all())
         await expectPressableTarget(act, touch ? 44 : 24);
       expect(await sideways(page)).toBeLessThanOrEqual(1);
@@ -376,3 +379,33 @@ test("@workspace-smoke the keyboard goes through a row, its question and its rem
   ).toBeFocused();
   expect(state.writes).toEqual(["DELETE parts"]);
 });
+
+for (const [what, title] of [
+  ["a question", "Switch parts off?"],
+  ["a setup", "Set up parts"],
+] as const)
+  test(`@workspace-smoke ${what} opened again after Back and Forward closes on one Back`, async ({
+    page,
+  }) => {
+    await addressPage(page);
+    const opener =
+      what === "a question"
+        ? row(page, "parts").getByRole("switch", {
+            name: "Switch parts on for the company",
+          })
+        : row(page, "parts").getByRole("button", {
+            name: "Change setup: parts",
+          });
+    const window = page.getByRole("dialog", { name: title });
+    await opener.press("Enter");
+    await expect(window).toBeVisible();
+    await page.goBack();
+    await expect(window).toHaveCount(0);
+    await page.goForward();
+    await expect(window).toHaveCount(0);
+    await opener.press("Enter");
+    await expect(window).toBeVisible();
+    await page.goBack();
+    await expect(window).toHaveCount(0);
+    await expect(list(page)).toBeVisible();
+  });

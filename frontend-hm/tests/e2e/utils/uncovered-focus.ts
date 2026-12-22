@@ -22,15 +22,18 @@ export async function expectUncoveredFocus(window: Locator) {
       // to it. Only a focus that arrives anew does.
       (document.activeElement as HTMLElement | null)?.blur();
       control.focus();
-      await new Promise(requestAnimationFrame);
-      const { left, right, top, bottom } = control.getBoundingClientRect();
-      for (const y of [top + 3, (top + bottom) / 2, bottom - 3])
-        if (
-          !control.contains(document.elementFromPoint((left + right) / 2, y))
-        ) {
-          found.push(control.outerHTML.slice(0, 200));
-          break;
-        }
+      // WebKit can still be scrolling to the focus a frame later, so wait for
+      // the control to come into the clear. One that stays covered fails.
+      const limit = performance.now() + 1000;
+      let clear = false;
+      do {
+        await new Promise(requestAnimationFrame);
+        const { left, right, top, bottom } = control.getBoundingClientRect();
+        clear = [top + 3, (top + bottom) / 2, bottom - 3].every((y) =>
+          control.contains(document.elementFromPoint((left + right) / 2, y)),
+        );
+      } while (!clear && performance.now() < limit);
+      if (!clear) found.push(control.outerHTML.slice(0, 200));
     }
     return found;
   });

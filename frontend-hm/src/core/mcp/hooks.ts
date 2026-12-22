@@ -93,7 +93,11 @@ export function getMCPServerMutationOptions(queryClient: QueryClient) {
     },
     onSuccess: (written: MCPConfig) => showWritten(queryClient, written),
     onError: (error: Error) => {
-      toast.error(error.message);
+      if (!(error instanceof MCPConfigRequestError && error.saved))
+        return void toast.error(error.message);
+      // The change was stored: the list is read again, and the page keeps the
+      // sentence about what is left to do.
+      void queryClient.invalidateQueries({ queryKey: ["mcpConfig"] });
     },
   };
 }

@@ -21,6 +21,7 @@ import {
 } from "./utils/low-rows";
 import { expectPressableTarget, pressControl } from "./utils/pressable-target";
 import { expectUncoveredFocus } from "./utils/uncovered-focus";
+import { expectWholeTitle } from "./utils/whole-title";
 
 test.use({ timezoneId: "UTC" });
 
@@ -183,6 +184,7 @@ for (const [width, height] of [
       await settled(opened);
       await expectUncoveredFocus(opened);
       expect(await sideways(opened)).toBeLessThanOrEqual(1);
+      await expectWholeTitle(opened);
       return opened;
     };
     await window(
@@ -201,47 +203,67 @@ for (const [width, height] of [
     await window(details, "Disconnect", `Disconnect ${LONG} 2?`);
   });
 
-test("@workspace-smoke after disconnecting, the notice is seen and the row has the focus", async ({
-  page,
-}) => {
-  const reach = working("sample-reach", {
-    name: "Sample Zone",
-    disconnect_note: undefined,
-    company: connection({ method: "key" }),
+for (const before of ["nothing", "a reload", "Back and Forward"])
+  test(`@workspace-smoke after disconnecting, the notice is seen and the row has the focus, after ${before}`, async ({
+    page,
+  }) => {
+    const reach = working("sample-reach", {
+      name: "Sample Zone",
+      disconnect_note: undefined,
+      company: connection({ method: "key" }),
+    });
+    const state = await connections(page, [...others(), reach]);
+    state.onChange = async (route) => {
+      reach.company = null;
+      await route.fulfill({ json: { revoked: null } });
+      return true;
+    };
+    await page.setViewportSize({
+      width: page.viewportSize()!.width,
+      height: 480,
+    });
+    let list = await open(page);
+    // Each leaves the browser with an entry of the list which shows no window.
+    if (before !== "nothing") {
+      if (before === "a reload") await page.reload();
+      else {
+        await page.goBack();
+        await expect(list).toHaveCount(0);
+        await page.goForward();
+      }
+      await expect(list).toHaveCount(0);
+      const name = "Company connections";
+      const entry = page.getByRole("button", { name, exact: true });
+      await entry.scrollIntoViewIfNeeded();
+      await pressControl(page, entry);
+      list = page.getByRole("dialog", { name, exact: true });
+      await settled(list);
+    }
+    const details = act(list, "Details: Sample Zone");
+    await details.scrollIntoViewIfNeeded();
+    await pressControl(page, details);
+    const window = page.getByRole("dialog", {
+      name: "Sample Zone",
+      exact: true,
+    });
+    await act(window, "Disconnect").scrollIntoViewIfNeeded();
+    await pressControl(page, act(window, "Disconnect"));
+    const question = page.getByRole("dialog", {
+      name: "Disconnect Sample Zone?",
+    });
+    const note =
+      "The key itself goes on working at Sample Zone. If nothing else uses it, delete it in your company's Sample Zone account.";
+    await expect(question).toContainText(note);
+    await pressControl(page, act(question, "Disconnect"));
+    await expect(question).toHaveCount(0);
+    await expect(window).toHaveCount(0);
+    const notice = list.getByRole("status").filter({ hasText: note });
+    await expect(notice).toBeInViewport({ ratio: 1 });
+    await expect(act(list, "Enter key: Sample Zone")).toBeFocused();
+    expect(state.calls.map(({ path, method }) => [path, method])).toEqual([
+      ["/api/connections/sample-reach", "DELETE"],
+    ]);
   });
-  const state = await connections(page, [...others(), reach]);
-  state.onChange = async (route) => {
-    reach.company = null;
-    await route.fulfill({ json: { revoked: null } });
-    return true;
-  };
-  await page.setViewportSize({
-    width: page.viewportSize()!.width,
-    height: 480,
-  });
-  const list = await open(page);
-  const details = act(list, "Details: Sample Zone");
-  await details.scrollIntoViewIfNeeded();
-  await pressControl(page, details);
-  const window = page.getByRole("dialog", { name: "Sample Zone", exact: true });
-  await act(window, "Disconnect").scrollIntoViewIfNeeded();
-  await pressControl(page, act(window, "Disconnect"));
-  const question = page.getByRole("dialog", {
-    name: "Disconnect Sample Zone?",
-  });
-  const note =
-    "The key itself goes on working at Sample Zone. If nothing else uses it, delete it in your company's Sample Zone account.";
-  await expect(question).toContainText(note);
-  await pressControl(page, act(question, "Disconnect"));
-  await expect(question).toHaveCount(0);
-  await expect(window).toHaveCount(0);
-  const notice = list.getByRole("status").filter({ hasText: note });
-  await expect(notice).toBeInViewport({ ratio: 1 });
-  await expect(act(list, "Enter key: Sample Zone")).toBeFocused();
-  expect(state.calls.map(({ path, method }) => [path, method])).toEqual([
-    ["/api/connections/sample-reach", "DELETE"],
-  ]);
-});
 
 /** The service's own page, and the way back from it with what came of it. */
 async function signIn(

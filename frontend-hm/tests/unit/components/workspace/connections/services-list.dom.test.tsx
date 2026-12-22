@@ -681,6 +681,37 @@ it("says no refusal once the list shows what was asked for", async () => {
   expect(readRow(panel, "Sample Mail").under).toEqual([]);
 });
 
+it("keeps the refusal of a service that was withdrawn while it was switched on", async () => {
+  const mail = adminService("sample-mail", 5, { status: "off" });
+  const panel = await open(mail);
+  mock.switch.mockImplementation(async () => {
+    mock.load.mockResolvedValue(answer([withdrawn("sample-mail", 5)]));
+    throw new InstanceApiError(409, "", "setup-needed");
+  });
+  fireEvent.click(flip());
+  await waitFor(() => expect(within(panel).queryByRole("switch")).toBeNull());
+  expect(within(panel).getByRole("alert").textContent).toBeTruthy();
+});
+
+it("moves the focus to the title after the list was read at the second try", async () => {
+  const panel = await open(adminService("sample-mail", 5));
+  mock.load.mockRejectedValue(new Error("offline"));
+  await act(async () => {
+    window.dispatchEvent(new Event("visibilitychange"));
+  });
+  const alert = await within(panel).findByRole("alert");
+  mock.load.mockResolvedValue(answer([adminService("sample-mail", 6)]));
+  const again = within(alert).getByRole("button", { name: "Try again" });
+  again.focus();
+  fireEvent.click(again);
+  await waitFor(() => expect(alert.isConnected).toBe(false));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      within(panel).getByRole("heading", { name: "Services" }),
+    ),
+  );
+});
+
 it("keeps the list and a typed secret when it cannot be read on returning to the page", async () => {
   mock.load.mockResolvedValue(answer([adminService("sample-mail", 5)]));
   const client = await mount(<ConnectionsSettingsPage />);

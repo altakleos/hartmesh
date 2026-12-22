@@ -514,8 +514,8 @@ export function AccountRow({
   return (
     <Dialog open onOpenChange={(open) => !open && sheet.close()}>
       <DialogContent
-        // Room for the title and the last buttons, which cover what scrolls.
-        className="scroll-pt-24! scroll-pb-20! space-y-1 [overflow-wrap:anywhere] md:max-w-[520px]"
+        // Room for the last buttons, which cover what scrolls.
+        className="scroll-pb-20! space-y-1 [overflow-wrap:anywhere] md:max-w-[520px]"
         aria-describedby={undefined}
         returnFocus={sheet.opener}
         onOpenAutoFocus={(event) => {
@@ -531,8 +531,9 @@ export function AccountRow({
           action.focus();
         }}
       >
-        <DialogHeader className="border-b pb-3">
-          <DialogTitle ref={sheetTitle} tabIndex={-1} className="line-clamp-2">
+        {/* A long name in large text is taller than the window: it scrolls. */}
+        <DialogHeader className="static! border-b pb-3">
+          <DialogTitle ref={sheetTitle} tabIndex={-1}>
             {row.name}
           </DialogTitle>
         </DialogHeader>

@@ -123,6 +123,18 @@ test("a reload in the key form returns to Web search @phone", async ({
   await expect(dialog.locator('[data-lead="search"]')).toBeVisible();
 });
 
+test("a reload on Web search keeps the page, and Back leaves it @phone", async ({
+  page,
+}) => {
+  const { dialog } = await open(page);
+  const builtin = dialog.getByRole("radio", { name: /Built-in/ });
+  await expect(builtin).toBeChecked();
+  await page.reload();
+  await expect(builtin).toBeChecked();
+  await page.goBack();
+  await expect(dialog.locator('[data-lead="search"]')).toBeVisible();
+});
+
 test("long search names wrap in the Chinese key form @phone", async ({
   page,
 }) => {

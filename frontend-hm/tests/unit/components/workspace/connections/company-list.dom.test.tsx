@@ -111,6 +111,55 @@ for (const zh of [false, true]) {
   }
 
   describe(`the company's own connections, Chinese ${zh}`, () => {
+    const broke = connection({
+      state: "needs-reconnect",
+      state_reason: "token-refused",
+    });
+    it.each<[string, (Connection | null)[], string, boolean?]>([
+      ["there is none", [null, null], say("None", "无")],
+      ["one works", [connection(), null], say("1 connected", "已连接 1 个")],
+      [
+        "one is refused",
+        [broke, null],
+        say("1 needs reconnecting", "1 个连接需要重新连接"),
+        true,
+      ],
+      [
+        "two are refused beside none that works",
+        [broke, broke],
+        say("2 need reconnecting", "2 个连接需要重新连接"),
+        true,
+      ],
+      [
+        "one is refused beside one that works",
+        [connection(), broke],
+        say("1 needs reconnecting", "1 个连接需要重新连接"),
+        true,
+      ],
+      [
+        "one is switched off",
+        [connection({ state: "switched-off" }), null],
+        say("0 connected", "已连接 0 个"),
+      ],
+    ])(
+      "says on the row of the list what there is where %s",
+      async (_, [mail, pay], line, warns = false) => {
+        mock.load.mockResolvedValue(
+          answer([
+            withCompany("sample-mail", mail ?? null),
+            withCompany("sample-pay", pay ?? null),
+          ]),
+        );
+        await mount(<ConnectionsSettingsPage />, zh);
+        const entry = await screen.findByRole("button", { name: title });
+        const said = document.getElementById(
+          entry.getAttribute("aria-describedby")!,
+        )!;
+        expect(said.textContent).toBe(line);
+        expect(said.classList.contains("text-warn")).toBe(warns);
+      },
+    );
+
     it.each<[string, ServiceView, string, (string | null)[][], string?]>([
       [
         "none, by signing in",

@@ -136,7 +136,8 @@ def get_configured_cors_origins() -> set[str]:
 # response as the correlation id to quote in a bug report, and unexposed it is
 # readable on same-origin nginx deployments but invisible to exactly the
 # split-origin clients that cannot see the Gateway's logs either.
-CORS_EXPOSED_HEADERS: tuple[str, ...] = ("Content-Location", TRACE_ID_HEADER, "ETag", "Content-Range", "X-Artifact-Projection", "X-Artifact-Source-Bytes")
+# `X-MCP-Config-Saved` tells a failed MCP write that was stored from a refused one.
+CORS_EXPOSED_HEADERS: tuple[str, ...] = ("Content-Location", TRACE_ID_HEADER, "ETag", "Content-Range", "X-Artifact-Projection", "X-Artifact-Source-Bytes", "X-MCP-Config-Saved")
 
 
 def _first_header_value(value: str | None) -> str | None:

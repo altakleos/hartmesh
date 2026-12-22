@@ -49,6 +49,11 @@ def test_trace_id_header_is_exposed_to_split_origin_clients() -> None:
     assert TRACE_ID_HEADER in CORS_EXPOSED_HEADERS
 
 
+def test_mcp_saved_header_is_exposed_to_split_origin_clients() -> None:
+    """Without it, the page cannot tell a stored change from a refused one."""
+    assert "X-MCP-Config-Saved" in CORS_EXPOSED_HEADERS
+
+
 def test_trace_header_inherits_inbound_value_and_binds_context() -> None:
     client = TestClient(_make_app())
 
