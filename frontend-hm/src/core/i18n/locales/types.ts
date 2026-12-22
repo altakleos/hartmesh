@@ -532,6 +532,9 @@ export interface Translations {
     memoryNotice: (name: string, owner: string) => string;
     memoryNoticeForOwner: (name: string) => string;
     memoryNoticeOwnerless: (name: string) => string;
+    memoryOff: (name: string) => string;
+    memoryOffForOwner: (name: string) => string;
+    memoryOffOwnerless: (name: string) => string;
     avatar: { label: string };
     sharing: { private: string; shared: string };
     firstOffer: {
@@ -765,6 +768,7 @@ export interface Translations {
       removeBodyLast: string;
       removeBusy: string;
       privacy: (name: string) => string;
+      privacyMemoryOff: (name: string) => string;
       unavailable: string;
       assignment: string;
       usedCompany: (connection: string) => string;
