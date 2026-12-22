@@ -72,8 +72,9 @@ const OFF_SENTENCE =
 
 /** What the server holds. */
 let stored = true;
+let generation = 1;
 const answer = (memory = stored) =>
-  synthDetail({ name: "Nova", memory_enabled: memory });
+  synthDetail({ name: "Nova", memory_enabled: memory, generation });
 const show = () => renderSynth(<InstancesPage />);
 const toggle = () =>
   screen.getByRole<HTMLButtonElement>("switch", {
@@ -101,6 +102,7 @@ async function agrees(on: boolean) {
 
 beforeEach(() => {
   stored = true;
+  generation = 1;
   rs.mocked(synths.getSynth)
     .mockReset()
     .mockImplementation(async () => answer());
@@ -122,6 +124,7 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async (_id, body) => {
       stored = body.settings!.memory_enabled as boolean;
+      generation += 1;
       return {
         instance: answer(),
         complete: true,
@@ -160,6 +163,56 @@ test("a refused change leaves the switch and the row as they were and says so", 
   await ready();
   fireEvent.click(toggle());
   await screen.findByText(enUS.agentInstances.operationError);
+  await agrees(true);
+});
+
+test("the switch waits for the synth to be read again before another press", async () => {
+  show();
+  await screen.findByRole("switch");
+  await ready();
+  let release: () => void = () => undefined;
+  rs.mocked(synths.getSynth).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        release = () => resolve(answer());
+      }),
+  );
+  fireEvent.click(toggle());
+  await waitFor(() => expect(synths.getSynth).toHaveBeenCalledTimes(2));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(toggle().disabled).toBe(true);
+  fireEvent.click(toggle());
+  expect(api.changeInstanceLifecycle).toHaveBeenCalledOnce();
+  release();
+  await ready();
+  await agrees(false);
+});
+
+test("a reading that fails after a change does not leave the switch blocked", async () => {
+  const view = show();
+  await screen.findByRole("switch");
+  await ready();
+  rs.mocked(synths.getSynth).mockRejectedValueOnce(
+    new api.InstanceApiError(500, "no"),
+  );
+  fireEvent.click(toggle());
+  await waitFor(() => expect(screen.queryByRole("switch")).toBeNull());
+  await view.client.invalidateQueries();
+  await screen.findByRole("switch");
+  await ready();
+  await agrees(false);
+});
+
+test("after a conflict the page is as it was", async () => {
+  rs.mocked(api.changeInstanceLifecycle).mockRejectedValue(
+    new api.InstanceApiError(409, "Stale generation"),
+  );
+  show();
+  await screen.findByRole("switch");
+  await ready();
+  fireEvent.click(toggle());
+  await screen.findByText(enUS.agentInstances.operationError);
+  await ready();
   await agrees(true);
 });
 

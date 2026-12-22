@@ -69,6 +69,11 @@ function MemorySwitch({
   const definition = useDefinition();
   const id = useId();
   const brief = definition.isError ? undefined : definition.data?.brief;
+  // Accepted, and the synth not read again yet: it still has the old value.
+  const applied = actions.lastApplied;
+  const unread =
+    applied?.purpose === "memory" &&
+    applied.body.generation >= instance.generation;
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-3">
@@ -78,6 +83,7 @@ function MemorySwitch({
           checked={instance.memory_enabled === true}
           disabled={
             disabled ||
+            unread ||
             instance.memory_enabled === undefined ||
             brief === undefined ||
             instance.status !== "active" ||
