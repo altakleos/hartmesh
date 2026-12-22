@@ -91,6 +91,11 @@ async def test_all_connection_requests_use_the_supplied_client(transport, stubs,
     company_file({"records": {"type": transport, "url": listed.url("/mcp" if transport == "http" else "/sse"), "session_init_timeout": 2}})
 
     # A refusal that points at an authorization document on another origin.
+    if transport == "http":
+        # The first request only asks for the protocol form, so the handshake still lists the tools.
+        listed.unauthorized_once = unlisted.url("/.well-known/oauth-protected-resource")
+        assert [tool.name for tool in await _discover()] == ["records_echo"]
+        assert listed.unauthorized_once is None, "the refusal was served"
     listed.unauthorized_once = unlisted.url("/.well-known/oauth-protected-resource")
     assert await _discover() == []
     assert listed.unauthorized_once is None, "the refusal was served"
