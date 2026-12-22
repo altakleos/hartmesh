@@ -77,7 +77,7 @@ def _setup_needed(entry, *, unreadable=False):
     return ConnectionRefusal("setup-needed", f"{entry.name} is not set up on this installation right now. An administrator can set it up in Settings, Connections.", **({"cause": "secret-unreadable"} if unreadable else {}))
 
 
-def _entry(session, service, service_id, scope, user, administrator, *, returning=False):
+def _entry(session, service, service_id, scope, user, administrator, *, returning=False, origin="own"):
     if service.reason is not None:
         raise unavailable(service.reason)
     entry = service.catalog.entry(service_id)
@@ -94,22 +94,23 @@ def _entry(session, service, service_id, scope, user, administrator, *, returnin
         raise ConnectionRefusal("kind-not-offered", f"{entry.name} cannot be connected this way.", scope=scope)
     if scope == "company" and not administrator:
         raise ConnectionRefusal("not-administrator", "Only an administrator can do this.", status=403)
-    return entry
-
-
-def _client(service, entry, row, session):
-    if row is None:
+    used = service.catalog.with_origin(entry, origin)
+    if used is None:
         raise _setup_needed(entry)
-    secret = None
+    return used
+
+
+def _client(service, entry, registration):
+    if registration is None:
+        raise _setup_needed(entry)
     if entry.client == "provided":
-        secret = service.store.open_client_secret(row, session=session)
-        if secret is None:
+        if registration.secret is None:
             raise _setup_needed(entry, unreadable=True)
-        if hosts_changed(row.issued_hosts, client_hosts(entry)) or not destination_allowed(row.issued_hosts, entry.token_endpoint):
+        if hosts_changed(registration.hosts, client_hosts(entry)) or not destination_allowed(registration.hosts, entry.token_endpoint):
             raise _setup_needed(entry)
-    if row.source != entry.client or row.redirect_uri != service.return_address or row.refused_at is not None:
+    if registration.source != entry.client or registration.redirect_uri != service.return_address or registration.refused:
         raise _setup_needed(entry)
-    return Client(row.client_id, secret)
+    return Client(registration.client_id, registration.secret)
 
 
 async def post_service(entry: ServiceEntry, url: str, *, form=None, document=None, timeout=15):
@@ -132,6 +133,7 @@ def _registered_connection_moved(session, entry, row, scope, user):
             ServiceConnectionRow.scope == scope,
             ServiceConnectionRow.owner_user_id == (user if scope == "personal" else None),
             ServiceConnectionRow.client_id == row.client_id,
+            ServiceConnectionRow.client_origin == "own",
         )
     )
     return connection is not None and hosts_changed(connection.issued_hosts, connection_hosts(entry))
@@ -153,7 +155,7 @@ def _start(service, service_id, scope, user, administrator, return_to, registrat
             row = session.get(ConnectionClientRow, entry.client_key, populate_existing=True)
         if registration is None and entry.client == "registered" and (row is None or row.redirect_uri != service.return_address or row.refused_at is not None or _registered_connection_moved(session, entry, row, scope, user)):
             return NeedRegistration(entry, row.client_id if row else None)
-        client = _client(service, entry, row, session)
+        client = _client(service, entry, service.store.registration(session, entry.client_key, "own", for_use=True))
         state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
         hashed = _hash(state)
         session.execute(delete(ServiceSignInRow).where(ServiceSignInRow.user_id == user, ServiceSignInRow.expires_at < now - timedelta(days=1)))
@@ -211,6 +213,7 @@ class Exchange:
     verifier: str = field(repr=False)
     path: str
     scope: str
+    origin: str
 
 
 def _consume(service, hashed, user, administrator, params):
@@ -239,21 +242,21 @@ def _consume(service, hashed, user, administrator, params):
         detail = _safe_text(params.get("error_description"), redact=(params.get("code"), params.get("state")))
         if "error" in params:
             return stop("declined" if params["error"] == "access_denied" else "service-refused", detail)
-        entry = service.catalog.entry(row.service_id)
+        entry = service.catalog.entry(row.service_id, row.client_origin)
         if not params.get("code") or (entry and entry.issuer and "iss" in params and params["iss"] != entry.issuer):
             return stop("service-refused", detail)
         try:
-            entry = _entry(session, service, row.service_id, row.scope, user, administrator, returning=True)
-            registered = session.get(ConnectionClientRow, entry.client_key, with_for_update=True)
+            entry = _entry(session, service, row.service_id, row.scope, user, administrator, returning=True, origin=row.client_origin)
+            registered = service.store.registration(session, entry.client_key, row.client_origin, for_use=True)
             if not registered or registered.client_id != row.client_id:
                 return stop("setup-needed")
-            client = _client(service, entry, registered, session)
+            client = _client(service, entry, registered)
         except ConnectionRefusal as exc:
             return stop(exc.reason)
         verifier = service.store.open(f"service-sign-in:{hashed}:verifier", row.code_verifier_enc)
         if verifier is None:
             return stop("state-invalid")
-        return Exchange(entry, client, verifier.key, location, row.scope)
+        return Exchange(entry, client, verifier.key, location, row.scope, row.client_origin)
 
 
 def _account_label(entry, token):
@@ -281,13 +284,13 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
         if pending.scope == "company" and not administrator:
             repo.record_outcome(hashed, user, outcome="not-administrator", detail=None, now=now)
             return
-        if invalid_client:
+        if invalid_client and exchange.origin == "own":
             repo.mark_client_refused(exchange.entry.client_key, exchange.client.client_id, now)
         if tokens is not None:
             try:
-                entry = _entry(session, service, pending.service_id, pending.scope, user, administrator, returning=True)
-                row = session.get(ConnectionClientRow, entry.client_key, with_for_update=True)
-                if row is None or row.client_id != exchange.client.client_id or _client(service, entry, row, session) != exchange.client:
+                entry = _entry(session, service, pending.service_id, pending.scope, user, administrator, returning=True, origin=exchange.origin)
+                registered = service.store.registration(session, entry.client_key, exchange.origin, for_use=True)
+                if registered is None or registered.client_id != exchange.client.client_id or _client(service, entry, registered) != exchange.client:
                     raise _setup_needed(entry)
             except ConnectionRefusal as exc:
                 outcome = exc.reason
@@ -307,6 +310,7 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
                     owner_user_id=user if pending.scope == "personal" else None,
                     method="sign-in",
                     client_id=exchange.client.client_id,
+                    client_origin=exchange.origin,
                     connected_by=user,
                     connected_at=now,
                     account_label=_account_label(entry, tokens.get("id_token")),

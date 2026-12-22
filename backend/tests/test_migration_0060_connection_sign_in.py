@@ -80,9 +80,14 @@ async def test_upgrading_and_reversing_connection_tables_preserves_existing_conf
         async with engine.connect() as connection:
             assert await connection.run_sync(snapshot) == migrated
         await asyncio.to_thread(command.downgrade, config, PREVIOUS)
+        tables = [Base.metadata.tables[name] for name in TABLES]
         async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all, tables=[Base.metadata.tables[name] for name in TABLES])
-            assert await connection.run_sync(snapshot) == current
+            await connection.run_sync(Base.metadata.create_all, tables=tables)
+            fresh = await connection.run_sync(snapshot)
+            await connection.run_sync(Base.metadata.drop_all, tables=tables)
+        await asyncio.to_thread(command.upgrade, config, "0080_provider_apps")
+        async with engine.connect() as connection:
+            assert await connection.run_sync(snapshot) == fresh
 
 
 @pytest.mark.asyncio

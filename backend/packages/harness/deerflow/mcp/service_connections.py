@@ -171,7 +171,7 @@ def credentials_unreadable(store, db, row, entry, *, row_open=None):
         row_open = all(opened is not None for _, _, opened in store.inspect_credentials(row))
     if not row_open:
         return True
-    if row.method != "sign-in" or entry.client != "provided":
+    if row.method != "sign-in" or entry.client != "provided" or row.client_origin != "own":
         return False
     client = db.get(ConnectionClientRow, entry.client_key)
     return bool(client and client.client_id == row.client_id and client.client_secret_enc is not None and store.inspect_client(client) is None)
@@ -180,7 +180,7 @@ def credentials_unreadable(store, db, row, entry, *, row_open=None):
 def _build(store, db, row, *, shared_synth=False):
     from deerflow.agent_instances.connections import catalogue_binding_secret
 
-    entry = store.catalog.entry(row.service_id)
+    entry = store.catalog.entry(row.service_id, row.client_origin)
     switch = db.get(ConnectionServiceRow, row.service_id)
     unusable = None
     if not entry:
@@ -550,7 +550,7 @@ def needing_reconnect(owner_user_id):
             definition = _build(store, db, row)
             if definition.service_connection["unusable"] != "needs-reconnect" or not account_active(db, row.owner_user_id):
                 continue
-            entry = store.catalog.entry(row.service_id)
+            entry = store.catalog.entry(row.service_id, row.client_origin)
             unreadable = credentials_unreadable(store, db, row, entry)
             reason = row.state_reason
             if unreadable:

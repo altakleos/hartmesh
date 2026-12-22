@@ -1,3 +1,5 @@
+`0080_provider_apps`: rows start as `own`. Use blocks downgrade.
+
 `0079_batch_item_backoff`: item waits and provider retries. Active ones block downgrade.
 
 `0078_channel_switches` adds an empty table; no row means on. Any row blocks downgrade.

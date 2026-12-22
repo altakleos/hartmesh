@@ -64,7 +64,7 @@ class Cancellation:
 
 
 def cancellation_for(service, row, session):
-    entry = service.catalog.entry(row.service_id)
+    entry = service.catalog.entry(row.service_id, row.client_origin)
     if row.method != "sign-in" or service.reason == "no-secret" or not service.store.cipher or not entry or not entry.revocation_endpoint:
         return None
     if hosts_changed(row.issued_hosts, connection_hosts(entry)) or not destination_allowed(row.issued_hosts, entry.revocation_endpoint):
