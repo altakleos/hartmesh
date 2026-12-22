@@ -5,6 +5,11 @@ state without opening sockets. A single process monitors each transport independ
 With leader leases, only the holder starts it. Stop and removal drain background work.
 Slack validates both credentials within a single ten-second deadline before replacing
 the live socket. Refusal suspends automatic starts until reconfiguration or restart.
+A save checks Slack the same way without a catalog too, and opens no socket to do so.
+A refusal carries a `reason` (`ChannelRefused`, `ChannelNoConnection`) that the route
+sends as `detail.code` with field names, never a value. `link_disabled` is the row's
+`reason` for administrators until the transport runs again; only the instance that
+held the socket knows it.
 An app's steps, links and place names come only from the pack
 (`deerflow/config/channel_guide.py`); an adapter reports what `open` needs as
 `link_values`.

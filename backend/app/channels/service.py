@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from app.channels.base import Channel, ChannelRefused, ChannelStopTimeout, ChannelUnavailable
+from app.channels.base import Channel, ChannelNoConnection, ChannelRefused, ChannelStopTimeout, ChannelUnavailable
 from app.channels.leadership import ChannelLeadership, RenewOutcome
 from app.channels.manager import DEFAULT_CHANNEL_MAX_CONCURRENCY, DEFAULT_CHANNEL_SHUTDOWN_GRACE_PERIOD_SECONDS, DEFAULT_GATEWAY_URL, DEFAULT_LANGGRAPH_URL, ChannelManager
 from app.channels.message_bus import DEFAULT_INBOUND_QUEUE_MAXSIZE, MessageBus
@@ -305,6 +305,10 @@ class ChannelService:
         self._lease_start_backoff: dict[str, tuple[int, float]] = {}
         self._refused_apps: set[str] = set()
         self._checked_slack_login: tuple[str, str | None, str] | None = None
+        # Apps whose service closed the connection because their setting is off
+        # there, until they run again; and those whose last dial got no socket.
+        self._link_disabled: set[str] = set()
+        self._no_connection: set[str] = set()
         # Web-UI runtime config (``channel_runtime_configs`` for a database).
         # Resolved on first reload when not given; the cipher decrypts it then.
         self._runtime_config_store = runtime_config_store
@@ -874,13 +878,15 @@ class ChannelService:
             except Exception as exc:
                 raise ChannelUnavailable from exc
         async with self._channel_lock(name):
-            if name == "slack" and self.manages_app(name):
+            if name == "slack" and (self.manages_app(name) or self._running):
                 from app.channels.slack import check_sign_in
 
                 try:
                     self._checked_slack_login = await check_sign_in(config)
-                except ChannelRefused:
-                    return False
+                except ChannelRefused as exc:
+                    if exc.reason is None:
+                        return False
+                    raise
             if name == "qq" and self._paused(name):
                 from app.channels.qq import QQAPIError, QQChannel
 
@@ -911,10 +917,16 @@ class ChannelService:
                 # entered in the browser that are never written to config.yaml) — a
                 # file reload here would clobber it with the stale on-disk entry.
                 if self._running and not self._paused(name) and not await self._restart_channel_locked(name, reload_config=False, accept_peer_leader=True):
-                    if self.manages_app(name):
+                    no_connection = name in self._no_connection
+                    if self.manages_app(name) or no_connection:
                         restore()
-                        if name == "slack" or self._paused(name):
-                            raise ChannelUnavailable
+                    if no_connection:
+                        if not self.manages_app(name):
+                            # A managed app's watcher does this by itself.
+                            await self._restart_channel_locked(name, reload_config=False, accept_peer_leader=True)
+                        raise ChannelNoConnection
+                    if self.manages_app(name) and (name == "slack" or self._paused(name)):
+                        raise ChannelUnavailable
                     return False
                 if persist is not None:
                     try:
@@ -950,6 +962,7 @@ class ChannelService:
             self._bump_config_epoch(name)
             try:
                 self._config.pop(name, None)
+                self._link_disabled.discard(name)
                 channel = self._channels.get(name)
                 if channel is not None:
                     # A failed stop stays tracked and must not publish a removal.
@@ -997,6 +1010,8 @@ class ChannelService:
         ``configure_channel``, ``remove_channel``) additionally serialize on
         the per-channel lock.
         """
+        if getattr(channel, "link_disabled", False) is True:
+            self._link_disabled.add(name)
         try:
             await channel.stop()
         except asyncio.CancelledError:
@@ -1061,6 +1076,7 @@ class ChannelService:
             return False
 
         channel: Channel | None = None
+        self._no_connection.discard(name)
         try:
             config = dict(config)
             config["channel_store"] = self.store
@@ -1111,13 +1127,18 @@ class ChannelService:
             if not channel.is_running:
                 if self.manages_app(name) and getattr(channel, "credentials_refused", False) is True:
                     self._refused_apps.add(name)
+                elif getattr(channel, "dialled", False) is True:
+                    self._no_connection.add(name)
                 logger.error("Channel did not enter a running state after start()")
                 await self._stop_and_discard_channel(name, channel)
                 return False
             logger.info("Channel started")
+            self._link_disabled.discard(name)
             return True
-        except Exception:
+        except Exception as exc:
             logger.exception("Failed to start channel")
+            if isinstance(exc, TimeoutError) and getattr(channel, "dialled", False) is True:
+                self._no_connection.add(name)
             if channel is not None:
                 await self._stop_and_discard_channel(name, channel)
             else:
@@ -1435,6 +1456,15 @@ class ChannelService:
         delay = min(limit, interval * 2 ** min(failures - 1, 10))
         self._lease_start_backoff[name] = (failures, self._leadership.now() + delay)
         logger.warning("The %s transport did not start on its leader; retrying in %.0fs (attempt %d)", name, delay, failures)
+
+    def not_running_reason(self, name: str) -> str | None:
+        """Why an app that should run does not, where this instance knows it for certain."""
+        channel = self._channels.get(name)
+        if channel is not None and channel.is_running:
+            return None
+        if name in self._link_disabled or getattr(channel, "link_disabled", False) is True:
+            return "link-disabled"
+        return None
 
     def get_status(self) -> dict[str, Any]:
         """Return status information for all channels.

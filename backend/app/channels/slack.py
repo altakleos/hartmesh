@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import json
 import logging
 import math
 import re
@@ -16,7 +17,7 @@ import httpx
 from markdown_to_mrkdwn import SlackMarkdownConverter
 
 from app.channels.allowed_users import parse_allowed_users, parse_string_or_int_user_id
-from app.channels.base import Channel, ChannelRefused, ChannelStopTimeout, ChannelUnavailable
+from app.channels.base import Channel, ChannelNoConnection, ChannelRefused, ChannelStopTimeout, ChannelUnavailable
 from app.channels.commands import is_known_channel_command
 from app.channels.connection_identity import attach_connection_identity
 from app.channels.message_bus import (
@@ -132,25 +133,46 @@ class _SignIn(tuple):
     team_id: str | None = None
 
 
+_SLACK_KEY_ERRORS = frozenset({"invalid_auth", "token_revoked", "not_authed", "token_expired", "account_inactive", "not_allowed_token_type", "missing_scope", "invalid_app_token"})
+# What ``apps.connections.open`` says of the app token.
+_SLACK_APP_TOKEN_REASONS = {"invalid_auth": "app-token-refused", "not_allowed_token_type": "app-token-refused", "missing_scope": "app-token-scope"}
+_SLACK_PASSING_ERRORS = frozenset({"ratelimited", "internal_error", "fatal_error", "service_unavailable", "request_timeout"})
+
+
 async def check_sign_in(config: dict[str, Any]) -> tuple[str, str | None, str]:
-    """Check both tokens before replacing a working socket. Never log the response."""
+    """Check both tokens before replacing a working socket. Never log the response.
+
+    Both are Web API calls: no socket is opened here, so a running one keeps
+    receiving every event.
+    """
     from slack_sdk.errors import SlackApiError
     from slack_sdk.web.async_client import AsyncWebClient
 
+    bot_token_accepted = False
     try:
         async with asyncio.timeout(10):
             client = AsyncWebClient(token=config["bot_token"], timeout=10, retry_handlers=[])
             auth = await client.auth_test()
+            bot_token_accepted = True
             endpoint = await client.apps_connections_open(app_token=config["app_token"])
-            if not auth.get("user_id") or not endpoint.get("url"):
+            if not endpoint.get("url"):
+                raise ChannelNoConnection
+            if not auth.get("user_id"):
                 raise ChannelUnavailable
             login = _SignIn((auth["user_id"], auth.get("user"), endpoint["url"]))
             login.team_id = auth.get("team_id")
             return login
     except SlackApiError as exc:
-        if exc.response.get("error") in {"invalid_auth", "token_revoked", "not_authed", "token_expired", "account_inactive", "not_allowed_token_type", "missing_scope", "invalid_app_token"}:
-            raise ChannelRefused from None
+        error = exc.response.get("error")
+        if error in _SLACK_KEY_ERRORS:
+            raise ChannelRefused(_SLACK_APP_TOKEN_REASONS.get(error) if bot_token_accepted else "bot-token-refused") from None
+        if bot_token_accepted and isinstance(error, str) and error not in _SLACK_PASSING_ERRORS:
+            raise ChannelNoConnection from None
         raise ChannelUnavailable from None
+    except ChannelNoConnection:
+        raise
+    except TimeoutError:
+        raise (ChannelNoConnection if bot_token_accepted else ChannelUnavailable) from None
     except Exception:
         raise ChannelUnavailable from None
 
@@ -190,9 +212,32 @@ class SlackChannel(Channel):
         return {"team": self.team_id, "bot_user": self._bot_user_id, "app_id": self.app_id}
 
     def _on_socket_message(self, client, message: dict, raw: str | None = None) -> None:
-        info = message.get("connection_info") if message.get("type") == "hello" else None
+        if message.get("type") != "hello":
+            return
+        self.link_disabled = False
+        info = message.get("connection_info")
         if isinstance(info, dict) and isinstance(info.get("app_id"), str):
             self.app_id = info["app_id"]
+
+    # The service closed the connection because the app's setting for it is off.
+    link_disabled = False
+
+    def _on_socket_text(self, message: str) -> None:
+        # The SDK acts on a ``disconnect`` envelope itself and hands its reason
+        # only to listeners of the raw text.
+        if "link_disabled" not in message:
+            return
+        try:
+            envelope = json.loads(message)
+        except ValueError:
+            return
+        if isinstance(envelope, dict) and envelope.get("type") == "disconnect" and envelope.get("reason") == "link_disabled":
+            self.link_disabled = True
+
+    @property
+    def dialled(self) -> bool:
+        """Whether this start got as far as asking for a socket."""
+        return self._socket_connect_future is not None
 
     @property
     def is_running(self) -> bool:
@@ -266,6 +311,8 @@ class SlackChannel(Channel):
         self._socket_client.socket_mode_request_listeners.append(self._on_socket_event)
         if hasattr(self._socket_client, "message_listeners"):
             self._socket_client.message_listeners.append(self._on_socket_message)
+        if hasattr(self._socket_client, "on_message_listeners"):
+            self._socket_client.on_message_listeners.append(self._on_socket_text)
 
         self._open_threadsafe_future_intake()
         self._running = True

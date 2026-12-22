@@ -11,6 +11,7 @@ import type {
   ChannelProvider,
   ChannelProvidersResponse,
   ChannelRuntimeConfigValues,
+  ChannelSetupReason,
 } from "./types";
 
 function channelsUrl(path: string): string {
@@ -129,6 +130,21 @@ export async function getChannelConnectStatus(
   return response.json() as Promise<ChannelConnectStatus>;
 }
 
+/** The reason and fields of a refused save; the server's words are not kept. */
+async function setupRefusal(
+  response: Response,
+): Promise<{ reason?: ChannelSetupReason; fields?: string[] }> {
+  const body = (await response.json().catch(() => null)) as {
+    detail?: { code?: unknown; params?: { fields?: unknown } };
+  } | null;
+  const { code, params } = body?.detail ?? {};
+  if (typeof code !== "string") return {};
+  return {
+    reason: code as ChannelSetupReason,
+    fields: Array.isArray(params?.fields) ? (params.fields as string[]) : [],
+  };
+}
+
 export async function configureChannelProvider(
   provider: ChannelProviderId,
   values: ChannelRuntimeConfigValues,
@@ -154,7 +170,7 @@ export async function configureChannelProvider(
         ? "channel_setup_rejected"
         : "channel_setup_unavailable",
       "",
-      {},
+      response.status === 400 ? await setupRefusal(response) : {},
       response.status,
     );
   }
