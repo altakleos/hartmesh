@@ -659,7 +659,12 @@ async def test_a_refused_sign_in_of_the_second_listing_is_not_hidden_by_the_firs
         _refuses_the_listing(stub, refused, (401, None))
         with pytest.raises(Exception) as caught:  # noqa: B017 - the refusal's type is the transport's
             await remote_calls.list_remote_tools({"transport": "http", "url": stub.url("/mcp")}, server="address")
-        assert http_status_of(caught.value) == 401 and len(stateless_http.forms) == 0
+        # Only after a good handshake is a 401 about the sign-in: some services answer ``initialize`` so whatever it is.
+        if refused == "initialize":
+            assert isinstance(caught.value, McpError) and caught.value.error.code == -32603
+        else:
+            assert http_status_of(caught.value) == 401
+        assert len(stateless_http.forms) == 0
 
 
 @pytest.mark.asyncio
@@ -707,3 +712,18 @@ async def test_a_stateless_service_that_does_not_know_the_handshake_still_report
         assert state is None and "/token" in [request.path for request in env.stub.requests]
     else:
         assert state == "needs-reconnect"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", [(503, None), (200, _error(-32603))], ids=["503", "-32603"])
+@pytest.mark.parametrize("profile", ["sample-reach", "sample-mail"], ids=["typed-key", "sign-in"])
+async def test_a_passing_listing_fault_of_a_stateless_service_keeps_a_good_credential(service_installation, profile, fault):  # noqa: F811
+    env = service_installation(profile)
+    env.stub.serves = "stateless"
+    env.stub.stateless_reply = lambda message: fault
+    usual = env.stub._mcp
+    env.stub._mcp = lambda headers, message: Reply(401) if message.get("method") == "initialize" else usual(headers, message)
+    definition = runtime.stored_definitions()[profile]
+    found = await runtime.discover_service_connection(profile, expected_definition=definition)
+    assert found.reason is not None and "initialize" in _methods(env.stub)
+    assert (await asyncio.to_thread(runtime._current, env.id)).service_connection["unusable"] is None
