@@ -224,6 +224,12 @@ def get_available_tools(
 
     loaded_tools: list[BaseTool] = []
     for cfg in _select_tool_configs(config, groups, include_conversation_reader):
+        if cfg.name in GUARDED_TOOLS:
+            from deerflow.community.search_runtime import registered_search_tool
+
+            if (routed := registered_search_tool(config, cfg.name)) is not None:
+                loaded_tools.append(routed)
+                continue
         loaded = resolve_variable(cfg.use, BaseTool)
         # Warn when the config ``name`` field and the tool object's ``.name``
         # attribute diverge — this mismatch is the root cause of issue #1803 where

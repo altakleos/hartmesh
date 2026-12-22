@@ -1,4 +1,6 @@
 import math
+from collections.abc import Mapping
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -6,6 +8,19 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 #: company serves them. Their entry may give ``timeout``: seconds for a whole call.
 GUARDED_TOOLS = ("web_search", "image_search", "web_fetch")
 TIMEOUT_RANGE = (1.0, 120.0)
+_BUILTIN_SEARCH = {
+    "web_search": "deerflow.community.searxng.tools:web_search_tool",
+    "image_search": "deerflow.community.searxng.tools:image_search_tool",
+    "web_fetch": "deerflow.community.direct_fetch.tools:web_fetch_tool",
+}
+
+
+def builtin_search_settings(entry: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Keep only the keyless adapters and the options they read."""
+    name = entry.get("name")
+    if name not in _BUILTIN_SEARCH or entry.get("use") != _BUILTIN_SEARCH[name]:
+        return None
+    return {key: entry[key] for key in ("name", "group", "use", "base_url", "max_results", "timeout", "trust_env") if key in entry}
 
 
 def timeout_problem(value: object) -> str | None:

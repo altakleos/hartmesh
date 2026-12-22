@@ -2412,6 +2412,7 @@ downgrade restores that backup.
 
 Operators can inspect [model provider descriptions](deploy/compose/README.md#model-provider-catalogue) with `cn pack`. Adding a description does not change which models answer.
 The report identifies incompatible model options before an administrator adds credentials. Provider files can suppress unsupported sampling controls, preserve Gemini tool identifiers and configure reasoning levels for Claude or Gemini.
+The same command lists [web search descriptions](deploy/compose/README.md#search-catalogue) and flags invalid files.
 
 Install the [connection catalogue](deploy/compose/README.md#connections-by-sign-in) in `operator/product/connections/` together with the matching release. Restore both together on rollback.
 

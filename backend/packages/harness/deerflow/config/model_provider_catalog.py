@@ -426,8 +426,6 @@ def load_providers(root, verification=False):
         reader = _PackReader(Path(root), False)
         if (reader.root / "models/models.yaml").exists():
             result.notes.append("models/models.yaml: shared list present")
-        if (reader.root / "models/search").exists():
-            result.notes.append("models/search: read by a later release")
         names = reader.files(_FOLDER)
     except (OSError, RuntimeError):
         result.problems.append("models/providers: unreadable")

@@ -1062,6 +1062,19 @@ def test_render_includes_only_present_providers_and_leaves_no_absent_reference(r
     assert "provisioner_url" not in document["sandbox"]
 
 
+def test_render_retains_original_search_servers_before_replacing_tools(render_config: ModuleType) -> None:
+    template = TEMPLATE.read_text(encoding="utf-8").replace("http://searxng:8080", "http://search:8123").replace("timeout: 10\n", "timeout: 17\n")
+    rendered, _ = render_config.render_text(template, render_config.load_catalog(CATALOG), {**_base_environ(), "TAVILY_API_KEY": "standin"})
+    document = yaml.safe_load(rendered)
+    original = {item["name"]: item for item in document["builtin_search_tools"]}
+    assert set(original) == {"web_search", "web_fetch", "image_search"}
+    assert original["web_search"]["base_url"] == original["image_search"]["base_url"] == "http://search:8123"
+    assert original["web_fetch"]["timeout"] == 17
+    assert "api_key" not in str(original)
+    assert all(item in yaml.safe_load(template)["tools"] for item in original.values())
+    assert original["web_search"] not in document["tools"]
+
+
 def test_render_selects_the_network_block_from_sandbox_egress(render_config: ModuleType) -> None:
     fragments = render_config.load_catalog(CATALOG)
     template = TEMPLATE.read_text(encoding="utf-8")

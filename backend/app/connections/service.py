@@ -23,6 +23,7 @@ from app.gateway.provider_keys.cipher import WrappingKeyInvalid
 from deerflow.config.channel_catalog import SHARED, installed, load_channels
 from deerflow.config.extensions_config import ExtensionsConfig, read_raw_extensions_config
 from deerflow.config.model_provider_catalog import load_providers
+from deerflow.config.search_catalog import load_searches
 from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, hosts_changed
 from deerflow.mcp.service_pack import pack_summary
@@ -117,6 +118,7 @@ class ConnectionService:
         self.channel_verification = channel_verification
         self.channels = installed(str(self.catalog.report.source) if self.catalog.report.source else None, channel_verification)
         self.model_providers = load_providers(self.catalog.report.source, model_verification)
+        self.searches = load_searches(self.catalog.report.source, model_verification)
         self.store = store
         store.return_address = return_address
         if product_name:
@@ -617,6 +619,7 @@ class ConnectionService:
         identity, attention = read_identity(report.source).report(getattr(self.store, "product_name", None), self.tenant_path, environ=os.environ)
         channels = self.channel_report(catalogue)
         providers = self.model_providers if catalogue is self.catalog else load_providers(report.source, self.model_providers.verification)
+        searches = self.searches if catalogue is self.catalog else load_searches(report.source, self.searches.verification)
         counts = self._theme_counts()
         themes = self.themes.report(counts) if catalogue is self.catalog else load_themes(report.source).report(counts, self.themes)
         snap = self._snapshot(operator=True)
@@ -640,16 +643,26 @@ class ConnectionService:
             "channels": channels,
             "identity_lines": identity,
             "model_providers": list(providers.lines()),
+            "searches": list(searches.lines()),
             "verdict": "attention"
-            if report.state == "unreadable" or attention or providers.problems or channels["verdict"] == "attention" or themes["verdict"] == "attention" or report.left_out or moved or any(sum(row["connections"].values()) for row in orphans)
+            if report.state == "unreadable"
+            or attention
+            or providers.problems
+            or searches.problems
+            or channels["verdict"] == "attention"
+            or themes["verdict"] == "attention"
+            or report.left_out
+            or moved
+            or any(sum(row["connections"].values()) for row in orphans)
             else "clean",
         }
 
     def startup(self):
-        if notice := self.model_providers.verification_notice():
-            logger.info("connections: %s", notice)
-        for problem in self.model_providers.problems:
-            logger.warning("connections: %s", problem)
+        for catalogue in (self.model_providers, self.searches):
+            if notice := catalogue.verification_notice():
+                logger.info("connections: %s", notice)
+            for problem in catalogue.problems:
+                logger.warning("connections: %s", problem)
         for line in self.channels.lines():
             logger.info("connections: %s", line)
         logger.info("connections: %s", pack_summary(self.catalog))

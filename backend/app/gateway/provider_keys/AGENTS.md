@@ -5,6 +5,17 @@ for each operation and the common base only for rotation. Search changes
 serialize on the same lock. Their event sequence versions both the chosen
 source and its keys. Probe and validate the destination before writing.
 
+Search health changes only after a separate probe. Serialize publication
+on the Gateway loop and discard results for superseded generations.
+Keep scheduled retry windows across restarts. Never infer an account
+restriction from an HTTP status without a matching catalogue rule.
+
+`search_move.move_search_keys` imports existing credentials offline. Pass
+the original profile and the bundled and installed search maps separately.
+It preserves the current choice, verifies the stored keys and audit events
+and deletes only matching original rows. False means an import needs retry.
+This helper is not yet invoked by Gateway startup.
+
 `ProviderKeyService` applies runtime configuration before persisting a provider
 key change. Under its mutation lock, drain installation, database commit, and
 failure rollback as one operation with `await_drained`. Cancellation of the
