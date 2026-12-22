@@ -30,7 +30,10 @@ rs.mock("next/navigation", () => ({
   },
 }));
 
-import { openChatApp } from "@/components/workspace/settings/settings-dialog-store";
+import {
+  backFromChatApp,
+  openChatApp,
+} from "@/components/workspace/settings/settings-dialog-store";
 import { fetch } from "@/core/api/fetcher";
 import type { ChannelProvider } from "@/core/channels/types";
 import { enUS } from "@/core/i18n/locales/en-US";
@@ -417,20 +420,19 @@ for (const zh of [false, true]) {
       expect(document.activeElement).toBe(flip("Slack"));
     });
 
-    it("changes the setup with Save", async () => {
+    it("changes the setup on a page of its own, and comes back", async () => {
       place.apps = [app()];
       openChannels("company", { zh });
       await waitFor(() => expect(row("Slack")).toBeTruthy());
-      const link = button(say("Change setup: Slack", "更改设置：Slack"));
-      fireEvent.click(link);
-      const form = within(question());
-      form.getByText(say("Change setup: Slack", "更改设置：Slack"));
-      form.getByRole("button", { name: say("Save", "保存") });
-      form.getByRole("button", { name: say("Remove the keys", "移除密钥") });
-      fireEvent.click(
-        form.getByRole("button", { name: say("Cancel", "取消") }),
-      );
-      await waitFor(() => expect(document.activeElement).toBe(link));
+      fireEvent.click(button(say("Change setup: Slack", "更改设置：Slack")));
+      await screen.findByRole("heading", {
+        name: say("Change the Slack keys", "更改 Slack 的密钥"),
+      });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      button(say("Save", "保存"));
+      button(say("Remove the keys", "移除密钥"));
+      act(() => backFromChatApp());
+      await waitFor(() => expect(row("Slack")).toBeTruthy());
     });
 
     it.each([
@@ -450,7 +452,7 @@ for (const zh of [false, true]) {
       openChannels("company", { zh });
       await waitFor(() => expect(row("Slack")).toBeTruthy());
       fireEvent.click(button(say("Change setup: Slack", "更改设置：Slack")));
-      await within(question()).findByText(
+      await screen.findByText(
         say(
           `Switched on by ${en} on Dec 3, 2026.`,
           `${cn} 于 2026年12月3日 开启。`,
@@ -470,7 +472,7 @@ for (const zh of [false, true]) {
         expect(place.reads("/api/v1/auth/users?ids=nobody")).toBe(1),
       );
       await act(() => Promise.resolve());
-      expect(question().textContent).not.toMatch(/Switched on by|于 .* 开启/);
+      expect(text()).not.toMatch(/Switched on by|于 .* 开启/);
     });
 
     it("opens the setup from the switch of an app without keys", async () => {
@@ -478,17 +480,16 @@ for (const zh of [false, true]) {
       openChannels("company", { zh });
       await waitFor(() => expect(row("Slack")).toBeTruthy());
       fireEvent.click(flip("Slack"));
-      const form = within(question());
-      form.getByRole("button", { name: say("Save and start", "保存并启动") });
+      await screen.findByRole("button", {
+        name: say("Save and start", "保存并启动"),
+      });
       expect(
-        form.queryByRole("button", {
+        screen.queryByRole("button", {
           name: say("Remove the keys", "移除密钥"),
         }),
       ).toBeNull();
-      fireEvent.click(
-        form.getByRole("button", { name: say("Cancel", "取消") }),
-      );
-      await waitFor(() => expect(document.activeElement).toBe(flip("Slack")));
+      act(() => backFromChatApp());
+      await waitFor(() => expect(row("Slack")).toBeTruthy());
       expect(flip("Slack").getAttribute("aria-checked")).toBe("false");
       expect(place.calls.some((call) => /^(PUT|POST)/.test(call))).toBe(false);
     });
@@ -522,9 +523,7 @@ for (const zh of [false, true]) {
         await waitFor(() => expect(row("Slack")).toBeTruthy());
         fireEvent.click(button(say("Change setup: Slack", "更改设置：Slack")));
         const label = say("Remove the keys", "移除密钥");
-        fireEvent.click(
-          within(question()).getByRole("button", { name: label }),
-        );
+        fireEvent.click(await screen.findByRole("button", { name: label }));
         const asked = within(question());
         asked.getByText(say("Remove the Slack keys?", "移除 Slack 的密钥？"));
         asked.getByText(say(en, cn), { exact: true });
@@ -801,10 +800,12 @@ it("says the keys are removed while another app is being switched", async () => 
   );
   fireEvent.click(flipOf("QQ"));
   fireEvent.click(button("Change setup: Slack"));
-  for (let press = 0; press < 2; press++)
-    fireEvent.click(
-      within(question()).getByRole("button", { name: "Remove the keys" }),
-    );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Remove the keys" }),
+  );
+  fireEvent.click(
+    within(question()).getByRole("button", { name: "Remove the keys" }),
+  );
   await waitFor(
     () =>
       expect(screen.getByRole("status").textContent).toBe(
@@ -1104,7 +1105,7 @@ it("keeps the page of an installation whose apps its configuration decides", asy
   expect(screen.queryByText("For administrators")).toBeNull();
 });
 
-it("keeps an open form when the list cannot be read again", async () => {
+it("keeps a form being filled in when the list cannot be read again", async () => {
   place.apps = [app()];
   openChannels("company");
   await waitFor(() => expect(row("Slack")).toBeTruthy());
@@ -1238,7 +1239,7 @@ it("waits for a save as long as the server may take to answer it", async () => {
   }
 });
 
-it("closes the setup once the first keys have started the app", async () => {
+it("says what comes next once the first keys have started the app", async () => {
   place.apps = [app({ ...OFF, configured: false, connected_count: 0 })];
   place.answers["POST /api/channels/slack/runtime-config"] = () => {
     Object.assign(place.apps[0]!, {
@@ -1255,7 +1256,8 @@ it("closes the setup once the first keys have started the app", async () => {
     target: { value: "sample" },
   });
   fireEvent.click(button("Save and start"));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  await waitFor(() => expect(row("Slack")).toBeTruthy());
   expect(flipOf("Slack").getAttribute("aria-checked")).toBe("true");
   expect(row("Slack").textContent).toContain("Nobody has connected yet");
   expect(screen.queryByRole("alert")).toBeNull();

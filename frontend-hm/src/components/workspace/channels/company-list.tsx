@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useContext, useState } from "react";
+import { useContext } from "react";
 
 import {
   FOLLOW_MS,
@@ -80,6 +80,11 @@ function TelegramRow({
   );
 }
 
+export interface Removed {
+  id: string;
+  name: string;
+}
+
 /** Every chat app of the company, Telegram first, each with its switch. */
 export function CompanyList({
   groups,
@@ -88,6 +93,8 @@ export function CompanyList({
   error,
   focusTitle,
   forget,
+  removed,
+  setRemoved,
 }: {
   groups: Map<string, Group>;
   telegramKnown: boolean;
@@ -95,12 +102,14 @@ export function CompanyList({
   error: unknown;
   focusTitle?: () => void;
   forget: (id: string) => void;
+  /** An app whose keys were removed, told here wherever that happened. */
+  removed?: Removed;
+  setRemoved: (app: Removed) => void;
 }) {
   const { say, common } = useAppText();
   const client = useQueryClient();
   const pictures = useContext(PictureContext);
   const counts = useTelegramSummary();
-  const [removed, setRemoved] = useState<{ id: string; name: string }>();
   const apps = companyApps(groups);
   useFollowDirectory(apps.some((p) => isOn(p) && !p.running));
   const failed = !!error || (telegramKnown && !counts.data && counts.isError);

@@ -344,8 +344,10 @@ export function SettingsDialog({
               ? t.aiModels.noModel.button
               : t.aiModels.lead[aiLayer]
       : undefined;
+  // A page of one of the company's apps carries that app's picture.
+  const path = sub?.split("/");
   const channel =
-    sub?.split("/")[0] ??
+    (path?.[2] ? path[1] : path?.[0]) ??
     (active === "channels" && telegramOnly ? "telegram" : undefined);
   const channelProvider = channel
     ? channels.groups.get(channel)?.provider
@@ -521,7 +523,9 @@ export function SettingsDialog({
               asChild={aiModels && !desktop && !showList}
               className={cn(
                 "min-w-0 flex-auto focus:outline-none",
-                aiLayer && !desktop ? "[overflow-wrap:anywhere]" : "truncate",
+                (aiLayer || path?.[2]) && !desktop
+                  ? "[overflow-wrap:anywhere]"
+                  : "truncate",
               )}
             >
               {aiModels && !desktop && !showList ? (

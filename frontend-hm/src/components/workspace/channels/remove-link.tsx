@@ -46,7 +46,11 @@ export function RemoveLink(props: Removal) {
         ref={button}
         aria-describedby={props.row ? "account-" + props.row.id : undefined}
         variant="outline"
-        className="h-auto max-w-full whitespace-normal"
+        className={
+          props.row
+            ? "h-auto max-w-full whitespace-normal"
+            : "border-bad text-bad h-auto max-w-full whitespace-normal"
+        }
         onClick={() => setOpen(true)}
       >
         {props.row ? disconnect : removeKeys}

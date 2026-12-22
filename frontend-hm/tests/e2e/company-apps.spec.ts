@@ -133,7 +133,9 @@ for (const name of ["Telegram", "Slack"])
     await page.goto(LIST);
     const control = flip(page, name);
     await expect(control).toHaveAttribute("aria-checked", "true");
-    const link = row(page, name).getByRole("button");
+    const link = row(page, name).getByRole("button", {
+      name: /^(?:Change setup|Details)/,
+    });
     await expect(link).toHaveAccessibleName(
       name === "Slack" ? "Change setup: Slack" : "Details: Telegram",
     );

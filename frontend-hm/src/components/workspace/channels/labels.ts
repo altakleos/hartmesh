@@ -59,6 +59,15 @@ export function channelHeading(
   const [first, second] = path.split("/");
   if (first === "company") {
     if (!admin) return;
+    const [, , page] = path.split("/");
+    const app = page && groups.get(second ?? "")?.provider;
+    if (app) {
+      const name = app.display_name;
+      if (page === "ready") return name;
+      if (app.configured)
+        return zh ? `更改 ${name} 的密钥` : `Change the ${name} keys`;
+      return zh ? `设置 ${name}` : `Set up ${name}`;
+    }
     return second === "telegram"
       ? zh
         ? "公司的 Telegram"

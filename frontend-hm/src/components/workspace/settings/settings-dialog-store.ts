@@ -131,8 +131,12 @@ export function syncSettingsLocation() {
     section === "channels"
       ? (search
           .get("chat_app")
-          // The company's page of one app gave way to the list of all of them.
-          ?.replace(/^company\/(?!telegram$).*$/, "company") ??
+          // Of one app the company has a set-up and what follows it. Every
+          // other address of the kind leads to the list of all of them.
+          ?.replace(
+            /^company\/(?!telegram$|[^/]+\/(?:setup|ready)$).*$/,
+            "company",
+          ) ??
         (search.has("telegram") || search.has("telegram_setup")
           ? "telegram"
           : undefined))
@@ -208,6 +212,10 @@ export function openChatApp(app: string) {
     },
     app,
   );
+}
+/** Another page in the place of this one, so that Back does not return here. */
+export function replaceChatApp(app: string) {
+  write("replaceState", "channels", settingsHistory(), app);
 }
 export function backFromChatApp() {
   const marker = settingsHistory();
