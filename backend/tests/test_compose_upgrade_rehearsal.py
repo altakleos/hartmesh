@@ -47,6 +47,8 @@ if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_VERIFY
 
 from _compose_connection_fixture import compare_candidate_write, compare_restore, compare_upgrade
 from _compose_gateway_restart import start_gateway, stop_gateway
+from _compose_search_key_fixture import compare_return as compare_search_key_return
+from _compose_search_key_fixture import compare_upgrade as compare_search_key_upgrade
 from _compose_upgrade_rehearsal import (
     ACCESS,
     AGENTS,
@@ -361,6 +363,13 @@ def connection_fixture(r, bundle, action):
         assert status["returncode"] == 0 and status["values"]["unreadable"] == 0
         assert sum(status["connections"].values()) == result["tables"]["service_connections"]["count"]
     return result
+
+
+def search_key_fixture(r, bundle, action):
+    """The same for the synthetic web-search key, saved as the administrator."""
+    program = Path(__file__).with_name("_compose_search_key_fixture.py").read_text(encoding="utf-8")
+    output = bundle.gateway("python", "-c", program, action, r.user_ids["admin"], required("HARTMESH_BUNDLE_ADMIN_EMAIL"))
+    return json.loads(output.splitlines()[-1])
 
 
 CANDIDATE_PRODUCT = Path("/srv/hartmesh/operator/product")
@@ -1192,6 +1201,7 @@ def test_phase_1_install_the_older_release_and_create_its_data(rehearsal):
     SEEDS[r.data](r, phase)
     if r.pair.kind == "synths-to-synths":
         r.saved["connections"] = phase["connections"] = connection_fixture(r, r.older, "seed")
+    r.saved["search_key"] = phase["search_key"] = search_key_fixture(r, r.older, "seed")
 
     def older_is_what_its_bundle_says():
         assert columns == {"agents": "custody", "synths": "sharing"}[r.pair.older], f"the older database has the agent columns {columns!r}"
@@ -1272,6 +1282,7 @@ def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
     current = trees(r)
     r.write("homes-after-upgrade.json", current)
     r.checks.run("database-head-log-line", lambda: check_database_head_log_line(r, logs))
+    r.checks.run("search-key-through-upgrade", lambda: compare_search_key_upgrade(r.saved["search_key"], search_key_fixture(r, r.candidate, "inspect")))
     # Before any new run: a new run rewrites the files these checks look at.
     r.checks.run("existing-data-unchanged", lambda: _existing_data_unchanged(r, current))
     if r.upgrades_agents:
@@ -1347,6 +1358,7 @@ def test_phase_4_the_way_back_restores_the_older_release(rehearsal):
     older = WAY_BACK[r.way_back](r, phase)
     phase["images"] = running_images(older)
     phase["fstab"] = fstab()
+    r.checks.run("search-key-after-the-way-back", lambda: compare_search_key_return(r.saved["search_key"], search_key_fixture(r, older, "inspect")))
     # Use the older release again where nothing was left paused.
     agents_ready(r)
     phase["runs"] = {}

@@ -570,3 +570,12 @@ def test_file_browser_requires_the_components_own_published_pin(tmp_path, monkey
         runner.file_browser_image_revision(component, wrong, repo, pair, tag, heads[1], "2.2.0+hartmesh.43")
     with pytest.raises(ValueError, match="repository"):
         runner.file_browser_image_revision(component, selected, "another/hartmesh", pair, tag, heads[1], "2.2.0+hartmesh.43")
+
+
+def test_a_previous_release_is_verified_by_this_script_with_its_own_input_lists():
+    runner = load(ROOT / "scripts/docker_acceptance.py")
+    previous, current = "a" * 40, "b" * 40
+    for revision, lists in ((previous, ["--inputs-of-revision"]), (current, [])):
+        command = runner.verify_candidate_command("example/hartmesh", "backend", "2.2.0+hartmesh.42", "image", revision, current)
+        assert command[1:3] == [str(ROOT / "scripts/release_artifacts.py"), "verify-candidate"]
+        assert command[command.index("--revision") + 1 :] == [revision, *lists]

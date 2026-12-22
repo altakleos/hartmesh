@@ -1148,6 +1148,8 @@ CHECKS = {
     "connection-data-through-upgrade": CheckSpec(SAME, EVERY_SCENARIO, "old connections work, encrypted rows survive, new tables start empty and the default Gateway only offers dated services"),
     "connection-data-after-restore": CheckSpec(SAME, EVERY_SCENARIO, "the restored older image has its exact saved connection data and no candidate-only changes", frozenset({"snapshot"})),
     "existing-data-unchanged": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "conversations and the files their runs presented open unchanged before any new run; Homes the upgrade does not move are unchanged"),
+    "search-key-through-upgrade": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "a saved web-search key is on the candidate with who added it, or the older release saves none"),
+    "search-key-after-the-way-back": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "the older release holds its saved web-search key again as it saved it, or saves none"),
     "older-bundle-on-upgraded-data": CheckSpec(SAME, EVERY_SCENARIO, "the older bundle starts on the upgraded data", frozenset({"bundle"})),
     "restored-older-release": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "the restored disk with the older bundle: ai list, ai status, pending operations, files and Homes are what was saved", frozenset({"snapshot"})),
 }

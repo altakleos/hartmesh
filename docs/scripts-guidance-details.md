@@ -145,6 +145,8 @@ a tag event, including the provisioner that the Compose profile does not pin.
 Fingerprints conservatively include copied trees, Docker ignore controls and
 release build configuration. Keep `BUILD_CONTEXTS` and `COMPONENT_INPUTS` aligned
 with the matrix and Dockerfiles; new COPY/ADD sources outside that coverage fail.
+An older release or candidate commit supplies only its lists of build inputs
+(`--inputs-of-revision`).
 Public skill Markdown is a build input. Root release notes, docs and Compose
 pins may change after the candidate; a source change requires rebuilding it.
 `release_acceptance.py` additionally requires one completed successful
