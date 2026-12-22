@@ -1,10 +1,18 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { adminService, connection } from "../fixtures/connection-rows";
+import {
+  adminService,
+  connection,
+  memberService,
+} from "../fixtures/connection-rows";
 
 import { connections, CONNECTIONS, listPage } from "./utils/connections";
 import { sideways } from "./utils/low-rows";
 import { pressControl } from "./utils/pressable-target";
+import {
+  openSettingsFromMenu,
+  openSettingsSection,
+} from "./utils/settings-menu";
 
 const PAGES = [
   ["services", "Services", "服务"],
@@ -220,4 +228,72 @@ test("@workspace-smoke what came of an act is scrolled to above a long list", as
   await expect(
     listPage(page).getByRole("status").filter({ hasText: "Sample Zone" }),
   ).toBeInViewport({ ratio: 1 });
+});
+
+for (const over of ["the page", "a window"])
+  test(`@workspace-smoke the account's role is taken away with ${over} open`, async ({
+    page,
+    isMobile,
+  }) => {
+    const state = await start(page);
+    await page.goto("/workspace/chats/new");
+    await openSettingsFromMenu(page);
+    await openSettingsSection(page, "Connections");
+    await pressControl(page, row(page, "Company connections"));
+    await expect(listPage(page).getByRole("listitem").first()).toBeVisible();
+    if (over === "a window") {
+      await pressControl(page, row(page, "Details: Sample Mail"));
+      await expect(
+        page.getByRole("dialog", { name: "Sample Mail", exact: true }),
+      ).toBeVisible();
+    }
+    const me = await page.evaluate(
+      async () => (await (await fetch("/api/v1/auth/me")).json()) as object,
+    );
+    state.view = {
+      ...state.view,
+      administrator: false,
+      services: [memberService("sample-mail")],
+    };
+    await page.route("**/api/v1/auth/me", (route) =>
+      route.fulfill({ json: { ...me, system_role: "user" } }),
+    );
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect(page).toHaveURL(/settings=connections$/);
+    await expect(listPage(page)).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    // One Back is one step: no entry of the page is left behind.
+    await page.goBack();
+    if (isMobile) {
+      await expect(
+        page.getByRole("navigation", { name: "Sections of Settings" }),
+      ).toBeVisible();
+      await expect(page).toHaveURL(/settings=list$/);
+      await page.goBack();
+    }
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+test("@workspace-smoke a double press on a section leaves a page once", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "The sections stand beside a page at a desk only");
+  await start(page);
+  await page.goto("/workspace/chats/new");
+  await openSettingsFromMenu(page);
+  await openSettingsSection(page, "Connections");
+  await pressControl(page, row(page, "Company connections"));
+  await expect(listPage(page)).toBeVisible();
+  const sections = page.getByRole("navigation", {
+    name: "Sections of Settings",
+  });
+  await sections.getByRole("button", { name: "Appearance" }).dblclick();
+  await expect(page).toHaveURL(/settings=appearance$/);
+  // Long enough for a second step back to have closed Settings.
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await expect(page).toHaveURL(/settings=appearance$/);
 });

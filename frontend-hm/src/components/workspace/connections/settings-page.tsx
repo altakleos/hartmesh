@@ -111,11 +111,17 @@ function Page({
   focusSection,
 }: { id: string; role: string } & Focus) {
   const { app, section } = useSettingsDialog();
-  // The open list, which only an administrator can have.
-  const group =
-    section === "connections" && role === "admin"
+  const page =
+    section === "connections"
       ? (app as ConnectionsPage | undefined)
       : undefined;
+  // The open list, which only an administrator can have. Whoever is none
+  // leaves the page that the address names.
+  const group = role === "admin" ? page : undefined;
+  const barred = !!page && role !== "admin";
+  useEffect(() => {
+    if (barred) closeSettingsLayers(backFromChatApp);
+  }, [barred]);
   const q = useConnections();
   const { copy, fmt, t, provider, providerName, supportURL } =
     useConnectionCopy();

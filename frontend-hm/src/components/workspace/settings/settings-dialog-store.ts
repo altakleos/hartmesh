@@ -195,20 +195,41 @@ export function openSettingsDialog(
   if (section) selectSettingsSection(section);
 }
 
+/**
+ * A move through history is on its way. A second one would go past where the
+ * first leads, so presses wait until it has landed.
+ */
+let moving = false;
+
+function travel(entries: number, landed?: () => void) {
+  moving = true;
+  // A page that the browser keeps and shows again does not wait, nor move on
+  // a later Back.
+  const wait = new AbortController();
+  const end = (event: Event) => {
+    wait.abort();
+    moving = false;
+    if (event.type === "popstate") landed?.();
+  };
+  for (const type of ["popstate", "pagehide"])
+    window.addEventListener(type, end, { signal: wait.signal });
+  window.history.go(-entries);
+}
+
 /** The entries from the one before the open page to here, windows included. */
 function entriesOfPage(marker: SettingsHistory, pages = 1) {
   return pages + historyLayers().length - (marker.appLayers ?? 0);
 }
 
 export function selectSettingsSection(section: SettingsSectionId) {
+  if (moving) return;
   const marker = settingsHistory() ?? { depth: 0, fromLink: true };
   if (snapshot.section === "connections" && snapshot.app && marker.appDepth) {
     // Below the page first: replaced where it stands, it would leave two
     // entries that show the same, and one Back that does nothing.
-    window.addEventListener("popstate", () => selectSettingsSection(section), {
-      once: true,
-    });
-    window.history.go(-entriesOfPage(marker, marker.appDepth));
+    travel(entriesOfPage(marker, marker.appDepth), () =>
+      selectSettingsSection(section),
+    );
     return;
   }
   if (snapshot.app) {
@@ -246,13 +267,11 @@ export function replaceChatApp(app: string) {
 }
 /** One step back from the page of an app, or of a list of connections. */
 export function backFromChatApp() {
+  if (moving) return;
   const marker = settingsHistory();
-  if (marker?.appDepth) {
-    // A reload leaves the entry of a window that it has closed above the page.
-    const entries = entriesOfPage(marker);
-    if (entries > 1) window.history.go(-entries);
-    else window.history.back();
-  } else
+  // A reload leaves the entry of a window that it has closed above the page.
+  if (marker?.appDepth) travel(entriesOfPage(marker));
+  else
     write(
       "replaceState",
       snapshot.section,
@@ -261,30 +280,34 @@ export function backFromChatApp() {
     );
 }
 export function backToSettingsList() {
+  if (moving) return;
   const marker = settingsHistory();
   if (
     marker &&
     !marker.layers?.length &&
     marker.depth > (marker.fromLink ? 0 : 1)
   ) {
-    window.history.back();
+    travel(1);
   } else {
     write("replaceState", "list", marker);
   }
 }
 
 export function setSettingsDialogOpen(open: boolean) {
-  if (open || !snapshot.open) return;
+  if (!open) closeSettings();
+}
+
+function closeSettings(landed?: () => void) {
+  if (moving || !snapshot.open) return;
   const marker = settingsHistory();
   if (marker && marker.depth > 0) {
     stripLinkOnReturn = marker.fromLink;
-    window.history.go(-marker.depth);
+    travel(marker.depth, landed);
   } else {
     write("replaceState", undefined);
+    landed?.();
   }
 }
-
-let leaving = false;
 
 /**
  * Close Settings for another page of the product. Closing gives back the
@@ -292,30 +315,7 @@ let leaving = false;
  * it: go on only once they are given back.
  */
 export function leaveSettingsThen(navigate: () => void) {
-  if (leaving || !snapshot.open) return;
-  if (!settingsHistory()?.depth) {
-    setSettingsDialogOpen(false);
-    navigate();
-    return;
-  }
-  leaving = true;
-  // The wait ends with the page too. One that the browser keeps and shows
-  // again must not hold it, nor move on a later Back.
-  const wait = new AbortController();
-  const settle = () => {
-    wait.abort();
-    leaving = false;
-  };
-  window.addEventListener(
-    "popstate",
-    () => {
-      settle();
-      navigate();
-    },
-    { signal: wait.signal },
-  );
-  window.addEventListener("pagehide", settle, { signal: wait.signal });
-  setSettingsDialogOpen(false);
+  closeSettings(navigate);
 }
 
 export function pushSettingsLayer(layer: string) {
@@ -389,7 +389,13 @@ export function rebuildConnectionsHistory(address: string) {
 
 /** Return from nested sheets to the current section before leaving the page. */
 export function closeSettingsLayers(after?: () => void) {
-  if (closingLayers) return;
+  if (moving) {
+    // Asked while history is on its way: done once it has landed.
+    window.addEventListener("popstate", () => closeSettingsLayers(after), {
+      once: true,
+    });
+    return;
+  }
   const layers = historyLayers();
   // The entry of the first open layer, and all above it, go.
   const first = layers.findIndex((entry) => layerOf(entry));
@@ -398,15 +404,10 @@ export function closeSettingsLayers(after?: () => void) {
     return;
   }
   closingLayers = true;
-  window.addEventListener(
-    "popstate",
-    () => {
-      closingLayers = false;
-      after?.();
-    },
-    { once: true },
-  );
-  window.history.go(first - layers.length);
+  travel(layers.length - first, () => {
+    closingLayers = false;
+    after?.();
+  });
 }
 
 export function isSettingsLayerActive(layer: string) {

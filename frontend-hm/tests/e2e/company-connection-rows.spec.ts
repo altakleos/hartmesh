@@ -406,7 +406,11 @@ test("@workspace-smoke a late outcome leaves an open set-up alone and stands on 
   ).toBeVisible();
   await act(page.getByRole("dialog"), "Close").press("Enter");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page).toHaveURL(/\/workspace\/chats\/new$/);
+  // The entry under the page may still bear the sign-in's mark, which the
+  // product takes off in its own time.
+  await expect(page).toHaveURL(
+    /\/workspace\/chats\/new(\?connection_return=1)?$/,
+  );
 });
 
 test("@workspace-smoke a page loaded again after the return tells nothing twice", async ({

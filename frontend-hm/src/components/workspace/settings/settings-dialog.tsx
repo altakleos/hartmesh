@@ -554,7 +554,7 @@ export function SettingsDialog({
                 aiLayer && !desktop ? "[overflow-wrap:anywhere]" : "truncate",
                 // The page of an app or of a list has a long title: it breaks
                 // between words.
-                (list || path?.[2]) &&
+                (list ?? path?.[2]) &&
                   !desktop &&
                   "basis-[7em] [overflow-wrap:break-word] break-keep whitespace-normal",
               )}
