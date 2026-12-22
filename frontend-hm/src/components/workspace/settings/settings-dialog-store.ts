@@ -241,10 +241,26 @@ export function backToSettingsList() {
   }
 }
 
+/** A move out of Settings that has not arrived yet. */
+let closing = false;
+
 export function setSettingsDialogOpen(open: boolean) {
-  if (open || !snapshot.open) return;
+  // A second move would go past the page that Settings was opened on.
+  if (open || !snapshot.open || closing) return;
   const marker = settingsHistory();
   if (marker && marker.depth > 0) {
+    closing = true;
+    // A page that the browser keeps and shows again does not wait.
+    const wait = new AbortController();
+    for (const type of ["popstate", "pagehide"])
+      window.addEventListener(
+        type,
+        () => {
+          wait.abort();
+          closing = false;
+        },
+        { signal: wait.signal },
+      );
     stripLinkOnReturn = marker.fromLink;
     window.history.go(-marker.depth);
   } else {

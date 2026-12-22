@@ -330,6 +330,7 @@ export function ServiceAdminRow({
           disabled={!address}
           busy={busy}
           returnFocus={opener}
+          topOnPhone
           onClose={close}
           onConfirm={() => {
             if (!secret && requiresSecret) {

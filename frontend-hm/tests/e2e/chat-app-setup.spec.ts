@@ -503,3 +503,20 @@ for (const [width, height] of [
         await expect.poll(() => uncovered(save)).toBe(true);
       }
     });
+
+for (const width of [360, 1280])
+  test(`the company's Telegram title is read whole at ${width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await companyApps(page);
+    await page.goto(`${LIST}/telegram`);
+    const title = page
+      .getByRole("dialog")
+      .getByRole("heading", { name: "Telegram for the company" });
+    await expect(title).toBeVisible();
+    expect(
+      await title.evaluate((node) => node.scrollWidth - node.clientWidth),
+    ).toBeLessThanOrEqual(0);
+    expect(await broken(title)).toEqual([]);
+  });

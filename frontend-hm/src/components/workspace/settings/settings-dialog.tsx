@@ -533,7 +533,7 @@ export function SettingsDialog({
                 "min-w-0 flex-auto focus:outline-none",
                 aiLayer && !desktop ? "[overflow-wrap:anywhere]" : "truncate",
                 // An app's page has a long title: it breaks between words.
-                path?.[2] &&
+                path?.[1] &&
                   !desktop &&
                   "basis-[7em] [overflow-wrap:break-word] whitespace-normal",
               )}
