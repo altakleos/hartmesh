@@ -287,6 +287,10 @@ def test_routes(tmp_path, monkeypatch):
             channel.link_values["app_id"] = "A3"
             assert row(c)["open"] == "https://chat.example.com/go?app=A3&team=T1&bot=U2"
             assert "guide" not in row(c)
+            with monkeypatch.context() as faulty:
+                # A guide is rendered only for who receives it.
+                faulty.setattr("deerflow.config.channel_guide.AppGuide.render", MagicMock(side_effect=ValueError))
+                assert row(c)["open"]
         with client(_user) as c:
             admin = row(c)
             assert admin["open"].endswith("bot=U2") and admin["guide"]["channel"]["text"]["en"] == "Invite @helper."
@@ -339,3 +343,86 @@ async def test_slack_learns_what_open_needs(monkeypatch):
         assert channel.link_values["app_id"] == "A3"
     finally:
         await channel.stop()
+
+
+def _deep(levels):
+    node = "x"
+    for _ in range(levels):
+        node = [node]
+    return node
+
+
+@pytest.mark.parametrize(
+    "settings,rule",
+    [
+        ('{"n": "\\ud800"}', "a text that cannot be encoded"),
+        ('{"\\ud800": "x"}', "a text that cannot be encoded"),
+        ('{"n": 1e999}', "a number that is not finite"),
+        ('{"n": [-1e999]}', "a number that is not finite"),
+        (json.dumps({"n": _deep(2500)}), "nested more than 20 deep"),
+        ('{"{product}": "x"}', "unknown placeholder"),
+        ('{"a": {"{stranger}": "x"}}', "unknown placeholder"),
+    ],
+    ids=["surrogate", "surrogate-name", "infinity", "negative-infinity", "deep", "placeholder-name", "unknown-name"],
+)
+def test_settings_that_cannot_be_served_are_left_out(tmp_path, settings, rule):
+    text = json.dumps({**GUIDE, "settings": "HERE"}).replace('"HERE"', settings)
+    catalog = load_channels(write_pack(tmp_path, text))
+    assert catalog.problems == [f"channels/slack.json: settings: {rule}, not shown"]
+    first = catalog.guides["slack"].render(VALUES).steps[0]
+    assert first.link is None and first.paste is None and first.do
+
+
+def test_one_settings_in_a_link(tmp_path):
+    guide = copy.deepcopy(GUIDE)
+    guide["steps"][0]["link"]["url"] = "https://chat.example.com/?a={settings}&b={settings}"
+    catalog = load_channels(write_pack(tmp_path, guide))
+    assert catalog.problems == ["channels/slack.json: steps[1].link.url: {settings} more than once, not shown"]
+
+
+@pytest.mark.parametrize("repeats,fits", [(7, True), (30, False)])
+def test_a_link_too_long_to_open_is_left_out_and_the_copy_stays(tmp_path, repeats, fits):
+    # Measured with the longest names, so the short ones of an installation cannot hide it.
+    catalog = load_channels(write_pack(tmp_path, {**GUIDE, "settings": {"name": ["{product}"] * repeats}}))
+    longest = {"product": "\U0001f600" * 40, "app": "\U0001f600" * 90, "provider": "\U0001f600" * 90, "bot": "\U0001f600" * 500}
+    first = catalog.guides["slack"].render(longest).steps[0]
+    assert json.loads(first.paste.settings) == {"name": [longest["product"]] * repeats}
+    if fits:
+        assert catalog.problems == [] and len(first.link.url) <= 8000
+    else:
+        assert catalog.problems == ["channels/slack.json: steps[1].link.url: longer than 8000 characters once filled, not shown"]
+        assert first.link is None
+
+
+def test_a_step_keeps_its_copy_when_the_long_link_was_all_it_had(tmp_path):
+    guide = copy.deepcopy(GUIDE)
+    guide["settings"] = {"name": "x" * 8000}
+    for name in ("text", "do", "note"):
+        del guide["steps"][0][name]
+    catalog = load_channels(write_pack(tmp_path, guide))
+    assert len(catalog.problems) == 1
+    first = catalog.guides["slack"].render(VALUES).steps[0]
+    assert first.link is None and first.paste.settings
+
+
+def test_many_unknown_names_are_one_line(tmp_path):
+    guide = copy.deepcopy(GUIDE)
+    guide["keys"].update({f"odd{n}": {} for n in range(300)})
+    guide["refusals"].update({f"odd{n}": both("x") for n in range(300)})
+    catalog = load_channels(write_pack(tmp_path, guide))
+    assert catalog.problems == [
+        "channels/slack.json: keys: 300 names are no field of this app, not used",
+        "channels/slack.json: refusals: 300 reasons this release does not know, not used",
+    ]
+
+
+def test_a_name_cannot_move_the_bold(tmp_path):
+    guide = copy.deepcopy(GUIDE)
+    guide["intro"] = both("**Ask** {bot} about **this**")
+    guide["find"] = both("find **{bot}**")
+    catalog = load_channels(write_pack(tmp_path, guide))
+    values = {**VALUES, "bot": "a** x **b"}
+    assert catalog.guides["slack"].render(values).intro.en == "**Ask** a∗∗ x ∗∗b about **this**"
+    assert catalog.find_text("slack", values).en == "find **a∗∗ x ∗∗b**"
+    # What is pasted into the service keeps the name as it is.
+    assert "a** x **b" in catalog.guides["slack"].render(values).steps[0].paste.settings

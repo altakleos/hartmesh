@@ -539,7 +539,7 @@ def _provider_response(
     )
 
 
-def _add_guide(item: ChannelProviderResponse, config: ChannelConnectionsConfig) -> None:
+def _add_guide(item: ChannelProviderResponse, config: ChannelConnectionsConfig, *, admin: bool = True) -> None:
     catalog = config._catalog
     if not catalog or item.provider not in catalog.offered or item.provider not in catalog.guides:
         return
@@ -552,7 +552,8 @@ def _add_guide(item: ChannelProviderResponse, config: ChannelConnectionsConfig) 
     # Until the service has named the bot it goes by the product's name.
     bot = getattr(channel, "bot_name", None)
     values = {"product": product, "app": item.display_name, "provider": channel_provider(), "bot": bot if isinstance(bot, str) and bot else product}
-    item.guide = catalog.guides[item.provider].render(values)
+    if admin:
+        item.guide = catalog.guides[item.provider].render(values)
     if item.connectable:
         learned = getattr(channel, "link_values", None)
         if url := catalog.open_link(item.provider, learned if isinstance(learned, dict) else {}):
@@ -705,7 +706,7 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
                 item.configured = provider in saved
             if admin:
                 item.unverified = provider in catalogue.offered and not catalogue.days[provider]
-        _add_guide(item, config)
+        _add_guide(item, config, admin=admin)
         if admin:
             item.connected_count = counts.get(provider, 0)
         else:

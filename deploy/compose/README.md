@@ -5228,6 +5228,9 @@ An older release ignores the file.
 - A step link's `{settings}` becomes `settings` as JSON, encoded, with its
   texts filled. Only such a step may have `paste`, which offers the same JSON
   to copy.
+  A link takes `{settings}` once. `settings` nests at most 20 deep, has finite
+  numbers and no placeholder in a name. A link that could pass 8000 characters
+  with the longest names is left out, and the copy stays.
 - Links are `https`. `open` may also use `slack:` for Slack. Its `{team}`,
   `{bot_user}` and `{app_id}` are what the running app learned from the
   service; while one it needs is unknown, there is no link.

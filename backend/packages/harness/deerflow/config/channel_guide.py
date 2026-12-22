@@ -8,6 +8,7 @@ and links go through the checks of the guides for services (``deerflow.mcp.servi
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from dataclasses import dataclass
@@ -37,6 +38,11 @@ _TEXT_VALUES = frozenset({"product", "app", "provider", "bot"})
 _OPEN_VALUES = frozenset({"team", "bot_user", "app_id"})
 _FILE_VALUES = frozenset({"settings"})
 _TOP = {"format", "intro", "steps", "settings", "keys", "refusals", "open", "find", "channel"}
+_MAX_DEPTH = 20
+# What browsers and services still take in one address.
+_MAX_LINK = 8000
+# The longest each name can be; a longer one is cut, so a link checked here stays within the limit.
+_NAME_LIMITS = {"product": 40, "app": 80, "provider": 80, "bot": 80}
 
 
 class GuideLink(BaseModel):
@@ -108,6 +114,19 @@ def _filled_json(node, values):
     return node
 
 
+def _cut(values):
+    return {name: value[: _NAME_LIMITS[name]] for name, value in values.items()}
+
+
+def _shown(values):
+    # Names are filled before the page reads the bold marks, so theirs must not count.
+    return {name: value.replace("*", "\u2217") for name, value in _cut(values).items()}
+
+
+def _encoded(settings):
+    return quote(json.dumps(settings, ensure_ascii=False, separators=(",", ":")), safe="")
+
+
 @dataclass(frozen=True)
 class AppGuide:
     """One app's file as read, its placeholders not yet filled."""
@@ -118,11 +137,11 @@ class AppGuide:
     find: LocalizedText | None = None
 
     def render(self, values: dict[str, str]) -> ChannelGuide:
-        page = _filled(self.page, values)
+        page = _filled(self.page, _shown(values))
         if self.settings is None:
             return page
-        settings = _filled_json(self.settings, values)
-        compact = quote(json.dumps(settings, ensure_ascii=False, separators=(",", ":")), safe="")
+        settings = _filled_json(self.settings, _cut(values))
+        compact = _encoded(settings)
         readable = json.dumps(settings, ensure_ascii=False, indent=2)
         steps = tuple(
             step.model_copy(
@@ -142,7 +161,7 @@ class AppGuide:
         return _PLACEHOLDER.sub(lambda match: quote(str(learned[match[1]]), safe=""), self.open)
 
     def find_text(self, values: dict[str, str]) -> LocalizedText | None:
-        return _filled(self.find, values)
+        return _filled(self.find, _shown(values))
 
 
 def _address(value, allowed, scheme=None):
@@ -200,12 +219,26 @@ class _Reader:
     def settings(self, value, field):
         if not isinstance(value, dict):
             raise _Problem("not a JSON object", field)
-        strings = [value]
-        while strings:
-            node = strings.pop()
-            if isinstance(node, str) and set(_PLACEHOLDER.findall(node)) - _TEXT_VALUES:
-                raise _Problem("unknown placeholder", field)
-            strings.extend(node.values() if isinstance(node, dict) else node if isinstance(node, list) else ())
+        nodes = [(value, 0)]
+        while nodes:
+            node, depth = nodes.pop()
+            if depth > _MAX_DEPTH:
+                raise _Problem(f"nested more than {_MAX_DEPTH} deep", field)
+            if isinstance(node, dict):
+                # A name is not a text, so nothing in it is filled.
+                if any(_PLACEHOLDER.search(name) for name in node):
+                    raise _Problem("unknown placeholder", field)
+                nodes.extend((name, depth) for name in node)
+                nodes.extend((item, depth + 1) for item in node.values())
+            elif isinstance(node, list):
+                nodes.extend((item, depth + 1) for item in node)
+            elif isinstance(node, str):
+                if re.search("[\ud800-\udfff]", node):
+                    raise _Problem("a text that cannot be encoded", field)
+                if set(_PLACEHOLDER.findall(node)) - _TEXT_VALUES:
+                    raise _Problem("unknown placeholder", field)
+            elif isinstance(node, float) and not math.isfinite(node):
+                raise _Problem("a number that is not finite", field)
         return value
 
     def lettered(self, value, field):
@@ -218,6 +251,8 @@ class _Reader:
         label = self.text(value.get("label"), f"{field}.label", 160)
         if not _address(value.get("url"), _FILE_VALUES):
             raise _Problem("not an address this release accepts", f"{field}.url")
+        if value["url"].count("{settings}") > 1:
+            raise _Problem("{settings} more than once", f"{field}.url")
         return GuideLink(label=label, url=value["url"])
 
     def paste(self, value, field):
@@ -239,14 +274,19 @@ class _Reader:
                 self.problem(f"{field}.link.url", "{settings} without settings", "not shown")
             link = None
         do = self.optional(raw, "do", f"{field}.do", self.lettered) or ()
-        if not (text or link or do):
-            raise _Problem("needs text, do or link", field)
         paste = None
         if "paste" in raw:
             if link is not None and filled:
                 paste = self.optional(raw, "paste", f"{field}.paste", self.paste)
             elif link is not None or "link" not in raw:  # A dropped link has its own line.
                 self.problem(f"{field}.paste", "only a link with {settings} has it", "not shown")
+        if link is not None and filled and settings is not None:
+            longest = {name: "\U0010ffff" * limit for name, limit in _NAME_LIMITS.items()}
+            if len(link.url.replace("{settings}", _encoded(_filled_json(settings, longest)))) > _MAX_LINK:
+                self.problem(f"{field}.link.url", f"longer than {_MAX_LINK} characters once filled", "not shown")
+                link = None  # What is there to copy stays.
+        if not (text or link or do or paste):
+            raise _Problem("needs text, do or link", field)
         key = None
         if "key" in raw:
             if raw["key"] not in FIELDS[self.app]:
@@ -263,8 +303,8 @@ class _Reader:
         if not isinstance(raw, dict):
             self.problem("keys", "not a JSON object", "not shown")
             return result
-        for _ in raw.keys() - set(FIELDS[self.app]):
-            self.problem("keys", "names no field of this app", "not used")
+        if count := len(raw.keys() - set(FIELDS[self.app])):
+            self.problem("keys", "names no field of this app" if count == 1 else f"{count} names are no field of this app", "not used")
         for name in FIELDS[self.app]:
             if name not in raw:
                 continue
@@ -284,8 +324,8 @@ class _Reader:
         if not isinstance(raw, dict):
             self.problem("refusals", "not a JSON object", "not shown")
             return {}
-        for _ in raw.keys() - set(REASONS):
-            self.problem("refusals", "a reason this release does not know", "not used")
+        if count := len(raw.keys() - set(REASONS)):
+            self.problem("refusals", "a reason this release does not know" if count == 1 else f"{count} reasons this release does not know", "not used")
         texts = {reason: self.optional(raw, reason, f"refusals.{reason}", self.text) for reason in REASONS}
         return {reason: text for reason, text in texts.items() if text}
 
