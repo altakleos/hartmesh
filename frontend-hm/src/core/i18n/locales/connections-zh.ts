@@ -284,10 +284,6 @@ export const connectionsZh = {
     failed: "{service} 未连接。",
     serviceSaid: "{service} 返回的信息：{detail}",
   },
-  mark: "有 {count} 个连接需要重新连接",
-  markOne: "有 1 个连接需要重新连接",
-  markForAdmin: "有 {count} 个连接或设置需要你处理",
-  markForAdminOne: "有 1 个连接或设置需要你处理",
   card: {
     reconnectTitle: "{service} 需要重新连接",
     reconnectOwn:

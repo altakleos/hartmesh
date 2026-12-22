@@ -18,6 +18,7 @@ import {
   useFollowDirectory,
   useStartingApps,
 } from "@/core/channels/hooks";
+import { isOn } from "@/core/channels/provider-state";
 import type { ChannelProvider } from "@/core/channels/types";
 import { useTelegram } from "@/core/features/hooks";
 import { useTelegramBots } from "@/core/telegram-bots/hooks";
@@ -26,7 +27,7 @@ import { telegramPaused } from "@/core/telegram-bots/rows";
 import type { useSettingsChannels } from "../settings/use-settings-channels";
 
 import { PictureContext } from "./channel-provider-icon";
-import { CompanyLink, isOn } from "./company-link";
+import { CompanyLink } from "./company-link";
 import { CompanyList } from "./company-list";
 import { useAppText } from "./copy";
 import { AppRow, LoadFailed, PANEL } from "./parts";

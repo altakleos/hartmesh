@@ -136,7 +136,7 @@ def test_features_reports_agents_api_enabled(monkeypatch) -> None:
         "ui": _default_ui_payload(),
         "branding": NO_BRANDING,
         "telegram": None,
-        "connection_sign_in": {"enabled": False, "reason": "no-database", "attention": 0, "verification": False},
+        "connection_sign_in": {"enabled": False, "reason": "no-database", "attention": 0, "attention_services": [], "verification": False},
         "scheduled_tasks": {"available": False, "running": False, "tool_enabled": False, "min_interval_seconds": 60, "max_active_tasks_per_user": 20, "group_notifications": False},
         "thread_activity": {"available": False},
     }
@@ -399,7 +399,7 @@ def test_features_reports_agents_api_disabled(monkeypatch) -> None:
         "ui": _default_ui_payload(),
         "branding": NO_BRANDING,
         "telegram": None,
-        "connection_sign_in": {"enabled": False, "reason": "no-database", "attention": 0, "verification": False},
+        "connection_sign_in": {"enabled": False, "reason": "no-database", "attention": 0, "attention_services": [], "verification": False},
         "scheduled_tasks": {"available": False, "running": False, "tool_enabled": False, "min_interval_seconds": 60, "max_active_tasks_per_user": 20, "group_notifications": False},
         "thread_activity": {"available": False},
     }

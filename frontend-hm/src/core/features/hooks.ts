@@ -121,8 +121,10 @@ export function useMcpTasksEnabled() {
  * renders. A later failed read keeps the answer, so a Gateway restart does not
  * close an open dialog; the server still refuses by itself.
  */
-export function useTelegram(): TelegramFeature & { isLoading: boolean } {
-  const { data, isPending } = useFeatures(selectTelegram);
+export function useTelegram(
+  enabled = true,
+): TelegramFeature & { isLoading: boolean } {
+  const { data, isPending } = useFeatures(selectTelegram, { enabled });
   return { ...(data ?? selectTelegram(undefined)), isLoading: isPending };
 }
 

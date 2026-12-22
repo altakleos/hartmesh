@@ -14,7 +14,7 @@ alone has the same two pages, but keeps its Telegram section as the first page.
   `telegram-details.tsx` the numbers of Telegram. Draw rows with `../settings/low-row.tsx`.
 - Only `connected_count` makes an app part of the list, because the server sends it to
   administrators alone. `useTelegramSummary` asks nothing for anybody else.
-- `isOn` in `company-link.tsx` and `telegramSwitchOf` are the two readings of a switch.
+- `isOn` in `core/channels/provider-state.ts` and `telegramSwitchOf` are the two readings of a switch.
   Provider off, switched off here and unknown are three answers; keep them apart.
 - `change` resolves to whether the switch now stands where it was asked to. It re-reads
   first, because a lost answer can follow a stored change, and a refusal must show the
@@ -27,6 +27,9 @@ alone has the same two pages, but keeps its Telegram section as the first page.
 - An app that is off keeps its accounts, and Disconnect with them. Codes die with the
   switch: call `forget`, and stop polling when the code's status has no connection.
 - An administrator is never told to ask an administrator.
+- The menu lists no chat app. `../use-attention.ts` decides the red dot at the account name,
+  its window and the Settings rows; read it there, never count again.
+  `useFollowDirectory` keeps its re-reads out of the shared error these pages show.
 
 `tests/unit/components/workspace/channels/` pins every sentence in both languages;
 `tests/e2e/company-apps.spec.ts` pins the row's form, keyboard and focus.

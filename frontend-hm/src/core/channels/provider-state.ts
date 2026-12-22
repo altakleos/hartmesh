@@ -1,5 +1,8 @@
 import type { ChannelProvider } from "./types";
 
+export const isOn = (p: ChannelProvider) =>
+  !p.withdrawn && p.configured && p.switched_on !== false;
+
 export function providerCanConnect(provider: ChannelProvider): boolean {
   return (
     provider.personal_binding_enabled !== false &&

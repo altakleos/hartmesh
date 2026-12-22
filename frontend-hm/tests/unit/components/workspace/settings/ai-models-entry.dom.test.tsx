@@ -55,6 +55,9 @@ const rowValue = rs.hoisted(() => ({
 rs.mock("@/components/workspace/settings/settings-row-values", () => ({
   useSettingsRowValues: () => ({ aiModels: rowValue.hook() }),
 }));
+rs.mock("@/components/workspace/use-attention", () => ({
+  useAttention: () => ({ count: 0, bots: 0 }),
+}));
 rs.mock("@/components/workspace/settings/use-settings-channels", () => ({
   useSettingsChannels: () => ({ telegramOnly: false, shared: false }),
 }));

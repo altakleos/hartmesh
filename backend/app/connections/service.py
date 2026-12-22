@@ -326,16 +326,26 @@ class ConnectionService:
 
     def feature(self, user_id, administrator):
         snap = self._snapshot(user_id, company=administrator)
-        attention = 0
+        faulty = set()
         for identifier, rows in snap.by_service.items():
             setup = self._setup_state(self._offered.get(identifier), snap)
             for row in rows:
                 state, reason = self._state(row, snap)
                 if state == "needs-reconnect" and (administrator or (reason != "secret-unreadable" and setup not in _BLOCKED_SETUP)):
-                    attention += 1
+                    faulty.add(identifier)
         if administrator:
-            attention += len({entry.client_key for entry in self._offered.values() if self._setup_state(entry, snap) == "refused"})
-        return {"enabled": self.reason is None, "reason": self.reason, "verification": self.verification, "attention": attention}
+            for identifier, entry in self._offered.items():
+                switch = snap.switches.get(identifier)
+                if switch and switch.enabled and self._setup_state(entry, snap) == "refused":
+                    faulty.add(identifier)
+        return {
+            "enabled": self.reason is None,
+            "reason": self.reason,
+            "verification": self.verification,
+            "attention": len(faulty),
+            # A row whose service left the catalogue is never faulty, so each has a name.
+            "attention_services": sorted(self._offered[identifier].name for identifier in faulty),
+        }
 
     def services(self):
         snap = self._snapshot(operator=True)

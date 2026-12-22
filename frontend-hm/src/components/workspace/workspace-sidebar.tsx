@@ -11,7 +11,6 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 
-import { WorkspaceChannelsList } from "./channels/workspace-channels-list";
 import { PluginNavigation } from "./plugin-navigation";
 import { RecentChatList } from "./recent-chat-list";
 import { WorkspaceHeader } from "./workspace-header";
@@ -34,7 +33,8 @@ export function WorkspaceSidebar({
       <Sidebar variant="sidebar" collapsible="offcanvas" {...props}>
         <nav
           aria-label="Workspace"
-          className="flex min-h-0 flex-1 flex-col p-2"
+          // With large text on a small phone the whole menu scrolls to the name.
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto p-2"
           onClickCapture={(event) => {
             if (
               (!isMobile && !guard?.current) ||
@@ -75,10 +75,9 @@ export function WorkspaceSidebar({
           </SidebarHeader>
           <div>
             <WorkspaceNavChatList />
-            <WorkspaceChannelsList />
             <PluginNavigation />
           </div>
-          <SidebarContent className="-mx-2 border-t">
+          <SidebarContent className="-mx-2 min-h-24 border-t">
             <RecentChatList />
             <div className="hidden" data-sidebar="art" aria-hidden="true" />
           </SidebarContent>

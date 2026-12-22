@@ -42,7 +42,7 @@ function prepare(provider: ChannelProvider) {
   return provider.auth_mode === "deep_link" ? prepareConnectWindow() : null;
 }
 
-/** One flow for Settings and the sidebar. Keep one-time codes within this account's dialog. */
+/** Connects one app in Settings. Keep one-time codes within this account's dialog. */
 export function useChannelConnectFlow(fallback?: () => void) {
   const { t } = useI18n();
   const { user } = useAuth();
@@ -55,7 +55,7 @@ export function useChannelConnectFlow(fallback?: () => void) {
     "credentialStorage" | "checkValues" | "unavailable" | null
   >(null);
   const setupGeneration = useRef(0);
-  // Sidebar rows share a single dialog and return-focus target.
+  // One code at a time, for one dialog and one place that gets the focus back.
   const issuing = useRef(false);
   const opener = useRef<HTMLButtonElement>(null);
   function restoreFocus(event: Event) {

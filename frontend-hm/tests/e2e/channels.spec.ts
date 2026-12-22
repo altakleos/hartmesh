@@ -95,8 +95,18 @@ function mockChannelsAPI(
   });
 }
 
+/** Settings > Channels, and the part of it that belongs to one app. */
+async function openChannels(page: Page, app: string) {
+  await page.goto("/workspace/chats/new?settings=channels");
+  const region = page.getByRole("region", { name: app, exact: true });
+  await expect(region).toBeVisible({ timeout: 15_000 });
+  return region;
+}
+
 test.describe("IM channels", () => {
-  test("sidebar and settings expose channel connections", async ({ page }) => {
+  test("settings expose channel connections, and the sidebar does not", async ({
+    page,
+  }) => {
     mockLangGraphAPI(page, {
       features: { telegram: { enabled: true, bots: "ready" } },
     });
@@ -105,24 +115,9 @@ test.describe("IM channels", () => {
     await page.goto("/workspace/chats/new");
 
     const sidebar = page.locator("[data-sidebar='sidebar']");
-    await expect(sidebar.getByText("Channels")).toBeVisible({
-      timeout: 15_000,
-    });
-    await expect(sidebar.getByText("Buzz")).toBeVisible();
-    await expect(
-      sidebar.getByText("Telegram", { exact: true }).first(),
-    ).toBeVisible();
-    await expect(sidebar.getByText("Slack")).toBeVisible();
-    await expect(sidebar.getByText("Discord")).toBeVisible();
-    await expect(sidebar.getByText("Feishu")).toBeVisible();
-    await expect(sidebar.getByText("DingTalk")).toBeVisible();
-    await expect(sidebar.getByText("WeChat")).toBeVisible();
-    await expect(sidebar.getByText("WeCom")).toBeVisible();
-    await expect(
-      sidebar.getByRole("button", { name: "Connected" }),
-    ).toHaveCount(8);
-
-    await sidebar.getByRole("button", { name: /Settings and more/ }).click();
+    await sidebar
+      .getByRole("button", { name: /Settings and more/ })
+      .click({ timeout: 15_000 });
     await page.getByRole("button", { name: "Settings" }).click();
     await page.getByRole("button", { name: "Channels" }).click();
 
@@ -139,6 +134,9 @@ test.describe("IM channels", () => {
 
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await expect(dialog.getByRole("button", { name: "Modify" })).toHaveCount(8);
+    // The apps have answered by now, and the sidebar still lists none of them.
+    for (const name of ["Channels", ...channelProviders.map(([, app]) => app)])
+      await expect(sidebar.getByText(name, { exact: true })).toHaveCount(0);
   });
 
   test("only enabled providers are shown and runtime setup stays editable", async ({
@@ -236,15 +234,12 @@ test.describe("IM channels", () => {
 
     void page.route("**/api/channels/slack/connect", (route) => route.abort());
 
-    await page.goto("/workspace/chats/new");
-
-    const sidebar = page.locator("[data-sidebar='sidebar']");
-    await expect(sidebar.getByText("Slack")).toBeVisible({ timeout: 15_000 });
-    await expect(sidebar.getByText("Discord")).toBeHidden();
-    const connectButton = sidebar
-      .getByRole("listitem")
-      .filter({ hasText: "Slack" })
-      .getByRole("button", { name: "Connect", exact: true });
+    const slack = await openChannels(page, "Slack");
+    await expect(page.getByRole("region", { name: "Discord" })).toHaveCount(0);
+    const connectButton = slack.getByRole("button", {
+      name: "Connect",
+      exact: true,
+    });
     await expect(connectButton).toBeEnabled();
 
     await connectButton.click();
@@ -262,10 +257,8 @@ test.describe("IM channels", () => {
     await setupDialog.getByRole("button", { name: "Save and connect" }).click();
 
     await expect(setupDialog).toBeHidden();
-    await expect(
-      sidebar.getByRole("button", { name: "Connected" }),
-    ).toBeVisible();
-    await sidebar.getByRole("button", { name: "Connected" }).click();
+    await expect(connectButton).toHaveCount(0);
+    await slack.getByRole("button", { name: "Modify", exact: true }).click();
     await expect(
       page.getByRole("dialog", { name: "Modify Slack" }),
     ).toBeVisible();
@@ -311,27 +304,16 @@ test.describe("IM channels", () => {
       },
     );
 
-    await page.goto("/workspace/chats/new");
-
-    const sidebar = page.locator("[data-sidebar='sidebar']");
-    await expect(sidebar.getByText("Slack")).toBeVisible({ timeout: 15_000 });
-    await sidebar
-      .getByRole("listitem")
-      .filter({ hasText: "Slack" })
-      .getByRole("button", { name: "Connect", exact: true })
-      .click();
+    const slack = await openChannels(page, "Slack");
+    const connect = slack.getByRole("button", { name: "Connect", exact: true });
+    await connect.click();
 
     await expect(
       page.getByText("Send /connect abc123 to this workspace's Slack bot."),
     ).toBeVisible();
     expect(slackConnectCalls).toBe(1);
     await page.keyboard.press("Escape");
-    await expect(
-      sidebar
-        .getByRole("listitem")
-        .filter({ hasText: "Slack" })
-        .getByRole("button", { name: "Connect", exact: true }),
-    ).toBeFocused();
+    await expect(connect).toBeFocused();
   });
 
   test("runtime setup continues into the connect flow when a binding is still required", async ({
@@ -416,15 +398,8 @@ test.describe("IM channels", () => {
       });
     });
 
-    await page.goto("/workspace/chats/new");
-
-    const sidebar = page.locator("[data-sidebar='sidebar']");
-    await expect(sidebar.getByText("Slack")).toBeVisible({ timeout: 15_000 });
-    await sidebar
-      .getByRole("listitem")
-      .filter({ hasText: "Slack" })
-      .getByRole("button", { name: "Connect", exact: true })
-      .click();
+    const slack = await openChannels(page, "Slack");
+    await slack.getByRole("button", { name: "Connect", exact: true }).click();
 
     const setupDialog = page.getByRole("dialog", { name: "Connect Slack" });
     await expect(setupDialog).toBeVisible();
@@ -474,11 +449,8 @@ test.describe("IM channels", () => {
       },
     ]);
 
-    await page.goto("/workspace/chats/new");
-
-    const sidebar = page.locator("[data-sidebar='sidebar']");
-    await expect(sidebar.getByText("Feishu")).toBeVisible({ timeout: 15_000 });
-    await sidebar.getByRole("button", { name: "Connected" }).click();
+    const feishu = await openChannels(page, "Feishu");
+    await feishu.getByRole("button", { name: "Modify", exact: true }).click();
 
     const setupDialog = page.getByRole("dialog", { name: "Modify Feishu" });
     await expect(setupDialog).toBeVisible();
@@ -908,7 +880,7 @@ for (const [status, guidance] of [
   });
 }
 
-test("the sidebar serializes requests sharing one code dialog", async ({
+test("a code request cannot be sent twice, and leaves the other apps alone", async ({
   page,
 }) => {
   mockLangGraphAPI(page, {
@@ -935,16 +907,16 @@ test("the sidebar serializes requests sharing one code dialog", async ({
       },
     });
   });
-  await page.goto("/workspace/chats/new");
-  const sidebar = page.locator("[data-sidebar='sidebar']");
+  await openChannels(page, "Slack");
   const button = (label: string) =>
-    sidebar
-      .getByRole("listitem")
-      .filter({ hasText: label })
+    page
+      .getByRole("region", { name: label, exact: true })
       .getByRole("button", { name: "Connect", exact: true });
   await button("Slack").click();
   try {
-    await expect(button("Discord")).toBeDisabled();
+    await expect(button("Slack")).toBeDisabled();
+    // Each app has a dialog of its own here.
+    await expect(button("Discord")).toBeEnabled();
   } finally {
     release();
   }
@@ -954,7 +926,6 @@ test("the sidebar serializes requests sharing one code dialog", async ({
   await expect(dialog).toContainText("Use this Slack code");
   await page.keyboard.press("Escape");
   await expect(button("Slack")).toBeFocused();
-  await expect(button("Discord")).toBeEnabled();
 });
 
 test("@phone same-name accounts identify which workspace will be disconnected", async ({

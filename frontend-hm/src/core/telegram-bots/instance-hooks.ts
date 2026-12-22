@@ -109,7 +109,7 @@ export function useTelegramInstanceDetail(instance?: DetailKey) {
   return useQuery(detailOptions(client, user, instance));
 }
 
-/** The sidebar reads only owned bot targets, with the same cache and admission bound. */
+/** The red dot at the account name reads only owned bot targets, with the same cache and admission bound. */
 export function useTelegramInstanceDetails(instances: DetailKey[]) {
   const { user } = useAuth();
   const client = useQueryClient();

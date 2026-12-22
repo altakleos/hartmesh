@@ -300,10 +300,6 @@ export const connectionsEn = {
     failed: "{service} was not connected.",
     serviceSaid: "{service} said: {detail}",
   },
-  mark: "{count} connections need reconnecting",
-  markOne: "1 connection needs reconnecting",
-  markForAdmin: "{count} connections or setups need your attention",
-  markForAdminOne: "1 connection or setup needs your attention",
   card: {
     reconnectTitle: "{service} needs reconnecting",
     reconnectOwn:

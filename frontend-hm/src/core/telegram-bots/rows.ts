@@ -448,7 +448,7 @@ export function sectionNoticeOf(
   }
 }
 
-/** The person can do something on these rows, so the sidebar counts them. */
+/** The person can do something on these rows, so the red dot at the account name counts them. */
 export function needsAttention(row: number): boolean {
   return ATTENTION.has(row);
 }

@@ -15,12 +15,10 @@ import { telegramPaused } from "@/core/telegram-bots/rows";
 
 import type { SettingsSectionId } from "./settings-sections";
 
-export function useSettingsRowValues({
-  permission,
-  isSupported,
-}: ReturnType<typeof useNotification>): Partial<
-  Record<SettingsSectionId, string>
-> {
+export function useSettingsRowValues(
+  { permission, isSupported }: ReturnType<typeof useNotification>,
+  botsToCheck: number,
+): Partial<Record<SettingsSectionId, string>> {
   const { t, locale } = useI18n();
   const { user } = useAuth();
   const { choice, current, darkOnly, enabled: themesEnabled } = useAppearance();
@@ -55,6 +53,8 @@ export function useSettingsRowValues({
     ).length;
     if (telegramPaused(telegram))
       telegramValue = locale === "zh-CN" ? "已关闭" : "Switched off";
+    else if (botsToCheck)
+      telegramValue = t.telegramBots.sidebar.attention({ count: botsToCheck });
     else if (count) telegramValue = copy.bots(count);
     else if (bots.data.bots.some((bot) => bot.state === "waiting_connect"))
       telegramValue = copy.telegramWaiting;
