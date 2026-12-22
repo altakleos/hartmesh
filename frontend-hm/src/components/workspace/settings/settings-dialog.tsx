@@ -509,8 +509,12 @@ export function SettingsDialog({
         }}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
+          // A list opened by its address is there at once: its title has the
+          // focus, not the section at the left.
           const focus = desktop
-            ? rowRefs.current.get(active)
+            ? list
+              ? innerRef.current
+              : rowRefs.current.get(active)
             : titleRef.current;
           focus?.focus({ preventScroll: true });
         }}
@@ -547,15 +551,12 @@ export function SettingsDialog({
               asChild={aiModels && !desktop && !showList}
               className={cn(
                 "min-w-0 flex-auto focus:outline-none",
-                // The name of a list is read whole.
-                list &&
-                  !desktop &&
-                  "[overflow-wrap:anywhere] whitespace-normal",
                 aiLayer && !desktop ? "[overflow-wrap:anywhere]" : "truncate",
-                // An app's page has a long title: it breaks between words.
-                path?.[2] &&
+                // The page of an app or of a list has a long title: it breaks
+                // between words.
+                (list || path?.[2]) &&
                   !desktop &&
-                  "basis-[7em] [overflow-wrap:break-word] whitespace-normal",
+                  "basis-[7em] [overflow-wrap:break-word] break-keep whitespace-normal",
               )}
             >
               {aiModels && !desktop && !showList ? (

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import { listPage } from "./utils/connections";
 import { mockLangGraphAPI } from "./utils/mock-api";
 
 test.beforeEach(async ({ page }) => {
@@ -58,10 +59,7 @@ for (const entry of [
     );
     await page.goto("/workspace/chats/new?settings=tools");
     await page.getByRole("button", { name: entry.sheet, exact: true }).click();
-    const settings = page.getByRole("dialog", {
-      name: entry.sheet,
-      exact: true,
-    });
+    const settings = listPage(page);
     await expect(settings).toContainText(entry.personal);
     await expect(settings).toContainText(entry.grants);
   });
@@ -124,10 +122,7 @@ test.describe("MCP server settings", () => {
       .getByRole("button", { name: "Add by address", exact: true })
       .click();
 
-    const settingsDialog = page.getByRole("dialog", {
-      name: "Add by address",
-      exact: true,
-    });
+    const settingsDialog = listPage(page);
     await expect(settingsDialog).toBeVisible();
     const setup = settingsDialog.getByRole("button", {
       name: "Change setup: remote",
@@ -192,10 +187,7 @@ for (const delegated of [false, true]) {
     await page
       .getByRole("button", { name: "Add by address", exact: true })
       .click();
-    const settings = page.getByRole("dialog", {
-      name: "Add by address",
-      exact: true,
-    });
+    const settings = listPage(page);
     await expect(settings).toBeVisible();
     const localEdit = settings.getByRole("button", {
       name: "Change setup: local",
@@ -250,10 +242,7 @@ test("closes local management after effective discovery becomes unavailable", as
   await page
     .getByRole("button", { name: "Add by address", exact: true })
     .click();
-  const settings = page.getByRole("dialog", {
-    name: "Add by address",
-    exact: true,
-  });
+  const settings = listPage(page);
   const localEdit = settings.getByRole("button", {
     name: "Change setup: local",
   });
@@ -321,10 +310,7 @@ test("saves and checks a remote connection, then edits its description without r
   await page
     .getByRole("button", { name: "Add by address", exact: true })
     .click();
-  const settings = page.getByRole("dialog", {
-    name: "Add by address",
-    exact: true,
-  });
+  const settings = listPage(page);
   await settings.getByRole("button", { name: "Add connection" }).click();
   const form = page.getByRole("dialog", { name: "Add connection" });
   await form.getByLabel("Name", { exact: true }).fill("notes");

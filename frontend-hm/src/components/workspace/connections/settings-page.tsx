@@ -134,6 +134,35 @@ function Page({
     client.setQueryData(returnNoticeKey(id, role), null);
   }, [notice, client, id, role]);
   const told = notice ?? message;
+  // Back from a list's page, the focus stands on the row that leads to it.
+  // While the answer is out there is no row yet: the title holds the focus.
+  const pageRows = useRef(new Map<ConnectionsPage, HTMLButtonElement>());
+  const left = useRef(group);
+  const returnTo = useRef<ConnectionsPage>(undefined);
+  useEffect(() => {
+    const from = left.current;
+    left.current = group;
+    const at = document.activeElement;
+    if (group) returnTo.current = undefined;
+    // Not where a section was pressed to leave: the focus stays on it.
+    else if (from && !at?.closest("nav")) returnTo.current = from;
+    // Somebody who has moved on meanwhile is left where they are.
+    else if (
+      at !== document.body &&
+      at !== title?.current &&
+      !at?.matches('[role="dialog"]')
+    )
+      returnTo.current = undefined;
+    if (!returnTo.current) return;
+    const row = pageRows.current.get(returnTo.current);
+    if (!row && q.isPending) {
+      title?.current?.focus({ preventScroll: true });
+      return;
+    }
+    returnTo.current = undefined;
+    if (row) row.focus();
+    else focusSection?.();
+  });
   // What was read before stays when it cannot be read again.
   const data = q.data;
   const failed = q.isError && (
@@ -217,7 +246,7 @@ function Page({
             notice={told}
             tellOnPage={setOnPage}
             title={title}
-            focusSection={focusSection}
+            pageRows={pageRows}
           />
         ) : null}
       </div>
@@ -239,8 +268,9 @@ function Catalogue({
   notice,
   tellOnPage,
   title,
-  focusSection,
+  pageRows,
 }: {
+  pageRows: RefObject<Map<ConnectionsPage, HTMLButtonElement>>;
   data: Connections | undefined;
   failed: ReactNode;
   pending: boolean;
@@ -251,7 +281,7 @@ function Catalogue({
   notify: (text: string, focusService?: string) => void;
   notice: ConnectionNotice | null;
   tellOnPage: (notice: ConnectionNotice) => void;
-} & Focus) {
+} & Pick<Focus, "title">) {
   const { copy, t, fmt, locale, language } = useConnectionCopy();
   // What came of an act stands in the open list, until the next act in it.
   const [listNotice, setListNotice] = useState("");
@@ -286,7 +316,6 @@ function Catalogue({
   }
   const [service, setService] = useState<ServiceView | null>(null);
   const rows = useRef(new Map<string, HTMLButtonElement>());
-  const pageRows = useRef(new Map<ConnectionsPage, HTMLButtonElement>());
   const openedBy = useRef<HTMLElement | null>(null);
   const focusedNotice = useRef<ConnectionNotice | null>(null);
   const visible =
@@ -494,18 +523,6 @@ function Catalogue({
     leaving.current = true;
     closeSettingsLayers(backFromChatApp);
   }, [group, withheld]);
-  // Back from a list's page, the focus stands on the row that leads to it.
-  const left = useRef(group);
-  useEffect(() => {
-    const from = left.current;
-    left.current = group;
-    // Not where a section was pressed to leave: the focus stays on it.
-    if (!from || group || document.activeElement?.closest("nav")) return;
-    const row = pageRows.current.get(from);
-    if (row) row.focus();
-    else focusSection?.();
-  }, [group, focusSection]);
-
   const adminSections = [
     offered.company
       ? groupButton(
