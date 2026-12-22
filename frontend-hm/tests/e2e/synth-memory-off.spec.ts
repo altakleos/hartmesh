@@ -6,6 +6,7 @@ import {
   type PlaywrightTestOptions,
 } from "@playwright/test";
 
+import { enUS } from "../../src/core/i18n/locales/en-US";
 import {
   AGENT_ID,
   agent,
@@ -15,6 +16,7 @@ import {
   SHARED,
 } from "../e2e-real-backend/utils/compose-agents";
 
+import { openConversationMenu } from "./utils/conversation-menu";
 import { expectSeenWhole } from "./utils/seen-whole";
 
 // As long as a name may be.
@@ -139,3 +141,93 @@ for (const [width, height, text] of [
     }
   }
 }
+
+test(
+  "the switch is told in the share window and the chat without loading again",
+  { tag: "@workspace-smoke" },
+  async ({ page }) => {
+    // Two rounds through three screens: WebKit needs over half of the usual limit.
+    test.setTimeout(60_000);
+    const state = await setupAgents(page, {
+      instance: agent({ name, sharing: "shared", memory_enabled: true }),
+    });
+    await page.route(
+      new RegExp(`/api/agent-instances/${AGENT_ID}/(my-)?connections$`),
+      (route) => route.fulfill({ json: { connections: [] } }),
+    );
+    // The shared stub takes the change; this keeps what was chosen.
+    await page.route(
+      `**/api/agent-instances/${AGENT_ID}/lifecycle`,
+      (route) => {
+        const body = route.request().postDataJSON() as {
+          settings?: { memory_enabled?: boolean };
+        } | null;
+        const chosen = body?.settings?.memory_enabled;
+        if (chosen !== undefined)
+          state.instance = { ...state.instance, memory_enabled: chosen };
+        return route.fallback();
+      },
+    );
+    const synths = enUS.synths;
+    const told = {
+      on: {
+        share: synths.memoryNoticeForOwner(name),
+        chat: synths.conversation.privacy(name),
+      },
+      off: {
+        share: locales["en-US"].under,
+        chat: locales["en-US"].line,
+      },
+    };
+
+    // The only page load: everything after it goes through the app.
+    await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+    await page.evaluate(() => Object.assign(window, { loadedOnce: true }));
+    await expect(page.getByText(told.on.chat, { exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
+
+    for (const memory of ["off", "on"] as const) {
+      await openConversationMenu(page);
+      await page.getByRole("button", { name: `Open ${name}'s page` }).click();
+      await page.getByRole("tab", { name: "Settings", exact: true }).click();
+      await page.getByRole("link", { name: /^Memory / }).click();
+      const control = page.getByRole("switch", {
+        name: synths.settings.memorySwitch(name),
+      });
+      await control.click();
+      await expect(control).toBeChecked({ checked: memory === "on" });
+      await expect(control).toBeEnabled();
+
+      // A phone shows one section at a time, without the synth's header.
+      const back = page
+        .locator("header")
+        .getByRole("link", { name: "Settings", exact: true });
+      if (await back.isVisible()) await back.click();
+      await page
+        .locator("header")
+        .getByRole("button", { name: locales["en-US"].share, exact: true })
+        .click();
+      const dialog = page.getByRole("dialog");
+      await expect(
+        dialog.getByText(told[memory].share, { exact: true }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+
+      await page
+        .getByRole("tab", { name: "Conversations", exact: true })
+        .click();
+      await page
+        .getByRole("main")
+        .getByRole("link", { name: /Guide discussion/ })
+        .click();
+      await expect(
+        page.getByText(told[memory].chat, { exact: true }),
+      ).toBeVisible();
+    }
+
+    expect(await page.evaluate(() => "loadedOnce" in window)).toBe(true);
+    expect(state.lifecycle).toHaveLength(2);
+  },
+);
