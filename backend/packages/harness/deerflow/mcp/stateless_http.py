@@ -10,9 +10,9 @@ address, in this process. Real work is no test, because an older server may act
 on a request that it only half understands. The rules:
 
 - Only a version list with ``STATELESS_VERSION`` means stateless. Everything else
-  means the handshake: for long after a clear no, for a while after an answer
-  that settles nothing, and just this once where no server was reached or the
-  sign-in was refused.
+  means the handshake. A clear no is remembered for long. Any other answer may
+  be about one account or one moment, so it is remembered only once the
+  handshake has worked, and for a while.
 - What is remembered yields to what happens. A server that refuses the stateless
   form gets the handshake for a while; one that refuses the handshake is asked
   again (``remote_calls``).
@@ -105,7 +105,7 @@ class Finding:
 
     stateless: bool
     reason: str
-    seconds: float | None  # How long it may be remembered.
+    clear: bool = False
     refused_sign_in: httpx.HTTPStatusError | None = None
 
 
@@ -117,24 +117,21 @@ async def ask(client: httpx.AsyncClient, connection: dict[str, Any], meta: dict[
             result = await stateless_request(client, connection["url"], "server/discover", {"_meta": meta})
     except McpError as exc:
         code = exc.error.code
-        clear = code in (_UNKNOWN_METHOD, _UNSUPPORTED_VERSION) or http_status(exc) in (404, 405)
-        return Finding(False, f"rpc:{code}", CLEAR_SECONDS if clear else UNCLEAR_SECONDS)
+        return Finding(False, f"rpc:{code}", code in (_UNKNOWN_METHOD, _UNSUPPORTED_VERSION) or http_status(exc) in (404, 405))
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
-        if status == 401:
-            # An expired sign-in, or an older server that answers so to a method it does not know.
-            return Finding(False, "http:401", None, exc)
-        return Finding(False, f"http:{status}", CLEAR_SECONDS if status in (404, 405) else UNCLEAR_SECONDS)
+        # 401 is an expired sign-in, or an older server's word for a method it does not know.
+        return Finding(False, f"http:{status}", status in (404, 405), exc if status == 401 else None)
     except TimeoutError:
-        return Finding(False, "timeout", UNCLEAR_SECONDS)
+        return Finding(False, "timeout")
     except NotAnAnswer:
-        return Finding(False, "not-mcp", UNCLEAR_SECONDS)
+        return Finding(False, "not-mcp")
     except Exception as exc:  # noqa: BLE001 - the handshake meets the same obstacle and reports it
-        return Finding(False, type(exc).__name__, None)
+        return Finding(False, type(exc).__name__)
     versions = result.get("supportedVersions")
     if isinstance(versions, list) and STATELESS_VERSION in versions:
-        return Finding(True, "listed", CLEAR_SECONDS)
-    return Finding(False, "not-listed", CLEAR_SECONDS if isinstance(versions, list) else UNCLEAR_SECONDS)
+        return Finding(True, "listed", True)
+    return Finding(False, "not-listed", isinstance(versions, list))
 
 
 def http_status(error: McpError) -> int | None:
