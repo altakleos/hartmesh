@@ -15,6 +15,10 @@ export interface ChannelProvider {
   enabled: boolean;
   configured: boolean;
   running?: boolean;
+  switched_on?: boolean;
+  /** The id of the person who switched it on, where that is known. */
+  switched_by?: string;
+  switched_at?: string;
   picture_url?: string | null;
   connected_count?: number;
   unverified?: boolean;

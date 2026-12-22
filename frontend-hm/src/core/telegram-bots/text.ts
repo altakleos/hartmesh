@@ -15,6 +15,8 @@ export type TelegramKey = KeyOf<TelegramStrings>;
 export interface TelegramReader {
   admin: boolean;
   provider: string;
+  /** An administrator paused Telegram, so asking the provider would not help. */
+  paused?: boolean;
 }
 
 export interface TelegramValues {
@@ -26,6 +28,7 @@ export interface TelegramValues {
   count?: number;
   admin?: boolean;
   provider?: string;
+  paused?: boolean;
 }
 
 type TextEntry = string | ((values: TelegramValues) => string);

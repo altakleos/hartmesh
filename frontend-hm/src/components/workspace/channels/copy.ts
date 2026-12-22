@@ -77,6 +77,7 @@ export function useAppText() {
     waiting: say("Waiting for your message", "等待你的消息"),
     failed: say("The apps could not be loaded.", "无法加载应用。"),
     off: say("Turn off for everyone", "为所有人关闭"),
+    switchedOff: say("Switched off", "已关闭"),
     disconnect: say("Disconnect", "断开连接"),
     company: say("Apps for the company", "公司的应用"),
   };
