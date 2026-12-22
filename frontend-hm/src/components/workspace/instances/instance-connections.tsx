@@ -13,8 +13,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
-import { ServiceName } from "@/components/workspace/connections/parts";
+import { ServiceTile } from "@/components/workspace/connections/parts";
 import { usePersonName } from "@/components/workspace/person-name";
+import { LowRow } from "@/components/workspace/settings/low-row";
 import { InstanceApiError } from "@/core/agent-instances/api";
 import {
   activeConnectionNames,
@@ -22,6 +23,7 @@ import {
   setConnection,
   useInstanceConnections,
   usePersonalGrants,
+  type ConnectionList,
   type ManagedConnection,
 } from "@/core/agent-instances/connections";
 import { dateText } from "@/core/agent-instances/dates";
@@ -139,7 +141,14 @@ function ConnectionControls({
   const copy = t.agentInstances.connections;
   const { user } = useAuth();
   const client = useQueryClient();
-  const items = access.data?.connections.filter(isManaged) ?? [];
+  const { query } = access;
+  // A list that was read stays when it cannot be read again, unless this
+  // person may no longer see it.
+  const denied =
+    query.error instanceof InstanceApiError &&
+    [403, 404].includes(query.error.status);
+  const list = denied ? undefined : query.data;
+  const items = list?.connections.filter(isManaged) ?? [];
   const people = usePeople(
     items.flatMap(({ given_by }) =>
       given_by && given_by !== user?.id ? [given_by] : [],
@@ -147,7 +156,15 @@ function ConnectionControls({
   );
   const [choice, setChoice] = useState<ManagedConnection | null>(null);
   const [changing, setChanging] = useState<string | null>(null);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<{ id: string; text: string }>();
+  // The switch that was pressed, and the sentence that stands in for its row.
+  const opener = useRef<HTMLButtonElement>(null);
+  const farewell = useRef<HTMLParagraphElement>(null);
+  const gone = !!error && !items.some(({ id }) => id === error.id);
+  useLayoutEffect(() => {
+    if (gone && document.activeElement?.contains(farewell.current))
+      farewell.current?.focus();
+  }, [gone]);
   const owner = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => owner.current?.abort(), []);
   const canWrite =
@@ -158,6 +175,24 @@ function ConnectionControls({
   const selected = choice && items.find((row) => row.id === choice.id);
   const unchanged =
     !!selected && JSON.stringify(selected) === JSON.stringify(choice);
+  const chosen = choice?.service_name ?? choice?.name ?? "";
+  /** What the row leaves out, for the question before it is switched on. */
+  const about = choice
+    ? [
+        choice.service_name ? "" : choice.host,
+        choice.description,
+        choice.limited
+          ? fillEntry(
+              entryText(choice.limit_note, locale === "zh-CN" ? "zh" : "en") ??
+                t.connections.limit.company,
+              { service: chosen, product: t.pages.appName },
+            )
+          : "",
+        choice.account_label && user?.system_role === "admin"
+          ? fill(t.connections.agent.account, { account: choice.account_label })
+          : "",
+      ].filter(Boolean)
+    : [];
   async function change(row: ManagedConnection, give: boolean) {
     if (!canWrite || owner.current || (give && (!row.can_give || !unchanged)))
       return;
@@ -167,60 +202,77 @@ function ConnectionControls({
     setError(undefined);
     try {
       await setConnection(instance.id, row.id, give, request.signal);
+      // A read that began before the change may still bring the old rows.
+      await client.cancelQueries({ queryKey: access.key });
+      if (!request.signal.aborted)
+        // Who and when is for the server to say, in the read that follows.
+        client.setQueryData<ConnectionList>(
+          access.key,
+          (known) =>
+            known && {
+              ...known,
+              connections: known.connections.map((item) =>
+                isManaged(item) && item.id === row.id
+                  ? { ...item, given: give, given_by: null, given_at: null }
+                  : item,
+              ),
+            },
+        );
     } catch (failure) {
       if (!request.signal.aborted)
-        setError(
-          (failure instanceof InstanceApiError
-            ? synthRefusal(t, failure.reason, {
-                name: instance.name,
-                isOwner: true,
-                owner: t.people.you,
-              })
-            : null) ?? copy.writeFailed,
-        );
+        setError({
+          id: row.id,
+          text:
+            (failure instanceof InstanceApiError
+              ? synthRefusal(t, failure.reason, {
+                  name: instance.name,
+                  isOwner: true,
+                  owner: t.people.you,
+                })
+              : null) ?? copy.writeFailed,
+        });
     } finally {
       if (!request.signal.aborted) {
         setChoice(null);
-        await Promise.all([
-          access.query.refetch(),
-          client.invalidateQueries({ queryKey: ["mcpConfig"] }),
-        ]);
-        if (!request.signal.aborted) {
-          setChanging(null);
-          owner.current = null;
-        }
+        setChanging(null);
+        owner.current = null;
+        void query.refetch();
+        void client.invalidateQueries({ queryKey: ["mcpConfig"] });
       }
     }
   }
   return (
     <div className="space-y-3">
       <p>{copy.intro(instance.name)}</p>
-      {access.query.isPending ? (
-        <p role="status">{t.common.loading}</p>
-      ) : access.query.isError ? (
+      {query.isPending && <p role="status">{t.common.loading}</p>}
+      {query.isError && (
         <p role="alert">
           {copy.loadFailed}{" "}
-          <Button variant="outline" onClick={() => void access.query.refetch()}>
+          <Button variant="outline" onClick={() => void query.refetch()}>
             {t.agentInstances.refresh}
           </Button>
         </p>
-      ) : !items.length ? (
+      )}
+      {!list ? null : !items.length ? (
         <p>{copy.empty}</p>
       ) : (
         <>
-          <p className="text-muted-foreground text-sm">{copy.adminControl}</p>
           {items.some((row) => row.given) && (
             <p>{copy.disclosure(instance.name)}</p>
           )}
-          <ul className="space-y-2">
+          <ul>
             {items.map((row) => {
-              const reason =
+              const name = row.service_name ?? row.name;
+              const why =
                 row.reason === "agent-credential" &&
                 user?.system_role !== "admin"
                   ? copy.credentialReserved
                   : row.reason && Object.hasOwn(copy.reasons, row.reason)
                     ? copy.reasons[row.reason]
                     : copy.unsupported;
+              const reason =
+                row.reason &&
+                (typeof why === "function" ? why(instance.name) : why);
               const date = row.given_at ? dateText(row.given_at, locale) : null;
               const person = row.given_by
                 ? people.get(row.given_by)?.person
@@ -233,99 +285,89 @@ function ConnectionControls({
                       ? person.name.trim()
                       : person.email
                     : null;
+              // Without a service's name, only the host tells what is reached.
+              const host = row.service_name ? "" : row.host;
+              const state = row.given
+                ? date && (by ? copy.givenBy(by, date) : copy.givenOn(date))
+                : (reason ?? (host ? null : copy.off));
               return (
-                <li
-                  data-theme-part="card"
+                <LowRow
                   key={row.id}
-                  className="space-y-1 rounded-lg border p-3"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    {row.service_name ? (
-                      <ServiceName
-                        row={{
-                          name: row.service_name,
-                          picture: row.picture,
-                          glyph: row.glyph,
-                        }}
-                      />
-                    ) : (
-                      <span className="font-medium">{row.name}</span>
-                    )}
+                  name={name}
+                  picture={
+                    <ServiceTile
+                      name={name}
+                      picture={row.picture}
+                      glyph={row.glyph}
+                    />
+                  }
+                  state={[host, state].filter(Boolean).join(" · ")}
+                  control={
                     <Switch
-                      aria-label={row.service_name ?? row.name}
+                      aria-label={name}
                       checked={row.given}
-                      disabled={
-                        !canWrite ||
-                        changing !== null ||
-                        (!row.given && !row.can_give)
-                      }
+                      disabled={!canWrite || (!row.given && !row.can_give)}
+                      aria-disabled={changing !== null}
+                      onClick={(event) => {
+                        opener.current = event.currentTarget;
+                        // WebKit leaves the focus elsewhere when a button is pressed.
+                        event.currentTarget.focus({ preventScroll: true });
+                      }}
                       onCheckedChange={(give) => {
+                        if (changing !== null) return;
                         setError(undefined);
                         if (give) setChoice(row);
                         else void change(row, false);
                       }}
                     />
-                  </div>
-                  {row.host && (
-                    <p className="text-muted-foreground text-xs">{row.host}</p>
-                  )}
-                  {row.account_label && user?.system_role === "admin" && (
-                    <p>
-                      {fill(t.connections.agent.account, {
-                        account: row.account_label,
-                      })}
-                    </p>
-                  )}
-                  {row.description && <p>{row.description}</p>}
-                  {row.limited && (
-                    <p className="[overflow-wrap:anywhere]">
-                      {fillEntry(
-                        entryText(
-                          row.limit_note,
-                          locale === "zh-CN" ? "zh" : "en",
-                        ) ?? t.connections.limit.company,
-                        {
-                          service: row.service_name ?? row.name,
-                          product: t.pages.appName,
-                        },
-                      )}
-                    </p>
-                  )}
-                  {row.given && date && (
-                    <p>{by ? copy.givenBy(by, date) : copy.givenOn(date)}</p>
-                  )}
-                  {row.reason && (
-                    <p>
-                      {typeof reason === "function"
-                        ? reason(instance.name)
-                        : reason}
-                    </p>
-                  )}
-                </li>
+                  }
+                  warning={row.given && reason}
+                  refusal={error?.id === row.id && error.text}
+                />
               );
             })}
           </ul>
         </>
       )}
-      {error && <p role="alert">{error}</p>}
+      {gone && (
+        <p
+          ref={farewell}
+          tabIndex={-1}
+          role="alert"
+          className="text-bad text-sm"
+        >
+          {error.text}
+        </p>
+      )}
       <Dialog
         open={choice !== null}
         onOpenChange={(open) => {
           if (!open && !changing) setChoice(null);
         }}
       >
-        <DialogContent className="max-h-[85dvh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>
-              {copy.giveTitle(
-                instance.name,
-                choice?.service_name ?? choice?.name ?? "",
-              )}
-            </DialogTitle>
-            <DialogDescription>
-              {copy.giveScope(instance.name)}
-            </DialogDescription>
-          </DialogHeader>
+        <DialogContent
+          className="max-h-[85dvh] overflow-y-auto [overflow-wrap:anywhere]"
+          returnFocus={opener}
+          onCloseAutoFocus={(event) => {
+            if (opener.current?.isConnected) return;
+            event.preventDefault();
+            farewell.current?.focus();
+          }}
+        >
+          {/* A long name in large text is taller than the window: it scrolls. */}
+          <DialogTitle className="static!">
+            {copy.giveTitle(instance.name, chosen)}
+          </DialogTitle>
+          {about.length > 0 && (
+            <div className="text-muted-foreground space-y-1 text-sm">
+              {about.map((said) => (
+                <p key={said}>{said}</p>
+              ))}
+            </div>
+          )}
+          <DialogDescription className="text-foreground text-base">
+            {copy.giveScope(instance.name)}
+          </DialogDescription>
           <p>{copy.giveData(instance.name)}</p>
           <p>{copy.giveAccount}</p>
           <p>{copy.brief(instance.name)}</p>

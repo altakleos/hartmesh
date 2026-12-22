@@ -27,9 +27,7 @@ test("exposes only usable names for manager or member projections", () => {
     { ...row, name: "old", reason: "per-person-credentials" },
   ];
   expect(activeConnectionNames(roster)).toEqual(["notes"]);
-  expect(
-    activeConnectionNames([{ host: "archive.example", name: "Archive" }]),
-  ).toEqual(["Archive"]);
+  expect(activeConnectionNames([{ name: "Archive" }])).toEqual(["Archive"]);
 });
 test("requires a current affirmative connection feature for either surface", () => {
   const agents = { enabled: true, execution: "ready" };

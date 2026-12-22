@@ -212,7 +212,8 @@ HTTP/SSE connection on or off for it through `PUT` or `DELETE` on
 `/api/agent-instances/{id}/connections/{selector}`; anyone else with access gets
 `not-owner`, and a synth without an owner `ownerless`. Obtain the opaque selector
 from the same instance’s `GET /connections` response. Anyone else with access sees
-`name`, `host`, and `service_name` for each company connection switched on.
+`name`, `service_name`, `picture`, and `glyph` for each company connection
+switched on. The owner also sees its `host`.
 `service_name` holds the catalogue display name, or `null` for a connection
 added by address. Switching a connection
 off preserves its grant; deleting and recreating the connection requires a fresh

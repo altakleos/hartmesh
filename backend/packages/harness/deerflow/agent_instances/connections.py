@@ -237,17 +237,19 @@ def list_connections(instance, *, manager, administrator=False):
         given = item.binding is not None and _known_grant(record)
         if not manager and (not given or item.reason):
             continue
-        try:
-            host = urlsplit(item.stored.get("url") or "").hostname or ""
-        except ValueError:
-            host = ""
-        view = {"name": item.name, "host": host, "service_name": item.catalogue["label"].removesuffix(" (company)") if item.catalogue else None}
+        view = {"name": item.name, "service_name": item.catalogue["label"].removesuffix(" (company)") if item.catalogue else None}
         service_id = item.catalogue["service_id"] if item.catalogue else None
         service = catalogue.entry(service_id) if service_id else None
         view.update(picture=catalogue.picture_url(service_id) if service_id else None, glyph=service.display.glyph if service else None)
         if manager:
             note = service.display.limit_notes.get("company") if service else None
+            try:
+                # The address in use: the stored text can be the name of a variable. The rest of it stays here.
+                host = urlsplit(item.server.url or "").hostname or ""
+            except ValueError:
+                host = ""
             view.update(
+                host=host,
                 limited=bool(service and service.tools.company is not None),
                 limit_note=note.model_dump() if note else None,
                 id=item.selector,

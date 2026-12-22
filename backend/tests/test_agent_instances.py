@@ -9,6 +9,7 @@ import pytest_asyncio
 from _storage_spaces_test_support import ALICE, BOB, make_storage_fixture, operation
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
+from test_service_connection_runtime import installation as installation
 
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, NotOwner, Ownerless, Refusal
@@ -611,7 +612,7 @@ async def test_invalid_creation_inputs_do_not_persist_identity(instances, name):
         assert await session.scalar(select(func.count()).select_from(AgentInstanceRow)) == 0
 
 
-def request_app(service, *, actor=ALICE, permissions=("agents:read", "agents:write"), source="session"):
+def request_app(service, *, actor=ALICE, permissions=("agents:read", "agents:write"), source="session", role="user"):
     from types import SimpleNamespace
 
     from fastapi import FastAPI
@@ -628,7 +629,7 @@ def request_app(service, *, actor=ALICE, permissions=("agents:read", "agents:wri
 
     @app.middleware("http")
     async def bind(request, call_next):
-        user = SimpleNamespace(id=actor.subject_id, system_role="user") if actor else None
+        user = SimpleNamespace(id=actor.subject_id, system_role=role) if actor else None
         request.state.user = user
         request.state.auth = AuthContext(user, list(permissions))
         request.state.auth_source = source
@@ -935,7 +936,7 @@ async def test_company_connection_routes_follow_live_grants_and_provider_switch(
         response = await manager.put(give)
         assert response.status_code == 204, response.text
         assert installation_id("records", json.loads(file.read_text())["mcpServers"]["records"]) == installation_id("records", server)
-        assert (await member.get(path)).json() == {"connections": [{"name": "records", "host": "example.test", "service_name": None, "picture": None, "glyph": None}]}
+        assert (await member.get(path)).json() == {"connections": [{"name": "records", "service_name": None, "picture": None, "glyph": None}]}
         assert (await member.delete(give)).json()["reason"] == "not-owner"
         give = path + "/" + (await manager.get(path)).json()["connections"][0]["id"]
         enabled = False
@@ -946,6 +947,100 @@ async def test_company_connection_routes_follow_live_grants_and_provider_switch(
         assert (await manager.delete(give)).status_code == 204
         assert (await member.get(path)).json() == {"connections": []}
         assert (await manager.delete(give)).status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_the_company_account_reaches_only_an_owner_who_is_an_administrator(instances, installation, tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    import httpx
+
+    from app.gateway.routers import agent_instances as routes
+
+    service, *_ = instances
+    env = installation("sample-mail")
+    with env.store.transaction(write=True) as db:
+        db.get(ServiceConnectionRow, env.id).account_label = "accounts@company.example"
+    employee = await create(service, shared_with=BOB)
+    monkeypatch.setattr(routes, "get_agents_api_config", lambda: SimpleNamespace(enabled=True))
+    monkeypatch.setattr("deerflow.config.app_config.agent_connections_enabled", lambda: True)
+    file = tmp_path / "extensions.json"
+    file.write_text(json.dumps({"mcpServers": {"parts": {"type": "http", "url": "https://mcp.parts.example/mcp", "description": "Orders and deliveries"}}}))
+    monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(file))
+    path = f"/api/agent-instances/{employee.id}/connections"
+
+    async def read(actor, **kwargs):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=request_app(service, actor=actor, **kwargs)), base_url="http://test") as client:
+            return await client.get(path)
+
+    owner = {row["name"]: row for row in (await read(ALICE)).json()["connections"]}
+    assert owner["sample-mail"]["account_label"] is None
+    assert owner["sample-mail"]["service_name"] == "Sample Mail"
+    # Where an address leads is told to every owner, and only the host of it.
+    assert (owner["parts"]["host"], owner["parts"]["service_id"], owner["parts"]["description"]) == ("mcp.parts.example", None, "Orders and deliveries")
+    assert "/mcp" not in (await read(ALICE)).text
+    administrator = {row["name"]: row for row in (await read(ALICE, role="admin")).json()["connections"]}
+    assert administrator["sample-mail"]["account_label"] == "accounts@company.example"
+    # An automation token of the same administrator is not one.
+    assert "accounts@company.example" not in (await read(ALICE, role="admin", source="pat")).text
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=request_app(service)), base_url="http://test") as client:
+        assert (await client.put(f"{path}/{owner['sample-mail']['id']}")).status_code == 204
+    # Somebody who does not own the synth is not told either, administrator or not.
+    for role in ("user", "admin"):
+        [shared] = (await read(BOB, role=role)).json()["connections"]
+        assert set(shared) == {"name", "service_name", "picture", "glyph"}
+        assert shared["service_name"] == "Sample Mail"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("address", "host", "usable"),
+    [
+        ("https://mcp.parts.example:8443/private/sample-key?key=sample-secret", "mcp.parts.example", True),
+        # An address with its own credentials is not used, and they are not told.
+        ("https://sample-user:sample-secret@mcp.parts.example/private", "mcp.parts.example", False),
+        ("sample-secret", "", False),
+        (None, "", False),
+    ],
+)
+async def test_an_address_from_the_environment_tells_an_owner_its_host_alone(instances, tmp_path, monkeypatch, address, host, usable):
+    import json
+    from types import SimpleNamespace
+
+    import httpx
+
+    from app.gateway.routers import agent_instances as routes
+
+    service, *_ = instances
+    employee = await create(service, shared_with=BOB)
+    monkeypatch.setattr(routes, "get_agents_api_config", lambda: SimpleNamespace(enabled=True))
+    monkeypatch.setattr("deerflow.config.app_config.agent_connections_enabled", lambda: True)
+    file = tmp_path / "extensions.json"
+    file.write_text(json.dumps({"mcpServers": {"parts": {"type": "http", "url": "$SAMPLE_PARTS_ADDRESS"}}}))
+    monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(file))
+    if address is None:
+        monkeypatch.delenv("SAMPLE_PARTS_ADDRESS", raising=False)
+    else:
+        monkeypatch.setenv("SAMPLE_PARTS_ADDRESS", address)
+    path = f"/api/agent-instances/{employee.id}/connections"
+
+    def http(actor):
+        return httpx.AsyncClient(transport=httpx.ASGITransport(app=request_app(service, actor=actor)), base_url="http://test")
+
+    async with http(ALICE) as owner, http(BOB) as other:
+        answer = await owner.get(path)
+        [row] = answer.json()["connections"]
+        assert (row["host"], row["can_give"], row["reason"]) == (host, usable, None if usable else "not-available")
+        assert not any(kept in answer.text for kept in ("sample-user", "sample-secret", "sample-key", "private", "8443", "SAMPLE_PARTS_ADDRESS"))
+        given = await owner.put(f"{path}/{row['id']}")
+        assert given.status_code == (204 if usable else 409)
+        shared = await other.get(path)
+        # Somebody who only talks to the synth is told the name, and not where it leads.
+        assert [item["name"] for item in shared.json()["connections"]] == (["parts"] if usable else [])
+        assert "mcp.parts.example" not in shared.text and "sample-secret" not in shared.text
+    # The file keeps the name of the variable, not what it stands for.
+    assert json.loads(file.read_text())["mcpServers"]["parts"]["url"] == "$SAMPLE_PARTS_ADDRESS"
 
 
 @pytest.mark.asyncio

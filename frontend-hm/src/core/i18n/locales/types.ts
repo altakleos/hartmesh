@@ -328,7 +328,7 @@ export interface Translations {
     connections: {
       heading: string;
       intro: (name: string) => string;
-      adminControl: string;
+      off: string;
       empty: string;
       loadFailed: string;
       writeFailed: string;

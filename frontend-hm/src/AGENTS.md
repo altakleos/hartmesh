@@ -85,7 +85,7 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
    The remote form edits the complete masked definition. Preserve existing header
    spelling and the exact mask. Check only a saved name and render fixed result codes.
    Agent connection queries are account-, permission- and generation-scoped.
-   Viewer rows have only name and host. Confirm a grant against the current
+   Viewer rows have a name and no host. Confirm a grant against the current
    manager row and chat-member count, then refetch after either write outcome.
    Instance human rows require the same thread, run, package, requester and message ID
    in the host-issued run receipt before resolving an origin label.

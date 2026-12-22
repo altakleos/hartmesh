@@ -180,7 +180,7 @@ across chats, for its owner and the people it is shared with. The line below the
 message box explains who can read the conversation and what the synth remembers.
 These conversations inherit no requester files, private skills, memory or credentials. When the operator enables company
 connections, the owner of a synth can switch a selected company HTTP or SSE
-connection on for it. Everyone with access sees its name and host. People can
+connection on for it. Everyone with access sees its name. People can
 also enable their own service connections individually in the synth's Settings.
 Only a reply to that person's message can use the personal connections they enabled.
 Synths can still propose and report work in Telegram with no company connections.
@@ -2261,7 +2261,7 @@ remote MCP service’s HTTPS address and optional service-account token.
 **Save and check** reports how many tools the service offers. A failed check
 leaves the connection saved for editing. Use **Check** to try again, or
 **Paste a JSON definition instead** for advanced configurations. Each entry shows
-the host of its address. **Change setup** opens its fields, with **Remove this
+which host it points to. **Change setup** opens its fields, with **Remove this
 connection** at the end. A question comes before an entry is switched off; its
 setup stays saved.
 Provider support links in workspace notices use the same touch and pointer
@@ -2333,7 +2333,7 @@ While signed in, you can leave a synth’s Files tab during an upload and return
 
 A connected service supplies separate tools for your own account and the company's account. Custom agents can select a specific connection. A synth can use a company connection only when its owner has switched it on for that synth. Reconnecting the account keeps that switch. Disconnecting it ends the synth's grant. Where two services share one sign-in at the company that runs them, disconnecting one here leaves the other in place. The note on **Disconnect** says what removing access there ends. If an administrator loses access while the service is checking a replacement company key or completing sign-in, the company keeps its existing connection.
 
-Personal chats, custom agents and schedules use their configured MCP connections. When company connections are enabled, a synth’s owner can switch selected company connections on under **Settings**. Everyone with access sees the connection names and hosts. A synth uses the configured company account. If the service requires confirmation, only that message’s sender can respond. Other participants see a short status until the question closes. A person who uses the synth can ask it to send information it can read to the connected service. Each person can also switch their own services on under **Settings → Your connections**. A synth uses those accounts only when replying to that person’s message. Helpers, packages and assignments have no personal connections. Open the conversation on the web to see whose account each action used.
+Personal chats, custom agents and schedules use their configured MCP connections. When company connections are enabled, a synth’s owner can switch selected company connections on under **Settings**. Everyone with access sees the connection names. The owner also sees who switched each one on and, for a connection added by address, its host. A synth uses the configured company account. If the service requires confirmation, only that message’s sender can respond. Other participants see a short status until the question closes. A person who uses the synth can ask it to send information it can read to the connected service. Each person can also switch their own services on under **Settings → Your connections**. A synth uses those accounts only when replying to that person’s message. Helpers, packages and assignments have no personal connections. Open the conversation on the web to see whose account each action used.
 
 Inline MCP audio results are not supported. Stdio tools report an explicit error, matching HTTP/SSE tools, rather than treating base64 audio as a successful text result.
 When durable MCP background tasks are enabled, agents can use `list_background_tasks(status="failed")` or `status="input_required"` to find failed tasks or tasks awaiting input in the current chat. Other supported statuses are `submitted`, `working`, `completed`, and `cancelled`; omitting the status preserves existing behavior. The database applies the filter before limiting results to the 20 most recent matching tasks. When combined with `active_only=true`, both filters apply: active statuses are `submitted`, `working`, and `input_required`, so terminal statuses return an empty list. `GET /api/threads/{thread_id}/mcp-tasks` supports the same `status` and `active_only` filters before its `limit` (default 50, range 1–100); for example, `?status=failed&limit=20`. Unknown statuses return 422, and omitting the filters preserves the existing response.

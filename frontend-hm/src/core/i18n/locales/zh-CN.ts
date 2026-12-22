@@ -309,7 +309,7 @@ export function createZhCN(product: string): Translations {
         heading: "公司连接",
         intro: (name) =>
           `开启公司连接后，${name} 可以在每个对话和任务中使用它。它使用公司的账号。`,
-        adminControl: "管理员可以随时更改连接使用的服务和账号。",
+        off: "已关闭",
         empty: "公司还没有连接。管理员可以在设置中的「连接」里添加。",
         loadFailed: "无法加载当前连接。",
         writeFailed: "无法确认更改。请先检查当前连接，再决定是否重试。",
