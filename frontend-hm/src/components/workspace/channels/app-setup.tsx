@@ -17,7 +17,11 @@ import {
   CHANNEL_SAVE_TIMEOUT_MS,
   configureChannelProvider,
 } from "@/core/channels/api";
-import { reconcileChannels, withDeadline } from "@/core/channels/hooks";
+import {
+  reconcileChannels,
+  useSavingApps,
+  withDeadline,
+} from "@/core/channels/hooks";
 import { isOn } from "@/core/channels/provider-state";
 import type {
   ChannelGuideStep,
@@ -29,6 +33,7 @@ import { useI18n } from "@/core/i18n/hooks";
 import { usePeople } from "@/core/people/hooks";
 
 import {
+  activeSettingsLayer,
   backFromChatApp,
   closeSettingsLayers,
   replaceChatApp,
@@ -121,10 +126,11 @@ export function AppSetup({
   const guide = p.guide;
   // What the page is does not change under the person who fills it in.
   const [changing] = useState(p.configured);
-  const [busy, setBusy] = useState(false);
+  // The wait is the app's: it is here again for who comes back during it.
+  const saves = useSavingApps();
+  const busy = saves.isSaving(p.provider);
   const [failure, setFailure] = useState<Failure>();
   const form = useRef<HTMLFormElement>(null);
-  const bar = useRef<HTMLDivElement>(null);
   const submit = useRef<HTMLButtonElement>(null);
   const alive = useRef(false);
   useLayoutEffect(() => {
@@ -152,20 +158,22 @@ export function AppSetup({
     ...fields.filter((field) => !named.includes(field)),
   ];
 
-  /** Above the bar that stays at the foot, not behind it. */
-  function reveal(element: Element) {
-    const foot = bar.current?.getBoundingClientRect().top ?? 0;
-    if (element.getBoundingClientRect().bottom > foot)
-      element.scrollIntoView?.({ block: "center" });
-  }
   useEffect(() => {
     if (!failure) return;
     const target = failure.field
       ? form.current?.querySelector<HTMLElement>(`[name="${failure.field}"]`)
       : submit.current;
     target?.focus();
-    if (target && failure.field) reveal(target);
+    // It may have had the focus already, and the bar has grown since.
+    if (failure.field) target?.scrollIntoView?.({ block: "nearest" });
   }, [failure]);
+  // WeChat's pairing, or a save begun before the page was left, brings an app
+  // on without this form hearing of it.
+  const on = isOn(p);
+  useEffect(() => {
+    if (!changing && on && !busy)
+      closeSettingsLayers(() => replaceChatApp(`company/${p.provider}/ready`));
+  }, [changing, on, busy, p.provider]);
 
   const by = p.switched_by;
   const known = usePeople(changing && by && by !== user?.id ? [by] : []);
@@ -235,10 +243,11 @@ export function AppSetup({
   }
 
   async function save(values: Record<string, string>) {
-    setBusy(true);
+    saves.begin(p.provider);
     setFailure(undefined);
     const next = (running: boolean) => {
-      if (!alive.current) return;
+      // A question open over the page is answered first.
+      if (!alive.current || activeSettingsLayer()) return;
       if (!changing && running) replaceChatApp(`company/${p.provider}/ready`);
       else backFromChatApp();
     };
@@ -270,7 +279,7 @@ export function AppSetup({
           ),
         });
     } finally {
-      setBusy(false);
+      saves.end(p.provider);
     }
   }
 
@@ -283,7 +292,7 @@ export function AppSetup({
         (value as string).trim(),
       ]),
     );
-    const fault = checkKeys(fields, begins, values);
+    const fault = checkKeys(fields, begins, values, p.credential_values);
     if (fault) setFailure(keyFailure(fault.code, fault.fields, values));
     else void save(values);
   }
@@ -292,6 +301,11 @@ export function AppSetup({
     const field = fields.find((item) => item.name === key);
     if (!field) return null;
     const start = begins[key];
+    const wrong = failure?.field === key;
+    const described = [
+      start && `${id}-${key}-begins`,
+      wrong && `${id}-error`,
+    ].filter(Boolean);
     return (
       <div className="space-y-1">
         <label htmlFor={`${id}-${key}`} className="block font-semibold">
@@ -303,8 +317,8 @@ export function AppSetup({
           type={field.type === "password" ? "password" : "text"}
           required={field.required && !checked}
           aria-required={field.required}
-          aria-invalid={failure?.field === key || undefined}
-          aria-describedby={start ? `${id}-${key}-begins` : undefined}
+          aria-invalid={wrong || undefined}
+          aria-describedby={described.join(" ") || undefined}
           readOnly={busy}
           autoComplete={field.type === "password" ? "new-password" : "off"}
           defaultValue={
@@ -323,6 +337,8 @@ export function AppSetup({
     );
   }
 
+  // A save can take well over a minute.
+  const waiting = say("Checking the connection…", "正在检查连接…");
   const released = say(
     `Enter the keys of your company's ${name} app. Secret keys are not shown again.`,
     `输入公司 ${name} 应用的密钥。秘密密钥不会再次显示。`,
@@ -354,7 +370,6 @@ export function AppSetup({
         noValidate={checked}
         className="max-w-xl space-y-5"
         onSubmit={send}
-        onFocus={(event) => reveal(event.target)}
       >
         {changing ? (
           ordered.map((field) => {
@@ -383,7 +398,7 @@ export function AppSetup({
                       {index + 1}
                     </span>
                     <div className="min-w-0 flex-1 space-y-2">
-                      <h3 className="font-semibold">
+                      <h3 className="font-semibold [overflow-wrap:break-word]">
                         <PackText text={step.title} />
                       </h3>
                       {step.text && (
@@ -447,9 +462,12 @@ export function AppSetup({
         </p>
       )}
       {p.provider === "wechat" && <Pair />}
-      <FootBar ref={bar}>
+      <p role="status" className="sr-only">
+        {busy ? waiting : ""}
+      </p>
+      <FootBar>
         {failure && (
-          <p role="alert" className="text-bad">
+          <p id={`${id}-error`} role="alert" className="text-bad">
             {failure.text}
           </p>
         )}
@@ -461,8 +479,7 @@ export function AppSetup({
           aria-disabled={busy}
         >
           {busy
-            ? // A save can take well over a minute.
-              say("Checking the connection…", "正在检查连接…")
+            ? waiting
             : changing
               ? say("Save", "保存")
               : say("Save and start", "保存并启动")}

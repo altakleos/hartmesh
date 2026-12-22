@@ -30,7 +30,10 @@ rs.mock("next/navigation", () => ({
   },
 }));
 
-import { backFromChatApp } from "@/components/workspace/settings/settings-dialog-store";
+import {
+  backFromChatApp,
+  openChatApp,
+} from "@/components/workspace/settings/settings-dialog-store";
 import { fetch } from "@/core/api/fetcher";
 import type { ChannelGuide, ChannelProvider } from "@/core/channels/types";
 
@@ -40,6 +43,7 @@ import {
   closeChannels,
   Installation,
   openChannels,
+  queries,
 } from "./support";
 
 const both = (en: string) => ({ en, zh: `中 ${en}` });
@@ -249,6 +253,11 @@ for (const zh of [false, true]) {
       fireEvent.click(button(say("Copy the settings", "复制设置")));
       await screen.findByRole("button", { name: say("Copied", "已复制") });
       expect(copied).toEqual(['{\n  "name": "Harbor"\n}']);
+      expect(
+        screen
+          .getAllByRole("status")
+          .some((item) => item.textContent === say("Copied", "已复制")),
+      ).toBe(true);
       refuseCopy = true;
       fireEvent.click(button(say("Copied", "已复制")));
       expect((await screen.findByRole("alert")).textContent).toBe(
@@ -498,6 +507,100 @@ for (const zh of [false, true]) {
       );
       // The answer does not pull somebody who left back to the app's page.
       expect(window.location.search).not.toContain("ready");
+    });
+
+    it.each(["setup", "ready"])(
+      "says that the apps could not be read on the %s page",
+      async (page) => {
+        place.apps = [running()];
+        place.answers["GET /api/channels/providers"] = () =>
+          new Response("{}", { status: 500 });
+        openChannels(`company/slack/${page}`, { zh });
+        const alert = await screen.findByRole("alert");
+        expect(alert.textContent).toContain(
+          say("The apps could not be loaded.", "无法加载应用。"),
+        );
+        place.answers = {};
+        fireEvent.click(button(say("Try again", "重试")));
+        await screen.findByRole("button", {
+          name: page === "setup" ? say("Save", "保存") : say("Done", "完成"),
+        });
+      },
+    );
+
+    it("leaves a filled-in field as it was out of the check", async () => {
+      await setup({
+        credential_values: { bot_token: "old-1" },
+        credential_fields: [{ ...fields[0]!, type: "text" }, fields[1]!],
+      });
+      type(door, "xapp-1");
+      fireEvent.click(button(save));
+      await waitFor(() =>
+        expect(sent).toEqual([{ bot_token: "old-1", app_token: "xapp-1" }]),
+      );
+    });
+
+    it("leads on when the app comes on by another way than the form", async () => {
+      await setup();
+      Object.assign(place.apps[0]!, {
+        configured: true,
+        running: true,
+        switched_on: true,
+      });
+      await act(() =>
+        queries().refetchQueries({ queryKey: ["channelProviders"] }),
+      );
+      await screen.findByText(say("Slack is on.", "Slack 已开启。"));
+      expect(heading()).toBe("Slack");
+    });
+
+    it("shows the wait again to somebody who comes back during a save", async () => {
+      let answer!: () => void;
+      const held = new Promise<void>((resolve) => (answer = resolve));
+      place.answers[SAVE] = async () => {
+        await held;
+        Object.assign(place.apps[0]!, {
+          configured: true,
+          running: true,
+          switched_on: true,
+        });
+        return new Response(JSON.stringify(place.apps[0]));
+      };
+      await setup();
+      type(bot, "xoxb-1");
+      type(door, "xapp-1");
+      fireEvent.click(button(save));
+      const wait = say("Checking the connection…", "正在检查连接…");
+      await screen.findByRole("button", { name: wait });
+      expect(screen.getByRole("status").textContent).toBe(wait);
+      act(() => backFromChatApp());
+      await screen.findByRole("switch", {
+        name: say("Switch Slack on for the company", "为公司开启 Slack"),
+      });
+      act(() => openChatApp("company/slack/setup"));
+      const busy = await screen.findByRole("button", { name: wait });
+      expect(input(bot).value).toBe("");
+      expect(input(bot).readOnly).toBe(true);
+      fireEvent.click(busy);
+      expect(sent).toHaveLength(1);
+      expect(JSON.stringify(queries().getQueryCache().getAll())).not.toContain(
+        "xoxb-1",
+      );
+      answer();
+      await screen.findByText(say("Slack is on.", "Slack 已开启。"));
+    });
+
+    it("ties the error to its field", async () => {
+      await setup();
+      type(bot, "nonsense");
+      type(door, "xapp-1");
+      fireEvent.click(button(save));
+      const alert = await screen.findByRole("alert");
+      const described = input(bot).getAttribute("aria-describedby")!;
+      expect(described.split(" ")).toContain(alert.id);
+      expect(input(door).getAttribute("aria-describedby")).not.toContain(
+        alert.id,
+      );
     });
 
     it("leads to the connecting there is, unless an account is there", async () => {

@@ -513,9 +513,12 @@ export function SettingsDialog({
               <ArrowLeftIcon />
             </Button>
           )}
-          {!desktop && !showList && channelMark}
+          {!desktop && !showList && !path?.[2] && channelMark}
           {/* The step moves under a title that needs the whole line. */}
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
+            {/* An app's long title takes the line under its picture rather than
+                break inside a word. */}
+            {!desktop && path?.[2] && channelMark}
             {/* On phones, the active model view takes over the dialog heading. */}
             <DialogTitle
               ref={titleRef}
@@ -523,9 +526,11 @@ export function SettingsDialog({
               asChild={aiModels && !desktop && !showList}
               className={cn(
                 "min-w-0 flex-auto focus:outline-none",
-                (aiLayer || path?.[2]) && !desktop
-                  ? "[overflow-wrap:anywhere]"
-                  : "truncate",
+                aiLayer && !desktop ? "[overflow-wrap:anywhere]" : "truncate",
+                // An app's page has a long title: it breaks between words.
+                path?.[2] &&
+                  !desktop &&
+                  "basis-[7em] [overflow-wrap:break-word] whitespace-normal",
               )}
             >
               {aiModels && !desktop && !showList ? (

@@ -209,3 +209,222 @@ for (const [width, height, zh] of [
     await page.keyboard.press("Enter");
     await expect(button(say("Connect Slack", "连接 Slack"))).toBeVisible();
   });
+
+const LONG = "Conversations of the workshop and the warehouse";
+
+const slackPage = (page: "setup" | "ready") =>
+  `${LIST.replace("=company", "=company/slack/")}${page}`;
+
+/** The control itself is what a press at its top and bottom would reach. */
+const uncovered = (control: Locator) =>
+  control.evaluate((element) => {
+    const { left, right, top, bottom } = element.getBoundingClientRect();
+    return [top + 3, bottom - 3].every((y) =>
+      element.contains(document.elementFromPoint((left + right) / 2, y)),
+    );
+  });
+
+const largeText = (page: Page) =>
+  page.addStyleTag({ content: "html{font-size:200%!important}" });
+
+/** A browser that keeps what is copied. */
+const keepCopies = (page: Page) =>
+  page.addInitScript(() => {
+    const copied: string[] = [];
+    Object.assign(window, { copied });
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: (text: string) => Promise.resolve(void copied.push(text)),
+      },
+    });
+  });
+
+for (const [width, height] of [
+  [360, 720],
+  [768, 1024],
+  [1280, 800],
+] as const)
+  test(`@workspace-smoke a press on a button half behind the bar counts at ${width} px`, async ({
+    page,
+    hasTouch,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await keepCopies(page);
+    await companyApps(page, {
+      apps: [
+        {
+          provider: "slack",
+          display_name: "Slack",
+          configured: false,
+          // Under the other steps, so that the page can be scrolled either way.
+          guide: {
+            ...guide,
+            steps: [...guide.steps.slice(1), guide.steps[0]!],
+          },
+        },
+      ],
+    });
+    await page.goto(slackPage("setup"));
+    const panel = page.getByRole("dialog");
+    await panel.getByRole("button", { name: "Nothing filled in?" }).click();
+    const copy = panel.getByRole("button", { name: "Copy the settings" });
+    const bar = panel
+      .getByRole("button", { name: "Save and start" })
+      .locator("..");
+    await copy.evaluate(
+      (button, foot) => {
+        const box = button.getBoundingClientRect();
+        button.closest("section")!.scrollTop += box.top + box.height / 2 - foot;
+      },
+      (await bar.boundingBox())!.y,
+    );
+    const box = (await copy.boundingBox())!;
+    const at = [box.x + box.width / 2, box.y + 6] as const;
+    // Half of it is behind the bar.
+    expect(await uncovered(copy)).toBe(false);
+    if (hasTouch) await page.touchscreen.tap(...at);
+    else await page.mouse.click(...at, { delay: 100 });
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window as unknown as { copied: string[] }).copied.length,
+        ),
+      )
+      .toBe(1);
+  });
+
+for (const [width, height] of [
+  [360, 640],
+  [320, 640],
+  [1280, 800],
+] as const)
+  test(`@workspace-smoke Tab goes on above the bar after the set-up at ${width} px`, async ({
+    page,
+    browserName,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await companyApps(page, {
+      features: { branding: { product: { name: LONG } } },
+      apps: [{ provider: "slack", display_name: LONG, bot_name: LONG, guide }],
+    });
+    await page.goto(slackPage("ready"));
+    const panel = page.getByRole("dialog");
+    await panel.getByRole("button", { name: "Connect my account" }).focus();
+    const copy = panel.getByRole("button", { name: "Copy" });
+    await tabTo(page, copy, browserName === "webkit");
+    await expect.poll(() => uncovered(copy)).toBe(true);
+  });
+
+const refusal = Array.from(
+  { length: 3 },
+  () => "The maker refused the **bot key**. Open its page and copy it again.",
+).join(" ");
+
+for (const [width, height, large] of [
+  [360, 400, false],
+  [1280, 800, true],
+  [360, 720, true],
+] as const)
+  test(`@workspace-smoke the refused field is in sight at ${width} by ${height} px, large text ${large}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await companyApps(page, {
+      apps: [
+        {
+          provider: "slack",
+          display_name: "Slack",
+          configured: false,
+          guide: {
+            ...guide,
+            refusals: { "bot-token-refused": both(refusal, refusal) },
+          },
+        },
+      ],
+    });
+    await page.route("**/api/channels/slack/runtime-config", (route) =>
+      route.fulfill({
+        status: 400,
+        json: {
+          detail: {
+            code: "bot-token-refused",
+            params: { fields: ["bot_token"] },
+          },
+        },
+      }),
+    );
+    await page.goto(slackPage("setup"));
+    const panel = page.getByRole("dialog");
+    const bot = panel.getByLabel("Bot token");
+    await panel.getByLabel("App token").fill("xapp-made-up");
+    await bot.fill("xoxb-made-up");
+    if (large) await largeText(page);
+    await bot.press("Enter");
+    await expect(panel.getByRole("alert")).toBeAttached();
+    await expect(bot).toBeFocused();
+    await expect.poll(() => uncovered(bot)).toBe(true);
+  });
+
+test("@workspace-smoke a save that ends leaves the open question", async ({
+  page,
+}) => {
+  const state = await companyApps(page, {
+    apps: [{ provider: "slack", display_name: "Slack", guide }],
+  });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/channels/slack/runtime-config", async (route) => {
+    await held;
+    await route.fulfill({ json: state.apps[0] });
+  });
+  await page.goto(slackPage("setup"));
+  const panel = page.getByRole("dialog").first();
+  await panel.getByLabel("App token").fill("xapp-made-up");
+  await panel.getByLabel("Bot token").fill("xoxb-made-up");
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
+  await panel.getByRole("button", { name: "Remove the keys" }).click();
+  const question = page.getByRole("dialog", {
+    name: "Remove the Slack keys?",
+  });
+  await expect(question).toBeVisible();
+  const read = page.waitForResponse("**/api/channels/providers");
+  release();
+  await (await read).finished();
+  // The page under the question says that the wait is over.
+  await expect(page.locator("button", { hasText: /^Save$/ })).toBeAttached();
+  await expect(question).toBeVisible();
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await expect(
+    panel.getByRole("heading", { name: "Change the Slack keys" }),
+  ).toBeVisible();
+});
+
+/** The words of a title that stand on two lines. */
+const broken = (title: Locator) =>
+  title.evaluate((element) => {
+    const walk = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const parts: string[] = [];
+    for (let node = walk.nextNode(); node; node = walk.nextNode())
+      for (const word of node.textContent!.matchAll(/\S+/g)) {
+        const range = document.createRange();
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        if (range.getClientRects().length > 1) parts.push(word[0]);
+      }
+    return parts;
+  });
+
+test("@workspace-smoke titles break between words at 360 px, large text", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  await companyApps(page, {
+    apps: [{ provider: "slack", display_name: "Slack", guide }],
+  });
+  await page.goto(slackPage("setup"));
+  const panel = page.getByRole("dialog");
+  const title = panel.getByRole("heading", { name: "Change the Slack keys" });
+  await expect(title).toBeVisible();
+  await largeText(page);
+  expect(await broken(title)).toEqual([]);
+});

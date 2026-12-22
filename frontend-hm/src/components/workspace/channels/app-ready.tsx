@@ -46,7 +46,7 @@ export function AppReady({
       )}
       {!connected && p.connectable !== false && (
         <section className="space-y-2">
-          <h3 className="font-semibold">
+          <h3 className="font-semibold [overflow-wrap:break-word]">
             {say("Connect your own account", "连接你自己的账号")}
           </h3>
           <p>
@@ -65,7 +65,7 @@ export function AppReady({
         </section>
       )}
       <section className="space-y-2">
-        <h3 className="font-semibold">
+        <h3 className="font-semibold [overflow-wrap:break-word]">
           {say("Tell the others", "告诉其他人")}
         </h3>
         <p>
@@ -91,7 +91,7 @@ export function AppReady({
       </section>
       {channel && (
         <section className="space-y-2">
-          <h3 className="font-semibold">
+          <h3 className="font-semibold [overflow-wrap:break-word]">
             <PackText text={channel.title} />
           </h3>
           <p>

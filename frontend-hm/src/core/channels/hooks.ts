@@ -224,6 +224,30 @@ export function reconcileChannels(client: QueryClient): Promise<Reread> {
   return turn.next;
 }
 
+const channelSavesQueryKey = ["channelSaves"] as const;
+
+/**
+ * The apps whose keys are being saved, on whichever page: that a save is under
+ * way, and nothing of what was typed.
+ */
+export function useSavingApps() {
+  const client = useQueryClient();
+  const { data: saves = {} } = useQuery<Record<string, boolean>>({
+    queryKey: channelSavesQueryKey,
+    queryFn: skipToken,
+  });
+  const set = (id: string, saving: boolean) =>
+    client.setQueryData<Record<string, boolean>>(
+      channelSavesQueryKey,
+      (old) => ({ ...old, [id]: saving }),
+    );
+  return {
+    isSaving: (id: string) => !!saves[id],
+    begin: (id: string) => set(id, true),
+    end: (id: string) => set(id, false),
+  };
+}
+
 /** How long an app may take to sign in before it counts as stopped. */
 const START_MS = 15_000;
 const channelStartsQueryKey = ["channelStarts"] as const;

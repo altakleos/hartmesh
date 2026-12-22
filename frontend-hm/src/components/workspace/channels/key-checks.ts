@@ -27,12 +27,14 @@ export interface KeyFault {
 
 /**
  * The server's check of pasted keys, made before anything is sent: only where
- * the pack says how a key begins. `values` are trimmed.
+ * the pack says how a key begins. `values` are trimmed. `stored` is what the
+ * fields were filled with: a text left as it was is not judged again.
  */
 export function checkKeys(
   fields: ChannelCredentialField[],
   begins: Record<string, string>,
   values: Record<string, string>,
+  stored: Record<string, string> = {},
 ): KeyFault | null {
   if (!Object.keys(begins).length) return null;
   const empty = fields
@@ -41,7 +43,10 @@ export function checkKeys(
   if (empty.length) return { code: "keys-missing", fields: empty };
   const starts = (name: string, key: string) =>
     (values[name] ?? "").startsWith(begins[key]!);
+  const kept = ({ name, type }: ChannelCredentialField) =>
+    type !== "password" && values[name] === (stored[name] ?? "").trim();
   const wrong = fields
+    .filter((field) => !kept(field))
     .map((field) => field.name)
     .filter((name) => begins[name] && !starts(name, name));
   if (!wrong.length) return null;

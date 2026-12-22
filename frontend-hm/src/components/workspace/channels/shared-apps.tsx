@@ -117,7 +117,14 @@ function Apps({
           : isOn(p)
         : false;
     if (!shown)
-      return loading || error ? (
+      return error ? (
+        <LoadFailed
+          again={() => {
+            focusTitle?.();
+            void reconcileChannels(client);
+          }}
+        />
+      ) : loading ? (
         <p role="status">{common.loading}</p>
       ) : (
         <ToList />
