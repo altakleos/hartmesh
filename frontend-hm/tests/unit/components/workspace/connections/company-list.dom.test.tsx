@@ -533,10 +533,63 @@ for (const zh of [false, true]) {
       expect(
         within(window).queryByRole("button", { name: say("Check", "检查") }),
       ).toBeNull();
-      within(window).getByRole("button", { name: say("Done", "完成") });
+      // The broken one is repaired from here; the others are only closed.
+      expect(
+        !!within(window).queryByRole("button", {
+          name: say("Reconnect", "重新连接"),
+        }),
+      ).toBe(kind === "broken");
+      expect(
+        !!within(window).queryByRole("button", { name: say("Done", "完成") }),
+      ).toBe(kind !== "broken");
       within(window).getByRole("button", {
         name: say("Disconnect", "断开连接"),
       });
+    });
+
+    it.each<[string, ServiceView, string]>([
+      [
+        "signing in",
+        withCompany("sample-mail", broke),
+        say("Connect Sample Mail for the company?", "为公司连接 Sample Mail？"),
+      ],
+      [
+        "a key",
+        withCompany(
+          "sample-pay",
+          byKey({ state: "needs-reconnect", state_reason: "key-refused" }),
+        ),
+        say(
+          "Connect Sample Pay for the company with a key",
+          "使用密钥为公司连接 Sample Pay",
+        ),
+      ],
+    ])(
+      "asks from Details what the row's Reconnect asks, for %s",
+      async (_, row, name) => {
+        const { window } = await open(row);
+        const main = within(window).getByRole("button", {
+          name: say("Reconnect", "重新连接"),
+        });
+        fireEvent.click(main);
+        const question = await screen.findByRole("dialog", { name });
+        expect(mock.start).not.toHaveBeenCalled();
+        press(question, say("Cancel", "取消"));
+        await waitFor(() => expect(question.isConnected).toBe(false));
+        expect(window.isConnected).toBe(true);
+        await waitFor(() => expect(document.activeElement).toBe(main));
+      },
+    );
+
+    it("keeps Reconnect held where there is no address to come back to", async () => {
+      const { window } = await open(withCompany("sample-mail", broke), {
+        reason: "no-public-host",
+      });
+      expect(
+        within(window).getByRole<HTMLButtonElement>("button", {
+          name: say("Reconnect", "重新连接"),
+        }).disabled,
+      ).toBe(true);
     });
 
     it("checks from Details and says there what came of it", async () => {

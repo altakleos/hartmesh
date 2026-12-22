@@ -244,18 +244,18 @@ for (const zh of [false, true]) {
     it.each([
       [
         undefined,
-        "Nobody's chats can use parts. It is kept: switching it on again brings it back.",
-        "任何人的聊天都将无法使用 parts。它会保留，重新开启后即可恢复。",
+        "No chat and no synth can use parts. It is kept: switching it on again brings it back.",
+        "任何聊天和 Synth 都将无法使用 parts。它会保留，重新开启后即可恢复。",
       ],
       [
         1,
-        "Nobody's chats can use parts, and 1 synth cannot use it either. It is kept: switching it on again brings it back.",
-        "任何人的聊天都将无法使用 parts，1 个 Synth 也将无法使用它。它会保留，重新开启后即可恢复。",
+        "No chat and no synth can use parts. 1 shared synth has it now. It is kept: switching it on again brings it back.",
+        "任何聊天和 Synth 都将无法使用 parts。目前有 1 个共享 Synth 在使用它。它会保留，重新开启后即可恢复。",
       ],
       [
         2,
-        "Nobody's chats can use parts, and 2 synths cannot use it either. It is kept: switching it on again brings it back.",
-        "任何人的聊天都将无法使用 parts，2 个 Synth 也将无法使用它。它会保留，重新开启后即可恢复。",
+        "No chat and no synth can use parts. 2 shared synths have it now. It is kept: switching it on again brings it back.",
+        "任何聊天和 Synth 都将无法使用 parts。目前有 2 个共享 Synth 在使用它。它会保留，重新开启后即可恢复。",
       ],
     ])(
       "asks before switching off where %s synths have it",
@@ -850,12 +850,12 @@ describe("the switch of an entry", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("says nothing of synths where they cannot have connections", async () => {
+  it("counts no synths where they cannot have connections", async () => {
     features.connections = false;
     counts = { parts: 2 };
     await open();
     fireEvent.click(flip());
-    expect(screen.getByRole("dialog").textContent).not.toMatch(/synth/i);
+    expect(screen.getByRole("dialog").textContent).not.toMatch(/shared synth/i);
     fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
     press("Change setup");
     expect(screen.getByRole("dialog").textContent).not.toMatch(/synth/i);

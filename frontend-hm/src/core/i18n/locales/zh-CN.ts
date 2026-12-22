@@ -2983,7 +2983,7 @@ export function createZhCN(product: string): Translations {
           switchOn: (name) => `为公司开启 ${name}`,
           switchOffTitle: (name) => `关闭 ${name}？`,
           switchOffBody: (name, n) =>
-            `任何人的聊天都将无法使用 ${name}${n ? `，${n} 个 Synth 也将无法使用它` : ""}。它会保留，重新开启后即可恢复。`,
+            `任何聊天和 Synth 都将无法使用 ${name}。${n ? `目前有 ${n} 个共享 Synth 在使用它。` : ""}它会保留，重新开启后即可恢复。`,
           switchOff: "关闭",
           switchingOff: "正在关闭…",
           notSwitched: (name, on, why) =>
