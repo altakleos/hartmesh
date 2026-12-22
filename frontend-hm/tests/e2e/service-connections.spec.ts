@@ -198,7 +198,9 @@ test("claims one sign-in return and renders administrator service detail as plai
     "/workspace/chats/new?settings=connections&connection_return=1&display=keep",
   );
   await expect(page.getByText(/Sample Mail said: <a href=/)).toBeVisible();
-  await expect(page).toHaveURL(/settings=connections&display=keep$/);
+  await expect(page).toHaveURL(
+    /settings=connections&display=keep&connections_page=company$/,
+  );
   expect(consumed).toBe(1);
   await expect(page.getByRole("link", { name: "failure" })).toHaveCount(0);
   await page.reload();
