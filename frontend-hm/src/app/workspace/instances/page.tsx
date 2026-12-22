@@ -106,16 +106,6 @@ export default function InstancesPage() {
 /** A way back in the bar: cut when it does not fit, so the page never moves sideways. */
 const BACK = "min-w-0 shrink";
 
-/** Under 13rem, a phone with large text, a button's label wraps. */
-const NARROW_BUTTONS = [
-  "@max-[13rem]:**:data-[size=default]:h-auto",
-  "@max-[13rem]:**:data-[size=default]:min-w-0",
-  "@max-[13rem]:**:data-[size=default]:gap-1",
-  "@max-[13rem]:**:data-[size=default]:px-1",
-  "@max-[13rem]:**:data-[size=default]:whitespace-normal",
-  "@max-[13rem]:**:data-[size=default]:wrap-anywhere",
-].join(" ");
-
 function SynthPageFrame({
   children,
   settingsHref,
@@ -209,13 +199,10 @@ function SynthPageFrame({
           </>
         }
       />
-      <WorkspaceBody className="@container">
+      <WorkspaceBody>
         <div
           data-synth-detail-scroll
-          className={cn(
-            "h-full w-full overflow-y-auto px-4 pt-4 pb-[calc(2rem+var(--synth-refusal-room,0px))] sm:px-6 sm:pt-6",
-            NARROW_BUTTONS,
-          )}
+          className="h-full w-full overflow-y-auto px-4 pt-4 pb-[calc(2rem+var(--synth-refusal-room,0px))] sm:px-6 sm:pt-6"
         >
           {children}
         </div>

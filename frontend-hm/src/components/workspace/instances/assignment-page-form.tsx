@@ -26,6 +26,7 @@ import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 
 import { AssignmentFilePicker } from "./assignment-file-picker";
+import { NARROW_BUTTON } from "./narrow-button";
 
 function localDate(value?: string | null) {
   if (!value) return "";
@@ -467,31 +468,43 @@ export function AssignmentPageForm({
             )}
           </div>
         )}
-        <div className="flex flex-wrap gap-2">
-          {retry ? (
+        <div className="@container">
+          <div className="flex flex-wrap gap-2">
+            {retry ? (
+              <Button
+                type="button"
+                className={NARROW_BUTTON}
+                disabled={saving}
+                aria-busy={saving}
+                onClick={retry}
+              >
+                {saving ? t.common.loading : copy.retry}
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                className={NARROW_BUTTON}
+                disabled={saving}
+                aria-busy={saving}
+              >
+                {saving
+                  ? t.common.loading
+                  : basis
+                    ? copy.saveChanges
+                    : copy.save}
+              </Button>
+            )}
             <Button
               type="button"
-              disabled={saving}
-              aria-busy={saving}
-              onClick={retry}
+              variant="outline"
+              onClick={(event) => {
+                if (!interceptLeave(cancelHref, event.currentTarget))
+                  leave(cancelHref);
+              }}
             >
-              {saving ? t.common.loading : copy.retry}
+              {t.common.cancel}
             </Button>
-          ) : (
-            <Button type="submit" disabled={saving} aria-busy={saving}>
-              {saving ? t.common.loading : basis ? copy.saveChanges : copy.save}
-            </Button>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            onClick={(event) => {
-              if (!interceptLeave(cancelHref, event.currentTarget))
-                leave(cancelHref);
-            }}
-          >
-            {t.common.cancel}
-          </Button>
+          </div>
         </div>
       </form>
       <Dialog

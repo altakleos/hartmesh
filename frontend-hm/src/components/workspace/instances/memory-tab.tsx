@@ -30,6 +30,7 @@ import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 import { useDefinition } from "./brief-settings";
 import { useLifecycleActions } from "./lifecycle-actions";
+import { NARROW_BUTTON } from "./narrow-button";
 import { useRefusalReader } from "./refusal-reader";
 
 type Props = {
@@ -75,7 +76,7 @@ function MemorySwitch({
     applied?.purpose === "memory" &&
     applied.body.generation >= instance.generation;
   return (
-    <div className="space-y-2">
+    <div className="@container space-y-2">
       <div className="flex items-center justify-between gap-3 @max-[13rem]:flex-wrap">
         <label htmlFor={id} className="min-w-0 wrap-anywhere">
           {copy.memorySwitch(instance.name)}
@@ -220,7 +221,7 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
         ? t.synths.memory.profileRemove
         : copy.replaceMemory;
   return (
-    <div className="space-y-4">
+    <div className="@container space-y-4">
       <p>{copy.memoryNotice(instance.name)}</p>
       {memory.isPending && <p role="status">{copy.loading}</p>}
       {memory.isError && (
@@ -297,6 +298,7 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
           <Button
             type="button"
             variant="outline"
+            className={NARROW_BUTTON}
             onClick={() => {
               const url = URL.createObjectURL(
                 new Blob([JSON.stringify(data, null, 2)], {
@@ -356,6 +358,7 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
               <Button
                 type="button"
                 variant="outline"
+                className={NARROW_BUTTON}
                 disabled={busy || !text.trim()}
                 onClick={replace}
               >

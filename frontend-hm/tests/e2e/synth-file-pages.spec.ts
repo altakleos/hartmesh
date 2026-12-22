@@ -384,3 +384,43 @@ test("saving a conversation file to the library consumes both menu steps @phone 
   await page.goBack();
   await expect(page).toHaveURL(conversations);
 });
+
+// Some browsers confine a `fixed` box to a container around it, which would
+// leave the window's header over an opened file.
+for (const place of ["library", "conversations"] as const) {
+  test(`no container is around an opened ${place} file, which covers a phone window @phone`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const state = await setupAgents(page);
+    state.files.push(storedFile("Restocking.txt"));
+    state.conversationFiles.push(storedFile("outputs/Restocking.txt"));
+    await page.goto(library.replace("place=library", `place=${place}`));
+    if (place === "library")
+      await page.getByRole("link", { name: "Restocking.txt" }).click();
+    else {
+      await page.getByRole("button", { name: /Guide discussion/ }).click();
+      await page.getByRole("button", { name: /Restocking.txt/ }).click();
+    }
+    const opened = page.getByRole("heading", { name: "Restocking.txt" });
+    await expect(opened).toBeVisible();
+    expect(
+      await opened.evaluate((title) => {
+        let panel: Element | null = title;
+        while (panel && getComputedStyle(panel).position !== "fixed")
+          panel = panel.parentElement;
+        if (!panel) return "nothing is fixed";
+        const containers: string[] = [];
+        for (let box = panel.parentElement; box; box = box.parentElement)
+          if (getComputedStyle(box).containerType !== "normal")
+            containers.push(box.outerHTML.slice(0, 100));
+        const { left, top, width, height } = panel.getBoundingClientRect();
+        return {
+          containers,
+          covers: [left, top, width, height].join(),
+          window: [0, 0, window.innerWidth, window.innerHeight].join(),
+        };
+      }),
+    ).toEqual({ containers: [], covers: "0,0,390,844", window: "0,0,390,844" });
+  });
+}
