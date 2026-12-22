@@ -302,12 +302,12 @@ counts use the loaded array, and no matches is distinct from empty storage.
 Mobile name cells also show the folder. Keep original file objects and paths for
 downloads, Share, Delete and publication-ID Remove; never mutate query data.
 
-Web search in AI models uses the provider key API for search and fetch
-credentials. Filter out unrelated rows from older Gateways. Failed reads
-retain rows and drafts with Retry. Only allow edits after a successful read.
-Keep the ten-second timeout and account, component and generation checks.
-History is optional. Saving and removing search credentials leave the model
-cache alone. Keep company key mutations and their model refreshes separate.
+Web search in AI models uses the provider key API. Filter out unrelated rows
+from older Gateways. Failed reads retain rows and drafts with Retry. Only allow
+edits after a successful read. Keep the ten-second timeout and account,
+component and generation checks. History is optional. Search key changes leave the
+model cache alone. The new chooser stands beside this screen. Keep its input
+out of query caches. Its dictionary loads only with lazy model settings.
 
 Remove and Undo pass the displayed file's `publication_id` to DELETE as
 `expected_publication_id`; a 409 requires refreshing and choosing the current
