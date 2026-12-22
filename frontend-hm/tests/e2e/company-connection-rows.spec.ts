@@ -203,8 +203,8 @@ for (const [width, height] of [
     await window(details, "Disconnect", `Disconnect ${LONG} 2?`);
   });
 
-for (const reloaded of [false, true])
-  test(`@workspace-smoke after disconnecting, the notice is seen and the row has the focus, loaded again ${reloaded}`, async ({
+for (const before of ["nothing", "a reload", "Back and Forward"])
+  test(`@workspace-smoke after disconnecting, the notice is seen and the row has the focus, after ${before}`, async ({
     page,
   }) => {
     const reach = working("sample-reach", {
@@ -223,11 +223,21 @@ for (const reloaded of [false, true])
       height: 480,
     });
     let list = await open(page);
-    // The browser keeps the entry of the list which the new page does not show.
-    if (reloaded) {
-      await page.reload();
+    // Each leaves the browser with an entry of the list which shows no window.
+    if (before !== "nothing") {
+      if (before === "a reload") await page.reload();
+      else {
+        await page.goBack();
+        await expect(list).toHaveCount(0);
+        await page.goForward();
+      }
       await expect(list).toHaveCount(0);
-      list = await open(page);
+      const name = "Company connections";
+      const entry = page.getByRole("button", { name, exact: true });
+      await entry.scrollIntoViewIfNeeded();
+      await pressControl(page, entry);
+      list = page.getByRole("dialog", { name, exact: true });
+      await settled(list);
     }
     const details = act(list, "Details: Sample Zone");
     await details.scrollIntoViewIfNeeded();

@@ -18,11 +18,14 @@ type SettingsHistory = {
   fromLink: boolean;
   appDepth?: number;
   layers?: string[];
-  /** The page load that opened `layers`. */
-  page?: number;
 };
 
-const PAGE = performance.timeOrigin;
+/** Pages with this prefix are drawn from history, so their entries stay open. */
+export const HISTORY_PAGE = "ai-models-";
+// A window's name can come up again after a load. This tells the two apart.
+const LOAD = `${performance.timeOrigin}:`;
+/** The windows that are open now: the browser keeps entries of closed ones. */
+const windows = new Set<string>();
 
 const KEY = "workspaceSettings";
 const PHONE = "(width < 768px)";
@@ -42,14 +45,30 @@ function settingsHistory(): SettingsHistory | undefined {
   return window.history.state?.[KEY] as SettingsHistory | undefined;
 }
 
-/**
- * The layers that are open. The browser keeps its entries when the page is
- * loaded again, but the windows that made them are gone.
- */
-function openLayers(): string[] {
-  const marker = settingsHistory();
-  return marker?.page === PAGE ? (marker.layers ?? []) : [];
+/** The layers in history, one for each entry that was pushed. */
+function historyLayers(): string[] {
+  return settingsHistory()?.layers ?? [];
 }
+
+const stored = (layer: string) =>
+  layer.startsWith(HISTORY_PAGE) ? layer : LOAD + layer;
+
+const isOpen = (entry: string) =>
+  entry.startsWith(HISTORY_PAGE) || windows.has(entry);
+
+const openLayers = () =>
+  historyLayers()
+    .filter(isOpen)
+    .map((entry) => entry.replace(LOAD, ""));
+
+// A window whose entry history went below has closed. Forward does not bring
+// it back. Added before any window listens.
+if (typeof window !== "undefined")
+  window.addEventListener("popstate", () => {
+    const layers = historyLayers();
+    for (const entry of windows)
+      if (!layers.includes(entry)) windows.delete(entry);
+  });
 
 function write(
   method: "pushState" | "replaceState",
@@ -229,19 +248,21 @@ export function setSettingsDialogOpen(open: boolean) {
 
 export function pushSettingsLayer(layer: string) {
   const marker = settingsHistory() ?? { depth: 0, fromLink: true };
+  // A closed window keeps its place, so positions still count the entries.
+  const below = historyLayers().map((entry) => (isOpen(entry) ? entry : ""));
+  if (!layer.startsWith(HISTORY_PAGE)) windows.add(stored(layer));
   write("pushState", snapshot.section, {
     ...marker,
     depth: marker.depth + 1,
-    layers: [...openLayers(), layer],
-    page: PAGE,
+    layers: [...below, stored(layer)],
   });
 }
 
 /** Go back to an open layer, closing those above it. False if it is not open. */
 export function returnToSettingsLayer(layer: string) {
-  const layers = openLayers();
-  const at = layers.lastIndexOf(layer);
-  if (at < 0) return false;
+  const layers = historyLayers();
+  const at = layers.lastIndexOf(stored(layer));
+  if (at < 0 || !isOpen(stored(layer))) return false;
   if (at < layers.length - 1 && !returningLayer) {
     // Name the destination at once. Otherwise a confirmation that unmounts
     // meanwhile also goes Back for its own entry.
@@ -293,8 +314,11 @@ export function closeSettingsLayers(after?: () => void, keep = 0) {
       );
     return;
   }
-  const count = openLayers().length - keep;
-  if (count <= 0) {
+  const layers = historyLayers();
+  const open = layers.flatMap((entry, at) => (isOpen(entry) ? [at] : []));
+  // The entry of the first layer to close, and all above it.
+  const first = open[keep];
+  if (first === undefined) {
     after?.();
     return;
   }
@@ -308,7 +332,7 @@ export function closeSettingsLayers(after?: () => void, keep = 0) {
     },
     { once: true },
   );
-  window.history.go(-count);
+  window.history.go(first - layers.length);
 }
 
 export function isSettingsLayerActive(layer: string) {
