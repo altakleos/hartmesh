@@ -3328,7 +3328,9 @@ export function createZhCN(product: string): Translations {
         lastToday: ({ time }) => `最后一条消息：今天 ${time}`,
         menuTitle: ({ name }) => `${name} 的机器人`,
         neverUsed: "还没有消息",
-        menu: ({ name }) => `${name} 的机器人的更多操作`,
+        open: "打开",
+        connect: "连接",
+        change: "更改设置",
       },
       short: {
         none: "未连接",
@@ -3352,6 +3354,7 @@ export function createZhCN(product: string): Translations {
         connect: "连接 Telegram",
         open: "在 Telegram 中打开",
         openChat: "打开聊天",
+        changePolicy: "更改",
         newLink: "获取新链接",
         reconnect: "重新连接",
         pasteToken: "粘贴新令牌",
@@ -3504,6 +3507,9 @@ export function createZhCN(product: string): Translations {
           `${name} 的所有者已为 ${name} 关闭 Telegram。机器人会保留，重新开启 Telegram 后即可恢复。`,
         notAllowedConnect: ({ name }) =>
           `${name} 的所有者已为 ${name} 关闭 Telegram。`,
+        ownNotAllowed: ({ name }) =>
+          `你已为 ${name} 关闭 Telegram。你的机器人会保留，重新开启 Telegram 后即可恢复使用。`,
+        ownNotAllowedConnect: ({ name }) => `你已为 ${name} 关闭 Telegram。`,
         noAccess: ({ name }) =>
           `你已失去对 ${name} 的访问权限，因此此机器人不再回复。`,
         paused: ({ name }) => `已连接。${name} 已暂停，恢复后会继续回复。`,
@@ -3676,6 +3682,8 @@ export function createZhCN(product: string): Translations {
           label: "晨间摘要",
           body: ({ time }) =>
             `每天 ${time}，有事要报告的 Synth 会静音发送一条摘要：已完成的工作和等待你处理的事项。没有内容时不会发送。`,
+          afterQuiet: ({ end }) =>
+            `每天 ${end} 静音时段结束时，有事要报告的 Synth 会静音发送一条摘要：已完成的工作和等待你处理的事项。没有内容时不会发送。`,
           at: "时间",
         },
         mute: "要让某个机器人静音，请在 Telegram 中将该聊天设为静音。",

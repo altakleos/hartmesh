@@ -29,6 +29,38 @@ def test_summary_waits_for_quiet_end_without_starting_any_work():
     assert due_date(datetime(2030, 1, 2, 10, tzinfo=UTC), preferences, ZoneInfo("UTC")) is None
 
 
+# The settings page says these times; settings-block.dom.test.tsx pins the same table.
+@pytest.mark.parametrize(
+    "start,end,summary,sent",
+    [
+        ("21:00", "07:00", "08:00", "08:00"),
+        ("21:00", "09:00", "08:00", "09:00"),
+        ("21:00", "08:00", "08:00", "08:00"),
+        ("21:00", "07:00", "21:00", "07:00"),
+        ("21:00", "07:00", "20:59", "20:59"),
+        ("21:00", "07:00", "23:30", "07:00"),
+        ("01:00", "09:00", "08:00", "09:00"),
+        ("12:00", "14:00", "13:00", "14:00"),
+        # Quiet hours still ahead on the same day hold the summary back too.
+        ("12:00", "14:00", "08:00", "14:00"),
+        ("12:00", "14:00", "15:00", "15:00"),
+    ],
+)
+def test_summary_is_sent_at_the_time_the_settings_page_names(start, end, summary, sent):
+    from app.telegram_bots.summary import due_date
+
+    def minute(clock):
+        hours, minutes = clock.split(":")
+        return int(hours) * 60 + int(minutes)
+
+    preferences = settings()
+    preferences.quiet_start_minute, preferences.quiet_end_minute, preferences.summary_minute = minute(start), minute(end), minute(summary)
+    midnight = datetime(2030, 1, 2, tzinfo=UTC)
+    due = [due_date(midnight + timedelta(minutes=at), preferences, ZoneInfo("UTC")) for at in range(1440)]
+    changes = [at for at in range(1440) if due[at] is not None and (at == 0 or due[at - 1] != due[at])]
+    assert changes == [minute(sent)]
+
+
 def work(index, *, status="open", attempt=None, creator="owner", created=None):
     return {
         "id": f"{index:032x}",

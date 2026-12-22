@@ -27,6 +27,7 @@ import { fingerprintOf } from "@/core/telegram-bots/picture";
 import { type TelegramKey, telegramText } from "@/core/telegram-bots/text";
 import { findToken } from "@/core/telegram-bots/token";
 
+import { BELOW_TITLE } from "./row-dialogs";
 import {
   holdTelegramConnect,
   markTelegramReplaced,
@@ -287,11 +288,13 @@ export function TelegramTokenDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
+      <DialogContent className={BELOW_TITLE}>
         <DialogHeader>
-          <DialogTitle>{strings.token.title({ name })}</DialogTitle>
-          <DialogDescription>{strings.token.body}</DialogDescription>
+          <DialogTitle className="line-clamp-2">
+            {strings.token.title({ name })}
+          </DialogTitle>
         </DialogHeader>
+        <DialogDescription>{strings.token.body}</DialogDescription>
         <TelegramTokenField
           disabled={checking}
           onToken={(token) => void send(token)}

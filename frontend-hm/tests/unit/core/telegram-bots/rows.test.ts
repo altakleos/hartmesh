@@ -166,6 +166,12 @@ const CASES: [number, Partial<RowInput>, string[], string[]][] = [
     ["action.open"],
   ],
   [
+    30,
+    { bot: bot({ limited_since: ago(60), delivery_degraded: true }) },
+    ["state.limited", "state.deliveryPending"],
+    ["action.open"],
+  ],
+  [
     27,
     { bot: bot({ profile_synced: false }) },
     ["state.profileStale"],
@@ -176,7 +182,7 @@ const CASES: [number, Partial<RowInput>, string[], string[]][] = [
 
 describe("rowOf", () => {
   it("each row gives its state line and buttons", () => {
-    expect(CASES).toHaveLength(20);
+    expect(CASES).toHaveLength(21);
     for (const [row, overrides, lines, buttons] of CASES) {
       const view = rowOf(input(overrides));
       expect({
@@ -454,10 +460,20 @@ describe("sectionNoticeOf", () => {
 
 describe("the rows that need attention", () => {
   it("the rows that need attention are exactly those of section 4.3", () => {
-    const rows = Array.from({ length: 30 }, (_, row) => row);
+    const rows = Array.from({ length: 31 }, (_, row) => row);
     expect(rows.filter(needsAttention)).toEqual([
       4, 6, 7, 8, 10, 11, 12, 13, 16, 17, 20, 22, 24, 26, 27,
     ]);
+  });
+
+  it.each([
+    [{ limited_since: ago(60) }, false],
+    [{ delivery_degraded: true }, false],
+    [{ delivery_failed: 1 }, true],
+    [{ delivery_failed: 1, limited_since: ago(60) }, true],
+  ])("a bot with %j needs its person: %s", (fields, wanted) => {
+    const { row } = rowOf(input({ bot: bot(fields) }));
+    expect(needsAttention(row)).toBe(wanted);
   });
 
   it("every row has a short state", () => {
@@ -466,7 +482,7 @@ describe("the rows that need attention", () => {
     for (const row of [3, 21, 23]) {
       expect(shortStateOf(row)).toBe("short.waiting");
     }
-    for (const row of [25, 28, 29]) {
+    for (const row of [25, 28, 29, 30]) {
       expect(shortStateOf(row)).toBe("short.connected");
     }
     for (const row of [4, 5, 14, 15, 18, 19, 26]) {
@@ -475,9 +491,9 @@ describe("the rows that need attention", () => {
   });
 
   it("waiting and healthy connected bots keep the set-up’s own screens", () => {
-    const rows = Array.from({ length: 30 }, (_, row) => row);
+    const rows = Array.from({ length: 31 }, (_, row) => row);
     expect(rows.filter((row) => !stopsSetup(row))).toEqual([
-      21, 22, 23, 25, 28, 29,
+      21, 22, 23, 25, 28, 29, 30,
     ]);
   });
 });

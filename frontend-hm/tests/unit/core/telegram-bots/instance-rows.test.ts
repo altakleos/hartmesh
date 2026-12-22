@@ -33,7 +33,7 @@ describe("instance Telegram rows", () => {
     (number, health, status, key, buttons) => {
       const view = row({
         bot: { ...linked(), health },
-        instance: { ...instance, status },
+        instance: { ...instance, access: "shared", status },
       });
       expect(view.row).toBe(number);
       expect(view.lines.map((l) => l.key)).toEqual([key]);

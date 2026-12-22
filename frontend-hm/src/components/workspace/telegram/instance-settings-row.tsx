@@ -69,14 +69,31 @@ export function TelegramInstanceSettingsRow({
             canRead: !!user && hasCeiling(user.permissions, "agents:read"),
           })
         : { kind: "use" };
+  const view = rowOf({
+    name: displayed.name,
+    bot: row.bot,
+    feature: telegram,
+    reader,
+    now,
+    replaced,
+    instance: current,
+    execution:
+      feature.execution === "unavailable"
+        ? { execution: "unavailable", reason: feature.reason }
+        : detail.data?.execution,
+  });
+  // Without a bot too, the owner reaches the choice that stops Connect.
+  if (!row.bot && block?.kind === "policy" && current?.access === "owner")
+    view.buttons = ["action.changePolicy"];
   return (
     <TelegramBotRow
       row={displayed}
       now={now}
       onDialog={onDialog}
       onStatus={onStatus}
+      held={block?.kind === "loading"}
       disabledBecause={
-        block ? (
+        block && block.kind !== "loading" ? (
           current ? (
             <TelegramConnectNotice block={block} instance={current} />
           ) : (
@@ -84,19 +101,7 @@ export function TelegramInstanceSettingsRow({
           )
         ) : null
       }
-      view={rowOf({
-        name: displayed.name,
-        bot: row.bot,
-        feature: telegram,
-        reader,
-        now,
-        replaced,
-        instance: current,
-        execution:
-          feature.execution === "unavailable"
-            ? { execution: "unavailable", reason: feature.reason }
-            : detail.data?.execution,
-      })}
+      view={view}
     />
   );
 }

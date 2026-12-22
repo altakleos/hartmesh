@@ -855,9 +855,21 @@ function DoneScreen({
           rows={next}
         />
         <StageAction footer={footer}>
-          <Button type="button" onClick={() => closeTelegramSetup()}>
-            {strings.setup.done.close}
-          </Button>
+          <div className="flex flex-col gap-2">
+            <Button asChild className={WRAPS}>
+              <a href={bot.url} target="_blank" rel="noopener noreferrer">
+                {strings.action.openChat}
+                <ExternalLinkIcon aria-hidden />
+              </a>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => closeTelegramSetup()}
+            >
+              {strings.setup.done.close}
+            </Button>
+          </div>
         </StageAction>
       </div>
     </section>
@@ -1087,7 +1099,7 @@ export function TelegramSetupDialog({ target }: { target: AgentTarget }) {
       >
         <DialogHeader className="min-h-11 shrink-0 justify-center border-b">
           <DialogTitle
-            className="text-base focus:outline-none"
+            className="line-clamp-2 text-base focus:outline-none"
             data-telegram-step-title={step === "done" ? "" : undefined}
             tabIndex={step === "done" ? -1 : undefined}
           >

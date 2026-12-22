@@ -1,6 +1,20 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
+
+export interface LowRowLink {
+  /** Which act it is, where another can come to stand before it. */
+  id?: string;
+  label: string;
+  /** What a screen reader hears, where it is more than the label and the subject. */
+  spoken?: string;
+  /** Opens in a tab of its own. */
+  href?: string;
+  /** Keeps its place, and does nothing yet. */
+  held?: boolean;
+  onClick?: (button: HTMLButtonElement) => void;
+  marks?: Record<`data-${string}`, string>;
+}
 
 /**
  * The inner grid aligns the tile and control with the main label and status.
@@ -18,7 +32,10 @@ export function LowRow({
   control,
   warning,
   refusal,
-}: {
+  children,
+  className,
+  ...item
+}: Omit<ComponentProps<"li">, "children"> & {
   name: ReactNode;
   picture?: ReactNode;
   mark?: ReactNode;
@@ -26,19 +43,23 @@ export function LowRow({
   /** Named after each link for a screen reader, where rows repeat a label. */
   linkSubject?: string;
   separator?: string;
-  links?: { label: string; onClick: (button: HTMLButtonElement) => void }[];
+  links?: LowRowLink[];
   control?: ReactNode;
   warning?: ReactNode;
   refusal?: ReactNode;
+  /** Stands under the row: sentences with buttons of their own. */
+  children?: ReactNode;
 }) {
   const under = picture ? "col-start-2" : "col-start-1";
   return (
     <li
+      {...item}
       className={cn(
         "border-border grid gap-x-3 border-b py-3 last:border-b-0",
         picture
           ? "grid-cols-[auto_minmax(0,1fr)_auto]"
           : "grid-cols-[minmax(0,1fr)_auto]",
+        className,
       )}
     >
       <div className="col-span-full grid grid-cols-subgrid items-center">
@@ -65,25 +86,50 @@ export function LowRow({
                     linkSubject && "-my-1.5",
                   )}
                 >
-                  {links.slice(0, 2).map((link, place) => (
-                    <button
-                      // A label can change while its button holds the focus.
-                      key={place}
-                      type="button"
-                      aria-label={
-                        linkSubject
+                  {links.slice(0, 2).map((link, place) => {
+                    const shared = {
+                      ...link.marks,
+                      "aria-label":
+                        link.spoken ??
+                        (linkSubject
                           ? link.label + separator + linkSubject
-                          : undefined
-                      }
-                      onClick={(event) => link.onClick(event.currentTarget)}
-                      className={cn(
+                          : undefined),
+                      className: cn(
                         "control-target text-xs underline underline-offset-2",
                         linkSubject && "text-primary text-left font-medium",
-                      )}
-                    >
-                      {link.label}
-                    </button>
-                  ))}
+                        link.held && "text-muted-foreground cursor-default",
+                      ),
+                    };
+                    // A label can change while its button holds the focus.
+                    const key = link.id ?? place;
+                    return link.href ? (
+                      <a
+                        key={key}
+                        {...shared}
+                        className={cn(
+                          shared.className,
+                          "inline-flex items-center",
+                        )}
+                        href={link.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {link.label}
+                      </a>
+                    ) : (
+                      <button
+                        key={key}
+                        type="button"
+                        {...shared}
+                        aria-disabled={link.held ? true : undefined}
+                        onClick={(event) => {
+                          if (!link.held) link.onClick?.(event.currentTarget);
+                        }}
+                      >
+                        {link.label}
+                      </button>
+                    );
+                  })}
                 </span>
               )}
             </div>
@@ -103,6 +149,16 @@ export function LowRow({
         >
           {refusal}
         </p>
+      )}
+      {children && (
+        <div
+          className={cn(
+            under,
+            "col-end-[-1] mt-1 min-w-0 space-y-1 text-sm [overflow-wrap:anywhere]",
+          )}
+        >
+          {children}
+        </div>
       )}
     </li>
   );

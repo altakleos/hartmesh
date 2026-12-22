@@ -39,7 +39,11 @@ import { TelegramAdminBlock } from "./admin-block";
 import { TelegramBotRow, TelegramExecutionNotice } from "./bot-row";
 import { TelegramInstanceSettingsRow } from "./instance-settings-row";
 import { TelegramRemovedNotices } from "./removed-notices";
-import { TelegramRowDialog, type TelegramRowDialogState } from "./row-dialogs";
+import {
+  TelegramRowDialog,
+  type TelegramRowDialogState,
+  WRAPS,
+} from "./row-dialogs";
 import { TelegramSettingsBlock } from "./settings-block";
 import {
   openTelegramSetup,
@@ -71,7 +75,11 @@ export function TelegramBotsSection({
   const { replaced } = useTelegramPageState();
   const [status, setStatus] = useState("");
   const statusLine = useRef<HTMLParagraphElement>(null);
-  const [focusTarget, setFocusTarget] = useState<string | null>(null);
+  /** A bot just removed, until the focus has a place again. */
+  const [removed, setRemoved] = useState<{
+    bot: string;
+    target: string | null;
+  } | null>(null);
   const [dialog, setDialog] = useState<TelegramRowDialogState | null>(null);
   const searchParams = useSearchParams();
   const data = list.data;
@@ -162,24 +170,20 @@ export function TelegramBotsSection({
   ]);
 
   useEffect(() => {
-    if (!focusTarget) return;
-    if (paused) {
-      // The row went with its bot; what is said about it stays.
-      statusLine.current?.focus({ preventScroll: true });
-      setFocusTarget(null);
+    // The question holds the focus until it closes, and the list reads later.
+    if (!removed || dialog || data?.bots.some(({ id }) => id === removed.bot))
       return;
-    }
-    const card = [
+    const row = [
       ...document.querySelectorAll<HTMLElement>("[data-telegram-target]"),
-    ].find((element) => element.dataset.telegramTarget === focusTarget);
-    const connect = card?.querySelector<HTMLButtonElement>(
-      "[data-telegram-connect]",
-    );
-    if (connect) {
-      connect.focus();
-      setFocusTarget(null);
-    }
-  }, [focusTarget, data, paused]);
+    ].find((element) => element.dataset.telegramTarget === removed.target);
+    // The row can go with its bot; what is said about it stays.
+    (
+      row?.querySelector<HTMLElement>("[data-telegram-connect]") ??
+      row ??
+      statusLine.current
+    )?.focus({ preventScroll: true });
+    setRemoved(null);
+  }, [removed, data, dialog]);
 
   // The list is read again by itself, so it learns of the switch first.
   const switchedOn = data?.switched_on;
@@ -294,14 +298,17 @@ export function TelegramBotsSection({
           </Button>
         </div>
       ) : (
-        <ul className="space-y-3">
+        <ul>
           {rows.map((row) =>
             row.target?.kind === "agent" ? (
               <Fragment key={telegramTargetOf(row.target)}>
                 {row === firstInstance &&
                 discovery.feature.known &&
                 discovery.feature.execution === "unavailable" ? (
-                  <li data-testid="telegram-instance-notice">
+                  <li
+                    data-testid="telegram-instance-notice"
+                    className="border-border border-b py-3"
+                  >
                     <TelegramExecutionNotice
                       reason={discovery.feature.reason}
                     />
@@ -374,6 +381,7 @@ export function TelegramBotsSection({
             type="button"
             size="sm"
             variant="outline"
+            className={WRAPS}
             onClick={() => setDialog({ kind: "lost", count: bots.length })}
           >
             {strings.lost.button}
@@ -401,10 +409,11 @@ export function TelegramBotsSection({
           onSuccess={(message, bot) => {
             setStatus(message);
             if (dialog.kind === "remove" && bot) {
-              const row = rows.find(
-                (candidate) => candidate.bot?.id === bot.id,
-              );
-              if (row?.target) setFocusTarget(telegramTargetOf(row.target));
+              const target = rows.find((row) => row.bot?.id === bot.id)?.target;
+              setRemoved({
+                bot: bot.id,
+                target: target ? telegramTargetOf(target) : null,
+              });
             }
           }}
           onPasteToken={(bot: Bot, name: string) =>

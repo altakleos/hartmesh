@@ -37,6 +37,16 @@ export type TelegramRowDialogState =
     }
   | { kind: "lost"; count: number };
 
+/**
+ * The title, two lines at most, and the last buttons stay in view: whatever
+ * gets the focus stops between them, also where the text is large.
+ */
+export const BELOW_TITLE =
+  "scroll-pt-24! scroll-pb-20! [overflow-wrap:anywhere]";
+/** A button holds its words on one line, and large text or a name can need more. */
+export const WRAPS =
+  "h-auto min-h-[var(--control-target-size)] max-w-full py-1 whitespace-normal";
+
 /** A destructive one is an alert: no way out by a stray press beside it. */
 function Confirm({
   title,
@@ -76,11 +86,12 @@ function Confirm({
               onInteractOutside: (event: Event) => event.preventDefault(),
             }
           : {})}
+        className={BELOW_TITLE}
       >
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{body}</DialogDescription>
+          <DialogTitle className="line-clamp-2">{title}</DialogTitle>
         </DialogHeader>
+        <DialogDescription>{body}</DialogDescription>
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onClose}>
             {t.common.cancel}
@@ -89,6 +100,7 @@ function Confirm({
           <Button
             type="button"
             variant={destructive ? "destructive" : "default"}
+            className={WRAPS}
             disabled={busy}
             onClick={() => void confirm()}
           >
@@ -194,6 +206,7 @@ export function TelegramRowDialog({
             <Button
               type="button"
               variant="outline"
+              className={WRAPS}
               onClick={() => onPasteToken(bot, name)}
             >
               {strings.action.pasteToken}
