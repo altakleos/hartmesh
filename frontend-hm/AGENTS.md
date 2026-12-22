@@ -449,11 +449,11 @@ before still opens and continues. Undo sends the exact receipt and created IDs. 
 turns by verified thread seed IDs. Bind continued upload paths to account, thread and confirmed
 answerer. Retry the same transport request. A new answerer needs a new click.
 
-Pop the active workspace dialog on successful navigation. Settings tracks URL
-and export histories separately; leave it for a page with `leaveSettingsThen`. Connections shares plain service tiles across
+Pop the active dialog on successful navigation. Settings keeps URL
+and export histories apart; leave via `leaveSettingsThen`. Connections shares plain service tiles across
 catalogue rows. Legacy providerKeys links open settings/ai-models for admins.
 Use settings/low-row.tsx for switches with inline errors and grouped links.
-Text lives in core/i18n/locales/ai-models-{en,zh}.ts. Scroll forms between fixed dialog headers and footers.
+Text: core/i18n/locales/ai-models-{en,zh}.ts. Scroll forms between fixed dialog headers and footers.
 Key actions use the displayed version. Match model choices by company source
 and model ID. Keep replacements in component state until the stream ends or
 the administrator leaves. Never cache drafts in query data or history.
