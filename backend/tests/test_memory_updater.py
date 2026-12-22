@@ -1739,6 +1739,8 @@ class TestUserIdForwarding:
         from deerflow.config.tracing_config import reset_tracing_config
 
         reset_tracing_config()
+        tracer = object()
+        monkeypatch.setattr("deerflow.tracing.build_tracing_callbacks", lambda: [tracer])
         valid_json = '{"user": {}, "history": {}, "newFacts": [], "factsToRemove": []}'
         model = self._make_mock_model(valid_json)
         config = _memory_config()
@@ -1775,6 +1777,16 @@ class TestUserIdForwarding:
         assert metadata["langfuse_session_id"] == "thread-memory"
         assert metadata["langfuse_user_id"] == "user-42"
         assert metadata["langfuse_trace_name"] == "memory_agent"
+        assert invoke_config["callbacks"] == [tracer]
+
+    def test_host_default_model_gets_no_second_tracer(self, monkeypatch):
+        """The host's default model (no model of the backend's own) carries its tracing callbacks already."""
+        monkeypatch.setattr("deerflow.tracing.build_tracing_callbacks", lambda: [object()])
+        invoke_config: dict = {}
+
+        LangfuseMemoryCallbacks().on_memory_llm_call(invoke_config, thread_id="t", user_id="u", trace_id=None, model_name=None)
+
+        assert "callbacks" not in invoke_config
 
 
 class TestSyncUpdateBindsTraceContextVar:

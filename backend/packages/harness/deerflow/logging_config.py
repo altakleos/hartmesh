@@ -212,9 +212,9 @@ def _url_pass_consumes_slot(slot: str) -> bool:
 # ``\b`` never fired at all, since the escape's literal ``n`` leaves no word
 # boundary before ``Location``). So this pass splits the dump on its logical
 # breaks and anchors one field per segment: every credential-bearing name
-# collapses, the names stay for operator legibility, a non-sensitive field keeps
-# its value, and a header-looking line in any other log is untouched, because
-# the pass runs only on text carrying urllib3's own literals. ``location`` is in
+# collapses, the names stay for operator legibility, and a non-sensitive field
+# keeps its value. The pass runs only on text carrying urllib3's own literals;
+# _redact_credential_header_values reads every other text. ``location`` is in
 # the list because that field value is the same origin-form signed target the
 # Redirecting and retry passes collapse. The anchor is applied past a segment's
 # obs-fold marker (see _OBS_FOLD_RE) rather than written into the pattern,
@@ -274,6 +274,114 @@ def _redact_credential_headers(message: str) -> str:
     return "".join(parts)
 
 
+# An error's repr can quote its request's headers: aiohttp's response errors
+# carry the ``RequestInfo``, and with it the key a model provider's client sent
+# (``'x-goog-api-key': '...'``). This pass blanks the value of a credential
+# header in any text, in these spellings: a quoted value after ``:`` or ``=``
+# (a mapping's repr, JSON, bytes, a keyword), a list of quoted values, a pair
+# ``('name', 'value')``, and a plain ``Name: value``. A quote may carry the
+# backslashes of a repr inside a repr.
+_CREDENTIAL_HEADER_RE = re.compile(
+    r"(?:(?<![\w-])|(?<=\\[nrt]))"
+    r"(?:(?P<set_cookie>set-cookie2?)|(?P<cookie>cookie)|(?P<location>location)"
+    r"|(?P<auth>(?:proxy-)?authorization|(?:www|proxy)-authenticate|(?:proxy-)?authentication-info)"
+    r"|(?P<key>x-(?:[a-z0-9]{1,24}-){0,4}token|(?:[a-z0-9]{1,24}-){0,4}api-key))(?![\w-])",
+    re.IGNORECASE,
+)
+_HEADER_SEPARATOR_RE = re.compile(r"(?P<quote>\\*['\"])?[ \t]*(?P<sep>[:=,])[ \t]*")
+_PAIR_OPENING_RE = re.compile(r"[(\[][bBuU]?\\*['\"]$")
+_PAIR_CLOSING_RE = re.compile(r"\\*['\"]\s*[)\]]")
+_VALUE_OPENING_RE = re.compile(r"[bBuU]?(?P<escape>\\*)(?P<quote>['\"])")
+_VALUE_STOPS = {quote: re.compile(rf"[{quote}\n]") for quote in "'\""}
+_LIST_COMMA_RE = re.compile(r"\s*,\s*")
+
+# A plain value has no closing mark, so only what looks like a credential is
+# blanked: not a single ordinary word, nor a number of up to three digits
+# (``authorization: denied``, ``cookie: str``).
+_ORDINARY_WORD = r"(?:[A-Za-z]?[a-z]{0,14}|[A-Z]{1,15}|[0-9]{1,3})(?:[.,;:!?]*(?:[\s)\]\[('\"\\]|$))"
+_ORDINARY_WORD_RE = re.compile(_ORDINARY_WORD)
+_PLAIN_TOKEN = rf"(?!{_ORDINARY_WORD})[A-Za-z0-9+/_][^\s,;'\"\\<>(){{}}\[\]]*"
+_QUOTED_PARAMETER = r"\\{0,3}\"[^\"\r\n\\]*\\{0,3}\""
+_PARAMETER = rf"[\w-]{{1,40}}=(?:{_QUOTED_PARAMETER}|[^\s,;'\"\\]+)"
+_AUTH_SCHEME = r"(?i:bearer|basic|digest|token|negotiate|ntlm|key|apikey|api-key|oauth|dpop|hawk|signature|googlelogin|aws4-hmac-sha256)[ \t]+"
+_COOKIE_PAIR = r"[^\s=;,'\"\\]{1,128}=(?:\"[^\"\r\n\\]*\"|(?:[^\s;,'\"\\]|,(?=\S))*)"
+_COOKIE_ATTRIBUTE = rf"(?:(?i:expires)=[A-Za-z]{{3,9}},?[ \t][\w \t:-]{{0,30}}?GMT|{_COOKIE_PAIR}|(?i:secure|httponly|partitioned)\b)"
+_PLAIN_VALUE_RES = {
+    "auth": re.compile(rf"(?:{_AUTH_SCHEME})?(?:{_PARAMETER}(?:[ \t]*,[ \t]*{_PARAMETER})*|(?:\\{{0,3}}['\"])?{_PLAIN_TOKEN})"),
+    "key": re.compile(_PLAIN_TOKEN),
+    "cookie": re.compile(rf"{_COOKIE_PAIR}(?:;[ \t]*{_COOKIE_ATTRIBUTE})*|{_PLAIN_TOKEN}"),
+    # Several are joined with commas.
+    "set_cookie": re.compile(rf"{_COOKIE_PAIR}(?:[;,][ \t]*{_COOKIE_ATTRIBUTE})*|{_PLAIN_TOKEN}"),
+    # Only a relative address with a query: an absolute one is the address pass's.
+    "location": re.compile(r"(?![A-Za-z][A-Za-z0-9+.-]{0,30}://)[^\s'\"\\?]{0,2048}\?[^\s'\"\\]+"),
+}
+
+
+def _quoted_value_end(text: str, start: int, escape: int, quote: str) -> int:
+    """Where the quoted value from *start* ends: at its closing quote, or, cut off, at the line's end."""
+    for stop in _VALUE_STOPS[quote].finditer(text, start):
+        at = stop.start()
+        if stop.group() == "\n":
+            return at
+        run = at
+        while run > start and text[run - 1] == "\\":
+            run -= 1
+        backslashes = at - run
+        if escape and backslashes <= escape:
+            return run
+        if not escape and backslashes % 2 == 0:
+            return at
+    return len(text)
+
+
+def _blank_quoted_values(text: str, name: re.Match[str], separator: re.Match[str]) -> list[tuple[int, int]]:
+    """The spans to blank after a header's *name*, when its value is quoted or a list of quoted values."""
+    pair = separator.group("sep") == ","
+    if pair and not (separator.group("quote") and _PAIR_OPENING_RE.search(text, max(0, name.start() - 12), name.start())):
+        return []
+    at = separator.end()
+    listed = not pair and text[at : at + 1] in ("[", "(")
+    if listed:
+        at += 1
+    spans: list[tuple[int, int]] = []
+    while opening := _VALUE_OPENING_RE.match(text, at):
+        escape = len(opening.group("escape"))
+        start = opening.end()
+        end = _quoted_value_end(text, start, escape, opening.group("quote"))
+        value = text[start:end]
+        if pair and (_CREDENTIAL_HEADER_RE.fullmatch(value) or not (end == len(text) or text[end] == "\n" or _PAIR_CLOSING_RE.match(text, end))):
+            break  # a list of names
+        if name.lastgroup == "location" and ("://" in value or not (value.startswith("/") or "?" in value)):
+            break  # no address, or one for the address pass
+        if not separator.group("quote") and _ORDINARY_WORD_RE.fullmatch(value):
+            break
+        if value:
+            spans.append((start, end))
+        comma = _LIST_COMMA_RE.match(text, end + escape + 1) if listed else None
+        if comma is None:
+            break
+        at = comma.end()
+    return spans
+
+
+def _redact_credential_header_values(text: str) -> str:
+    parts: list[str] = []
+    last = at = 0
+    while name := _CREDENTIAL_HEADER_RE.search(text, at):
+        at = name.end()
+        separator = _HEADER_SEPARATOR_RE.match(text, at)
+        if separator is None:
+            continue
+        spans = _blank_quoted_values(text, name, separator)
+        if not spans and not separator.group("quote") and separator.group("sep") in (":=" if name.lastgroup == "key" else ":"):
+            plain = _PLAIN_VALUE_RES[name.lastgroup].match(text, separator.end())
+            spans = [plain.span()] if plain else []
+        for start, end in spans:
+            parts += (text[last:start], "<redacted>")
+            last = at = end
+    return "".join(parts) + text[last:]
+
+
 # The two scheme-bearing patterns start with a character class, so re.sub
 # retries the match at every position of a long token — a letter run with no
 # ``://`` makes each attempt walk to the end of the run, which is quadratic
@@ -331,6 +439,9 @@ def _redact_scheme_bearing(pattern: re.Pattern[str], rewrite, message: str) -> s
 
 class UrlRedactionFilter(logging.Filter):
     """Redact URLs in httpx/urllib3 request log records down to scheme + host.
+
+    The values of credential headers are blanked in any record
+    (see _redact_credential_header_values).
 
     Path, query, fragment, and any userinfo credentials in the authority are
     replaced; the host (and port) stay for operator debuggability. urllib3
@@ -404,6 +515,7 @@ class UrlRedactionFilter(logging.Filter):
             # marker branch covers the exception text, whose last line repeats
             # that block outside the warning's prefix.
             redacted = _redact_credential_headers(redacted)
+        redacted = _redact_credential_header_values(redacted)
         redacted = _redact_scheme_bearing(_URLLIB3_REQUEST_LINE_RE, _redact_request_line, redacted)
         redacted = _redact_increment_retry(redacted)
         redacted = _URLLIB3_RETRY_TARGET_RE.sub(_redact_retry_target, redacted)
@@ -457,7 +569,7 @@ def _unformatted_message(record: logging.LogRecord) -> str:
 
 
 def redact_urls(text: str) -> str:
-    """Cut every address in ``text`` down to scheme and host. Never raises."""
+    """Cut every address in ``text`` down to scheme and host, and blank credential headers' values. Never raises."""
     try:
         return UrlRedactionFilter()._redact_message(text)
     except Exception:

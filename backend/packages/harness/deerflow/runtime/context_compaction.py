@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from types import SimpleNamespace
+from typing import Any
 
 from langgraph.types import Overwrite
 
@@ -15,6 +17,7 @@ from deerflow.config.agents_config import validate_agent_name
 from deerflow.config.app_config import AppConfig, get_app_config
 from deerflow.runtime.checkpoint_state import CheckpointStateAccessor
 from deerflow.runtime.context_keys import CHECKPOINT_AGENT_NAME_METADATA_KEY, DEFAULT_AGENT_NAME_METADATA_VALUE
+from deerflow.tracing import build_langfuse_trace_metadata
 from deerflow.utils.assembly_io import run_assembly
 from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL, imported_history_source
 
@@ -82,12 +85,15 @@ def _create_compaction_middleware(
     keep: tuple[str, int | float] | None,
     run_model_name: str | None = None,
     skip_memory_flush: bool = False,
+    trace_metadata: Mapping[str, Any] | None = None,
 ) -> DeerFlowSummarizationMiddleware:
     middleware = create_summarization_middleware(
         app_config=app_config,
         keep=keep,
         run_model_name=run_model_name,
         skip_memory_flush=skip_memory_flush,
+        # No graph runs here for the summary calls to inherit tracing from.
+        trace_metadata=trace_metadata or {},
     )
     if middleware is None:
         raise ContextCompactionDisabled("Context compaction is disabled.")
@@ -215,6 +221,13 @@ async def compact_thread_context(
         keep=keep,
         run_model_name=run_model_name,
         skip_memory_flush=not (memory_enabled and memory_flush),
+        trace_metadata=build_langfuse_trace_metadata(
+            thread_id=thread_id,
+            user_id=user_id,
+            assistant_id="context_compaction",
+            model_name=run_model_name,
+            environment=os.environ.get("DEER_FLOW_ENV") or os.environ.get("ENVIRONMENT"),
+        ),
     )
 
     channel_values = snapshot.values or {}

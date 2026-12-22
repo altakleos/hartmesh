@@ -200,6 +200,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         anchor_model_name: str | None = _UNSET,  # type: ignore[assignment]
         prebuilt_models: Mapping[str | None, Any | None] | None = None,
         extensions=None,
+        trace_metadata: Mapping[str, Any] | None = None,
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
@@ -227,6 +228,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         # broken (expired key, quota, outage) the run's own working model can still
         # compact.
         self._app_config = app_config
+        self._trace_metadata = trace_metadata
         self._configured_summary_model_name = configured_model_name
         self._run_model_name = run_model_name
         # The summary LLM call runs inside a LangGraph middleware hook, so its token
@@ -347,9 +349,9 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
                 name=name,
                 thinking_enabled=_summary_model_thinking_enabled(name, self._app_config),
                 app_config=self._app_config,
-                attach_tracing=False,
+                attach_tracing=self._trace_metadata is not None,
             )
-            return self._tag_nostream(model.with_config(tags=["middleware:summarize"]))
+            return self._tag_nostream(_bind_summary_config(model, self._trace_metadata))
         except Exception:
             logger.exception("Failed to build summary model %r; trying the next candidate", name)
             return None
@@ -1283,7 +1285,11 @@ def _summary_model_thinking_enabled(name: str | None, app_config: Any) -> bool:
     return model_config is not None and resolve_reasoning_contract(model_config).thinking_required
 
 
-def _build_summary_model(candidate_names: list[str | None], app_config: Any) -> tuple[Any | None, str | None]:
+def _bind_summary_config(model: Any, trace_metadata: Mapping[str, Any] | None) -> Any:
+    return model.with_config(tags=["middleware:summarize"], **({"metadata": dict(trace_metadata)} if trace_metadata else {}))
+
+
+def _build_summary_model(candidate_names: list[str | None], app_config: Any, trace_metadata: Mapping[str, Any] | None = None) -> tuple[Any | None, str | None]:
     """Build the first constructible summarization model candidate (guarded).
 
     The returned model is tagged for RunJournal attribution but *not* TAG_NOSTREAM (the
@@ -1303,12 +1309,12 @@ def _build_summary_model(candidate_names: list[str | None], app_config: Any) -> 
                 name=name,
                 thinking_enabled=_summary_model_thinking_enabled(name, app_config),
                 app_config=app_config,
-                attach_tracing=False,
+                attach_tracing=trace_metadata is not None,
             )
         except Exception:
             logger.exception("Failed to build summarization model %r; trying the next candidate", name)
             continue
-        return model.with_config(tags=["middleware:summarize"]), name
+        return _bind_summary_config(model, trace_metadata), name
     return None, None
 
 
@@ -1387,6 +1393,7 @@ def create_summarization_middleware(
     archive_task_history: bool = True,
     run_model_name: str | None = None,
     extensions=None,
+    trace_metadata: Mapping[str, Any] | None = None,
 ) -> DeerFlowSummarizationMiddleware | None:
     """Create the configured summarization middleware.
 
@@ -1412,6 +1419,10 @@ def create_summarization_middleware(
     turns) are not written into the PARENT thread's durable memory — the hook
     is keyed by ``thread_id`` and subagents share the parent's ``thread_id``
     (#3875 Phase 3 review).
+
+    ``trace_metadata``, even empty, says that no graph around the summary calls
+    traces them (manual compaction): the models then carry the tracing callbacks
+    themselves, and this metadata.
     """
     resolved_app_config = app_config or get_app_config()
     config = resolved_app_config.summarization
@@ -1437,6 +1448,7 @@ def create_summarization_middleware(
     anchor_model, anchor_name = _build_summary_model(
         [profile_name, default_name, None],
         resolved_app_config,
+        trace_metadata,
     )
     if anchor_model is None:
         logger.warning("Summarization is enabled but no run-profile model could be constructed; compaction is unavailable for this build")
@@ -1451,7 +1463,7 @@ def create_summarization_middleware(
     # not recover until a new middleware instance is built.
     prebuilt_models: dict[str | None, Any | None] = {}
     if configured_name is not None and configured_name != anchor_name:
-        summary_model, _ = _build_summary_model([configured_name], resolved_app_config)
+        summary_model, _ = _build_summary_model([configured_name], resolved_app_config, trace_metadata)
         prebuilt_models[configured_name] = summary_model
 
     # LangChain's SummarizationMiddleware raises ValueError at construction when a
@@ -1500,4 +1512,5 @@ def create_summarization_middleware(
         anchor_model_name=anchor_name,
         prebuilt_models=prebuilt_models,
         extensions=extensions,
+        trace_metadata=trace_metadata,
     )

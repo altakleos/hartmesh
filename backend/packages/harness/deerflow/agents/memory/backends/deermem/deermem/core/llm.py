@@ -48,12 +48,17 @@ def build_llm(model_config: DeerMemModelConfig | None) -> Any:
         kwargs["base_url"] = model_config.base_url
     if model_config.temperature is not None:
         kwargs["temperature"] = model_config.temperature
+    kwargs["model"] = model_config.model
+    kwargs["model_provider"] = model_config.provider or "openai"
     try:
-        return init_chat_model(
-            model=model_config.model,
-            model_provider=model_config.provider or "openai",
-            **kwargs,
-        )
+        llm = init_chat_model(**kwargs)
+        if "base_url" in kwargs and "api_base" in getattr(type(llm), "model_fields", {}):
+            # A class with an ``api_base`` field of its own (ChatDeepSeek) sends
+            # there and ignores ``base_url``: unset, that is the provider's
+            # default address, not the configured one.
+            kwargs["api_base"] = kwargs.pop("base_url")
+            llm = init_chat_model(**kwargs)
+        return llm
     except Exception as e:  # noqa: BLE001 - degrade like _host_default_llm (don't crash startup)
         logger.warning(
             "build_llm failed for model=%r (provider=%r): %s; memory extraction disabled (non-LLM ops still work; an update will raise).",

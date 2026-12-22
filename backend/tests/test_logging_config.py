@@ -1213,13 +1213,8 @@ def test_url_redaction_filter_anchors_every_repr_form_of_the_payload() -> None:
             assert kept_field in formatted, formatted
 
 
-def test_url_redaction_filter_leaves_header_looking_text_outside_the_dump_alone() -> None:
-    """The dump pass is gated on urllib3's own literal, not on header syntax.
-
-    A ``Set-Cookie:`` shaped line in some other component's log is that
-    component's data, and rewriting it here would silently widen a URL
-    redactor into a general PII filter.
-    """
+def test_url_redaction_filter_blanks_only_credential_headers_outside_the_dump() -> None:
+    """Outside urllib3's dump a credential header's value goes; any other header-looking text stays."""
     from deerflow.logging_config import UrlRedactionFilter
 
     record = logging.LogRecord(
@@ -1227,13 +1222,13 @@ def test_url_redaction_filter_leaves_header_looking_text_outside_the_dump_alone(
         logging.INFO,
         __file__,
         1,
-        "parsed upstream reply: Set-Cookie: session=OtherCookieSecret",
+        "parsed upstream reply: X-Request-Id: req-12 Set-Cookie: session=OtherCookieSecret done",
         (),
         None,
     )
 
     assert UrlRedactionFilter().filter(record) is True
-    assert "OtherCookieSecret" in record.getMessage()
+    assert record.getMessage() == "parsed upstream reply: X-Request-Id: req-12 Set-Cookie: <redacted> done"
 
 
 def test_url_redaction_filter_redirecting_covers_all_relative_ref_forms() -> None:
