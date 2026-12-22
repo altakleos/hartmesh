@@ -18,6 +18,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import sessionmaker
 
 from app.connections.cipher import connections_cipher
+from app.connections.sign_in_service import SignInServiceSettings, sign_in_service_report
 from app.connections.store import ConnectionRefusal, ConnectionStore, unavailable
 from app.gateway.provider_keys.cipher import WrappingKeyInvalid
 from deerflow.config.channel_catalog import SHARED, installed, load_channels
@@ -110,7 +111,9 @@ class ConnectionService:
         channel_verification=False,
         fallback_apps=frozenset(),
         model_verification=False,
+        sign_in_settings=SignInServiceSettings(),
     ):
+        self.sign_in_settings = sign_in_settings
         self.tenant_path = tenant_path
         self.catalog = store.catalog
         self.themes = load_themes(self.catalog.report.source)
@@ -379,7 +382,11 @@ class ConnectionService:
         return {"services": result, "pack": self._pack_identity(self.catalog)}
 
     def status(self):
-        return {**self._status(self._snapshot(operator=True)), "pack": self._pack_identity(self.catalog)}
+        return {**self._status(self._snapshot(operator=True)), "pack": self._pack_identity(self.catalog), **self._sign_in_service(self.catalog)}
+
+    def _sign_in_service(self, catalogue):
+        report = sign_in_service_report(catalogue, self.sign_in_settings)
+        return {"sign_in_service": report} if report else {}
 
     def _status(self, snap):
         switch_counts = dict.fromkeys(("on", "off", "being_set_up", "unreadable", "refused"), 0)
@@ -641,6 +648,7 @@ class ConnectionService:
         names = self.read_extensions().get("mcpServers", {})
         return {
             **self._pack_identity(catalogue),
+            **self._sign_in_service(catalogue),
             "offered": [{"id": entry.id, "verified": entry.verified} for entry in sorted(catalogue.entries(), key=lambda item: item.id)],
             "awaiting": sorted(entry.id for entry in catalogue.valid_entries() if not entry.verified),
             "left_out": [{"file": file, "field": field} for file, field in report.left_out],
@@ -681,6 +689,8 @@ class ConnectionService:
         logger.info("connections: %s", pack_summary(self.catalog))
         for problem in self.catalog.report.problems:
             logger.warning("connections: %s", problem)
+        for line in self._sign_in_service(self.catalog).get("sign_in_service", {}).get("lines", ()):
+            logger.info("connections: %s", line)
         logger.info("connections: %s", self.themes.summary())
         for line in self.themes.problems:
             logger.warning("connections: %s", line)
@@ -793,4 +803,5 @@ def build_service(config, *, environ=None, sessions=None, catalog=None, read_ext
         fallback_apps=getattr(getattr(config, "channel_connections", None), "_fallback_apps", frozenset()),
         channel_verification=getattr(getattr(config, "product_pack", None), "channel_verification", False) is True,
         model_verification=getattr(getattr(config, "product_pack", None), "model_verification", False) is True,
+        sign_in_settings=SignInServiceSettings.from_environ(env),
     )

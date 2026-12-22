@@ -12,6 +12,7 @@ from collections import defaultdict
 from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
@@ -32,6 +33,7 @@ from deerflow.mcp.service_catalog import (
     ServicePicture,
     SetupGuide,
     SetupStep,
+    SharedApp,
 )
 
 SERVICE_GLYPHS = frozenset("mail calendar contacts document checklist board palette card megaphone chat folder table chart phone cart code".split())
@@ -55,7 +57,9 @@ _PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}(?:\.[A-Za-z_][A-Za-z0-9_]{0,63}
 _REASON = re.compile(r"[A-Z0-9_]{1,64}")
 _COUNT_VALUES = frozenset({"n", "vendor"})
 _VENDOR_VALUE = frozenset({"vendor"})
-_CLIENT_FIELDS = {"client_key", "vendor", "guide", "disconnect_note", "blocked", "approvals_address"}
+_CLIENT_FIELDS = {"client_key", "vendor", "guide", "disconnect_note", "blocked", "approvals_address", "shared"}
+_CLAIM = re.compile(r"[!-~]{1,200}")
+_NO_APP = "the provider's app is not offered"
 
 
 def _sentence(value, field, allowed):
@@ -196,6 +200,7 @@ class _PackReader:
         self.categories = {}
         self.clients = {}
         self.pictures = {}
+        self.sign_in_address = None
 
     def problem(self, file, field, rule, effect=None):
         prefix = ": ".join(part for part in ("product pack", file, field) if part)
@@ -293,8 +298,31 @@ class _PackReader:
         if "revision" in doc and (not isinstance(revision, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", revision)):
             self.problem("pack.json", "revision", "not a revision label", "the revision is unset")
             revision = None
-        self.unknown("pack.json", "", len(doc.keys() - {"format", "revision"}))
+        self.unknown("pack.json", "", len(doc.keys() - {"format", "revision", "sign_in_service"}))
+        if "sign_in_service" in doc:
+            self.read_sign_in_service(doc["sign_in_service"])
         return revision
+
+    def read_sign_in_service(self, raw):
+        """The address is an origin: a client's own addresses are made by adding to it."""
+        try:
+            if not isinstance(raw, dict):
+                raise _Problem("not a JSON object", "sign_in_service")
+            address = raw.get("address")
+            try:
+                if not isinstance(address, str) or len(address) > 200:
+                    raise ValueError
+                ServiceEntry.fixed_https_address(address, _LinkField())
+                parts = urlsplit(address)
+                if address != f"https://{parts.hostname}" + (f":{parts.port}" if parts.port else ""):
+                    raise ValueError
+            except ValueError:
+                raise _Problem("not an HTTPS address without a path", "sign_in_service.address") from None
+        except _Problem as exc:
+            self.problem("pack.json", exc.field, exc.rule, "no app of the provider is offered")
+            return
+        self.unknown("pack.json", "sign_in_service", len(raw.keys() - {"address"}))
+        self.sign_in_address = address
 
     def read_index(self):
         doc = self.read_json(_INDEX)
@@ -538,10 +566,38 @@ class _PackReader:
             disconnect = self.disconnect_notes(file, raw.get("disconnect_note", {}))
             blocked = self.read_blocked(file, raw["blocked"]) if "blocked" in raw else None
             approvals = self.read_approvals_address(file, raw["approvals_address"]) if "approvals_address" in raw else None
-            self.clients[key] = ServiceClientDisplay(vendor=vendor, guide=guide, disconnect_note=disconnect, blocked=blocked, approvals_address=approvals)
+            shared = self.read_shared(file, raw["shared"], [entry for entry in entries if entry.client_key == key]) if "shared" in raw else None
+            self.clients[key] = ServiceClientDisplay(vendor=vendor, guide=guide, disconnect_note=disconnect, blocked=blocked, approvals_address=approvals, shared=shared)
         for key, kind in clients.items():
             if kind == "provided" and key not in files:
                 self.problem(f"connections/clients/{key}.json", "guide", "missing for a client set up by hand")
+
+    def read_shared(self, file, raw, entries):
+        """One mistake drops the provider's app. The services and the company's own app stay."""
+        try:
+            if entries[0].client != "provided":
+                raise _Problem("given for a client that is not set up by hand", "shared")
+            if not isinstance(raw, dict):
+                raise _Problem("not a JSON object", "shared")
+            verified = raw.get("verified")
+            try:
+                if verified is not None and (not isinstance(verified, str) or not ServiceEntry.verified_day(verified)):
+                    raise ValueError
+            except ValueError:
+                raise _Problem("not a calendar date", "shared.verified") from None
+            trouble, ignored = _localized(raw["trouble"], 600, "shared.trouble", allowed=_GUIDE_VALUES, bold=True) if "trouble" in raw else (None, 0)
+            claim = raw.get("work_account_claim")
+            if "work_account_claim" in raw:
+                if not isinstance(claim, str) or not _CLAIM.fullmatch(claim):
+                    raise _Problem("not the name of a claim", "shared.work_account_claim")
+                # Without an id_token every account looks private and nobody could connect.
+                if any("openid" not in entry.scopes for entry in entries):
+                    raise _Problem("needs the scope openid in every service of the client", "shared.work_account_claim")
+        except _Problem as exc:
+            self.problem(file, exc.field, exc.rule, _NO_APP)
+            return None
+        self.unknown(file, "shared", ignored + len(raw.keys() - SharedApp.model_fields.keys()))
+        return SharedApp(verified=verified, trouble=trouble, work_account_claim=claim)
 
     def read_blocked(self, file, raw):
         try:
@@ -666,6 +722,7 @@ class _PackReader:
         catalogue = ServiceCatalog(entries, tuple(Path(file).stem for file, _ in self.left_out), verification=self.verification)
         catalogue.categories = tuple(self.categories.values())
         catalogue._clients = self.clients
+        catalogue.sign_in_address = self.sign_in_address
         catalogue._pictures = {entry.id: self.pictures[entry.display.picture] for entry in catalogue.entries() if entry.display.picture}
         digest = hashlib.sha256()
         for name, hashed in sorted(self.hashes.items()):
@@ -675,6 +732,7 @@ class _PackReader:
 
     def empty_catalogue(self, state, revision):
         catalogue = ServiceCatalog([], (), verification=self.verification)
+        catalogue.sign_in_address = self.sign_in_address
         catalogue.report = PackReport(str(self.root), state, revision, problems=self.problem_lines())
         return catalogue
 

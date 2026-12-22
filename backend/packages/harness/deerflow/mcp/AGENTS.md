@@ -1,6 +1,6 @@
 ### MCP System (`packages/harness/deerflow/mcp/`)
 
-The Gateway snapshots `connections/` at startup. `pack.json` only labels the revision. Readers use the snapshot. The renderer and the local `cn` command independently
+The Gateway snapshots `connections/` at startup. `pack.json` has revision and sign-in service. Readers use the snapshot. The renderer and the local `cn` command independently
 inspect the files in their own processes. Keep connection fields strict and
 display failures local. A missing or unreadable pack supplies an empty catalogue. Picture requests use a
 snapshot lookup by service ID.
