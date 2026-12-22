@@ -30,8 +30,10 @@ rs.mock("next/navigation", () => ({
   },
 }));
 
+import { openChatApp } from "@/components/workspace/settings/settings-dialog-store";
 import { fetch } from "@/core/api/fetcher";
 import type { ChannelProvider } from "@/core/channels/types";
+import { enUS } from "@/core/i18n/locales/en-US";
 import type { AdminSummary } from "@/core/telegram-bots/api";
 
 import {
@@ -891,6 +893,22 @@ describe("an app that has not signed in yet", () => {
     expect(row("Slack").textContent).toContain("Not running");
   });
 
+  it("is no fault on the app's own page until its time is over", async () => {
+    await start();
+    act(() => openChatApp("slack"));
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
+        "Slack",
+      ),
+    );
+    expect(text()).not.toContain("not working");
+    expect(
+      screen.getAllByRole("status").map((line) => line.textContent),
+    ).toContain(enUS.common.loading);
+    await pass(17_000);
+    expect(text()).toContain("Slack is not working at the moment.");
+  });
+
   it("does not warn while the accounts are still being read", async () => {
     slowly((key) => (key === "GET /api/channels/connections" ? 400 : 0));
     place.answers["PUT /api/channels/slack/switch"] = () => {
@@ -1110,4 +1128,108 @@ it("lists nobody's account in the company's pages", async () => {
   openChannels("company");
   await waitFor(() => expect(row("Slack")).toBeTruthy());
   expect(text()).not.toContain("Robin Vale");
+});
+
+it("drops a refusal once the switch has moved", async () => {
+  place.apps = [app()];
+  place.answers["PUT /api/channels/slack/switch"] = () =>
+    new Response("{}", { status: 500 });
+  openChannels("company");
+  await waitFor(() => expect(row("Slack")).toBeTruthy());
+  fireEvent.click(flipOf("Slack"));
+  fireEvent.click(
+    within(question()).getByRole("button", { name: "Switch off" }),
+  );
+  await screen.findByRole("alert");
+  // Another administrator switches it off.
+  Object.assign(place.apps[0]!, OFF);
+  await act(() => queries().refetchQueries({ queryKey: ["channelProviders"] }));
+  await waitFor(() =>
+    expect(flipOf("Slack").getAttribute("aria-checked")).toBe("false"),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("leaves a switch alone when an older read answers late", async () => {
+  // A second stopped app keeps the page following after the first is off.
+  place.apps = [
+    app({ running: false }),
+    app({ provider: "qq", display_name: "QQ", running: false }),
+  ];
+  rs.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    openChannels("company");
+    await waitFor(() => expect(row("Slack")).toBeTruthy());
+    // The next read is the one that follows a stopped app; hold its answer.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let holding = true;
+    rs.mocked(fetch).mockImplementation(async (...args) => {
+      const [url, init] = args as Parameters<typeof globalThis.fetch>;
+      const answer = await place.fetch(url, init);
+      if (holding && url === "/api/channels/providers") {
+        holding = false;
+        await held;
+      }
+      return answer;
+    });
+    await act(() => rs.advanceTimersByTimeAsync(5_000));
+    expect(holding).toBe(false);
+    fireEvent.click(flipOf("Slack"));
+    fireEvent.click(
+      within(question()).getByRole("button", { name: "Switch off" }),
+    );
+    await waitFor(() =>
+      expect(flipOf("Slack").getAttribute("aria-checked")).toBe("false"),
+    );
+    await act(async () => {
+      release();
+      await rs.advanceTimersByTimeAsync(100);
+    });
+    expect(flipOf("Slack").getAttribute("aria-checked")).toBe("false");
+  } finally {
+    closeChannels();
+    rs.useRealTimers();
+  }
+});
+
+it("notices by itself that Telegram's trouble has ended", async () => {
+  place.telegram = { enabled: true, bots: "unavailable", reason: "unknown" };
+  rs.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    openChannels("company");
+    const trouble = enUS.telegramBots.unavailable.unknown;
+    await waitFor(() => expect(row("Telegram").textContent).toContain(trouble));
+    place.telegram = READY;
+    await act(() => rs.advanceTimersByTimeAsync(6_000));
+    await waitFor(() =>
+      expect(row("Telegram").textContent).not.toContain(trouble),
+    );
+  } finally {
+    closeChannels();
+    rs.useRealTimers();
+  }
+});
+
+it("closes the setup once the first keys have started the app", async () => {
+  place.apps = [app({ ...OFF, configured: false, connected_count: 0 })];
+  place.answers["POST /api/channels/slack/runtime-config"] = () => {
+    Object.assign(place.apps[0]!, {
+      configured: true,
+      running: true,
+      switched_on: true,
+    });
+    return new Response(JSON.stringify(place.apps[0]));
+  };
+  openChannels("company");
+  await waitFor(() => expect(row("Slack")).toBeTruthy());
+  fireEvent.click(flipOf("Slack"));
+  fireEvent.change(screen.getByLabelText("Bot token"), {
+    target: { value: "sample" },
+  });
+  fireEvent.click(button("Save and start"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(flipOf("Slack").getAttribute("aria-checked")).toBe("true");
+  expect(row("Slack").textContent).toContain("Nobody has connected yet");
+  expect(screen.queryByRole("alert")).toBeNull();
 });

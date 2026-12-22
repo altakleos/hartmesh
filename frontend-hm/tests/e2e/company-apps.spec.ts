@@ -94,6 +94,21 @@ for (const width of [320, 360, 768, 1280])
           expect(part.left).toBeGreaterThanOrEqual(parts.name.left - 1);
           expect(part.right).toBeLessThanOrEqual(parts.edge.right + 1);
         }
+        // Nor inside a box of its own, by an ellipsis or a fixed height.
+        const cut = await item.evaluate((element) =>
+          [element, ...element.querySelectorAll("*")]
+            .filter((part) => {
+              const style = getComputedStyle(part);
+              return (
+                (style.overflowX !== "visible" &&
+                  part.scrollWidth > part.clientWidth + 1) ||
+                (style.overflowY !== "visible" &&
+                  part.scrollHeight > part.clientHeight + 1)
+              );
+            })
+            .map((part) => part.textContent),
+        );
+        expect(cut).toEqual([]);
         const [first, second] = parts.links;
         if (first && second && second.top >= first.bottom - 1)
           expect(second.left).toBeCloseTo(first.left, 0);

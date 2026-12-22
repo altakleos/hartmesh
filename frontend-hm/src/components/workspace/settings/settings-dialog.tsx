@@ -41,7 +41,7 @@ import { useI18n } from "@/core/i18n/hooks";
 import { useNotification } from "@/core/notification/hooks";
 import { cn } from "@/lib/utils";
 
-import { accountCount, channelHeading } from "../channels/labels";
+import { accountSummary, channelHeading } from "../channels/labels";
 import { ChannelMark } from "../channels/parts";
 import { useAttention } from "../use-attention";
 
@@ -219,7 +219,7 @@ export function SettingsDialog({
         channels:
           needs.channels ??
           (channels.shared && !channels.loading && !channels.error
-            ? accountCount(channels.count, locale === "zh-CN")
+            ? accountSummary(channels.groups, locale === "zh-CN")
             : undefined),
       };
   const titleRef = useRef<HTMLHeadingElement>(null);

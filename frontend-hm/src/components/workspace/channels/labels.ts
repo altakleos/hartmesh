@@ -8,6 +8,22 @@ export function accountCount(n: number, zh: boolean) {
       ? `${n} account${n === 1 ? "" : "s"} connected`
       : "Not connected";
 }
+/**
+ * Counts accounts of every app that is not switched off, also of one that is
+ * stopped or withdrawn. With only accounts of switched off apps, says they are kept.
+ */
+export function accountSummary(groups: Map<string, Group>, zh: boolean) {
+  let working = 0,
+    kept = 0;
+  for (const { provider: p, connections } of groups.values())
+    if (p?.configured && !p.withdrawn && p.switched_on === false)
+      kept += connections.length;
+    else working += connections.length;
+  if (working || !kept) return accountCount(working, zh);
+  return zh
+    ? `保留 ${kept} 个账号`
+    : `${kept} account${kept === 1 ? "" : "s"} kept`;
+}
 export function channelHeading(
   path: string,
   groups: Map<string, Group>,

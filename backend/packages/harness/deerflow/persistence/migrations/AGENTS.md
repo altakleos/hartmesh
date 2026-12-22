@@ -1,4 +1,5 @@
 `0078_channel_switches` adds an empty table; no row means on. Any row blocks downgrade.
+Older releases reject Telegram presses saved since; restore the backup to roll back.
 
 `0076_search_keys` defaults to model keys. Search keys or history block downgrade.
 
@@ -188,9 +189,8 @@ Bootstrap never re-stamps an unknown revision automatically. After stopping all
 writers, backing up, and verifying the exact additive schema, the operator may
 purge-stamp the known 0018 parent and apply the Projects, acceptance, and
 incarnation migrations through the current head;
-the extra nullable columns and their data remain intact. A regression exercises
-that procedure from the original schema and verifies repository reads/inserts
-and preservation of incarnation data.
+the extra nullable columns and their data remain intact. A regression covers
+this from the original schema.
 
 **Concurrency safety**
 
@@ -207,7 +207,7 @@ Use Postgres for multiple instances.
 ```bash
 cd backend && make migrate-rev MSG="add foo column to runs"
 ```
-This invokes `alembic revision --autogenerate` against the live ORM models. Review the generated file under `migrations/versions/` and switch raw `op.add_column` / `op.drop_column` calls to the idempotent helpers from `_helpers.py` before committing. There is no `make migrate` / `make migrate-stamp` target on purpose — routine upgrades execute at Gateway startup; the documented offline recovery is reserved for the audited out-of-tree schema.
+This invokes `alembic revision --autogenerate` against the live ORM models. Review the generated file under `migrations/versions/` and switch raw `op.add_column` / `op.drop_column` calls to the idempotent helpers from `_helpers.py` before committing. There is no `make migrate` / `make migrate-stamp` target on purpose — upgrades run at Gateway startup.
 
 **Extension-owned tables.** An extension that persists data owns its schema
 end to end and must not register models against `deerflow.persistence.base.Base`

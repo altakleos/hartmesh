@@ -144,7 +144,10 @@ export function useSettingsChannels(onPage: boolean, app?: string) {
       previous.current.running !== undefined
         ? previous.current
         : undefined;
-    const known = APP_NAMES[selected];
+    // An address can name anything, also what every object has.
+    const known = Object.hasOwn(APP_NAMES, selected)
+      ? APP_NAMES[selected]
+      : undefined;
     if (last || (known && shared && !pendingList)) {
       shared = true;
       groups.set(selected, {
@@ -179,9 +182,6 @@ export function useSettingsChannels(onPage: boolean, app?: string) {
     shared,
     telegramEnabled: telegram.enabled,
     pendingList,
-    count: groups.size
-      ? [...groups.values()].reduce((n, g) => n + g.connections.length, 0)
-      : 0,
     telegramKnown,
     telegramOnly,
     groups,

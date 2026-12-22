@@ -221,7 +221,9 @@ function Apps({
             </div>
           ) : (
             anyOff &&
-            !pendingList && (
+            !pendingList &&
+            !loading &&
+            !error && (
               <p>
                 {admin
                   ? say(

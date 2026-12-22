@@ -393,7 +393,7 @@ To reach a dev server on anything other than localhost — a LAN address, or a p
 
 Follow the existing `src/` structure, type and handle errors, and update guidance
 when architecture or commands change. Run `pnpm check` before committing.
-Unit tests live in `tests/unit/` (`pnpm test`), E2E in `tests/e2e/` (`pnpm test:e2e`).
+Tests: `tests/unit/` (`pnpm test`), `tests/e2e/` (`pnpm test:e2e`).
 
 `pnpm perf:check` checks `/login`, New chat and static-demo JS/CSS sizes in
 `.next/performance-results.json` against `performance-budgets.json`. Fix route
@@ -406,7 +406,8 @@ access. Open WorkPanel in place, keep the list mounted, and mark the addressed
 revision read once. Preserve draft revisions and retry identity. Saving an answer
 never runs work. Resume requires a separate command.
 
-Telegram screens: [the client guide](src/core/telegram-bots/AGENTS.md).
+Guides: [chat apps](src/components/workspace/channels/AGENTS.md),
+[Telegram](src/core/telegram-bots/AGENTS.md).
 
 Managed storage UX uses the existing account-and-role-scoped features query:
 `useStorage` fails closed for absent/malformed/failed answers and polls personal

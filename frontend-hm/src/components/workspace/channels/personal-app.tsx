@@ -14,6 +14,7 @@ import type { Ticket } from "@/core/channels/code-store";
 import {
   reconcileChannels,
   useFollowDirectory,
+  useStartingApps,
   withDeadline,
 } from "@/core/channels/hooks";
 import type { ChannelConnection, ChannelProvider } from "@/core/channels/types";
@@ -74,6 +75,10 @@ export function PersonalApp({
   const off = !p.withdrawn && p.configured && p.switched_on === false;
   const unset = !p.withdrawn && !p.configured && !pendingList;
   const stopped = !p.running || !!p.withdrawn || off || unset;
+  // Just switched on: it has its time to sign in before this is a fault.
+  const { isStarting } = useStartingApps();
+  const starting =
+    !p.running && !p.withdrawn && !off && !unset && isStarting(p.provider);
   /** Why no code can work any more, whatever time it has left. */
   const dead = pendingList
     ? undefined
@@ -340,7 +345,7 @@ export function PersonalApp({
         {live}
         <Notice title={cutTitle}>
           <div className="space-y-2 text-sm">
-            {ended && (
+            {ended && (ended.empty || !admin) && (
               <p>
                 {!ended.empty
                   ? null
@@ -498,7 +503,9 @@ export function PersonalApp({
           </Button>
         </p>
       )}
-      {pendingList ? null : stopped ? (
+      {pendingList ? null : starting ? (
+        <p role="status">{common.loading}</p>
+      ) : stopped ? (
         <Notice
           title={
             p.withdrawn
@@ -516,26 +523,28 @@ export function PersonalApp({
                     )
           }
         >
-          <p className="text-sm">
-            {rows.length > 0 &&
-              (off
-                ? say(
-                    "Your account is kept, and works again when it is switched on. ",
-                    "你的账号会保留，开启后即可恢复使用。",
-                  )
-                : say(
-                    "Your account stays connected. ",
-                    "你的账号仍保持连接。",
-                  ))}
-            {!p.withdrawn &&
-              !admin &&
-              (off
-                ? say(
-                    "Ask an administrator to switch it on.",
-                    "请联系管理员开启。",
-                  )
-                : askAdmin)}
-          </p>
+          {(rows.length > 0 || (!p.withdrawn && !admin)) && (
+            <p className="text-sm">
+              {rows.length > 0 &&
+                (off
+                  ? say(
+                      "Your account is kept, and works again when it is switched on. ",
+                      "你的账号会保留，开启后即可恢复使用。",
+                    )
+                  : say(
+                      "Your account stays connected. ",
+                      "你的账号仍保持连接。",
+                    ))}
+              {!p.withdrawn &&
+                !admin &&
+                (off
+                  ? say(
+                      "Ask an administrator to switch it on.",
+                      "请联系管理员开启。",
+                    )
+                  : askAdmin)}
+            </p>
+          )}
           {!p.withdrawn && admin && <CompanyButton />}
         </Notice>
       ) : rows.length ? (
