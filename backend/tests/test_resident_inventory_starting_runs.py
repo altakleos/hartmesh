@@ -357,6 +357,59 @@ async def test_cancelling_a_start_while_questions_close_leaves_no_run_without_a_
     assert agent_ran.is_set()
 
 
+async def test_a_run_that_publishes_evidence_while_another_is_reread_is_not_foreign(output_store, monkeypatch):
+    world = gateway(output_store.repository, monkeypatch)
+    first, second = await start(world, "first"), await start(world, "second")
+
+    def publish(record):
+        return lambda: world.manager.record_assembly_evidence(record.run_id, {"run_id": record.run_id, "thread_id": record.thread_id, "version": 1})
+
+    # Both rows are read without evidence; the first is compared once before the second is reread.
+    after(monkeypatch, world.store, "list_inflight", publish(second))
+    after(monkeypatch, world.manager, "read_published_snapshot", publish(first))
+    rows = await world.host.inventory_runs()
+    try:
+        assert [row["run_id"] for row in rows] == [first.run_id, second.run_id]
+        assert first.metadata != rows[0]["metadata"] and second.metadata == rows[1]["metadata"]
+        assert_own(world)
+    finally:
+        await end(world, first, second)
+
+
+async def test_a_sandbox_is_admitted_after_a_census_inside_a_start(output_store, monkeypatch):
+    world = gateway(output_store.repository, monkeypatch)
+    world.host.admission.open(world.host.provider)
+    admitted = []
+
+    async def census():
+        await world.host.inventory_runs()
+        world.host.admission.require(world.host.provider)
+        admitted.append(True)
+
+    after(monkeypatch, world.store, "create_thread_operation_atomic", census)
+    after(monkeypatch, world.manager, "create_or_reject", census)
+    record = await start(world)
+    await end(world, record)
+    assert admitted == [True, True]
+
+
+async def test_a_reused_key_closes_no_questions(output_store, monkeypatch):
+    world = gateway(output_store.repository, monkeypatch)
+    closed = []
+
+    async def close(_request, thread_id, _message):
+        closed.append(thread_id)
+
+    monkeypatch.setattr(service_questions, "close_when_written_past", close)
+    world.finish.set()
+    first = await start(world, idempotency_key="key")
+    await asyncio.wait_for(first.task, 10)
+    assert closed == ["chat"]
+    again = await start(world, idempotency_key="key")
+    await asyncio.wait_for(again.task, 10)
+    assert again.run_id == first.run_id and closed == ["chat"]
+
+
 async def test_a_run_goes_on_when_its_senders_questions_cannot_be_closed(output_store, monkeypatch):
     agent_ran = asyncio.Event()
 

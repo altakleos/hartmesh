@@ -517,8 +517,13 @@ class ResidentRuntime:
     def _has_ended(local):
         return local is None or (local.task is not None and local.task.done()) or local.status not in (RunStatus.pending, RunStatus.running)
 
-    @classmethod
-    def _run_mismatch(cls, local, row, *, held=False):
+    @staticmethod
+    def _only_lacks_evidence(local, row):
+        durable = row.get("metadata", {})
+        return EVIDENCE_KEY not in durable and {k: v for k, v in local.metadata.items() if k != EVIDENCE_KEY} == durable
+
+    @staticmethod
+    def _run_mismatch(local, row, *, held=False):
         """``held``: the row names this worker, and this process held the run during the census.
 
         Such a run may have no record or live task yet, or no longer have them.
@@ -538,11 +543,8 @@ class ResidentRuntime:
             return "thread"
         if row.get("user_id") != local.user_id:
             return "user"
-        durable = row.get("metadata", {})
-        if local.metadata != durable:
-            # A run that has ended since can have published its assembly evidence after this row was read.
-            if not held or not cls._has_ended(local) or EVIDENCE_KEY in durable or {k: v for k, v in local.metadata.items() if k != EVIDENCE_KEY} != durable:
-                return "metadata"
+        if local.metadata != row.get("metadata", {}):
+            return "metadata"
         return None
 
     async def inventory_runs(self):
@@ -554,8 +556,11 @@ class ResidentRuntime:
     async def _inventory_runs(self, held):
         manager = self.registry.run_manager
 
+        def is_held(row):
+            return row["run_id"] in held and row.get("owner_worker_id") == manager.worker_id
+
         def mismatch_of(local, row):
-            return self._run_mismatch(local, row, held=row["run_id"] in held and row.get("owner_worker_id") == manager.worker_id)
+            return self._run_mismatch(local, row, held=is_held(row))
 
         refreshed = {}
         try:
@@ -605,6 +610,9 @@ class ResidentRuntime:
                         rows[index] = fresh
             else:
                 mismatch = mismatch_of(local, row)
+                # A held run can publish its evidence after its row was read, also during another run's reread.
+                if mismatch == "metadata" and is_held(row) and self._only_lacks_evidence(local, row):
+                    mismatch = None
             if mismatch is not None:
                 foreign.add(row["run_id"])
                 mismatches.add(mismatch)
