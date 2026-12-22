@@ -93,6 +93,32 @@ for (const [width, height] of SIZES)
       }
     });
 
+test("@workspace-smoke large text leaves a low row its picture and gaps", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "A phone's screen");
+  await page.setViewportSize({ width: 320, height: 568 });
+  await connections(page, [adminService("sample-mail", 5)]);
+  const list = await open(page);
+  await page.addStyleTag({ content: "html{font-size:200%!important}" });
+  const sizes = await lowRow(list, page, "Sample Mail").evaluate((row) => {
+    const [picture, words, control] = [...row.firstElementChild!.children].map(
+      (part) => part.getBoundingClientRect(),
+    );
+    const tile = row
+      .querySelector("[data-theme-part='tile']")!
+      .getBoundingClientRect();
+    return [
+      tile.width,
+      tile.height,
+      words!.left - picture!.right,
+      control!.left - words!.right,
+    ].map(Math.round);
+  });
+  expect(sizes).toEqual([36, 36, 12, 12]);
+});
+
 test("@workspace-smoke all services are seen at once on a phone", async ({
   page,
   isMobile,

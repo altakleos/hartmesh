@@ -301,6 +301,13 @@ function Catalogue({
       (s.company?.state === "connected" ||
         s.company?.state === "needs-reconnect"),
   );
+  // What the dot at the account name counts for a set-up: a refused one.
+  const toRepair = ordered
+    .filter(
+      (row) => row.status === "being-set-up" && row.setup?.state === "refused",
+    )
+    .map((row) => row.name)
+    .sort();
   const company = serviceGroups(
     ordered,
     "company",
@@ -449,12 +456,17 @@ function Catalogue({
           copy.services.heading,
           issue
             ? copy.services.noneAvailable
-            : switchedOn
-              ? fmt(copy.sheets.switchedOn, {
-                  n: switchedOn,
-                  m: ordered.length,
-                })
-              : copy.sheets.noneSwitchedOn,
+            : toRepair.length
+              ? t.workspace.toCheck(
+                  new Intl.ListFormat(locale).format(toRepair),
+                )
+              : switchedOn
+                ? fmt(copy.sheets.switchedOn, {
+                    n: switchedOn,
+                    m: ordered.length,
+                  })
+                : copy.sheets.noneSwitchedOn,
+          !issue && toRepair.length > 0,
         )
       : null,
     toolSettings ? groupButton("address", copy.byAddress.heading) : null,

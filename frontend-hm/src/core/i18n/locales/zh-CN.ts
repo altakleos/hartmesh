@@ -2270,6 +2270,7 @@ export function createZhCN(product: string): Translations {
       settingsSignedIn: (person) => `已登录为 ${person}。设置及更多`,
       countToCheck: (count) => `。${count} 项需要处理`,
       toCheck: (names) => `需要处理：${names}`,
+      inSection: (name, section) => `${name}（${section}）`,
       signedInAs: (address) => `已登录为 ${address}`,
       skipToMessage: "跳到消息输入框",
       skipToContent: "跳到内容",

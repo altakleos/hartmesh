@@ -127,9 +127,15 @@ export function useAttention({ enabled = true, shown = true } = {}) {
     ...useStoppedApps(enabled, shown, administrator),
   ];
   const faults = features.isError ? undefined : features.data;
+  const services = faults?.services ?? NO_NAMES;
+  // Slack, for example, can stand in both lists; then the section is added.
+  const apart = (list: string[], other: string[], section: string) =>
+    list.map((name) =>
+      other.includes(name) ? t.workspace.inSection(name, section) : name,
+    );
   const names = [
-    ...channels,
-    ...(faults?.services ?? []),
+    ...apart(channels, services, t.settings.sections.channels),
+    ...apart(services, channels, t.connections.section),
     ...(faults?.models ? [t.aiModels.section] : []),
   ];
   const say = (list: string[]) =>
@@ -140,6 +146,7 @@ export function useAttention({ enabled = true, shown = true } = {}) {
     count: names.length,
     names: say(names),
     channels: say(channels),
+    connections: say(services),
     bots,
   };
 }

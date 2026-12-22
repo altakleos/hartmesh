@@ -2488,6 +2488,7 @@ export function createEnUS(product: string): Translations {
       settingsSignedIn: (person) => `Signed in as ${person}. Settings and more`,
       countToCheck: (count) => `. ${count} to check`,
       toCheck: (names) => `To check: ${names}`,
+      inSection: (name, section) => `${name} (${section})`,
       signedInAs: (address) => `Signed in as ${address}`,
       skipToMessage: "Skip to the message box",
       skipToContent: "Skip to the content",

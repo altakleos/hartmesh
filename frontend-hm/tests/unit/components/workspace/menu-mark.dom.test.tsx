@@ -444,6 +444,76 @@ for (const zh of [false, true]) {
   });
 }
 
+/** A connections answer with one account of the person's own that broke. */
+const oneBroken = () =>
+  json({
+    services: [{ personal: { state: "needs-reconnect" }, company: null }],
+  });
+
+describe.each([false, true])("the line under Connections, Chinese %s", (zh) => {
+  const say = (en: string, cn: string) => (zh ? cn : en);
+  const section = say("Connections", "连接");
+
+  async function openRows() {
+    place.answers["GET /api/connections"] = oneBroken;
+    show({ zh });
+    await settled();
+    const settings = openWindow();
+    const window = settings.textContent;
+    fireEvent.click(settings);
+    await screen.findByRole("button", { name: section });
+    return window;
+  }
+
+  it.each(["admin", "user"] as const)(
+    "names what to check as the window does, to %s",
+    async (role) => {
+      become(role);
+      faults.services = ["Sample Mail", "Sample Pay"];
+      const words = say(
+        "To check: Sample Mail and Sample Pay",
+        "需要处理：Sample Mail和Sample Pay",
+      );
+      expect(await openRows()).toContain(words);
+      await waitFor(() => expect(rowValue(section)?.textContent).toBe(words));
+      expect(rowValue(section)!.classList.contains("text-warn")).toBe(true);
+      // The names are read whole.
+      expect(rowValue(section)!.classList.contains("truncate")).toBe(false);
+    },
+  );
+
+  it("keeps the count of what this person cannot put right", async () => {
+    become("user");
+    await openRows();
+    await waitFor(() =>
+      expect(rowValue(section)?.textContent).toBe(
+        say("1 needs reconnecting", "1 个连接需要重新连接"),
+      ),
+    );
+    expect(rowValue(section)!.classList.contains("text-warn")).toBe(false);
+  });
+
+  it("adds the section to a name that is in both lists", async () => {
+    place.apps = [app(), stopped({ display_name: "Slack" })];
+    faults.services = ["Sample Mail", "Slack"];
+    const channels = say("Channels", "渠道");
+    const names = say(
+      "To check: Slack (Channels), Sample Mail, and Slack (Connections)",
+      "需要处理：Slack（渠道）、Sample Mail和Slack（连接）",
+    );
+    expect(await openRows()).toContain(names);
+    // Each row names one section, so nothing there is alike.
+    await waitFor(() =>
+      expect(rowValue(channels)?.textContent).toBe(
+        say("To check: Slack", "需要处理：Slack"),
+      ),
+    );
+    expect(rowValue(section)?.textContent).toBe(
+      say("To check: Sample Mail and Slack", "需要处理：Sample Mail和Slack"),
+    );
+  });
+});
+
 describe("the row Channels beside an app that is switched off", () => {
   const off = { switched_on: false, running: false, connectable: false };
   const qq = () => account({ id: "second", provider: "qq" });

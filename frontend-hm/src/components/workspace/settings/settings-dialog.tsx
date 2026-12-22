@@ -210,7 +210,11 @@ export function SettingsDialog({
   const telegram = useTelegram();
   const bots = useTelegramBots();
   const { isStarting } = useStartingApps();
-  const rowValues = useSettingsRowValues(notification, needs.bots);
+  const rowValues = useSettingsRowValues(
+    notification,
+    needs.bots,
+    needs.connections,
+  );
   const copy = t.settings.navigation;
   const labels = t.settings.sections;
   const { telegramOnly } = channels;
@@ -435,7 +439,8 @@ export function SettingsDialog({
                       className={cn(
                         "block text-xs",
                         // The names of what to check are read whole.
-                        id === "channels" && needs.channels
+                        (id === "channels" && needs.channels) ||
+                          (id === "connections" && needs.connections)
                           ? "text-warn [overflow-wrap:anywhere]"
                           : id === "aiModels" && attention
                             ? "text-warn truncate"

@@ -137,7 +137,6 @@ class SearchService:
     async def refresh(self):
         async with self.lock:
             snapshot = await search_keys.read(self.sessions)
-            event = snapshot.event
             rows = () if self.policy.get("mode") == "earlier form" else snapshot.keys
             options = _options(self.catalog, rows, self.env, company.cipher(), self.retained)
             targets = {item.id: item.target(self.config, self.env) for item in options.values() if item.value or item.id == BUILTIN}
@@ -146,8 +145,10 @@ class SearchService:
             self.options = options
             self.selected = _select(options, snapshot.choice, self.policy)
             self.version = snapshot.version
-            self.by = event.actor if event and event.action != "moved" else None
-            self.at = _stamp(event.occurred_at) if self.by else None
+            # Another search can stand in for the chosen one.
+            made = snapshot.chosen_by if self.selected.choice == snapshot.choice else None
+            self.by = made.actor if made else None
+            self.at = _stamp(made.occurred_at) if made else None
 
     async def release(self, setting):
         """Stop masking the installation's value once a leftover key is cleared."""

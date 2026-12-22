@@ -18,6 +18,8 @@ import type { SettingsSectionId } from "./settings-sections";
 export function useSettingsRowValues(
   { permission, isSupported }: ReturnType<typeof useNotification>,
   botsToCheck: number,
+  /** Takes the place of the number on the row Connections. */
+  connectionsToCheck?: string,
 ): Partial<Record<SettingsSectionId, string>> {
   const { t, locale } = useI18n();
   const { user } = useAuth();
@@ -104,7 +106,7 @@ export function useSettingsRowValues(
         : facts
           ? copy.facts(facts)
           : copy.noFacts,
-    connections: connectionsValue,
+    connections: connectionsToCheck ?? connectionsValue,
     about:
       user?.system_role === "admin" ? copy.versionAndSupport : copy.version,
     customAgents: copy.advanced,
