@@ -189,15 +189,17 @@ export function AccountRow({
   const [message, setMessage] = useState("");
   const [done, setDone] = useState("");
   // Another administrator can be first, or the answer was lost on its way.
-  const settled = connecting
-    ? !!error && row.company?.state === "connected"
-    : !!opened && !row.company;
+  const repaired =
+    (dialog === "company" || dialog === "key") &&
+    !!error &&
+    row.company?.state === "connected";
+  const settled = repaired || (!connecting && !!opened && !row.company);
   const over = company && !busy && (!!done || settled);
   const tell = useEffectEvent(() => {
     notify(
       done ||
         fmt(
-          connecting
+          repaired
             ? copy.return.connected
             : refusal(copy, "not-connected", admin),
         ),

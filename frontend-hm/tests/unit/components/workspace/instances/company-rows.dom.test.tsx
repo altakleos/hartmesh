@@ -397,6 +397,31 @@ it("closes Details by Back, and where the connection was switched off elsewhere"
   );
 });
 
+it.each<[string, ManagedConnection[]]>([
+  ["has left the list", []],
+  ["can no longer be switched", [byAddress({ can_give: false })]],
+])(
+  "keeps the focus on the page where the one in Details %s",
+  async (_, next) => {
+    rows = [byAddress(GIVEN)];
+    const { client } = renderSynth(<OwnerConnections instance={synthView()} />);
+    const link = within(await row("parts")).getByRole("button", {
+      name: "Details: parts",
+    });
+    link.focus();
+    fireEvent.click(link);
+    await screen.findByRole("dialog", { name: "parts" });
+    rows = next;
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByText(enUS.agentInstances.connections.intro("Nova")),
+      ),
+    );
+  },
+);
+
 const copy = enUS.agentInstances.connections;
 const owner = () => renderSynth(<OwnerConnections instance={synthView()} />);
 const flip = async () => within(await row("parts")).getByRole("switch");

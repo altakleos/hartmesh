@@ -955,6 +955,50 @@ it("says that a key was saved where only the answer to it was lost", async () =>
   expect(readRow(panel, "Sample Pay").state).toBe("Connected");
 });
 
+it.each<[string, "needs-reconnect" | "connected"]>([
+  ["closes it all and says so where the key was saved", "connected"],
+  ["keeps the refusal where the key was not saved", "needs-reconnect"],
+])("after an unanswered new key from Details %s", async (_, state) => {
+  const refused = byKey({
+    state: "needs-reconnect",
+    state_reason: "key-refused",
+  });
+  mock.load.mockResolvedValue(answer([withCompany("sample-pay", refused)]));
+  await mount(<ConnectionsSettingsPage />);
+  const panel = await openList("Company connections");
+  fireEvent.click(
+    within(panel).getByRole("button", { name: "Details: Sample Pay" }),
+  );
+  const details = await screen.findByRole("dialog", { name: "Sample Pay" });
+  fireEvent.click(within(details).getByRole("button", { name: "Reconnect" }));
+  const form = await screen.findByRole("dialog", { name: /with a key$/ });
+  fireEvent.change(form.querySelector("input")!, {
+    target: { value: "test-only" },
+  });
+  mock.saveKey.mockImplementation(async () => {
+    if (state === "connected")
+      mock.load.mockResolvedValue(answer([withCompany("sample-pay", byKey())]));
+    throw new Error("lost");
+  });
+  const reads = mock.load.mock.calls.length;
+  fireEvent.click(within(form).getByRole("button", { name: "Save and check" }));
+  if (state === "connected") {
+    await within(panel).findByText("Sample Pay is connected.");
+    await waitFor(() => expect(screen.getAllByRole("dialog")).toEqual([panel]));
+    expect(screen.queryByText(/nothing was changed/)).toBeNull();
+  } else {
+    await within(form).findByRole("alert");
+    await waitFor(() =>
+      expect(mock.load.mock.calls.length).toBeGreaterThan(reads),
+    );
+    // The list has been read again, and the refusal still holds.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(form.isConnected).toBe(true);
+    within(form).getByRole("alert");
+    expect(screen.queryByText("Sample Pay is connected.")).toBeNull();
+  }
+});
+
 describe.each<[string, () => Promise<never>]>([
   ["fails", () => Promise.reject(new Error("lost"))],
   ["never ends", () => new Promise(() => undefined)],

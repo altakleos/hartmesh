@@ -166,13 +166,15 @@ function ConnectionControls({
   if (shownId && !shown) setShownId(null);
   const detailsLink = useRef<HTMLButtonElement>(null);
   const detailsRow = useRef<HTMLElement>(null);
+  const intro = useRef<HTMLParagraphElement>(null);
   const detailsReturn = {
-    // A connection switched off elsewhere takes the link with it.
+    // A connection switched off elsewhere takes the link with it, and its
+    // switch can be gone or disabled too.
     get current() {
-      return detailsLink.current?.isConnected
-        ? detailsLink.current
-        : (detailsRow.current?.querySelector<HTMLElement>('[role="switch"]') ??
-            null);
+      if (detailsLink.current?.isConnected) return detailsLink.current;
+      const flip =
+        detailsRow.current?.querySelector<HTMLButtonElement>('[role="switch"]');
+      return flip?.isConnected && !flip.disabled ? flip : intro.current;
     },
   };
   const gone = !!error && !items.some(({ id }) => id === error.id);
@@ -300,7 +302,9 @@ function ConnectionControls({
   }
   return (
     <div className="space-y-3">
-      <p>{copy.intro(instance.name)}</p>
+      <p ref={intro} tabIndex={-1}>
+        {copy.intro(instance.name)}
+      </p>
       {query.isPending && <p role="status">{t.common.loading}</p>}
       {query.isError && (
         <p role="alert">
