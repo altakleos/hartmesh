@@ -601,6 +601,12 @@ export function createZhCN(product: string): Translations {
         `${name} 会记住它在每个对话和任务中了解到的内容，并可能在与任何共享对象（无论现在还是以后）交谈时用到这些内容。你可以查看和修改这些记忆。`,
       memoryNoticeOwnerless: (name) =>
         `${name} 会记住它在每个对话和任务中了解到的内容，并可能在与任何共享对象（无论现在还是以后）交谈时用到这些内容。它的下一位所有者将能查看这些记忆。`,
+      memoryOff: (name) =>
+        `${name} 的记忆已关闭：它既不会学习新内容，也不会使用已记住的内容。它的所有者可以开启。`,
+      memoryOffForOwner: (name) =>
+        `${name} 的记忆已关闭：它既不会学习新内容，也不会使用已记住的内容。你可以在它的设置中开启。`,
+      memoryOffOwnerless: (name) =>
+        `${name} 的记忆已关闭：它既不会学习新内容，也不会使用已记住的内容。它的下一位所有者可以开启。`,
       avatar: { label: "Synth" },
       sharing: { private: "私有", shared: "共享" },
       firstOffer: {
@@ -878,6 +884,8 @@ export function createZhCN(product: string): Translations {
           "此对话中仍有工作在进行，因此未作任何更改。请在完成后再试。",
         privacy: (name) =>
           `只有本对话中的人可以阅读此对话。${name} 会记住在这里了解到的内容，并可能在与任何共享对象（无论现在还是以后）交谈时用到。`,
+        privacyMemoryOff: (name) =>
+          `只有本对话中的人可以阅读此对话。${name} 的记忆已关闭，关闭期间 ${name} 不会记住这里的内容。`,
         unavailable: "你已无法再使用此对话。",
         assignment:
           "这是一个任务的记录，任何人都不能在这里发言。要处理该任务，请使用任务标签页。",

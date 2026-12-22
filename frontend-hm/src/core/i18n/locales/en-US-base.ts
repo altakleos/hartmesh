@@ -638,6 +638,12 @@ export function createEnUS(product: string): Translations {
         `${name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.`,
       memoryNoticeOwnerless: (name) =>
         `${name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. Its next owner will be able to see what it remembers.`,
+      memoryOff: (name) =>
+        `${name}'s memory is switched off: it neither learns nor uses what it remembered. Its owner can switch it on.`,
+      memoryOffForOwner: (name) =>
+        `${name}'s memory is switched off: it neither learns nor uses what it remembered. You can switch it on in its settings.`,
+      memoryOffOwnerless: (name) =>
+        `${name}'s memory is switched off: it neither learns nor uses what it remembered. Its next owner can switch it on.`,
       avatar: { label: "Synth" },
       sharing: { private: "Private", shared: "Shared" },
       firstOffer: {
@@ -933,6 +939,8 @@ export function createEnUS(product: string): Translations {
           "Something is still in progress in this conversation, so nothing was changed. Try again when it has finished.",
         privacy: (name) =>
           `Only the people in this conversation can read it. ${name} remembers what it learns here and may use it with anyone it is shared with, now or later.`,
+        privacyMemoryOff: (name) =>
+          `Only the people in this conversation can read it. ${name}'s memory is switched off: while it is, ${name} learns nothing here.`,
         unavailable: "This conversation is not available to you any more.",
         assignment:
           "This is the record of an assignment, and nobody writes here. To work on the assignment, use the Assignments tab.",

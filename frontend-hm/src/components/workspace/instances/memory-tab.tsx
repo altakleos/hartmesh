@@ -75,9 +75,10 @@ function MemorySwitch({
         <label htmlFor={id}>{copy.memorySwitch(instance.name)}</label>
         <Switch
           id={id}
-          checked={instance.memory_enabled}
+          checked={instance.memory_enabled === true}
           disabled={
             disabled ||
+            instance.memory_enabled === undefined ||
             brief === undefined ||
             instance.status !== "active" ||
             !actions.canManage
@@ -99,7 +100,7 @@ function MemorySwitch({
       <p className="text-muted-foreground text-sm">
         {copy.memorySwitchHelp(instance.name)}
       </p>
-      {!instance.memory_enabled && (
+      {instance.memory_enabled === false && (
         <p role="status">{t.synths.memory.off(instance.name)}</p>
       )}
     </div>
