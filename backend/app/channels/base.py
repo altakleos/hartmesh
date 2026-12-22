@@ -110,6 +110,10 @@ class ChannelNoConnection(ChannelUnavailable):
     """The service answered and refused no key, yet gave no connection in time."""
 
 
+class ChannelStartRefused(ChannelUnavailable):
+    """The service answered with a refusal that names no key; starting is tried again."""
+
+
 class ChannelStopTimeout(RuntimeError):
     """A channel still owns a live provider worker after bounded teardown."""
 

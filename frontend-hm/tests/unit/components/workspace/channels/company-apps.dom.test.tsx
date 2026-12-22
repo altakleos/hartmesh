@@ -1211,6 +1211,33 @@ it("notices by itself that Telegram's trouble has ended", async () => {
   }
 });
 
+it("waits for a save as long as the server may take to answer it", async () => {
+  rs.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    place.apps = [app({ ...OFF, configured: false, connected_count: 0 })];
+    place.answers["POST /api/channels/slack/runtime-config"] = () =>
+      new Promise<Response>((resolve) =>
+        setTimeout(() => resolve(new Response("{}", { status: 400 })), 110_000),
+      ) as unknown as Response;
+    openChannels("company");
+    await waitFor(() => expect(row("Slack")).toBeTruthy());
+    fireEvent.click(flipOf("Slack"));
+    fireEvent.change(screen.getByLabelText("Bot token"), {
+      target: { value: "sample" },
+    });
+    fireEvent.click(button("Save and start"));
+    await act(() => rs.advanceTimersByTimeAsync(111_000));
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toContain(
+        "did not start with these keys",
+      ),
+    );
+  } finally {
+    closeChannels();
+    rs.useRealTimers();
+  }
+});
+
 it("closes the setup once the first keys have started the app", async () => {
   place.apps = [app({ ...OFF, configured: false, connected_count: 0 })];
   place.answers["POST /api/channels/slack/runtime-config"] = () => {

@@ -12,7 +12,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { GatewayApiError } from "@/core/api/errors";
 import { useAuth } from "@/core/auth/AuthProvider";
-import { configureChannelProvider, switchSharedApp } from "@/core/channels/api";
+import {
+  CHANNEL_SAVE_TIMEOUT_MS,
+  configureChannelProvider,
+  switchSharedApp,
+} from "@/core/channels/api";
 import {
   channelProviderQueryKey,
   reconcileChannels,
@@ -138,7 +142,7 @@ export function CompanyApp({
     try {
       await withDeadline(
         (signal) => configureChannelProvider(p.provider, values, signal),
-        20000,
+        CHANNEL_SAVE_TIMEOUT_MS,
       );
 
       await reconcileChannels(client);

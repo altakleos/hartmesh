@@ -11,6 +11,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,7 +40,23 @@ from deerflow.persistence.channel_runtime_configs import switches
 from deerflow.persistence.engine import get_session_factory
 from deerflow.utils.file_io import await_drained
 
-router = APIRouter(prefix="/api/channels", tags=["channel-connections"])
+
+class ChannelRoute(APIRoute):
+    """Default request-validation responses echo the body, which may hold keys."""
+
+    def get_route_handler(self):
+        original = super().get_route_handler()
+
+        async def handler(request: Request):
+            try:
+                return await original(request)
+            except RequestValidationError:
+                raise HTTPException(422, "Invalid channel settings.") from None
+
+        return handler
+
+
+router = APIRouter(prefix="/api/channels", tags=["channel-connections"], route_class=ChannelRoute)
 logger = logging.getLogger(__name__)
 
 _STATE_TTL_SECONDS = 600
@@ -596,6 +614,8 @@ def _check_pasted_keys(config: ChannelConnectionsConfig, provider: str, values: 
         if field.type == "password" and value == _MASKED_CREDENTIAL_VALUE and stored:
             value = stored
             kept.add(field.name)
+        elif field.type != "password" and value == stored:
+            kept.add(field.name)  # Shown filled in, and left as it was.
         keys[field.name] = value
     if empty := [field.name for field in fields if field.required and not keys[field.name]]:
         labels = ", ".join(field.label for field in fields if field.name in empty)
@@ -622,13 +642,12 @@ def _required_runtime_values(
     missing: list[str] = []
     existing_config = existing_config or {}
     for field in fields:
-        raw_value = values.get(field.name, "")
-        if field.type == "password" and raw_value == _MASKED_CREDENTIAL_VALUE:
+        value = str(values.get(field.name) or "").strip()
+        if field.type == "password" and value == _MASKED_CREDENTIAL_VALUE:
             existing_value = str(existing_config.get(field.name) or "").strip()
             if existing_value:
                 cleaned[field.name] = existing_value
                 continue
-        value = raw_value.strip() if isinstance(raw_value, str) else str(raw_value or "").strip()
         if field.required and not value:
             missing.append(field.label)
         cleaned[field.name] = value

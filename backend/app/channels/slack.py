@@ -17,7 +17,7 @@ import httpx
 from markdown_to_mrkdwn import SlackMarkdownConverter
 
 from app.channels.allowed_users import parse_allowed_users, parse_string_or_int_user_id
-from app.channels.base import Channel, ChannelNoConnection, ChannelRefused, ChannelStopTimeout, ChannelUnavailable
+from app.channels.base import Channel, ChannelNoConnection, ChannelRefused, ChannelStartRefused, ChannelStopTimeout, ChannelUnavailable
 from app.channels.commands import is_known_channel_command
 from app.channels.connection_identity import attach_connection_identity
 from app.channels.message_bus import (
@@ -33,6 +33,7 @@ from deerflow.uploads.manager import is_upload_staging_file, normalize_filename
 
 logger = logging.getLogger(__name__)
 SLACK_STOP_TIMEOUT_SECONDS = 5.0
+SLACK_START_TIMEOUT_SECONDS = 30.0
 SLACK_OUTBOUND_MAX_ATTEMPTS = 3
 # Outbound sends run inline on the shared inbound workers, so a long wait would
 # hold a worker that other providers also need. A 429 Retry-After up to this
@@ -163,12 +164,15 @@ async def check_sign_in(config: dict[str, Any]) -> tuple[str, str | None, str]:
             login.team_id = auth.get("team_id")
             return login
     except SlackApiError as exc:
-        error = exc.response.get("error")
+        try:
+            error = exc.response.get("error")
+        except Exception:  # A body that is no object, as a proxy's error page.
+            error = None
+        if not isinstance(error, str) or error in _SLACK_PASSING_ERRORS:
+            raise ChannelUnavailable from None
         if error in _SLACK_KEY_ERRORS:
             raise ChannelRefused(_SLACK_APP_TOKEN_REASONS.get(error) if bot_token_accepted else "bot-token-refused") from None
-        if bot_token_accepted and isinstance(error, str) and error not in _SLACK_PASSING_ERRORS:
-            raise ChannelNoConnection from None
-        raise ChannelUnavailable from None
+        raise (ChannelNoConnection if bot_token_accepted else ChannelStartRefused) from None
     except ChannelNoConnection:
         raise
     except TimeoutError:
@@ -246,7 +250,7 @@ class SlackChannel(Channel):
 
     async def wait_for_start(self):
         if self._socket_connect_future is not None:
-            await asyncio.wait_for(asyncio.shield(self._socket_connect_future), timeout=30)
+            await asyncio.wait_for(asyncio.shield(self._socket_connect_future), timeout=SLACK_START_TIMEOUT_SECONDS)
 
     async def start(self) -> None:
         if self._running:

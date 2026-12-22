@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from app.channels.base import Channel, ChannelNoConnection, ChannelRefused, ChannelStopTimeout, ChannelUnavailable
+from app.channels.base import Channel, ChannelNoConnection, ChannelRefused, ChannelStartRefused, ChannelStopTimeout, ChannelUnavailable
 from app.channels.leadership import ChannelLeadership, RenewOutcome
 from app.channels.manager import DEFAULT_CHANNEL_MAX_CONCURRENCY, DEFAULT_CHANNEL_SHUTDOWN_GRACE_PERIOD_SECONDS, DEFAULT_GATEWAY_URL, DEFAULT_LANGGRAPH_URL, ChannelManager
 from app.channels.message_bus import DEFAULT_INBOUND_QUEUE_MAXSIZE, MessageBus
@@ -593,6 +593,13 @@ class ChannelService:
                 await asyncio.sleep(delay)
                 delay = min(60, delay * 2)
 
+    async def _restart_until_running(self, name: str) -> None:
+        delay = 1
+        while self._running and self._wants_transport(name) and not self._transport_running(name):
+            if not await self.ensure_channel_ready(name):
+                await asyncio.sleep(delay)
+                delay = min(60, delay * 2)
+
     async def _interrupt_app(self, name: str) -> None:
         if self.manages_app(name):
             action = self._lease_actions.get(name)
@@ -878,11 +885,14 @@ class ChannelService:
             except Exception as exc:
                 raise ChannelUnavailable from exc
         async with self._channel_lock(name):
+            self._no_connection.discard(name)
             if name == "slack" and (self.manages_app(name) or self._running):
                 from app.channels.slack import check_sign_in
 
                 try:
                     self._checked_slack_login = await check_sign_in(config)
+                except ChannelStartRefused:
+                    return False
                 except ChannelRefused as exc:
                     if exc.reason is None:
                         return False
@@ -918,12 +928,12 @@ class ChannelService:
                 # file reload here would clobber it with the stale on-disk entry.
                 if self._running and not self._paused(name) and not await self._restart_channel_locked(name, reload_config=False, accept_peer_leader=True):
                     no_connection = name in self._no_connection
-                    if self.manages_app(name) or no_connection:
+                    if self.manages_app(name) or name == "slack":
                         restore()
+                    if name == "slack" and not self.manages_app(name):
+                        # No watcher owns it: bring the earlier keys back, also after a failed start still cleaning up.
+                        self._schedule_lease_action(name, lambda: self._restart_until_running(name), preempt=False)
                     if no_connection:
-                        if not self.manages_app(name):
-                            # A managed app's watcher does this by itself.
-                            await self._restart_channel_locked(name, reload_config=False, accept_peer_leader=True)
                         raise ChannelNoConnection
                     if self.manages_app(name) and (name == "slack" or self._paused(name)):
                         raise ChannelUnavailable
@@ -944,6 +954,7 @@ class ChannelService:
                         await self.refresh_switch(name, wait=False)
                     except Exception:
                         logger.exception("Could not read the switch of channel %s after its first keys", name)
+                self._link_disabled.discard(name)
                 return True
             finally:
                 self._new_keys.discard(name)
@@ -962,7 +973,6 @@ class ChannelService:
             self._bump_config_epoch(name)
             try:
                 self._config.pop(name, None)
-                self._link_disabled.discard(name)
                 channel = self._channels.get(name)
                 if channel is not None:
                     # A failed stop stays tracked and must not publish a removal.
@@ -970,6 +980,8 @@ class ChannelService:
                     if self._channels.get(name) is channel:
                         logger.warning("Removal incomplete: %s channel failed to stop and remains tracked", name)
                         return False
+                # After the stop, which reads the reason from the channel.
+                self._link_disabled.discard(name)
                 # Keep local readiness and restart serialized through the commit.
                 # A peer taking the lease after release must see the tombstone.
                 if persist is not None:
@@ -1076,7 +1088,6 @@ class ChannelService:
             return False
 
         channel: Channel | None = None
-        self._no_connection.discard(name)
         try:
             config = dict(config)
             config["channel_store"] = self.store
@@ -1127,6 +1138,8 @@ class ChannelService:
             if not channel.is_running:
                 if self.manages_app(name) and getattr(channel, "credentials_refused", False) is True:
                     self._refused_apps.add(name)
+                    # Attempts end here, and an older reason no longer says why.
+                    self._link_disabled.discard(name)
                 elif getattr(channel, "dialled", False) is True:
                     self._no_connection.add(name)
                 logger.error("Channel did not enter a running state after start()")

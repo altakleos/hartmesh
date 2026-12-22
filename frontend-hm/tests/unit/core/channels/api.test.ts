@@ -282,7 +282,7 @@ test("channel setup and issuance preserve refusal status without exposing server
       detail: {
         code: "keys-swapped",
         message: "private diagnostic",
-        params: { fields: ["bot_token", "app_token"] },
+        params: { fields: ["bot_token", 7, { private: 1 }, "app_token"] },
       },
     }),
   );

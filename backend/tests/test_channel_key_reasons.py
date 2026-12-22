@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -90,7 +91,7 @@ class Slack:
     """The service: what each call answers, and the sockets it was asked to open."""
 
     def __init__(self):
-        self.auth = self.open = self.dial = None
+        self.auth = self.open = self.dial = self.hang = None
         self.sockets = []
 
     def web(self, **kwargs):
@@ -116,6 +117,8 @@ class Slack:
                 self.live, self.token = False, token
 
             def connect(self):
+                if service.hang and self.token != APP:
+                    assert service.hang.wait(20)
                 if service.dial and self.token != APP:
                     raise service.dial
                 self.live = True
@@ -215,6 +218,160 @@ async def test_a_refusal_says_why_and_the_old_keys_go_on(monkeypatch, caplog, sl
         assert not any(secret in said for secret in SECRETS)
     finally:
         await service.stop()
+
+
+def _save(service, **changes):
+    return router._change_runtime_channel(SimpleNamespace(), "slack", dict(service._config["slack"], bot_token=NEW_BOT, app_token=NEW_APP, **changes))
+
+
+async def _until_back(service):
+    async with asyncio.timeout(10):
+        while not service._transport_running("slack"):
+            await asyncio.sleep(0.02)
+    assert (service._config["slack"]["bot_token"], service._config["slack"]["app_token"]) == (BOT, APP)
+
+
+async def test_without_a_catalog_a_failed_sign_in_at_start_brings_the_old_keys_back(monkeypatch, slack):
+    service = await _running(monkeypatch, False)
+    monkeypatch.setattr(router, "_commit_runtime_channel_config", persist := AsyncMock())
+    web = MagicMock()
+    web.auth_test.side_effect = lambda: (_ for _ in ()).throw(OSError("no answer")) if service._config["slack"]["bot_token"] == NEW_BOT else {"user_id": "U7", "user": "helper"}
+    monkeypatch.setattr("slack_sdk.WebClient", lambda **kwargs: web)
+    try:
+        with pytest.raises(HTTPException) as failure:
+            await _save(service)
+        assert failure.value.status_code == 400
+        persist.assert_not_called()
+        await _until_back(service)
+        assert slack.sockets[-1].token == APP
+    finally:
+        await service.stop()
+
+
+async def test_without_a_catalog_a_hanging_dial_brings_the_old_keys_back(monkeypatch, slack):
+    service = await _running(monkeypatch, False)
+    monkeypatch.setattr(router, "_commit_runtime_channel_config", AsyncMock())
+    monkeypatch.setattr("app.channels.slack.SLACK_START_TIMEOUT_SECONDS", 0.1, raising=False)
+    monkeypatch.setattr("app.channels.slack.SLACK_STOP_TIMEOUT_SECONDS", 0.1)
+    release = threading.Event()
+    slack.hang = release
+    try:
+        with pytest.raises(HTTPException) as failure:
+            async with asyncio.timeout(10):
+                await _save(service)
+        assert failure.value.detail["code"] == "no-connection"
+        # The abandoned dial is still running, so nothing may replace it yet.
+        await asyncio.sleep(0.5)
+        assert not service._transport_running("slack")
+        release.set()
+        await _until_back(service)
+        assert sum(socket.live for socket in slack.sockets) == 1
+    finally:
+        release.set()
+        await service.stop()
+
+
+async def test_a_refused_key_ends_the_link_disabled_reason(monkeypatch, slack):
+    service = await _running(monkeypatch, True)
+    try:
+        slack.open = _refusal("token_revoked")
+        service.get_channel("slack")._socket_client.receive('{"type":"disconnect","reason":"link_disabled"}')
+        async with asyncio.timeout(10):
+            while "slack" not in service._refused_apps:
+                await asyncio.sleep(0.02)
+        assert service.not_running_reason("slack") is None
+    finally:
+        await service.stop()
+
+
+@pytest.mark.parametrize("change", ["remove", "new keys"])
+async def test_removal_and_new_keys_end_the_link_disabled_reason(monkeypatch, slack, change):
+    service = await _running(monkeypatch, False)
+    try:
+        channel = service.get_channel("slack")
+        channel.link_disabled = True
+        if change == "remove":
+            assert await service.remove_channel("slack")
+        else:
+            # Switched off: saving starts nothing that would end the reason by running.
+            monkeypatch.setattr(service, "_paused", lambda name: True)
+            service._link_disabled.add("slack")
+            assert await service.configure_channel("slack", dict(service._config["slack"], bot_token=NEW_BOT))
+        assert service.not_running_reason("slack") is None
+        assert "slack" not in service._link_disabled
+    finally:
+        await service.stop()
+
+
+@pytest.mark.parametrize("body", ["Bad gateway", '{"ok": fal'])
+async def test_an_answer_that_is_not_an_object_is_no_answer(monkeypatch, slack, body):
+    from slack_sdk.web.async_slack_response import AsyncSlackResponse
+
+    service = await _running(monkeypatch, True)
+    response = AsyncSlackResponse(client=None, http_verb="POST", api_url="", req_args={}, data=body, headers={}, status_code=502)
+    slack.auth = SlackApiError("bad gateway", response)
+    try:
+        with pytest.raises(HTTPException) as failure:
+            await _save(service)
+        assert failure.value.status_code == 424
+    finally:
+        await service.stop()
+
+
+@pytest.mark.parametrize("managed", [True, False])
+async def test_an_unlisted_refusal_is_the_released_sentence_and_is_tried_again(monkeypatch, slack, managed):
+    service = await _running(monkeypatch, managed)
+    original = service.get_channel("slack")
+    slack.auth = _refusal("org_login_required")
+    try:
+        with pytest.raises(HTTPException) as failure:
+            await _save(service)
+        assert failure.value.status_code == 400
+        assert failure.value.detail == "Failed to start Slack channel. Check the values and try again."
+        assert service.get_channel("slack") is original and original.is_running
+        if managed:
+            original._socket_client.live = False
+            await asyncio.sleep(2.5)
+            assert "slack" not in service._refused_apps
+            slack.auth = None
+            await _until_back(service)
+    finally:
+        await service.stop()
+
+
+async def test_an_earlier_dial_does_not_answer_for_a_later_save(monkeypatch, slack):
+    service = await _running(monkeypatch, False)
+    service._no_connection.add("slack")
+    monkeypatch.setattr(service, "_may_start", AsyncMock(return_value=False))
+    try:
+        with pytest.raises(HTTPException) as failure:
+            await _save(service)
+        assert isinstance(failure.value.detail, str)
+    finally:
+        await service.stop()
+
+
+async def test_the_mask_is_known_with_a_line_break_after_it(route):
+    assert await route({"bot_token": NEW_BOT, "app_token": "********\n"}) == "saved"
+    assert route.applied.await_args.args[3]["app_token"] == APP
+
+
+async def test_an_unchanged_field_that_is_no_secret_is_not_judged(monkeypatch, route):
+    monkeypatch.setitem(router._CREDENTIAL_FIELDS, "slack", ({"name": "bot_token", "label": "Bot token", "type": "password"}, {"name": "app_token", "label": "App", "type": "text"}))
+    monkeypatch.setattr(router, "_get_channels_config", AsyncMock(return_value={"slack": {"enabled": True, "bot_token": BOT, "app_token": "older-shape"}}))
+    assert await route({"bot_token": NEW_BOT, "app_token": "older-shape"}) == "saved"
+
+
+@pytest.mark.parametrize("values", [{"bot_token": [NEW_BOT]}, NEW_BOT])
+async def test_a_malformed_body_is_not_echoed(values):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    app.include_router(router.router)
+    reply = TestClient(app).post("/api/channels/slack/runtime-config", json={"values": values})
+    assert reply.status_code == 422
+    assert NEW_BOT not in reply.text
 
 
 @pytest.mark.parametrize("managed", [True, False])
