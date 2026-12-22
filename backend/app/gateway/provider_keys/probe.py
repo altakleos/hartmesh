@@ -151,11 +151,14 @@ async def probe_model(entry: Mapping[str, Any], key: str) -> ProbeOutcome:
     """Send one short message with the client *entry* describes; *entry* already carries *key*."""
     from langchain_core.messages import HumanMessage
 
+    from deerflow.tracing import untraced
+
     try:
         async with asyncio.timeout(PROBE_TIMEOUT_SECONDS):
             client = await asyncio.to_thread(_build_client, entry, key)
-            async for _ in client.astream([HumanMessage(content="ping")], config={"callbacks": []}):
-                break
+            with untraced():
+                async for _ in client.astream([HumanMessage(content="ping")], config={"callbacks": []}):
+                    break
     except Exception as error:  # noqa: BLE001 - every failure is an answer about the key, and its text is never passed on
         outcome = classify(error)
         logger.info("provider keys: a connection test ended %s (%s, %s)", outcome.result, outcome.reason or "the provider refused the key", type(error).__name__)

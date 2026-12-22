@@ -127,6 +127,7 @@ async def send(target: CheckTarget, *, key: str | None = None) -> CheckOutcome:
 
     from deerflow.agents.middlewares.model_switch_middleware import _carries_content
     from deerflow.models.call_failures import row_facts, secrets_of
+    from deerflow.tracing import untraced
 
     provider_id = row_facts(target.config, target.entry)[0] if target.config is not None else None
     secrets: tuple[str, ...] = ()
@@ -134,11 +135,12 @@ async def send(target: CheckTarget, *, key: str | None = None) -> CheckOutcome:
         async with asyncio.timeout(CHECK_SECONDS):
             client, _ = await asyncio.to_thread(_client, target, key)
             secrets = secrets_of(client)
-            async for piece in client.astream([HumanMessage(content=MESSAGE)], config={"callbacks": []}):
-                if _carries_content(piece):
-                    break
-            else:
-                raise _NoAnswer()
+            with untraced():
+                async for piece in client.astream([HumanMessage(content=MESSAGE)], config={"callbacks": []}):
+                    if _carries_content(piece):
+                        break
+                else:
+                    raise _NoAnswer()
     except _NotBuilt as error:
         outcome = CheckOutcome(works=False, kind=None, at=key_states.clock(), code=f"{key_states.NOT_BUILT}{error.args[0]}")
         _log(target, outcome)

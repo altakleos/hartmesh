@@ -1,6 +1,8 @@
 import asyncio
+import copy
 import io
 import logging
+import logging.config
 import time
 from types import SimpleNamespace
 
@@ -1111,7 +1113,7 @@ def test_url_redaction_filter_keeps_a_record_whose_arguments_do_not_format() -> 
     record = logging.LogRecord("deerflow.something", logging.ERROR, __file__, 1, f"%d for {_ADDRESS}", ("x",), None)
 
     assert UrlRedactionFilter().filter(record) is True
-    assert record.getMessage() == "%d for https://mcp.example.com/<redacted>"
+    assert record.getMessage().startswith("%d for https://mcp.example.com/<redacted> <arguments dropped")
 
 
 def test_url_redaction_of_a_megabyte_traceback_stays_linear_time() -> None:
@@ -1335,3 +1337,128 @@ def test_url_redaction_filter_collapses_space_carrying_targets_in_every_retry_sh
     # does not start with ``/`` keeps passing through untouched, which
     # test_url_redaction_filter_covers_urllib3_retry_lines already pins.
     assert _formatted("Retry: /tmp/build.sock went away", ()) == "Retry: /<redacted>"
+
+
+@pytest.fixture
+def uvicorn_logging():
+    """Uvicorn's loggers as they were, with no redaction on them beforehand."""
+    loggers = [logging.getLogger(name) for name in ("uvicorn", "uvicorn.error", "uvicorn.access", "httpx")]
+    saved = [(logger, logger.handlers[:], logger.filters[:], logger.level, logger.propagate) for logger in loggers]
+    root_handlers = logging.root.handlers[:]
+    logging.root.handlers = [logging.StreamHandler(io.StringIO())]
+    for logger in loggers:
+        logger.filters = []
+    yield
+    logging.root.handlers = root_handlers
+    for logger, handlers, filters, level, propagate in saved:
+        logger.handlers, logger.filters, logger.propagate = handlers, filters, propagate
+        logger.setLevel(level)
+
+
+@pytest.mark.parametrize("uvicorn_first", [True, False], ids=["uvicorn-configures-first", "uvicorn-configures-last"])
+def test_uvicorn_tracebacks_hold_no_address_paths(uvicorn_logging, uvicorn_first: bool) -> None:
+    from uvicorn.config import LOGGING_CONFIG
+
+    from deerflow.logging_config import install_url_log_redaction
+
+    steps = [lambda: logging.config.dictConfig(copy.deepcopy(LOGGING_CONFIG)), install_url_log_redaction]
+    for step in steps if uvicorn_first else reversed(steps):
+        step()
+    error_stream, access_stream = io.StringIO(), io.StringIO()
+    logging.getLogger("uvicorn").handlers[0].setStream(error_stream)
+    logging.getLogger("uvicorn.access").handlers[0].setStream(access_stream)
+
+    try:
+        raise ValueError(f"refused {_ADDRESS}")
+    except ValueError:
+        logging.getLogger("uvicorn.error").exception("Exception in ASGI application")
+    # The access formatter unpacks the record's arguments.
+    logging.getLogger("uvicorn.access").info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:1", "GET", "/api/x?q=1", "1.1", 200)
+
+    assert "ValueError" in error_stream.getvalue()
+    assert "SyntheticSession" not in error_stream.getvalue()
+    assert "GET /api/x?q=1 HTTP/1.1" in access_stream.getvalue()
+
+
+@pytest.mark.parametrize(
+    "piece",
+    [
+        "Incremented Retry for (url='",
+        "Retrying (",
+        "Retrying (x) after connection broken by '",
+        "Redirecting a -> ",
+        "Max retries exceeded with url: /",
+        "://",
+    ],
+)
+def test_url_redaction_of_hostile_text_stays_linear_time(piece: str) -> None:
+    from deerflow.logging_config import redact_urls
+
+    # A final line break defeats a ``$``-anchored pattern at every start.
+    for text in (piece * (1_000_000 // len(piece)), "Redirecting a" + piece * (1_000_000 // len(piece)) + "\n\n"):
+        started = time.perf_counter()
+        redact_urls(text)
+        assert time.perf_counter() - started < 5
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Incremented Retry for (url='/a'b?s=1'): x", "Incremented Retry for (url='/<redacted>'): x"),
+        ("Incremented Retry for (url='/a') Incremented Retry for (url='/b')", "Incremented Retry for (url='/<redacted>') Incremented Retry for (url='/<redacted>')"),
+        ("Retrying (Retry(1)) after connection broken by 'E('x': /y')': /p a?s=1", "Retrying (Retry(1)) after connection broken by 'E('x': /y')': /<redacted>"),
+        ("Retrying (R) after connection broken by 'E()': /p?s=1\n", "Retrying (R) after connection broken by 'E()': /<redacted>\n"),
+        ("Redirecting /a -> b c -> /d", "Redirecting /<redacted> -> /<redacted>"),
+    ],
+)
+def test_urllib3_line_passes_redact_what_they_did(message: str, expected: str) -> None:
+    from deerflow.logging_config import redact_urls
+
+    assert redact_urls(message) == expected
+
+
+def test_requests_retry_error_in_a_traceback_holds_no_path() -> None:
+    from requests.exceptions import ConnectionError as RequestsConnectionError
+    from urllib3 import HTTPSConnectionPool
+    from urllib3.exceptions import MaxRetryError
+
+    error = RequestsConnectionError(MaxRetryError(HTTPSConnectionPool("cdn.example.com"), "/tenant-42/file name?sig=SyntheticSignature", OSError("refused")))
+
+    def emit(logger: logging.Logger) -> None:
+        try:
+            raise error
+        except RequestsConnectionError:
+            logger.exception("fetch failed: %r", error)
+
+    output = _filtered_output(logging.Formatter("%(message)s"), emit)
+
+    assert "SyntheticSignature" not in output
+    assert "tenant-42" not in output
+    assert "Max retries exceeded with url: /<redacted> (Caused by " in output
+
+
+class _Unprintable:
+    def __str__(self) -> str:
+        raise RuntimeError("no text")
+
+
+@pytest.mark.parametrize("args", [(), ("SyntheticValue",)])
+def test_a_message_that_cannot_be_shown_does_not_raise(args: tuple) -> None:
+    def emit(logger: logging.Logger) -> None:
+        logger.error(_Unprintable(), *args)
+
+    output = _filtered_output(logging.Formatter("%(message)s"), emit)
+
+    assert "_Unprintable" in output
+    assert "SyntheticValue" not in output
+
+
+def test_dropped_arguments_leave_a_hint() -> None:
+    def emit(logger: logging.Logger) -> None:
+        logger.error("count %d", "SyntheticValue")
+
+    output = _filtered_output(logging.Formatter("%(message)s"), emit)
+
+    assert output.startswith("count %d")
+    assert "arguments dropped" in output
+    assert "SyntheticValue" not in output

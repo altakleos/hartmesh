@@ -81,9 +81,6 @@ _URLLIB3_REQUEST_LINE_RE = re.compile(r'(?P<scheme>[a-zA-Z][a-zA-Z0-9+.-]*://)(?
 # already take a loose tail redacted it. The target still has to start with
 # ``/``, so prose that merely begins with ``Retry: `` keeps passing through.
 _URLLIB3_RETRY_TARGET_RE = re.compile(r"^Retry: (?P<target>/\S.*)$")
-_URLLIB3_INCREMENT_RETRY_RE = re.compile(r"Incremented Retry for \(url='(?P<url>(?:[^']|'(?!\)))*)'\)")
-_URLLIB3_RETRYING_RE = re.compile(r"^(?P<head>Retrying \(.*\) after connection broken by .*'): (?P<target>/\S.*)$")
-
 # urllib3's ``Redirecting %s -> %s`` (poolmanager.py:500 at INFO,
 # connectionpool.py:922 at DEBUG) can carry an origin-form target in either
 # slot: connectionpool passes the origin-form request target, and the Location
@@ -107,7 +104,83 @@ _URLLIB3_RETRYING_RE = re.compile(r"^(?P<head>Retrying \(.*\) after connection b
 # passes the previous raw Location as its url, so t1 can carry interior
 # spaces too — it is lazy, splitting at the FIRST `` -> `` the way the
 # line was constructed left to right.
-_URLLIB3_REDIRECTING_ORIGIN_RE = re.compile(r"^Redirecting (?P<t1>\S.*?) -> (?P<t2>\S.*)$")
+
+
+# ``requests`` puts urllib3's MaxRetryError into its own errors, so a traceback
+# holds ``Max retries exceeded with url: <target> (Caused by ...)`` with an
+# origin-form target. It may carry spaces, so it runs to the ``(Caused by``, the
+# end of the line or the next such phrase; stopping there also keeps the pass
+# linear. An absolute target is left to the absolute-URL pass.
+_MAX_RETRIES_TARGET_RE = re.compile(r"(?P<head>Max retries exceeded with url: )/(?:(?! \(Caused by |Max retries )[^\r\n])*")
+
+
+# The urllib3 line shapes below are split with string searches, not with
+# patterns: a pattern that backtracks from every occurrence of its own opening
+# words takes quadratic time, and these passes read whole tracebacks. Each
+# whole-message shape is one line, with or without its final line break.
+def _one_line(message: str) -> tuple[str, str] | None:
+    line = message[:-1] if message.endswith("\n") else message
+    return None if "\n" in line else (line, message[len(line) :])
+
+
+def _redact_increment_retry(message: str) -> str:
+    opening, closing = "Incremented Retry for (url='", "')"
+    parts: list[str] = []
+    last = 0
+    found = message.find(opening)
+    while found != -1:
+        start = found + len(opening)
+        end = message.find(closing, start)
+        if end == -1:
+            break
+        # An absolute target (redirect path) is left to the absolute-URL
+        # pass, whose rest stops at the closing quote.
+        if not _URL_REDACT_RE.fullmatch(message, start, end):
+            parts += (message[last:start], "/<redacted>")
+            last = end
+        found = message.find(opening, end + len(closing))
+    return "".join(parts) + message[last:]
+
+
+def _redact_retrying(message: str) -> str:
+    opening, broken = "Retrying (", ") after connection broken by "
+    split = _one_line(message)
+    if split is None or not split[0].startswith(opening):
+        return message
+    line, ending = split
+    cause = line.find(broken, len(opening))
+    if cause == -1:
+        return message
+    # The last ``': /`` that is followed by a target.
+    head_from = cause + len(broken)
+    quote = line.rfind("': /", head_from)
+    while quote != -1:
+        target = quote + 3
+        if target + 1 < len(line) and not line[target + 1].isspace():
+            return line[: quote + 1] + ": /<redacted>" + ending
+        quote = line.rfind("': /", head_from, quote + 3)
+    return message
+
+
+def _redact_redirecting(message: str) -> str:
+    opening, arrow = "Redirecting ", " -> "
+    split = _one_line(message)
+    if split is None or not split[0].startswith(opening):
+        return message
+    line, ending = split
+    first = len(opening)
+    if len(line) <= first or line[first].isspace():
+        return message
+    # The first arrow with a slot on each side.
+    at = line.find(arrow, first + 1)
+    while at != -1:
+        second = at + len(arrow)
+        if second < len(line) and not line[second].isspace():
+            slots = (line[first:at], line[second:])
+            kept = (slot if _url_pass_consumes_slot(slot) else "/<redacted>" for slot in slots)
+            return opening + arrow.join(kept) + ending
+        at = line.find(arrow, at + 1)
+    return message
 
 
 # A Redirecting slot is kept only when the generic absolute-URL pass consumes
@@ -298,39 +371,19 @@ class UrlRedactionFilter(logging.Filter):
             userinfo = "<redacted>@" if match.group("userinfo") else ""
             return match.group("scheme") + userinfo + match.group("host") + ' "' + match.group("method") + " /<redacted> " + match.group("version") + '"'
 
-        def _redact_increment(match: re.Match[str]) -> str:
-            url = match.group("url")
-            if _URL_REDACT_RE.fullmatch(url):
-                # Absolute target (redirect path): the generic absolute-URL
-                # pass rewrites it, and its rest stops at the closing quote.
-                return match.group(0)
-            return "Incremented Retry for (url='/<redacted>')"
-
         def _redact_retry_target(match: re.Match[str]) -> str:
             return "Retry: /<redacted>"
 
-        def _redact_retrying(match: re.Match[str]) -> str:
-            return match.group("head") + ": /<redacted>"
-
-        def _redact_redirecting_origin(match: re.Match[str]) -> str:
-            # A slot stays verbatim ONLY when the generic absolute-URL pass
-            # — which runs after this one — consumes it whole; that pass is
-            # asked directly (see _url_pass_consumes_slot).
-            # Everything else collapses: the Location field-value grammar
-            # (RFC 3986 relative-part) also admits slash-less relative
-            # references (``download?sign=…``, ``?sign=…``, ``#frag``),
-            # network-path references (``//host/x``, whose userinfo
-            # collapses with it), and non-hierarchical schemes
-            # (``data:…``) — none of which either pass could otherwise see,
-            # and the slash-less forms kept their signed queries verbatim
-            # (round 15). A space-carrying slot is legal Location syntax
-            # too, and the generic pass stops its ``rest`` at whitespace,
-            # so the signed tail after the first space survived the same
-            # way (round 16).
-            def _slot(target: str) -> str:
-                return target if _url_pass_consumes_slot(target) else "/<redacted>"
-
-            return "Redirecting " + _slot(match.group("t1")) + " -> " + _slot(match.group("t2"))
+        # A Redirecting slot stays verbatim ONLY when the generic absolute-URL
+        # pass — which runs after this one — consumes it whole; that pass is
+        # asked directly (see _url_pass_consumes_slot). Everything else
+        # collapses: the Location field-value grammar (RFC 3986 relative-part)
+        # also admits slash-less relative references (``download?sign=…``,
+        # ``?sign=…``, ``#frag``), network-path references (``//host/x``, whose
+        # userinfo collapses with it), and non-hierarchical schemes
+        # (``data:…``) — none of which either pass could otherwise see. A
+        # space-carrying slot is legal Location syntax too, and the generic
+        # pass stops its ``rest`` at whitespace, so it collapses whole.
 
         # The urllib3 shape passes run before the absolute-URL pass: their
         # rewrites either leave scheme-bearing text for that pass to handle
@@ -352,21 +405,22 @@ class UrlRedactionFilter(logging.Filter):
             # that block outside the warning's prefix.
             redacted = _redact_credential_headers(redacted)
         redacted = _redact_scheme_bearing(_URLLIB3_REQUEST_LINE_RE, _redact_request_line, redacted)
-        redacted = _URLLIB3_INCREMENT_RETRY_RE.sub(_redact_increment, redacted)
+        redacted = _redact_increment_retry(redacted)
         redacted = _URLLIB3_RETRY_TARGET_RE.sub(_redact_retry_target, redacted)
-        redacted = _URLLIB3_RETRYING_RE.sub(_redact_retrying, redacted)
-        redacted = _URLLIB3_REDIRECTING_ORIGIN_RE.sub(_redact_redirecting_origin, redacted)
+        redacted = _redact_retrying(redacted)
+        redacted = _redact_redirecting(redacted)
+        redacted = _MAX_RETRIES_TARGET_RE.sub(r"\g<head>/<redacted>", redacted)
         redacted = _redact_scheme_bearing(_URL_REDACT_RE, _redact, redacted)
         return redacted
 
     def filter(self, record: logging.LogRecord) -> bool:
         try:
             message = record.getMessage()
+            redacted = redact_urls(message)
         except Exception:
-            # Arguments that do not fit the format string. The handler would
-            # print them raw in its own error report.
-            message = None
-        redacted = redact_urls(str(record.msg) if message is None else message)
+            # Left alone, the handler would print the arguments raw in its own
+            # error report.
+            message, redacted = None, _unformatted_message(record)
         if redacted != message:
             record.msg = redacted
             record.args = None
@@ -389,6 +443,17 @@ class UrlRedactionFilter(logging.Filter):
             kind = getattr(record.exc_info and record.exc_info[0], "__name__", "exception")
             record.exc_text = f"<traceback withheld: {kind}>"
         record._redacted_exc_text = record.exc_text
+
+
+def _unformatted_message(record: logging.LogRecord) -> str:
+    """What to log for a record whose message cannot be put together."""
+    try:
+        message = redact_urls(str(record.msg))
+    except Exception:
+        message = f"<message withheld: {type(record.msg).__name__} cannot be shown>"
+    if record.args:
+        message += " <arguments dropped: they could not be formatted into the message>"
+    return message
 
 
 def redact_urls(text: str) -> str:
@@ -421,7 +486,12 @@ def redact_urls(text: str) -> str:
 # _redact_credential_headers). The closure is version-anchored:
 # a urllib3 upgrade can change these format strings and silently reopen it —
 # re-run the emitter enumeration when bumping the dependency.
-_REDACTED_LOGGER_NAMES = ("httpx",)
+# Uvicorn's ``uvicorn`` logger has its own handler and does not propagate, and
+# "Exception in ASGI application" carries the traceback. Its loggers are filtered
+# too, because a logger filter survives uvicorn configuring its logging after
+# this ran, which replaces the handlers. Not ``uvicorn.access``: its formatter
+# reads the record's arguments, which a rewrite drops.
+_REDACTED_LOGGER_NAMES = ("httpx", "uvicorn", "uvicorn.error")
 
 
 def _has_url_redaction_filter(handler: logging.Handler) -> bool:
@@ -434,7 +504,7 @@ def _install_url_redaction_filter(handler: logging.Handler) -> None:
 
 
 def install_url_log_redaction() -> None:
-    """Attach URL redaction to the ``httpx`` logger and to every root handler.
+    """Attach URL redaction to httpx, uvicorn's error logs and every root handler.
 
     The httpx logger filter covers records at their emission point (httpx
     logs via the bare ``httpx`` name); the root-handler filters cover
@@ -445,7 +515,7 @@ def install_url_log_redaction() -> None:
         target = logging.getLogger(logger_name)
         if not any(isinstance(item, UrlRedactionFilter) for item in target.filters):
             target.addFilter(UrlRedactionFilter())
-    for handler in logging.root.handlers:
+    for handler in [*logging.root.handlers, *logging.getLogger("uvicorn").handlers]:
         _install_url_redaction_filter(handler)
 
 
