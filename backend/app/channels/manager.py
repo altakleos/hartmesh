@@ -38,6 +38,7 @@ from app.channels.execution import ChannelExecutionBusyError, ChannelExecutionCo
 from app.channels.goal_status import goal_reply_text, goal_status_text, is_active_goal_state
 from app.channels.inbound_leases import InboundFileLease, inbound_file_context, saved_file_key
 from app.channels.message_bus import (
+    CHANNEL_ANSWER_METADATA_KEY,
     HUMAN_INPUT_REQUEST_METADATA_KEY,
     HUMAN_INPUT_RESPONSE_METADATA_KEY,
     INBOUND_FILE_CONTENT_KEY,
@@ -230,7 +231,6 @@ def _note_run_error(error: BaseException) -> None:
         admission.error = error
 
 
-BOUND_IDENTITY_REQUIRED_MESSAGE = "Connect this channel from Settings in the web app, complete the in-channel connect step, then send your message again."
 BOUND_IDENTITY_UNAVAILABLE_MESSAGE = "Channel connection verification is temporarily unavailable. Please try again later or contact your administrator."
 # Inbound-redelivery dedup window. The dedupe state lives in
 # ``self._inbound_dedupe_store``: the default in-process Memory store is
@@ -591,7 +591,8 @@ class _SlashSkillCommandResolution:
 
 @dataclass(frozen=True, slots=True)
 class _BoundIdentityRejection:
-    message: str = BOUND_IDENTITY_REQUIRED_MESSAGE
+    # None: the sender has no connection, and is told how to make one.
+    message: str | None = None
     # Server-side connection id that may be used only as an outbound routing
     # hint for the rejection message. This is never copied from the inbound
     # message; it comes from the repository re-read when available.
@@ -987,6 +988,15 @@ def _ends_in_model_failure(result: dict | list) -> bool:
         if message.get("type") == "ai":
             fields = message.get("additional_kwargs")
             return isinstance(fields, dict) and fields.get("deerflow_error_fallback") is True and fields.get("error_type") == "model_failure"
+    return False
+
+
+def _ends_in_error_fallback(result: dict | list) -> bool:
+    """Whether the turn's last assistant message stands in for one the model never gave."""
+    for message in reversed(_current_turn_messages(result)):
+        if message.get("type") == "ai":
+            fields = message.get("additional_kwargs")
+            return isinstance(fields, dict) and fields.get("deerflow_error_fallback") is True
     return False
 
 
@@ -3050,6 +3060,21 @@ class ChannelManager:
 
     # -- chat handling -----------------------------------------------------
 
+    def requires_connection(self, channel_name: str) -> bool:
+        """Whether a sender on *channel_name* needs a connection to be served."""
+        if not self._require_bound_identity and channel_name not in self._catalog_apps:
+            return False
+        # Webhook-authenticated channels (GitHub) opt out via
+        # ChannelRunPolicy.requires_bound_identity=False. Authenticity is
+        # enforced at the webhook route by HMAC, and the "sender → DeerFlow
+        # user" binding is encoded in the agent's config.yaml ownership, not
+        # in the channel-connections table — there is no per-sender
+        # /connect handshake to perform.
+        policy = CHANNEL_RUN_POLICY.get(channel_name)
+        if policy is not None and not policy.requires_bound_identity:
+            return False
+        return channel_name in self._catalog_apps or not _auth_disabled_owner_user_id()
+
     async def _get_bound_identity_rejection(self, msg: InboundMessage) -> _BoundIdentityRejection | None:
         """Return None when *msg* may proceed; otherwise return rejection routing hints.
 
@@ -3058,20 +3083,8 @@ class ChannelManager:
         the connection repository, so rejection outbounds never trust a rejected
         inbound message's asserted connection metadata.
         """
-        if not self._require_bound_identity and msg.channel_name not in self._catalog_apps:
+        if not self.requires_connection(msg.channel_name):
             return None
-        # Webhook-authenticated channels (GitHub) opt out via
-        # ChannelRunPolicy.requires_bound_identity=False. Authenticity is
-        # enforced at the webhook route by HMAC, and the "sender → DeerFlow
-        # user" binding is encoded in the agent's config.yaml ownership, not
-        # in the channel-connections table — there is no per-sender
-        # /connect handshake to perform.
-        policy = CHANNEL_RUN_POLICY.get(msg.channel_name)
-        if policy is not None and not policy.requires_bound_identity:
-            return None
-        if msg.channel_name not in self._catalog_apps and _auth_disabled_owner_user_id():
-            return None
-
         has_connection = bool(msg.connection_id)
         has_owner = bool(msg.owner_user_id)
         if not (has_connection and has_owner):
@@ -3113,7 +3126,7 @@ class ChannelManager:
             channel_name=msg.channel_name,
             chat_id=msg.chat_id,
             thread_id="",
-            text=await self._binding_refusal(bound_identity_rejection.message),
+            text=await self._binding_refusal(msg.channel_name, bound_identity_rejection),
             thread_ts=msg.thread_ts,
             connection_id=bound_identity_rejection.outbound_connection_id,
             owner_user_id=bound_identity_rejection.outbound_owner_user_id,
@@ -3916,6 +3929,8 @@ class ChannelManager:
         response_text = _extract_response_text(result, thread_id=thread_id)
         pending_clarification = _has_current_turn_clarification(result)
         artifacts = _extract_artifacts(result, thread_id=thread_id)
+        # Text or files of the agent's own: not a question back, nor a stand-in.
+        answered = bool(response_text or artifacts) and not pending_clarification and not _ends_in_error_fallback(result)
 
         logger.info(
             "[Manager] agent response received: thread_id=%s, response_len=%d, artifacts=%d",
@@ -3937,6 +3952,9 @@ class ChannelManager:
 
         if notice := await self._model_notice(msg, client, thread_id, receipt):
             response_text = f"{notice}\n{response_text}"
+        metadata = _response_metadata_with_clarification(result, msg.metadata, pending_clarification=pending_clarification)
+        if msg.connection_id and answered:
+            metadata[CHANNEL_ANSWER_METADATA_KEY] = True
         outbound = OutboundMessage(
             channel_name=msg.channel_name,
             chat_id=msg.chat_id,
@@ -3947,7 +3965,7 @@ class ChannelManager:
             thread_ts=msg.thread_ts,
             connection_id=msg.connection_id,
             owner_user_id=msg.owner_user_id,
-            metadata=_response_metadata_with_clarification(result, msg.metadata, pending_clarification=pending_clarification),
+            metadata=metadata,
         )
         logger.info("[Manager] publishing outbound message to bus: channel=%s, %s", msg.channel_name, chat_in_log(msg))
         await self.bus.publish_outbound(outbound)
@@ -4177,13 +4195,15 @@ class ChannelManager:
 
     # -- command handling --------------------------------------------------
 
-    async def _binding_refusal(self, message):
-        if await self._reply_locale.locale_for(None) == "zh-CN":
-            if message == BOUND_IDENTITY_REQUIRED_MESSAGE:
-                return "请先在网页版的设置中连接此应用，在应用中完成连接后，再次发送消息。"
-            if message == BOUND_IDENTITY_UNAVAILABLE_MESSAGE:
-                return "暂时无法验证应用连接。请稍后重试或联系管理员。"
-        return message
+    async def _binding_refusal(self, channel_name: str, rejection: _BoundIdentityRejection) -> str:
+        locale = await self._reply_locale.locale_for(rejection.outbound_owner_user_id)
+        if rejection.message is None:
+            from app.channels.reply_locale import connect_reply_text
+
+            return connect_reply_text("not_connected", provider=channel_name, locale=locale)
+        if locale == "zh-CN" and rejection.message == BOUND_IDENTITY_UNAVAILABLE_MESSAGE:
+            return "暂时无法验证应用连接。请稍后重试或联系管理员。"
+        return rejection.message
 
     async def _admitted_reply(self, msg):
         from app.channels.brand import channel_product

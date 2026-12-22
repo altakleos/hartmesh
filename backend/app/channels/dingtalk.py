@@ -1016,7 +1016,11 @@ class DingTalkChannel(Channel):
             inbound = await self._attach_connection_identity(inbound)
             # Running reply must finish before commit so AI card tracks are
             # registered before the manager emits streaming outbounds.
-            await self._send_running_reply(chat_id, inbound)
+            if self._serves(inbound):
+                await self._send_running_reply(chat_id, inbound)
+            elif self._card_template_id:
+                with self._incoming_messages_lock:
+                    self._incoming_messages.pop(self._make_card_source_key(inbound), None)
             if reservation is None:
                 await self.bus.publish_inbound(inbound)
             else:
@@ -1102,7 +1106,7 @@ class DingTalkChannel(Channel):
         conversation_type = inbound.metadata.get("conversation_type", _CONVERSATION_TYPE_P2P)
         sender_staff_id = inbound.metadata.get("sender_staff_id", "")
         conversation_id = inbound.metadata.get("conversation_id", "")
-        text = "\u23f3 Working on it..."
+        text = f"\u23f3 {await self._connect_reply_text('working', owner_user_id=inbound.owner_user_id)}"
 
         try:
             if self._card_template_id:

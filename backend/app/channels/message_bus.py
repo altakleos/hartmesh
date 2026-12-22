@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_INBOUND_QUEUE_MAXSIZE = 1000
 
 PENDING_CLARIFICATION_METADATA_KEY = "pending_clarification"
+# The agent's answer to a connected account, as opposed to anything else a
+# channel posts: an adapter may say under the first one how to go on.
+CHANNEL_ANSWER_METADATA_KEY = "channel_answer"
 # Full ``human_input`` payload (artifact of the ask_clarification tool message),
 # attached to the final outbound so channels can render richer affordances
 # (e.g. Feishu button cards) for option-based clarifications.

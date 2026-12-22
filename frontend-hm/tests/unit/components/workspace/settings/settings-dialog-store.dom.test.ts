@@ -124,3 +124,20 @@ test("closing windows during another move is done after it", () => {
   expect(first).toHaveBeenCalledTimes(1);
   expect(second).toHaveBeenCalledTimes(1);
 });
+
+test.each([
+  ["a press that leaves Settings", () => leaveSettingsThen(() => undefined)],
+  ["a first press of the cross", () => setSettingsDialogOpen(false)],
+])("after %s, the cross moves nothing more", (_, first) => {
+  const go = rs.spyOn(window.history, "go").mockImplementation(() => undefined);
+  openSettingsDialog("customAgents");
+  first();
+  setSettingsDialogOpen(false);
+  expect(go).toHaveBeenCalledTimes(1);
+
+  // Once the move has arrived, the next one is made.
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  setSettingsDialogOpen(false);
+  expect(go).toHaveBeenCalledTimes(2);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+});

@@ -28,6 +28,7 @@ from app.channels.message_bus import (
     OutboundMessage,
     ResolvedAttachment,
 )
+from app.channels.reply_locale import connect_reply_text
 from app.channels.store import JsonChannelStore
 from deerflow.skills.types import Skill, SkillCategory
 
@@ -6847,9 +6848,12 @@ class _BoundIdentityRepo:
         return binding["thread_id"]
 
 
+SLACK_NOT_CONNECTED = connect_reply_text("not_connected", provider="slack", locale="en-US")
+
+
 class TestChannelManagerBoundIdentityPolicy:
     def test_unbound_auth_enabled_chat_is_rejected_before_thread_or_run_creation(self, monkeypatch):
-        from app.channels.manager import BOUND_IDENTITY_REQUIRED_MESSAGE, ChannelManager
+        from app.channels.manager import ChannelManager
 
         monkeypatch.delenv("DEER_FLOW_AUTH_DISABLED", raising=False)
 
@@ -6876,7 +6880,7 @@ class TestChannelManagerBoundIdentityPolicy:
             )
 
             assert len(outbound_received) == 1
-            assert outbound_received[0].text == BOUND_IDENTITY_REQUIRED_MESSAGE
+            assert outbound_received[0].text == SLACK_NOT_CONNECTED
             assert outbound_received[0].thread_id == ""
             assert outbound_received[0].connection_id is None
             assert outbound_received[0].owner_user_id is None
@@ -6924,7 +6928,7 @@ class TestChannelManagerBoundIdentityPolicy:
         _run(go())
 
     def test_unbound_auth_enabled_chat_is_rejected_before_run_creation(self, monkeypatch):
-        from app.channels.manager import BOUND_IDENTITY_REQUIRED_MESSAGE, ChannelManager
+        from app.channels.manager import ChannelManager
 
         monkeypatch.delenv("DEER_FLOW_AUTH_DISABLED", raising=False)
 
@@ -6955,7 +6959,7 @@ class TestChannelManagerBoundIdentityPolicy:
                 await manager.stop()
 
             assert len(outbound_received) == 1
-            assert outbound_received[0].text == BOUND_IDENTITY_REQUIRED_MESSAGE
+            assert outbound_received[0].text == SLACK_NOT_CONNECTED
             assert outbound_received[0].connection_id is None
             assert outbound_received[0].owner_user_id is None
 
@@ -7055,7 +7059,7 @@ class TestChannelManagerBoundIdentityPolicy:
         _run(go())
 
     def test_auth_enabled_chat_rejects_unverified_bound_identity(self, monkeypatch):
-        from app.channels.manager import BOUND_IDENTITY_REQUIRED_MESSAGE, ChannelManager
+        from app.channels.manager import ChannelManager
 
         monkeypatch.delenv("DEER_FLOW_AUTH_DISABLED", raising=False)
 
@@ -7094,7 +7098,7 @@ class TestChannelManagerBoundIdentityPolicy:
             )
 
             assert len(outbound_received) == 1
-            assert outbound_received[0].text == BOUND_IDENTITY_REQUIRED_MESSAGE
+            assert outbound_received[0].text == SLACK_NOT_CONNECTED
             assert outbound_received[0].connection_id == "actual-connection"
             assert outbound_received[0].owner_user_id == "actual-owner"
             mock_client.threads.create.assert_not_called()
@@ -7162,7 +7166,7 @@ class TestChannelManagerBoundIdentityPolicy:
         _run(go())
 
     def test_unbound_auth_enabled_new_command_is_rejected_before_thread_creation(self, monkeypatch):
-        from app.channels.manager import BOUND_IDENTITY_REQUIRED_MESSAGE, ChannelManager
+        from app.channels.manager import ChannelManager
 
         monkeypatch.delenv("DEER_FLOW_AUTH_DISABLED", raising=False)
 
@@ -7190,7 +7194,7 @@ class TestChannelManagerBoundIdentityPolicy:
             )
 
             assert len(outbound_received) == 1
-            assert outbound_received[0].text == BOUND_IDENTITY_REQUIRED_MESSAGE
+            assert outbound_received[0].text == SLACK_NOT_CONNECTED
             assert outbound_received[0].thread_id == ""
             assert outbound_received[0].connection_id is None
             assert outbound_received[0].owner_user_id is None
@@ -11045,7 +11049,7 @@ class TestSlackAllowedUsers:
             "user": "U-blocked",
             "text": "/connect slack-bind-code",
             "team": "T123",
-            "channel": "C123",
+            "channel": "D123",
             "ts": "1710000000.000100",
         }
 
@@ -13024,7 +13028,7 @@ class TestTelegramProcessingOrder:
 
             order = []
 
-            async def mock_send_running_reply(chat_id, msg_id):
+            async def mock_send_running_reply(chat_id, msg_id, *, owner_user_id=None):
                 order.append("running_reply")
 
             async def mock_publish_inbound(inbound):
