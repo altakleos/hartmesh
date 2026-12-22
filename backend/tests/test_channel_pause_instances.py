@@ -277,13 +277,13 @@ async def test_a_pause_and_resume_between_two_reads_keeps_what_was_written_after
 @pytest.mark.parametrize("arbitrated", [False, True])
 async def test_the_other_instance_follows_the_switch_by_itself(engine, sessions, tmp_path, monkeypatch, arbitrated):
     """Nobody calls ``refresh_switch`` here: each instance looks again on its own, at least every 15 seconds."""
-    sleep, asked, following = asyncio.sleep, [], True
+    sleep, asked = asyncio.sleep, []
 
     async def shortened(delay, *args):
         if asyncio.current_task().get_name() != "channel-switches":
             return await sleep(delay, *args)
         asked.append(delay)
-        await sleep(0.02 if following else delay)
+        await sleep(0.02)
 
     monkeypatch.setattr(asyncio, "sleep", shortened)
     if arbitrated:
@@ -300,12 +300,90 @@ async def test_the_other_instance_follows_the_switch_by_itself(engine, sessions,
         renew = services[0]._leadership.renew_interval if arbitrated else 15
         assert set(asked) == {min(renew, 15)}
     finally:
-        # Stopped in the middle of a read, a follower leaves a connection closing
-        # behind it, and the loop can then hang at teardown. Let each finish first.
-        following = False
-        await sleep(0.5)
+        await _until(lambda: all(task.done() for service in services for task in (*service._switch_actions.values(), *service._lease_actions.values())))
         for service in services:
             await service.stop()
+
+
+async def _unwinding(release, cancels, work=None):
+    """Work whose clean-up takes until ``release`` and notes each cancellation that reaches it."""
+    try:
+        await (work or asyncio.Event().wait())
+    except asyncio.CancelledError:
+        cancels.append(1)
+        while not release.is_set():
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                cancels.append(1)
+        raise
+
+
+async def _turns():
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+
+@pytest.mark.parametrize("first", ["the switch", "a preempting action", "an expired time limit"])
+@pytest.mark.parametrize("deadline", [False, True])
+async def test_stopping_waits_for_work_that_is_already_being_cancelled(sessions, tmp_path, first, deadline):
+    """A second cancellation can cut a clean-up off, and SQLite then never finishes closing."""
+    service = _single(sessions, tmp_path)
+    release, cancels = asyncio.Event(), []
+    if first == "an expired time limit":
+
+        async def limited():
+            async with asyncio.timeout(0):
+                await _unwinding(release, cancels)
+
+        service._switch_task = work = asyncio.create_task(limited())
+    else:
+        service._schedule_lease_action("slack", lambda: _unwinding(release, cancels), preempt=False)
+        work = service._lease_actions["slack"]
+        await _turns()
+        if first == "the switch":
+            service._switch_actions["slack"] = asyncio.create_task(service._interrupt_app("slack"))
+        else:
+            service._schedule_lease_action("slack", AsyncMock(), preempt=True)
+    try:
+        await _turns()
+        assert cancels == [1]
+        stopping = asyncio.create_task(asyncio.wait_for(service._stop_supervisor(), 0.05 if deadline else None))
+        if deadline:
+            await asyncio.wait({stopping}, timeout=5)
+            assert stopping.done() and isinstance(stopping.exception(), TimeoutError)
+        else:
+            await _turns()
+            assert not stopping.done()
+        assert cancels == [1] and not work.done()
+    finally:
+        release.set()
+    await asyncio.wait({work, stopping}, timeout=5)
+    assert work.done() and stopping.done()
+
+
+async def test_work_that_goes_on_after_an_expired_time_limit_is_still_stopped(sessions, tmp_path):
+    service = _single(sessions, tmp_path)
+    release, cancels = asyncio.Event(), []
+
+    async def goes_on():
+        try:
+            async with asyncio.timeout(0):
+                await _unwinding(release, cancels)
+        except TimeoutError:
+            pass
+        await asyncio.Event().wait()
+
+    service._switch_task = work = asyncio.create_task(goes_on())
+    try:
+        await _turns()
+        stopping = asyncio.create_task(service._stop_supervisor())
+        await _turns()
+        assert cancels == [1]
+    finally:
+        release.set()
+    await asyncio.wait({stopping}, timeout=5)
+    assert stopping.done() and work.cancelled() and cancels == [1]
 
 
 async def test_a_scheduled_message_for_a_switched_off_app_is_not_sent(sessions, tmp_path):
