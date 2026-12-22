@@ -280,6 +280,23 @@ for (const zh of [false, true]) {
       expect(screen.queryByRole("link")).toBeNull();
     });
 
+    it("asks for the one key of an app that has only one", async () => {
+      await setup({
+        credential_fields: [fields[0]!],
+        guide: {
+          ...guide,
+          steps: guide.steps.filter((step) => step.key !== "app_token"),
+          keys: { bot_token: guide.keys.bot_token! },
+        },
+      });
+      fireEvent.click(button(save));
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        say("Enter the key.", "请输入密钥。"),
+      );
+      await waitFor(() => expect(document.activeElement).toBe(input(bot)));
+      expect(sent).toEqual([]);
+    });
+
     it.each([
       ["", "", "Enter both keys.", "请输入两个密钥。", "door"],
       ["xoxb-1", " ", "Enter both keys.", "请输入两个密钥。", "door"],

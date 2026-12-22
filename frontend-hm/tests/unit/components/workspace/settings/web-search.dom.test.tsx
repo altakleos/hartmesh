@@ -229,6 +229,15 @@ describe("Search settings", () => {
         expect(screen.getByDisplayValue("held")).toBeTruthy();
     });
   }
+  it("offers to replace a refused key of the company's and opens its field", async () => {
+    answer({ ...owned, rows: [builtin, { ...company, state: "refused" }] });
+    show();
+    await press("Replace the key");
+    expect(screen.getByLabelText<HTMLInputElement>("Maple key").value).toBe("");
+    expect(
+      screen.getByRole("button", { name: "Save the new key" }),
+    ).toBeTruthy();
+  });
   it("accepts absent help, and rejects credential-bearing addresses", async () => {
     answer({
       ...data,

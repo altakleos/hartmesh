@@ -5,7 +5,9 @@ import {
   MOCK_THREAD_ID,
   NOW,
   SHARED,
+  WORK_ID,
   agent,
+  assignment,
   setupAgents,
 } from "../e2e-real-backend/utils/compose-agents";
 
@@ -146,6 +148,46 @@ test("the synth title, owner and conversation fit while the back bar keeps one r
   await nativePress(page, back, hasTouch);
   await expect(page).toHaveURL(/\/workspace\/synths$/);
 });
+
+for (const [locale, names] of [
+  ["en-US", ["Settings", "Assignments"]],
+  ["zh-CN", ["设置", "任务"]],
+] as const) {
+  test(`${locale}: the way back is whole at 320px with text twice as large @phone`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await context.addCookies([
+      { name: "locale", value: locale, url: baseURL! },
+    ]);
+    const state = await setupAgents(page);
+    state.work = [assignment()];
+    for (const [name, address] of [
+      [names[0], `${detail}&tab=settings&section=brief`],
+      [names[1], `${detail}&tab=work&work=${WORK_ID}`],
+    ] as const) {
+      await page.goto(address);
+      await page.addStyleTag({ content: "html{font-size:200%!important}" });
+      const back = page.locator("header").getByRole("link", { name });
+      await expect(back).toBeVisible();
+      await expect
+        .poll(() =>
+          back.evaluate((link) => {
+            const label = link.querySelector("span")!;
+            const { left, right } = link.getBoundingClientRect();
+            return (
+              label.scrollWidth - label.clientWidth <= 0 &&
+              left >= 0 &&
+              right <= window.innerWidth
+            );
+          }),
+        )
+        .toBe(true);
+    }
+  });
+}
 
 for (const reader of ["owner", "colleague"] as const) {
   test(`the first conversation is on the first phone screen for its ${reader} @phone`, async ({
