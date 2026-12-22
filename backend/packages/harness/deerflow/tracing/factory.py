@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import AbstractContextManager
 from typing import Any
 
 from deerflow.config import (
@@ -15,9 +16,9 @@ logger = logging.getLogger(__name__)
 
 
 def _create_langsmith_tracer(config) -> Any:
-    from langchain_core.tracers.langchain import LangChainTracer
+    from deerflow.tracing.langsmith_tracer import RedactingLangChainTracer
 
-    return LangChainTracer(project_name=config.project)
+    return RedactingLangChainTracer(project_name=config.project)
 
 
 def _create_langfuse_handler(config) -> Any:
@@ -32,6 +33,17 @@ def _create_langfuse_handler(config) -> Any:
         host=config.host,
     )
     return LangfuseCallbackHandler(public_key=config.public_key)
+
+
+def untraced() -> AbstractContextManager[None]:
+    """Context for a model call that is not to be traced, such as a connection check.
+
+    With LangSmith on, LangChain adds its own tracer to a run that carries no
+    LangChain tracer, and that one sends a failed call's error text as it is.
+    """
+    from langsmith.run_helpers import tracing_context
+
+    return tracing_context(enabled=False)
 
 
 def build_tracing_callbacks() -> list[Any]:

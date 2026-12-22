@@ -23,6 +23,7 @@ from deerflow.config.managed_models import ManagedModel, ManagedModelInputError,
 from deerflow.config.saved_model_kinds import ADDRESS, kind, kinds
 from deerflow.models.factory import create_chat_model
 from deerflow.models.reasoning import resolve_reasoning_contract
+from deerflow.tracing import untraced
 
 logger = logging.getLogger(__name__)
 
@@ -159,13 +160,14 @@ async def test_model(request: Request, body: SaveModelRequest):
         chunks = 0
         async with asyncio.timeout(20):
             probe = await asyncio.to_thread(_build_probe, body)
-            async with aclosing(probe.astream([HumanMessage(content="Call connection_check.")], config={"callbacks": []})) as stream:
-                async for chunk in stream:
-                    size += len(str(chunk.content)) + len(str(chunk.tool_call_chunks)) + len(str(chunk.additional_kwargs))
-                    chunks += 1
-                    if size > 16384 or chunks > 256:
-                        return {"ok": False, "message": "response_limit"}
-                    response = chunk if response is None else response + chunk
+            with untraced():
+                async with aclosing(probe.astream([HumanMessage(content="Call connection_check.")], config={"callbacks": []})) as stream:
+                    async for chunk in stream:
+                        size += len(str(chunk.content)) + len(str(chunk.tool_call_chunks)) + len(str(chunk.additional_kwargs))
+                        chunks += 1
+                        if size > 16384 or chunks > 256:
+                            return {"ok": False, "message": "response_limit"}
+                        response = chunk if response is None else response + chunk
         if response is None or not any(call["name"] == "connection_check" and call["args"] == {} for call in response.tool_calls):
             return {"ok": False, "message": "tool_call_missing"}
         return {"ok": True, "message": "success"}
