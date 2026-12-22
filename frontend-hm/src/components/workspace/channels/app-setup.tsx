@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
 import {
   Fragment,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -55,6 +56,8 @@ interface Failure {
   text: React.ReactNode;
   /** The field to correct; without one the focus is on the button. */
   field?: string;
+  /** The bar would be too high with the reason: it stands under the field. */
+  below?: boolean;
 }
 
 /** Settings that a person pastes by hand where the link brought none. */
@@ -132,6 +135,20 @@ export function AppSetup({
   const [failure, setFailure] = useState<Failure>();
   const form = useRef<HTMLFormElement>(null);
   const submit = useRef<HTMLButtonElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  // Where a save that ended under the open question leads once it is closed.
+  const asking = useRef(false);
+  const due = useRef<() => void>(undefined);
+  const asked = useCallback((open: boolean) => {
+    asking.current = open;
+    const go = due.current;
+    if (open || !go) return;
+    due.current = undefined;
+    // The question's own step back comes first.
+    if (activeSettingsLayer())
+      window.addEventListener("popstate", go, { once: true });
+    else go();
+  }, []);
   const alive = useRef(false);
   useLayoutEffect(() => {
     alive.current = true;
@@ -158,14 +175,31 @@ export function AppSetup({
     ...fields.filter((field) => !named.includes(field)),
   ];
 
+  // After the bar has been measured with the reason in it.
+  useLayoutEffect(() => {
+    if (
+      failure?.field &&
+      !failure.below &&
+      bar.current?.style.position === "static"
+    )
+      setFailure({ ...failure, below: true });
+  }, [failure]);
   useEffect(() => {
     if (!failure) return;
     const target = failure.field
       ? form.current?.querySelector<HTMLElement>(`[name="${failure.field}"]`)
       : submit.current;
     target?.focus();
-    // It may have had the focus already, and the bar has grown since.
-    if (failure.field) target?.scrollIntoView?.({ block: "nearest" });
+    // It may have had the focus already, and the bar has grown since. A bar
+    // that stands in the page is scrolled to where nothing else says why.
+    const shown = failure.field
+      ? failure.below
+        ? target?.parentElement
+        : target
+      : bar.current?.style.position === "static"
+        ? bar.current
+        : null;
+    shown?.scrollIntoView?.({ block: "nearest" });
   }, [failure]);
   // WeChat's pairing, or a save begun before the page was left, brings an app
   // on without this form hearing of it.
@@ -246,10 +280,14 @@ export function AppSetup({
     saves.begin(p.provider);
     setFailure(undefined);
     const next = (running: boolean) => {
+      if (!alive.current) return;
+      const go = () => {
+        if (!changing && running) replaceChatApp(`company/${p.provider}/ready`);
+        else backFromChatApp();
+      };
       // A question open over the page is answered first.
-      if (!alive.current || activeSettingsLayer()) return;
-      if (!changing && running) replaceChatApp(`company/${p.provider}/ready`);
-      else backFromChatApp();
+      if (asking.current) due.current = go;
+      else if (!activeSettingsLayer()) go();
     };
     const row = async () =>
       (await reconcileChannels(client)).directory?.providers.find(
@@ -297,6 +335,12 @@ export function AppSetup({
     else void save(values);
   }
 
+  const reason = failure && (
+    <p id={`${id}-error`} role="alert" className="text-bad">
+      {failure.text}
+    </p>
+  );
+
   function input(key: string) {
     const field = fields.find((item) => item.name === key);
     if (!field) return null;
@@ -325,6 +369,7 @@ export function AppSetup({
             field.type === "password" ? "" : (p.credential_values?.[key] ?? "")
           }
         />
+        {wrong && failure.below && reason}
         {start && (
           <p
             id={`${id}-${key}-begins`}
@@ -465,12 +510,8 @@ export function AppSetup({
       <p role="status" className="sr-only">
         {busy ? waiting : ""}
       </p>
-      <FootBar>
-        {failure && (
-          <p id={`${id}-error`} role="alert" className="text-bad">
-            {failure.text}
-          </p>
-        )}
+      <FootBar ref={bar}>
+        {!failure?.below && reason}
         <Button
           ref={submit}
           form={id}
@@ -488,7 +529,10 @@ export function AppSetup({
           <RemoveLink
             p={p}
             focusTitle={focusTitle}
+            asked={asked}
             done={() => {
+              // What a save had still to do is undone with the keys.
+              due.current = undefined;
               forget();
               removed();
               // The question has an entry of its own, which goes first.

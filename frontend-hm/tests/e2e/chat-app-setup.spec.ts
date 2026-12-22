@@ -377,7 +377,8 @@ test("@workspace-smoke a save that ends leaves the open question", async ({
     await held;
     await route.fulfill({ json: state.apps[0] });
   });
-  await page.goto(slackPage("setup"));
+  // The address as the product writes it, with its slashes encoded.
+  await page.goto(slackPage("setup").replaceAll("/slack/", "%2Fslack%2F"));
   const panel = page.getByRole("dialog").first();
   await panel.getByLabel("App token").fill("xapp-made-up");
   await panel.getByLabel("Bot token").fill("xoxb-made-up");
@@ -394,8 +395,9 @@ test("@workspace-smoke a save that ends leaves the open question", async ({
   await expect(page.locator("button", { hasText: /^Save$/ })).toBeAttached();
   await expect(question).toBeVisible();
   await question.getByRole("button", { name: "Cancel" }).click();
+  // The keys were saved, so the page goes where a save leads.
   await expect(
-    panel.getByRole("heading", { name: "Change the Slack keys" }),
+    panel.getByRole("switch", { name: "Switch Slack on for the company" }),
   ).toBeVisible();
 });
 
@@ -428,3 +430,76 @@ test("@workspace-smoke titles break between words at 360 px, large text", async 
   await largeText(page);
   expect(await broken(title)).toEqual([]);
 });
+
+const reason = Array.from(
+  { length: 3 },
+  () => "The maker opens no connection. Look at the app's page there.",
+).join(" ");
+
+for (const [width, height] of [
+  [375, 553],
+  [640, 400],
+] as const)
+  for (const [code, field] of [
+    ["app-token-scope", "App token"],
+    ["no-connection", null],
+  ] as const)
+    test(`@workspace-smoke the reason of ${code} is in sight at ${width} by ${height} px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      await companyApps(page, {
+        apps: [
+          {
+            provider: "slack",
+            display_name: "Slack",
+            configured: false,
+            guide: { ...guide, refusals: { [code]: both(reason, reason) } },
+          },
+        ],
+      });
+      await page.route("**/api/channels/slack/runtime-config", (route) =>
+        route.fulfill({
+          status: 400,
+          json: {
+            detail: {
+              code,
+              params: { fields: field ? ["app_token"] : [] },
+            },
+          },
+        }),
+      );
+      await page.goto(slackPage("setup"));
+      const panel = page.getByRole("dialog");
+      await panel.getByLabel("App token").fill("xapp-made-up");
+      await panel.getByLabel("Bot token").fill("xoxb-made-up");
+      // Saved from the middle of the page, by the bar that is in sight there.
+      await panel
+        .getByRole("button", { name: "Nothing filled in?" })
+        .evaluate((element) => {
+          const section = element.closest("section")!;
+          section.scrollTop = section.scrollHeight / 2;
+        });
+      const save = panel.getByRole("button", { name: "Save and start" });
+      await save.click();
+      const alert = panel.getByRole("alert");
+      await expect(alert).toHaveCount(1);
+      await expect.poll(() => uncovered(alert)).toBe(true);
+      if (field) {
+        const input = panel.getByLabel(field);
+        await expect(input).toBeFocused();
+        await expect.poll(() => uncovered(input)).toBe(true);
+        const gap =
+          (await alert.boundingBox())!.y -
+          ((await input.boundingBox())!.y +
+            (await input.boundingBox())!.height);
+        expect(gap).toBeGreaterThanOrEqual(0);
+        expect(gap).toBeLessThan(12);
+        expect(
+          (await input.getAttribute("aria-describedby"))!.split(" "),
+        ).toContain(await alert.getAttribute("id"));
+      } else {
+        await expect(save).toBeFocused();
+        await expect.poll(() => uncovered(save)).toBe(true);
+      }
+    });

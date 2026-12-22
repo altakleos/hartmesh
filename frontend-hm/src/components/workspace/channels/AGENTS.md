@@ -16,7 +16,7 @@ alone has the same two pages, but keeps its Telegram section as the first page.
 - A set-up's steps, links and texts come from the pack's `guide`, never from code.
   `key-checks.ts` repeats the server's check of pasted keys; change both together.
   A key stays in its uncontrolled field: never in the address, history or storage.
-- `FootBar` alone keeps content clear of itself; a page never scrolls to reveal it, and
+- `FootBar` keeps content clear of itself; a page scrolls only after a refused save, and
   nothing moves under a press. A save under way is `useSavingApps`, not page state.
 - Only `connected_count` makes an app part of the list, because the server sends it to
   administrators alone. `useTelegramSummary` asks nothing for anybody else.

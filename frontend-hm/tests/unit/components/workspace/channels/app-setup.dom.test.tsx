@@ -603,6 +603,53 @@ for (const zh of [false, true]) {
       );
     });
 
+    it("notices on the ready page that the app runs after all", async () => {
+      place.apps = [running({ running: false })];
+      rs.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        openChannels("company/slack/ready", { zh });
+        await screen.findByText(
+          say("Not working at the moment", "暂时无法使用"),
+        );
+        place.apps[0]!.running = true;
+        await act(() => rs.advanceTimersByTimeAsync(6_000));
+        await screen.findByText(say("Slack is on.", "Slack 已开启。"));
+      } finally {
+        closeChannels();
+        rs.useRealTimers();
+      }
+    });
+
+    it("goes on from a save once the open question is closed", async () => {
+      let answer!: () => void;
+      const held = new Promise<void>((resolve) => (answer = resolve));
+      place.answers[SAVE] = async () => {
+        await held;
+        return new Response(JSON.stringify(place.apps[0]));
+      };
+      place.apps = [running()];
+      openChannels("company/slack/setup", { zh });
+      await screen.findByRole("button", { name: say("Save", "保存") });
+      type(bot, "xoxb-1");
+      type(door, "xapp-1");
+      fireEvent.click(button(say("Save", "保存")));
+      fireEvent.click(button(say("Remove the keys", "移除密钥")));
+      const question = within(screen.getByRole("dialog"));
+      const reads = place.reads("/api/channels/providers");
+      answer();
+      await waitFor(() =>
+        expect(place.reads("/api/channels/providers")).toBeGreaterThan(reads),
+      );
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(window.location.search).toContain("setup");
+      fireEvent.click(
+        question.getByRole("button", { name: say("Cancel", "取消") }),
+      );
+      await screen.findByRole("switch", {
+        name: say("Switch Slack on for the company", "为公司开启 Slack"),
+      });
+    });
+
     it("leads to the connecting there is, unless an account is there", async () => {
       place.apps = [running()];
       openChannels("company/slack/ready", { zh });

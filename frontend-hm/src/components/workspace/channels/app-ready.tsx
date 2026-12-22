@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { useFollowDirectory } from "@/core/channels/hooks";
 import type { ChannelProvider } from "@/core/channels/types";
 
 import {
@@ -26,6 +27,8 @@ export function AppReady({
   const name = p.display_name;
   const bot = p.bot_name ?? product;
   const channel = p.guide?.channel;
+  // An app that is not running yet shows by itself when it does.
+  useFollowDirectory(!p.running);
   const message = say(
     `You can now write to ${product} from ${name}. In ${product}, open Settings, then Channels, then ${name}, and press Connect.`,
     `现在可以在 ${name} 中向 ${product} 发送消息。请在 ${product} 中依次打开“设置”、“渠道”、“${name}”，然后按“连接”。`,
