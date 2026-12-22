@@ -5,6 +5,9 @@ state without opening sockets. A single process monitors each transport independ
 With leader leases, only the holder starts it. Stop and removal drain background work.
 Slack validates both credentials within a single ten-second deadline before replacing
 the live socket. Refusal suspends automatic starts until reconfiguration or restart.
+An app's steps, links and place names come only from the pack
+(`deerflow/config/channel_guide.py`); an adapter reports what `open` needs as
+`link_values`.
 
 Catalog transports read channel_switches before startup and watch for changes
 independently of lease renewal. An unreadable switch starts nothing. Keep the time a

@@ -30,7 +30,9 @@ from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_INT
 from app.gateway.deps import is_admin_user, require_admin_user
 from app.gateway.persistent_writes import run_drained_write
 from deerflow.config.channel_connections_config import ChannelConnectionsConfig
+from deerflow.config.channel_guide import ChannelGuide
 from deerflow.config.deployment_config import multi_instance_declaration
+from deerflow.mcp.service_catalog import LocalizedText
 from deerflow.persistence.channel_connections import ChannelConnectionRepository
 from deerflow.persistence.channel_runtime_configs import switches
 from deerflow.persistence.engine import get_session_factory
@@ -79,6 +81,11 @@ class ChannelProviderResponse(BaseModel):
     # implements proactive push); Settings labels each provider card with it.
     proactive_notifications: bool = False
     proactive_group_notifications: bool = False
+    # From the pack. Only an administrator receives ``guide``; whoever can connect
+    # receives ``open`` and ``find``. Absent when not known.
+    guide: ChannelGuide | None = None
+    open: str | None = None
+    find: LocalizedText | None = None
 
 
 class ChannelProvidersResponse(BaseModel):
@@ -532,6 +539,29 @@ def _provider_response(
     )
 
 
+def _add_guide(item: ChannelProviderResponse, config: ChannelConnectionsConfig, *, admin: bool = True) -> None:
+    catalog = config._catalog
+    if not catalog or item.provider not in catalog.offered or item.provider not in catalog.guides:
+        return
+    from app.channels.brand import channel_product, channel_provider
+    from app.channels.service import get_channel_service
+
+    service = get_channel_service()
+    channel = service.get_channel(item.provider) if service and hasattr(service, "get_channel") else None
+    product = channel_product()
+    # Until the service has named the bot it goes by the product's name.
+    bot = getattr(channel, "bot_name", None)
+    values = {"product": product, "app": item.display_name, "provider": channel_provider(), "bot": bot if isinstance(bot, str) and bot else product}
+    if admin:
+        item.guide = catalog.guides[item.provider].render(values)
+    if item.connectable:
+        learned = getattr(channel, "link_values", None)
+        if url := catalog.open_link(item.provider, learned if isinstance(learned, dict) else {}):
+            item.open = url
+        if find := catalog.find_text(item.provider, values):
+            item.find = find
+
+
 def _required_runtime_values(
     provider: str,
     values: dict[str, str],
@@ -676,10 +706,13 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
                 item.configured = provider in saved
             if admin:
                 item.unverified = provider in catalogue.offered and not catalogue.days[provider]
+        _add_guide(item, config, admin=admin)
         if admin:
             item.connected_count = counts.get(provider, 0)
         else:
-            item = ChannelProviderResponse.model_validate(item.model_dump(exclude={"credential_values", "credential_fields", "unavailable_reason", "connected_count", "unverified", "switched_by", "switched_at"}))
+            hidden = {"credential_values", "credential_fields", "unavailable_reason", "connected_count", "unverified", "switched_by", "switched_at", "guide"}
+            hidden.update(name for name in ("open", "find") if getattr(item, name) is None)
+            item = ChannelProviderResponse.model_validate(item.model_dump(exclude=hidden))
         providers.append(item)
     return ChannelProvidersResponse(enabled=config.enabled, providers=providers)
 
@@ -794,6 +827,7 @@ async def _disconnect_channel_provider_runtime(provider: str, request: Request) 
     result = _provider_response(config, live_channels_config, provider, _PROVIDER_META[provider])
     if config._catalog:
         result.switched_on = False
+    _add_guide(result, config)
     return result
 
 
@@ -1012,6 +1046,7 @@ async def _apply_runtime_channel_config(request: Request, config: ChannelConnect
             result.switched_at = state.changed_at
             if not state.switched_on:
                 _describe_pause(result)
+    _add_guide(result, config)
     return result
 
 
