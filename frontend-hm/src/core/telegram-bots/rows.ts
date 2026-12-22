@@ -386,12 +386,32 @@ export function telegramNeedsCompanySetup(
   return !feature.enabled || feature.reason === "secret-missing";
 }
 
+/** Paused here by an administrator. The deployment's own switch clears `enabled`. */
+export function telegramPaused(
+  feature: Pick<TelegramFeature, "enabled" | "reason">,
+): boolean {
+  return feature.enabled && feature.reason === "off";
+}
+
+export type TelegramSwitch = "absent" | "provider" | "off" | "on";
+
+/** Who, if anybody, switched the installation's bots off. */
+export function telegramSwitchOf(
+  feature: Pick<TelegramFeature, "known" | "enabled" | "reason">,
+  answer?: { switched_on?: boolean },
+): TelegramSwitch {
+  if (!feature.known) return "absent";
+  if (!feature.enabled) return "provider";
+  // Another fault can hide the pause from the features answer.
+  return (answer?.switched_on ?? !telegramPaused(feature)) ? "on" : "off";
+}
+
 /** The notice for the whole section, or null when Telegram can run. */
 export function sectionNoticeOf(
   feature: Pick<TelegramFeature, "enabled" | "bots" | "reason">,
   hasBot: boolean,
 ): SectionNotice | null {
-  if (!feature.enabled) {
+  if (!feature.enabled || telegramPaused(feature)) {
     return {
       key: hasBot ? "unavailable.offKept" : "unavailable.off",
       ending: false,

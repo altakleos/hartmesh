@@ -13,6 +13,8 @@ export function LowRow({
   mark,
   state,
   links = [],
+  linkSubject,
+  separator = ": ",
   control,
   warning,
   refusal,
@@ -21,7 +23,10 @@ export function LowRow({
   picture?: ReactNode;
   mark?: ReactNode;
   state?: ReactNode;
-  links?: { label: string; onClick: () => void }[];
+  /** Named after each link for a screen reader, where rows repeat a label. */
+  linkSubject?: string;
+  separator?: string;
+  links?: { label: string; onClick: (button: HTMLButtonElement) => void }[];
   control?: ReactNode;
   warning?: ReactNode;
   refusal?: ReactNode;
@@ -53,13 +58,28 @@ export function LowRow({
                 </span>
               )}
               {links.length > 0 && (
-                <span className="flex shrink-0 gap-x-3">
-                  {links.slice(0, 2).map((link) => (
+                <span
+                  className={cn(
+                    "flex max-w-full shrink-0 flex-wrap gap-x-3 gap-y-1",
+                    // The targets keep their height; only the row gets lower.
+                    linkSubject && "-my-1.5",
+                  )}
+                >
+                  {links.slice(0, 2).map((link, place) => (
                     <button
-                      key={link.label}
+                      // A label can change while its button holds the focus.
+                      key={place}
                       type="button"
-                      onClick={link.onClick}
-                      className="control-target text-xs underline underline-offset-2"
+                      aria-label={
+                        linkSubject
+                          ? link.label + separator + linkSubject
+                          : undefined
+                      }
+                      onClick={(event) => link.onClick(event.currentTarget)}
+                      className={cn(
+                        "control-target text-xs underline underline-offset-2",
+                        linkSubject && "text-primary text-left font-medium",
+                      )}
                     >
                       {link.label}
                     </button>

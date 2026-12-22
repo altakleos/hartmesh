@@ -4,7 +4,7 @@ import logging
 import re
 from copy import deepcopy
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
@@ -215,6 +215,7 @@ class AssignmentAnswers:
                         "route_complete": False,
                         "state": "accepted",
                         "closed_at": None,
+                        "pressed_at": datetime.now(UTC).isoformat(),
                     }
                     control.payload = {**control.payload, CALLBACK_PUBLICATION_KEY: owner}
                     _owner, saved = _callback_owner(control.payload, callback_id)

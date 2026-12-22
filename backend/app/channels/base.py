@@ -10,7 +10,8 @@ from collections.abc import Awaitable, Callable, Coroutine
 from concurrent.futures import CancelledError as FutureCancelledError
 from concurrent.futures import Future
 from dataclasses import dataclass, replace
-from typing import Any, TypeVar
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from app.channels.commands import extract_connect_code
 from app.channels.message_bus import (
@@ -27,9 +28,42 @@ from app.channels.message_bus import (
     ResolvedAttachment,
 )
 
+if TYPE_CHECKING:
+    from deerflow.persistence.channel_runtime_configs.switches import ChannelSwitch
+
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+
+# When a request was written, kept in its metadata up to the answer.
+_WRITTEN_KEY = "_channel_written"
+
+
+def _written_time(sent: Any) -> datetime | None:
+    """Read a provider's time; ``None`` when there is none anybody can read.
+
+    Apps disagree on the unit, even within one app (Feishu messages carry
+    milliseconds, its card clicks microseconds), so its size decides.
+    """
+    try:
+        if isinstance(sent, datetime):
+            stamp = sent
+        elif isinstance(sent, str) and "T" in sent:
+            stamp = datetime.fromisoformat(sent)
+        else:
+            number = float(sent)
+            stamp = datetime.fromtimestamp(number / (1e6 if number >= 1e14 else 1e3 if number >= 1e11 else 1), UTC)
+    except (OSError, TypeError, ValueError, OverflowError):
+        return None
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
+
+
+def written_while_on(msg: InboundMessage | OutboundMessage, state: ChannelSwitch | None) -> bool:
+    """Whether the request behind *msg* was written since the app was last switched on."""
+    if state is None:
+        return True
+    written = msg.metadata.get(_WRITTEN_KEY)
+    return isinstance(written, str) and state.permits(datetime.fromisoformat(written))
 
 
 def attachment_delivery_text(msg: OutboundMessage, failed: list[ResolvedAttachment], *, unsupported: bool = False) -> str:
@@ -153,6 +187,33 @@ class Channel(ABC):
         self._threadsafe_submissions_lock = threading.Lock()
         self._threadsafe_submission_intake_open = True
 
+    _switch: ChannelSwitch | None = None
+    _follows_switch = False
+    _retired = False
+
+    @property
+    def retired(self) -> bool:
+        return self._retired
+
+    def set_switch(self, state: ChannelSwitch | None) -> None:
+        self._follows_switch = True
+        self._switch = state
+
+    def retire_transport(self) -> None:
+        self._retired = True
+
+    def accepts_message(self, sent: Any) -> bool:
+        if self._retired:
+            return False
+        state = self._switch
+        if state is None or not state.switched_on:
+            return state is None
+        written = _written_time(sent)
+        return written is None or state.permits(written)
+
+    def accepts_reply(self, msg: OutboundMessage) -> bool:
+        return not self._retired and written_while_on(msg, self._switch)
+
     @property
     def is_running(self) -> bool:
         return self._running
@@ -266,6 +327,8 @@ class Channel(ABC):
         prefix = log_prefix or f"[{self.name}]"
         last_exc: Exception | None = None
         for attempt in range(max_retries):
+            if self._retired:
+                raise ChannelUnavailable
             try:
                 return await operation()
             except Exception as exc:
@@ -499,8 +562,15 @@ class Channel(ABC):
         thread_ts: str | None = None,
         files: list[dict[str, Any]] | None = None,
         metadata: dict[str, Any] | None = None,
+        sent: Any = None,
     ) -> InboundMessage:
-        """Convenience factory for creating InboundMessage instances."""
+        """Convenience factory for creating InboundMessage instances.
+
+        *sent* is the provider's time of the message; its arrival counts when
+        there is none.
+        """
+        if self._follows_switch:
+            metadata = {**(metadata or {}), _WRITTEN_KEY: (_written_time(sent) or datetime.now(UTC)).isoformat()}
         return InboundMessage(
             channel_name=self.name,
             chat_id=chat_id,
@@ -535,6 +605,8 @@ class Channel(ABC):
     ) -> bool:
         """Commit a reservation on the MessageBus loop, releasing on failure."""
         try:
+            if self._retired:
+                return False
             reservation.commit(msg)
             return True
         except (InboundQueueClosedError, InboundReservationExpiredError):
@@ -546,6 +618,8 @@ class Channel(ABC):
     async def _publish_inbound_or_drop(self, msg: InboundMessage) -> bool:
         """Publish from an already-serialized provider loop without waiting."""
         try:
+            if self._retired:
+                return False
             await self.bus.publish_inbound(msg)
             return True
         except InboundQueueFullError:
@@ -562,7 +636,7 @@ class Channel(ABC):
         File uploads are skipped entirely when the text send fails to avoid
         partial deliveries (files without accompanying text).
         """
-        if msg.channel_name == self.name:
+        if msg.channel_name == self.name and self.accepts_reply(msg):
             # The inherited implementation explicitly means "unsupported".
             # Inspect the bound method so custom and instance overrides keep
             # working without a second provider-capabilities registry.
@@ -574,19 +648,22 @@ class Channel(ABC):
             try:
                 await self.send(reply)
             except Exception:
-                logger.exception("Failed to send outbound message on channel %s", self.name)
+                if not self._retired:
+                    logger.exception("Failed to send outbound message on channel %s", self.name)
                 return  # Do not attempt file uploads when the text message failed
 
             if unsupported:
                 return
             failed = await self._send_attachments(msg)
-            if failed:
+            if failed and not self._retired:
                 await self._send_attachment_feedback(msg, failed)
 
     async def _send_attachments(self, msg: OutboundMessage) -> list[ResolvedAttachment]:
         """Try each upload once; platform-specific retries stay in the adapter."""
         failed: list[ResolvedAttachment] = []
         for attachment in msg.attachments:
+            if self._retired:
+                break
             try:
                 if await self.send_file(msg, attachment):
                     continue

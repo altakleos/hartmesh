@@ -1,3 +1,5 @@
+`0078_channel_switches` adds an empty table; no row means on. Any row blocks downgrade.
+
 `0076_search_keys` defaults to model keys. Search keys or history block downgrade.
 
 `0067_batch_item_retry_generation` follows `0066_brief_changed_at`. A nullable
@@ -13,18 +15,16 @@ references to synths and service connections. A rollback drops only the grants.
 
 `0060_connection_sign_in` adds four empty tables after
 `0059_synths`. Keep the company and personal uniqueness predicates on both
-SQLite and PostgreSQL. Returning to a release that predates these tables
-requires restoring its pre-upgrade snapshot.
+SQLite and PostgreSQL. An older release needs its pre-upgrade snapshot.
 
-Revision `0059_synths` follows `0058_agent_proposals`. It rewrites agent rows
+`0059_synths` rewrites agent rows
 and schema in one transaction: on SQLite with foreign keys off, the writer taken
 first, frozen-shape rebuilds and `foreign_key_check` before and after. An
 unexpected shape aborts before any change. Reapplying is a no-op.
 Downgrade refuses while `agent_instances` holds a row.
 PostgreSQL takes all locks at once or none. Rebuild referenced tables this way.
 
-Revision `0058_agent_proposals` follows `0057_run_cancel_actor_kind`.
-It adds one instance-owned proposal table. Before rollback disable new
+`0058_agent_proposals` adds one instance-owned proposal table. Before rollback disable new
 proposals and decisions, reconcile or explicitly abandon linked lifecycle
 operations, and retain an audit backup. Downgrade retains a used table after confirming its linked intents are terminal.
 Historical Work and adopted definition documents keep their original bytes.

@@ -39,6 +39,28 @@ function channelGroups(
   return groups;
 }
 
+/** For the page of an app the answer says nothing about. */
+const APP_NAMES: Record<string, string | undefined> = {
+  slack: "Slack",
+  discord: "Discord",
+  feishu: "Feishu",
+  dingtalk: "DingTalk",
+  wechat: "WeChat",
+  wecom: "WeCom",
+  qq: "QQ",
+  buzz: "Buzz",
+};
+const missingProvider = (id: string, name: string): ChannelProvider => ({
+  provider: id,
+  display_name: name,
+  configured: false,
+  enabled: false,
+  running: false,
+  auth_mode: "",
+  connection_status: "not_connected",
+  credential_fields: [],
+});
+
 /** Share one catalog and account list between Settings navigation and its page. */
 export function useSettingsChannels(onPage: boolean, app?: string) {
   const telegram = useTelegram();
@@ -110,37 +132,32 @@ export function useSettingsChannels(onPage: boolean, app?: string) {
     ) {
       shared = true;
       group.provider = {
-        provider: id,
-        display_name: id.charAt(0).toUpperCase() + id.slice(1),
+        ...missingProvider(id, id.charAt(0).toUpperCase() + id.slice(1)),
         withdrawn: !pendingList,
-        configured: false,
-        enabled: false,
-        running: false,
-        auth_mode: "",
         connection_status: "connected",
-        credential_fields: [],
       };
     }
   }
-  if (
-    selected &&
-    selected !== "telegram" &&
-    !groups.has(selected) &&
-    previous.current?.provider === selected &&
-    previous.current.running !== undefined
-  ) {
-    shared = true;
-    groups.set(selected, {
-      provider: {
-        ...previous.current,
-        withdrawn: !pendingList,
-        configured: false,
-        running: false,
-        connected_count: undefined,
-        credential_values: undefined,
-      },
-      connections: [],
-    });
+  if (selected && selected !== "telegram" && !groups.has(selected)) {
+    const last =
+      previous.current?.provider === selected &&
+      previous.current.running !== undefined
+        ? previous.current
+        : undefined;
+    const known = APP_NAMES[selected];
+    if (last || (known && shared && !pendingList)) {
+      shared = true;
+      groups.set(selected, {
+        provider: {
+          ...missingProvider(selected, last?.display_name ?? known!),
+          picture_url: last?.picture_url,
+          // The answer leaves out an app without keys. It says of one that is
+          // no longer offered so, as long as anything of it is left.
+          withdrawn: last?.withdrawn,
+        },
+        connections: [],
+      });
+    }
   }
   const loading = catalog.isLoading || (readAccounts && accounts.isLoading);
   const error = catalog.error ?? (readAccounts ? accounts.error : null);

@@ -1,25 +1,21 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-
-import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
-import { getTelegramAdminSummary } from "@/core/telegram-bots/api";
 import {
-  telegramAdminQueryKey,
   useTelegramReader,
+  useTelegramSummary,
 } from "@/core/telegram-bots/hooks";
 
-/** Counts and limits only: bots are personal, so no username stands here. */
+/**
+ * Counts and limits only: bots are personal, so no username stands here.
+ * Only where the configuration decides about the apps. Everywhere else
+ * `channels/telegram-details.tsx` has the page for them.
+ */
 export function TelegramAdminBlock() {
   const { t } = useI18n();
   const strings = t.telegramBots;
-  const { user } = useAuth();
   const { provider } = useTelegramReader();
-  const { data } = useQuery({
-    queryKey: telegramAdminQueryKey(user?.id ?? null),
-    queryFn: getTelegramAdminSummary,
-  });
+  const { data } = useTelegramSummary();
   if (!data) {
     return null;
   }

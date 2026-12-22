@@ -1,11 +1,12 @@
 import {
   type QueryClient,
+  skipToken,
   useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { awaitAbortable } from "@/core/api/abort";
 
@@ -18,7 +19,12 @@ import {
   listChannelProviders,
 } from "./api";
 import { connectExpiresAt, startConnectionPoll } from "./connect-poll";
-import type { ChannelProviderId, ChannelRuntimeConfigValues } from "./types";
+import type {
+  ChannelConnection,
+  ChannelProviderId,
+  ChannelProvidersResponse,
+  ChannelRuntimeConfigValues,
+} from "./types";
 
 export const channelProviderQueryKey = ["channelProviders"] as const;
 export const channelConnectionsQueryKey = ["channelConnections"] as const;
@@ -162,15 +168,21 @@ export async function withDeadline<T>(
   }
 }
 
+/** What the server answered after a change. A list it did not answer is absent. */
+type Reread = {
+  directory?: ChannelProvidersResponse;
+  accounts?: ChannelConnection[];
+};
+
 // The server may finish a DELETE even if the response was lost. Replace
 // pre-shutdown reads and keep retry unavailable until both lists settle.
-export async function reconcileChannels(client: QueryClient) {
+async function reread(client: QueryClient): Promise<Reread> {
   async function reload<T>(
     queryKey: readonly string[],
     read: (signal: AbortSignal) => Promise<T>,
   ) {
     await client.cancelQueries({ queryKey });
-    await client.fetchQuery({
+    return client.fetchQuery({
       queryKey,
       queryFn: () => withDeadline(read, 10_000),
       networkMode: "always",
@@ -178,10 +190,104 @@ export async function reconcileChannels(client: QueryClient) {
       staleTime: 0,
     });
   }
-  await Promise.allSettled([
+  const [directory, accounts] = await Promise.allSettled([
     reload(channelProviderQueryKey, listChannelProviders),
     reload(channelConnectionsQueryKey, listChannelConnections),
   ]);
+  return {
+    directory: directory.status === "fulfilled" ? directory.value : undefined,
+    accounts: accounts.status === "fulfilled" ? accounts.value : undefined,
+  };
+}
+
+const turns = new WeakMap<
+  QueryClient,
+  { current: Promise<unknown>; next?: Promise<Reread> }
+>();
+
+/**
+ * Reads both lists again and answers with what this read found. A cancelled
+ * read would answer with the lists from before a change, so changes made close
+ * together wait for the read under way and then share the one after it.
+ */
+export function reconcileChannels(client: QueryClient): Promise<Reread> {
+  const turn = turns.get(client) ?? { current: Promise.resolve() };
+  turns.set(client, turn);
+  turn.next ??= turn.current.then(() => {
+    turn.next = undefined;
+    const read = reread(client);
+    turn.current = read;
+    return read;
+  });
+  return turn.next;
+}
+
+/** How long an app may take to sign in before it counts as stopped. */
+const START_MS = 15_000;
+const channelStartsQueryKey = ["channelStarts"] as const;
+
+/** The apps this person switched on a moment ago, on whichever page. */
+export function useStartingApps() {
+  const client = useQueryClient();
+  const { data: starts = {} } = useQuery<Record<string, number>>({
+    queryKey: channelStartsQueryKey,
+    queryFn: skipToken,
+  });
+  const update = (change: (old: Record<string, number>) => object) =>
+    client.setQueryData<Record<string, number>>(
+      channelStartsQueryKey,
+      (old = {}) => ({ ...old, ...change(old) }),
+    );
+  return {
+    isStarting: (id: string) => !!starts[id],
+    /** Its time runs on when the page that switched it on is left. */
+    begin: (id: string) => {
+      const start = Date.now();
+      update(() => ({ [id]: start }));
+      setTimeout(
+        () => update((old) => (old[id] === start ? { [id]: 0 } : {})),
+        START_MS,
+      );
+    },
+    end: (id: string) => update(() => ({ [id]: 0 })),
+  };
+}
+
+export const FOLLOW_MS = 5_000;
+
+/** Follows a change made elsewhere. A failed read leaves what is shown alone. */
+export function useFollowDirectory(active: boolean, every = FOLLOW_MS) {
+  const client = useQueryClient();
+  useEffect(() => {
+    if (!active) return;
+    let ended = false;
+    let reading = false;
+    const read = async () => {
+      if (reading || document.hidden) return;
+      reading = true;
+      const before = client.getQueryState(channelProviderQueryKey);
+      try {
+        const answer = await withDeadline(listChannelProviders, 8_000);
+        const now = client.getQueryState(channelProviderQueryKey);
+        // An answer read since then, or one on its way, is the newer one.
+        if (
+          !ended &&
+          now?.fetchStatus !== "fetching" &&
+          now?.dataUpdatedAt === before?.dataUpdatedAt
+        )
+          client.setQueryData(channelProviderQueryKey, answer);
+      } catch {
+        /* The next turn asks again. */
+      } finally {
+        reading = false;
+      }
+    };
+    const timer = setInterval(() => void read(), every);
+    return () => {
+      ended = true;
+      clearInterval(timer);
+    };
+  }, [active, client, every]);
 }
 
 export function useDisconnectChannelProvider(provider: ChannelProviderId) {

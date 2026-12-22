@@ -98,7 +98,10 @@ export function syncSettingsLocation() {
   const search = new URL(location.href).searchParams;
   const app =
     section === "channels"
-      ? (search.get("chat_app") ??
+      ? (search
+          .get("chat_app")
+          // The company's page of one app gave way to the list of all of them.
+          ?.replace(/^company\/(?!telegram$).*$/, "company") ??
         (search.has("telegram") || search.has("telegram_setup")
           ? "telegram"
           : undefined))

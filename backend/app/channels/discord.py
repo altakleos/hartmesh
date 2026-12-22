@@ -564,6 +564,8 @@ class DiscordChannel(Channel):
 
         text = msg.text or ""
         for chunk in self._split_text(text):
+            if self._retired:
+                return
             await self._run_on_discord_loop(target.send(chunk))
 
     async def send_file(self, msg: OutboundMessage, attachment: ResolvedAttachment) -> bool:
@@ -584,6 +586,8 @@ class DiscordChannel(Channel):
             # buffer can be reclaimed, so this avoids leaking a file handle on both the
             # success and failure paths.
             data = await asyncio.to_thread(self._read_attachment_bytes, str(attachment.actual_path))
+            if self._retired:
+                return False
             file = self._discord_module.File(io.BytesIO(data), filename=attachment.filename)
             await self._run_on_discord_loop(target.send(file=file), timeout=DISCORD_UPLOAD_TIMEOUT_SECONDS)
             logger.info("[Discord] file uploaded: %s", attachment.filename)
@@ -604,13 +608,16 @@ class DiscordChannel(Channel):
         if target_id in self._typing_tasks:
             return None  # Already typing for this target
 
+        # A pause and resume may leave the message without an answer to end this.
+        switch = self._switch
+
         async def _typing_loop():
             # The loop's first failure logs at WARNING, so an indicator that
             # never works (missing permission, sustained 429s) shows at the
             # default level; later ticks drop to DEBUG so retries cannot flood.
             failure_level = logging.WARNING
             try:
-                while True:
+                while not self._retired and self._switch is switch:
                     try:
                         # discord.py 2.x removed ``trigger_typing()``; awaiting
                         # ``typing()`` sends one indicator (~10s on screen).
@@ -720,6 +727,8 @@ class DiscordChannel(Channel):
         return guild is not None and guild.id in self._allowed_guilds
 
     async def _on_message(self, message) -> None:
+        if not self.accepts_message(getattr(message, "created_at", None)):
+            return
         if not self._running or not self._client:
             return
 
@@ -852,6 +861,7 @@ class DiscordChannel(Channel):
                             "channel_id": str(message.channel.id),
                             "message_id": str(message.id),
                         },
+                        sent=getattr(message, "created_at", None),
                     )
                     inbound.topic_id = thread_id
                     handoff = self._publish_reserved(inbound, reservation, guild_id=str(guild.id) if guild else None)
@@ -959,6 +969,7 @@ class DiscordChannel(Channel):
                     "channel_id": str(message.channel.id),
                     "message_id": str(message.id),
                 },
+                sent=getattr(message, "created_at", None),
             )
             inbound.topic_id = thread_id
             inbound.dedupe_claimed = claim.dedupe_claimed

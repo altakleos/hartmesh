@@ -159,7 +159,7 @@ export function useTelegramDisconnect() {
     try {
       const answer = await disconnectTelegramBot(bot.id);
       forgetTelegramReplaced(bot.id);
-      holdTelegramConnect(bot.id, answer.connect, epoch);
+      if (answer.connect) holdTelegramConnect(bot.id, answer.connect, epoch);
       onDone?.();
     } catch (error) {
       if (

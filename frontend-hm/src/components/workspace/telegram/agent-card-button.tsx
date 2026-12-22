@@ -16,6 +16,7 @@ import {
   sectionNoticeOf,
   shortStateOf,
   telegramNeedsCompanySetup,
+  telegramPaused,
 } from "@/core/telegram-bots/rows";
 import { telegramText } from "@/core/telegram-bots/text";
 import { telegramTargetOf } from "@/core/telegram-bots/web-pages";
@@ -63,6 +64,7 @@ export function TelegramAgentCardButton({ name }: { name: string }) {
     );
   }
 
+  if (telegramPaused(feature)) return null;
   if (!data?.bots.length && telegramNeedsCompanySetup(feature)) return null;
 
   const blocked =

@@ -3926,10 +3926,10 @@ export function createEnUS(product: string): Translations {
         lost: "All bots are disconnected.",
       },
       unavailable: {
-        off: ({ admin, provider }) =>
-          `Telegram is switched off for your company. Ask ${admin ? provider : "an administrator"} to switch Telegram on.`,
-        offKept: ({ admin, provider }) =>
-          `Telegram is switched off for your company. Your bots are kept and answer again when Telegram is switched on. Ask ${admin ? provider : "an administrator"} to switch Telegram on.`,
+        off: ({ admin, provider, paused }) =>
+          `Telegram is switched off for your company.${admin && paused ? "" : ` Ask ${admin ? provider : "an administrator"} to switch Telegram on.`}`,
+        offKept: ({ admin, provider, paused }) =>
+          `Telegram is switched off for your company. Your bots are kept and answer again when Telegram is switched on.${admin && paused ? "" : ` Ask ${admin ? provider : "an administrator"} to switch Telegram on.`}`,
         notSetUp: `Telegram is not set up for your company. With it, you chat with ${product} from the Telegram app on your phone.`,
         setupAskAdmin: "Ask an administrator if you want it.",
         setupAskProvider: ({ provider }) => `Ask ${provider} to set it up.`,

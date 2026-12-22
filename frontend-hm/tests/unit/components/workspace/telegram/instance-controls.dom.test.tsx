@@ -11,6 +11,7 @@ const state = rs.hoisted(() => ({
   t: {} as unknown,
   known: true,
   reason: null as "off" | "secret-missing" | null,
+  paused: false,
   push: rs.fn(),
   user: {
     id: "alice",
@@ -26,8 +27,8 @@ rs.mock("@/core/features/hooks", () => ({
   useTelegram: () => ({
     known: state.known,
     enabled: state.reason !== "off",
-    bots: state.reason ? "unavailable" : "ready",
-    reason: state.reason,
+    bots: state.reason || state.paused ? "unavailable" : "ready",
+    reason: state.paused ? "off" : state.reason,
   }),
   useAgentInstances: () => ({
     known: true,
@@ -83,6 +84,7 @@ beforeEach(() => {
   state.t = createEnUS("HartMesh");
   state.known = true;
   state.reason = null;
+  state.paused = false;
   state.user.system_role = "user";
   state.user.permissions = ["agents:read", "agents:write"];
   bots = listOf([]);
@@ -225,6 +227,28 @@ it.each(["user", "admin"])(
     }
   },
 );
+
+it("offers no new bot while an administrator paused Telegram", async () => {
+  state.paused = true;
+  bots = listOf([bot()]);
+  render(
+    <>
+      <TelegramInstanceConnect instance={instance} />
+      <TelegramInstanceTip instance={instance} />
+    </>,
+  );
+  await waitFor(() => expect(fetch).toHaveBeenCalled());
+  await act(async () => undefined);
+  expect(screen.queryByRole("button")).toBeNull();
+  cleanup();
+  clearClients();
+
+  // A bot that this synth already has keeps the way to its settings.
+  bots = listOf([bot({ agent_kind: "instance", agent_ref: instance.id })]);
+  render(<TelegramInstanceConnect instance={instance} />);
+  await screen.findByRole("button", { name: "Telegram settings" });
+  expect(screen.queryByRole("button", { name: "Connect Telegram" })).toBeNull();
+});
 
 it("does not offer Telegram when feature discovery is unknown", async () => {
   state.known = false;

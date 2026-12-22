@@ -179,6 +179,15 @@ class QQChannel(Channel):
         self._replies.clear()
         self._next_timestamp_warning_at = 0.0
 
+    async def check_credentials(self) -> None:
+        """Validate a replacement without joining the event stream."""
+        try:
+            await await_drained(self._setup_transport())
+            gateway = await self._api_request("GET", "/gateway")
+            validate_gateway_url(gateway.get("url", ""))
+        finally:
+            await self.stop()
+
     async def _get_access_token(self) -> str:
         async with self._token_lock:
             if self._access_token and time.monotonic() < self._token_expires_at:
@@ -388,6 +397,8 @@ class QQChannel(Channel):
         data = frame.get("d")
         if not isinstance(data, dict) or not isinstance(data.get("author"), dict):
             return
+        if not self.accepts_message(data.get("timestamp")):
+            return
         group = kind == "GROUP_AT_MESSAGE_CREATE"
         sender = data["author"].get("member_openid" if group else "user_openid")
         target = data.get("group_openid") if group else sender
@@ -476,6 +487,7 @@ class QQChannel(Channel):
             msg_type=InboundMessageType.COMMAND if is_known_channel_command(text) else InboundMessageType.CHAT,
             thread_ts=message_id,
             metadata={"message_id": message_id},
+            sent=timestamp,
         )
         inbound.topic_id = f"{self._app_id}:{sender}"
         inbound.workspace_id = workspace
@@ -584,6 +596,8 @@ class QQChannel(Channel):
                 raise QQAPIError("QQ passive reply quota exhausted")
             raw = msg.text.encode("utf-8")
             for index in range(remaining):
+                if self._retired:
+                    return
                 if context.expires_at <= time.monotonic():
                     raise QQAPIError("QQ passive reply window expired")
                 if index == remaining - 1 and len(raw) > MAX_TEXT_BYTES:

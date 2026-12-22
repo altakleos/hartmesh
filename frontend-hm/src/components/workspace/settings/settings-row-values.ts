@@ -11,6 +11,7 @@ import { type useNotification } from "@/core/notification/hooks";
 import { useTestNotificationFailure } from "@/core/notification/test-notification";
 import { useLocalSettings } from "@/core/settings";
 import { useTelegramBots } from "@/core/telegram-bots/hooks";
+import { telegramPaused } from "@/core/telegram-bots/rows";
 
 import type { SettingsSectionId } from "./settings-sections";
 
@@ -52,7 +53,9 @@ export function useSettingsRowValues({
     const count = bots.data.bots.filter(
       (bot) => bot.state === "connected",
     ).length;
-    if (count) telegramValue = copy.bots(count);
+    if (telegramPaused(telegram))
+      telegramValue = locale === "zh-CN" ? "已关闭" : "Switched off";
+    else if (count) telegramValue = copy.bots(count);
     else if (bots.data.bots.some((bot) => bot.state === "waiting_connect"))
       telegramValue = copy.telegramWaiting;
     else if (bots.data.bots.length || bots.data.removed_bots.length)

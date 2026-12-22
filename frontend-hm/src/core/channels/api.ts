@@ -17,6 +17,24 @@ function channelsUrl(path: string): string {
   return `${getBackendBaseURL()}/api/channels${path}`;
 }
 
+export async function switchSharedApp(
+  provider: string,
+  switched_on: boolean,
+  signal: AbortSignal,
+) {
+  const response = await fetch(
+    channelsUrl(`/${encodeURIComponent(provider)}/switch`),
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ switched_on }),
+      signal,
+    },
+  );
+  if (!response.ok)
+    await throwGatewayApiError(response, "Unable to update chat availability");
+}
+
 export async function listChannelProviders(
   signal?: AbortSignal,
 ): Promise<ChannelProvidersResponse> {

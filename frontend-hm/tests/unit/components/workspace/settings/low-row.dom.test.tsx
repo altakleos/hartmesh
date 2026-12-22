@@ -58,6 +58,30 @@ describe("LowRow", () => {
     expect(group.parentElement!.className).toContain("flex-wrap");
   });
 
+  it("names each link after its row and keeps the pressed one", () => {
+    const row = (label: string) => (
+      <ul>
+        <LowRow
+          name="Orbit"
+          linkSubject="Orbit"
+          links={[
+            { label, onClick: () => undefined },
+            { label: "Tell the others", onClick: () => undefined },
+          ]}
+        />
+      </ul>
+    );
+    const { rerender } = render(row("Set up"));
+    const link = screen.getByRole("button", { name: "Set up: Orbit" });
+    screen.getByRole("button", { name: "Tell the others: Orbit" });
+    link.focus();
+    rerender(row("Change setup"));
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Change setup: Orbit" }),
+    );
+    expect(link.isConnected).toBe(true);
+  });
+
   it("uses underlined actions with standard touch targets", () => {
     full();
     for (const name of ["Details", "Change"]) {

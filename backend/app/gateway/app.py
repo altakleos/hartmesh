@@ -742,6 +742,7 @@ async def _start_scheduled_task_notification_delivery(app: FastAPI, startup_conf
         worker = NotificationDeliveryWorker(
             delivery_repo=notification_repo,
             resolve_channel=channel_service.get_channel,
+            delivery_allowed=getattr(channel_service, "delivery_allowed", None),
             resolve_run_summary=resolve_run_summary,
             # Delivery can run up to a day after enqueue; the worker re-checks
             # that the target is still one of the owner's connected identities.

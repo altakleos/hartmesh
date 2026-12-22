@@ -3621,10 +3621,10 @@ export function createZhCN(product: string): Translations {
         lost: "所有机器人都已断开连接。",
       },
       unavailable: {
-        off: ({ admin, provider }) =>
-          `你的公司已关闭 Telegram。请联系${admin ? ` ${provider} ` : "管理员"}开启 Telegram。`,
-        offKept: ({ admin, provider }) =>
-          `你的公司已关闭 Telegram。你的机器人会保留，在 Telegram 开启后恢复回答。请联系${admin ? ` ${provider} ` : "管理员"}开启 Telegram。`,
+        off: ({ admin, provider, paused }) =>
+          `你的公司已关闭 Telegram。${admin && paused ? "" : `请联系${admin ? ` ${provider} ` : "管理员"}开启 Telegram。`}`,
+        offKept: ({ admin, provider, paused }) =>
+          `你的公司已关闭 Telegram。你的机器人会保留，在 Telegram 开启后恢复回答。${admin && paused ? "" : `请联系${admin ? ` ${provider} ` : "管理员"}开启 Telegram。`}`,
         notSetUp: `您的公司尚未设置 Telegram。设置后，您可以在手机的 Telegram 应用中与 ${product} 聊天。`,
         setupAskAdmin: "如需使用，请询问管理员。",
         setupAskProvider: ({ provider }) => `请联系 ${provider} 设置。`,

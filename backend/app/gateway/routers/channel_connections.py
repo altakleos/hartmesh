@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.channels.capabilities import supports_proactive_group_notifications, supports_proactive_notifications
@@ -32,6 +32,7 @@ from app.gateway.persistent_writes import run_drained_write
 from deerflow.config.channel_connections_config import ChannelConnectionsConfig
 from deerflow.config.deployment_config import multi_instance_declaration
 from deerflow.persistence.channel_connections import ChannelConnectionRepository
+from deerflow.persistence.channel_runtime_configs import switches
 from deerflow.persistence.engine import get_session_factory
 from deerflow.utils.file_io import await_drained
 
@@ -63,6 +64,9 @@ class ChannelProviderResponse(BaseModel):
     unverified: bool = False
     withdrawn: bool = False
     connected_count: int = 0
+    switched_on: bool = True
+    switched_by: str | None = None
+    switched_at: datetime | None = None
     running: bool = False
     bot_name: str | None = None
     requires_connection: bool = True
@@ -559,6 +563,7 @@ async def _change_runtime_channel(
     runtime_config: dict[str, Any] | None,
     *,
     removal_repo: ChannelConnectionRepository | None = None,
+    new_keys: Callable[[], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Apply the change and commit it before releasing the provider lifecycle lock."""
     from app.channels.service import get_channel_service
@@ -567,7 +572,7 @@ async def _change_runtime_channel(
 
     async def persist() -> None:
         nonlocal live
-        live = await _commit_runtime_channel_config(request, provider, runtime_config, removal_repo=removal_repo)
+        live = await _commit_runtime_channel_config(request, provider, runtime_config, removal_repo=removal_repo, new_keys=new_keys)
 
     service = get_channel_service()
     if service is None:
@@ -579,7 +584,8 @@ async def _change_runtime_channel(
         from app.channels.base import ChannelUnavailable
 
         try:
-            if not await service.configure_channel(provider, runtime_config, persist=persist):
+            options = {"new_keys": True} if new_keys else {}
+            if not await service.configure_channel(provider, runtime_config, persist=persist, **options):
                 raise HTTPException(status_code=400, detail=f"Failed to start {_PROVIDER_META[provider]['display_name']} channel. Check the values and try again.")
         except ChannelUnavailable:
             raise HTTPException(status_code=424, detail="Chat service unavailable during setup.") from None
@@ -644,12 +650,22 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
         ours = {key for key, states in binding_statuses.items() if "connected" in states}
         visible = set(enabled_providers) | ours | saved | set(counts)
         enabled_providers = [name for name in dict.fromkeys([*catalogue.days, *_PROVIDER_META]) if name in visible and name in _PROVIDER_META]
+    states = await switches.current(repo.session_factory) if catalogue and repo else {}
     providers: list[ChannelProviderResponse] = []
     for provider in enabled_providers:
         item = _provider_response(config, channels_config, provider, _PROVIDER_META[provider], binding_statuses.get(provider, ()))
         if catalogue:
             if not admin and not item.configured and provider not in ours:
                 continue
+            state = states.get(provider)
+            item.switched_on = item.configured and (state is None or state.switched_on)
+            if state and not state.switched_on:
+                _describe_pause(item)
+                if "connected" in binding_statuses.get(provider, ()):
+                    item.connection_status = "connected"
+            if state and admin:
+                item.switched_by = state.actor
+                item.switched_at = state.changed_at
             item.withdrawn = not item.enabled
             item.picture_url = catalogue.urls.get(provider)
             if item.withdrawn:
@@ -659,9 +675,48 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
         if admin:
             item.connected_count = counts.get(provider, 0)
         else:
-            item = ChannelProviderResponse.model_validate(item.model_dump(exclude={"credential_values", "credential_fields", "unavailable_reason", "connected_count", "unverified"}))
+            item = ChannelProviderResponse.model_validate(item.model_dump(exclude={"credential_values", "credential_fields", "unavailable_reason", "connected_count", "unverified", "switched_by", "switched_at"}))
         providers.append(item)
     return ChannelProvidersResponse(enabled=config.enabled, providers=providers)
+
+
+def _describe_pause(item: ChannelProviderResponse) -> None:
+    item.connectable = item.running = False
+    if item.configured:
+        item.unavailable_reason = None  # Not running is what was asked for; the keys are fine.
+
+
+class ChannelSwitchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    switched_on: StrictBool
+
+
+@router.put("/{provider}/switch")
+async def switch_channel(provider: str, body: ChannelSwitchRequest, request: Request):
+    from app.channels.service import get_channel_service
+
+    actor = await require_admin_user(request, detail=_ADMIN_REQUIRED_DETAIL)
+    config = await _get_channel_connections_config(request)
+    if not config.enabled or not config._catalog or provider not in config._catalog.offered or provider == "telegram":
+        raise HTTPException(404, "Unknown channel provider")
+    repo = _get_repository(request, config)
+
+    async def apply():
+        try:
+            configured = _runtime_channel_configured(provider, await _get_channels_config(request))
+            state = await switches.set_switch(repo.session_factory, provider, body.switched_on, str(actor.id), configured=configured)
+        except switches.MissingConfiguration:
+            raise HTTPException(409, "Set up this channel before changing its availability.") from None
+        if service := get_channel_service():
+            try:
+                await service.refresh_switch(provider)
+            except Exception:
+                # Stored already: this instance follows on its next read, as its peers do.
+                logger.exception("Could not apply the switch of channel %s at once", provider)
+        return {"switched_on": state is None or state.switched_on}
+
+    return await await_drained(apply())
 
 
 @router.get("/connections", response_model=ChannelConnectionsResponse)
@@ -730,7 +785,10 @@ async def _disconnect_channel_provider_runtime(provider: str, request: Request) 
     if not provider_config.enabled and provider not in await _saved_apps(request) and not (repo and (await repo.connected_counts()).get(provider)):
         raise HTTPException(status_code=400, detail="Channel provider is not enabled")
     live_channels_config = await _change_runtime_channel(request, provider, None, removal_repo=repo)
-    return _provider_response(config, live_channels_config, provider, _PROVIDER_META[provider])
+    result = _provider_response(config, live_channels_config, provider, _PROVIDER_META[provider])
+    if config._catalog:
+        result.switched_on = False
+    return result
 
 
 @router.post("/{provider}/connect", response_model=ChannelConnectResponse)
@@ -752,6 +810,8 @@ async def connect_channel_provider(provider: str, request: Request, response: Re
         raise HTTPException(status_code=400, detail="Channel connections are disabled")
 
     provider_config = _provider_config(config, provider)
+    if config._catalog and (state := (await switches.current(_get_repository(request, config).session_factory)).get(provider)) and not state.switched_on:
+        raise HTTPException(409, "This channel is paused.")
     if provider_config.enabled and _runtime_channel_configured(provider, channels_config):
         await _ensure_runtime_channel_ready_if_available(request, provider, channels_config)
 
@@ -771,6 +831,8 @@ async def connect_channel_provider(provider: str, request: Request, response: Re
 
     async def validate_issuance(session: AsyncSession) -> int | None:
         current_version = await store.version_in_session(provider, session) if isinstance(store, SqlChannelRuntimeConfigStore) else (await asyncio.to_thread(store.versions)).get(provider)
+        if config._catalog and (state := await session.get(switches.ChannelSwitchRow, provider)) and not state.switched_on:
+            raise HTTPException(409, "This channel is paused.")
         if current_version != version:
             raise HTTPException(status_code=409, detail=_STALE_ISSUANCE)
         # Disable increments token_version before sweeping pending codes.
@@ -863,11 +925,13 @@ async def _commit_runtime_channel_config(
     runtime_config: dict[str, Any] | None,
     *,
     removal_repo: ChannelConnectionRepository | None = None,
+    new_keys: Callable[[], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Persist one runtime config change, owned across cancellation, and return the config as now stored.
 
     The write bumps the provider's version in a database store, which is how
     the instance holding the provider's leader lease learns about it.
+    ``new_keys`` stores the credentials itself, together with the switch.
     """
 
     async def _commit() -> dict[str, Any]:
@@ -875,6 +939,9 @@ async def _commit_runtime_channel_config(
         if runtime_config is None:
 
             async def persist_removal(session: AsyncSession | None = None) -> None:
+                # Telegram's switch is for the bots people connect, not for shared keys.
+                if session is not None and provider != "telegram" and (state := await session.get(switches.ChannelSwitchRow, provider)):
+                    await session.delete(state)
                 if session is not None and isinstance(store, SqlChannelRuntimeConfigStore) and await store.disconnect_in_session(provider, session):
                     return
                 await run_drained_write("Disconnect channel runtime config", store.set_provider_disconnected, (), provider)
@@ -885,6 +952,8 @@ async def _commit_runtime_channel_config(
                 # Revoke first, and keep issuance fenced until the store change
                 # is visible. On the shared database both writes commit together.
                 await removal_repo.disconnect_provider_connections(provider=provider, persist_removal=persist_removal)
+        elif new_keys is not None:
+            await new_keys()
         else:
             await run_drained_write("Save channel runtime config", store.set_provider_config, (), provider, runtime_config)
         # Read back, so the response also reflects sibling providers saved
@@ -892,6 +961,33 @@ async def _commit_runtime_channel_config(
         return await _get_channels_config(request)
 
     return await await_drained(_commit())
+
+
+async def _new_keys_writer(request: Request, config: ChannelConnectionsConfig, provider: str, runtime_config: dict[str, Any]) -> Callable[[], Awaitable[None]] | None:
+    """How to save keys for an app that has none that work now, or ``None`` when its switch keeps its meaning.
+
+    The keys and "switched on" by this administrator are one transaction. If
+    somebody else changed the app in the meantime, only the keys are saved.
+    """
+    if not config._catalog or provider not in config._catalog.offered or provider == "telegram":
+        return None
+    store = await _get_runtime_config_store(request)
+    version = (await asyncio.to_thread(store.versions)).get(provider)
+    if _runtime_channel_configured(provider, await _get_channels_config(request)):
+        return None
+    sessions = _get_repository(request, config).session_factory
+    actor = _get_user_id(request)
+
+    async def write() -> None:
+        async with sessions.begin() as session:
+            await switches.lock_app(session, provider)
+            current_version = await store.version_in_session(provider, session) if isinstance(store, SqlChannelRuntimeConfigStore) else (await asyncio.to_thread(store.versions)).get(provider)
+            if current_version == version:
+                await switches.switch_on_with_new_keys(session, provider, actor)
+            if not isinstance(store, SqlChannelRuntimeConfigStore) or not await store.save_in_session(provider, runtime_config, session):
+                await run_drained_write("Save channel runtime config", store.set_provider_config, (), provider, runtime_config)
+
+    return write
 
 
 async def _apply_runtime_channel_config(request: Request, config: ChannelConnectionsConfig, provider: str, runtime_config: dict[str, Any]) -> ChannelProviderResponse:
@@ -902,8 +998,18 @@ async def _apply_runtime_channel_config(request: Request, config: ChannelConnect
             status_code=503,
             detail="Channel credentials cannot be stored: the credentials encryption key (DEER_FLOW_CREDENTIALS_KEY) is unavailable. Check the Gateway logs, or configure the channel in config.yaml.",
         )
-    live_channels_config = await _change_runtime_channel(request, provider, runtime_config)
-    return _provider_response(config, live_channels_config, provider, _PROVIDER_META[provider])
+    new_keys = await _new_keys_writer(request, config, provider, runtime_config)
+    live_channels_config = await _change_runtime_channel(request, provider, runtime_config, new_keys=new_keys)
+    result = _provider_response(config, live_channels_config, provider, _PROVIDER_META[provider])
+    if config._catalog:
+        state = (await switches.current(_get_repository(request, config).session_factory)).get(provider)
+        if state:
+            result.switched_on = state.switched_on
+            result.switched_by = state.actor
+            result.switched_at = state.changed_at
+            if not state.switched_on:
+                _describe_pause(result)
+    return result
 
 
 def _get_wechat_qr_login(request: Request) -> WechatQRLogin:

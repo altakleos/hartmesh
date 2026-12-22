@@ -599,6 +599,8 @@ class WechatChannel(Channel):
                 upload_data = dict(upload_data)
                 upload_data["upload_param"] = download_param
 
+            if self._retired:
+                return False
             image_item = self._build_outbound_image_item(upload_data, aes_key, ciphertext_size=len(encrypted))
             send_payload = {
                 "msg": {
@@ -693,6 +695,8 @@ class WechatChannel(Channel):
                 upload_data = dict(upload_data)
                 upload_data["upload_param"] = download_param
 
+            if self._retired:
+                return False
             file_item = self._build_outbound_file_item(upload_data, aes_key, attachment.filename, plaintext)
             send_payload = {
                 "msg": {
@@ -794,6 +798,9 @@ class WechatChannel(Channel):
     async def _handle_update(self, raw_message: Any) -> None:
         if not isinstance(raw_message, dict):
             return
+        sent = raw_message.get("create_time_ms") or raw_message.get("create_time")
+        if not self.accepts_message(sent):
+            return
         if raw_message.get("message_type") != 1:
             return
 
@@ -852,6 +859,7 @@ class WechatChannel(Channel):
                     "ref_msg": self._extract_ref_message(raw_message),
                     "raw_message": raw_message,
                 },
+                sent=sent,
             )
             inbound.topic_id = None
             inbound = await self._attach_connection_identity(inbound)

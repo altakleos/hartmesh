@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
     from app.telegram_bots.adapter import TelegramBotChannel
     from app.telegram_bots.links import BotLink
+    from app.telegram_bots.resume_backlog import ResumeBacklog
 
 POLL_TIMEOUT_SECONDS = 10
 ALLOWED = ["message", "edited_message", "callback_query", "my_chat_member", "managed_bot", "stopped_message_generation"]
@@ -77,9 +78,12 @@ class PollTask:
         decision_pending: Callable[[], bool] | None = None,
         control_allowed: Callable[[str], bool] | None = None,
         is_current: Callable[[], bool] | None = None,
+        backlog: ResumeBacklog | None = None,
+        on_drained: Callable[[], Awaitable[None]] | None = None,
         clock: Callable[[], datetime] = _now,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
+        self._backlog, self._on_drained = backlog, on_drained
         self.channel, self.on_health, self.record, self.on_result = channel, on_health, record, on_result
         self._on_dispatch, self._decision_pending = on_dispatch, decision_pending
         self._control_allowed, self._is_current = control_allowed, is_current
@@ -398,7 +402,8 @@ class PollTask:
             return await self._retry_health()
         if self._rate_pending():
             return "rate"
-        parameters = {"timeout": 0 if mode in {"confirm", "drop", "drop_confirm"} else POLL_TIMEOUT_SECONDS, "allowed_updates": ALLOWED}
+        draining = self._backlog is not None and self._backlog.draining
+        parameters = {"timeout": 0 if draining or mode in {"confirm", "drop", "drop_confirm"} else POLL_TIMEOUT_SECONDS, "allowed_updates": ALLOWED}
         if mode == "drop":
             parameters.update(offset=-1, limit=1)
         elif self.offset is not None:
@@ -471,6 +476,8 @@ class PollTask:
         if not self._has_success:
             self._event("poll_first_ok", level=logging.INFO, updates=len(updates))
             self._has_success = True
+        if self._backlog is not None:
+            self._backlog.fetched(len(updates), kept=min(len(updates), UPDATES_HELD_PER_LINK) if hold else len(updates))
         if updates:
             if hold:
                 self._held = list(updates[:UPDATES_HELD_PER_LINK])
@@ -496,7 +503,8 @@ class PollTask:
                 if await self._current() is None:
                     return accepted
                 try:
-                    admitted = await self.channel.handle_update(self._pending[0])
+                    # What the pause left is let go here, without an answer.
+                    admitted = self._backlog is not None and not self._backlog.admits(self._pending[0]) or await self.channel.handle_update(self._pending[0])
                 except asyncio.CancelledError:
                     raise
                 except Exception as error:
@@ -697,6 +705,10 @@ class PollTask:
             current = await self._current()
             if current is None or current.state == "held" or current.health in {"token_rejected", "policy_off", "secret_unreadable", "stopped"}:
                 return
+            if self._backlog is not None and self._backlog.taken:
+                if self._on_drained is not None:
+                    await self._on_drained()
+                self._backlog.saved()
             if self._rate_pending():
                 await self._wait(self._retry_after, until=self._rate_until)
                 continue

@@ -42,6 +42,7 @@ import { useNotification } from "@/core/notification/hooks";
 import { cn } from "@/lib/utils";
 
 import { accountCount, channelHeading } from "../channels/labels";
+import { ChannelMark } from "../channels/parts";
 
 import {
   closeAIModelsLayer,
@@ -279,7 +280,12 @@ export function SettingsDialog({
     allRows,
     defaultSection === "list" ? "account" : defaultSection,
   );
-  const sub = active === "channels" && channels.shared ? app : undefined;
+  const sub =
+    active === "channels" &&
+    (channels.shared ||
+      (telegramOnly && administrator && app?.startsWith("company")))
+      ? app
+      : undefined;
   const aiModels = active === "aiModels" && administrator;
   const aiLayer = useAIModelsLayer(aiModels);
   const [keyTitle, setKeyTitle] = useState<string>();
@@ -314,6 +320,16 @@ export function SettingsDialog({
               ? t.aiModels.noModel.button
               : t.aiModels.lead[aiLayer]
       : undefined;
+  const channel =
+    sub?.split("/")[0] ??
+    (active === "channels" && telegramOnly ? "telegram" : undefined);
+  const channelProvider = channel
+    ? channels.groups.get(channel)?.provider
+    : undefined;
+  const channelMark =
+    channel && (channelProvider ?? channel === "telegram") ? (
+      <ChannelMark id={channel} provider={channelProvider} />
+    ) : null;
   const back = sub ? backFromChatApp : aiLayer ? closeAIModelsLayer : null;
   const activeLabel =
     innerTitle ??
@@ -468,6 +484,7 @@ export function SettingsDialog({
               <ArrowLeftIcon />
             </Button>
           )}
+          {!desktop && !showList && channelMark}
           {/* The step moves under a title that needs the whole line. */}
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
             {/* On phones, the active model view takes over the dialog heading. */}
@@ -540,6 +557,7 @@ export function SettingsDialog({
                       <ArrowLeftIcon />
                     </Button>
                   )}
+                  {channelMark}
                   <SectionHeading
                     ref={innerRef}
                     tabIndex={-1}

@@ -75,6 +75,7 @@ class NotificationDeliveryWorker:
         *,
         delivery_repo,
         resolve_channel: ChannelResolver,
+        delivery_allowed: Callable[..., Any] | None = None,
         poll_interval_seconds: int = 5,
         batch_size: int = 10,
         resolve_run_summary: SummaryResolver | None = None,
@@ -89,6 +90,7 @@ class NotificationDeliveryWorker:
     ) -> None:
         self._delivery_repo = delivery_repo
         self._resolve_channel = resolve_channel
+        self._delivery_allowed = delivery_allowed
         self._resolve_run_summary = resolve_run_summary
         self._resolve_connections = resolve_connections
         self._excluded_providers = excluded_providers
@@ -349,6 +351,18 @@ class NotificationDeliveryWorker:
             return False
         return True
 
+    async def _check_switch(self, delivery: dict[str, Any]) -> bool:
+        if self._delivery_allowed is None:
+            return True
+        try:
+            if await self._delivery_allowed(delivery["provider"], delivery.get("created_at")):
+                return True
+        except Exception:
+            await self._delivery_repo.mark_failed(delivery["id"], claim_token=delivery.get("claim_token"), error="channel state unavailable", count_attempt=False)
+            return False
+        await self._delivery_repo.mark_failed(delivery["id"], claim_token=delivery.get("claim_token"), error="delivery interrupted by channel pause", terminal=True)
+        return False
+
     async def _deliver(self, delivery: dict[str, Any]) -> None:
         delivery_id = delivery["id"]
         provider = delivery.get("provider") or ""
@@ -391,6 +405,8 @@ class NotificationDeliveryWorker:
             return
         if not await self._check_human_input_pending(delivery):
             return
+        if not await self._check_switch(delivery):
+            return
         # Re-check channel liveness at delivery time, not enqueue time: the
         # channel may have been disabled or disconnected after the outbox row
         # was written, and the row stays retryable for when it comes back.
@@ -418,6 +434,8 @@ class NotificationDeliveryWorker:
             return
         is_active_claim = getattr(self._delivery_repo, "is_active_claim", None)
         if callable(is_active_claim) and not await is_active_claim(delivery_id, claim_token=delivery.get("claim_token")):
+            return
+        if not await self._check_switch(delivery):
             return
         try:
             send = channel.send_group_notification_for_owner if target_type == "group" else channel.send_notification_for_owner

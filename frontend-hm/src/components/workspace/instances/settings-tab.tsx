@@ -34,7 +34,10 @@ import { isOwner } from "@/core/agent-instances/synths";
 import { useAgentInstances } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import { synthSettingsTranslations } from "@/core/i18n/locales/synth-settings";
-import { telegramNeedsCompanySetup } from "@/core/telegram-bots/rows";
+import {
+  telegramNeedsCompanySetup,
+  telegramPaused,
+} from "@/core/telegram-bots/rows";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
@@ -300,7 +303,8 @@ export function SettingsTab({
   const owner = isOwner(instance);
   const shared = instance.sharing === "shared";
   const company = !owner || feature.connections;
-  const telegramConnect = !!bot || !telegramNeedsCompanySetup(telegram);
+  const telegramConnect =
+    !!bot || !(telegramNeedsCompanySetup(telegram) || telegramPaused(telegram));
   const hasTelegram = telegram.known && (owner || telegramConnect);
   const selected = section === "people" && !shared ? null : section;
   const current = selected ?? (narrow ? null : "brief");
