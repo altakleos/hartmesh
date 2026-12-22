@@ -79,7 +79,7 @@ import type { LocalSettings } from "../settings";
 import { getThreadEffortOverride } from "../settings/store";
 import { isSidecarThread, SIDECAR_METADATA_KEY } from "../sidecar/thread";
 import { useSubtaskContext, useUpdateSubtask } from "../tasks/context";
-import { taskEventToSubtaskUpdate } from "../tasks/lifecycle";
+import { liveSubtaskKey, taskEventToSubtaskUpdate } from "../tasks/lifecycle";
 import { messageToStep } from "../tasks/steps";
 import { parseTurnProgress, useTurnProgressContext } from "../turn-progress";
 import type { UploadedFileInfo } from "../uploads";
@@ -96,6 +96,7 @@ import { recentChatReadStatus } from "./recent-read-status";
 import { runFlagsForThread } from "./run-context";
 import {
   fetchRunInputState,
+  isOpeningHuman,
   LIVE_RUN_INPUT_STATUSES,
   reconcileRunInputs,
   rememberUnsettledRunInputs,
@@ -382,7 +383,26 @@ function messageSeq(message: Message): number | undefined {
   return typeof seq === "number" ? seq : undefined;
 }
 
+/** Give a message the feed position of the place it is drawn in, if known. */
+function withSeq(message: Message, seq?: number): Message {
+  if (messageSeq(message) === seq) return message;
+  return {
+    ...message,
+    additional_kwargs: { ...message.additional_kwargs, [MESSAGE_SEQ_KEY]: seq },
+  } as Message;
+}
+
 function messageIdentity(message: Message): string | undefined {
+  // The journal and checkpoint share the task result's message id. A
+  // provider can reuse its tool_call_id for an unrelated later dispatch.
+  if (
+    message.type === "tool" &&
+    message.id &&
+    (message.name === "task" ||
+      message.additional_kwargs?.subagent_status !== undefined ||
+      message.additional_kwargs?.subagent_pending === true)
+  )
+    return `message:${message.id}`;
   if (
     "tool_call_id" in message &&
     typeof message.tool_call_id === "string" &&
@@ -455,27 +475,98 @@ function restoreTurnMetadata(message: Message, saved?: TurnMetadata): Message {
   } as Message;
 }
 
-function dedupeMessagesByIdentity(messages: Message[]): Message[] {
+function isFinalTaskResult(message: Message) {
+  return (
+    message.type === "tool" &&
+    typeof message.additional_kwargs?.subagent_status === "string" &&
+    message.additional_kwargs?.subagent_pending !== true
+  );
+}
+
+function isPendingTaskReceipt(message: Message) {
+  return (
+    message.type === "tool" &&
+    message.additional_kwargs?.subagent_pending === true
+  );
+}
+
+function placeDeferredTaskResults(messages: Message[]): Message[] {
+  if (!messages.some(isPendingTaskReceipt)) return messages;
   // A steered run answers a still-running task with a pending receipt, and
   // later in the same run with its final result under the same identity.
   // Once the final result is present the receipt is retired.
   const taskResultScope = (message: Message) => {
+    // The message id names one execution. The two copies can name different
+    // runs, as after a branch, so only results without an id need the run.
+    if (message.id) return messageIdentity(message);
     const raw = getMessageRunId(message) ?? message.additional_kwargs?.run_id;
-    return `${typeof raw === "string" ? raw : ""}:${messageIdentity(message) ?? ""}`;
+    return JSON.stringify([
+      typeof raw === "string" ? raw : "",
+      messageIdentity(message),
+    ]);
   };
-  const completedTaskResults = new Set(
-    messages
-      .filter(
-        (message) =>
-          message.type === "tool" &&
-          typeof message.additional_kwargs?.subagent_status === "string" &&
-          message.additional_kwargs?.subagent_pending !== true,
-      )
-      .map(taskResultScope),
+  // A person may steer the run before a deferred result arrives. Draw the
+  // result in the receipt's slot so it stays with the original task card.
+  // Preserve the raw rows for cursor paging and the receipt's feed position
+  // for comparisons with a checkpoint from before the result was ready.
+  const results = new Map<string | undefined, Message>();
+  const slots = new Map<string | undefined, number>();
+  messages.forEach((message, index) => {
+    if (isFinalTaskResult(message)) {
+      results.set(taskResultScope(message), message);
+    } else if (isPendingTaskReceipt(message)) {
+      slots.set(taskResultScope(message), index);
+    }
+  });
+  if (!results.size) return messages;
+  return messages.flatMap<Message>((message, index) => {
+    if (!isFinalTaskResult(message) && !isPendingTaskReceipt(message))
+      return message;
+    const key = taskResultScope(message);
+    const result = results.get(key);
+    const slot = slots.get(key);
+    if (!result || slot === undefined) return message;
+    if (index !== slot) return [];
+    return withSeq(result, messageSeq(message));
+  });
+}
+
+/**
+ * Seat results whose receipt only the live side still has. A deferred result
+ * is saved further down the feed than its receipt, under the same id. While
+ * the receipt's row is on an unloaded page, history shows the result behind
+ * messages that the live order puts after the receipt. A message that history
+ * places before something the receipt follows is not one of them: the live
+ * copy of a turn's opening message can arrive after the run's first steps.
+ */
+function seatDeferredTaskResults(
+  history: Message[],
+  liveOrder: readonly (string | undefined)[],
+): Message[] {
+  const livePosition = new Map(
+    liveOrder.map((identity, index) => [identity, index]),
   );
-  const supersededPending = (message: Message) =>
-    message.additional_kwargs?.subagent_pending === true &&
-    completedTaskResults.has(taskResultScope(message));
+  const seated = [...history];
+  for (const result of history.filter(isFinalTaskResult)) {
+    const receipt = livePosition.get(messageIdentity(result));
+    if (receipt === undefined) continue;
+    const from = seated.indexOf(result);
+    let to = from;
+    for (let index = from - 1; index >= 0; index--) {
+      const position = livePosition.get(messageIdentity(seated[index]!));
+      if (position === undefined) continue;
+      if (position < receipt) break;
+      to = index;
+    }
+    if (to === from) continue;
+    seated.splice(from, 1);
+    seated.splice(to, 0, withSeq(result));
+  }
+  return seated;
+}
+
+function dedupeMessagesByIdentity(input: Message[]): Message[] {
+  const messages = placeDeferredTaskResults(input);
   const lastIndexByIdentity = new Map<string, number>();
   const lastVisibleIndexByIdentity = new Map<string, number>();
 
@@ -486,7 +577,6 @@ function dedupeMessagesByIdentity(messages: Message[]): Message[] {
   // stream/state channel instead of relying on message dedupe preservation.
   const preservedTurnMetadata = new Map<string, TurnMetadata>();
   messages.forEach((message, index) => {
-    if (supersededPending(message)) return;
     const identity = messageIdentity(message);
     if (identity) {
       lastIndexByIdentity.set(identity, index);
@@ -499,7 +589,6 @@ function dedupeMessagesByIdentity(messages: Message[]): Message[] {
 
   return messages
     .filter((message, index) => {
-      if (supersededPending(message)) return false;
       const identity = messageIdentity(message);
       if (!identity) {
         return true;
@@ -519,20 +608,22 @@ function dedupeMessagesByIdentity(messages: Message[]): Message[] {
 }
 
 function dedupeRunMessagesByIdentity(messages: RunMessage[]): RunMessage[] {
+  // Keep both phases until display reconciliation. The receipt anchors a
+  // later result even when they were fetched on different history pages.
+  const key = (row: RunMessage) => {
+    const identity = messageIdentity(row.content);
+    if (!identity) return;
+    const phase = isPendingTaskReceipt(row.content) ? "pending" : "message";
+    return JSON.stringify([row.run_id, phase, identity]);
+  };
   const lastIndexByIdentity = new Map<string, number>();
-  messages.forEach((message, index) => {
-    const identity = messageIdentity(message.content);
-    if (identity) {
-      lastIndexByIdentity.set(`${message.run_id}:${identity}`, index);
-    }
+  messages.forEach((row, index) => {
+    const id = key(row);
+    if (id) lastIndexByIdentity.set(id, index);
   });
-
-  return messages.filter((message, index) => {
-    const identity = messageIdentity(message.content);
-    if (!identity) {
-      return true;
-    }
-    return lastIndexByIdentity.get(`${message.run_id}:${identity}`) === index;
+  return messages.filter((row, index) => {
+    const id = key(row);
+    return !id || lastIndexByIdentity.get(id) === index;
   });
 }
 
@@ -756,8 +847,11 @@ export function mergeMessages(
     if (identity) rememberTurnMetadata(savedTurnMetadata, identity, msg);
   }
 
-  const canonical = dedupeMessagesByIdentity(historyMessages);
   const live = dedupeMessagesByIdentity(threadMessages);
+  const history = dedupeMessagesByIdentity(historyMessages);
+  const canonical = live.some(isPendingTaskReceipt)
+    ? seatDeferredTaskResults(history, live.map(messageIdentity))
+    : history;
   const canonicalByIdentity = new Map(
     canonical.flatMap((message) => {
       const identity = messageIdentity(message);
@@ -841,9 +935,13 @@ export function mergeMessages(
     pending = [];
     lastAnchorIdentity = identity;
 
-    // A hidden checkpoint control message must not replace a visible canonical
-    // user turn that happens to reuse its identity. In every other case the
-    // live checkpoint copy is fresher and replaces history without moving it.
+    // A checkpoint can still contain the pending receipt after the journal
+    // has saved the result. Keep its position as an anchor but never demote
+    // that result, even when the checkpoint lacks the journal's run metadata.
+    if (isPendingTaskReceipt(message) && isFinalTaskResult(canonicalMessage))
+      continue;
+
+    // A hidden checkpoint control must not replace a visible user turn.
     if (
       !isHiddenFromUIMessage(message) ||
       isHiddenFromUIMessage(canonicalMessage)
@@ -998,14 +1096,17 @@ export function restoreLocalTurnMessageOrder(
  * are left untouched. When an interrupted turn and the next turn share one
  * synthetic run_id, the previous human anchor plus the missing terminal
  * answer makes step ownership ambiguous, so that layout is also preserved.
+ *
+ * An instruction sent into a running reply joins steps of its own run that
+ * are already above it, so only the message that opened the run is considered.
+ * A step whose feed position precedes the message's is never misplaced.
  */
 export function restoreReconnectedTurnMessageOrder(
   messages: Message[],
 ): Message[] {
   let humanIndex = -1;
   for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index];
-    if (message?.type === "human" && !isHiddenFromUIMessage(message)) {
+    if (isOpeningHuman(messages[index])) {
       humanIndex = index;
       break;
     }
@@ -1072,15 +1173,20 @@ export function restoreReconnectedTurnMessageOrder(
     }
   }
 
+  const humanSeq = messageSeq(messages[humanIndex]!);
   const misplacedSteps: Message[] = [];
   const stablePrefix = messages.slice(0, candidateStart);
   for (const message of messages.slice(candidateStart, humanIndex)) {
     const isVisibleStep =
       (message.type === "ai" || message.type === "tool") &&
       !isHiddenFromUIMessage(message);
+    const seq = messageSeq(message);
+    const precedesHuman =
+      seq !== undefined && humanSeq !== undefined && seq < humanSeq;
     const runId = getMessageRunId(message);
     if (
       isVisibleStep &&
+      !precedesHuman &&
       ((runId !== undefined && runIdsAfter.has(runId)) ||
         (runId === undefined && hasLiveOnlyStepAfter))
     ) {
@@ -1198,7 +1304,7 @@ export function computeSummarizationTransientMessages(
  * blindly appended after the newest page. Canonical copies always win.
  */
 export function resolveTransientHistoryBridge(
-  visibleHistory: Message[],
+  canonicalHistory: Message[],
   transientMessages: Message[],
   bridgeOrder: readonly string[] = transientMessages
     .map(messageIdentity)
@@ -1206,8 +1312,10 @@ export function resolveTransientHistoryBridge(
   previouslyRenderedOrder: readonly string[] = EMPTY_MESSAGE_IDENTITIES,
 ): Message[] {
   if (transientMessages.length === 0) {
-    return visibleHistory;
+    return canonicalHistory;
   }
+  // The receipt itself may already have left the buffer: history holds its id.
+  const visibleHistory = seatDeferredTaskResults(canonicalHistory, bridgeOrder);
   const presentIdentities = new Set(
     visibleHistory.map(messageIdentity).filter(isNonEmptyString),
   );
@@ -2598,9 +2706,18 @@ export function useThreadStream({
         return;
       }
 
+      const taskKey = (id: string) =>
+        liveSubtaskKey(
+          streamRunRef.current ?? readReconnectRun(threadIdRef.current),
+          id,
+        );
       const taskUpdate = taskEventToSubtaskUpdate(event);
       if (taskUpdate) {
-        updateSubtask(taskUpdate);
+        // Each dispatch reports its start before its steps, and a provider can
+        // reuse a call id within the run. A replayed start brings its steps.
+        if (eventType === "task_started")
+          delete tasksRef.current[taskKey(taskUpdate.id)];
+        updateSubtask({ ...taskUpdate, id: taskKey(taskUpdate.id) });
       }
 
       if (eventType === "task_running") {
@@ -2614,7 +2731,7 @@ export function useThreadStream({
         // latestMessage for the collapsed-header tool-call hint, and append the
         // normalized step (assistant turn or tool output) to the timeline.
         updateSubtask({
-          id: e.task_id,
+          id: taskKey(e.task_id),
           latestMessage: e.message,
           steps: [messageToStep(e.message, e.message_index ?? 0)],
         });

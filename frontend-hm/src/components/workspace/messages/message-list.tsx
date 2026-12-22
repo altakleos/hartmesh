@@ -35,6 +35,7 @@ import {
 } from "@/core/agent-instances/conversation-notices";
 import { isSomeoneElses } from "@/core/agent-instances/conversation-presentation";
 import type { SynthDetail } from "@/core/agent-instances/synths";
+import { readReconnectRun } from "@/core/api/reconnect-pointer";
 import { isArtifactViewPath } from "@/core/artifact-views/contract";
 import { indexReportDrafts } from "@/core/artifact-views/report-drafts";
 import {
@@ -42,6 +43,7 @@ import {
   useReportDocuments,
 } from "@/core/artifact-views/report-presentation";
 import { extractArtifactsFromThread } from "@/core/artifacts/utils";
+import type { Translations } from "@/core/i18n";
 import { useI18n } from "@/core/i18n/hooks";
 import { getArtifactArchiveCandidatesByGroupIndex } from "@/core/messages/artifact-archive";
 import {
@@ -98,7 +100,9 @@ import {
   hasPresentFiles,
   hasReasoning,
   hasToolCalls,
+  interruptionNotice,
   isAssistantMessageGroupStreaming,
+  isGuardedStreamInterruption,
   isHiddenFromUIMessage,
   type MessageGroup as ThreadMessageGroup,
   type StreamMetadataSnapshot,
@@ -111,9 +115,18 @@ import {
 } from "@/core/sidecar";
 import type { Subtask } from "@/core/tasks";
 import { useUpdateSubtask } from "@/core/tasks/context";
-import { resolveSubtaskDescription } from "@/core/tasks/presentation";
+import {
+  sharedSubtaskDispatches,
+  subtaskDispatchKey,
+  subtaskDispatchRuns,
+} from "@/core/tasks/lifecycle";
+import {
+  interruptedResultText,
+  resolveSubtaskDescription,
+} from "@/core/tasks/presentation";
 import {
   derivePendingSubtaskStatus,
+  findSubtaskToolResult,
   parseSubtaskResult,
 } from "@/core/tasks/subtask-result";
 import type { AgentTarget } from "@/core/telegram-bots/web-pages";
@@ -176,6 +189,21 @@ type SettledStreamMetadataState = {
   threadId: string;
   snapshot: StreamMetadataSnapshot;
 };
+
+function latestReplyCopyText(messages: Message[], t: Translations) {
+  const text = messages.map((message) => {
+    if (isGuardedStreamInterruption(message)) {
+      return interruptedResultText(extractTextFromMessage(message));
+    }
+    return (
+      modelFailureText(message, t.chatModels) ?? extractTextFromMessage(message)
+    );
+  });
+  // An unfinished fence can start in any earlier part of the same reply.
+  if (messages.some(isGuardedStreamInterruption))
+    text.unshift(interruptionNotice(t.interruptedReply));
+  return text.filter(Boolean).join("\n\n");
+}
 
 function sameStrings(previous: readonly string[], next: readonly string[]) {
   return (
@@ -716,6 +744,22 @@ export function MessageList({
       .some((g) => g.type === "assistant");
   }, [groupedMessages]);
   const updateSubtask = useUpdateSubtask();
+  const liveRunId = thread.isLoading
+    ? (readReconnectRun(threadId) ?? activeRunId)
+    : undefined;
+  const dispatchRunsRef = useRef<ReadonlyMap<string, string>>(new Map());
+  const { dispatchRuns, sharedDispatches } = useMemo(() => {
+    const dispatchRuns = subtaskDispatchRuns(
+      messages,
+      liveRunId,
+      dispatchRunsRef.current,
+    );
+    dispatchRunsRef.current = dispatchRuns;
+    return {
+      dispatchRuns,
+      sharedDispatches: sharedSubtaskDispatches(messages, dispatchRuns),
+    };
+  }, [messages, liveRunId]);
   const lastGroupIndex = groupedMessages.length - 1;
   const isGroupLoading = useCallback(
     (groupIndex: number) =>
@@ -1282,7 +1326,10 @@ export function MessageList({
         : [...messages].reverse().find((message) => message.type === "ai");
       const clipboardData =
         (lastAnswer && modelFailureText(lastAnswer, t.chatModels)) ??
-        getAssistantTurnCopyData(messages, { isStreaming });
+        getAssistantTurnCopyData(messages, {
+          isStreaming,
+          copy: t.interruptedReply,
+        });
       const actionTarget = [...messages]
         .reverse()
         .find((message) => message.type === "ai" && message.id);
@@ -1344,6 +1391,7 @@ export function MessageList({
       onBranchTurn,
       replayActionBusy,
       t.chatModels,
+      t.interruptedReply,
       t.common.branch,
     ],
   );
@@ -1622,14 +1670,7 @@ export function MessageList({
         )}
         {latestReply && !replyIssue && (
           <ReplyActions
-            text={latestAssistantMessages
-              .map(
-                (message) =>
-                  modelFailureText(message, t.chatModels) ??
-                  extractTextFromMessage(message),
-              )
-              .filter(Boolean)
-              .join("\n\n")}
+            text={latestReplyCopyText(latestAssistantMessages, t)}
             again={replyAgain && (() => replyAgain(true))}
             edit={replyEdit}
             branch={replyBranch}
@@ -2021,7 +2062,12 @@ export function MessageList({
                   ),
                 );
               } else if (group.type === "assistant:subagent") {
+                // Scope card state (including late backfill) to the dispatch.
+                // Its message id survives the transition from live to history.
+                const taskKey = (id: string) =>
+                  subtaskDispatchKey(group.id ?? groupIndex, id);
                 const tasks = new Set<Subtask>();
+                let hasInterruptedReply = false;
                 for (const message of group.messages) {
                   if (message.type === "ai") {
                     for (const toolCall of message.tool_calls ?? []) {
@@ -2036,7 +2082,7 @@ export function MessageList({
                           groupIsLoading,
                         );
                         const task: Subtask = {
-                          id: taskId,
+                          id: taskKey(taskId),
                           subagent_type:
                             stringArg(toolCall.args, "subagent_type") ?? "",
                           description: resolveSubtaskDescription(
@@ -2057,16 +2103,19 @@ export function MessageList({
                   } else if (message.type === "tool") {
                     const taskId = message.tool_call_id;
                     // A pending receipt leaves the task running until its
-                    // final result arrives in the same run.
+                    // final result arrives in the same run. Writing two
+                    // results in turn would change the card on every render.
                     if (
                       taskId &&
-                      message.additional_kwargs?.subagent_pending !== true
+                      findSubtaskToolResult(taskId, group.messages) === message
                     ) {
                       const parsed = parseSubtaskResult(
                         extractTextFromMessage(message),
                         message.additional_kwargs,
                       );
-                      updateSubtask({ id: taskId, ...parsed });
+                      if (parsed.stopReason === "model_stream_interrupted")
+                        hasInterruptedReply = true;
+                      updateSubtask({ id: taskKey(taskId), ...parsed });
                     }
                   }
                 }
@@ -2079,7 +2128,9 @@ export function MessageList({
                       key="subtask-count"
                       className="text-muted-foreground pt-2 text-sm font-normal"
                     >
-                      {t.subtasks.executing(tasks.size)}
+                      {hasInterruptedReply
+                        ? t.subtasks.count(tasks.size)
+                        : t.subtasks.executing(tasks.size)}
                     </div>,
                   );
                 }
@@ -2110,10 +2161,15 @@ export function MessageList({
                   for (const taskId of taskIds ?? []) {
                     results.push(
                       <SubtaskCard
-                        key={"task-group-" + taskId}
+                        key={taskKey(taskId)}
+                        stateKey={taskKey(taskId)}
+                        liveRunId={dispatchRuns.get(message.id ?? "")}
                         taskId={taskId}
                         threadId={threadId}
-                        runId={(message as { run_id?: string }).run_id}
+                        runId={getMessageRunId(message)}
+                        sharedCall={sharedDispatches.has(
+                          subtaskDispatchKey(message.id, taskId),
+                        )}
                         isLoading={groupIsLoading}
                       />,
                     );

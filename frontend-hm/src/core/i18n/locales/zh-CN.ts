@@ -3,6 +3,7 @@ import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 import { chatModelsZh } from "./chat-models-zh";
 import { connectionsZh } from "./connections-zh";
 import type { synthSettingsEnUS, workspaceFilesEnUS } from "./en-US";
+import { interruptedReplyZh } from "./interrupted-reply";
 import { modelSummaryZh } from "./model-summary-zh";
 import type { Translations } from "./types";
 
@@ -1363,6 +1364,9 @@ export function createZhCN(product: string): Translations {
       downloadSlides: "请下载后使用演示文稿程序打开。",
       unshowableFile: "此文件无法在这里显示。",
       downloadFile: "请下载后在此设备上打开。",
+      writeDropped: "此文件未写入。",
+      writeDroppedDetail:
+        "回复在执行这一步之前就停止了。如果文件原本就存在，这一步没有更改它。",
     },
     artifactPreview: {
       limited: (previewSize, totalSize) =>
@@ -1943,17 +1947,19 @@ export function createZhCN(product: string): Translations {
       resume: "继续",
       cancel: "取消",
       retryItem: "重试",
+      retryNeedsWorker: "批处理 worker 运行后即可重试。",
       exportResults: "导出 JSONL",
       viewItems: "查看条目",
       hideItems: "收起条目",
       itemsFailed: "无法加载批处理条目",
       progress: (completed, total) => `${completed}/${total} 已结束`,
-      limits: (live, running) => `存活 ${live} · 运行 ${running}`,
+      limits: (live, running) =>
+        `最多 ${live} 项处于活动状态 · 最多同时运行 ${running} 项`,
       status: {
         queued: "排队中",
         running: "运行中",
         paused: "已暂停",
-        completed: "已完成",
+        completed: "已结束",
         failed: "已失败",
         cancelled: "已取消",
       },
@@ -2065,6 +2071,7 @@ export function createZhCN(product: string): Translations {
           loop_capped: "任务反复执行相同操作后停止。请修改指令后重试。",
           token_capped: "任务用完了可用的文本额度。请缩短指令后重试。",
           safety_capped: "模型拒绝继续。请检查指令后再试。",
+          model_stream_interrupted: interruptedReplyZh.reason,
           model_length_capped: "回答超过长度限制。请缩短回答要求后重试。",
           subagent_limit_capped:
             "任务需要的协作者超过可用数量。请将其拆成较小的任务后重试。",
@@ -2756,8 +2763,10 @@ export function createZhCN(product: string): Translations {
         `有 ${count} 个文件未被添加；附件总大小不能超过 ${maxTotalSize}。`,
     },
 
+    interruptedReply: interruptedReplyZh,
     subtasks: {
       subtask: "子任务",
+      count: (count) => `${count} 个子任务`,
       executing: (count: number) =>
         `${count > 1 ? "并行" : ""}执行 ${count} 个子任务`,
       in_progress: "子任务运行中",

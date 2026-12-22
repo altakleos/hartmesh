@@ -20,6 +20,11 @@ type FetchedEvent = Parameters<typeof eventsToSteps>[0][number] & {
  * limit can never truncate a subagent's step timeline — even for long runs or
  * runs with several subagents. Used by the subtask card to backfill steps on
  * expand when the live SSE steps are gone (e.g. after a page reload).
+ *
+ * The endpoint names a task by its call id, which a provider can reuse within
+ * a run. Each dispatch records one `subagent.start`; with more than one, no
+ * step can be attributed and none are returned. This also covers a dispatch
+ * whose message is on a history page that is not loaded.
  */
 export async function fetchSubtaskSteps(
   threadId: string,
@@ -36,7 +41,7 @@ export async function fetchSubtaskSteps(
 
   for (let page = 0; page < SUBTASK_STEPS_MAX_PAGES; page++) {
     const params = new URLSearchParams({
-      event_types: "subagent.step",
+      event_types: "subagent.step,subagent.start",
       task_id: taskId,
       limit: String(pageSize),
     });
@@ -61,5 +66,8 @@ export async function fetchSubtaskSteps(
     afterSeq = lastSeq;
   }
 
-  return eventsToSteps(events, taskId);
+  const dispatches = events.filter(
+    ({ event_type }) => event_type === "subagent.start",
+  );
+  return dispatches.length > 1 ? [] : eventsToSteps(events, taskId);
 }

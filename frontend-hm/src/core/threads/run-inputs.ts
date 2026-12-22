@@ -4,6 +4,7 @@ import { z } from "zod";
 import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
 import { getMessageRunId } from "@/core/messages/run-duration";
+import { isHiddenFromUIMessage } from "@/core/messages/utils";
 
 /**
  * Queue/Steer inputs for an active interactive run.
@@ -176,6 +177,15 @@ export function reconcileRunInputs(
     );
     return inState || inTranscript ? { ...item, status: "applied" } : item;
   });
+}
+
+/** A visible message that started a run, not one sent into a running reply. */
+export function isOpeningHuman(message: Message | undefined): boolean {
+  return (
+    message?.type === "human" &&
+    !isHiddenFromUIMessage(message) &&
+    message.additional_kwargs?.run_input_id === undefined
+  );
 }
 
 /** An input's identity: its ID is unique only within its target run. */

@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from contextvars import ContextVar, copy_context
 from datetime import UTC, datetime, timedelta
 from enum import Enum
 from types import SimpleNamespace
@@ -18,6 +19,15 @@ from deerflow.persistence.subagent_batches import SubagentBatchRepository
 from deerflow.persistence.subagent_batches.model import SubagentBatchItemRow, SubagentBatchRow
 from deerflow.subagents import batch_service as service_module
 from deerflow.subagents.batch_service import SubagentBatchService
+
+_actor = ContextVar("actor", default=None)
+
+
+def start(name, work):
+    """Run ``work`` as a named actor. Tasks it starts keep the name."""
+    context = copy_context()
+    context.run(_actor.set, name)
+    return asyncio.create_task(work, context=context)
 
 
 class SubagentStatus(Enum):
@@ -72,11 +82,10 @@ async def test_in_flight_old_acknowledgement_cannot_change_reclaimed_row(reposit
     item_id = first["id"]
     paused, release = asyncio.Event(), asyncio.Event()
     original = AsyncSession.execute
-    old_task = None
 
     async def execute(session, statement, *args, **kwargs):
         result = await original(session, statement, *args, **kwargs)
-        if asyncio.current_task() is old_task and not paused.is_set() and getattr(statement, "is_select", False) and "subagent_batch_items" in str(statement) and len(statement.selected_columns) > 1:
+        if _actor.get() == "old" and not paused.is_set() and getattr(statement, "is_select", False) and "subagent_batch_items" in str(statement) and len(statement.selected_columns) > 1:
             # Pause after the old operation's actual database read, not before
             # it starts. SQLite ignores SELECT FOR UPDATE; a peer can reclaim.
             paused.set()
@@ -107,7 +116,7 @@ async def test_in_flight_old_acknowledgement_cannot_change_reclaimed_row(reposit
             completed_at=stamp,
         )
 
-    old_task = asyncio.create_task(acknowledge())
+    old_task = start("old", acknowledge())
     try:
         await asyncio.wait_for(paused.wait(), 3)
         if peer_action == "reclaim":
@@ -136,18 +145,17 @@ async def test_stale_claim_pass_preserves_peer_claim_or_control(repository, monk
         assert await repository.claim_items(now=now, lease_owner="seed", lease_seconds=10, limit=1, exclude_item_ids=(item_id,)) == []
     paused, release = asyncio.Event(), asyncio.Event()
     original = AsyncSession.execute
-    stale = None
 
     async def execute(session, statement, *args, **kwargs):
         result = await original(session, statement, *args, **kwargs)
-        if asyncio.current_task() is stale and not paused.is_set() and getattr(statement, "is_select", False) and "subagent_batch_items.status =" in str(statement) and len(statement.selected_columns) > 1:
+        if _actor.get() == "stale" and not paused.is_set() and getattr(statement, "is_select", False) and "subagent_batch_items.status =" in str(statement) and len(statement.selected_columns) > 1:
             if phase in statement.compile().params.values():
                 paused.set()
                 await release.wait()
         return result
 
     monkeypatch.setattr(AsyncSession, "execute", execute)
-    stale = asyncio.create_task(repository.claim_items(now=now, lease_owner="stale-claim", lease_seconds=10, limit=1))
+    stale = start("stale", repository.claim_items(now=now, lease_owner="stale-claim", lease_seconds=10, limit=1))
     try:
         await asyncio.wait_for(paused.wait(), 3)
         if peer_action == "claim":
@@ -318,15 +326,14 @@ async def test_recovery_does_not_overwrite_a_renewal_after_its_expiry_read(repos
         await repository.pause_batch("batch-lease-test", user_id="user-1")
     paused, release = asyncio.Event(), asyncio.Event()
     original = AsyncSession.execute
-    recovery = None
     recovery_update_rowcounts = []
 
     async def execute(session, statement, *args, **kwargs):
         result = await original(session, statement, *args, **kwargs)
-        if asyncio.current_task() is recovery and getattr(statement, "is_update", False) and statement.table.name == SubagentBatchItemRow.__tablename__:
+        if _actor.get() == "recovery" and getattr(statement, "is_update", False) and statement.table.name == SubagentBatchItemRow.__tablename__:
             recovery_update_rowcounts.append(result.rowcount)
         if (
-            asyncio.current_task() is recovery
+            _actor.get() == "recovery"
             and not paused.is_set()
             and getattr(statement, "is_select", False)
             and "lease_expires_at <" in str(statement)
@@ -339,7 +346,7 @@ async def test_recovery_does_not_overwrite_a_renewal_after_its_expiry_read(repos
         return result
 
     monkeypatch.setattr(AsyncSession, "execute", execute)
-    recovery = asyncio.create_task(repository.claim_items(now=now + timedelta(seconds=11), lease_owner="recoverer", lease_seconds=10, limit=1))
+    recovery = start("recovery", repository.claim_items(now=now + timedelta(seconds=11), lease_owner="recoverer", lease_seconds=10, limit=1))
     try:
         await asyncio.wait_for(paused.wait(), 3)
         assert (await repository.renew_item_lease(item["id"], lease_owner="live-worker", lease_seconds=10, now=now + timedelta(seconds=12)))["valid"]

@@ -25,6 +25,7 @@ from deerflow.persistence.scheduled_tasks.model import (
     ScheduledTaskRunStatus,
 )
 from deerflow.runtime.events.terminal import RecoveryTerminalPublisher, RecoveryTerminalTarget
+from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.scheduler.host_notes import RUN_ERROR_END_REACHED
 from deerflow.scheduler.schedules import should_advance_schedule_cursor, stored_next_run_at
 from deerflow.utils.time import coerce_iso
@@ -91,6 +92,11 @@ def _lead_in_items(lines: list[str]) -> list[str]:
         if item:
             items.append(item)
     return items
+
+
+def run_reply_for_summary(last_ai_message: str | None, stop_reason: str | None) -> str | None:
+    """Only summarize complete replies, including older terminal occurrences."""
+    return None if stop_reason == MODEL_STREAM_INTERRUPTED_STOP_REASON else last_ai_message
 
 
 def run_summary(last_ai_message: str | None) -> str | None:
@@ -448,18 +454,18 @@ class ScheduledTaskRunRepository:
         ``goal_verdict``.
         """
         number = run_number_expression(ScheduledTaskRunRow).label("run_number")
-        stmt = select(ScheduledTaskRunRow, number, RunRow.total_tokens, RunRow.last_ai_message).outerjoin(RunRow, RunRow.run_id == ScheduledTaskRunRow.run_id).where(ScheduledTaskRunRow.task_id == task_id)
+        stmt = select(ScheduledTaskRunRow, number, RunRow.total_tokens, RunRow.last_ai_message, RunRow.stop_reason).outerjoin(RunRow, RunRow.run_id == ScheduledTaskRunRow.run_id).where(ScheduledTaskRunRow.task_id == task_id)
         if status is not None:
             stmt = stmt.where(ScheduledTaskRunRow.status == status)
         stmt = stmt.order_by(ScheduledTaskRunRow.created_at.desc(), ScheduledTaskRunRow.id.desc()).limit(limit).offset(offset)
         async with self._sf() as session:
             result = await session.execute(stmt)
             rows = []
-            for row, run_number, total_tokens, last_ai_message in result.all():
+            for row, run_number, total_tokens, last_ai_message, stop_reason in result.all():
                 data = self._row_to_dict(row)
                 data["run_number"] = int(run_number) if run_number is not None else None
                 data["total_tokens"] = int(total_tokens) if total_tokens is not None else None
-                data["summary"] = run_summary(last_ai_message)
+                data["summary"] = run_summary(run_reply_for_summary(last_ai_message, stop_reason))
                 rows.append(data)
             return rows
 

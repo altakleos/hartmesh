@@ -38,6 +38,7 @@ from langgraph.errors import GraphRecursionError
 from langgraph.types import Command, StateSnapshot
 
 from deerflow.agents.human_input import read_human_input_response
+from deerflow.agents.middlewares.model_length_finish_reason_middleware import guarded_history_reply
 from deerflow.agents.middlewares.skill_usage import MAX_SKILL_SNAPSHOT_CHARS, SKILL_USAGES_KEY
 from deerflow.agents.middlewares.tool_receipt import TOOL_RECEIPT_KEY
 from deerflow.agents.middlewares.tool_result_meta import TOOL_META_KEY, restore_tool_results_for_journal
@@ -651,7 +652,15 @@ class RunJournal(BaseCallbackHandler):
         is_ai_message = isinstance(message, AIMessage) or getattr(message, "type", None) == "ai"
         if not is_ai_message or (caller is not None and caller != "lead_agent"):
             return None
-        text = strip_leading_think_blocks(self._message_text(message))
+        content = getattr(message, "content", None)
+        if isinstance(content, list):
+            # Native reasoning blocks can also have a text field. They belong
+            # in the original message, never in a schedule or run preview.
+            content = [part for part in content if not isinstance(part, dict) or part.get("type") not in ("reasoning", "thinking", "redacted_thinking")]
+            text = message_to_text({"content": content})
+        else:
+            text = self._message_text(message)
+        text = strip_leading_think_blocks(text)
         return text[:2000] if text else None
 
     def _record_message_summary(self, message: BaseMessage, *, caller: str | None = None) -> None:
@@ -881,9 +890,6 @@ class RunJournal(BaseCallbackHandler):
                     logger.warning(f"on_llm_end {run_id}: generation has no message attribute: {gen}")
 
         for message in messages:
-            if is_canonical_callback:
-                self._remember_current_run_tool_calls(message, caller=caller)
-
             # Latency
             start = self._llm_start_times.pop(rid, None)
             latency_ms = int((time.monotonic() - start) * 1000) if start else None
@@ -922,12 +928,6 @@ class RunJournal(BaseCallbackHandler):
                 if streamed.get() is not None:
                     message.id = "lc_run--" + str(uuid4())
             content = message.model_dump()
-            if is_canonical_callback and caller == "lead_agent" and isinstance(message, AIMessage) and not message.tool_calls:
-                with self._skill_usage_lock:
-                    skill_usages = deepcopy(list(self._skill_usages.values()))
-                if skill_usages:
-                    content["additional_kwargs"] = {**content.get("additional_kwargs", {}), SKILL_USAGES_KEY: skill_usages}
-
             response_events.append(
                 self._make_event(
                     event_type=LLM_AI_RESPONSE_EVENT.event_type,
@@ -977,7 +977,28 @@ class RunJournal(BaseCallbackHandler):
                     should_schedule_progress = True
 
         if self._output_capture is not None and is_canonical_callback:
+            # Observe provider facts before projecting a guard-authored notice.
             self._output_capture.response(run_id=run_id, events=response_events)
+
+        if is_canonical_callback and caller == "lead_agent":
+            for index, (message, event) in enumerate(zip(messages, response_events, strict=True)):
+                reply = guarded_history_reply(message) if isinstance(message, AIMessage) else message
+                if reply is not message:
+                    # A cancellation can recover tokens under the provider's
+                    # original ID even after the graph assigned a fresh ID.
+                    if identity := self._message_identity(message):
+                        self._persisted_ai_message_identities.add(identity)
+                    messages[index] = reply
+                    event["content"] = reply.model_dump()
+                # A suppressed call must never claim a previous turn's tool
+                # result or service question when the provider reused its ID.
+                self._remember_current_run_tool_calls(reply, caller=caller)
+                if isinstance(reply, AIMessage) and not reply.tool_calls:
+                    with self._skill_usage_lock:
+                        skill_usages = deepcopy(list(self._skill_usages.values()))
+                    if skill_usages:
+                        content = event["content"]
+                        content["additional_kwargs"] = {**content.get("additional_kwargs", {}), SKILL_USAGES_KEY: skill_usages}
 
         start = self._llm_start_telemetry.pop(rid, None)
         if start and "row" in start and rid not in self._counted_llm_run_ids:

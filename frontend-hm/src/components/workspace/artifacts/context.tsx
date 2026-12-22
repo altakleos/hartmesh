@@ -45,6 +45,13 @@ export interface ArtifactsContextType {
   open: boolean;
   autoOpen: boolean;
   setOpen: (open: boolean) => void;
+  /** The write preview that opened by itself and is still the person's view. */
+  autoOpenedArtifact: string | null;
+  /**
+   * Leave the automatic preview of a write that was dropped. A panel the person
+   * had open goes back to its files. Later writes still open by themselves.
+   */
+  leaveDroppedPreview: () => { closed: boolean; returnFocus: Element | null };
   /** Retire the preview and report whether navigation can replace its step. */
   closeForNavigation: () => boolean;
   openPreviewFrom: (
@@ -126,6 +133,11 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true",
   );
   const [autoOpen, setAutoOpen] = useState(true);
+  const [autoPreview, setAutoPreview] = useState<{
+    artifact: string;
+    openedPanel: boolean;
+    returnFocus: Element | null;
+  } | null>(null);
   // Draft actions can arrive together before the next render. Apply and report
   // their outcomes against the latest accepted draft, in arrival order.
   const currentDrafts = useRef<ArtifactDrafts>({});
@@ -167,6 +179,7 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
   useEffect(() => {
     previewTrigger.current = null;
     setDockedFocusRequest(null);
+    setAutoPreview(null);
     const persisted = key ? readPersistedState(key) : null;
     const entry = currentFilePreview(key);
     fileHistoryActive.current = !!entry;
@@ -225,6 +238,7 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
       if (window.location.pathname !== pathname) return;
       const entry = currentFilePreview(key);
       if (entry) {
+        setAutoPreview(null);
         if (previewTrigger.current?.artifact !== entry.opener) {
           previewTrigger.current = {
             artifact: entry.opener,
@@ -273,11 +287,19 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
       ) {
         setSidebarOpen(false);
       }
-      if (!autoSelect) {
+      if (autoSelect) {
+        const returnFocus = document.activeElement;
+        setAutoPreview((current) =>
+          current
+            ? { ...current, artifact }
+            : { artifact, openedPanel: !open, returnFocus },
+        );
+      } else {
+        setAutoPreview(null);
         setAutoSelect(false);
       }
     },
-    [closeFileHistory, key, setSidebarOpen],
+    [closeFileHistory, key, open, setSidebarOpen],
   );
 
   const fileCardPosition = useRef<FileCardPosition | null>(null);
@@ -357,12 +379,22 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     closeFileHistory();
     setDockedFocusRequest(null);
     setSelectedArtifact(null);
+    setAutoPreview(null);
     setAutoSelect(true);
     setOpen(false);
   }, [closeFileHistory]);
 
+  const leaveDroppedPreview = () => {
+    const closed = autoPreview?.openedPanel ?? false;
+    setAutoPreview(null);
+    if (closed) setOpen(false);
+    else setSelectedArtifact(null);
+    return { closed, returnFocus: autoPreview?.returnFocus ?? null };
+  };
+
   const closePreview = () => {
     setDockedFocusRequest(null);
+    setAutoPreview(null);
     if (autoOpen) {
       setAutoOpen(false);
       setAutoSelect(false);
@@ -382,6 +414,8 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     dockedFocusRequest,
     focusDockedPreview,
     restorePreviewFocus,
+    autoOpenedArtifact: autoPreview?.artifact ?? null,
+    leaveDroppedPreview,
     setOpen: (isOpen: boolean) => {
       if (isOpen) {
         setOpen(true);

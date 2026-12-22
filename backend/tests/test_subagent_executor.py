@@ -2509,6 +2509,27 @@ class TestAsyncExecutionPath:
         warning_handle.cancel.assert_called_once_with()
 
     @pytest.mark.anyio
+    @pytest.mark.parametrize("reason", [None, "model_stream_interrupted"])
+    async def test_failed_execution_keeps_only_confirmed_interruption_despite_another_guard(self, classes, base_config, mock_agent, reason):
+        async def stream(*_args, **_kwargs):
+            yield {"messages": []}
+            raise RuntimeError("stream failed")
+
+        mock_agent.astream = stream
+        executor = classes["SubagentExecutor"](config=base_config, tools=[], thread_id="test-thread")
+        executor._stop_reason_middlewares = [
+            SimpleNamespace(consume_stop_reason=lambda _run_id: "token_capped"),
+            SimpleNamespace(consume_stop_reason=MagicMock(side_effect=ValueError("guard unavailable"))),
+            SimpleNamespace(consume_stop_reason=lambda _run_id: reason),
+        ]
+        with patch.object(executor, "_create_agent", return_value=mock_agent):
+            result = await executor._aexecute("Task")
+
+        assert result.status == classes["SubagentStatus"].FAILED
+        assert result.error == "stream failed"
+        assert result.stop_reason == reason
+
+    @pytest.mark.anyio
     async def test_aexecute_close_error_does_not_mask_inflight_cancelled_error(
         self,
         classes,

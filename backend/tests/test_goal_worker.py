@@ -483,6 +483,7 @@ async def test_goal_worker_resumes_after_the_user_answers_clarification(monkeypa
     )
     if with_later_tool_result:
         messages.append(ToolMessage(content="orders_v1 orders_v2", tool_call_id="call-ls", name="bash"))
+        messages.append(AIMessage(content="Both versions are present. Validation remains."))
     await _write_messages(checkpointer, thread_id=thread_id, messages=messages)
 
     continuation = await worker._prepare_goal_continuation_input(**kwargs, run_id="run-answer")
@@ -772,14 +773,72 @@ async def test_goal_worker_stands_down_when_thread_changes_before_continuation(m
 
 
 @pytest.mark.asyncio
-async def test_goal_worker_stands_down_without_durable_assistant_receipt():
+@pytest.mark.parametrize(
+    "messages",
+    [
+        [HumanMessage(content="Please finish this task.")],
+        [
+            HumanMessage(content="Please finish this task."),
+            AIMessage(content="Part one is ready."),
+            HumanMessage(content="Continue", additional_kwargs={"hide_from_ui": True, "deerflow_goal_continuation": True}),
+            AIMessage(content="", tool_calls=[{"name": "report_status", "args": {}, "id": "status"}]),
+            ToolMessage(content="Part one is ready.", tool_call_id="status", name="report_status"),
+        ],
+        [HumanMessage(content="Review the chart."), AIMessage(content="Please upload it."), HumanMessage(content=[{"type": "image_url", "image_url": {"url": "https://example.invalid/chart.png"}}])],
+        [HumanMessage("Check it."), AIMessage("I'll check.", tool_calls=[{"name": "check", "args": {}, "id": "check"}])],
+        [HumanMessage("Check it."), AIMessage("I'll check.", tool_calls=[{"name": "check", "args": {}, "id": "check"}]), ToolMessage(content="ok", tool_call_id="check")],
+        [HumanMessage("Check it."), AIMessage("I'll check."), AIMessage("", tool_calls=[{"name": "check", "args": {}, "id": "check"}])],
+        [HumanMessage("Check it."), AIMessage("I'll check."), AIMessage("")],
+        [HumanMessage("Check it."), AIMessage("I'll check.", invalid_tool_calls=[{"name": "check", "args": "{", "id": "check"}])],
+        [HumanMessage("Check it."), AIMessage("I'll check.", additional_kwargs={"function_call": {"name": "check", "arguments": "{}"}})],
+        [HumanMessage("Check it."), AIMessage([{"type": "text", "text": "I'll check."}, {"type": "function_call", "name": "check", "arguments": "{}"}])],
+        [HumanMessage("Check it."), AIMessage("Interrupted.", additional_kwargs={"model_length_termination": {"detector": "stream_truncated_tool_call"}})],
+        [HumanMessage("Check it."), AIMessage("Interrupted.", response_metadata={"stream_truncated": True})],
+        [HumanMessage("Check it."), AIMessage([{"type": "text", "text": "<think>private</think>", "index": 0}])],
+        [HumanMessage("Check it."), AIMessage(["<thi", {"type": "text", "text": "nk>private"}])],
+        [HumanMessage("Check it."), AIMessage('<THINK class="reasoning">private</THINK>')],
+        [HumanMessage("Check it."), AIMessage('\ufeff<think class="reasoning">private')],
+        [HumanMessage("Check it."), AIMessage("<think")],
+        [HumanMessage("Check it."), AIMessage("<think>checking the request</think>")],
+        [HumanMessage("Check it."), AIMessage("<think>show `<think>literal</think>` private")],
+        [HumanMessage("Check it."), AIMessage([{"type": "reasoning", "text": "checking the request"}])],
+        [HumanMessage("Check it."), AIMessage("working", name="summary")],
+        [HumanMessage("Check it."), AIMessage("<memory>working</memory>")],
+    ],
+    ids=[
+        "first-turn",
+        "tool-only-continuation",
+        "image-only-followup",
+        "preamble",
+        "preamble-result",
+        "tool-tail",
+        "empty-tail",
+        "invalid-tool",
+        "raw-call",
+        "native-call",
+        "guard-notice",
+        "interrupted",
+        "responses-reasoning",
+        "split-reasoning",
+        "attributed-reasoning",
+        "bom-reasoning",
+        "partial-opener",
+        "inline-reasoning",
+        "quoted-closer",
+        "reasoning-block",
+        "control",
+        "internal-marker",
+    ],
+)
+async def test_goal_worker_stands_down_without_durable_assistant_receipt(messages):
+    evaluator = _FailingEvaluatorModel(AssertionError("Unexpected evaluation"))
     checkpointer = InMemorySaver()
     thread_id = "no-receipt-thread"
     await _seed_goal_thread(
         checkpointer,
         thread_id=thread_id,
         goal_text="Finish all tests",
-        messages=[HumanMessage(content="Please finish this task.")],
+        messages=messages,
     )
     bridge = _CollectingBridge()
 
@@ -791,11 +850,14 @@ async def test_goal_worker_stands_down_without_durable_assistant_receipt():
         run_id="run-7",
         model_name="test-model",
         app_config=None,
+        evaluator_model_factory=lambda: evaluator,
     )
 
+    assert evaluator.calls == 0
     assert continuation is None
     latest_goal = await read_thread_goal(checkpointer, thread_id)
     assert latest_goal is not None
+    assert latest_goal["continuation_count"] == 0
     assert latest_goal["last_evaluation"]["blocker"] == "run_failed"
     assert latest_goal["last_evaluation"]["stand_down_reason"] == "no_durable_end_of_turn"
 
@@ -1518,3 +1580,48 @@ async def test_rollback_restores_the_met_goal_record_a_cancelled_run_dropped(mod
     assert restored is True
     assert values["goal_outcome"] == record
     assert values.get("goal") is None
+
+
+@pytest.mark.asyncio
+async def test_interrupted_stream_stops_goal_without_evaluation_or_continuation(monkeypatch):
+    checkpointer = InMemorySaver()
+    thread_id = "interrupted-goal-thread"
+    await _seed_goal_thread(checkpointer, thread_id=thread_id, goal_text="Finish all tests")
+    verdicts = []
+
+    async def evaluator(*args, **kwargs):
+        pytest.fail("an interrupted reply must not be judged as complete")
+
+    monkeypatch.setattr(worker, "evaluate_goal_completion", evaluator)
+    continuation = await worker._prepare_goal_continuation_input(
+        accessor=_full_accessor(checkpointer),
+        bridge=_CollectingBridge(),
+        checkpointer=checkpointer,
+        thread_id=thread_id,
+        run_id="run-interrupted",
+        model_name="test-model",
+        app_config=None,
+        run_stop_reason="model_stream_interrupted",
+        verdict_callback=lambda _, verdict, code: verdicts.append((verdict, code)),
+    )
+    assert continuation is None
+    goal = await read_thread_goal(checkpointer, thread_id)
+    assert goal["continuation_count"] == 0
+    assert goal["last_evaluation"]["stand_down_reason"] == "model_stream_interrupted"
+    [(verdict, code)] = verdicts
+    assert code == "model_stream_interrupted" and verdict["blocker"] == "run_failed" and not verdict["satisfied"]
+
+
+@pytest.mark.parametrize("as_dict", [False, True])
+def test_goal_receipt_uses_visible_words_with_reasoning(as_dict):
+    from types import SimpleNamespace
+
+    from deerflow.runtime.goal import format_visible_conversation
+    from deerflow.runtime.runs.worker import _has_durable_goal_turn_receipt
+
+    messages = [HumanMessage("Check it."), AIMessage([{"type": "reasoning", "text": "not evidence"}, {"type": "text", "text": "Answer visible."}])]
+    if as_dict:
+        messages = [message.model_dump() for message in messages]
+    assert _has_durable_goal_turn_receipt(SimpleNamespace(checkpoint={"id": "checkpoint"}), messages)
+    transcript = format_visible_conversation(messages)
+    assert "Answer visible." in transcript and "not evidence" not in transcript

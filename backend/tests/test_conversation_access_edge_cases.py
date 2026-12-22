@@ -79,6 +79,18 @@ def test_multipart_text_preserves_rendered_block_boundaries():
     assert _visible_text(row) == ("assistant", "12\n34")
 
 
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ("<think>show `<think>literal</think>` PRIVATE</think>Answer", ("assistant", "Answer")),
+        ("<think>show `<think>literal</think>` PRIVATE", None),
+        ("Use `run`<think>PRIVATE</think> now.", ("assistant", "Use `run` now.")),
+    ],
+)
+def test_reader_keeps_reasoning_private_when_code_quotes_a_think_tag(content, expected):
+    assert _visible_text({"content": {"type": "ai", "content": content}}) == expected
+
+
 def test_only_visible_text_blocks_cross_the_reader():
     row = {
         "content": {

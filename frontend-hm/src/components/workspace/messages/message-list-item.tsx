@@ -61,6 +61,7 @@ import {
   extractContentFromMessage,
   extractReasoningContentFromMessage,
   getMessageCopyData,
+  isGuardedStreamInterruption,
   isUploadPlaceholderMessage,
   parseUploadedFiles,
   stripUploadedFilesTag,
@@ -74,6 +75,7 @@ import {
 } from "@/core/skills";
 import { useSkills } from "@/core/skills/hooks";
 import { SafeReasoningContent } from "@/core/streamdown/components";
+import { interruptedResultText } from "@/core/tasks/presentation";
 import { cn } from "@/lib/utils";
 
 import { WorkspaceChangeBadge } from "../changes";
@@ -569,12 +571,13 @@ function MessageContent_({
     [message.additional_kwargs],
   );
 
+  const interrupted = isGuardedStreamInterruption(message);
   const contentToDisplay = useMemo(() => {
     if (isHuman) {
       return rawContent ? stripUploadedFilesTag(rawContent) : "";
     }
-    return rawContent ?? "";
-  }, [rawContent, isHuman]);
+    return interrupted ? interruptedResultText(rawContent) : rawContent;
+  }, [rawContent, isHuman, interrupted]);
   const citationSources = useMemo(
     () => (isHuman ? [] : extractCitationSources(contentToDisplay)),
     [contentToDisplay, isHuman],
@@ -746,13 +749,27 @@ function MessageContent_({
           <SafeReasoningContent>{reasoningContent}</SafeReasoningContent>
         </Reasoning>
       )}
-      <MarkdownContent
-        replyTables={replyTables}
-        content={contentToDisplay}
-        isLoading={isLoading}
-        className="theme-answer my-3"
-        components={components}
-      />
+      {contentToDisplay && (
+        <MarkdownContent
+          replyTables={replyTables}
+          content={contentToDisplay}
+          isLoading={isLoading && !interrupted}
+          className="theme-answer my-3"
+          components={components}
+        />
+      )}
+      {interrupted && (
+        <StatusBlock
+          kind="incomplete"
+          role="status"
+          tabIndex={-1}
+          data-interrupted-reply={message.id}
+          inlineTitle
+          title={t.interruptedReply.reason}
+        >
+          {t.interruptedReply.review}
+        </StatusBlock>
+      )}
       <CitationSourcesPanel sources={citationSources} />
       {message.type === "ai" && <ServiceLeftOutNotice answerId={message.id} />}
       {message.type === "ai" && showWorkspaceChanges && (

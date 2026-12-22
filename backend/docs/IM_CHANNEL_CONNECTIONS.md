@@ -922,9 +922,12 @@ The same settings page has three default-off ordinary task/goal event controls:
 completion, terminal failure and requests for input. These use the same outbox,
 ownership checks, localized renderer and send/retry opt-out. An unanswered
 Human Input Card takes precedence over completion and is rechecked before
-sending; an answered or superseded request is dropped. Ordinary goal stand-downs,
-recoverable tool errors and interrupted runs do not become failure or input
-notices. IM-originated runs retain their normal conversation replies. Migration
+sending. An answered or superseded request is dropped. Ordinary goal stand-downs
+and runs with status `interrupted` stay silent. Recoverable tool errors alone
+do not trigger notices. An ordinary reply cut off while requesting tools can
+end with status `success` and stop reason `model_stream_interrupted`. Only the
+failure opt-in covers this case, and the notice omits the partial reply.
+IM-originated runs retain their normal conversation replies. Migration
 `0043_runtime_im_notices` adds real source identities for non-scheduled notices;
 downgrading that revision deletes the runtime notices and retains scheduled ones.
 

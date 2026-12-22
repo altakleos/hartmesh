@@ -40,6 +40,7 @@ from deerflow.config.app_config import AppConfig
 from deerflow.knowledge_scope import KNOWLEDGE_SCOPE_RUNTIME_KEY, execution_scope
 from deerflow.mcp_scope import THREAD_INCARNATION_CONTEXT_KEY
 from deerflow.models import create_chat_model
+from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.runtime.runs.stream_cleanup import close_agent_stream
 from deerflow.runtime.user_context import DEFAULT_USER_ID
 from deerflow.skills.types import Skill
@@ -130,6 +131,20 @@ class _ExecutionTimeout:
     deadline: float | None = None
 
 
+class _SubagentContext(dict[str, Any]):
+    """Share the guard signal and partial reply with competing terminal writers."""
+
+    def __init__(self, interrupted: threading.Event, *, capture_interrupted_reply: Callable[[AIMessage, str], None] | None = None) -> None:
+        super().__init__()
+        self._interrupted = interrupted
+        self.capture_interrupted_reply = capture_interrupted_reply
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        if key == "stop_reason" and value == MODEL_STREAM_INTERRUPTED_STOP_REASON:
+            self._interrupted.set()
+        super().__setitem__(key, value)
+
+
 @dataclass
 class SubagentResult:
     """Result of a subagent execution.
@@ -201,6 +216,11 @@ class SubagentResult:
     _execution_timeout: _ExecutionTimeout | None = field(default=None, init=False, repr=False, compare=False)
     cancel_event: threading.Event = field(default_factory=threading.Event, repr=False)
     execution_done_event: threading.Event = field(default_factory=threading.Event, init=False, repr=False)
+    # Batch settlement can retain a safety cap outside the public task vocabulary.
+    safety_capped: bool = field(default=False, init=False)
+    interrupted_partial: str | None = field(default=None, init=False, repr=False, compare=False)
+    _interrupted_step: AIMessage | None = field(default=None, init=False, repr=False, compare=False)
+    _stream_interrupted: threading.Event = field(default_factory=threading.Event, init=False, repr=False, compare=False)
     _state_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
     def __post_init__(self):
@@ -280,6 +300,29 @@ class SubagentResult:
                 merged[source.id] = source.model_dump(mode="json", exclude_none=True)
             self.knowledge_sources = list(merged.values())[-100:]
 
+    def capture_interrupted_reply(self, message: AIMessage, notice: str) -> None:
+        """Capture this turn's visible words before a timeout or close error can win."""
+        from deerflow.runtime.goal import visible_assistant_text
+
+        # Neither step history nor generic content extraction is safe here.
+        # The stream may contain old turns, arguments and private reasoning.
+        content = message.content
+        if isinstance(content, list):
+            content = "".join(part if isinstance(part, str) else part["text"] for part in content if isinstance(part, str) or (isinstance(part, dict) and part.get("type") in ("text", "output_text") and isinstance(part.get("text"), str)))
+        text = visible_assistant_text({"content": content, "name": message.name, "additional_kwargs": message.additional_kwargs})
+        # Build a fresh display message. The raw reply can retain suppressed
+        # arguments or reasoning in both content and provider metadata.
+        step = AIMessage(id=message.id, content=f"{text}\n\n{notice}" if text else notice)
+        with self._state_lock:
+            self.interrupted_partial = text
+            self._interrupted_step = step
+            self._stream_interrupted.set()
+
+    @property
+    def stream_interrupted(self) -> bool:
+        """A guard may already have stopped the model while the stream still drains."""
+        return self._stream_interrupted.is_set() or self.stop_reason == MODEL_STREAM_INTERRUPTED_STOP_REASON
+
     def try_set_terminal(
         self,
         status: SubagentStatus,
@@ -287,6 +330,7 @@ class SubagentResult:
         result: str | None = None,
         error: str | None = None,
         stop_reason: str | None = None,
+        safety_capped: bool = False,
         completed_at: datetime | None = None,
         ai_messages: list[dict[str, Any]] | None = None,
         token_usage_records: list[dict[str, int | str | None]] | None = None,
@@ -306,19 +350,34 @@ class SubagentResult:
             if self.status.is_terminal:
                 return False
 
+            # The parent poller can win after the child consumed the guard.
+            if self._stream_interrupted.is_set():
+                stop_reason = MODEL_STREAM_INTERRUPTED_STOP_REASON
+
             # Finalization can run past the deadline without yielding to the
             # watcher. Decide before publishing a success or its payload.
             timeout = self._execution_timeout
             if status is SubagentStatus.COMPLETED and timeout is not None and timeout.deadline is not None and time.monotonic() >= timeout.deadline:
                 status, error = timeout.status, timeout.error
-                result, stop_reason = None, None
+                if stop_reason != MODEL_STREAM_INTERRUPTED_STOP_REASON:
+                    stop_reason = None
+                    result = None
+                elif status == SubagentStatus.CANCELLED:
+                    result = None
 
+            if stop_reason == MODEL_STREAM_INTERRUPTED_STOP_REASON and self._interrupted_step is not None:
+                if status is SubagentStatus.COMPLETED:
+                    result = self._interrupted_step.content
+                elif status in (SubagentStatus.FAILED, SubagentStatus.TIMED_OUT):
+                    result = self.interrupted_partial or None
             if result is not None:
                 self.result = result
             if error is not None:
                 self.error = error
             if stop_reason is not None:
                 self.stop_reason = stop_reason
+            elif status is SubagentStatus.COMPLETED:
+                self.safety_capped = safety_capped
             if ai_messages is not None:
                 self.ai_messages = ai_messages
             if token_usage_records is not None:
@@ -1163,7 +1222,7 @@ class SubagentExecutor:
         # ``TokenBudgetMiddleware``, ``LoopDetectionMiddleware`` and
         # ``ModelLengthFinishReasonMiddleware``), captured in ``_create_agent``
         # so ``_aexecute`` can read each after the run and surface whichever
-        # cap fired (token_capped / loop_capped / model_length_capped) to the lead
+        # cap fired (token_capped / loop_capped / model_length_capped / ...) to the lead
         # (#3875 Phase 2). Collected as a list — every guard must be checked,
         # not just the first — because the v2 contract advertises more than one
         # cap reason.
@@ -1586,25 +1645,41 @@ class SubagentExecutor:
         self.assembly_descriptor = descriptor
         notify_agent_assembled(descriptor, extensions)
 
-    def _consume_guard_stop_reason(self) -> str | None:
+    def _consume_guard_stop_reason(self, *, interrupted_only: bool = False) -> str | None:
         """Pop and return the guard-cap stop reason set during the last run.
 
         Checks every guard middleware that exposes ``consume_stop_reason``
-        (collected in :meth:`_create_agent`) and returns the first non-``None``
-        reason — ``"token_capped"`` when the token-budget hard stop fired,
+        (collected in :meth:`_create_agent`). An interrupted stream wins over
+        other caps because the batch must not retry earlier actions. On error
+        or cancellation, ``interrupted_only`` ignores ordinary caps. Otherwise
+        return the first non-``None`` reason — ``"token_capped"`` when the token-budget hard stop fired,
         ``"loop_capped"`` when loop detection forced a stop,
         ``"model_length_capped"`` when the provider cut the response at its
-        output limit, otherwise ``None``.
+        output limit, ``"model_stream_interrupted"`` when a streamed tool-call
+        reply ended unfinished, otherwise ``None``.
         Each guard's cap does not raise (the run still completes with a final
         answer), so this is how the executor learns a completion was actually
         capped. Typically at most one guard fires per run, but checking all of
         them keeps the contract's full cap vocabulary reachable.
         """
+        # A budget cap can precede an interruption. Keep looking so a
+        # retryable cap never hides evidence that an action may have run.
+        first = None
         for mw in self._stop_reason_middlewares:
-            reason = mw.consume_stop_reason(self.run_id)
-            if reason is not None:
+            try:
+                reason = mw.consume_stop_reason(self.run_id)
+            except Exception:
+                # A broken observer must not mask an existing failure or
+                # prevent a later guard from reporting an interruption.
+                if not interrupted_only and first is None:
+                    raise
+                logger.warning("[trace=%s] Could not read subagent guard %s", self.trace_id, type(mw).__name__)
+                continue
+            if reason == MODEL_STREAM_INTERRUPTED_STOP_REASON:
                 return reason
-        return None
+            if first is None:
+                first = reason
+        return None if interrupted_only else first
 
     async def _load_skills(self) -> list[Skill]:
         """Load enabled skill metadata based on config.skills."""
@@ -2136,7 +2211,7 @@ class SubagentExecutor:
                 deerflow_trace_id=self.deerflow_trace_id,
             )
 
-            context: dict[str, Any] = {}
+            context = _SubagentContext(result._stream_interrupted, capture_interrupted_reply=result.capture_interrupted_reply)
             if self.thread_id:
                 context["thread_id"] = self.thread_id
             if self.thread_incarnation is not _THREAD_INCARNATION_UNSET:
@@ -2238,6 +2313,12 @@ class SubagentExecutor:
                     # one turn, so capturing only messages[-1] would drop all but the
                     # last output (#3779). Dedup/serialization live in capture_step_message.
                     messages = chunk.get("messages") or []
+                    # Step dedup keeps the first version of a message. Project
+                    # the interrupted reply before the raw graph yield can be
+                    # streamed or stored, leaving earlier tool results intact.
+                    step = result._interrupted_step
+                    if step is not None:
+                        messages = [step if isinstance(message, AIMessage) and message.id == step.id else message for message in messages]
                     previous_count = len(ai_messages)
                     processed_message_count = capture_new_step_messages(messages, ai_messages, seen_message_ids, processed_message_count)
                     if len(ai_messages) > previous_count:
@@ -2286,6 +2367,7 @@ class SubagentExecutor:
                 result.try_set_terminal(
                     SubagentStatus.CANCELLED,
                     error="Cancelled by user",
+                    stop_reason=self._consume_guard_stop_reason(interrupted_only=True),
                     token_usage_records=collector.snapshot_records(),
                     tool_receipts=terminal_receipts(),
                 )
@@ -2326,11 +2408,14 @@ class SubagentExecutor:
                 # pops the reason, so keep it on the branch that consumes it — a
                 # fallback carries no tool_calls, so no guard hard-stop can have
                 # co-occurred on the FAILED branch anyway.
+                from deerflow.agents.middlewares.safety_finish_reason_middleware import SAFETY_CAPPED_STOP_REASON
+
                 stop_reason = self._consume_guard_stop_reason()
                 result.try_set_terminal(
                     SubagentStatus.COMPLETED,
                     result=final_result,
                     stop_reason=stop_reason,
+                    safety_capped=context.get("stop_reason") == SAFETY_CAPPED_STOP_REASON,
                     token_usage_records=token_usage_records,
                     tool_receipts=terminal_receipts(prefer_citing_turn=True),
                 )
@@ -2406,6 +2491,7 @@ class SubagentExecutor:
             result.try_set_terminal(
                 SubagentStatus.CANCELLED,
                 error="Cancelled by user",
+                stop_reason=self._consume_guard_stop_reason(interrupted_only=True),
                 token_usage_records=collector.snapshot_records() if collector is not None else None,
                 tool_receipts=terminal_receipts(),
             )
@@ -2416,6 +2502,7 @@ class SubagentExecutor:
             result.try_set_terminal(
                 SubagentStatus.FAILED,
                 error=str(e),
+                stop_reason=self._consume_guard_stop_reason(interrupted_only=True),
                 token_usage_records=collector.snapshot_records() if collector is not None else None,
                 tool_receipts=terminal_receipts(),
             )
@@ -2426,6 +2513,7 @@ class SubagentExecutor:
             result.try_set_terminal(
                 SubagentStatus.FAILED,
                 error="Subagent execution interrupted by host",
+                stop_reason=self._consume_guard_stop_reason(interrupted_only=True),
                 token_usage_records=collector.snapshot_records() if collector is not None else None,
                 tool_receipts=terminal_receipts(),
             )
@@ -2537,6 +2625,7 @@ class SubagentExecutor:
         result.try_set_terminal(
             timeout.status,
             error=timeout.error,
+            stop_reason=self._consume_guard_stop_reason(interrupted_only=True),
             tool_receipts=result.snapshot_tool_receipts(),
         )
         result.cancel_event.set()

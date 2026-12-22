@@ -2218,7 +2218,14 @@ def test_get_thread_history_associates_tool_messages_from_checkpoint_turn() -> N
     assert ai_messages[1]["additional_kwargs"]["turn_outcome"] == "finished"
 
 
-def test_history_uses_persisted_outcome_even_when_checkpoint_already_has_a_duration():
+@pytest.mark.parametrize(
+    ("terminal", "outcome"),
+    [
+        ({"status": "interrupted", "cancel_actor_kind": "requester"}, "stopped"),
+        ({"status": "success", "stop_reason": "model_stream_interrupted"}, "interrupted"),
+    ],
+)
+def test_history_uses_persisted_outcome_even_when_checkpoint_already_has_a_duration(terminal, outcome):
     from deerflow.runtime import RunRecord
 
     app, _store, checkpointer = _build_thread_app()
@@ -2226,7 +2233,7 @@ def test_history_uses_persisted_outcome_even_when_checkpoint_already_has_a_durat
     run_id = "stopped-run"
     messages = [HumanMessage(id="ask", content="Draft a report"), AIMessage(id="partial", content="The report begins", additional_kwargs={"turn_duration": 8})]
     asyncio.run(_write_checkpoint(checkpointer, thread_id, "checkpoint", messages, step=1, metadata={"run_durations": {run_id: 8}, "run_message_ids": {"partial": run_id}}))
-    record = RunRecord(run_id=run_id, thread_id=thread_id, assistant_id=None, status="interrupted", on_disconnect="cancel", cancel_actor_kind="requester")
+    record = RunRecord(run_id=run_id, thread_id=thread_id, assistant_id=None, on_disconnect="cancel", **terminal)
     load_runs = AsyncMock(return_value={run_id: record})
     app.state.run_manager = SimpleNamespace(get_many_by_thread=load_runs)
 
@@ -2235,7 +2242,7 @@ def test_history_uses_persisted_outcome_even_when_checkpoint_already_has_a_durat
 
     assert response.status_code == 200, response.text
     details = response.json()[0]["values"]["messages"][-1]["additional_kwargs"]
-    assert details["turn_outcome"] == "stopped"
+    assert details["turn_outcome"] == outcome
     assert "turn_duration" not in details
     assert load_runs.await_args.args == (thread_id, {run_id})
     assert load_runs.await_count == 1

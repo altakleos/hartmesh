@@ -1,5 +1,7 @@
 import type { Locale } from "../locale";
 
+import { interruptedReplyEn, interruptedReplyZh } from "./interrupted-reply";
+
 const scheduledTaskOverviewEnglish = {
   active: "Active",
   paused: "Paused",
@@ -79,12 +81,13 @@ const scheduledTaskOverviewEnglish = {
   selfCondition: (condition: string) =>
     `What you told it to wait for had happened: “${condition}”`,
   goalPause: (product: string, day: string) =>
-    `${product} paused this task ${day}. Three times in a row it finished without reaching its goal, so it stopped trying. Look at what it answered, then change what it does or resume it.`,
+    `${product} paused this task ${day}. It missed its goal three times in a row. Look at what it answered, then change what it does or resume it.`,
   badSchedule: (product: string) =>
     `${product} paused this task: it can no longer work out when to run it. Edit the task and set when it runs.`,
   doneAt: (when: string) => `Done. It ran ${when}.`,
   finishedRuns: (count: number) =>
     `Finished. It has run the ${count} times it was given.`,
+  scheduleEnded: "The schedule has ended.",
   finishedEnd: "Finished. It reached the last day it was given.",
   didNotRun: "It did not run.",
   onceOnly: "It was set to run once, so it will not try again by itself.",
@@ -114,6 +117,7 @@ const scheduledTaskOverviewEnglish = {
   reuseGone:
     "The conversation it answered in is gone. Edit the task and choose where it answers.",
   openConversation: "Open the conversation",
+  interruptedGoal: "Interrupted, goal not reached",
   ended: {
     success: "Done",
     unmet: "Finished, goal not reached",
@@ -151,6 +155,7 @@ const scheduledTaskOverviewEnglish = {
     `You have ${count} active tasks, the most each person can have here. Pause or delete one first.`,
   overLimit: (count: number, limit: number) =>
     `You have ${count} active scheduled tasks and the most each person can have here is ${limit}. They keep running. To add or resume one, pause or delete tasks until fewer than ${limit} are active.`,
+  interruptedReply: interruptedReplyEn,
   why: {
     time_limit: (duration: string) =>
       `It was still working after ${duration}, the longest a task may work here.`,
@@ -307,6 +312,7 @@ const scheduledTaskOverviewChinese: ScheduledTaskOverviewCopy = {
     `${product} 暂停了此任务，因为无法确定执行时间。请编辑任务并设置执行时间。`,
   doneAt: (when: string) => `已完成。任务于 ${when} 执行。`,
   finishedRuns: (count: number) => `已结束。任务已执行设定的 ${count} 次。`,
+  scheduleEnded: "此计划已结束。",
   finishedEnd: "已结束。任务已到设定的最后一天。",
   didNotRun: "任务没有执行。",
   onceOnly: "此任务只安排执行一次，因此不会自行重试。",
@@ -331,6 +337,7 @@ const scheduledTaskOverviewChinese: ScheduledTaskOverviewCopy = {
   reuseAfter: "中答复。任务可以查看之前的答复。",
   reuseGone: "用于答复的对话已不存在。请编辑任务并选择答复位置。",
   openConversation: "打开对话",
+  interruptedGoal: "已中断，未达到目标",
   ended: {
     success: "已完成",
     unmet: "已结束，未达到目标",
@@ -366,6 +373,7 @@ const scheduledTaskOverviewChinese: ScheduledTaskOverviewCopy = {
     `你有 ${count} 个启用中的任务，已达到每人上限。请先暂停或删除一个任务。`,
   overLimit: (count: number, limit: number) =>
     `你有 ${count} 个启用中的定时任务，每人最多 ${limit} 个。现有任务仍会执行。要添加或恢复任务，请先暂停或删除任务，直到启用中的任务少于 ${limit} 个。`,
+  interruptedReply: interruptedReplyZh,
   why: {
     time_limit: (duration: string) =>
       `任务在 ${duration} 后仍在执行，已达到此处允许的最长时间。`,

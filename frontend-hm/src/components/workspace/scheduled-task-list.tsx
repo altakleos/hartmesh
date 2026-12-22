@@ -21,7 +21,7 @@ import {
   scheduleDay,
   scheduleClock,
   taskGroups,
-  taskState,
+  taskOverview,
   zonePlace,
 } from "@/core/scheduled-tasks/task-overview";
 import type { ScheduledTask } from "@/core/scheduled-tasks/types";
@@ -64,12 +64,14 @@ export function taskTimeFormat(
 export function ScheduledTaskList({
   tasks,
   selected,
+  selectedOverview,
   schedulerRunning,
   quota,
   onOpen,
 }: {
   tasks: ScheduledTask[];
   selected: string | null;
+  selectedOverview?: ReturnType<typeof taskOverview>;
   schedulerRunning: boolean;
   quota: { count: number; limit: number } | null;
   onOpen: (task: ScheduledTask, element: HTMLButtonElement) => void;
@@ -106,10 +108,15 @@ export function ScheduledTaskList({
             </div>
             <ul className="divide-y border-y">
               {shown.map((task) => {
-                const state = taskState(task);
+                const { state, review } =
+                  task.id === selected && selectedOverview
+                    ? selectedOverview
+                    : taskOverview(task, []);
                 const times = taskTimeFormat(task, locale, copy);
-                const day = task.last_run_at ? times.day(task.last_run_at) : "";
+                const last = review?.time ?? task.last_run_at;
+                const day = last ? times.day(last) : "";
                 const caution =
+                  review !== null ||
                   state === "repeatFailure" ||
                   state === "failedOnce" ||
                   state === "didNotRun" ||
@@ -129,7 +136,7 @@ export function ScheduledTaskList({
                     ? copy.next(times.when(task.next_run_at))
                     : copy.notRunning;
                 const status = {
-                  next,
+                  next: review ? copy.repeatFailure : next,
                   repeatFailure: copy.repeatFailure,
                   running: copy.running,
                   waiting: copy.waiting,
@@ -137,8 +144,10 @@ export function ScheduledTaskList({
                   stoppedItself: copy.stoppedItself,
                   goalPause: copy.autoPaused(t.pages.appName),
                   schedulePause: copy.autoPaused(t.pages.appName),
-                  done: copy.doneDay(day),
-                  finished: copy.finishedDay(day),
+                  done: review ? copy.failedDay(day) : copy.doneDay(day),
+                  finished: review
+                    ? copy.failedDay(day)
+                    : copy.finishedDay(day),
                   failedOnce: copy.failedDay(day),
                   didNotRun: copy.didNotRunDay(day),
                 }[state].trim();
@@ -193,7 +202,8 @@ export function ScheduledTaskList({
                         >
                           {status}
                         </span>
-                        {state === "repeatFailure" && (
+                        {(state === "repeatFailure" ||
+                          (state === "next" && review)) && (
                           <span className="text-muted-foreground block text-sm">
                             {next}
                           </span>

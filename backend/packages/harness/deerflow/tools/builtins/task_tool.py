@@ -36,6 +36,7 @@ from deerflow.sandbox.security import LOCAL_BASH_SUBAGENT_DISABLED_MESSAGE, is_h
 from deerflow.sandbox.skill_view import SHARED_THREAD_SKILL_VIEW_KEY
 from deerflow.subagents import SubagentExecutor, get_available_subagent_names, get_subagent_config
 from deerflow.subagents.acceptance_checks import check_acceptance_criteria_async, render_acceptance_section
+from deerflow.subagents.batch_lease import join_batch_cleanup
 from deerflow.subagents.capacity import SubagentExecutionCapacity, configured_subagent_queue_timeout_seconds
 from deerflow.subagents.config import resolve_subagent_model_name, resolve_subagent_skills
 from deerflow.subagents.context_snapshot import ParentContextSnapshot
@@ -50,7 +51,10 @@ from deerflow.subagents.executor import (
 from deerflow.subagents.status_contract import (
     SubagentStatusValue,
     SubagentStopReasonValue,
+    batch_stop_reason,
+    effective_stop_reason,
     format_subagent_result_message,
+    interrupted_batch_report,
     make_subagent_additional_kwargs,
 )
 from deerflow.tools.sync import make_sync_tool_wrapper
@@ -76,6 +80,7 @@ _SUBAGENT_POLL_INTERVAL_SECONDS = 5.0
 # the parent run that long. The remaining lifecycle is handed to the deferred
 # cleaner on the persistent subagent loop.
 _UNEXPECTED_EXIT_GRACE_SECONDS = 5.0
+_BOUND_CLEANUP_POLL_SECONDS = 0.05
 
 # A hard timeout returns to the lead immediately while cleanup stays owned on
 # the isolated loop. Retain its terminal result for this bounded usage-tail
@@ -284,8 +289,8 @@ def _peek_subagent_result(execution_id: str, *, trace_id: str) -> Any:
     return result
 
 
-async def _await_subagent_terminal(execution_id: str, max_polls: int, *, trace_id: str = "", grace_seconds: float | None = None) -> Any:
-    """Poll until the background subagent reaches a terminal status.
+async def _await_subagent_terminal(execution_id: str, max_polls: int, *, trace_id: str = "", grace_seconds: float | None = None, bound_cleanup: bool = False) -> Any:
+    """Poll for terminal status or an interruption already observed by a bound helper.
 
     Without ``grace_seconds`` the wait is bounded by ``max_polls`` polls (the
     cancellation unwind's contract). With it, the wait is additionally bounded
@@ -300,7 +305,9 @@ async def _await_subagent_terminal(execution_id: str, max_polls: int, *, trace_i
         result = _peek_subagent_result(execution_id, trace_id=trace_id)
         if result is None or result is _STATUS_UNREADABLE:
             return result
-        if _is_subagent_terminal(result):
+        # A guarded helper may still be closing its stream. The job needs
+        # the stop evidence now, while deferred cleanup supervises teardown.
+        if _is_subagent_terminal(result) or (bound_cleanup and getattr(result, "stream_interrupted", False) is True):
             return result
         if polls >= max_polls - 1:
             return None
@@ -308,7 +315,17 @@ async def _await_subagent_terminal(execution_id: str, max_polls: int, *, trace_i
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return None
-            await asyncio.sleep(min(_SUBAGENT_POLL_INTERVAL_SECONDS, remaining))
+            delay = min(_SUBAGENT_POLL_INTERVAL_SECONDS, remaining)
+            if bound_cleanup:
+                # A cooperative stop can finish almost immediately. Leave the
+                # gateway time to commit it. Space any scarce remaining polls
+                # across the grace period so a slow stop still gets its budget.
+                polls_left = max_polls - 1 - polls
+                interval = _BOUND_CLEANUP_POLL_SECONDS
+                if polls or polls_left == 1:
+                    interval = max(interval, remaining / polls_left)
+                delay = min(delay, interval)
+            await asyncio.sleep(delay)
         else:
             await asyncio.sleep(_SUBAGENT_POLL_INTERVAL_SECONDS)
         polls += 1
@@ -347,7 +364,8 @@ async def _finalize_interrupted_subagent(
     max_polls: int,
     *,
     grace_seconds: float | None = None,
-) -> None:
+    bound_cleanup: bool = False,
+) -> Any:
     """Shared unwind for interrupted polling (cancellation or unexpected error).
 
     Wait (shielded, bounded by ``max_polls`` or ``grace_seconds``) for the
@@ -366,13 +384,13 @@ async def _finalize_interrupted_subagent(
     """
     try:
         unreadable = False
-        terminal_result = None
+        final_result = None
         try:
-            waited = await asyncio.shield(_await_subagent_terminal(execution_id, max_polls, trace_id=trace_id, grace_seconds=grace_seconds))
+            waited = await asyncio.shield(_await_subagent_terminal(execution_id, max_polls, trace_id=trace_id, grace_seconds=grace_seconds, bound_cleanup=bound_cleanup))
             if waited is _STATUS_UNREADABLE:
                 unreadable = True
             else:
-                terminal_result = waited
+                final_result = waited
         except asyncio.CancelledError:
             # The shielded wait surfaces an outer cancellation here. The
             # cancellation branch REQUIRES this absorb — re-raising would
@@ -385,7 +403,6 @@ async def _finalize_interrupted_subagent(
             pass
 
         # Report whatever the subagent collected (even if we timed out).
-        final_result = terminal_result
         final_terminal = False
         if final_result is not None:
             final_terminal = _is_subagent_terminal(final_result)
@@ -398,11 +415,10 @@ async def _finalize_interrupted_subagent(
                 final_terminal = _is_subagent_terminal(peek)
 
         if unreadable:
-            # The entry exists but cannot be read; the terminal-gated sync
-            # cleanup cannot be trusted here. Attach the deferred cleaner,
-            # whose last resort force-removes unreadable entries.
+            # Defer removal after an unreliable read. A successful final
+            # lookup can still carry the evidence needed to prevent replay.
             _schedule_deferred_subagent_cleanup(runtime, execution_id, trace_id, max_polls)
-            return
+            return final_result
 
         if final_result is not None:
             _report_subagent_usage(runtime, final_result)
@@ -417,6 +433,7 @@ async def _finalize_interrupted_subagent(
             cleanup_background_task(execution_id)
         else:
             _schedule_deferred_subagent_cleanup(runtime, execution_id, trace_id, max_polls)
+        return final_result
     except Exception:
         logger.error(
             f"[trace={trace_id}] Interrupted-subagent finalization failed for execution {execution_id}",
@@ -1016,6 +1033,18 @@ async def execute_bound_item(state, runtime, item):
             "acceptance_verdict": acceptance_verdict,
         }
 
+    def observe_result(result, model_name, *, cleanup_deadline=None):
+        def snapshot():
+            return result_fields(
+                status=result.status.value,
+                result=result.result if result.status == SubagentStatus.COMPLETED else interrupted_batch_report(result, supervised=True),
+                model_name=model_name,
+                usage=_summarize_usage(result.token_usage_records),
+                source_messages=result.ai_messages,
+            )
+
+        environment.bound_batch_items.observe_background_result(item["id"], result, snapshot=snapshot, cleanup_deadline=cleanup_deadline)
+
     from dataclasses import replace
     from threading import Event
 
@@ -1039,13 +1068,16 @@ async def execute_bound_item(state, runtime, item):
             json_keys_enabled=item["batch"].get("execution_spec", {}).get(JSON_KEYS_FORMAT_KEY) == JSON_KEYS_FORMAT,
             description=item["item_key"],
             result_builder=result_fields,
+            observe_background_result=observe_result,
             item_execution=replace(execution, item_step_allowed=item_step_allowed),
         )
     finally:
         done.set()
 
 
-async def _execute_delegation(runtime, prompt, subagent_type, tool_call_id, *, acceptance_criteria=None, description="", context_mode="isolated", model_name=None, result_builder=None, item_execution=None, json_keys_enabled=True):
+async def _execute_delegation(
+    runtime, prompt, subagent_type, tool_call_id, *, acceptance_criteria=None, description="", context_mode="isolated", model_name=None, result_builder=None, item_execution=None, json_keys_enabled=True, observe_background_result=None
+):
     from deerflow.runtime.runs.input_control import run_input_control
 
     parent_context = getattr(runtime, "context", None)
@@ -1330,6 +1362,26 @@ async def _execute_delegation(runtime, prompt, subagent_type, tool_call_id, *, a
 
     writer = get_stream_writer()
 
+    result = None
+
+    async def drain_on_exit():
+        max_polls = _cleanup_poll_budget(config.timeout_seconds)
+        if observe_background_result is None:
+            await _finalize_interrupted_subagent(runtime, execution_id, trace_id, max_polls, grace_seconds=_UNEXPECTED_EXIT_GRACE_SECONDS)
+            return
+        cleanup_deadline = asyncio.get_running_loop().time() + _UNEXPECTED_EXIT_GRACE_SECONDS
+        cleanup = _finalize_interrupted_subagent(runtime, execution_id, trace_id, max_polls, grace_seconds=_UNEXPECTED_EXIT_GRACE_SECONDS, bound_cleanup=True)
+        # The first registry lookup may have failed before the job saw a
+        # holder. Hand the result found during cleanup back before unwinding.
+        drained, cancellation = await join_batch_cleanup(cleanup)
+        # A terminal timeout can still be cleaning up. Share the original
+        # deadline with the job even if the registry was already cleared.
+        holder = drained if drained is not None else result
+        if holder is not None:
+            observe_background_result(holder, effective_model, cleanup_deadline=cleanup_deadline)
+        if cancellation is not None:
+            raise cancellation
+
     async def emit_progress(payload):
         # Job item prompts and results belong to the owner-only batch view.
         # Token usage still reaches the run journal through its accounting API.
@@ -1365,6 +1417,9 @@ async def _execute_delegation(runtime, prompt, subagent_type, tool_call_id, *, a
                     status="failed",
                     error=error,
                 )
+
+            if observe_background_result is not None:
+                observe_background_result(result, effective_model)
 
             # Log status changes for debugging
             if result.status != last_status:
@@ -1447,7 +1502,7 @@ async def _execute_delegation(runtime, prompt, subagent_type, tool_call_id, *, a
                     tool_call_id=tool_call_id,
                     status="completed",
                     result=result.result,
-                    stop_reason=result.stop_reason,
+                    stop_reason=batch_stop_reason(result) if result_builder is not None else effective_stop_reason(result),
                     model_name=effective_model,
                     usage=usage,
                     tool_receipts=receipts,
@@ -1475,8 +1530,9 @@ async def _execute_delegation(runtime, prompt, subagent_type, tool_call_id, *, a
                 return result_command(
                     tool_call_id=tool_call_id,
                     status="failed",
+                    result=interrupted_batch_report(result),
                     error=result.error,
-                    stop_reason=result.stop_reason,
+                    stop_reason=effective_stop_reason(result),
                     model_name=effective_model,
                     usage=usage,
                     tool_receipts=getattr(result, "tool_receipts", None),
@@ -1499,6 +1555,7 @@ async def _execute_delegation(runtime, prompt, subagent_type, tool_call_id, *, a
                     tool_call_id=tool_call_id,
                     status="cancelled",
                     error=result.error,
+                    stop_reason=effective_stop_reason(result),
                     model_name=effective_model,
                     usage=usage,
                     tool_receipts=getattr(result, "tool_receipts", None),
@@ -1527,7 +1584,9 @@ async def _execute_delegation(runtime, prompt, subagent_type, tool_call_id, *, a
                 return result_command(
                     tool_call_id=tool_call_id,
                     status="timed_out",
+                    result=interrupted_batch_report(result),
                     error=result.error,
+                    stop_reason=effective_stop_reason(result),
                     model_name=effective_model,
                     usage=usage,
                     tool_receipts=getattr(result, "tool_receipts", None),
@@ -1569,7 +1628,9 @@ async def _execute_delegation(runtime, prompt, subagent_type, tool_call_id, *, a
                 return result_command(
                     tool_call_id=tool_call_id,
                     status="polling_timed_out",
+                    result=interrupted_batch_report(result),
                     error=message,
+                    stop_reason=effective_stop_reason(result),
                     model_name=effective_model,
                     usage=usage,
                     tool_receipts=getattr(result, "tool_receipts", None),
@@ -1591,7 +1652,7 @@ async def _execute_delegation(runtime, prompt, subagent_type, tool_call_id, *, a
         if result_builder is None:
             await _finalize_interrupted_subagent(runtime, execution_id, trace_id, _cleanup_poll_budget(config.timeout_seconds))
         else:
-            await _finalize_interrupted_subagent(runtime, execution_id, trace_id, _cleanup_poll_budget(config.timeout_seconds), grace_seconds=_UNEXPECTED_EXIT_GRACE_SECONDS)
+            await drain_on_exit()
         raise
     except Exception:
         # Unexpected poller failure (emit error, status-lookup bug, writer
@@ -1610,7 +1671,7 @@ async def _execute_delegation(runtime, prompt, subagent_type, tool_call_id, *, a
                 f"[trace={trace_id}] Failed to request cancellation for background task {execution_id} during unwind",
                 exc_info=True,
             )
-        await _finalize_interrupted_subagent(runtime, execution_id, trace_id, _cleanup_poll_budget(config.timeout_seconds), grace_seconds=_UNEXPECTED_EXIT_GRACE_SECONDS)
+        await drain_on_exit()
         current_task = asyncio.current_task()
         if current_task is not None and current_task.cancelling():
             # A graph-node cancellation landed inside the grace wait and was

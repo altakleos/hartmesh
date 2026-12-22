@@ -47,11 +47,14 @@ and Loop then accounts against the cleaned message.
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, override
 
 from langchain.agents import AgentState
 from langchain.agents.middleware import AgentMiddleware
+from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage
 from langgraph.errors import GraphBubbleUp
 from langgraph.runtime import Runtime
@@ -62,6 +65,7 @@ from deerflow.agents.middlewares.safety_termination_detectors import (
     default_detectors,
 )
 from deerflow.agents.middlewares.tool_call_metadata import clone_ai_message_with_tool_calls
+from deerflow.models.response_errors import STREAM_TERMINAL_INVALIDATED, STREAM_TERMINAL_SIGNALS
 from deerflow.runtime.events.catalog import MIDDLEWARE_SAFETY_TERMINATION_TAG
 from deerflow.utils.custom_events import aemit_custom_event, emit_custom_event
 from deerflow.utils.messages import message_content_to_text
@@ -97,6 +101,23 @@ class _SafetyIntervention:
     suppressed_names: list[str]
     message: AIMessage
     tool_calls: list[dict]
+
+
+_ACTIVE_SAFETY: ContextVar[SafetyFinishReasonMiddleware | None] = ContextVar("active_safety_guard", default=None)
+
+
+def detects_stream_safety(message: AIMessage) -> bool:
+    """Check the active policy before discarding a terminal signal on a failed read."""
+    guard = _ACTIVE_SAFETY.get()
+    return (guard if guard is not None else SafetyFinishReasonMiddleware()).detects_termination(message)
+
+
+def safety_history_reply(message: AIMessage) -> AIMessage | None:
+    """Preserve safety precedence on incomplete calls without emitting a second intervention."""
+    guard = _ACTIVE_SAFETY.get()
+    if guard is not None and (termination := guard._detect(message)) is not None:
+        return guard._build_suppressed_message(message, termination)
+    return None
 
 
 class SafetyFinishReasonMiddleware(AgentMiddleware[AgentState]):
@@ -158,17 +179,52 @@ class SafetyFinishReasonMiddleware(AgentMiddleware[AgentState]):
             detectors.append(detector)
         return cls(detectors=detectors)
 
+    @override
+    def wrap_model_call(self, request: ModelRequest, handler: Callable[[ModelRequest], ModelResponse]) -> ModelResponse:
+        token = _ACTIVE_SAFETY.set(self)
+        try:
+            return handler(request)
+        finally:
+            _ACTIVE_SAFETY.reset(token)
+
+    @override
+    async def awrap_model_call(self, request: ModelRequest, handler: Callable[[ModelRequest], Awaitable[ModelResponse]]) -> ModelResponse:
+        token = _ACTIVE_SAFETY.set(self)
+        try:
+            return await handler(request)
+        finally:
+            _ACTIVE_SAFETY.reset(token)
+
     # ----- detection -------------------------------------------------------
 
+    @staticmethod
+    def _detection_candidates(message: AIMessage) -> list[AIMessage]:
+        metadata = message.response_metadata
+        if not isinstance(metadata, dict) or metadata.get(STREAM_TERMINAL_INVALIDATED) is not True:
+            return [message]
+        signals = metadata.get(STREAM_TERMINAL_SIGNALS)
+        if not isinstance(signals, list) or not signals or not all(isinstance(signal, dict) for signal in signals):
+            return [message]
+        # Keep each status paired with its own reason. Never test the
+        # concatenated fields, even if they happen to spell a valid reason.
+        common = {key: value for key, value in metadata.items() if key not in ("status", "incomplete_details", "finish_reason", STREAM_TERMINAL_SIGNALS)}
+        return [message.model_copy(update={"response_metadata": {**common, **signal}}) for signal in signals]
+
+    def detects_termination(self, message: AIMessage) -> bool:
+        """Let the subagent check safety precedence without emitting an intervention."""
+        return self._detect(message) is not None
+
     def _detect(self, message: AIMessage) -> SafetyTermination | None:
+        candidates = self._detection_candidates(message)
         for detector in self._detectors:
-            try:
-                hit = detector.detect(message)
-            except Exception:  # noqa: BLE001 - never let a buggy detector break the agent run
-                logger.exception("SafetyTerminationDetector %r raised; treating as no-match", getattr(detector, "name", type(detector).__name__))
-                continue
-            if hit is not None:
-                return hit
+            for candidate in candidates:
+                try:
+                    hit = detector.detect(candidate)
+                except Exception:  # noqa: BLE001 - never let a buggy detector break the agent run
+                    logger.exception("SafetyTerminationDetector %r raised; treating as no-match", getattr(detector, "name", type(detector).__name__))
+                    continue
+                if hit is not None:
+                    return hit
         return None
 
     # ----- message rewriting ----------------------------------------------

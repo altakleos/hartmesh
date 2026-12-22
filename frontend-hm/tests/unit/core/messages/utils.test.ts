@@ -2,6 +2,10 @@ import type { Message } from "@langchain/langgraph-sdk";
 import { describe, expect, test } from "@rstest/core";
 
 import {
+  interruptedReplyEn,
+  interruptedReplyZh,
+} from "@/core/i18n/locales/interrupted-reply";
+import {
   areStreamMetadataSnapshotsEqual,
   extractContentFromMessage,
   extractPresentFilesFromMessage,
@@ -16,6 +20,7 @@ import {
   getStreamMetadataSnapshot,
   getStreamingMessageLookup,
   hasContent,
+  hasFinalAgentAnswer,
   hasPresentFiles,
   hasReasoning,
   isAssistantMessageGroupStreaming,
@@ -448,6 +453,59 @@ describe("inline <think> tag splitting", () => {
     expect(hasReasoning(message)).toBe(false);
   });
 
+  test("a quoted pair stays in the reasoning around it", () => {
+    const body = "show `<think>literal</think>` and more";
+    const message = aiMessage(`<think>${body}`);
+    expect(extractContentFromMessage(message)).toBe("");
+    expect(extractReasoningContentFromMessage(message)).toBe(body);
+    message.content = `<think>${body}</think>Visible`;
+    expect(extractContentFromMessage(message)).toBe("Visible");
+    expect(extractReasoningContentFromMessage(message)).toBe(body);
+  });
+
+  test("a code block in a list does not expose the reasoning after it", () => {
+    const list = "- ```sh\n  ls\n  ```";
+    const message = aiMessage(
+      `${list}\n\n<think>\n\`\`\`\nprivate\n\`\`\`\n</think>\n\nDone.`,
+    );
+    expect(extractContentFromMessage(message)).toBe(`${list}\n\n\n\nDone.`);
+  });
+
+  test("an answer never shrinks while it streams after a stray backtick", () => {
+    const start = "<think>a stray ` mark</think>";
+    const answer = "Use `run` or `make` now.";
+    let shown = "";
+    for (let end = 1; end <= answer.length; end++) {
+      const next = extractContentFromMessage(
+        aiMessage(start + answer.slice(0, end)),
+      );
+      expect(next.startsWith(shown)).toBe(true);
+      shown = next;
+    }
+    expect(extractContentFromMessage(aiMessage(start + answer))).toBe(answer);
+  });
+
+  test("splits long backtick-heavy text in bounded time", () => {
+    const runs = Array.from({ length: 400 }, (_, i) => "`".repeat(i + 1));
+    for (const text of [
+      "`a <think> ".repeat(10_000),
+      "`</think> b".repeat(10_000),
+      "`<think".repeat(15_000),
+      "`~".repeat(40_000),
+      runs.join(" ") + " x".repeat(40_000) + runs.join(" "),
+      "```</think>".repeat(12_000),
+      "</think>```".repeat(12_000),
+      `\n${runs.slice(3).reverse().join("x\n")}x\n${"```\n".repeat(15_000)}`,
+      `\n${"```py\n</think>\n<think>\n".repeat(6_000)}\`\`\`\n`,
+    ]) {
+      // CPU time, so that a busy machine cannot fail this.
+      const start = process.cpuUsage();
+      extractContentFromMessage(aiMessage(`<think>${text}`));
+      const { user, system } = process.cpuUsage(start);
+      expect((user + system) / 1000).toBeLessThan(500);
+    }
+  });
+
   test("a literal <think> inside markdown inline code is not treated as reasoning", () => {
     const message = aiMessage(
       "Use `<think>` markers to delimit reasoning sections.",
@@ -734,6 +792,25 @@ test("hides assistant copy data while that turn is streaming", () => {
 
   expect(getAssistantTurnCopyData(messages)).toBe("Partial answer");
   expect(getAssistantTurnCopyData(messages, { isStreaming: true })).toBeNull();
+});
+
+test("a settled interrupted copy follows the current locale for the same message group", () => {
+  const messages: Message[] = [
+    {
+      type: "ai",
+      content:
+        "This reply was interrupted. Its planned actions did not run. Check earlier results before continuing.",
+      additional_kwargs: {
+        model_length_termination: { detector: "stream_truncated_tool_call" },
+      },
+    },
+  ];
+  expect(getAssistantTurnCopyData(messages)).toBe(
+    [interruptedReplyEn.reason, interruptedReplyEn.review].join("\n"),
+  );
+  expect(getAssistantTurnCopyData(messages, { copy: interruptedReplyZh })).toBe(
+    [interruptedReplyZh.reason, interruptedReplyZh.review].join("\n"),
+  );
 });
 
 test("falls back to reasoning for a reasoning-only assistant turn's copy data", () => {
@@ -1763,4 +1840,139 @@ test("a failed tool result hides only its matching presented paths; host-publish
       } as Message,
     ]),
   ).toEqual(["good.md", "host.md"]);
+});
+
+test("a guard notice does not count as the first complete answer", () => {
+  for (const additional_kwargs of [
+    { turn_outcome: "interrupted" },
+    { model_length_termination: { detector: "stream_truncated_tool_call" } },
+  ]) {
+    expect(
+      hasFinalAgentAnswer([
+        aiMessage("Earlier answer"),
+        { type: "ai", content: "Interrupted", additional_kwargs },
+      ]),
+    ).toBe(false);
+  }
+});
+
+test("a cut stream cannot present planned files, even with complete arguments", () => {
+  const pending = {
+    type: "ai",
+    content: "",
+    response_metadata: { stream_truncated: true },
+    tool_calls: [
+      {
+        id: "reused",
+        name: "present_files",
+        args: { filepaths: ["planned.md"] },
+      },
+    ],
+  } as Message;
+  expect(hasPresentFiles(pending)).toBe(false);
+  expect(extractPresentFilesFromMessage(pending)).toEqual([]);
+  const withReceipt = {
+    ...pending,
+    additional_kwargs: { presented_files: ["earlier.md"] },
+  };
+  expect(extractPresentFilesFromMessage(withReceipt)).toEqual(["earlier.md"]);
+});
+
+test("sanitized Responses caps keep their visible answer despite raw stream metadata", () => {
+  const reply = {
+    ...aiMessage("One receipt matched."),
+    response_metadata: { stream_truncated: true },
+  };
+  expect(hasFinalAgentAnswer([reply])).toBe(false);
+  for (const additional_kwargs of [
+    { model_length_termination: { detector: "openai_responses_length" } },
+    { safety_termination: { detector: "openai_responses_content_filter" } },
+  ]) {
+    const capped = { ...reply, additional_kwargs };
+    expect(hasFinalAgentAnswer([capped])).toBe(true);
+    expect(
+      hasFinalAgentAnswer([
+        {
+          ...capped,
+          additional_kwargs: {
+            ...additional_kwargs,
+            turn_outcome: "interrupted",
+          },
+        },
+      ]),
+    ).toBe(false);
+  }
+});
+
+test("a single Chat Completions safety signal counts until later tool data invalidates it", () => {
+  const reply = {
+    ...aiMessage("The provider stopped this reply."),
+    response_metadata: { stream_truncated: true },
+    additional_kwargs: {
+      turn_outcome: "finished",
+      safety_termination: { detector: "openai_compatible_content_filter" },
+    },
+  };
+  expect(hasFinalAgentAnswer([reply])).toBe(true);
+  const invalidated = {
+    ...reply,
+    response_metadata: {
+      ...reply.response_metadata,
+      stream_terminal_invalidated: true,
+    },
+  };
+  expect(hasFinalAgentAnswer([invalidated])).toBe(false);
+  expect(
+    hasFinalAgentAnswer([
+      {
+        ...invalidated,
+        additional_kwargs: {
+          ...reply.additional_kwargs,
+          model_length_termination: { detector: "stream_truncated_tool_call" },
+        },
+      },
+    ]),
+  ).toBe(false);
+  for (const message of [reply, invalidated]) {
+    const withPlan = {
+      ...message,
+      type: "ai",
+      tool_calls: [
+        { name: "present_files", args: { filepaths: ["pending.md"] } },
+      ],
+    } as Message;
+    expect(hasFinalAgentAnswer([withPlan])).toBe(false);
+    expect(extractPresentFilesFromMessage(withPlan)).toEqual([]);
+  }
+});
+
+test("a guarded interrupted reply reaches the answer renderer while its turn is open", () => {
+  const human = {
+    type: "human",
+    id: "question",
+    content: "Show the figures",
+  } as const;
+  const raw = {
+    ...aiMessage("Partial answer"),
+    response_metadata: { stream_truncated: true },
+  };
+  const guarded = {
+    ...raw,
+    additional_kwargs: {
+      model_length_termination: { detector: "stream_truncated_tool_call" },
+    },
+  };
+  const lastGroup = (message: Message) =>
+    getMessageGroups([human, message], { isCurrentTurnLoading: true }).at(-1)
+      ?.type;
+  expect(lastGroup(guarded)).toBe("assistant");
+  expect(lastGroup(raw)).toBe("assistant:processing");
+  expect(
+    lastGroup({
+      ...raw,
+      additional_kwargs: {
+        model_length_termination: { detector: "openai_compatible_length" },
+      },
+    }),
+  ).toBe("assistant:processing");
 });

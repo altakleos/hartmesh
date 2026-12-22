@@ -6,6 +6,7 @@ type ArtifactPreviewMessage = {
   name?: string | null;
   tool_call_id?: string;
   content?: unknown;
+  additional_kwargs?: Record<string, unknown>;
   tool_calls?: Array<{
     id?: string;
     name?: string;
@@ -76,6 +77,50 @@ function parseWriteFileArtifact(filepath: string) {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Whether the reply holding this write no longer contains it: the reply was cut
+ * off, so the write never ran. A message that is missing, or is still arriving,
+ * says nothing about its calls.
+ */
+export function isDroppedWriteFileArtifact({
+  filepath,
+  messages,
+  settled,
+}: {
+  filepath: string;
+  messages: ArtifactPreviewMessage[];
+  settled: boolean;
+}) {
+  const target = parseWriteFileArtifact(filepath);
+  if (!target?.messageId || !target.toolCallId) {
+    return false;
+  }
+  const index = messages.findIndex(
+    (message) => message.type === "ai" && message.id === target.messageId,
+  );
+  const message = messages[index];
+  if (
+    !message ||
+    message.tool_calls?.some((call) => call.id === target.toolCallId)
+  ) {
+    return false;
+  }
+  // A guard that removed the calls has finished with the message.
+  const guarded =
+    message.additional_kwargs?.model_length_termination ??
+    message.additional_kwargs?.safety_termination;
+  if (!settled && !guarded) {
+    return false;
+  }
+  // Call ids can repeat, so only a later result belongs to this call.
+  return !messages
+    .slice(index + 1)
+    .some(
+      (later) =>
+        later.type === "tool" && later.tool_call_id === target.toolCallId,
+    );
 }
 
 export function buildWriteFileDraftContent({

@@ -233,6 +233,10 @@ events never enter authoritative checkpoint state. Tests: `test_run_journal*.py`
 callback is canonical; only adjacent positive-usage replays may enrich staged
 usage. Never retain provider-owned messages or mutate committed events. Preserve
 caller, fallback, tool-call and summary bookkeeping across replay and closure.
+Output capture inspects provider facts before the lead journal saves a guarded
+reply. Keep the checkpoint ID and localized notice, exclude suppressed calls
+from result reconciliation, and deduplicate recovered tokens under both IDs.
+See `test_openai_response_guard.py` and `test_run_journal.py` for coverage.
 See [telemetry and coalescing](../../../../docs/runtime-guidance-details.md#llm-callback-telemetry-and-coalescing).
 
 **Skill history:** `record_skill_usage` saves lead-run snapshots on terminal
@@ -471,6 +475,12 @@ in the same terminal-status update, including durable cancellation arbitration,
 so recovery need not inspect mutable thread state. All non-interactive policies
 allow disclosed, low-risk reversible assumptions only with achievement evidence;
 their evaluator responses must explicitly provide the assumption boolean.
+
+Use `starts_goal_turn` for both operation tracking and final reply checks.
+A hidden continuation or image-only user turn needs its own durable visible
+assistant reply. Reject tool results, unfinished calls and interruption notices
+as completion evidence. On `model_stream_interrupted`, skip Goal evaluation
+and automatic continuation. A Work run reports an error for settlement.
 
 Goal evidence stays within 12,000 characters. Keep the selected recent work and
 omission labels intact; use remaining space to restore shortened user input

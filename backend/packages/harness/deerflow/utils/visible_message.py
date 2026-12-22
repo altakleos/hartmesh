@@ -3,6 +3,8 @@
 import re
 from typing import Any
 
+from deerflow.utils.llm_text import ends_quoted_pair, strip_think_blocks
+
 #: Control messages the page never draws, by the name their middleware gives them.
 HIDDEN_CONTROL_MESSAGE_NAMES = frozenset({"summary", "loop_warning", "todo_reminder", "todo_completion_reminder"})
 
@@ -12,7 +14,7 @@ INTERNAL_MARKER_TAGS = ("current_uploads", "uploaded_files", "slash_skill_activa
 _INTERNAL_MARKER_RE = re.compile(r"<(" + "|".join(re.escape(tag) for tag in INTERNAL_MARKER_TAGS) + r")>[\s\S]*?</\1>")
 _CONTEXT_TAG_RE = re.compile(r"<(current_uploads|uploaded_files|slash_skill_activation)>[\s\S]*?</\1>")
 _THINK_OPEN_TAG = "<think>"
-_THINK_TAG_RE = re.compile(r"<think>\s*([\s\S]*?)\s*</think>")
+_THINK_CLOSE_TAG = "</think>"
 
 #: What the page's ``String.prototype.trim`` removes. ``str.strip()`` differs:
 #: it keeps a byte-order mark and removes the ASCII separators ``\x1c``-``\x1f``.
@@ -23,26 +25,50 @@ def _trim(text: str) -> str:
     return text.strip(_JS_WHITESPACE)
 
 
-def _without_inline_reasoning(content: str) -> str:
+def _split_inline_reasoning(content: str) -> tuple[str, bool]:
     """An assistant's words without the ``<think>`` reasoning some models write inline.
 
     A tag right after a backtick is the model writing about the tag inside
     inline code, and stays. An opener with no closer is reasoning cut off, and
-    takes the rest.
+    takes the rest, unless the words before it already quote the tag. A closer that ends a quoted pair does not end the reasoning.
     """
+    if _THINK_OPEN_TAG not in content:
+        return _trim(content), False
+    parts = []
+    start = search = 0
+    quoted = False
+    while (opener := content.find(_THINK_OPEN_TAG, search)) != -1:
+        search = opener + len(_THINK_OPEN_TAG)
+        if opener and content[opener - 1] == "`":
+            quoted = True
+            continue
+        first = closer = content.find(_THINK_CLOSE_TAG, search)
+        while closer != -1 and ends_quoted_pair(content, search, closer, closer + len(_THINK_CLOSE_TAG)):
+            closer = content.find(_THINK_CLOSE_TAG, closer + 1)
+        if first == -1 and quoted:
+            break
+        parts.append(content[start:opener])
+        if closer == -1:
+            return _trim("".join(parts)), True
+        start = search = closer + len(_THINK_CLOSE_TAG)
+    parts.append(content[start:])
+    return _trim("".join(parts)), False
 
-    def _drop(match: re.Match[str]) -> str:
-        return match.group(0) if match.start() > 0 and content[match.start() - 1] == "`" else ""
 
-    cleaned = _THINK_TAG_RE.sub(_drop, content)
-    opener = cleaned.find(_THINK_OPEN_TAG)
-    if opener != -1 and (opener == 0 or cleaned[opener - 1] != "`"):
-        cleaned = cleaned[:opener]
-    return _trim(cleaned)
+def assistant_words(text: str) -> str:
+    """Exclude both leading provider reasoning and the transcript's inline reasoning."""
+    return _trim(strip_think_blocks(text, transcript=True))
+
+
+def close_inline_reasoning(content: str) -> str:
+    """Keep trailing notices outside a reasoning block cut short by the provider."""
+    if _THINK_OPEN_TAG in content and _split_inline_reasoning(content)[1]:
+        return content + "</think>"
+    return content
 
 
 def _string_content(message: dict[str, Any], content: str) -> str:
-    return _without_inline_reasoning(content) if message.get("type") == "ai" else _trim(content)
+    return _split_inline_reasoning(content)[0] if message.get("type") == "ai" else _trim(content)
 
 
 def _text_only(message: dict[str, Any]) -> str:

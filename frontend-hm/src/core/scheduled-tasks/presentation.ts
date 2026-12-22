@@ -19,6 +19,11 @@ const errorReasons = new Map([
   ["schedule end condition reached", "end_reached"],
   ["run was interrupted before completion", "interrupted"],
   ["paused after 3 unmet scheduled goal runs", "consecutive_unmet"],
+  ["model_stream_interrupted", "model_stream_interrupted"],
+  [
+    "the model's reply was interrupted before its tool calls could run, so the task stopped before it finished",
+    "model_stream_interrupted",
+  ],
   ["the task stopped before it finished", "stopped_early"],
   [
     "no sandbox was free when the task ran, so its tools did not run",

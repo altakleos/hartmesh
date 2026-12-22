@@ -55,6 +55,8 @@ def _escape_context_text(value: object) -> str:
 
 
 def _status_guidance(status: str, stop_reason: str | None = None, acceptance_verdict: AcceptanceVerdict | None = None) -> str:
+    if stop_reason == "model_stream_interrupted":
+        return "reply interrupted. Treat the result as partial and verify earlier actions before repeating any work"
     if stop_reason:
         # A guardrail cap ended this run early (#3875 Phase 2): the status is
         # still completed/failed, and ``stop_reason`` carries *why* it stopped

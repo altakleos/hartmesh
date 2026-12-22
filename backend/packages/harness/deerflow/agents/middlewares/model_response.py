@@ -7,6 +7,9 @@ from typing import Any
 from langchain.agents.middleware.types import ExtendedModelResponse
 from langchain_core.messages import AIMessage
 
+from deerflow.models.response_errors import STREAM_TRUNCATED_METADATA_KEY
+from deerflow.utils.visible_message import close_inline_reasoning
+
 
 def last_ai_message(response: Any) -> AIMessage | None:
     """Return the last assistant message from a middleware model result."""
@@ -55,7 +58,7 @@ def append_visible_text(message: AIMessage, text: str) -> Any:
     if isinstance(message.content, list):
         return [*message.content, {"type": "text", "text": text}]
     if isinstance(message.content, str) and message.content.strip():
-        return f"{message.content}\n\n{text}"
+        return f"{close_inline_reasoning(message.content)}\n\n{text}"
     return text
 
 
@@ -70,6 +73,8 @@ def is_empty_stop_response(response: Any) -> bool:
     message = last_ai_message(response)
     if message is None:
         return True
+    if message.response_metadata.get(STREAM_TRUNCATED_METADATA_KEY) is True:
+        return False
     if has_visible_content(message) or has_tool_call_intent(message):
         return False
     return finish_reason(message) in (None, "", "stop", "end_turn")

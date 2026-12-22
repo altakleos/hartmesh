@@ -218,3 +218,47 @@ describe("eventsToSteps", () => {
     expect(eventsToSteps([], "call_1")).toEqual([]);
   });
 });
+
+it("omits a raw step duplicated in the interrupted result", () => {
+  const step = messageToStep(
+    {
+      type: "ai",
+      content: "One receipt matched.",
+      tool_calls: [{ name: "search", args: {}, id: "planned" }],
+    },
+    2,
+  );
+  const history = eventsToSteps(
+    [{ event_type: "subagent.step", content: { ...step, task_id: "one" } }],
+    "one",
+  );
+  expect(stepsForDisplay(history, "completed", "One receipt matched.")).toEqual(
+    [],
+  );
+  expect(stepsForDisplay(history, "completed", "Other result")).toEqual([step]);
+  expect(stepsForDisplay(history, "completed")).toEqual([step]);
+});
+
+it("matches a shortened interruption brief only against the last assistant step", () => {
+  const text = "Checked receipt. ".repeat(162);
+  const brief = text.slice(0, 1333) + "\n...\n" + text.trimEnd().slice(-662);
+  const earlier = messageToStep({ type: "ai", content: text }, 1);
+  const final = messageToStep(
+    {
+      type: "ai",
+      content: text,
+      tool_calls: [{ name: "search", args: {}, id: "pending" }],
+    },
+    2,
+  );
+  expect(stepsForDisplay([final, earlier], "completed", brief)).toEqual([
+    earlier,
+  ]);
+  expect(stepsForDisplay([final], "completed", brief + " Other.")).toEqual([
+    final,
+  ]);
+  expect(stepsForDisplay([final], "in_progress", brief)).toEqual([final]);
+  const clipped = { ...final, text: text.slice(0, 1500), truncated: true };
+  expect(stepsForDisplay([clipped], "completed", brief)).toEqual([]);
+  expect(stepsForDisplay([clipped], "completed", text)).toEqual([]);
+});

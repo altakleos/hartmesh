@@ -3526,3 +3526,50 @@ class TestDeliveryTracking:
         assert content["presented"] == 1
         assert content["paths"] == ["/mnt/user-data/outputs/anon.txt"]
         assert content["by_tool"] == {}
+
+
+@pytest.mark.anyio
+async def test_guarded_response_keeps_an_earlier_result_and_replay_usage(journal_setup):
+    from types import SimpleNamespace
+
+    from langchain.agents.middleware.types import ModelResponse
+    from langchain_core.messages import ToolMessage
+
+    from deerflow.agents.middlewares.model_length_finish_reason_middleware import ModelLengthFinishReasonMiddleware
+
+    journal, store = journal_setup
+    guard = ModelLengthFinishReasonMiddleware()
+    prior = AIMessage(id="reused", content="", tool_calls=[{"id": "call", "name": "read", "args": {}}])
+    receipt = ToolMessage(id="receipt", tool_call_id="call", name="read", content="read completed")
+    cut = AIMessage(id="reused", content="I checked it.", tool_calls=[{"id": "call", "name": "write", "args": {"incomplete": True}}], response_metadata={"stream_truncated": True})
+    usage = {"input_tokens": 12, "output_tokens": 5, "total_tokens": 17}
+
+    def send(message, history, *, replay=False):
+        request = SimpleNamespace(state={"messages": history}, runtime=SimpleNamespace(context={}))
+        run_id = uuid4()
+
+        def invoke(_request):
+            journal.on_llm_end(LLMResult(generations=[[ChatGeneration(message=message)]]), run_id=run_id)
+            if replay:
+                journal.on_llm_end(_make_llm_response("unrelated replay", usage=usage), run_id=run_id, tags=["subagent:child"])
+            return ModelResponse(result=[message])
+
+        return guard.wrap_model_call(request, invoke).result[0]
+
+    assert send(prior, []) is prior
+    journal.on_tool_end(receipt, run_id=uuid4())
+    current = send(cut, [prior, receipt], replay=True)
+    assert current.id != cut.id
+    assert cut.tool_calls and cut.content == "I checked it."
+    guarded = guard.after_model({"messages": [current]}, SimpleNamespace(context={}))["messages"][0]
+    journal.on_chain_end({"messages": [prior, receipt, guarded]}, run_id=uuid4())
+    # Cancellation recovery can see tokens carrying the provider's original ID.
+    assert journal.record_interrupted_ai_responses([cut, guarded]) == 0
+    await journal.flush()
+    events = await store.list_messages("t1")
+    assert [event["content"]["id"] for event in events] == [prior.id, receipt.id, current.id]
+    assert events[0]["content"]["tool_calls"] == prior.tool_calls
+    assert events[-1]["content"] == {**guarded.model_dump(), "usage_metadata": usage}
+    assert events[-1]["metadata"]["usage"] == usage
+    assert journal.get_completion_data()["lead_agent_tokens"] == 17
+    assert journal.get_completion_data()["last_ai_message"] == guarded.content

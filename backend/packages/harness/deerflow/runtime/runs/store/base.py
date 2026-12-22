@@ -127,6 +127,7 @@ class RunStore(abc.ABC):
     # Opt in only with an atomic owner/version/cancellation/lease predicate.
     # Legacy stores retain their existing public status-update contract.
     supports_terminal_recovery: bool = False
+    supports_source_batch_cancellation: bool = False
     supports_output_receipts: bool = False
     supports_output_inventory: bool = False
 
@@ -153,6 +154,7 @@ class RunStore(abc.ABC):
         output_receipt: OutputReceipt | None = None,
         inventory_evidence: InventoryEvidence | None = None,
         goal_verdict: dict[str, Any] | None = None,
+        source_hard_stop: str | None = None,
     ) -> bool:
         """Conditionally settle exactly the observed owned row, or return False.
 
