@@ -69,7 +69,8 @@ export type SearchRow = z.infer<typeof row>;
 export type SearchOffer = z.infer<typeof offer>;
 export type Searches = z.infer<typeof snapshot>;
 export type SearchChange = { id: string } & (
-  | { action: "check" | "choose" | "remove" }
+  | { action: "check" }
+  | { action: "choose" | "remove" }
   | { action: "replace" | "add"; key: string }
 );
 

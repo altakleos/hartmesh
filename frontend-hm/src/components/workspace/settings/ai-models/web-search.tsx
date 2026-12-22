@@ -15,6 +15,7 @@ import {
   type SearchChange,
   type SearchOffer,
   type SearchRow,
+  type Searches,
   useWebSearch,
 } from "@/core/ai-models/web-search";
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -40,7 +41,12 @@ interface Props {
   onPosition?: (text: string) => void;
 }
 type Item = SearchOffer | SearchRow;
+/** A 5xx is no refusal: the change may be kept although its reload failed. */
+const refused = (error: unknown) =>
+  error instanceof AIModelsRefusal && error.status < 500 ? error : null;
+const focus = (node: HTMLElement | null) => node?.focus();
 const list = "bg-card divide-y rounded-xl border";
+const gap = "space-y-3 md:space-y-2";
 const button = "h-auto max-w-full whitespace-normal [overflow-wrap:anywhere]";
 function Choice({
   item,
@@ -108,6 +114,7 @@ function Settings({
     providerName,
     name,
     source,
+    status,
     history,
     title,
     clock,
@@ -118,18 +125,24 @@ function Settings({
   const data = query.data;
   const [selection, setSelection] = useState("");
   const [asked, ask] = useState(false);
-  const [pending, start] = useState<SearchChange["action"] | null>(null);
+  const [busy, wait] = useState(false);
+  const [last, act] = useState<SearchChange["action"] | null>(null);
   const errorId = useId();
   const [failure, fail] = useState("");
+  // Both tell a result: `message` takes the focus, `outcome` leaves it alone.
   const [message, say] = useState("");
-  const [checked, report] = useState("");
+  const [outcome, report] = useState("");
+  // What stood above the list when a search was picked.
+  const [held, hold] = useState<{ warning: string; height: number } | null>(
+    null,
+  );
+  const above = useRef<HTMLDivElement>(null);
   const remove = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const result = useRef<HTMLParagraphElement>(null);
-  const controller = useRef<AbortController | null>(null);
+  const visit = useRef<object | null>(null);
   const readSlow = useSlow(query.isFetching, 3000);
-  const slow = useSlow(!!pending, 3000);
-  const busy = pending !== null;
+  const slow = useSlow(busy, 3000);
   const blocked = query.isError || query.isFetching;
   const chosen = data?.rows.find(
     (r) => r.id === selection && r.source === "company",
@@ -151,14 +164,15 @@ function Settings({
     onPosition?.(step ? fill(copy.step, { n: step }) : "");
   }, [heading, onTitle, onPosition, step, copy.step]);
   useLayoutEffect(() => {
-    start(null);
+    wait(false);
+    act(null);
     fail("");
     report("");
     ask(false);
+    hold(null);
     if (page !== "search") say("");
     return () => {
-      controller.current?.abort();
-      controller.current = null;
+      visit.current = null;
     };
   }, [page]);
   useLayoutEffect(() => {
@@ -169,68 +183,86 @@ function Settings({
     if (page !== "search") setSelection(id);
     open(page);
   }
-  async function submit(change: SearchChange, item: Item) {
-    if (!data || blocked || controller.current) return;
-    const visit = new AbortController();
-    controller.current = visit;
-    const active = AbortSignal.any([visit.signal, lifetime.signal]);
-    start(change.action);
+  const warning = (now: Searches) =>
+    [now.chosen, status(now).sentence].join(" ");
+  function begin(action: SearchChange["action"]) {
+    if (!data || blocked || visit.current) return null;
+    const current = {};
+    visit.current = current;
+    const { signal } = lifetime;
+    const { version } = data;
+    act(action);
+    wait(true);
     fail("");
     say("");
     report("");
-    const deadline = AbortSignal.timeout(35_000);
+    const live = () => !signal.aborted && visit.current === current;
+    return {
+      live,
+      // Leaving the page does not stop what the Gateway may already have done.
+      send: (change: SearchChange) =>
+        changeSearch(
+          change,
+          version,
+          AbortSignal.any([signal, AbortSignal.timeout(35_000)]),
+        ),
+      /** Show the snapshot a change returned, or else read a new one. */
+      async update(next?: Searches) {
+        const queryKey = searchCache(account);
+        // A read that began earlier must not replace what comes now.
+        await cache.cancelQueries({ queryKey });
+        if (signal.aborted) return;
+        const shown = cache.getQueryData<Searches>(queryKey);
+        if (!next || !shown) await cache.invalidateQueries({ queryKey });
+        else if (next.version >= shown.version)
+          cache.setQueryData(queryKey, next);
+        for (const key of ["ai-models-summary", "features"])
+          void cache.invalidateQueries({ queryKey: [key, account] });
+        return cache.getQueryData<Searches>(queryKey);
+      },
+      end() {
+        if (!live()) return;
+        visit.current = null;
+        wait(false);
+      },
+    };
+  }
+  async function submit(
+    change: Exclude<SearchChange, { action: "check" }>,
+    item: Item,
+  ) {
+    const turn = begin(change.action);
+    if (!turn) return;
+    if (change.action === "choose")
+      hold({
+        warning: warning(data!),
+        height: above.current!.getBoundingClientRect().height,
+      });
     const label = "source" in item ? name(item) : item.name;
     try {
-      const next = await changeSearch(
-        change,
-        data.version,
-        AbortSignal.any([active, deadline]),
-      );
-      if (active.aborted) return;
-      cache.setQueryData(searchCache(account), next);
-      for (const key of ["ai-models-summary", "features"])
-        void cache.invalidateQueries({ queryKey: [key, account] });
-      if (change.action === "check") {
-        const state = next.rows.find((row) => row.id === change.id)?.state;
-        if (!state || state === "working")
-          say(fill(copy.again, { name: label }));
-        else {
-          const n = words.notices;
-          report(
-            fill(
-              state === "refused"
-                ? n.stillRefused
-                : state === "at_limit"
-                  ? n.stillLimit
-                  : state === "needs_replacing"
-                    ? n.stillBroken
-                    : n.stillSilent,
-              { time: clock(new Date()) },
-            ),
-          );
-        }
-      } else {
-        const text = {
-          add: copy.added,
-          replace: copy.replaced,
-          remove: company.removed,
-          choose: copy.selected,
-        };
-        say(fill(text[change.action], { name: label }));
-        if (page !== "search") {
-          ask(false);
-          go("search");
-        }
+      const next = await turn.send(change);
+      await turn.update(next);
+      if (!turn.live()) return;
+      const text = {
+        add: copy.added,
+        replace: copy.replaced,
+        remove: company.removed,
+        choose: copy.selected,
+      };
+      const line = fill(text[change.action], { name: label });
+      if (change.action === "choose") report(line);
+      else {
+        say(line);
+        ask(false);
+        go("search");
       }
     } catch (error) {
-      if (active.aborted) return;
-      const code = error instanceof AIModelsRefusal ? error.code : "";
-      if (code === "stale") {
-        // Refresh the facts without repeating an action on a changed key.
-        if (change.action === "remove") ask(false);
-        await query.refetch();
-        if (active.aborted) return;
-      }
+      const refusal = refused(error);
+      const stale = refusal?.code === "stale";
+      // Refresh the facts without repeating an action on a changed key.
+      if (stale && change.action === "remove" && turn.live()) ask(false);
+      if (stale || !refusal) await turn.update();
+      if (!turn.live()) return;
       const known = valueIn(
         {
           key_refused: copy.key_refused,
@@ -241,22 +273,65 @@ function Settings({
           too_many: copy.too_many,
           stale: copy.stale,
         },
-        code,
+        refusal?.code ?? "",
       );
-      const generic =
-        change.action === "check"
-          ? words.notices.failed
-          : error instanceof AIModelsRefusal
-            ? copy.failed
-            : words.acts.unanswered;
+      const generic = refusal ? copy.failed : words.acts.unanswered;
       fail(fill(known ?? generic, { name: label }));
       field.current?.focus();
     } finally {
-      if (!active.aborted) {
-        controller.current = null;
-        start(null);
-      }
+      turn.end();
     }
+  }
+  async function check(rows: SearchRow[]) {
+    const turn = begin("check");
+    if (!turn) return;
+    const answers = await Promise.all(
+      rows.map(async ({ id, state }) => {
+        // There is no key to check, only a newer state to read.
+        if (state === "needs_replacing") return {};
+        try {
+          return { next: await turn.send({ action: "check", id }) };
+        } catch (error) {
+          const refusal = refused(error);
+          // The Gateway answers 422 when the search still fails.
+          if (refusal?.status === 422) return {};
+          const known = { stale: copy.stale, too_many: copy.too_many };
+          return {
+            problem:
+              valueIn(known, refusal?.code ?? "") ?? words.notices.failed,
+          };
+        }
+      }),
+    );
+    const latest = await turn.update(
+      rows.length === 1 ? answers[0]?.next : undefined,
+    );
+    if (!turn.live() || !latest) return turn.end();
+    const n = words.notices;
+    const lines = rows.flatMap((row, i) => {
+      const { next, problem } = answers[i]!;
+      const state = latest.rows.find(({ id }) => id === row.id)?.state;
+      if (problem || !state) return [];
+      if (next || state === "working")
+        return fill(copy.again, { name: name(row) });
+      const still = {
+        refused: n.stillRefused,
+        at_limit: n.stillLimit,
+        needs_replacing: n.stillBroken,
+        not_answering: n.stillSilent,
+      }[state];
+      const line = fill(still, { time: clock(new Date()) });
+      return rows.length > 1 ? `${name(row)} · ${line}` : line;
+    });
+    const text = lines.join("\n");
+    const problem =
+      answers.find((answer) => answer.problem)?.problem ??
+      (text ? "" : copy.stale);
+    if (status(latest).sentence) {
+      report(text);
+      fail(problem);
+    } else say([text, problem].filter(Boolean).join("\n"));
+    turn.end();
   }
   const feedback = failure ? (
     <p className="text-bad text-sm" role="alert" id={errorId}>
@@ -309,31 +384,64 @@ function Settings({
     );
   }
   const home = page === "search";
-  const chosenSearch = data.rows.find((r) => r.id === data.chosen)!;
   const replacement =
     data.after_removal === "builtin" ? copy.native : data.after_removal;
   const untested = offers.filter((o) => !o.verified);
-  const outdated = <p role="alert">{copy.stale}</p>;
+  // With a message, what is missing here is the reader's own change.
+  const outdated = !busy && !message && (
+    <p role="alert" tabIndex={-1} ref={focus}>
+      {failure || words.changed}
+    </p>
+  );
   const id = chosen?.id;
   let screen;
   if (home) {
-    const troubled = chosenSearch.state !== "working";
-    screen = (
+    const told = (
       <>
-        <p className="text-muted-foreground">{fill(copy.intro, { product })}</p>
+        {outcome && (
+          <p role="status" className="whitespace-pre-line">
+            {outcome}
+          </p>
+        )}
+        {feedback}
+      </>
+    );
+    const facts = (
+      <>
+        {message && (
+          <p
+            role="status"
+            tabIndex={-1}
+            ref={result}
+            className="whitespace-pre-line"
+          >
+            {message}
+          </p>
+        )}
         <SearchNotice
           data={data}
           busy={busy || blocked}
-          check={(item) => void submit({ action: "check", id: item.id }, item)}
-          replace={() => go("searchReplace", chosenSearch.id)}
+          checking={busy && last === "check"}
+          check={(rows) => void check(rows)}
+          replace={() => go("searchReplace", data.chosen)}
           add={add}
-          feedback={
-            <>
-              {checked && <p role="status">{checked}</p>}
-              {troubled && feedback}
-            </>
-          }
+          feedback={last !== "choose" && told}
         />
+      </>
+    );
+    // A choice moves nothing above the list: a second press at the same point
+    // could pick another search. What it changes is told below, and so is a
+    // failed read after any action here.
+    const moved = held && held.warning !== warning(data);
+    screen = (
+      <>
+        <div ref={above} className={gap} style={{ minHeight: held?.height }}>
+          {!last && error}
+          <p className="text-muted-foreground">
+            {fill(copy.intro, { product })}
+          </p>
+          {!moved && facts}
+        </div>
         <div role="radiogroup" aria-label={words.lead.search} className={list}>
           {data.rows.map((row) => (
             <label
@@ -359,7 +467,9 @@ function Settings({
             </label>
           ))}
         </div>
-        {!troubled && feedback}
+        {last === "choose" && told}
+        {last && error}
+        {moved && facts}
         {data.by && data.at && (
           <p className="text-muted-foreground text-xs">
             {fill(copy.changed, {
@@ -438,8 +548,10 @@ function Settings({
             variant="outline"
             className="text-destructive w-full"
             ref={remove}
-            disabled={blocked}
+            // Disabled, it would lose the focus while the page is read again.
+            aria-disabled={busy || blocked}
             onClick={() => {
+              if (busy || blocked) return;
               fail("");
               ask(true);
             }}
@@ -510,7 +622,13 @@ function Settings({
                 autoCapitalize="none"
                 spellCheck={false}
                 ref={field}
-                aria-invalid={!!failure}
+                aria-invalid={[
+                  copy.key_refused,
+                  copy.invalid_key,
+                  copy.at_limit,
+                ].some(
+                  (fault) => failure === fill(fault, { name: entry.name }),
+                )}
                 aria-describedby={failure ? errorId : undefined}
                 placeholder={company.paste}
                 readOnly={busy}
@@ -569,15 +687,10 @@ function Settings({
         "text-sm [overflow-wrap:anywhere] [&_button]:h-auto [&_button]:max-w-full [&_button]:whitespace-normal",
         replacing || page === "searchAdd"
           ? "flex min-h-0 flex-1 flex-col gap-4"
-          : "space-y-3 md:space-y-2",
+          : gap,
       )}
     >
-      {error}
-      {home && message && (
-        <p role="status" tabIndex={-1} ref={result}>
-          {message}
-        </p>
-      )}
+      {!home && error}
       {screen}
     </div>
   );

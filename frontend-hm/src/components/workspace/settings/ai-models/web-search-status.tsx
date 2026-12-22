@@ -83,15 +83,19 @@ export function useSearchCopy() {
         ? null
         : down
           ? copy.nobody
-          : fill(
-              issue.state === "at_limit"
-                ? copy.limit
-                : issue.state === "not_answering"
-                  ? copy.down
-                  : copy.refused,
-              { name: issue.name },
-            );
-    return { chosen, issue, sentence, when: since(issue.since) };
+          : issue.state === "needs_replacing"
+            ? fill(words.lead.keyReplace, { modelProvider: issue.name })
+            : fill(
+                issue.state === "at_limit"
+                  ? copy.limit
+                  : issue.state === "not_answering"
+                    ? copy.down
+                    : copy.refused,
+                { name: issue.name },
+              );
+    // When nobody can search, either of the two would end that.
+    const about = [...new Set([issue, chosen])];
+    return { chosen, issue, about, sentence, when: since(issue.since) };
   }
   return {
     locale,
@@ -151,23 +155,25 @@ export function SearchNotice({
   replace,
   check,
   busy,
+  checking,
   feedback,
 }: {
   data: Searches;
   add: () => void;
   replace: () => void;
-  check: (row: SearchRow) => void;
+  check: (rows: SearchRow[]) => void;
   busy: boolean;
+  checking: boolean;
   feedback: React.ReactNode;
 }) {
   const { providerName, provider, supportURL, words, copy, status, company } =
     useSearchCopy();
-  const { sentence, issue, chosen, when } = status(data);
+  const { sentence, issue, about, chosen, when } = status(data);
   if (!sentence) return null;
   const restricted = data.provider_keeps_keys || !!data.problem;
   const own = chosen.source === "company";
-  const refused =
-    own && (chosen.state === "refused" || chosen.state === "needs_replacing");
+  const broken = own && chosen.state === "needs_replacing";
+  const refused = broken || (own && chosen.state === "refused");
   const needsAlternative =
     issue.source === "builtin" &&
     (chosen.source === "builtin" || (own && chosen.state === "not_answering"));
@@ -178,13 +184,17 @@ export function SearchNotice({
   const hint =
     own && chosen.state === "at_limit"
       ? fill(copy.credit, { name: chosen.name })
-      : refused && restricted
-        ? fill(notices.managed, { provider })
-        : contact && !link
-          ? providerName
-            ? fill(notices.ask, { provider })
-            : notices.askUnnamed
-          : null;
+      : broken
+        ? restricted
+          ? fill(company.unreadable, { provider })
+          : company.state.needs_replacing
+        : refused && restricted
+          ? fill(notices.managed, { provider })
+          : contact && !link
+            ? providerName
+              ? fill(notices.ask, { provider })
+              : notices.askUnnamed
+            : null;
   return (
     <Notice title={sentence}>
       <p>
@@ -212,9 +222,9 @@ export function SearchNotice({
           type="button"
           variant="outline"
           aria-disabled={busy}
-          onClick={() => check(issue)}
+          onClick={() => check(about)}
         >
-          {busy ? company.checking : notices.check}
+          {checking ? company.checking : notices.check}
         </Button>
       </div>
       {feedback}

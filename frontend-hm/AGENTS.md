@@ -305,9 +305,9 @@ downloads, Share, Delete and publication-ID Remove; never mutate query data.
 Web search in AI models uses the provider key API. Filter out unrelated rows
 from older Gateways. Failed reads retain rows and drafts with Retry. Only allow
 edits after a successful read. Keep the ten-second timeout and account,
-component and generation checks. History is optional. Only company key changes
-refresh the model cache. The search chooser reads versioned snapshots. Keep its
-input out of query caches and its dictionary in the model settings module.
+component and generation checks. History is optional. Search key changes leave the
+model cache alone. The new chooser stands beside this screen. Keep its input
+out of query caches. Its dictionary loads only with lazy model settings.
 
 Remove and Undo pass the displayed file's `publication_id` to DELETE as
 `expected_publication_id`; a 409 requires refreshing and choosing the current

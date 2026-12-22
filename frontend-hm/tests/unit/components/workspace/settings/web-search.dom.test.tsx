@@ -92,9 +92,16 @@ const owned = {
 function answer(value: unknown, status = 200) {
   gateway.fetch.mockResolvedValueOnce(Response.json(value, { status }));
 }
+let goTo: (page: SearchPage) => void;
+/** Going back in the browser takes a moment; `slowly` stands for that. */
+let slowly = false;
 function Settings() {
-  const [page, open] = useState<SearchPage>("search");
-  return <WebSearch page={page} open={open} onTitle={() => undefined} />;
+  const [page, setPage] = useState<SearchPage>("search");
+  goTo = (next) => {
+    if (slowly) setTimeout(() => setPage(next), 30);
+    else setPage(next);
+  };
+  return <WebSearch page={page} open={goTo} onTitle={() => undefined} />;
 }
 function Lead() {
   const { text, warning } = useSearchLead();
@@ -121,18 +128,22 @@ function show(zh = false, lead = false) {
 }
 afterEach(() => {
   cleanup();
+  rs.restoreAllMocks();
   gateway.fetch.mockReset();
+  slowly = false;
   gateway.admin = true;
   gateway.branding = { providerName: null, supportURL: null };
 });
 async function press(name: string | RegExp) {
   fireEvent.click(await screen.findByRole("button", { name }));
 }
-function sent() {
-  const body = gateway.fetch.mock.calls.at(-1)?.[1].body;
-  if (typeof body !== "string") throw new Error("Expected JSON");
-  return JSON.parse(body) as unknown;
+function posts() {
+  return gateway.fetch.mock.calls.flatMap(([, init]) =>
+    typeof init.body === "string" ? [JSON.parse(init.body) as unknown] : [],
+  );
 }
+/** The last change; a read may follow it. */
+const sent = () => posts().at(-1);
 
 describe("Search settings", () => {
   it("offers support when both searches are silent and no other key can be added", async () => {
@@ -248,6 +259,7 @@ describe("Search settings", () => {
       ).getAttribute("href"),
     ).toBe("https://help.invalid");
     expect(screen.queryByText("Add a key")).toBeNull();
+    answer({ detail: { code: "not_answering" } }, 422);
     answer({
       ...data,
       rows: [{ ...builtin, state: "not_answering" }],
@@ -301,16 +313,16 @@ describe("Search settings", () => {
     expect(screen.getByText(/addresses of the pages/)).toBeTruthy();
     const key = "synthetic-unshared-value-ABCD";
     fireEvent.change(field, { target: { value: key } });
-    for (const [code, line] of [
-      ["key_refused", /did not accept/],
-      ["slow", /too long/],
-      ["not_answering", /did not answer/],
+    for (const [code, line, invalid] of [
+      ["key_refused", /did not accept/, "true"],
+      ["slow", /too long/, "false"],
+      ["not_answering", /did not answer/, "false"],
     ] as const) {
       answer({ detail: { code } }, 422);
       await press("Check and use this key");
       expect(await screen.findByText(line)).toBeTruthy();
       expect(field.value).toBe(key);
-      expect(field.getAttribute("aria-invalid")).toBe("true");
+      expect(field.getAttribute("aria-invalid")).toBe(invalid);
       expect(field.getAttribute("aria-describedby")).toBe(
         screen.getByRole("alert").id,
       );
@@ -459,4 +471,412 @@ it("keeps a broken key available for repair but not selection", async () => {
   expect(radio.disabled).toBe(true);
   await press(/Maple key ending/);
   expect(screen.getByText("Remove this key…")).toBeTruthy();
+});
+
+const silent = {
+  ...builtin,
+  state: "not_answering",
+  since: "2026-11-01T02:00:00Z",
+};
+const limited = {
+  ...company,
+  state: "at_limit",
+  since: "2026-11-01T02:00:00Z",
+};
+const birch = { ...company, id: "company:second", name: "Birch" };
+const unknown =
+  "The change may have been saved. Check the setting before trying again.";
+function refuse(code: string, status = 422) {
+  answer({ detail: { code } }, status);
+}
+/** Hold the next request until the test decides how it ends. */
+function hold() {
+  let reply!: (value: unknown, status?: number) => void;
+  let lose!: () => void;
+  gateway.fetch.mockReturnValueOnce(
+    new Promise((done, fail) => {
+      reply = (value, status = 200) => done(Response.json(value, { status }));
+      lose = () => fail(new TypeError("Offline"));
+    }),
+  );
+  return { reply, lose };
+}
+const settle = () =>
+  act(async () => {
+    await new Promise((done) => setTimeout(done, 20));
+  });
+const follows = (later: Element, earlier: Element) =>
+  !!(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING);
+async function typeKey() {
+  await press("Add a key");
+  await press("Maple");
+  const field = screen.getByLabelText<HTMLInputElement>("Maple key");
+  fireEvent.change(field, { target: { value: "example" } });
+  return field;
+}
+
+describe("Choosing a search", () => {
+  it("reports below the list and leaves the focus on the choice", async () => {
+    answer(owned);
+    show();
+    const radio = await screen.findByRole("radio", { name: /Built-in search/ });
+    radio.focus();
+    answer({ ...owned, chosen: "builtin", version: 9 });
+    fireEvent.click(radio);
+    const line = await screen.findByText(/is used for web search now/);
+    expect(follows(line, screen.getByRole("radiogroup"))).toBe(true);
+    expect(document.activeElement).toBe(radio);
+  });
+  it("holds the place of a warning that the choice ends", async () => {
+    answer({ ...owned, rows: [builtin, limited, birch] });
+    show();
+    const list = await screen.findByRole("radiogroup");
+    const above = list.previousElementSibling as HTMLElement;
+    expect(above.textContent).toContain("has reached its limit");
+    rs.spyOn(above, "getBoundingClientRect").mockReturnValue({
+      height: 212.5,
+    } as DOMRect);
+    answer({
+      ...owned,
+      chosen: birch.id,
+      rows: [builtin, limited, birch],
+      version: 9,
+    });
+    fireEvent.click(screen.getByRole("radio", { name: /Birch/ }));
+    await screen.findByText("Birch is used for web search now.");
+    expect(screen.queryByText(/has reached its limit/)).toBeNull();
+    expect(list.previousElementSibling).toBe(above);
+    expect(above.style.minHeight).toBe("212.5px");
+  });
+  it("shows a warning about the new choice below the list", async () => {
+    answer({ ...owned, chosen: "builtin", rows: [builtin, limited] });
+    show();
+    const radio = await screen.findByRole("radio", { name: /Maple/ });
+    answer({ ...owned, rows: [builtin, limited], version: 9 });
+    fireEvent.click(radio);
+    const warning = await screen.findByText(/has reached its limit/);
+    expect(follows(warning, screen.getByRole("radiogroup"))).toBe(true);
+  });
+  it("keeps a refused choice out of the warning about another search", async () => {
+    answer({ ...owned, rows: [builtin, limited, birch] });
+    show();
+    const radio = await screen.findByRole("radio", { name: /Birch/ });
+    const { reply } = hold();
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fireEvent.click(radio);
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(3500);
+      });
+    } finally {
+      rs.useRealTimers();
+    }
+    const list = screen.getByRole("radiogroup");
+    expect(follows(screen.getByText(/Still waiting/), list)).toBe(true);
+    expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+    expect(screen.queryByText("Checking…")).toBeNull();
+    reply({ detail: { code: "invalid" } }, 422);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "Web search could not be changed. Try again.",
+    );
+    expect(follows(alert, list)).toBe(true);
+  });
+});
+
+describe("Checking again", () => {
+  for (const [code, state, line] of [
+    ["key_refused", "refused", /^Checked at .*: still not accepted\.$/],
+    ["at_limit", "at_limit", /^Checked at .*: still at its limit\.$/],
+    ["not_answering", "not_answering", /^Checked at .*: still no answer\.$/],
+    ["slow", "not_answering", /^Checked at .*: still no answer\.$/],
+  ] as const) {
+    it("repeats the state after the answer " + code, async () => {
+      const failing = {
+        ...data,
+        chosen: provider.id,
+        rows: [builtin, { ...provider, state }],
+      };
+      answer(failing);
+      show();
+      const button = await screen.findByRole("button", { name: "Check again" });
+      refuse(code);
+      answer(failing);
+      fireEvent.click(button);
+      expect(await screen.findByText(line)).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(gateway.fetch).toHaveBeenCalledTimes(3);
+      expect(screen.getByRole("button", { name: "Check again" })).toBe(button);
+    });
+  }
+  it("checks both searches when neither answers", async () => {
+    const outage = { ...owned, rows: [silent, limited] };
+    answer(outage);
+    show();
+    await screen.findByText(/Nobody here can search/);
+    refuse("not_answering");
+    refuse("at_limit");
+    answer(outage);
+    await press("Check again");
+    const line = await screen.findByText(/still at its limit/);
+    expect(line.textContent).toMatch(
+      /^Built-in search · Checked at .*: still no answer\.\nMaple · Checked at .*: still at its limit\.$/,
+    );
+    expect(posts()).toEqual([
+      { action: "check", id: "builtin", version: 8 },
+      { action: "check", id: company.id, version: 8 },
+    ]);
+  });
+  it("says which of the two recovered, and which did not", async () => {
+    answer({ ...owned, rows: [silent, limited] });
+    show();
+    await screen.findByText(/Nobody here can search/);
+    refuse("not_answering");
+    answer({ ...owned, rows: [silent, limited] });
+    answer({ ...owned, rows: [silent, company] });
+    await press("Check again");
+    const line = await screen.findByText(/Maple works again\./);
+    expect(line.textContent).toMatch(/^Built-in search · .*still no answer\./);
+    expect(document.activeElement).toBe(line);
+  });
+  it("says that one of the two checks was turned away", async () => {
+    const outage = { ...owned, rows: [silent, limited] };
+    answer(outage);
+    show();
+    await screen.findByText(/Nobody here can search/);
+    refuse("not_answering");
+    refuse("too_many", 429);
+    answer(outage);
+    await press("Check again");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Wait a minute, then try again.",
+    );
+    expect(screen.getByText(/still no answer/)).toBeTruthy();
+  });
+  it("says that a check did not finish", async () => {
+    answer({ ...owned, rows: [builtin, limited] });
+    show();
+    await screen.findByText(/has reached its limit/);
+    refuse("unavailable", 503);
+    answer({ ...owned, rows: [builtin, limited] });
+    await press("Check again");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The check didn't finish. Try again in a minute.",
+    );
+  });
+  it("reports a failed read below the list, and allows a retry", async () => {
+    const failing = { ...owned, rows: [builtin, limited] };
+    answer(failing);
+    show();
+    await screen.findByText(/has reached its limit/);
+    refuse("at_limit");
+    answer({}, 503);
+    await press("Check again");
+    const problem = await screen.findByText("Web search could not be checked.");
+    expect(follows(problem, screen.getByRole("radiogroup"))).toBe(true);
+    answer(failing);
+    await press("Try again");
+    await settle();
+    expect(screen.queryByText("Web search could not be checked.")).toBeNull();
+    refuse("at_limit");
+    answer(failing);
+    await press("Check again");
+    await settle();
+    expect(posts()).toHaveLength(2);
+  });
+  it("names an unreadable key as the list does, and only reads it again", async () => {
+    const broken = {
+      ...owned,
+      rows: [builtin, { ...company, state: "needs_replacing" }],
+    };
+    answer(broken);
+    show();
+    const notice = await screen.findByRole("group", {
+      name: "Maple key needs replacing",
+    });
+    expect(
+      within(notice).getByText(/This key can no longer be read/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/does not accept its key/)).toBeNull();
+    answer(broken);
+    await press("Check again");
+    expect(
+      await screen.findByText(/^Checked at .*: the key still needs replacing/),
+    ).toBeTruthy();
+    expect(posts()).toEqual([]);
+  });
+});
+
+describe("A change that is lost, late or left behind", () => {
+  it("shows a save that ends after the page was left", async () => {
+    answer(data);
+    show();
+    await typeKey();
+    const { reply } = hold();
+    await press("Check and use this key");
+    act(() => goTo("search"));
+    expect(gateway.fetch.mock.calls.at(-1)![1].signal!.aborted).toBe(false);
+    await act(async () => reply({ ...owned, version: 9 }));
+    const radio = await screen.findByRole<HTMLInputElement>("radio", {
+      name: /Maple/,
+    });
+    expect(radio.checked).toBe(true);
+  });
+  it("reads again when a save that was left behind gets no reply", async () => {
+    answer(data);
+    show();
+    await typeKey();
+    const { lose } = hold();
+    await press("Check and use this key");
+    act(() => goTo("search"));
+    answer({ ...owned, version: 9 });
+    await act(async () => lose());
+    expect(await screen.findByRole("radio", { name: /Maple/ })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+  it("reads again after the time limit", async () => {
+    answer(owned);
+    show();
+    const radio = await screen.findByRole<HTMLInputElement>("radio", {
+      name: /Built-in search/,
+    });
+    const expired = new AbortController();
+    const limit = rs
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValueOnce(expired.signal);
+    gateway.fetch.mockImplementationOnce(
+      (_, init) =>
+        new Promise((_, fail) => {
+          init.signal!.addEventListener("abort", () =>
+            fail(init.signal!.reason as Error),
+          );
+        }),
+    );
+    fireEvent.click(radio);
+    expect(limit).toHaveBeenCalledWith(35_000);
+    answer({ ...owned, chosen: "builtin", version: 9 });
+    await act(async () =>
+      expired.abort(new DOMException("Expired", "TimeoutError")),
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(unknown);
+    expect(radio.checked).toBe(true);
+  });
+  it("reads again after a failure of the server", async () => {
+    answer(owned);
+    show();
+    const radio = await screen.findByRole<HTMLInputElement>("radio", {
+      name: /Built-in search/,
+    });
+    refuse("unavailable", 503);
+    answer({ ...owned, chosen: "builtin", version: 9 });
+    fireEvent.click(radio);
+    expect((await screen.findByRole("alert")).textContent).toBe(unknown);
+    expect(radio.checked).toBe(true);
+  });
+  it("does not blame someone else for its own unanswered save", async () => {
+    answer(data);
+    show();
+    await typeKey();
+    refuse("unavailable", 503);
+    answer({ ...owned, version: 9 });
+    await press("Check and use this key");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(unknown);
+    expect(document.activeElement).toBe(alert);
+  });
+  it("does not call its own added key someone else's change", async () => {
+    answer(data);
+    show();
+    await typeKey();
+    const alerts: (string | null)[] = [];
+    const observer = new MutationObserver(() => {
+      for (const alert of document.querySelectorAll("[role=alert]"))
+        alerts.push(alert.textContent);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    slowly = true;
+    answer({ ...owned, version: 9 });
+    await press("Check and use this key");
+    expect(await screen.findByText(/Maple key added/)).toBeTruthy();
+    observer.disconnect();
+    expect(alerts).toEqual([]);
+  });
+  it("keeps the saved settings when an older read arrives later", async () => {
+    answer(owned);
+    const client = show();
+    const radio = await screen.findByRole<HTMLInputElement>("radio", {
+      name: /Built-in search/,
+    });
+    const save = hold();
+    fireEvent.click(radio);
+    const read = hold();
+    act(() => {
+      void client.refetchQueries({ queryKey: ["web-search", "one"] });
+    });
+    await act(async () =>
+      save.reply({ ...owned, chosen: "builtin", version: 9 }),
+    );
+    await screen.findByText(/is used for web search now/);
+    await act(async () => read.reply(owned));
+    await settle();
+    expect(radio.checked).toBe(true);
+  });
+  it("keeps the newer settings when an older save arrives later", async () => {
+    answer(data);
+    const client = show();
+    await typeKey();
+    const { reply } = hold();
+    await press("Check and use this key");
+    act(() => goTo("search"));
+    answer({ ...data, version: 10 });
+    await act(() => client.refetchQueries({ queryKey: ["web-search", "one"] }));
+    await act(async () => reply({ ...owned, version: 9 }));
+    await settle();
+    expect(screen.queryByRole("radio", { name: /Maple/ })).toBeNull();
+  });
+});
+
+describe("Focus after a removal that was refused", () => {
+  async function removeStale(next: unknown) {
+    answer(owned);
+    show();
+    await press(/Maple key ending/);
+    await press("Remove this key…");
+    refuse("stale", 409);
+    const { reply } = hold();
+    await press("Remove");
+    await settle();
+    await act(async () => reply(next));
+    await screen.findByText(/Someone changed web search/);
+    await settle();
+  }
+  it("returns to the button", async () => {
+    await removeStale({ ...owned, version: 9 });
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Remove this key…" }),
+    );
+  });
+  it("goes to the explanation when the key is gone", async () => {
+    await removeStale({ ...data, version: 9 });
+    expect(document.activeElement).toBe(screen.getByRole("alert"));
+  });
+});
+
+it("marks the field only for a fault of the key", async () => {
+  answer(data);
+  show();
+  const field = await typeKey();
+  for (const [code, status, line, invalid] of [
+    ["key_refused", 422, /did not accept/, "true"],
+    ["slow", 422, /too long/, "false"],
+    ["at_limit", 422, /at its limit/, "true"],
+    ["too_many", 429, /Wait a minute/, "false"],
+    ["invalid_key", 422, /whole key/, "true"],
+    ["not_answering", 422, /did not answer/, "false"],
+  ] as const) {
+    refuse(code, status);
+    await press("Check and use this key");
+    expect(await screen.findByText(line)).toBeTruthy();
+    expect(field.getAttribute("aria-invalid")).toBe(invalid);
+  }
 });
