@@ -141,9 +141,18 @@ async function setupRefusal(
   if (typeof code !== "string") return {};
   return {
     reason: code as ChannelSetupReason,
-    fields: Array.isArray(params?.fields) ? (params.fields as string[]) : [],
+    fields: Array.isArray(params?.fields)
+      ? params.fields.filter((field) => typeof field === "string")
+      : [],
   };
 }
+
+/**
+ * How long to wait for a save. The server checks the keys, stops the running
+ * transport and waits for the new one: about 50 s for a catalog app and more
+ * behind a reconnect already under way, about 110 s for Slack without one.
+ */
+export const CHANNEL_SAVE_TIMEOUT_MS = 120_000;
 
 export async function configureChannelProvider(
   provider: ChannelProviderId,
