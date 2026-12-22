@@ -2969,7 +2969,8 @@ export function createZhCN(product: string): Translations {
       },
       tools: {
         connection: {
-          givenCount: (n) => `已为 ${n} 个 Synth 开启`,
+          givenCount: (n) => `已为 ${n} 个共享 Synth 开启。`,
+          givenInLine: (n) => `已为 ${n} 个共享 Synth 开启`,
           changedFor: (n) => `此更改将在这 ${n} 个 Synth 的下一次操作时生效。`,
           removeGiven: (name, n) =>
             `要移除「${name}」吗？聊天中将无法使用其工具，${n} 个 Synth 将失去此连接。日后即使添加同名连接，它们的所有者也需要重新开启。`,

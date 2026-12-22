@@ -380,9 +380,12 @@ for (const zh of [false, true]) {
       expect(
         form.getByDisplayValue("https://mcp.parts.example/mcp"),
       ).toBeDefined();
-      form.getByText(say("Switched on for 2 synths", "已为 2 个 Synth 开启"), {
-        exact: false,
-      });
+      form.getByText(
+        say("Switched on for 2 shared synths.", "已为 2 个共享 Synth 开启。"),
+        {
+          exact: false,
+        },
+      );
       const remove = form.getByRole("button", {
         name: say("Remove this connection", "移除此连接"),
       });
@@ -473,7 +476,7 @@ describe("the line of an entry", () => {
     counts = { local: 2 };
     servers = { local: program({ command: null }) };
     await open();
-    inRow("local").getByText("Local tools · Switched on for 2 synths", {
+    inRow("local").getByText("Local tools · Switched on for 2 shared synths", {
       exact: true,
     });
   });

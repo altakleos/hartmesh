@@ -2530,7 +2530,10 @@ export interface Translations {
     };
     tools: {
       connection: {
+        /** A sentence of its own. */
         givenCount: (n: number) => string;
+        /** The same inside a row's line, without a full stop. */
+        givenInLine: (n: number) => string;
         changedFor: (n: number) => string;
         removeGiven: (name: string, n: number) => string;
         discardJson: string;
