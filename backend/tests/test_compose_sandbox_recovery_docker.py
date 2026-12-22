@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from _aio_new_file_contract import assert_gated_write_creates_only_new_files
 from test_compose_chat_storage import pinned_chat_volume
 from test_storage_spaces_volume_native import typed_prepared_pool as typed_prepared_pool
 
@@ -294,6 +295,7 @@ async def test_compose_aio_recovers_stored_chat_without_replaying_interrupted_co
             outputs.chmod(0o777)
             assert await second.run_sync(second.sandbox.read_file, OUTPUTS + "/known.txt") == "stored result\n"
             assert await second.run_sync(second.sandbox.read_file, OUTPUTS + "/effects.txt") == "one effect\n"
+            await second.run_sync(assert_gated_write_creates_only_new_files, second.sandbox, OUTPUTS)
     except BaseException as body_error:
         try:
             await cleanup()

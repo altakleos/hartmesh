@@ -271,12 +271,12 @@ userinfo before the 500-character bound; keep ordinary URL spelling and `@` in
 paths/queries. Invalid authorities must not echo raw credentials. Include long
 userinfo and IPv6 cases in `test_unbrowse_target_status.py`.
 
-`.github/workflows/backend-windows-live-policy.yml` runs the child-env contract and all
-four live-test collection policy cases on Windows/Python 3.12, weekly, manually,
-and for relevant PR changes. These children only collect live tests. Keep the
-make-dependent checks in the default suite. The workflow-selection regression
-in `test_client_live_policy.py` collects the configured pytest nodes and pins
-all five policy checks, so a partial name filter cannot silently omit cases.
+`.github/workflows/backend-windows-live-policy.yml` runs weekly, manually and
+via the PR gate on Windows/Python 3.12. `test_client_live_policy.py` checks
+path selection and collects the configured nodes for child isolation, all four
+live collection cases and long skill paths (projection, catalog, owner state
+and root resolution). Children only collect live tests. Keep make-dependent
+checks in the default suite.
 
 Runtime-callback cleanup tests keep DEBUG capture enabled and implement graph
 checkpoint reads. Fixture-only exception tracebacks can retain the journal;

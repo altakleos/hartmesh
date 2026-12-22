@@ -243,10 +243,12 @@ class TestProviderRequestContract:
         assert [item for item in payload["input"] if item.get("type") == "function_call"] == []
 
 
+@pytest.mark.parametrize("kind", ["text", "reasoning"])
 @pytest.mark.parametrize("kept", [False, True])
-def test_dropped_call_leaves_no_arguments_in_the_text_block_it_was_merged_into(kept):
-    # LangChain v1 content: a streamed Chat call shares index 0 with the text.
-    block = {"type": "text", "text": "I will write it.", "index": 0, "id": "call_1", "name": "write_file", "args": '{"content": "PRIVATE'}
+def test_dropped_call_leaves_no_arguments_in_the_block_it_was_merged_into(kept, kind):
+    # LangChain v1 content: a streamed Chat call shares index 0 with the words.
+    words = {"type": kind, kind: "I will write it.", "index": 0}
+    block = {**words, "id": "call_1", "name": "write_file", "args": '{"content": "PRIVATE'}
     message = AIMessage(content=[block], tool_calls=[_call("call_1", "write_file")])
     content = clone_ai_message_with_tool_calls(message, [_call("call_1", "write_file")] if kept else []).content
-    assert content == ([block] if kept else [{"type": "text", "text": "I will write it.", "index": 0}])
+    assert content == ([block] if kept else [words])

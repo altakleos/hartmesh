@@ -120,7 +120,7 @@ def _interrupted_answer(message: AIMessage) -> AIMessage:
     if isinstance(content, str):
         if "<think" not in content.lower():
             return message
-        return message.model_copy(update={"content": assistant_words(content)})
+        return message.model_copy(update={"content": assistant_words(content, cut=True)})
     # The stream may split a tag across parts. Map cuts back onto the
     # original blocks so unrelated text, images and citations keep their order.
     parts = {}
@@ -129,7 +129,7 @@ def _interrupted_answer(message: AIMessage) -> AIMessage:
             parts[i] = part
         elif part.get("type") in ("text", "output_text") and isinstance(part.get("text"), str):
             parts[i] = part["text"]
-    spans = reasoning_spans("".join(parts.values()), transcript=True)
+    spans = reasoning_spans("".join(parts.values()), transcript=True, cut=True)
     span = next(spans, None)
     if span is None:
         return message

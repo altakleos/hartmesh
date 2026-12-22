@@ -61,7 +61,11 @@ async def test_job_helpers_use_the_employees_home_and_fenced_inventory(instances
             return home / path.removeprefix("/mnt/user-data/workspace/") if path.startswith("/mnt/user-data/workspace/") else home / path.removeprefix("/mnt/spaces/home/")
 
         def read_file(self, path, **_):
-            return self.local(path).read_text()
+            try:
+                return self.local(path).read_text()
+            except FileNotFoundError as exc:
+                # The remote client reports the requested mount path.
+                raise FileNotFoundError(exc.errno, exc.strerror, path) from None
 
         def write_file(self, path, content, append=False):
             assert not append

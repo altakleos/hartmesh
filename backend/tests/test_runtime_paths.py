@@ -66,6 +66,40 @@ def test_deer_flow_project_root_overrides_current_directory(tmp_path: Path, monk
     assert SkillsConfig(path="custom-skills").get_skills_path() == project_root / "custom-skills"
 
 
+@pytest.mark.parametrize(
+    ("resolved", "expected"),
+    [
+        (r"\\?\Z:\elsewhere\skills", r"Z:\elsewhere\skills"),
+        (r"\\?\UNC\other-server\share\skills", r"\\other-server\share\skills"),
+        (r"\\?\Volume{example}\skills", None),
+    ],
+)
+def test_long_skill_root_retains_canonical_drive_or_share(tmp_path, monkeypatch, resolved, expected):
+    from pathlib import PureWindowsPath
+
+    from deerflow.config import runtime_paths
+
+    ordinary = tmp_path / "skills"
+    io_path = tmp_path / "alternate"
+    too_long = OSError("Legacy path length exceeded")
+    too_long.winerror = 206
+
+    def resolve(path):
+        if path == ordinary:
+            raise too_long
+        assert path == io_path
+        return PureWindowsPath(resolved)
+
+    monkeypatch.setattr(runtime_paths, "extended_length_path", lambda path: io_path)
+    monkeypatch.setattr(Path, "resolve", resolve)
+    if expected is None:
+        with pytest.raises(OSError) as failure:
+            runtime_paths.resolve_path(ordinary)
+        assert failure.value is too_long
+    else:
+        assert str(runtime_paths.resolve_path(ordinary)) == expected
+
+
 def test_deer_flow_skills_path_overrides_project_default(tmp_path: Path, monkeypatch):
     _clear_path_env(monkeypatch)
     monkeypatch.chdir(tmp_path)

@@ -172,7 +172,7 @@ release versions, deployment defaults and merge checks.
     current client controls and defer broader retries until prior actions
     can be reconciled reliably.
 
-15. **Stop incomplete tool calls after an interrupted stream.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-interrupted-streams).
+15. **Stop incomplete tool calls after an interrupted stream.** [#966](https://github.com/altakleos/hartmesh/pull/966).
     Based on `b801afe821966ba1e5f369b2caaa892939801e47`, after [#892](https://github.com/altakleos/hartmesh/pull/892).
     Row 23 advances the checkpoint to `3ed609a87fa26c07fd983de25fa6bb485930a1be`.
     A provider can stop sending data after a complete-looking tool argument.
@@ -191,6 +191,19 @@ release versions, deployment defaults and merge checks.
     Bring forward DeepSeek handling from row 39 and the Goal turn boundary
     from row 196. A preamble before unfinished work cannot satisfy a Goal.
     Check both ports again at their source commits.
+
+16. **Replan steered work and refuse unreadable files.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-steer-sandbox-reads).
+    Based on `170592323facea7a1e9d0940affa36216a4d7926`, the head of [#966](https://github.com/altakleos/hartmesh/pull/966).
+    Rows 24 through 37 advance the checkpoint to `d4359068ac35dd701c82c07cece1e1cebf0d4fb9`.
+    An instruction sent into a running reply replans before the guards check
+    the next actions, and discarded delegations give their places back.
+    Charge a delegation's usage once to the message that started it. Reading
+    a file that is not UTF-8 fails instead of returning damaged text, and a
+    write stops when the existing file cannot be checked. Only the client
+    that started a run cancels it by disconnecting. Accept a Goal verdict
+    followed by prose, but keep its strict validation.
+    The coordination task list and index, the Cua desktop teardown, the issue
+    scorer and the veFaaS changes stay out with rows 25, 31, 34 and 36.
 
 ## Local MCP behavior to preserve on sync
 

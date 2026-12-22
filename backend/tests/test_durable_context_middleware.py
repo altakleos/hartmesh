@@ -322,6 +322,22 @@ class TestBeforeModelCapture:
         ledger = merge_delegations(existing, update["delegations"])
         assert [(entry["run_id"], entry["status"]) for entry in ledger] == [("run-old", "in_progress"), ("run-new", "completed")]
 
+    @pytest.mark.parametrize("opened", [True, False])
+    def test_steer_delivered_after_a_result_does_not_hide_the_result(self, opened):
+        """A steer carries the run's id but did not open the run."""
+        existing = [{"id": "call", "run_id": "run", "dispatch_message_id": "dispatch", "description": "check", "subagent_type": "general-purpose", "status": "in_progress", "created_at": "2026-07-11T00:00:00Z"}]
+        messages = [
+            *([HumanMessage(id="request", content="check it", additional_kwargs={"run_id": "run"})] if opened else []),
+            AIMessage(id="dispatch", content="", tool_calls=[{"name": "task", "args": {"description": "check"}, "id": "call", "type": "tool_call"}]),
+            ToolMessage(id="result", content="done", tool_call_id="call", additional_kwargs=make_subagent_additional_kwargs("completed", result="done")),
+            HumanMessage(id="steer", content="and that", additional_kwargs={"run_id": "run", "run_input_id": "update"}),
+        ]
+
+        update = DurableContextMiddleware().before_model({"messages": messages, "delegations": existing}, SimpleNamespace(context={"run_id": "run"}))
+
+        ledger = merge_delegations(existing, update["delegations"] if update else [])
+        assert [entry["status"] for entry in ledger] == ["completed" if opened else "in_progress"]
+
     @pytest.mark.parametrize("resumed_call_id", ["resumed-call", "shared-call"])
     def test_next_turn_keeps_reply_checkpointed_by_resumed_run(self, resumed_call_id):
         """A resumed run has no HumanMessage; Stop can leave its reply saved before ledger capture."""

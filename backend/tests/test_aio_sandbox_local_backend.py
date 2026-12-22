@@ -2960,6 +2960,37 @@ def test_aio_1_11_image_starts_with_fowner_capability(monkeypatch):
 
 
 @pytest.mark.live
+@pytest.mark.parametrize(
+    ("variable", "default"),
+    [("DEER_FLOW_SANDBOX_SMOKE_IMAGE", _DEFAULT_AIO_IMAGE), ("DEER_FLOW_SANDBOX_FOWNER_SMOKE_IMAGE", _FOWNER_REGRESSION_AIO_IMAGE)],
+    ids=["default", "1.11.0"],
+)
+def test_aio_image_creates_a_new_file_through_the_write_gate(monkeypatch, variable, default):
+    """Each supported image must confirm an absent file, in its own words or by
+    the shell check. Otherwise ``write_file`` can create nothing on it."""
+    from _aio_new_file_contract import assert_gated_write_creates_only_new_files
+
+    from deerflow.community.aio_sandbox.aio_sandbox import AioSandbox
+    from deerflow.community.aio_sandbox.backend import SANDBOX_LOCAL_PROVIDER_READY_TIMEOUT
+    from deerflow.community.aio_sandbox.local_backend import wait_for_sandbox_ready
+
+    if not _docker_daemon_available():
+        pytest.skip("requires a running Docker daemon")
+    backend = LocalContainerBackend(image=os.environ.get(variable, default), base_port=18410, container_prefix="sandbox-smoke", config_mounts=[], environment={})
+    _clear_hardening_env(monkeypatch)
+    info = backend.create(thread_id="smoke", sandbox_id="new-file-smoke")
+    try:
+        assert wait_for_sandbox_ready(info.sandbox_url, timeout=SANDBOX_LOCAL_PROVIDER_READY_TIMEOUT)
+        sandbox = AioSandbox(id=info.sandbox_id, base_url=info.sandbox_url)
+        try:
+            assert_gated_write_creates_only_new_files(sandbox, "/tmp")
+        finally:
+            sandbox.close()
+    finally:
+        backend.destroy(info)
+
+
+@pytest.mark.live
 def test_restricted_network_proxy_enforces_and_approves_real_traffic(monkeypatch):
     """Exercise the Engine-28 bridge, API relay, proxy, event, and grant path."""
     if not _docker_daemon_available():

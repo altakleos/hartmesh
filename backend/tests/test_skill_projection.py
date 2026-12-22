@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import builtins
 import json
 import os
 import shutil
+import subprocess
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -120,6 +122,138 @@ def test_projection_copies_instead_of_hardlinking_source_files(projection_env) -
 
     target.write_text("MUTATED\n", encoding="utf-8")
     assert source.read_text(encoding="utf-8") != "MUTATED\n"
+
+
+@pytest.fixture
+def long_path_io(projection_env, tmp_path_factory, monkeypatch):
+    """Reject legacy-length file operations even when the host permits them."""
+    from deerflow.config import runtime_paths
+    from deerflow.skills import parser
+    from deerflow.skills.storage import local_skill_storage, skill_storage, user_scoped_skill_storage
+    from deerflow.utils import host_paths
+
+    ordinary_root = projection_env.root
+    io_path = host_paths.extended_length_path
+    if os.name != "nt":
+        # A second spelling for the same files exercises the I/O boundary on
+        # POSIX. Native Windows uses the actual extended-length namespace.
+        alias = tmp_path_factory.mktemp("alternate") / "data"
+        alias.symlink_to(ordinary_root, target_is_directory=True)
+
+        def io_path(path):
+            return alias / path.relative_to(ordinary_root) if path.is_relative_to(ordinary_root) else path
+
+        for module in (runtime_paths, projection, parser, local_skill_storage, skill_storage, user_scoped_skill_storage, host_paths):
+            monkeypatch.setattr(module, "extended_length_path", io_path, raising=False)
+
+    def guard(operation, limit=260, path_count=1):
+        def checked(*args, **kwargs):
+            for path in args[:path_count]:
+                if isinstance(path, (str, os.PathLike)) and len(os.fspath(path)) >= limit and Path(path).is_relative_to(ordinary_root):
+                    error = OSError(206, "Legacy path length exceeded", os.fspath(path))
+                    error.winerror = 206
+                    raise error
+            return operation(*args, **kwargs)
+
+        return checked
+
+    for module, name in ((os, "stat"), (os, "open"), (os, "scandir"), (builtins, "open"), (Path, "open"), (Path, "resolve"), (shutil, "rmtree")):
+        monkeypatch.setattr(module, name, guard(getattr(module, name)))
+    monkeypatch.setattr(os, "mkdir", guard(os.mkdir, 248))
+    monkeypatch.setattr(os, "replace", guard(os.replace, path_count=2))
+    return io_path
+
+
+def test_thread_projection_handles_long_paths(projection_env, long_path_io):
+    env = projection_env
+    thread_id = "thread-" + "c" * 57
+    probe_root = env.paths.thread_skills_view_dir(thread_id, user_id="u")
+    user_id = "u" * (1 + max(0, 248 - len(str(probe_root.parent))))
+    storage = UserScopedSkillStorage(user_id, host_path=str(env.skills_root), app_config=env.config)
+    root = env.paths.thread_skills_view_dir(thread_id, user_id=user_id)
+    assert len(str(root.parent)) >= 248
+    assert len(str(root.parent / ".skills_view.projection.lock")) >= 260
+
+    source = _write_skill(env.skills_root / "public", "lesson")
+    _write_skill(env.skills_root / "public", "other")
+    support = Path("scripts", "nested-" + "a" * 48, "result.txt")
+    source_support = long_path_io(source.parent / support)
+    source_support.parent.mkdir(parents=True)
+    source_support.write_text("first", encoding="utf-8")
+
+    view = ensure_thread_skill_projection(storage, thread_id, {"lesson"})
+    assert view.public == root / "public"
+    assert not long_path_io(view.public / "other").exists()
+    assert projection.thread_skill_projection_exists(storage, thread_id)
+    target = long_path_io(view.public / "lesson" / support)
+    assert target.read_text(encoding="utf-8") == "first"
+
+    with patch.object(projection, "_rebuild_thread_locked", wraps=projection._rebuild_thread_locked) as rebuild:
+        assert ensure_thread_skill_projection(storage, thread_id, {"lesson"}) == view
+        rebuild.assert_not_called()
+        source_support.write_text("second version", encoding="utf-8")
+        assert ensure_thread_skill_projection(storage, thread_id, {"lesson"}) == view
+        rebuild.assert_called_once()
+    assert target.read_text(encoding="utf-8") == "second version"
+
+    with patch.object(projection, "_copy_into_view", side_effect=OSError("copy failed")), pytest.raises(OSError, match="copy failed"):
+        ensure_thread_skill_projection(storage, thread_id, {"other"})
+    for category in (view.public, view.custom, view.legacy, view.integrations):
+        assert not list(long_path_io(category).iterdir())
+    assert not long_path_io(root / ".projection-manifest.json").exists()
+
+    assert ensure_thread_skill_projection(storage, thread_id, {"other"}) == view
+    assert not target.exists()
+    assert long_path_io(view.public / "other" / "SKILL.md").exists()
+
+
+def test_catalog_handles_long_paths(projection_env, long_path_io, monkeypatch, request):
+    from deerflow.skills.storage.local_skill_storage import LocalSkillStorage
+
+    env = projection_env
+    relative = Path("catalog-" + "a" * 90, "nested-" + "b" * 90, "skills-" + "c" * 70)
+    canonical = env.root / "canonical"
+    canonical.mkdir()
+    alias = env.root / "alias"
+    if os.name == "nt":
+        subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", "alias", "canonical"], cwd=env.root, check=True, capture_output=True)
+        request.addfinalizer(alias.rmdir)
+    else:
+        alias.symlink_to(canonical, target_is_directory=True)
+    monkeypatch.setenv("DEER_FLOW_PROJECT_ROOT", str(env.root))
+    configured = os.path.join("alias", ".", "unused", "..", os.fspath(relative))
+    host_root = canonical / relative
+    assert len(str(host_root)) >= 260
+    package = host_root / "public" / "team" / "lesson"
+    script = long_path_io(package / "scripts" / "start.py")
+    script.parent.mkdir(parents=True)
+    script.write_text("pass\n", encoding="utf-8")
+    content = _skill_content("lesson").replace("description: v1", "description: v1\nfirst-command: scripts/start.py")
+    long_path_io(package / "SKILL.md").write_text(content, encoding="utf-8")
+    local = LocalSkillStorage(host_path=configured, app_config=env.config)
+    owner = UserScopedSkillStorage("alice", host_path=configured, app_config=env.config)
+    for skills in (local.load_skills(), owner.load_skills(), projection.load_public_skills(owner, enabled_only=True)):
+        assert [skill.name for skill in skills] == ["lesson"]
+        assert skills[0].relative_path == Path("team", "lesson")
+        assert skills[0].skill_dir == package
+        assert skills[0].skill_file == package / "SKILL.md"
+        assert str(skills[0].first_command) == "scripts/start.py"
+
+
+def test_owner_projection_honors_long_path_state(projection_env, long_path_io):
+    env = projection_env
+    user_id = "u" * (1 + max(0, 260 - len(str(env.paths.user_skills_dir("u")))))
+    owner = UserScopedSkillStorage(user_id, host_path=str(env.skills_root), app_config=env.config)
+    owner_root = env.paths.user_skills_dir(user_id)
+    assert len(str(owner_root)) >= 260
+    for name in ("enabled", "disabled", "derived"):
+        _write_skill(long_path_io(owner.get_user_custom_root()), name)
+    long_path_io(owner_root / "_skill_states.json").write_text(json.dumps({"disabled": {"enabled": False}}), encoding="utf-8")
+    origin = {"source_id": "public:original", "source_name": "original", "source_category": "public", "revision": "1" * 64}
+    long_path_io(owner.skill_origins_file).write_text(json.dumps({"version": 1, "origins": {"derived": origin}}), encoding="utf-8")
+    env.extensions.skills["original"] = SkillStateConfig(enabled=False)
+    view = ensure_thread_skill_projection(owner, "thread", {"enabled", "disabled", "derived"})
+    assert {p.name for p in long_path_io(view.custom).iterdir()} == {"enabled"}
 
 
 def test_view_tampering_triggers_automatic_repair_on_ensure(projection_env) -> None:

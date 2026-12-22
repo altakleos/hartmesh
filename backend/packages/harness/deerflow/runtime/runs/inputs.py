@@ -163,6 +163,21 @@ class RunInputs:
 
         return (await self._change(change, owned=True))["closed"]
 
+    async def close_at_user_choice(self, delivered: set[str] | None = None) -> None:
+        """Seal inline delivery when an explicit answer or approval is required.
+
+        The model already read the ``delivered`` steers. They stay open for the
+        checkpoint that confirms them.
+        """
+
+        def change(state, row):
+            state["closed"] = True
+            for item in state["items"]:
+                if item["mode"] == "steer" and item["status"] in ("pending", "applying") and item["id"] not in (delivered or set()):
+                    item["status"] = "not_applied"
+
+        await self._change(change, owned=True)
+
     async def reopen(self, *, queue_only: bool = False) -> None:
         def change(state, row):
             if row.get("status") in ("pending", "running") and not row.get("cancel_action"):

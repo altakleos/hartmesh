@@ -1,3 +1,4 @@
+import errno
 import io
 import json
 import logging
@@ -68,6 +69,7 @@ from deerflow.sandbox.read_file_contract import (
     READ_FILE_TRUNCATION_PREFIX,
     SandboxReadFailure,
     SandboxReadFailureError,
+    missing_file_matches_path,
 )
 from deerflow.sandbox.sandbox import CommandOutput, Sandbox
 from deerflow.sandbox.sandbox_provider import SandboxProvider, get_lazy_output_provider_async, get_sandbox_provider
@@ -2634,10 +2636,10 @@ async def _initialize_sandbox_async(runtime: Runtime, *, lazy_output: bool) -> S
     return record_tool_client(runtime, provider, sandbox)
 
 
-def _sandbox_capacity_result(runtime: Runtime, error: SandboxCapacityExceededError, tool_name: str | None) -> ToolMessage:
+def sandbox_capacity_result(runtime: Runtime, error: SandboxCapacityExceededError, tool_name: str | None, *, call_id: str | None = None) -> ToolMessage:
     from deerflow.agents.middlewares.tool_error_handling_middleware import TOOL_REFUSAL_REASON_CONTEXT_KEY
 
-    call_id = getattr(runtime, "tool_call_id", None)
+    call_id = call_id or getattr(runtime, "tool_call_id", None)
     if not isinstance(call_id, str) or not call_id:
         # Direct callers can handle the provider refusal by type.
         raise error
@@ -2689,7 +2691,7 @@ async def _run_sync_tool_after_async_sandbox_init(
             return await run_sync_sandbox_command(sandbox, func, runtime, *args)
     except SandboxCapacityExceededError as exc:
         tool_name = getattr(func, "__name__", "").removesuffix("_tool") or None
-        return _sandbox_capacity_result(runtime, exc, tool_name)
+        return sandbox_capacity_result(runtime, exc, tool_name)
     except SandboxError as e:
         text = f"Error: {e}"
         return _error_result(text, e) if _error_result else text
@@ -3305,7 +3307,7 @@ def bash_tool(
         )
         return _bash_command_result(runtime, output, content, tool_call_id)
     except SandboxCapacityExceededError as exc:
-        return _sandbox_capacity_result(runtime, exc, "bash")
+        return sandbox_capacity_result(runtime, exc, "bash")
     except SandboxError as e:
         return mask_secret_values(f"Error: {e}", redaction_env)
     except PermissionError as e:
@@ -3410,7 +3412,7 @@ def ls_tool(runtime: Runtime, path: str, description: str = "") -> str | ToolMes
             max_chars = 20000
         return _truncate_ls_output(output, max_chars)
     except SandboxCapacityExceededError as exc:
-        return _sandbox_capacity_result(runtime, exc, "ls")
+        return sandbox_capacity_result(runtime, exc, "ls")
     except SandboxError as e:
         return f"Error: {e}"
     except FileNotFoundError:
@@ -3481,7 +3483,7 @@ def glob_tool(
         matches = _drop_disabled_skill_paths(matches, user_id=user_id, sandbox=sandbox)
         return _format_glob_results(requested_path, matches, truncated)
     except SandboxCapacityExceededError as exc:
-        return _sandbox_capacity_result(runtime, exc, "glob")
+        return sandbox_capacity_result(runtime, exc, "glob")
     except SandboxError as e:
         return f"Error: {e}"
     except FileNotFoundError:
@@ -3589,7 +3591,7 @@ def grep_tool(
         matches = [match for match in matches if match.path in allowed]
         return _format_grep_results(requested_path, matches, truncated)
     except SandboxCapacityExceededError as exc:
-        return _sandbox_capacity_result(runtime, exc, "grep")
+        return sandbox_capacity_result(runtime, exc, "grep")
     except SandboxError as e:
         return f"Error: {e}"
     except FileNotFoundError:
@@ -3631,6 +3633,20 @@ async def _grep_tool_async(
 grep_tool.coroutine = _grep_tool_async
 
 
+def _checked_read_content(sandbox: Sandbox, content: str) -> str:
+    """Classify against the exact admitted client, before any text transforms."""
+    if isinstance(content, SandboxReadFailure):
+        if isinstance(content.error, (SandboxAuthorizationError, SandboxCapacityExceededError)):
+            raise content.error from None
+        raise SandboxReadFailureError(content) from None
+    if not isinstance(content, str):
+        raise SandboxRuntimeError("Invalid file read result")
+    if content.startswith("Error:") and getattr(sandbox, "marks_read_failures", False) is not True:
+        # A legacy third-party sandbox can still return bare error strings.
+        raise SandboxReadFailureError(SandboxReadFailure(content, SandboxError("Unmarked read failure")))
+    return content
+
+
 def _read_file_from_sandbox(
     runtime: Runtime | None,
     path: str,
@@ -3639,24 +3655,33 @@ def _read_file_from_sandbox(
     end_line: int | None = None,
 ) -> str:
     """Read through the sandbox while preserving provider-owned mount paths."""
-    sandbox = ensure_sandbox_initialized(runtime)
-    ensure_thread_directories_exist(runtime)
-    run_folders = _instance_run_paths(runtime)
-    if run_folders is not None:
-        from deerflow.agent_instances.run_paths import translate_path
+    try:
+        sandbox = ensure_sandbox_initialized(runtime)
+        ensure_thread_directories_exist(runtime)
+        run_folders = _instance_run_paths(runtime)
+        if run_folders is not None:
+            from deerflow.agent_instances.run_paths import translate_path
 
-        path = translate_path(path, run_folders)
-    elif is_local_sandbox(runtime):
-        path = _resolve_local_read_path(path, get_thread_data(runtime))
-    if start_line is None and end_line is None:
-        content = sandbox.read_file(path)
-    else:
-        content = sandbox.read_file(path, start_line=start_line, end_line=end_line)
-    if isinstance(content, SandboxReadFailure):
-        if isinstance(content.error, (SandboxAuthorizationError, SandboxCapacityExceededError)):
-            raise content.error from None
-        raise SandboxReadFailureError(content) from None
-    return content
+            path = translate_path(path, run_folders)
+        elif is_local_sandbox(runtime):
+            path = _resolve_local_read_path(path, get_thread_data(runtime))
+    except (FileNotFoundError, SandboxFileNotFoundError) as exc:
+        # Only a not-found from the file operation can authorize creation.
+        raise SandboxRuntimeError("Could not prepare the sandbox for reading") from exc
+    try:
+        if start_line is None and end_line is None:
+            content = sandbox.read_file(path)
+        else:
+            content = sandbox.read_file(path, start_line=start_line, end_line=end_line)
+    except FileNotFoundError as exc:
+        # Check the path after mount translation. Some providers pass the
+        # path as the sole argument instead of setting OSError.filename.
+        if exc.filename is None and missing_file_matches_path(exc, path):
+            raise FileNotFoundError(errno.ENOENT, "File not found", path) from None
+        if exc.filename is not None and exc.filename != path:
+            raise SandboxRuntimeError("Could not complete the sandbox read") from exc
+        raise
+    return _checked_read_content(sandbox, content)
 
 
 def read_current_file_content(runtime: Runtime | None, path: str) -> str:
@@ -3679,7 +3704,7 @@ def _ranged_read_hits_a_line(runtime: Runtime | None, path: str, line: int) -> b
     return "\n" in _read_file_from_sandbox(runtime, path, start_line=line - 1, end_line=line)
 
 
-def _read_file_result(runtime: Runtime, content: str, *, status: str = "success", error_type: str | None = None) -> str | ToolMessage:
+def _read_file_result(runtime: Runtime, content: str, *, status: str = "success", error_type: str | None = None, tool_name: str = "read_file") -> str | ToolMessage:
     """Stamp execution state at the producer; file text is never a status signal."""
     call_id = getattr(runtime, "tool_call_id", None)
     if not isinstance(call_id, str) or not call_id:
@@ -3687,7 +3712,7 @@ def _read_file_result(runtime: Runtime, content: str, *, status: str = "success"
         return content
     return ToolMessage(
         content=content,
-        name="read_file",
+        name=tool_name,
         tool_call_id=call_id,
         status="error" if status == "error" else "success",
         additional_kwargs={
@@ -3702,7 +3727,16 @@ def _read_file_result(runtime: Runtime, content: str, *, status: str = "success"
     )
 
 
-def _read_file_failure(runtime: Runtime, content: str, exc: BaseException | None = None) -> str | ToolMessage:
+def _binary_file_error(requested_path: str) -> str:
+    """Actionable hint shared by read_file and str_replace for non-UTF-8 files."""
+    return (
+        f"Error: cannot read '{requested_path}' as text — it appears to be a binary file "
+        "(e.g. .xlsx, .pdf, or an image). read_file only supports UTF-8 text. Use bash with a "
+        "suitable library instead (pandas/openpyxl for spreadsheets), or view_image for images."
+    )
+
+
+def _read_file_failure(runtime: Runtime, content: str, exc: BaseException | None = None, *, tool_name: str = "read_file") -> str | ToolMessage:
     category = "unknown"
     if isinstance(exc, (FileNotFoundError, SandboxFileNotFoundError)):
         category = "not_found"
@@ -3710,7 +3744,7 @@ def _read_file_failure(runtime: Runtime, content: str, exc: BaseException | None
         category = "permission"
     elif isinstance(exc, (TimeoutError, ConnectionError)):
         category = "transient"
-    return _read_file_result(runtime, content, status="error", error_type=category)
+    return _read_file_result(runtime, content, status="error", error_type=category, tool_name=tool_name)
 
 
 @tool("read_file", parse_docstring=True)
@@ -3794,7 +3828,7 @@ def read_file_tool(
     except SandboxReadFailureError as exc:
         return _read_file_failure(runtime, str(exc.result), exc.result.error)
     except SandboxCapacityExceededError as exc:
-        return _sandbox_capacity_result(runtime, exc, "read_file")
+        return sandbox_capacity_result(runtime, exc, "read_file")
     except SandboxError as e:
         return _read_file_failure(runtime, f"Error: {e}", e)
     except FileNotFoundError as e:
@@ -3804,12 +3838,7 @@ def read_file_tool(
     except IsADirectoryError as e:
         return _read_file_failure(runtime, f"Error: Path is a directory, not a file: {requested_path}", e)
     except UnicodeDecodeError as e:
-        text = (
-            f"Error: cannot read '{requested_path}' as text — it appears to be a binary file "
-            "(e.g. .xlsx, .pdf, or an image). read_file only supports UTF-8 text. Use bash with a "
-            "suitable library instead (pandas/openpyxl for spreadsheets), or view_image for images."
-        )
-        return _read_file_failure(runtime, text, e)
+        return _read_file_failure(runtime, _binary_file_error(requested_path), e)
     except Exception as e:
         return _read_file_failure(runtime, f"Error: Unexpected error reading file: {_sanitize_error(e, runtime)}", e)
 
@@ -3974,7 +4003,7 @@ def write_file_tool(
             sandbox.write_file(path, content, append)
         return "OK"
     except SandboxCapacityExceededError as exc:
-        return _sandbox_capacity_result(runtime, exc, "write_file")
+        return sandbox_capacity_result(runtime, exc, "write_file")
     except SandboxError as e:
         return _format_write_file_error(requested_path, e, runtime)
     except PermissionError:
@@ -4231,9 +4260,7 @@ def str_replace_tool(
                 path = _resolve_and_validate_user_data_path(path, thread_data)
             # Custom mount paths are resolved by LocalSandbox._resolve_path()
         with get_file_operation_lock(sandbox, path):
-            content = sandbox.read_file(path)
-            if isinstance(content, SandboxReadFailure):
-                return str(content)
+            content = _checked_read_content(sandbox, sandbox.read_file(path))
             if not old_str:
                 # A no-op edit. str.replace("", new_str) would insert new_str at
                 # every character boundary, so this cannot fall through.
@@ -4246,14 +4273,20 @@ def str_replace_tool(
                 return f"Error: String to replace not found in file: {requested_path}"
             sandbox.write_file(path, replaced)
         return "OK"
+    except SandboxReadFailureError as exc:
+        return _read_file_failure(runtime, str(exc.result), exc.result.error, tool_name="str_replace")
     except SandboxCapacityExceededError as exc:
-        return _sandbox_capacity_result(runtime, exc, "str_replace")
+        return sandbox_capacity_result(runtime, exc, "str_replace")
     except SandboxError as e:
         return f"Error: {e}"
     except FileNotFoundError:
         return f"Error: File not found: {requested_path}"
     except PermissionError:
         return f"Error: Permission denied accessing file: {requested_path}"
+    except UnicodeDecodeError:
+        # The read-before-write gate could not obtain text; writing anything
+        # would overwrite the original bytes with mojibake.
+        return _binary_file_error(requested_path)
     except Exception as e:
         return f"Error: Unexpected error replacing string: {_sanitize_error(e, runtime)}"
 

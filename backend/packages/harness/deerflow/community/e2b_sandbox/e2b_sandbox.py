@@ -13,7 +13,7 @@ from e2b_code_interpreter import Sandbox as E2BClientSandbox
 from deerflow.config.paths import VIRTUAL_PATH_PREFIX
 from deerflow.sandbox.download import DEFAULT_DOWNLOAD_LIMIT as _MAX_DOWNLOAD_SIZE
 from deerflow.sandbox.download import download_limit, read_download_stream
-from deerflow.sandbox.read_file_contract import SandboxReadFailure, split_file_lines
+from deerflow.sandbox.read_file_contract import SandboxReadFailure, missing_file_matches_path, slice_file_lines
 from deerflow.sandbox.remote_list_dir import parse_remote_list_dir_output, remote_list_dir_command
 from deerflow.sandbox.remote_search import parse_remote_search_output, remote_search_command
 from deerflow.sandbox.sandbox import Sandbox, _validate_extra_env
@@ -59,6 +59,7 @@ class E2BSandbox(Sandbox):
     #: Every call is a fresh ``sandbox.commands.run`` execution — no shell
     #: state survives into the next command.
     persistent_shell_sessions = False
+    marks_read_failures = True
 
     def __init__(
         self,
@@ -268,20 +269,16 @@ class E2BSandbox(Sandbox):
     ) -> str:
         resolved = self._resolve_path(path)
         try:
-            content = self._client.files.read(resolved)
-            if start_line is None and end_line is None:
-                return content.decode("utf-8", errors="replace") if isinstance(content, bytes) else content or ""
-            text = content.decode("utf-8", errors="replace") if isinstance(content, bytes) else content or ""
-            lines = split_file_lines(text)
-            # Clamp like LocalSandbox.read_file: a negative start would otherwise
-            # wrap around through Python's negative-index slicing.
-            start = max(start_line or 1, 1)
-            end = max(end_line, 0) if end_line is not None else len(lines)
-            content = "\n".join(lines[start - 1 : end])
-            return content
+            # The SDK text route uses httpx's lossy response.text decoder.
+            data = self._client.files.read(resolved, format="bytes")
         except Exception as e:
-            logger.error("Failed to read file %s in e2b sandbox: %s", resolved, e)
-            return SandboxReadFailure(f"Error: {e}", e)
+            missing = isinstance(e, FileNotFoundException) or missing_file_matches_path(e, resolved)
+            logger.log(logging.DEBUG if missing else logging.ERROR, "E2B file read failed (%s)", type(e).__name__)
+            return SandboxReadFailure(f"Error: {e}", e, missing=missing)
+        content = data.decode("utf-8")
+        if start_line is None and end_line is None:
+            return content
+        return slice_file_lines(content, start_line, end_line)
 
     def download_file(self, path: str, *, max_bytes: int | None = None) -> bytes:
         limit = download_limit(max_bytes, _MAX_DOWNLOAD_SIZE)
@@ -401,8 +398,14 @@ class E2BSandbox(Sandbox):
                 # explicit not-found as empty; any other read failure would
                 # otherwise overwrite the original file with just the tail.
                 try:
-                    existing = client.files.read(resolved, format="bytes") or b""
-                except (FileNotFoundException, FileNotFoundError):
+                    existing = client.files.read(resolved, format="bytes")
+                    if not isinstance(existing, (bytes, bytearray)):
+                        raise OSError(errno.EIO, "Invalid E2B file response")
+                except FileNotFoundException:
+                    existing = b""
+                except FileNotFoundError as exc:
+                    if not missing_file_matches_path(exc, resolved):
+                        raise
                     existing = b""
                 except Exception:
                     logger.error(

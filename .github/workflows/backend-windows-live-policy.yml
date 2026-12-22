@@ -48,7 +48,7 @@ jobs:
       - name: Install backend dependencies
         run: uv sync --locked --group dev
 
-      - name: Check isolated child environment, live-test collection policy, and text-cache byte exactness
+      - name: Check live-test isolation and collection, text-cache bytes, storage paths and long skill paths
         # Explicit nodes include all four collection cases and avoid make.
         # The text-cache module pins byte-exact round-trips whose regression
         # (newline translation) only fails on native Windows — ubuntu CI cannot
@@ -65,4 +65,8 @@ jobs:
           tests/test_scanner_text_cache_atomic.py
           tests/test_paths_storage_resolver.py::test_mixed_case_thread_uses_same_storage_name_for_local_and_docker_paths
           tests/test_jsonl_event_store_seq_watermark.py::test_jsonl_reopens_the_encoded_conversation_directory
+          tests/test_skill_projection.py::test_thread_projection_handles_long_paths
+          tests/test_skill_projection.py::test_catalog_handles_long_paths
+          tests/test_skill_projection.py::test_owner_projection_honors_long_path_state
+          tests/test_runtime_paths.py::test_long_skill_root_retains_canonical_drive_or_share
           -q

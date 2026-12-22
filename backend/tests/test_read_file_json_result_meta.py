@@ -229,8 +229,7 @@ async def test_remote_read_status_comes_from_provider_outcome_not_file_text(monk
         sandbox._client.file.download_file.assert_called_with(path=path)
         if category is None:
             assert message.content == (f"{first_line}\nSecond line." if ranged else text)
-            if kind == "text":
-                assert message.additional_kwargs[READ_MARK_KEY] == {"path": path, "hash": hashlib.sha256(text.encode()).hexdigest()}
+            assert message.additional_kwargs[READ_MARK_KEY] == {"path": path, "hash": hashlib.sha256(text.encode()).hexdigest()}
         else:
             assert message.content == f"Error: file not found or unreadable: {path}"
             assert READ_MARK_KEY not in message.additional_kwargs
@@ -259,7 +258,7 @@ def test_legacy_provider_errors_remain_strings_and_keep_their_source_exception(m
     failure = PermissionError("synthetic provider read refusal")
     read = Mock(side_effect=failure)
     if api == "open":
-        sdk = SimpleNamespace(files=SimpleNamespace(read_file=read))
+        sdk = SimpleNamespace(files=SimpleNamespace(read_bytes=read))
         sandbox = cls("sandbox-id", sdk, run_command_opts_cls=SimpleNamespace)
     else:
         sandbox = cls.__new__(cls)
@@ -271,7 +270,7 @@ def test_legacy_provider_errors_remain_strings_and_keep_their_source_exception(m
         elif api == "box":
             sandbox._exec = read
         else:
-            sandbox._fs_op = lambda call: call(SimpleNamespace(read_text=read))
+            sandbox._fs_op = lambda call: call(SimpleNamespace(read_bytes=read))
     result = sandbox.read_file("/mnt/user-data/outputs/data.txt", **({"start_line": 1, "end_line": 2} if ranged else {}))
     read.assert_called_once()
     assert isinstance(result, str)
@@ -297,3 +296,60 @@ def test_boxlite_nonzero_read_is_failed_without_guessing_from_stderr(ranged):
     result = sandbox.read_file("/mnt/user-data/outputs/file", **({"start_line": 1, "end_line": 2} if ranged else {}))
     assert result == "Error: synthetic refusal"
     assert isinstance(result, SandboxReadFailure)
+
+
+@pytest.mark.parametrize("api", ["e2b", "tenki"])
+def test_only_a_typed_missing_file_allows_remote_creation(api):
+    from unittest.mock import Mock
+
+    from deerflow.sandbox.read_file_contract import SandboxReadFailure
+
+    if api == "e2b":
+        from e2b import FileNotFoundException
+
+        from deerflow.community.e2b_sandbox.e2b_sandbox import E2BSandbox
+
+        read = Mock(side_effect=[FileNotFoundException("missing"), RuntimeError("file not found")])
+        sandbox = E2BSandbox("remote", SimpleNamespace(files=SimpleNamespace(read=read)))
+    else:
+        from deerflow.community.tenki.sandbox import TenkiSandbox
+
+        read = Mock(side_effect=[FileNotFoundError("/home/tenki/workspace/empty.txt"), RuntimeError("file not found")])
+        sandbox = TenkiSandbox("remote", SimpleNamespace(fs=SimpleNamespace(read_bytes=read)))
+
+    for missing in (True, False):
+        result = sandbox.read_file("/mnt/user-data/workspace/empty.txt")
+        assert isinstance(result, SandboxReadFailure)
+        assert result.missing is missing
+
+
+@pytest.mark.parametrize("api", ["e2b", "tenki", "open"])
+def test_missing_transport_file_does_not_authorize_target_creation_or_append(api):
+    import errno
+    from unittest.mock import Mock
+
+    from deerflow.sandbox.read_file_contract import SandboxReadFailure
+
+    failure = FileNotFoundError(errno.ENOENT, "missing", "transport-config")
+    read = Mock(side_effect=failure)
+    write = Mock()
+    if api == "e2b":
+        from deerflow.community.e2b_sandbox.e2b_sandbox import E2BSandbox
+
+        sandbox = E2BSandbox("remote", SimpleNamespace(files=SimpleNamespace(read=read, write=write)))
+    elif api == "tenki":
+        from deerflow.community.tenki.sandbox import TenkiSandbox
+
+        sandbox = TenkiSandbox("remote", SimpleNamespace(fs=SimpleNamespace(read_bytes=read, mkdir=Mock(), write_stream=write)))
+    else:
+        from deerflow.community.opensandbox.sandbox import OpenSandboxSandbox
+
+        sandbox = OpenSandboxSandbox("remote", SimpleNamespace(files=SimpleNamespace(read_bytes=read, write_file=write)), run_command_opts_cls=SimpleNamespace)
+
+    path = "/mnt/user-data/workspace/retained.txt"
+    result = sandbox.read_file(path)
+    assert isinstance(result, SandboxReadFailure)
+    assert not result.missing
+    with pytest.raises(FileNotFoundError):
+        sandbox.write_file(path, "tail", append=True)
+    write.assert_not_called()

@@ -1631,6 +1631,16 @@ def test_execute_rejects_invalid_environment_key() -> None:
         box.execute_command("true", env={"BAD KEY": "x"})
 
 
+@pytest.mark.parametrize("bounds", [{}, {"start_line": 1, "end_line": 1}])
+def test_non_utf8_reads_do_not_replace_bytes(bounds):
+    remote = _FakeRemote("remote")
+    path = "/mnt/user-data/workspace/report.csv"
+    remote.file_data[path] = "省份,城市\n".encode("gbk")
+    with pytest.raises(UnicodeDecodeError):
+        _box(remote).read_file(path, **bounds)
+    assert remote.files.calls == [("read_bytes", path)]
+
+
 def test_text_binary_append_and_line_ranges() -> None:
     box = _box(_FakeRemote("remote"))
     path = "/mnt/user-data/workspace/note.txt"
@@ -2104,3 +2114,46 @@ def test_remote_grep_reports_single_file_overflow(tmp_path, monkeypatch, entries
 
     assert len(matches) == 50
     assert reported is truncated
+
+
+def test_renewal_file_not_found_is_never_evidence_for_creating_or_appending() -> None:
+    from deerflow.sandbox.read_file_contract import SandboxReadFailure
+
+    remote = _FakeRemote("remote")
+    remote.renew_error = FileNotFoundError("unavailable renewal configuration")
+    box = _box(remote, sandbox_timeout=timedelta(minutes=5))
+    path = "/mnt/user-data/workspace/report.csv"
+    result = box.read_file(path)
+    assert isinstance(result, SandboxReadFailure)
+    assert result.error is remote.renew_error
+    assert not result.missing
+    with pytest.raises(FileNotFoundError):
+        box.write_file(path, "trailer", append=True)
+    assert remote.files.calls == []
+
+
+@pytest.mark.parametrize("source", ["lookup", "nested"])
+def test_only_an_actual_file_response_can_signal_a_missing_path(monkeypatch, source):
+    from unittest.mock import PropertyMock
+
+    from deerflow.sandbox.read_file_contract import SandboxReadFailure
+
+    remote = _FakeRemote("remote")
+    path = "/mnt/user-data/workspace/report.csv"
+    remote.file_data[path] = b"stored"
+    box = _box(remote)
+    if source == "lookup":
+        error = _TerminalApiError("file service not found")
+        monkeypatch.setattr(_FakeRemote, "files", PropertyMock(side_effect=error), raising=False)
+    else:
+        error = PermissionError("access denied")
+        error.__cause__ = _TerminalApiError("endpoint not found")
+        remote.file_error = error
+    result = box.read_file(path)
+    assert isinstance(result, SandboxReadFailure)
+    assert result.error is error
+    assert not result.missing
+    with pytest.raises(type(error)) as raised:
+        box.write_file(path, "trailer", append=True)
+    assert raised.value is error
+    assert remote.file_data[path] == b"stored"

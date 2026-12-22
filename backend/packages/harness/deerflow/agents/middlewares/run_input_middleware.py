@@ -8,7 +8,10 @@ from langchain.tools import ToolRuntime, tool
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.types import Command, Overwrite
 
-from deerflow.runtime.runs.input_control import run_input_control
+from deerflow.agents.middlewares.token_usage_middleware import TOKEN_USAGE_ATTRIBUTION_KEY
+from deerflow.agents.middlewares.tool_call_args import without_response_chain_id
+from deerflow.agents.middlewares.tool_call_metadata import clone_ai_message_with_tool_calls
+from deerflow.runtime.runs.input_control import run_input_control, waiting_for_user_choice
 from deerflow.runtime.runs.schemas import GOAL_RUN_HARD_STOP_REASONS
 
 
@@ -65,9 +68,66 @@ async def manage_current_work(action: Literal["continue", "replace", "stop"], ru
     return Command(update=update)
 
 
+def _release_discarded_delegations(state, runtime, message: AIMessage) -> list[dict] | None:
+    """Drop in-progress delegation reservations recorded for a discarded reply."""
+    existing = state.get("delegations")
+    if not isinstance(existing, list) or not existing:
+        return None
+
+    from deerflow.agents.middlewares.tool_call_args import pair_tool_call_results
+
+    run_id = runtime.context.get("run_id")
+    if not run_id or not message.id:
+        return None
+    discarded_ids = {call.call_id for call in pair_tool_call_results([message]) if call.name == "task"}
+    if not discarded_ids:
+        return None
+
+    def discarded(entry) -> bool:
+        return isinstance(entry, dict) and entry.get("status") == "in_progress" and entry.get("run_id") == str(run_id) and entry.get("dispatch_message_id") == message.id and isinstance(entry.get("id"), str) and entry["id"] in discarded_ids
+
+    remaining = [entry for entry in existing if not discarded(entry)]
+    if len(remaining) == len(existing):
+        return None
+    return remaining
+
+
+async def _replan_pending_steer(state, runtime):
+    control = run_input_control(runtime.context)
+    if control is None or runtime.context.get("stop_reason") in GOAL_RUN_HARD_STOP_REASONS:
+        return None
+    messages = state.get("messages") or []
+    message = messages[-1] if messages else None
+    if not isinstance(message, AIMessage) or not (message.tool_calls or message.invalid_tool_calls) or not await control.pending():
+        return None
+
+    from deerflow_extension_api.provenance import ContentKind, provenance_kwargs
+
+    notice = "任务已更新，刚才计划的操作尚未执行。" if str(runtime.context.get("locale", "")).startswith("zh") else "New input arrived before the planned actions started; those actions were not executed."
+    corrected = without_response_chain_id(clone_ai_message_with_tool_calls(message, [], content=notice))
+    corrected.invalid_tool_calls = []
+    corrected.additional_kwargs.pop("tool_calls", None)
+    # A late steer can arrive after TokenUsageMiddleware described this call.
+    # Keep the billable usage on the reply, but discard its obsolete actions.
+    corrected.additional_kwargs.pop(TOKEN_USAGE_ATTRIBUTION_KEY, None)
+    corrected.additional_kwargs.update(provenance_kwargs(ContentKind.MIDDLEWARE_INJECTION, "run_input"))
+    if control.on_replan is not None:
+        control.on_replan(corrected)
+    update: dict = {"messages": [corrected], "jump_to": "model"}
+    remaining_delegations = _release_discarded_delegations(state, runtime, message)
+    if remaining_delegations is not None:
+        update["delegations"] = Overwrite(remaining_delegations)
+    return update
+
+
 class RunInputAdmissionMiddleware(AgentMiddleware):
+    """Deliver direct input before model hooks and recheck before dispatch."""
+
     async def abefore_model(self, state, runtime):
         control = run_input_control(runtime.context)
+        if control is not None and waiting_for_user_choice(state):
+            # Leave the trailing card intact for its own before_model stop.
+            return None
         update = await control.deliver(state) if control is not None else None
         if state.get("todos") and _replaces_and_writes_todos(state):
             # Incremental clients consume plain lists. Publish the merged plan after both tools.
@@ -76,24 +136,20 @@ class RunInputAdmissionMiddleware(AgentMiddleware):
 
     @hook_config(can_jump_to=["model"])
     async def aafter_model(self, state, runtime):
-        control = run_input_control(runtime.context)
-        if control is None or runtime.context.get("stop_reason") in GOAL_RUN_HARD_STOP_REASONS:
-            return None
-        message = state.get("messages", [])[-1] if state.get("messages") else None
-        if isinstance(message, AIMessage) and (message.tool_calls or message.invalid_tool_calls) and await control.pending():
-            # The reply has not entered a later provider request yet. Do not
-            # start obsolete actions after the user changed the requirements.
-            from deerflow_extension_api.provenance import ContentKind, provenance_kwargs
+        return await _replan_pending_steer(state, runtime)
 
-            extra = dict(message.additional_kwargs)
-            extra.pop("tool_calls", None)
-            extra.pop("function_call", None)
-            extra.update(provenance_kwargs(ContentKind.MIDDLEWARE_INJECTION, "run_input"))
-            notice = "任务已更新，刚才计划的操作尚未执行。" if str(runtime.context.get("locale", "")).startswith("zh") else "New input arrived before the planned actions started; those actions were not executed."
-            corrected = message.model_copy(update={"tool_calls": [], "invalid_tool_calls": [], "content": notice, "additional_kwargs": extra})
-            if control.on_replan is not None:
-                control.on_replan(corrected)
-            return {"messages": [corrected], "jump_to": "model"}
+
+class RunInputReplanMiddleware(AgentMiddleware):
+    """Cancel obsolete planned tool calls when a steer arrived mid-inference.
+
+    LangChain runs ``after_model`` in reverse registration order. This check
+    runs after token caps and before hooks account for planned calls. Admission
+    checks again after the remaining hooks in case a steer arrived meanwhile.
+    """
+
+    @hook_config(can_jump_to=["model"])
+    async def aafter_model(self, state, runtime):
+        return await _replan_pending_steer(state, runtime)
 
 
 class RunInputMiddleware(AgentMiddleware):

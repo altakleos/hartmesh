@@ -35,6 +35,7 @@ from deerflow.config.summarization_config import DEFAULT_SKILL_FILE_READ_TOOL_NA
 from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH
 from deerflow.runtime.context_keys import CURRENT_RUN_PRE_EXISTING_MESSAGE_IDS_KEY
 from deerflow.tools.artifact_registry import render_artifact_registry
+from deerflow.utils.messages import is_delivered_run_input
 
 _DURABLE_CONTEXT_DATA_KEY = "durable_context_data"
 _SUMMARY_RENDER_CHAR_BUDGET = 6000
@@ -216,18 +217,27 @@ def _run_opening_human_index(messages: list[AnyMessage], run_id: str, pre_existi
     started. A resumed run may not append one, so the latest HumanMessage can
     belong to an older run. Both the capture window and the decision to close
     earlier runs' delegations read this, so they cannot disagree.
+
+    Input delivered to the running run carries its ``run_id`` too, but did not
+    open it. It counts only when the opening message is gone or never existed.
     """
+    delivered = None
     for index in range(len(messages) - 1, -1, -1):
         message = messages[index]
         if not isinstance(message, HumanMessage):
             continue
         message_run_id = message.additional_kwargs.get("run_id")
         if message_run_id is not None:
-            return index if message_run_id == run_id else None
+            if message_run_id != run_id:
+                return delivered
+            if not is_delivered_run_input(message):
+                return index
+            delivered = index
+            continue
         message_id = _message_id(message)
         opened = not pre_existing_message_ids or (message_id is not None and message_id not in pre_existing_message_ids)
-        return index if opened else None
-    return None
+        return index if opened else delivered
+    return delivered
 
 
 def _current_run_messages(messages: list[AnyMessage], run_id: str | None, pre_existing_message_ids: frozenset[str], opening_index: int | None) -> list[AnyMessage]:

@@ -72,8 +72,6 @@ GOAL_FROM_CHAT_TOKEN = "from-chat"
 GOAL_OUTCOME_CHANNEL = "goal_outcome"
 
 _extract_response_text = llm_text.extract_response_text
-_strip_markdown_code_fence = llm_text.strip_markdown_code_fence
-_strip_think_blocks_outside_json_strings = llm_text.strip_think_blocks_outside_json_strings
 
 _goal_locks = AsyncKeyedLockTable[str]()
 
@@ -169,15 +167,10 @@ def build_goal_outcome(goal: GoalState, evaluation: GoalEvaluation, *, reply_mes
 
 def parse_goal_evaluation_response(text: str, *, require_assumption_attribution: bool = False) -> GoalEvaluation:
     """Parse the evaluator's JSON object response."""
-    candidate = _strip_markdown_code_fence(_strip_think_blocks_outside_json_strings(text))
-    start = candidate.find("{")
-    end = candidate.rfind("}")
-    if start == -1 or end == -1 or end <= start:
-        raise ValueError("Goal evaluator response did not contain a JSON object.")
     try:
-        payload = json.loads(candidate[start : end + 1])
+        payload = llm_text.decode_json_payload(text)
     except Exception as exc:
-        raise ValueError("Goal evaluator response was not valid JSON.") from exc
+        raise ValueError("Goal evaluator response did not contain a valid JSON object.") from exc
     if not isinstance(payload, dict):
         raise ValueError("Goal evaluator JSON must be an object.")
     satisfied = payload.get("satisfied")
@@ -236,6 +229,10 @@ def _is_visible_message(message: Any) -> bool:
     return _message_type(message) in {"human", "ai"}
 
 
+# Keys the length and safety finish-reason middleware leave on a reply they stopped.
+_STOPPED_REPLY_MARKS = ("model_length_termination", "safety_termination")
+
+
 def visible_assistant_text(message: Any) -> str:
     """Use only transcript words as Goal evidence, excluding reasoning and image URLs."""
     content = _message_field(message, "content")
@@ -244,8 +241,10 @@ def visible_assistant_text(message: Any) -> str:
         content = message_to_text({"content": [part for part in content if isinstance(part, str) or (isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str))]})
     if not isinstance(content, str):
         return ""
-    content = assistant_words(content)
-    reply = {"type": "ai", "content": content, "name": _message_field(message, "name"), "additional_kwargs": _additional_kwargs(message)}
+    marks = _additional_kwargs(message)
+    # A reply stopped partway can end inside reasoning, even after a quoted tag.
+    content = assistant_words(content, cut=any(marks.get(mark) for mark in _STOPPED_REPLY_MARKS))
+    reply = {"type": "ai", "content": content, "name": _message_field(message, "name"), "additional_kwargs": marks}
     return visible_text(reply) if is_visible(reply) else ""
 
 

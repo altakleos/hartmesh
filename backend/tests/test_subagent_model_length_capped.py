@@ -154,6 +154,18 @@ async def test_failed_stream_after_earlier_action_cannot_retry_batch(executor_mo
     (item,) = await claim(batch_repository)
     executed = []
 
+    probes = []
+
+    def current_content(runtime, path):
+        probes.append(path)
+        # The recording tool starts with an empty sandbox. A second write
+        # would target an existing file and require a fresh read.
+        if path not in executed:
+            raise FileNotFoundError(2, "File not found", path)
+        return "written"
+
+    monkeypatch.setattr("deerflow.agents.middlewares.read_before_write_middleware.read_current_file_content", current_content)
+
     def write_file(path: str, content: str) -> str:
         """Record committed actions without writing files."""
         executed.append(path)
@@ -187,7 +199,7 @@ async def test_failed_stream_after_earlier_action_cannot_retry_batch(executor_mo
             executor.app_config.llm_call.retry_max_attempts = 1
         result = await executor._aexecute(item["prompt"])
 
-    assert executed == ["/mnt/user-data/workspace/billing.py"]
+    assert probes == executed == ["/mnt/user-data/workspace/billing.py"]
     succeeded = result.status == executor_module.SubagentStatus.COMPLETED
     assert await finish(batch_repository, item, succeeded=succeeded, result=result.result, error=result.error, stop_reason=result.stop_reason)
     assert not await claim(batch_repository)

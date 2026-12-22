@@ -15,6 +15,9 @@
   "backend-windows-live-policy.yml": [
     ".github/workflows/backend-windows-live-policy.yml",
     "backend/packages/harness/deerflow/config/paths.py",
+    "backend/packages/harness/deerflow/config/runtime_paths.py",
+    "backend/packages/harness/deerflow/skills/**",
+    "backend/packages/harness/deerflow/utils/host_paths.py",
     "backend/packages/harness/deerflow/utils/thread_id.py",
     "backend/packages/harness/deerflow/runtime/events/store/jsonl.py",
     "backend/packages/harness/deerflow/workspace_changes/**",
@@ -22,7 +25,9 @@
     "backend/tests/test_jsonl_event_store_seq_watermark.py",
     "backend/tests/test_client_live_policy.py",
     "backend/tests/test_client_live.py",
+    "backend/tests/test_runtime_paths.py",
     "backend/tests/test_scanner_text_cache_atomic.py",
+    "backend/tests/test_skill_projection.py",
     "backend/pyproject.toml",
     "backend/uv.lock"
   ],
@@ -138,6 +143,8 @@
   "sandbox-image-smoke.yml": [
     "docker/sandbox/**",
     "backend/packages/harness/deerflow/community/aio_sandbox/**",
+    "backend/packages/harness/deerflow/sandbox/remote_absence.py",
+    "backend/tests/_aio_new_file_contract.py",
     "backend/tests/test_aio_sandbox_local_backend.py",
     "skills/public/data-analysis/**",
     "skills/public/business-report/**",

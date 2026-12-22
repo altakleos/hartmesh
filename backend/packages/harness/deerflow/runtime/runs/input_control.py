@@ -5,14 +5,34 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+from dataclasses import dataclass
 from uuid import uuid4
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, ToolMessage
+from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
+from deerflow.agents.human_input import extract_unanswered_human_input_request
 from deerflow.utils.messages import SUBAGENT_RESULT_MESSAGE_NAME
 
 from .inputs import RunInputs, input_sender
 from .schemas import GOAL_RUN_HARD_STOP_REASONS
+
+
+def waiting_for_user_choice(state) -> bool:
+    messages = state.get("messages") or []
+    for result in reversed(messages):
+        if not isinstance(result, ToolMessage):
+            break
+        artifact = result.artifact
+        if isinstance(artifact, dict):
+            if "human_input" in artifact and extract_unanswered_human_input_request(messages) is not None:
+                return True
+            if "assignment_card" in artifact:
+                from deerflow.agent_instances.chat_tools import successful_assignment_proposal
+
+                if successful_assignment_proposal(messages) is not None:
+                    return True
+    return False
 
 
 class ChildInputGate:
@@ -78,6 +98,13 @@ def _dispatch_message_id(request) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class DeferredSubagentUsage:
+    tool_call_id: str
+    dispatch_message_id: str | None
+    usage: dict[str, int]
+
+
 class RunInputControl:
     def __init__(self, inputs: RunInputs, *, agent_runs, thread_id: str, checkpointer, on_result=None, on_replan=None):
         self.inputs, self.agent_runs, self.thread_id, self.checkpointer = inputs, agent_runs, thread_id, checkpointer
@@ -87,11 +114,12 @@ class RunInputControl:
         self.current_input: str | None = None
         self.steering_active = False
         self.tasks: set[asyncio.Task] = set()
-        self.observed_tasks: set[asyncio.Task] = set()
+        self.observed_tasks: dict[asyncio.Task, str] = {}
+        self.stopping = False
         self.children: dict[str, tuple[ChildInputGate, str | None]] = {}
         self.interrupted_children: set[str] = set()
         self.receipts: list[HumanMessage] = []
-        self.deferred_usage: list[tuple[str, dict[str, int]]] = []
+        self.deferred_usage: list[DeferredSubagentUsage] = []
         self.pending_calls: set[str] = set()
         self.finished_calls: set[str] = set()
         self.on_result = on_result
@@ -110,6 +138,11 @@ class RunInputControl:
     def bind_execution(self, call_id, execution_id):
         gate, _ = self.children[call_id]
         self.children[call_id] = (gate, execution_id)
+        if self.stopping:
+            # The pass that stops the other children has already gone by.
+            from deerflow.subagents.executor import request_cancel_background_task
+
+            request_cancel_background_task(execution_id)
 
     async def pending(self):
         state = await self.inputs.read()
@@ -189,7 +222,7 @@ class RunInputControl:
                         child_gate.resume.clear()
                     call_id = request.tool_call["id"]
                     self.pending_calls.add(call_id)
-                    self.observed_tasks.add(native)
+                    self.observed_tasks[native] = call_id
                     watcher = asyncio.create_task(self._observe(native, call_id, dispatch))
                     self.tasks.add(watcher)
                     return ToolMessage(
@@ -211,7 +244,9 @@ class RunInputControl:
             result = await native
             message = result.update["messages"][0] if hasattr(result, "update") else result
         except asyncio.CancelledError:
-            raise
+            if not self.stopping or not native.cancelled():
+                raise
+            message = self._failure(call_id, "cancelled", "The subagent was stopped because the Run is waiting for the user's answer")
         except Exception:
             message = self._failure(call_id, "failed", "The subagent result could not be collected")
         from deerflow.agents.middlewares.delegation_ledger import extract_delegations
@@ -221,7 +256,7 @@ class RunInputControl:
         self.delegations.extend({**entry, "run_id": self.inputs.run_id} for entry in extract_delegations([dispatch, message]))
         usage = normalize_token_usage(message.additional_kwargs.get(SUBAGENT_TOKEN_USAGE_KEY))
         if usage:
-            self.deferred_usage.append((call_id, usage))
+            self.deferred_usage.append(DeferredSubagentUsage(tool_call_id=call_id, dispatch_message_id=dispatch.id, usage=usage))
         self.receipts.append(
             HumanMessage(
                 content=json.dumps({"source": "subagent", "task_call_id": call_id, "result": message.content}, ensure_ascii=False),
@@ -265,11 +300,52 @@ class RunInputControl:
             while not result.execution_done_event.is_set():
                 await asyncio.sleep(0.05)
 
+    async def _settle_children(self):
+        """Stop every child and collect its final result and usage."""
+        self.stopping = True
+        await self.stop_children(all_children=True)
+        for native, call_id in self.observed_tasks.items():
+            # No execution to stop, so nothing else would end this call.
+            if self.children[call_id][1] is None:
+                native.cancel()
+        while active := [task for task in self.tasks if not task.done()]:
+            await asyncio.wait(active)
+
+    async def _outstanding_before_question(self, state):
+        """Write results no model step will read now, keeping the question last.
+
+        Readers find an open question or card only in the trailing tool
+        results, so a report appended after it would hide it.
+        """
+        from deerflow.agents.middlewares.token_usage_middleware import attribute_deferred_subagent_usage
+
+        if not self.receipts:
+            return None
+        # Stopping a child can take time. Do not write for a Run taken over since.
+        await self.inputs.close(self.delivered)
+        history = state.get("messages") or []
+        updates = {message.id: message for message in [*attribute_deferred_subagent_usage(history, self.deferred_usage), *self.receipts]}
+        history = [updates.pop(message.id, message) for message in history]
+        question = next((index for index in reversed(range(len(history))) if isinstance(history[index], AIMessage)), 0)
+        update = {"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *history[:question], *updates.values(), *history[question:]]}
+        if self.delegations:
+            update["delegations"] = self.delegations[:]
+        self.receipts.clear()
+        self.deferred_usage.clear()
+        self.delegations.clear()
+        return update
+
     async def finish_graph(self, state, runtime):
         await self.confirm_checkpoint()
+        # A length or safety stop ends one reply, not the Run: the context keeps
+        # it across hidden Goal turns, and new input and subtasks still count.
         if runtime.context.get("stop_reason") in GOAL_RUN_HARD_STOP_REASONS:
             await self.stop_children(all_children=True)
             return None
+        if waiting_for_user_choice(state):
+            await self.inputs.close_at_user_choice(self.delivered)
+            await self._settle_children()
+            return await self._outstanding_before_question(state)
         if self.steering_active:
             self.steering_active = False
             self.current_input = None

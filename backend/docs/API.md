@@ -389,7 +389,8 @@ stateless creates ignore cursors carried over from another run. Only the
 thread-scoped create endpoints support `Idempotency-Key`.
 
 `on_disconnect` governs the creating request of `/runs/stream` and `/runs/wait`,
-thread-scoped and stateless. With the default `cancel`, the Gateway interrupts
+thread-scoped and stateless. Disconnecting without `runs:cancel` leaves the
+run active. With that permission and the default `cancel`, the Gateway interrupts
 the run once when the client closes the connection before the run ends, for
 example after a client or proxy read timeout, so a retry on the same thread is
 admitted once the cancellation completes. The run can read `interrupted` while

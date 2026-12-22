@@ -55,9 +55,9 @@ def _split_inline_reasoning(content: str) -> tuple[str, bool]:
     return _trim("".join(parts)), False
 
 
-def assistant_words(text: str) -> str:
+def assistant_words(text: str, *, cut: bool = False) -> str:
     """Exclude both leading provider reasoning and the transcript's inline reasoning."""
-    return _trim(strip_think_blocks(text, transcript=True))
+    return _trim(strip_think_blocks(text, transcript=True, cut=cut))
 
 
 def close_inline_reasoning(content: str) -> str:

@@ -4,13 +4,35 @@ import io
 
 from deerflow.sandbox.exceptions import SandboxFileError
 
+# The whole message must be one of these sentences about the exact path. A
+# message that only mentions the path can be about another missing file.
+_MISSING_FILE_SENTENCES = frozenset({"file not found", "file does not exist", "no such file or directory", "[errno 2] no such file or directory"})
+
+
+def missing_file_matches_path(error: BaseException, path: str) -> bool:
+    """Distinguish a compatible SDK's target ENOENT from a missing transport file."""
+    if not isinstance(error, FileNotFoundError):
+        return False
+    if error.filename is not None:
+        return error.filename == path
+    if len(error.args) != 1 or not isinstance(error.args[0], str):
+        return False
+    message = error.args[0]
+    sentence, _, named = message.partition(": ")
+    return message == path or (sentence.lower() in _MISSING_FILE_SENTENCES and named in (path, f"'{path}'", f'"{path}"'))
+
 
 class SandboxReadFailure(str):
     """Legacy-compatible error text carrying exact provider failure evidence."""
 
-    def __new__(cls, text: str, error: Exception):
+    # Only a provider-confirmed absence of the requested file permits
+    # creation. An unavailable endpoint or a missing command does not.
+    missing: bool
+
+    def __new__(cls, text: str, error: Exception, *, missing: bool = False):
         value = super().__new__(cls, text)
         value.error = error
+        value.missing = missing
         return value
 
     def __copy__(self):

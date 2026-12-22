@@ -22,6 +22,7 @@ from deerflow.sandbox.command_scope import COMMAND_OWNER_ENV, CommandScopeCancel
 from deerflow.sandbox.download import DEFAULT_DOWNLOAD_LIMIT as _MAX_DOWNLOAD_SIZE
 from deerflow.sandbox.download import download_limit, read_download_stream
 from deerflow.sandbox.read_file_contract import SandboxReadFailure, slice_file_lines
+from deerflow.sandbox.remote_absence import CONFIRM_ABSENT_SCRIPT
 from deerflow.sandbox.remote_list_dir import (
     parse_remote_find_output,
     parse_remote_list_dir_output,
@@ -261,6 +262,7 @@ class AioSandbox(Sandbox):
     #: so shell state (exports, cwd, functions) carries from one command into
     #: the next — recorded bash evidence cannot prove a clean environment.
     persistent_shell_sessions = True
+    marks_read_failures = True
     artifact_root = "/mnt/user-data"
 
     #: HartMesh keeps per-tool-call abort (decision e of the upstream sync
@@ -1925,7 +1927,12 @@ class AioSandbox(Sandbox):
                 # ReadBeforeWrite probes every new-file write; 400 is a
                 # directory. Log quietly and return a model-actionable result.
                 logger.debug("Sandbox read_file of %r returned HTTP %s", path, e.status_code)
-                return SandboxReadFailure(unreadable, e)
+                # An endpoint or proxy can also answer 404, and images word a
+                # missing file differently. Trust the known answer for this
+                # exact path; otherwise ask the sandbox itself.
+                body = e.body
+                missing = e.status_code == 404 and ((isinstance(body, dict) and body.get("success") is False and body.get("message") == f"File does not exist: {path}") or self._confirms_absence(path))
+                return SandboxReadFailure(unreadable, e, missing=missing)
             logger.error("Failed to read file %r in sandbox: HTTP %s", path, e.status_code)
             return SandboxReadFailure(f"Error: failed to read {path} (HTTP {e.status_code})", e)
         except httpx.RemoteProtocolError as e:
@@ -1950,6 +1957,44 @@ class AioSandbox(Sandbox):
         if start_line is None and end_line is None:
             return content
         return slice_file_lines(content, start_line, end_line)
+
+    def _confirms_absence(self, path: str) -> bool:
+        """Whether the sandbox proves that nothing has *path*.
+
+        Anything short of the script's own proof, a failed or interrupted
+        command included, is False: the path may hold a file nobody can read.
+        """
+        token = uuid.uuid4().hex
+        timeout = self._LIST_DIR_TIMEOUT_SECONDS
+        with self._lock:
+            client = self._client
+            session_id: str | None = None
+            data = None
+            invalid = True
+            try:
+                session_id = self._ensure_default_shell_session_id(client)
+                result = client.shell.exec_command(
+                    id=session_id,
+                    command=f"sh -c {shlex.quote(CONFIRM_ABSENT_SCRIPT)} absent {shlex.quote(path)} {token}",
+                    no_change_timeout=self._effective_no_change_timeout(timeout),
+                    hard_timeout=timeout,
+                    request_options=self._command_request_options(timeout),
+                )
+                data = result.data if result else None
+                invalid = self._is_session_invalidating_shell_status(getattr(data, "status", None))
+            except ApiError as exc:
+                invalid = self._is_missing_shell_session_error(exc)
+                logger.warning("Sandbox could not confirm that a file is absent: HTTP %s", exc.status_code)
+            except Exception as exc:
+                logger.warning("Sandbox could not confirm that a file is absent (%s)", type(exc).__name__)
+            if invalid and session_id is not None:
+                # As in list_dir: do not reuse a shell in an unknown state.
+                self._default_shell_corrupted = True
+                self._recovery_session_id = None
+                self._cleanup_session_best_effort(client, session_id, context="absence check", request_options=self._bounded_cleanup_request_options())
+        if data is None or getattr(data, "status", None) not in (None, "completed") or getattr(data, "exit_code", None) not in (None, 0):
+            return False
+        return f"{token}:missing" in (getattr(data, "output", None) or "").splitlines()
 
     def download_file(self, path: str, *, max_bytes: int | None = None) -> bytes:
         """Download file bytes from the sandbox.
