@@ -1891,6 +1891,8 @@ export interface Translations {
     /** Follows the words of the button with the account name. */
     countToCheck: (count: number) => string;
     toCheck: (names: string) => string;
+    /** A name that also stands for something in another section. */
+    inSection: (name: string, section: string) => string;
     signedInAs: (address: string) => string;
     skipToMessage: string;
     skipToContent: string;

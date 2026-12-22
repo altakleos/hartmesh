@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { synthDetail } from "../fixtures/synth";
 
+import { pictureLetters } from "./utils/low-rows";
 import { expectPressableTarget, pressControl } from "./utils/pressable-target";
 import {
   OWN,
@@ -117,6 +118,24 @@ for (const [width, height] of [
         expect(await sideways(page)).toBeLessThanOrEqual(1);
       }
     });
+
+test("@workspace-smoke large text leaves a bot's initials whole in their circle", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "A phone's screen");
+  await page.setViewportSize({ width: 320, height: 568 });
+  await telegramPage(page, { synths, bots: [telegramBot()] });
+  await page.goto(TELEGRAM_PAGE);
+  const row = telegramRow(page, `agent.${OWN}`);
+  const usual = await pictureLetters(row);
+  await page.addStyleTag({ content: "html{font-size:200%!important}" });
+  expect(await pictureLetters(row)).toEqual({
+    ...usual,
+    lines: 1,
+    inside: true,
+  });
+});
 
 test("@workspace-smoke the keyboard goes from Open to Change setup and back to it", async ({
   page,

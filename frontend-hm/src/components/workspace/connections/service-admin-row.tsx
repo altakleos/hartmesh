@@ -91,7 +91,8 @@ export function ServiceAdminRow({
   const companyOnly = !!row.offered.company && !row.offered.personal;
   let state = "";
   if (gone) state = kept;
-  else if (setup?.state === "needed") state = copy.services.notSetUp;
+  else if (setup?.state === "needed")
+    state = [copy.services.notSetUp, kept].filter(Boolean).join(" · ");
   else
     state = [
       companyOnly && copy.services.companyOnly,

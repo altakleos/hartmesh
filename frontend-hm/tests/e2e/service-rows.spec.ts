@@ -10,6 +10,7 @@ import { connections, CONNECTIONS } from "./utils/connections";
 import {
   expectLowRow,
   lowRow,
+  pictureLetters,
   settled,
   sideways,
   SIZES,
@@ -92,6 +93,42 @@ for (const [width, height] of SIZES)
         expect(await sideways(list)).toBeLessThanOrEqual(1);
       }
     });
+
+test("@workspace-smoke large text leaves a low row its picture and gaps", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "A phone's screen");
+  await page.setViewportSize({ width: 320, height: 568 });
+  // Without a picture or a sign of its own the tile holds a letter.
+  await connections(page, [
+    adminService("sample-mail", 5, { picture: null, glyph: null }),
+  ]);
+  const list = await open(page);
+  const row = lowRow(list, page, "Sample Mail");
+  const usual = await pictureLetters(row);
+  await page.addStyleTag({ content: "html{font-size:200%!important}" });
+  expect(await pictureLetters(row)).toEqual({
+    ...usual,
+    lines: 1,
+    inside: true,
+  });
+  const sizes = await row.evaluate((row) => {
+    const [picture, words, control] = [...row.firstElementChild!.children].map(
+      (part) => part.getBoundingClientRect(),
+    );
+    const tile = row
+      .querySelector("[data-theme-part='tile']")!
+      .getBoundingClientRect();
+    return [
+      tile.width,
+      tile.height,
+      words!.left - picture!.right,
+      control!.left - words!.right,
+    ].map(Math.round);
+  });
+  expect(sizes).toEqual([36, 36, 12, 12]);
+});
 
 test("@workspace-smoke all services are seen at once on a phone", async ({
   page,

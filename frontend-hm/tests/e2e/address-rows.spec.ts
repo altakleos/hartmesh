@@ -245,8 +245,11 @@ for (const [width, height] of [
             expect(part.left).toBeGreaterThanOrEqual(parts.name.left - 1);
             expect(part.right).toBeLessThanOrEqual(parts.edge.right + 1);
           }
-          for (const link of await item.getByRole("button").all())
+          for (const link of await item.getByRole("button").all()) {
+            await clear(link);
             await expectPressableTarget(link, touch ? 44 : 24);
+          }
+          await clear(item.getByRole("switch"));
           await expectPressableTarget(
             item.getByRole("switch"),
             touch ? 44 : 36,

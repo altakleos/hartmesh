@@ -69,7 +69,7 @@ export function KeyRow({
         entry.letter === "+" ? (
           <span
             aria-hidden
-            className="grid size-9 place-items-center rounded-lg border text-lg"
+            className="grid size-9 place-items-center rounded-lg border text-[18px] leading-[calc(1.75/1.125)]"
           >
             +
           </span>

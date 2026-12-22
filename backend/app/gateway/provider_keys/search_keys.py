@@ -29,7 +29,8 @@ class Snapshot:
     choice: Choice | None
     keys: tuple[CompanySearchKey, ...] = field(repr=False)
 
-    event: SearchChange | None = field(default=None, repr=False)
+    # The change that made ``choice``. None where nobody did.
+    chosen_by: SearchChange | None = field(default=None, repr=False)
 
 
 def destination(entry):
@@ -48,9 +49,13 @@ async def _read(db):
     for _ in range(3):
         last = await _latest(db)
         rows = tuple(await db.scalars(select(CompanySearchKey).order_by(CompanySearchKey.sequence).execution_options(populate_existing=True)))
+        # Other changes keep the choice, or clear it until one of these again.
+        made = await db.scalar(select(SearchChange).where(SearchChange.action.in_(("add", "choose"))).order_by(SearchChange.sequence.desc()).limit(1))
         if last is await _latest(db):
             choice = Choice(last.provider, last.source) if last and last.source else None
-            return Snapshot(last.sequence if last else 0, choice, rows, last)
+            if made and (not choice or (made.provider, made.source) != (choice.provider, choice.source)):
+                made = None
+            return Snapshot(last.sequence if last else 0, choice, rows, made)
     raise company.Conflict("changed")
 
 
