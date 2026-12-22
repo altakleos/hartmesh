@@ -61,6 +61,7 @@ import {
   isSettingsLayerActive,
   pushSettingsLayer,
   selectSettingsSection,
+  type ConnectionsPage,
   type SettingsLocation,
 } from "./settings-dialog-store";
 import { useSettingsRowValues } from "./settings-row-values";
@@ -203,7 +204,10 @@ export function SettingsDialog({
   const { localSkillManagement } = useCustomerAdministration();
   const { profile, isLoading: presentationLoading } =
     useWorkspacePresentation();
-  const channels = useSettingsChannels(defaultSection === "channels", app);
+  const channels = useSettingsChannels(
+    defaultSection === "channels",
+    defaultSection === "channels" ? app : undefined,
+  );
   const agents = useAgentInstances();
   const notification = useNotification();
   const needs = useAttention();
@@ -308,12 +312,17 @@ export function SettingsDialog({
     allRows,
     defaultSection === "list" ? "account" : defaultSection,
   );
+  // The lists of the company's connections, which are pages of Connections.
+  const list =
+    active === "connections" && administrator
+      ? (app as ConnectionsPage | undefined)
+      : undefined;
   const sub =
     active === "channels" &&
     (channels.shared ||
       (telegramOnly && administrator && app?.startsWith("company")))
       ? app
-      : undefined;
+      : list;
   const aiModels = active === "aiModels" && administrator;
   const aiLayer = useAIModelsLayer(aiModels);
   const [keyTitle, setKeyTitle] = useState<string>();
@@ -335,19 +344,21 @@ export function SettingsDialog({
     <span className="text-muted-foreground text-xs">{positionText}</span>
   ) : null;
   const attention = useAIModelsAttention();
-  const innerTitle = sub
-    ? channelHeading(sub, channels.groups, locale === "zh-CN", administrator)
-    : aiLayer
-      ? isSearchLayer(aiLayer)
-        ? (keyTitle ?? t.aiModels.lead.search)
-        : aiLayer === "detail"
-          ? (keyTitle ?? t.aiModels.lead.keys)
-          : aiLayer === "models" || aiLayer === "replace"
-            ? t.aiModels.company[aiLayer]
-            : aiLayer === "add" || aiLayer === "check" || aiLayer === "choose"
-              ? t.aiModels.noModel.button
-              : t.aiModels.lead[aiLayer]
-      : undefined;
+  const innerTitle = list
+    ? t.connections[list === "address" ? "byAddress" : list].heading
+    : sub
+      ? channelHeading(sub, channels.groups, locale === "zh-CN", administrator)
+      : aiLayer
+        ? isSearchLayer(aiLayer)
+          ? (keyTitle ?? t.aiModels.lead.search)
+          : aiLayer === "detail"
+            ? (keyTitle ?? t.aiModels.lead.keys)
+            : aiLayer === "models" || aiLayer === "replace"
+              ? t.aiModels.company[aiLayer]
+              : aiLayer === "add" || aiLayer === "check" || aiLayer === "choose"
+                ? t.aiModels.noModel.button
+                : t.aiModels.lead[aiLayer]
+        : undefined;
   const channel =
     sub?.split("/")[0] ??
     (active === "channels" && telegramOnly ? "telegram" : undefined);
@@ -368,6 +379,11 @@ export function SettingsDialog({
   const SectionHeading = aiModels ? "h1" : "h2";
 
   const innerRef = useRef<HTMLHeadingElement>(null);
+  // For where the whole group of rows can disappear when a page is left.
+  const focusSection = (section: SettingsSectionId) =>
+    (desktop ? rowRefs.current.get(section) : titleRef.current)?.focus({
+      preventScroll: true,
+    });
   useLayoutEffect(() => {
     if (sub || aiLayer) {
       // A page that opens with a result has put the focus on it already.
@@ -526,6 +542,10 @@ export function SettingsDialog({
               asChild={aiModels && !desktop && !showList}
               className={cn(
                 "min-w-0 flex-auto focus:outline-none",
+                // The name of a list is read whole.
+                list &&
+                  !desktop &&
+                  "[overflow-wrap:anywhere] whitespace-normal",
                 aiLayer && !desktop ? "[overflow-wrap:anywhere]" : "truncate",
               )}
             >
@@ -608,7 +628,12 @@ export function SettingsDialog({
                     {active === "account" && <AccountSettingsPage />}
                     {active === "appearance" && <AppearanceSettingsPage />}
                     {active === "memory" && <MemorySettingsPage />}
-                    {active === "connections" && <ConnectionsSettingsPage />}
+                    {active === "connections" && (
+                      <ConnectionsSettingsPage
+                        title={desktop ? innerRef : titleRef}
+                        focusSection={() => focusSection("connections")}
+                      />
+                    )}
                     {active === "subagents" && <SubagentSettingsPage />}
                     {active === "skills" && <SkillSettingsPage />}
                     {active === "notification" && (
@@ -628,13 +653,7 @@ export function SettingsDialog({
                             preventScroll: true,
                           })
                         }
-                        focusSection={() => {
-                          // The whole group can disappear when the list returns.
-                          (desktop
-                            ? rowRefs.current.get("channels")
-                            : titleRef.current
-                          )?.focus({ preventScroll: true });
-                        }}
+                        focusSection={() => focusSection("channels")}
                       />
                     )}
                     {active === "integrations" && <IntegrationsSettingsPage />}

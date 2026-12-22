@@ -54,7 +54,7 @@ import {
   memberService,
 } from "../../../../fixtures/connection-rows";
 
-import { mount } from "./support";
+import { leaveList, listPage, mount, pageTitle } from "./support";
 
 const SETTINGS = "/workspace/chats/new?settings=connections";
 
@@ -109,7 +109,7 @@ async function comeBack(
     // A development build runs each effect twice.
     <StrictMode>
       <WorkspaceConnectionReturn />
-      {at.startsWith(SETTINGS) && <ConnectionsSettingsPage />}
+      {at.startsWith(SETTINGS) && <ConnectionsSettingsPage title={pageTitle} />}
     </StrictMode>,
     options.zh,
   );
@@ -183,9 +183,8 @@ for (const zh of [false, true]) {
         { outcome },
         { zh },
       );
-      const list = await screen.findByRole("dialog", {
-        name: say("Company connections", "公司连接"),
-      });
+      const list = await waitFor(listPage);
+      expect(list.dataset.connectionsPage).toBe("company");
       const told = await within(list).findByText(notice);
       expect(told.closest('[role="status"]')).not.toBeNull();
       expect(screen.getAllByText(notice)).toHaveLength(1);
@@ -194,15 +193,23 @@ for (const zh of [false, true]) {
           within(list).getByRole("button", { name: link }),
         ),
       );
-      expect(window.location.search).toBe("?settings=connections");
+      expect(window.location.search).toBe(
+        "?settings=connections&connections_page=company",
+      );
       // The router would write the address later, over the entry of the list.
       expect(mock.replace).not.toHaveBeenCalled();
       expect(mock.toast).not.toHaveBeenCalled();
 
-      fireEvent.click(
-        within(list).getByRole("button", { name: say("Close", "关闭") }),
-      );
+      // The browser's Back: the Connections page, with Settings open.
+      await act(async () => {
+        const moved = new Promise((done) =>
+          window.addEventListener("popstate", done, { once: true }),
+        );
+        window.history.back();
+        await moved;
+      });
       await waitFor(() => expect(list.isConnected).toBe(false));
+      expect(window.location.search).toBe("?settings=connections");
       expect(screen.queryByText(notice)).toBeNull();
       screen.getByRole("button", {
         name: say("Company connections", "公司连接"),
@@ -213,17 +220,11 @@ for (const zh of [false, true]) {
 
 it("puts the focus on the list's title where the service was switched off meanwhile", async () => {
   await comeBack([mail({ status: "off" })], { outcome: "service-off" });
-  const list = await screen.findByRole("dialog", {
-    name: "Company connections",
-  });
+  const list = await waitFor(listPage);
   await within(list).findByText(
     "Sample Mail was not connected. Sample Mail is switched off. Switch it on under Services first.",
   );
-  await waitFor(() =>
-    expect(document.activeElement).toBe(
-      within(list).getByRole("heading", { name: "Company connections" }),
-    ),
-  );
+  await waitFor(() => expect(document.activeElement).toBe(pageTitle.current));
 });
 
 it.each([
@@ -253,7 +254,7 @@ it("leaves an open set-up and what was typed in it alone, and tells the outcome 
   ];
   await comeBack(services, {}, { until: new Promise((done) => (tell = done)) });
   fireEvent.click(await screen.findByRole("button", { name: "Services" }));
-  const list = await screen.findByRole("dialog", { name: "Services" });
+  const list = await waitFor(listPage);
   fireEvent.click(
     within(list).getByRole("button", { name: "Change setup: Sample Mail" }),
   );
@@ -265,9 +266,7 @@ it("leaves an open set-up and what was typed in it alone, and tells the outcome 
   expect(told.closest('[role="dialog"]')).toBeNull();
   expect(secret.isConnected).toBe(true);
   expect(secret.value).toBe("test-only");
-  expect(
-    screen.queryByRole("dialog", { name: "Company connections", hidden: true }),
-  ).toBeNull();
+  expect(listPage().dataset.connectionsPage).toBe("services");
 });
 
 it("tells the outcome in the company's list where that is open already", async () => {
@@ -280,9 +279,7 @@ it("tells the outcome in the company's list where that is open already", async (
   fireEvent.click(
     await screen.findByRole("button", { name: "Company connections" }),
   );
-  const list = await screen.findByRole("dialog", {
-    name: "Company connections",
-  });
+  const list = await waitFor(listPage);
   await act(async () => tell());
   await within(list).findByText("Sample Mail is connected.");
   expect(screen.getAllByText("Sample Mail is connected.")).toHaveLength(1);
@@ -296,8 +293,10 @@ it("keeps the other parts of the address in their order", async () => {
       at: SETTINGS + "&display=keep",
     },
   );
-  await screen.findByRole("dialog", { name: "Company connections" });
-  expect(window.location.search).toBe("?settings=connections&display=keep");
+  await waitFor(listPage);
+  expect(window.location.search).toBe(
+    "?settings=connections&display=keep&connections_page=company",
+  );
 });
 
 it("brings a person's own connection back to its row, as before", async () => {
@@ -325,4 +324,21 @@ it("tells it in the conversation it was asked from, as before", async () => {
   );
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(window.location.search).toBe("");
+});
+
+it("leads back to Connections after signing in from the list's own page", async () => {
+  await comeBack(
+    [mail({ company: connection() })],
+    {},
+    { at: SETTINGS + "&connections_page=company" },
+  );
+  const list = await waitFor(listPage);
+  await within(list).findByText("Sample Mail is connected.");
+  expect(window.history.state.workspaceSettings).toMatchObject({
+    depth: 2,
+    appDepth: 1,
+  });
+  await leaveList();
+  expect(window.location.search).toBe("?settings=connections");
+  expect(list.isConnected).toBe(false);
 });

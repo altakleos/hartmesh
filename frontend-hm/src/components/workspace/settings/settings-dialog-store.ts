@@ -6,6 +6,9 @@ import { isSettingsSection, type SettingsSectionId } from "./settings-sections";
 
 export type SettingsLocation = SettingsSectionId | "list";
 
+const CONNECTIONS_PAGES = ["services", "company", "address"] as const;
+export type ConnectionsPage = (typeof CONNECTIONS_PAGES)[number];
+
 type SettingsDialogState = {
   open: boolean;
   section: SettingsLocation;
@@ -17,6 +20,8 @@ type SettingsHistory = {
   depth: number;
   fromLink: boolean;
   appDepth?: number;
+  /** The windows that were under this page when it was opened. */
+  appLayers?: number;
   layers?: string[];
 };
 
@@ -39,7 +44,6 @@ const CLOSED: SettingsDialogState = {
 let snapshot = CLOSED;
 let stripLinkOnReturn = false;
 let closingLayers = false;
-let keptLayers = 0;
 let returningLayer: string | undefined;
 const listeners = new Set<() => void>();
 
@@ -72,15 +76,18 @@ function write(
   method: "pushState" | "replaceState",
   location: SettingsLocation | undefined,
   marker?: SettingsHistory,
-  app = location === "channels" ? snapshot.app : undefined,
+  app = location === snapshot.section ? snapshot.app : undefined,
   url = new URL(window.location.href),
 ) {
   if (snapshot.app === "telegram" && app !== "telegram") {
     url.searchParams.delete("telegram");
     url.searchParams.delete("telegram_setup");
   }
-  if (app) url.searchParams.set("chat_app", app);
-  else url.searchParams.delete("chat_app");
+  // Each section with pages inside it names the open one in the address.
+  const page = location === "connections" ? "connections_page" : "chat_app";
+  for (const name of ["chat_app", "connections_page"])
+    if (app && name === page) url.searchParams.set(name, app);
+    else url.searchParams.delete(name);
   if (location) {
     url.searchParams.set("settings", location);
   } else {
@@ -136,7 +143,9 @@ export function syncSettingsLocation() {
         (search.has("telegram") || search.has("telegram_setup")
           ? "telegram"
           : undefined))
-      : undefined;
+      : raw === "connections"
+        ? CONNECTIONS_PAGES.find((id) => id === search.get("connections_page"))
+        : undefined;
   if (
     snapshot.open === open &&
     snapshot.section === section &&
@@ -182,8 +191,22 @@ export function openSettingsDialog(
   if (section) selectSettingsSection(section);
 }
 
+/** The entries from the one before the open page to here, windows included. */
+function entriesOfPage(marker: SettingsHistory, pages = 1) {
+  return pages + historyLayers().length - (marker.appLayers ?? 0);
+}
+
 export function selectSettingsSection(section: SettingsSectionId) {
   const marker = settingsHistory() ?? { depth: 0, fromLink: true };
+  if (snapshot.section === "connections" && snapshot.app && marker.appDepth) {
+    // Below the page first: replaced where it stands, it would leave two
+    // entries that show the same, and one Back that does nothing.
+    window.addEventListener("popstate", () => selectSettingsSection(section), {
+      once: true,
+    });
+    window.history.go(-entriesOfPage(marker, marker.appDepth));
+    return;
+  }
   if (snapshot.app) {
     write("replaceState", section, { ...marker, appDepth: 0 }, "");
     return;
@@ -195,27 +218,36 @@ export function selectSettingsSection(section: SettingsSectionId) {
   }
 }
 
-export function openChatApp(app: string) {
-  if (!snapshot.open) openSettingsDialog("channels");
+export function openChatApp(
+  app: string,
+  section: "channels" | "connections" = "channels",
+) {
+  if (!snapshot.open) openSettingsDialog(section);
   const marker = settingsHistory() ?? { depth: 0, fromLink: true };
   write(
     "pushState",
-    "channels",
+    section,
     {
       ...marker,
       depth: marker.depth + 1,
       appDepth: (marker.appDepth ?? 0) + 1,
+      appLayers: marker.layers?.length ?? 0,
     },
     app,
   );
 }
+/** One step back from the page of an app, or of a list of connections. */
 export function backFromChatApp() {
   const marker = settingsHistory();
-  if (marker?.appDepth) window.history.back();
-  else
+  if (marker?.appDepth) {
+    // A reload leaves the entry of a window that it has closed above the page.
+    const entries = entriesOfPage(marker);
+    if (entries > 1) window.history.go(-entries);
+    else window.history.back();
+  } else
     write(
       "replaceState",
-      "channels",
+      snapshot.section,
       marker,
       snapshot.app?.split("/").slice(0, -1).join("/") ?? "",
     );
@@ -318,8 +350,9 @@ export function returnToSettingsLayer(layer: string) {
 
 /**
  * Somebody comes back from another site to an address of Connections. Put the
- * product's page under Settings again, as if Settings had been opened there.
- * All at once: the router would write the address later, without these entries.
+ * product's page under Settings again, as if Settings had been opened there,
+ * and the Connections page under a page of it. All at once: the router would
+ * write the address later, without these entries.
  */
 export function rebuildConnectionsHistory(address: string) {
   const target = () => new URL(address, window.location.href);
@@ -331,36 +364,32 @@ export function rebuildConnectionsHistory(address: string) {
   }
   const phone = window.matchMedia(PHONE).matches;
   const at = (depth: number) => ({ depth, fromLink: false });
-  write("replaceState", undefined, undefined, undefined, target());
-  if (phone) write("pushState", "list", at(1), undefined, target());
-  write("pushState", "connections", at(phone ? 2 : 1), undefined, target());
+  const page = target().searchParams.get("connections_page") ?? "";
+  write("replaceState", undefined, undefined, "", target());
+  if (phone) write("pushState", "list", at(1), "", target());
+  const root = phone ? 2 : 1;
+  write("pushState", "connections", at(root), "", target());
+  if (page)
+    write(
+      "pushState",
+      "connections",
+      { ...at(root + 1), appDepth: 1 },
+      page,
+      target(),
+    );
 }
 
-/**
- * Return from nested sheets to the current section before leaving the page, or
- * to the first `keep` of them.
- */
-export function closeSettingsLayers(after?: () => void, keep = 0) {
-  if (closingLayers) {
-    // This call closes what the first one keeps.
-    if (keptLayers > keep)
-      window.addEventListener(
-        "popstate",
-        () => closeSettingsLayers(after, keep),
-        { once: true },
-      );
-    return;
-  }
+/** Return from nested sheets to the current section before leaving the page. */
+export function closeSettingsLayers(after?: () => void) {
+  if (closingLayers) return;
   const layers = historyLayers();
-  const open = layers.flatMap((entry, at) => (layerOf(entry) ? [at] : []));
-  // The entry of the first layer to close, and all above it.
-  const first = open[keep];
-  if (first === undefined) {
+  // The entry of the first open layer, and all above it, go.
+  const first = layers.findIndex((entry) => layerOf(entry));
+  if (first < 0) {
     after?.();
     return;
   }
   closingLayers = true;
-  keptLayers = keep;
   window.addEventListener(
     "popstate",
     () => {

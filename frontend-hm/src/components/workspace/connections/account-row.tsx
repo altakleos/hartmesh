@@ -205,7 +205,7 @@ export function AccountRow({
         ),
       row.service_id,
     );
-    closeSettingsLayers(sheet.close, 1);
+    closeSettingsLayers(sheet.close);
   });
   useEffect(() => {
     if (!over) return;

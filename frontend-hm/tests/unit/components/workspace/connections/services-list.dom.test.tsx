@@ -55,7 +55,14 @@ import {
   withdrawn,
 } from "../../../../fixtures/connection-rows";
 
-import { mount, openList, readRow } from "./support";
+import {
+  leaveAddress,
+  leaveList,
+  mount,
+  openList,
+  pageTitle,
+  readRow,
+} from "./support";
 
 beforeEach(() => Object.values(mock).forEach((call) => call.mockReset()));
 afterEach(cleanup);
@@ -90,7 +97,8 @@ for (const zh of [false, true]) {
     });
   async function list(...rows: ServiceView[]) {
     mock.load.mockResolvedValue(answer(rows));
-    await mount(<ConnectionsSettingsPage />, zh);
+    leaveAddress();
+    await mount(<ConnectionsSettingsPage title={pageTitle} />, zh);
     return openList(services);
   }
 
@@ -409,7 +417,7 @@ for (const zh of [false, true]) {
           refused("Sample CRM", { service_id: "sample-crm", status: "off" }),
         ]),
       );
-      await mount(<ConnectionsSettingsPage />, zh);
+      await mount(<ConnectionsSettingsPage title={pageTitle} />, zh);
       const entry = await screen.findByRole("button", { name: services });
       const detail = document.getElementById(
         entry.getAttribute("aria-describedby")!,
@@ -552,7 +560,7 @@ const flip = () =>
   screen.getByRole("switch", { name: "Switch Sample Mail on for the company" });
 async function open(...rows: ServiceView[]) {
   mock.load.mockResolvedValue(answer(rows));
-  await mount(<ConnectionsSettingsPage />);
+  await mount(<ConnectionsSettingsPage title={pageTitle} />);
   return openList("Services");
 }
 
@@ -755,16 +763,12 @@ it("moves the focus to the title after the list was read at the second try", asy
   again.focus();
   fireEvent.click(again);
   await waitFor(() => expect(alert.isConnected).toBe(false));
-  await waitFor(() =>
-    expect(document.activeElement).toBe(
-      within(panel).getByRole("heading", { name: "Services" }),
-    ),
-  );
+  await waitFor(() => expect(document.activeElement).toBe(pageTitle.current));
 });
 
 it("keeps the list and a typed secret when it cannot be read on returning to the page", async () => {
   mock.load.mockResolvedValue(answer([adminService("sample-mail", 5)]));
-  const client = await mount(<ConnectionsSettingsPage />);
+  const client = await mount(<ConnectionsSettingsPage title={pageTitle} />);
   const panel = await openList("Services");
   fireEvent.click(
     within(panel).getByRole("button", { name: "Change setup: Sample Mail" }),
@@ -938,10 +942,10 @@ it("drops the saved notice at the next act, and when the list is closed", async 
   await save();
   fireEvent.click(flip());
   fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
-  await waitFor(() => expect(screen.getAllByRole("dialog")).toEqual([panel]));
+  await waitFor(() => expect(screen.queryAllByRole("dialog")).toEqual([]));
   expect(screen.queryByText(text)).toBeNull();
   await save();
-  fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+  await leaveList();
   await waitFor(() => expect(panel.isConnected).toBe(false));
   expect(screen.queryByText(text)).toBeNull();
   panel = await openList("Services");
@@ -950,7 +954,7 @@ it("drops the saved notice at the next act, and when the list is closed", async 
 
 it("closes the list once an answer says that the reader is no administrator", async () => {
   mock.load.mockResolvedValue(answer([adminService("sample-mail", 5)]));
-  const client = await mount(<ConnectionsSettingsPage />);
+  const client = await mount(<ConnectionsSettingsPage title={pageTitle} />);
   const panel = await openList("Services");
   mock.load.mockResolvedValue(
     answer([{ ...exampleService("sample-mail"), setup: undefined }], {
