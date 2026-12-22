@@ -6503,8 +6503,20 @@ Administrators choose the installation's search, and manage the company's own
 search keys, from **Settings → AI models → Web search**. See “Keys and
 models an earlier release saved” for model credentials.
 
-**With nothing chosen and no company key, nothing changes**: the first search
-with a key in `.env` answers, or the profile's own search without one.
+**With nothing chosen and no company key**, the first search with a key in
+`.env` answers, or the profile's own search without one.
+
+**An upgrade changes this if `.env` holds more than one search key.** Earlier,
+each tool took the first key that provides it: with keys for Tavily, Serper
+and Exa, Tavily searched, Serper found pictures and Exa read pages. Now one
+search is the chosen one, and the profile's own tools do what it does not
+offer. In that example Tavily goes on searching, while picture search and page
+reading move to the profile's own tools. To keep a service for one of them,
+choose a search that offers it, under **Web search** or as
+`web_search.default` in the lists: Serper or Brave for pictures; Exa,
+Firecrawl, GroundRoute or FastCRW for pages. It then answers every search too,
+and none of these offers both. The other keys stay in `.env`, unused until
+their search is chosen.
 
 **Which search answers.** The administrator's choice, then the lists'
 `web_search.default`, then the first search with a key, then the profile's
@@ -6612,10 +6624,12 @@ id and name, when. The value is never part of it. Earlier changes stay in
 **What is refused.** A key is sent once to the service it is for and saved
 only if that search succeeds. A key that is not one printable token is never
 sent. Each installation has a limited number of checks per minute. With
-an earlier-form `HARTMESH_MODELS_FILE` or a disabled `company_keys.allowed`
-flag, the provider keeps the keys: administrators can still choose among the
-searches there are and remove a company key, but not add or replace one. An
-earlier-form file resolves its settings against the environment alone.
+`company_keys.allowed: false`, the provider keeps the keys: administrators can
+still choose among the searches there are and remove a company key, but not add
+or replace one. Under an earlier-form `HARTMESH_MODELS_FILE` they can only
+choose: a company key is kept, but it is unused and not shown, so it cannot be
+removed there. An earlier-form file resolves its settings against the
+environment alone.
 
 **Rolling back, and a stored key that stops rendering.** A release earlier
 than the one that added this has no record of its database table, so its

@@ -242,6 +242,59 @@ describe("Search settings", () => {
         .warning,
     ).toBe("true");
   });
+  it.each([
+    [
+      false,
+      "From Keeper",
+      "Keeper manages the keys here. To use a key of your own, ask Keeper.",
+    ],
+    [
+      true,
+      "由 Keeper 提供",
+      "这里的密钥由 Keeper 管理。如需使用自己的密钥，请联系 Keeper。",
+    ],
+  ])(
+    "calmly tells that the configuration sets the search (Chinese: %s)",
+    async (zh, lead, line) => {
+      gateway.branding = { providerName: "Keeper", supportURL: null };
+      answer({ source: "configuration" });
+      show(zh);
+      expect(await screen.findByText(line)).toBeTruthy();
+      for (const role of ["alert", "status", "button", "radio"])
+        expect(screen.queryByRole(role)).toBeNull();
+      cleanup();
+      answer({ source: "configuration" });
+      show(zh, true);
+      expect((await screen.findByText(lead)).dataset.warning).toBe("false");
+    },
+  );
+  it("turns calm when Try again finds the search set in the configuration", async () => {
+    answer({ detail: { code: "unavailable" } }, 503);
+    show();
+    await screen.findByText("Web search could not be checked.");
+    answer({ source: "configuration" });
+    await press("Try again");
+    const line =
+      "Your provider manages the keys here. To use a key of your own, ask your provider.";
+    const told = await screen.findByText(line);
+    expect(screen.queryByText("Web search could not be checked.")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(document.activeElement?.contains(told)).toBe(true);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+  it("turns calm when a change finds the search set in the configuration", async () => {
+    answer(owned);
+    show();
+    const native = await screen.findByRole("radio", {
+      name: /Built-in search/,
+    });
+    answer({ detail: { code: "unavailable" } }, 503);
+    answer({ source: "configuration" });
+    fireEvent.click(native);
+    expect(await screen.findByText(/manages the keys here/)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
+  });
   it("only shows the configured support link if no new search is offered", async () => {
     gateway.branding = {
       providerName: "Keeper",

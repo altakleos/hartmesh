@@ -126,6 +126,9 @@ def test_a_configuration_without_a_built_in_search_keeps_its_own_tools(running):
         async with running(config) as state:
             assert getattr(state, "search_service", None) is None
             assert search_runtime._registration is None
+            assert state.search_in_configuration is True
+        async with SearchStandIn() as local, running(_at(local)) as state:
+            assert state.search_in_configuration is False
 
     asyncio.run(scenario())
 

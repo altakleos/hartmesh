@@ -22,6 +22,7 @@ const gateway = rs.hoisted(() => ({
   read: null as unknown,
   keys: [] as unknown[],
   search: null as unknown,
+  failSearch: false,
   failRead: 0,
   hangRead: false,
   reads: 0,
@@ -57,6 +58,7 @@ rs.mock("@/core/ai-models/api", () => {
     AIModelsRefusal,
     call: async (route: string, _schema: unknown, init: RequestInit) => {
       if (route.endsWith("/web-search")) {
+        if (gateway.failSearch) throw new AIModelsRefusal("unavailable", 503);
         const { builtIn, chosenOwn, offer } =
           await import("../../../../fixtures/web-search");
         if (init.method === "POST") gateway.search = chosenOwn();
@@ -175,6 +177,7 @@ afterEach(() => {
     provider: "Northwind Hosting",
     keys: [],
     search: null,
+    failSearch: false,
     failRead: 0,
     hangRead: false,
     reads: 0,
@@ -290,6 +293,37 @@ describe("the first screen", () => {
       expect(lead.textContent).toContain("Built-in search · No key needed"),
     );
   });
+
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+  ])(
+    "keeps the row calm for a search set in the configuration (Chinese: %s, after a failure: %s)",
+    async (zh, failed) => {
+      gateway.search = { source: "configuration" };
+      gateway.failSearch = failed;
+      show(zh);
+      const lead = await screen.findByRole("button", {
+        name: zh ? /网页搜索/ : /Web search/,
+      });
+      const retry = zh ? "重试" : "Try again";
+      if (failed) {
+        const again = await screen.findByRole("button", { name: retry });
+        expect(lead.textContent).toContain("could not be checked");
+        expect(lead.querySelector(".bg-warn")).toBeTruthy();
+        gateway.failSearch = false;
+        fireEvent.click(again);
+      }
+      await waitFor(() =>
+        expect(lead.textContent).toContain(
+          zh ? "由 Northwind Hosting 提供" : "From Northwind Hosting",
+        ),
+      );
+      expect(lead.querySelector(".bg-warn")).toBeNull();
+      expect(screen.queryByRole("button", { name: retry })).toBeNull();
+    },
+  );
 
   it("returns to Web search after a new key without telling of a conflict", async () => {
     show();

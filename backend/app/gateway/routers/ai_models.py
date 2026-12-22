@@ -123,6 +123,8 @@ async def summary(request: Request):
 
 @router.get("/web-search")
 async def describe_search(request: Request):
+    if getattr(request.app.state, "search_in_configuration", False):
+        return {"source": "configuration"}
     with web_search.service(request) as service:
         return web_search.public_view(await service.describe())
 

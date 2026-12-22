@@ -1020,6 +1020,9 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
         # from the config; everything after this reads the reloaded one.
         app.state.provider_keys = None
         app.state.provider_keys_applied = False
+        builtin_search = getattr(startup_config, "builtin_search_tools", None) and startup_config.get_builtin_search_tool("web_search")
+        # Without one there is nothing to choose here: the configuration's own tools search.
+        app.state.search_in_configuration = not builtin_search
         provider_keys_sf = get_session_factory()
         if provider_keys_sf is not None:
             from app.gateway.provider_keys.move import start_key_stores
@@ -1030,7 +1033,7 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
             # read before is read again when a stored key was applied or the
             # company's keys are held.
             options = {}
-            if getattr(startup_config, "builtin_search_tools", None) and startup_config.get_builtin_search_tool("web_search"):
+            if builtin_search:
                 from functools import partial
 
                 from app.gateway.provider_keys.search_service import register

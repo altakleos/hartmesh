@@ -714,7 +714,10 @@ JSON body. Saved keys show at most their last four characters.
 
 After a `409 stale` response, refresh the list before making another
 change. A `429 too_many` response means checks must wait. The routes
-return `503 unavailable` if the Gateway has no search service.
+return `503 unavailable` if the Gateway has no search service. Without a
+`web_search` entry in `builtin_search_tools`, the configuration's own tools
+search and nothing can be chosen here: the GET answers
+`{"source": "configuration"}`, and the page says who manages the keys.
 Search pictures require the same administrator session.
 
 The search used is the administrator's choice, then `web_search.default` in
