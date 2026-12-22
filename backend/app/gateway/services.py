@@ -3706,6 +3706,13 @@ async def _start_run(
                             "Thread metadata for %s has an invalid incarnation; MCP access will fail closed",
                             sanitize_log_param(thread_id),
                         )
+            if question_claim is None and not is_internal_caller:
+                # The run's own task does this before its agent can ask anything new.
+                # In the start itself, an ended request would leave the run without a task.
+                try:
+                    await close_when_written_past(request, thread_id, current_human_message)
+                except Exception:
+                    logger.warning("Open service questions of thread %s could not be closed", sanitize_log_param(thread_id), exc_info=True)
             from app.gateway.scheduled_task_access import prepare_scheduler_capability
 
             human_text = ""
@@ -3823,7 +3830,7 @@ async def _start_run(
         try:
             from app.gateway.agent_conversations import resident_run_admission
 
-            async with goal_thread_lock(thread_id), resident_run_admission(instance_execution, run_mgr, idempotency_key=idempotency_key) as admitted_record:
+            async with goal_thread_lock(thread_id), resident_run_admission(instance_execution, run_mgr, idempotency_key=idempotency_key) as admitted_record, run_mgr.starting(admission_run_id):
                 if require_existing_thread and not await thread_access_allowed():
                     raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
                 if instance_execution is not None:
@@ -3951,8 +3958,6 @@ async def _start_run(
 
                 if resending and record.idempotency_reused:
                     raise HTTPException(409, "Already sent")
-                if question_claim is None and not is_internal_caller:
-                    await close_when_written_past(request, thread_id, current_human_message)
                 if record.idempotency_reused:
                     stored = record.kwargs or {}
                     if stored.get("queued_input_stage") != (queued_attachments.stage["id"] if queued_attachments is not None else None):

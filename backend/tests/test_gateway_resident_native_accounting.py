@@ -12,6 +12,7 @@ from test_native_create_provider import fixture as fixture
 from test_native_slot_inventory import CID, SLOT
 
 from deerflow.agent_instances.residents import ResidentRegistry
+from deerflow.runtime.runs.manager import RunManager
 from deerflow.sandbox.admission import ProviderAdmission
 from deerflow.sandbox.exceptions import SandboxRuntimeAdmissionError
 from deerflow.spaces.docker import StorageHostUnqualified
@@ -42,7 +43,7 @@ def runtime(fixture):
     residents = ResidentRegistry(
         attachments=SimpleNamespace(on_contained=None, provider=SimpleNamespace(bootstrap_residents=lambda **_kwargs: (), readonly_roots=AsyncMock(return_value=()), _configured_mounts=())),
         provider=provider,
-        run_manager=SimpleNamespace(task_runs=lambda _key: {}, _runs={}),
+        run_manager=RunManager(),
         settle=AsyncMock(return_value=[]),
         owner_of=AsyncMock(return_value=None),
         replicas=3,
