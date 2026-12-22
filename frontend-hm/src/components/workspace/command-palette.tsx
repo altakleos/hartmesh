@@ -6,7 +6,7 @@ import {
   SettingsIcon,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   CommandDialog,
@@ -24,28 +24,47 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { closeWorkspaceDialogThen } from "@/components/ui/dialog-history";
 import { useI18n } from "@/core/i18n/hooks";
 import { useGlobalShortcuts } from "@/hooks/use-global-shortcuts";
 
 import { useSettingsDialog } from "./settings";
+import { leaveSettingsThen } from "./settings/settings-dialog-store";
 
 export function CommandPalette() {
   const { t } = useI18n();
   const router = useRouter();
-  const { openSettings } = useSettingsDialog();
+  const { open: settingsOpen, openSettings } = useSettingsDialog();
   const [open, setOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [isMac, setIsMac] = useState(false);
+  // Where the focus was before the palette: Settings returns it there.
+  const before = useRef<HTMLElement | null>(null);
+
+  const togglePalette = useCallback(() => {
+    if (!open) before.current = document.activeElement as HTMLElement | null;
+    setOpen(!open);
+  }, [open]);
 
   const handleNewChat = useCallback(() => {
-    router.push("/workspace/chats/new");
-    setOpen(false);
-  }, [router]);
+    const go = () => router.push("/workspace/chats/new");
+    const leave = () => (settingsOpen ? leaveSettingsThen(go) : go());
+    // The palette's history entry, given back after a move, would undo it.
+    // With the palette closed, any other dialog is left as it is.
+    if (open) closeWorkspaceDialogThen(() => setOpen(false), leave);
+    else leave();
+  }, [open, router, settingsOpen]);
 
   const handleOpenSettings = useCallback(() => {
-    setOpen(false);
-    openSettings("appearance");
-  }, [openSettings]);
+    // Give back the palette's history entry, or it stays as an empty step.
+    // Not without the palette: that would close another dialog and its draft.
+    if (!open) openSettings("appearance");
+    else
+      closeWorkspaceDialogThen(
+        () => setOpen(false),
+        () => openSettings("appearance", before.current),
+      );
+  }, [open, openSettings]);
 
   const handleShowShortcuts = useCallback(() => {
     setOpen(false);
@@ -54,12 +73,12 @@ export function CommandPalette() {
 
   const shortcuts = useMemo(
     () => [
-      { key: "k", meta: true, action: () => setOpen((o) => !o) },
+      { key: "k", meta: true, action: togglePalette },
       { key: "n", meta: true, shift: true, action: handleNewChat },
       { key: ",", meta: true, action: handleOpenSettings },
       { key: "/", meta: true, action: handleShowShortcuts },
     ],
-    [handleNewChat, handleOpenSettings, handleShowShortcuts],
+    [togglePalette, handleNewChat, handleOpenSettings, handleShowShortcuts],
   );
 
   useGlobalShortcuts(shortcuts);

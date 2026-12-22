@@ -10,6 +10,11 @@ import { synthDetail } from "../fixtures/synth";
 
 import { mockLangGraphAPI, type MockThread } from "./utils/mock-api";
 import { expectPressableTarget, pressControl } from "./utils/pressable-target";
+import {
+  openSettingsFromMenu,
+  openSettingsSection,
+  threeSizes,
+} from "./utils/settings-menu";
 
 const strings = enUS.telegramBots;
 const READY = { enabled: true, bots: "ready", reason: null };
@@ -1859,3 +1864,34 @@ test.describe("channel labels @phone", () => {
     ).toBeVisible();
   });
 });
+
+for (const [width, height] of threeSizes) {
+  const phone = width < 768;
+
+  test(`a bot's synth opens from Settings at ${width}px${phone ? " @phone" : ""}`, async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(phone !== !!isMobile, "A phone size runs on the phones");
+    await page.setViewportSize({ width, height });
+    const state = await mockInstanceTelegram(page);
+    state.bots = [
+      bot({
+        agent_kind: "instance",
+        agent_ref: OWN_ID,
+        agent_name: "Mira",
+        health: "policy_off",
+      }),
+    ];
+    await page.goto("/workspace/files");
+    await openSettingsFromMenu(page);
+    await openSettingsSection(page, strings.sectionLabel);
+    await page
+      .getByRole("link", { name: strings.action.changePolicy, exact: true })
+      .click();
+    await expect(page).toHaveURL(
+      new RegExp(`instance=${OWN_ID}&tab=settings&section=telegram$`),
+    );
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+}
