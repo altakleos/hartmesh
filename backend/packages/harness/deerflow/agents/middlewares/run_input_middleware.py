@@ -8,7 +8,7 @@ from langchain.tools import ToolRuntime, tool
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.types import Command, Overwrite
 
-from deerflow.agents.middlewares.token_usage_middleware import TOKEN_USAGE_ATTRIBUTION_KEY
+from deerflow.agents.middlewares.token_usage_middleware import TOKEN_USAGE_ATTRIBUTION_KEY, completed_subagent_usage_messages
 from deerflow.agents.middlewares.tool_call_args import without_response_chain_id
 from deerflow.agents.middlewares.tool_call_metadata import clone_ai_message_with_tool_calls
 from deerflow.runtime.runs.input_control import run_input_control, waiting_for_user_choice
@@ -145,11 +145,23 @@ class RunInputReplanMiddleware(AgentMiddleware):
     LangChain runs ``after_model`` in reverse registration order. This check
     runs after token caps and before hooks account for planned calls. Admission
     checks again after the remaining hooks in case a steer arrived meanwhile.
+
+    With ``track_usage``, replanning also charges finished subagents, because
+    the jump skips TokenUsageMiddleware. Doing it here spares every model call
+    a graph step of its own, which would count against ``recursion_limit``.
     """
+
+    def __init__(self, *, track_usage: bool = False) -> None:
+        super().__init__()
+        self._track_usage = track_usage
 
     @hook_config(can_jump_to=["model"])
     async def aafter_model(self, state, runtime):
-        return await _replan_pending_steer(state, runtime)
+        update = await _replan_pending_steer(state, runtime)
+        if update is None or not self._track_usage:
+            return update
+        charged = completed_subagent_usage_messages(state["messages"])
+        return {**update, "messages": [*charged, *update["messages"]]} if charged else update
 
 
 class RunInputMiddleware(AgentMiddleware):

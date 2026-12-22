@@ -1119,9 +1119,8 @@ async def test_default_usage_backfills_completed_subagent_before_steer_replan(tm
         memory_enabled=False,
         owns_agent_skill_projection=False,
     )
-    replan_index = next(i for i, mw in enumerate(stack) if isinstance(mw, RunInputReplanMiddleware))
-    backfill_index = next(i for i, mw in enumerate(stack) if isinstance(mw, CompletedSubagentUsageMiddleware))
-    assert replan_index < backfill_index
+    # The replan hook charges the child itself; a separate hook would cost every model call a graph step.
+    assert not any(isinstance(mw, CompletedSubagentUsageMiddleware) for mw in stack)
     graph = create_agent(
         SteerAfterChildModel(),
         tools=[task, follow_up],
@@ -1146,6 +1145,54 @@ async def test_default_usage_backfills_completed_subagent_before_steer_replan(tm
         obsolete = next(message for message in result["messages"] if getattr(message, "id", None) == "obsolete")
         assert not obsolete.tool_calls and obsolete.usage_metadata["total_tokens"] == 13
         assert result["messages"][-1].content == "New requirement applied"
+    finally:
+        await control.close()
+
+
+@pytest.mark.asyncio
+async def test_a_four_tool_turn_fits_the_default_step_limit(tmp_path, monkeypatch):
+    """Every model hook is a graph step, so hooks added per call shorten API runs."""
+    from deerflow_extension_api import ExtensionData
+
+    from deerflow.agents.lead_agent.agent import build_middlewares
+    from deerflow.config.app_config import AppConfig
+    from deerflow.config.paths import Paths
+    from deerflow.config.sandbox_config import SandboxConfig
+    from deerflow.extensions.registry import LoadedExtensions
+
+    monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path))
+    monkeypatch.setattr("deerflow.config.paths._paths", Paths(str(tmp_path)))
+    _, saver, control = await _run_controller()
+    observed = []
+
+    class FourToolModel(InputModel):
+        async def _agenerate(self, messages, **kwargs):
+            observed.append(messages)
+            step = len(observed)
+            calls = [{"id": f"call-{step}", "name": "lookup", "args": {"key": str(step)}}] if step <= 4 else []
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content="" if calls else "Done", tool_calls=calls))])
+
+    @tool
+    async def lookup(key: str) -> str:
+        """Look one thing up."""
+        return key
+
+    app_config = AppConfig(sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider"))
+    app_config.memory.enabled = False
+    context = {INPUT_CONTEXT_KEY: control, "thread_id": "thread", "run_id": "run"}
+    monkeypatch.setattr("deerflow.agents.middlewares.title_middleware.TitleMiddleware._should_generate_title", lambda *_a, **_k: False)
+    stack = build_middlewares(
+        config={"context": context},
+        model_name="offline",
+        app_config=app_config,
+        extensions=LoadedExtensions(app_store=ExtensionData("test")),
+    )
+    graph = create_agent(FourToolModel(observed=[]), tools=[lookup], middleware=stack, state_schema=ThreadState, context_schema=dict, checkpointer=saver)
+    try:
+        config = {"configurable": {"thread_id": "thread"}, "recursion_limit": app_config.recursion_limit}
+        result = await asyncio.wait_for(graph.ainvoke({"messages": [HumanMessage(content="Look four things up")]}, config, context=context), 20)
+        assert result["messages"][-1].content == "Done"
+        assert len(observed) == 5
     finally:
         await control.close()
 

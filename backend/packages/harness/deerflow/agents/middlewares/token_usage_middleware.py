@@ -362,6 +362,12 @@ def _attribute_completed_subagent_usage(messages: list[Any]) -> dict[int, AIMess
     return state_updates
 
 
+def completed_subagent_usage_messages(messages: list[Any]) -> list[AIMessage | ToolMessage]:
+    """Return the message updates that charge finished subagents to their dispatch, in order."""
+    updates = _attribute_completed_subagent_usage(messages)
+    return [updates[idx] for idx in sorted(updates)]
+
+
 class TokenUsageMiddleware(AgentMiddleware):
     """Logs token usage from model responses and annotates the AI step."""
 
@@ -421,8 +427,8 @@ class CompletedSubagentUsageMiddleware(AgentMiddleware):
     """Backfill completed subagent usage before the lead budget checks it."""
 
     def _apply(self, state: AgentState) -> dict | None:
-        state_updates = _attribute_completed_subagent_usage(state.get("messages", []))
-        return {"messages": [state_updates[idx] for idx in sorted(state_updates)]} if state_updates else None
+        updates = completed_subagent_usage_messages(state.get("messages", []))
+        return {"messages": updates} if updates else None
 
     @override
     def after_model(self, state: AgentState, runtime: Runtime) -> dict | None:

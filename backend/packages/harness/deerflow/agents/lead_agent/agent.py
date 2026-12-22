@@ -784,7 +784,7 @@ def build_middlewares(
         # after_model runs in reverse order: replan after billable-token and
         # finish-reason guards, but before SubagentLimit, LoopDetection,
         # TokenUsage, Todo, and DurableContext record obsolete tool calls.
-        middlewares.append(RunInputReplanMiddleware())
+        middlewares.append(RunInputReplanMiddleware(track_usage=resolved_app_config.token_usage.enabled))
 
     # TokenBudgetMiddleware - enforce per-run token limits
     token_budget_config = resolved_app_config.token_budget
@@ -794,11 +794,10 @@ def build_middlewares(
         middlewares.append(TokenBudgetMiddleware.from_config(token_budget_config))
 
     # https://docs.langchain.com/oss/python/langchain/middleware/custom#execution-order
-    # Backfill completed child usage before budget enforcement and before a
-    # steer replan can separate the child ToolMessage from its dispatch.
-    # Current-step attribution stays on TokenUsageMiddleware, outside the
-    # guards that can still change tool calls.
-    if resolved_app_config.token_usage.enabled and (token_budget_config.enabled or has_run_input_control):
+    # Backfill only completed child usage before budget enforcement. Keep
+    # current-step attribution after the guards that can change tool calls.
+    # Without a budget, a steer replan charges finished children itself.
+    if token_budget_config.enabled and resolved_app_config.token_usage.enabled:
         middlewares.append(CompletedSubagentUsageMiddleware())
 
     # Downgrade persisted URL-sourced file/image blocks (pre-fix MCP
