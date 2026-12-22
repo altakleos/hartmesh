@@ -244,6 +244,32 @@ export function setSettingsDialogOpen(open: boolean) {
   }
 }
 
+let leaving = false;
+
+/**
+ * Close Settings for another page of the product. Closing gives back the
+ * window's history entries later than a navigation begins, which would undo
+ * it: go on only once they are given back.
+ */
+export function leaveSettingsThen(navigate: () => void) {
+  if (leaving || !snapshot.open) return;
+  if (!settingsHistory()?.depth) {
+    setSettingsDialogOpen(false);
+    navigate();
+    return;
+  }
+  leaving = true;
+  window.addEventListener(
+    "popstate",
+    () => {
+      leaving = false;
+      navigate();
+    },
+    { once: true },
+  );
+  setSettingsDialogOpen(false);
+}
+
 export function pushSettingsLayer(layer: string) {
   const marker = settingsHistory() ?? { depth: 0, fromLink: true };
   // A closed window keeps its place, so positions still count the entries.

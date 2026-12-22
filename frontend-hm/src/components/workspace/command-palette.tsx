@@ -24,6 +24,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { closeWorkspaceDialogThen } from "@/components/ui/dialog-history";
 import { useI18n } from "@/core/i18n/hooks";
 import { useGlobalShortcuts } from "@/hooks/use-global-shortcuts";
 
@@ -43,8 +44,11 @@ export function CommandPalette() {
   }, [router]);
 
   const handleOpenSettings = useCallback(() => {
-    setOpen(false);
-    openSettings("appearance");
+    // Give back the palette's history entry, or it stays as an empty step.
+    closeWorkspaceDialogThen(
+      () => setOpen(false),
+      () => openSettings("appearance"),
+    );
   }, [openSettings]);
 
   const handleShowShortcuts = useCallback(() => {

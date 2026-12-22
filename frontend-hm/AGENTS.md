@@ -450,7 +450,7 @@ turns by verified thread seed IDs. Bind continued upload paths to account, threa
 answerer. Retry the same transport request. A new answerer needs a new click.
 
 Pop the active workspace dialog on successful navigation. Settings tracks URL
-and export histories separately. Connections shares plain service tiles across
+and export histories separately; leave it for a page with `leaveSettingsThen`. Connections shares plain service tiles across
 catalogue rows. Legacy providerKeys links open settings/ai-models for admins.
 Use settings/low-row.tsx for switches with inline errors and grouped links.
 Text lives in core/i18n/locales/ai-models-{en,zh}.ts. Scroll forms between fixed dialog headers and footers.
