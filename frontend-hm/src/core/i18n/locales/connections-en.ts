@@ -89,7 +89,6 @@ export const connectionsEn = {
     connected: "Connected",
     needsReconnect: "Needs reconnecting",
     switchedOff: "Switched off by an administrator",
-    beingSetUp: "Being set up",
     noLongerOffered: "Not available",
     needsReconnectHelp:
       "{service} stopped accepting this connection. Nothing uses it until you reconnect. Press Reconnect and sign in again.",
@@ -222,42 +221,45 @@ export const connectionsEn = {
   },
   services: {
     heading: "Services",
-    help: "A service can be connected only after you switch it on. Switching one off stops every connection to it at once, the company's and each person's, and keeps them; switching it on again brings them back.",
+    help: "People can connect a service only while it is switched on. Switching it off keeps every connection.",
     noneAvailable: "None available",
-    kinds: {
-      both: "For each person and for the company",
-      personal: "For each person only",
-      company: "For the company only",
-      companyKey: "company connection with a key",
-    },
+    nobody: "Nobody has connected yet",
+    notSetUp: "Not set up",
+    switchedOff: "Switched off",
+    kept: "{n} kept",
+    companyOnly: "For the company only",
+    companyConnected: "connected",
+    companyNotConnected: "not connected",
     setup: {
-      ready: "Ready",
-      registers: "Sets itself up the first time somebody connects.",
-      registered: "Set up automatically",
       unreadable:
         "The setup of {services} cannot be read on this installation, so nobody can connect them. Nothing needs to be set up again. Ask {provider} to restore the setting that protects connections.",
       "service-moved":
         "{vendor} changed where {services} are reached. Open Change setup, enter the client secret again and press Save.",
-      needed:
-        "Needs setup before anyone can connect it. People who have not connected it do not see it until then.",
-      done: "Set up by {person} on {date}",
+      needed: "Nobody can connect it until it is set up.",
+      done: "Set up by {person} on {date}.",
+      shared: "Shares its setup with {services}.",
       addressChangedNoStep:
         "The return address of this installation changed, so nobody can connect {services} until it is changed at {vendor} too. Enter the new return address as the app's redirect address at {vendor}, then open Change setup and press Save. You can leave the secret empty.",
       addressChanged:
         "The return address of this installation changed, so nobody can connect {services} until it is changed at {vendor} too. Enter the new return address at {vendor} where step {step} says, then open Change setup and press Save. You can leave the secret empty.",
-      shared: "Shares its setup with {services}.",
       open: "Set up",
       change: "Change setup",
-      doneByProvider: "Set up by your provider on {date}",
+      doneByProvider: "Set up by your provider on {date}.",
     },
-    unverified: "Not verified. For testing only.",
+    unverified: "Not tested yet",
     switchLabel: "Switch {service} on for the company",
-    switchedOnBy: "Switched on by {person} on {date}",
-    switchedOnByProvider: "Switched on by your provider on {date}",
+    switchedOnBy: "Switched on by {person} on {date}.",
+    switchedOnByProvider: "Switched on by your provider on {date}.",
     offTitle: "Switch {service} off?",
     offBody:
       "Nobody can connect {service}, and every connection to it stops working at once, the company's and each person's. The connections are kept: switching {service} on again brings them back.",
+    offNone: "Nobody can connect {service}.",
+    offOne:
+      "Nobody can connect {service}, and the one connection to it stops working at once. It is kept: switching {service} on again brings it back.",
+    offSeveral:
+      "Nobody can connect {service}, and all {n} connections to it stop working at once. They are kept: switching {service} on again brings them back.",
     off: "Switch off",
+    switchingOff: "Switching off…",
   },
   setup: {
     introNoGuide:

@@ -112,6 +112,7 @@ def test_startup_list_and_operator_share_one_pack(pack, sessions, browser, capsy
         "status",
         "personal",
         "company",
+        "connection_count",
         "enabled_by",
         "enabled_at",
         "unverified",

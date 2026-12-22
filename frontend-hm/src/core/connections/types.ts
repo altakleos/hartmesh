@@ -83,6 +83,8 @@ export interface ServiceView extends ServiceMark {
       }[]
     | null;
   unverified?: boolean;
+  /** The company's connection and each person's; for administrators only. */
+  connection_count?: number;
   enabled_by?: string | null;
   enabled_at?: string | null;
   personal: Connection | null;

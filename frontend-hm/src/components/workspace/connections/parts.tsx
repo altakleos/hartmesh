@@ -140,10 +140,13 @@ export function ActionDialog({
   children,
   disabled = false,
   destructive = false,
+  pending,
   returnFocus,
 }: {
   title: string;
   confirm: string;
+  /** What the button says while it works, where that is not "Loading…". */
+  pending?: string;
   onConfirm: () => void;
   onClose: () => void;
   busy: boolean;
@@ -184,7 +187,9 @@ export function ActionDialog({
         returnFocus={returnFocus}
       >
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
+          <DialogTitle className="line-clamp-2 [overflow-wrap:anywhere]">
+            {title}
+          </DialogTitle>
         </DialogHeader>
         <form
           id={formId}
@@ -208,7 +213,7 @@ export function ActionDialog({
         >
           <div className="space-y-4">{children}</div>
         </form>
-        <DialogFooter>
+        <DialogFooter className="[&>button]:h-auto [&>button]:max-w-full [&>button]:whitespace-normal">
           <Button
             type="button"
             variant="outline"
@@ -223,7 +228,7 @@ export function ActionDialog({
             disabled={busy || disabled}
             variant={destructive ? "destructive" : "default"}
           >
-            {busy ? t.common.loading : confirm}
+            {busy ? (pending ?? t.common.loading) : confirm}
           </Button>
         </DialogFooter>
       </DialogContent>

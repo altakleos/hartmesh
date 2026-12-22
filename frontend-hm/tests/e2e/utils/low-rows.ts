@@ -1,0 +1,86 @@
+import { expect, type Locator, type Page } from "@playwright/test";
+
+import { expectPressableTarget } from "./pressable-target";
+
+/** The four sizes a list is looked at, each on the kind of screen that has it. */
+export const SIZES = [
+  [320, 568],
+  [360, 640],
+  [768, 1024],
+  [1280, 800],
+] as const;
+
+export const lowRow = (list: Locator, page: Page, name: string) =>
+  list
+    .getByRole("listitem")
+    .filter({ has: page.locator("bdi").getByText(name, { exact: true }) });
+
+/** A window moves into its place first. */
+export const settled = (window: Locator) =>
+  window.evaluate((element) =>
+    Promise.allSettled(element.getAnimations().map((move) => move.finished)),
+  );
+
+/** How far a window, or anything it holds, goes past its own width. */
+export const sideways = (list: Locator) =>
+  list.evaluate((dialog) =>
+    Math.max(
+      document.documentElement.scrollWidth - innerWidth,
+      ...[dialog, ...dialog.querySelectorAll("section, ul, li, p")].map(
+        (element) => element.scrollWidth - element.clientWidth,
+      ),
+    ),
+  );
+
+/** One row holds its form: nothing under the picture, nothing cut off, every act in reach. */
+export async function expectLowRow(row: Locator, touch: boolean) {
+  await row.scrollIntoViewIfNeeded();
+  const parts = await row.evaluate((element) => {
+    const at = (part: Element) => {
+      const { left, right, top, bottom } = part.getBoundingClientRect();
+      return { left, right, middle: (top + bottom) / 2 };
+    };
+    const line = element.firstElementChild!;
+    const words = line.children[1]!;
+    const control = element.querySelector('[role="switch"]');
+    /** The box of the letters, without the room around them. */
+    const letters = (part: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(part);
+      return range.getBoundingClientRect();
+    };
+    const link = words.querySelector("button");
+    const state = link?.parentElement?.previousElementSibling;
+    return {
+      // Where the links stand under the state, they stand clear of it.
+      overlap:
+        link &&
+        state &&
+        letters(link).top > letters(state).top + letters(state).height / 2
+          ? letters(state).bottom - letters(link).top
+          : 0,
+      row: at(element),
+      picture: at(line.children[0]!),
+      words: at(words),
+      name: at(words.querySelector("bdi")!),
+      control: control && at(control),
+      texts: [
+        ...words.querySelectorAll("bdi, span, button"),
+        ...[...element.children].slice(1),
+      ].map(at),
+    };
+  });
+  expect(Math.abs(parts.picture.middle - parts.words.middle)).toBeLessThan(2);
+  if (parts.control)
+    expect(Math.abs(parts.control.middle - parts.words.middle)).toBeLessThan(2);
+  for (const text of parts.texts) {
+    expect(text.left).toBeGreaterThanOrEqual(parts.name.left - 1);
+    expect(text.right).toBeLessThanOrEqual(parts.row.right + 1);
+  }
+  expect(parts.overlap).toBeLessThanOrEqual(0);
+  const control = row.getByRole("switch");
+  for (const link of await row.getByRole("button").all())
+    await expectPressableTarget(link, touch ? 44 : 24);
+  if (await control.count())
+    await expectPressableTarget(control, touch ? 44 : 36);
+}

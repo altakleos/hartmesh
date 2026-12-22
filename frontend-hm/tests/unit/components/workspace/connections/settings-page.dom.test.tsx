@@ -118,7 +118,14 @@ const catalog = (
   rows: ServiceView[],
   changes: Partial<Connections> = {},
 ): Connections => ({
-  services: rows,
+  // Only an administrator's answer counts the connections.
+  services:
+    mock.role === "admin"
+      ? rows.map((row) => ({
+          connection_count: Number(!!row.personal) + Number(!!row.company),
+          ...row,
+        }))
+      : rows,
   catalogue: "ready",
   categories: sampleCategories,
   reason: null,
@@ -562,7 +569,7 @@ describe("Connections settings", () => {
     mount();
     await openListRow("Services");
     fireEvent.click(
-      (await screen.findAllByRole("button", { name: "Change setup" }))[0]!,
+      await screen.findByRole("button", { name: "Change setup: Sample Mail" }),
     );
     expect(
       screen.getByRole("dialog", {
@@ -638,13 +645,13 @@ describe("changed service destinations", () => {
   it.each([
     [
       "en-US",
-      "Change setup",
+      "Change setup: Sample Mail",
       "Save",
       "Sample Suite changed where Sample Mail are reached. Open Change setup, enter the client secret again and press Save.",
     ],
     [
       "zh-CN",
-      "更改设置",
+      "更改设置：Sample Mail",
       "保存",
       "Sample Suite 更改了 Sample Mail 的连接地址。打开“更改设置”，重新输入客户端密钥，然后按“保存”。",
     ],
@@ -764,7 +771,9 @@ describe("catalogue-driven connection details", () => {
         { exact: true },
       )
     ).closest("li")!;
-    fireEvent.click(within(service).getByRole("button", { name: "Set up" }));
+    fireEvent.click(
+      within(service).getByRole("button", { name: "Set up: Sample Mail" }),
+    );
     const form = screen.getByRole("dialog");
     const instructions = Array.from(
       form.querySelectorAll<HTMLLIElement>("ol > li"),
@@ -812,7 +821,9 @@ describe("catalogue-driven connection details", () => {
     );
     mount();
     await openListRow("Services");
-    fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Set up: Sample Mail" }),
+    );
     const form = screen.getByRole("dialog");
     expect(form.querySelector("ol")).toBeNull();
     expect(form.textContent).toContain(
@@ -865,7 +876,9 @@ describe("catalogue-driven connection details", () => {
     );
     mount();
     await openListRow("Services");
-    fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Set up: Sample Mail" }),
+    );
     const form = screen.getByRole("dialog");
     const step = form.querySelector("ol > li")!;
     expect(step.textContent).toContain(raw);

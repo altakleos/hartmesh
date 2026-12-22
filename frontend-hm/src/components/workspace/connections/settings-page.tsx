@@ -8,6 +8,7 @@ import {
   useId,
   useRef,
   useState,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 
@@ -19,6 +20,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ProviderSupportLink } from "@/components/workspace/instances/execution-notice";
+import { closeSettingsLayers } from "@/components/workspace/settings/settings-dialog-store";
 import { ToolSettingsPage } from "@/components/workspace/settings/tool-settings-page";
 import { dateText } from "@/core/agent-instances/dates";
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -109,7 +111,16 @@ function Page({ id, role }: { id: string; role: string }) {
     setMessage(notice);
     client.setQueryData(returnNoticeKey(id, role), null);
   }, [notice, client, id, role]);
-  const data = q.isError ? undefined : q.data;
+  // What was read before stays when it cannot be read again.
+  const data = q.data;
+  const failed = q.isError && (
+    <div role="alert">
+      {copy.loadFailed}{" "}
+      <Button variant="outline" onClick={() => void q.refetch()}>
+        {copy.retry}
+      </Button>
+    </div>
+  );
   const admin = role === "admin" && (data?.administrator ?? false);
   const reason = data?.reason ?? null;
   const hasConnection = data?.services.some(
@@ -126,14 +137,7 @@ function Page({ id, role }: { id: string; role: string }) {
           </p>
         )}
         {q.isPending && <p role="status">{t.common.loading}</p>}
-        {q.isError && (
-          <div role="alert">
-            {copy.loadFailed}{" "}
-            <Button variant="outline" onClick={() => void q.refetch()}>
-              {copy.retry}
-            </Button>
-          </div>
-        )}
+        {failed}
         {reason && (admin || hasConnection) && (
           <aside className="space-y-1 rounded border p-3">
             <p>{availabilityText(copy, reason, admin)}</p>
@@ -158,6 +162,7 @@ function Page({ id, role }: { id: string; role: string }) {
         {data || offerToolSettings ? (
           <Catalogue
             data={data}
+            failed={failed}
             admin={admin}
             id={id}
             toolSettings={offerToolSettings}
@@ -177,6 +182,7 @@ const NO_SERVICES: ServiceView[] = [];
 
 function Catalogue({
   data,
+  failed,
   admin,
   id,
   toolSettings,
@@ -184,6 +190,7 @@ function Catalogue({
   notice,
 }: {
   data: Connections | undefined;
+  failed: ReactNode;
   admin: boolean;
   id: string;
   toolSettings: boolean;
@@ -192,6 +199,21 @@ function Catalogue({
 }) {
   const { copy, t, fmt, locale, language } = useConnectionCopy();
   const [group, setGroup] = useState<Group | null>(null);
+  // What came of an act stands in the open list, until the next act in it.
+  const [listNotice, setListNotice] = useState("");
+  const dropListNotice = (event: MouseEvent) => {
+    if ((event.target as Element).closest("button")) setListNotice("");
+  };
+  function closeList() {
+    setGroup(null);
+    setListNotice("");
+  }
+  // An answer can say that the reader is no longer an administrator.
+  const withheld =
+    !!data && !admin && (group === "services" || group === "company");
+  useEffect(() => {
+    if (withheld) closeSettingsLayers(closeList);
+  }, [withheld]);
   const [service, setService] = useState<ServiceView | null>(null);
   const rows = useRef(new Map<string, HTMLButtonElement>());
   const openedBy = useRef<HTMLElement | null>(null);
@@ -497,7 +519,7 @@ function Catalogue({
         />
       )}
       {group && (
-        <Dialog open onOpenChange={(open) => !open && setGroup(null)}>
+        <Dialog open onOpenChange={(open) => !open && closeList()}>
           <DialogContent
             returnFocus={openedBy}
             className="[overflow-wrap:anywhere] md:max-w-[520px]"
@@ -512,6 +534,7 @@ function Catalogue({
                     : copy.byAddress.heading}
               </DialogTitle>
             </DialogHeader>
+            {group !== "address" && failed}
             {group === "company" && (
               <section className="space-y-3">
                 <p>
@@ -538,20 +561,21 @@ function Catalogue({
             )}
             {group === "services" && (
               <section className="space-y-3">
+                <ListNotice text={listNotice} />
                 {issue ? (
                   <CatalogueNotice reference={issue} />
                 ) : (
                   <p>{copy.services.help}</p>
                 )}
-                <ul className="divide-y">
+                <ul onClickCapture={dropListNotice}>
                   {ordered.map((row) => (
                     <ServiceAdminRow
-                      key={row.service_id + ":" + (row.setup?.client_id ?? "")}
+                      key={row.service_id}
                       row={row}
                       others={ordered}
                       address={data?.return_address ?? null}
                       person={person}
-                      notify={notify}
+                      notify={setListNotice}
                     />
                   ))}
                 </ul>
@@ -567,6 +591,23 @@ function Catalogue({
         </Dialog>
       )}
     </>
+  );
+}
+
+/** Always there, so that a screen reader hears a text that comes later. */
+function ListNotice({ text }: { text: string }) {
+  const place = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (text) place.current?.scrollIntoView({ block: "center" });
+  }, [text]);
+  return (
+    <p
+      ref={place}
+      role="status"
+      className={text ? "bg-muted rounded-lg border p-3" : "sr-only"}
+    >
+      {text}
+    </p>
   );
 }
 

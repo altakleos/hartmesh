@@ -83,7 +83,6 @@ export const connectionsZh = {
     connected: "已连接",
     needsReconnect: "需要重新连接",
     switchedOff: "已被管理员关闭",
-    beingSetUp: "正在设置",
     noLongerOffered: "不可用",
     needsReconnectHelp:
       "{service} 不再接受此连接。在你重新连接之前，不会使用它。请点击“重新连接”并重新登录。",
@@ -208,42 +207,45 @@ export const connectionsZh = {
   },
   services: {
     heading: "服务",
-    help: "只有开启服务后才能连接它。关闭服务会立即停用它的所有连接，包括公司的和每个人的，但会保留这些连接；重新开启后即可恢复。",
+    help: "只有开启的服务才能连接。关闭后，所有连接都会保留。",
     noneAvailable: "没有可用服务",
-    kinds: {
-      both: "适用于个人和公司",
-      personal: "仅适用于个人",
-      company: "仅适用于公司",
-      companyKey: "公司连接需使用密钥",
-    },
+    nobody: "还没有人连接",
+    notSetUp: "未设置",
+    switchedOff: "已关闭",
+    kept: "保留 {n} 个",
+    companyOnly: "仅适用于公司",
+    companyConnected: "已连接",
+    companyNotConnected: "未连接",
     setup: {
-      ready: "已就绪",
-      registers: "首次有人连接时会自动完成设置。",
-      registered: "已自动完成设置",
       unreadable:
         "{services} 的设置无法在本系统读取，因此任何人都无法连接它们。无需重新设置。请联系 {provider} 恢复保护连接的设置。",
       "service-moved":
         "{vendor} 更改了 {services} 的连接地址。打开“更改设置”，重新输入客户端密钥，然后按“保存”。",
-      needed:
-        "需要完成设置后才能连接。在此之前，尚未连接此服务的其他人看不到它。",
-      done: "{person} 于 {date} 完成设置",
+      needed: "完成设置后才能连接。",
+      done: "{person} 于 {date} 完成设置。",
+      shared: "与 {services} 共用同一设置。",
       addressChangedNoStep:
         "此安装的返回地址已更改。在 {vendor} 中更新地址前，无人可以连接 {services}。请在 {vendor} 将新的返回地址设为应用的重定向地址，然后打开“更改设置”并按“保存”。可以不填密钥。",
       addressChanged:
         "当前系统的返回地址已更改，在 {vendor} 中同步修改之前，任何人都无法连接 {services}。请按第 {step} 步在 {vendor} 中填入新的返回地址，然后打开“更改设置”并点击“保存”。密钥可以留空。",
-      shared: "与 {services} 共用同一设置。",
       open: "设置",
       change: "更改设置",
-      doneByProvider: "你的服务提供方于 {date} 完成设置",
+      doneByProvider: "你的服务提供方于 {date} 完成设置。",
     },
-    unverified: "未经验证，仅供测试。",
+    unverified: "尚未测试",
     switchLabel: "为公司开启 {service}",
-    switchedOnBy: "{person} 于 {date} 开启",
-    switchedOnByProvider: "你的服务提供方于 {date} 开启",
+    switchedOnBy: "{person} 于 {date} 开启。",
+    switchedOnByProvider: "你的服务提供方于 {date} 开启。",
     offTitle: "关闭 {service}？",
     offBody:
       "将无人能连接 {service}，它的所有连接（包括公司的和每个人的）都会立即停止使用。这些连接会被保留，重新开启 {service} 后即可恢复。",
+    offNone: "将无人能连接 {service}。",
+    offOne:
+      "将无人能连接 {service}，它的 1 个连接会立即停止使用。该连接会保留，重新开启 {service} 后即可恢复。",
+    offSeveral:
+      "将无人能连接 {service}，它的 {n} 个连接会立即停止使用。这些连接会保留，重新开启 {service} 后即可恢复。",
     off: "关闭",
+    switchingOff: "正在关闭…",
   },
   setup: {
     introNoGuide:
