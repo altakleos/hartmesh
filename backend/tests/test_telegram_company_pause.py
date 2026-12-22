@@ -554,6 +554,9 @@ async def test_a_press_in_the_first_fetch_after_a_pause_is_answered_and_not_carr
         assert all(call.endpoint != "sendMessage" for call in records[link.id].normal.calls)
     finally:
         await supervisor.begin_shutdown()
+        # Stopping confirms the offset with one more fetch, which may be the one that is held.
+        for record in records.values():
+            record.held.release.set()
         await supervisor.stop()
 
 
