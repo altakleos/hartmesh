@@ -88,6 +88,38 @@ def extract_connect_code(text: str, *, direct: bool = False) -> str | None:
     return None
 
 
+# How many codes of one message are followed; a message has at most a few.
+MAX_POSTED_CODES = 8
+
+_CODE_RUN = re.compile(r"[A-Za-z0-9_-]+")
+_CODE_LENGTH = 22
+_MENTION = re.compile(r"<[^>]*>|@[\w.-]+")
+_CONNECT_BEFORE = re.compile(r"(?i)(?<![a-z0-9])connect[^a-z0-9]*$")
+
+
+def posted_connect_codes(text: str) -> tuple[list[str], bool]:
+    """Every word of a code's form in *text*, and whether *text* asks to connect.
+
+    For messages that others can read, so it looks anywhere: around the code may
+    stand words, mentions, punctuation or the marks of formatting. Codes that
+    follow "connect" come first, and at most ``MAX_POSTED_CODES`` are returned.
+    """
+    asked: list[str] = []
+    others: list[str] = []
+    for run in _CODE_RUN.finditer(text):
+        word = run.group()
+        # "_" and "-" are formatting around a code, or characters of it.
+        for start in range(len(word) - _CODE_LENGTH + 1):
+            end = start + _CODE_LENGTH
+            if word[:start].strip("_-") or word[end:].strip("_-"):
+                continue
+            before = text[max(0, run.start() + start - 200) : run.start() + start]
+            (asked if _CONNECT_BEFORE.search(_MENTION.sub(" ", before)) else others).append(word[start:end])
+    codes = list(dict.fromkeys([*asked, *others]))[:MAX_POSTED_CODES]
+    # The slash command is a connecting message whatever follows it.
+    return codes, bool(asked) or extract_connect_code(text) is not None
+
+
 def is_known_channel_command(text: str) -> bool:
     """Return whether text starts with a registered channel control command."""
     if not text.startswith("/"):

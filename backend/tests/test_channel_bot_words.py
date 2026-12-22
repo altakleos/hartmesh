@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -78,7 +79,7 @@ async def _settle(predicate) -> None:
 @pytest.mark.anyio
 async def test_a_posted_code_serves_its_sender_alone(repo):
     await _issue(repo, "slack")
-    await repo.reserve_binding_code(provider="slack", state=CODE, external_account_id="U-poster")
+    await repo.reserve_binding_code(provider="slack", state=CODE, workspace_id="T1", external_account_id="U-poster")
 
     assert await _confirm(repo, "slack", "U-other") is None
     assert await repo.list_connections("owner-1") == []
@@ -88,8 +89,8 @@ async def test_a_posted_code_serves_its_sender_alone(repo):
 @pytest.mark.anyio
 async def test_a_second_account_cannot_take_a_posted_code_over(repo):
     await _issue(repo, "slack")
-    await repo.reserve_binding_code(provider="slack", state=CODE, external_account_id="U-first")
-    await repo.reserve_binding_code(provider="slack", state=CODE, external_account_id="U-second")
+    await repo.reserve_binding_code(provider="slack", state=CODE, workspace_id="T1", external_account_id="U-first")
+    await repo.reserve_binding_code(provider="slack", state=CODE, workspace_id="T1", external_account_id="U-second")
 
     assert await _confirm(repo, "slack", "U-second") is None
     assert await _confirm(repo, "slack", "U-first") is not None
@@ -98,7 +99,7 @@ async def test_a_second_account_cannot_take_a_posted_code_over(repo):
 @pytest.mark.anyio
 async def test_two_accounts_posting_at_once_leave_the_code_with_one(repo):
     await _issue(repo, "slack")
-    await asyncio.gather(*(_new_repo().reserve_binding_code(provider="slack", state=CODE, external_account_id=account) for account in ("U-a", "U-b")))
+    await asyncio.gather(*(_new_repo().reserve_binding_code(provider="slack", state=CODE, workspace_id="T1", external_account_id=account) for account in ("U-a", "U-b")))
 
     results = [await _confirm(repo, "slack", account) for account in ("U-a", "U-b")]
 
@@ -424,8 +425,8 @@ def test_work_and_reply_sentences_exist_in_both_languages():
     assert connect_reply_text("reply_here_channel", provider="slack", locale="zh-CN", bot="<@UBOT>") == "要继续，请在此消息列中回复并再次提及 <@UBOT>。新消息会开始新的对话。"
 
 
-@pytest.mark.anyio
-async def test_the_answer_to_a_connected_account_is_marked(tmp_path, monkeypatch):
+async def _handled(tmp_path, monkeypatch, run_result=None) -> list[OutboundMessage]:
+    """What the manager publishes for a connected account's message."""
     from test_channels import _make_mock_langgraph_client
 
     from app.channels.store import JsonChannelStore
@@ -437,10 +438,231 @@ async def test_the_answer_to_a_connected_account_is_marked(tmp_path, monkeypatch
         connection = await _connect(repo, "slack", "u", "T1")
         manager, sent = _manager("en-US", connection_repo=repo)
         manager.store = JsonChannelStore(path=tmp_path / "store.json")
-        manager._client = _make_mock_langgraph_client()
+        manager._client = _make_mock_langgraph_client(run_result=run_result)
 
         await manager._handle_chat(InboundMessage(channel_name="slack", chat_id="D1", user_id="u", text="hi", thread_ts="1.1", connection_id=connection["id"], owner_user_id="owner-1", workspace_id="T1"))
-
-        assert [message.metadata.get(CHANNEL_ANSWER_METADATA_KEY) for message in sent] == [True]
+        return sent
     finally:
         await close_engine()
+
+
+@pytest.mark.anyio
+async def test_the_answer_to_a_connected_account_is_marked(tmp_path, monkeypatch):
+    sent = await _handled(tmp_path, monkeypatch)
+
+    assert [message.metadata.get(CHANNEL_ANSWER_METADATA_KEY) for message in sent] == [True]
+
+
+# -- a code anywhere in what others can read ----------------------------------
+
+OTHER = "Zz9_Yy8-Xx7_Ww6-Vv5_Uu"
+
+
+@pytest.mark.anyio
+async def test_the_same_user_id_elsewhere_cannot_use_a_posted_code(repo):
+    await _issue(repo, "slack")
+    await repo.reserve_binding_code(provider="slack", state=CODE, workspace_id="T1", external_account_id="U-poster")
+
+    assert await _confirm(repo, "slack", "U-poster", "T2") is None
+    assert await _confirm(repo, "slack", "U-poster", "T1") is not None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"connect {CODE} <@UBOT>",
+        f"connect {CODE} please",
+        f"connect `{CODE}`",
+        f"Connect: {CODE}.",
+        f"connect _{CODE}_",
+        f"please connect {CODE} now",
+        f"/connect {CODE} thanks",
+        f"connect <@UBOT> {CODE}",
+    ],
+    ids=["mention-after", "word-after", "backticks", "punctuation", "italic", "in-a-sentence", "slash", "mention-between"],
+)
+@pytest.mark.parametrize("kind", ["message", "app_mention"])
+async def test_a_connecting_message_of_any_shape_in_a_channel_is_refused(repo, text, kind):
+    await _issue(repo, "slack")
+    channel = _slack(repo)
+
+    channel._handle_message_event(_event(text, kind=kind, channel_type="channel" if kind == "message" else None), team_id="T1")
+    await _settle(lambda: channel._web_client.chat_postMessage.called)
+
+    assert _posted(channel) == [NOT_IN_A_CHANNEL]
+    assert channel.bus.inbound_queue.empty()
+    assert await _confirm(repo, "slack", "U-other") is None
+    assert await _confirm(repo, "slack", "U-poster") is not None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("text", [f"is it this one: {CODE}?", f"{OTHER} and `{CODE}`"], ids=["alone", "second-of-two"])
+async def test_a_code_in_ordinary_chat_is_tied_silently_before_the_chat_goes_on(repo, text):
+    await _issue(repo, "slack")
+    channel = _slack(repo, requires=False)
+
+    channel._handle_message_event(_event(text), team_id="T1")
+    await _settle(lambda: not channel.bus.inbound_queue.empty())
+
+    assert await _confirm(repo, "slack", "U-other") is None
+    assert NOT_IN_A_CHANNEL not in _posted(channel)
+
+
+@pytest.mark.anyio
+async def test_both_of_two_posted_codes_are_tied(repo):
+    await _issue(repo, "slack")
+    await _issue(repo, "slack", code=OTHER)
+    channel = _slack(repo)
+
+    channel._handle_message_event(_event(f"connect {CODE} or connect {OTHER}"), team_id="T1")
+    await _settle(lambda: channel._web_client.chat_postMessage.called)
+
+    for code in (CODE, OTHER):
+        assert await repo.confirm_binding(provider="slack", state=code, external_account_id="U-other", workspace_id="T1") is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("dropped", ["not-allowed", "broadcast"])
+async def test_a_code_in_a_message_nobody_handles_is_still_tied(repo, dropped):
+    await _issue(repo, "slack")
+    channel = _slack(repo)
+    event = _event(f"here: {CODE}")
+    if dropped == "not-allowed":
+        channel._allowed_users = frozenset()
+    else:
+        event["subtype"] = "thread_broadcast"
+
+    channel._handle_message_event(event, team_id="T1")
+    await asyncio.sleep(0.3)
+
+    assert channel.bus.inbound_queue.empty()
+    assert await _confirm(repo, "slack", "U-other") is None
+
+
+@pytest.mark.parametrize("code", ["-" + "a" * 20 + "_", "_" + "b" * 21, "c" * 21 + "-"])
+def test_a_code_may_begin_or_end_with_a_formatting_character(code):
+    from app.channels.commands import posted_connect_codes
+
+    for text in (f"connect {code}", f"connect _{code}_", f"`{code}`"):
+        assert code in posted_connect_codes(text)[0], text
+
+
+def test_only_a_few_codes_of_one_message_are_followed():
+    from app.channels.commands import MAX_POSTED_CODES, posted_connect_codes
+
+    decoys = " ".join(f"{index:022d}" for index in range(30))
+    codes, connecting = posted_connect_codes(f"{decoys} connect {CODE}")
+
+    assert connecting and len(codes) == MAX_POSTED_CODES and CODE in codes
+
+
+class _FailingStore:
+    """A repository whose first ``failures`` reservations fail."""
+
+    def __init__(self, repo, failures: int) -> None:
+        self._repo, self.failures, self.calls = repo, failures, 0
+
+    def __getattr__(self, name):
+        return getattr(self._repo, name)
+
+    async def reserve_binding_code(self, **kwargs):
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise RuntimeError(f"statement with {kwargs['state']}")
+        await self._repo.reserve_binding_code(**kwargs)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("failures", "tied"), [(2, True), (99, False)])
+async def test_a_store_that_fails_is_tried_again_and_then_reported(repo, failures, tied, caplog, monkeypatch):
+    monkeypatch.setattr("app.channels.base.POSTED_CODE_RETRY_PAUSES", (0, 0, 0))
+    await _issue(repo, "slack")
+    store = _FailingStore(repo, failures)
+    channel = _slack(store)
+
+    with caplog.at_level(logging.DEBUG, logger="app.channels"):
+        channel._handle_message_event(_event(f"connect {CODE}"), team_id="T1")
+        await _settle(lambda: channel._web_client.chat_postMessage.called)
+
+    assert _posted(channel) == [NOT_IN_A_CHANNEL]
+    assert (await _confirm(repo, "slack", "U-other") is None) is tied
+    assert any(record.levelno == logging.ERROR for record in caplog.records) is not tied
+    assert CODE not in caplog.text
+    assert store.calls == (3 if tied else 4)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("channel_id", "bound"), [("D1", True), ("C1", False)])
+async def test_slack_tells_a_direct_message_by_its_id_too(repo, channel_id, bound):
+    await _issue(repo, "slack")
+    channel = _slack(repo)
+    event = _event(f"/connect {CODE}", channel_type=None)
+    event["channel"] = channel_id
+
+    channel._handle_message_event(event, team_id="T1")
+    await _settle(lambda: channel._web_client.chat_postMessage.called)
+
+    assert bool(await repo.list_connections("owner-1")) is bound
+
+
+@pytest.mark.anyio
+async def test_one_refusal_for_a_message_that_arrives_twice(repo):
+    await _issue(repo, "slack")
+    channel = _slack(repo)
+
+    channel._handle_message_event(_event(f"<@UBOT> connect {CODE}"), team_id="T1")
+    channel._handle_message_event(_event(f"<@UBOT> connect {CODE}", kind="app_mention", channel_type=None), team_id="T1")
+    await _settle(lambda: channel._web_client.chat_postMessage.called)
+    await asyncio.sleep(0.3)
+
+    assert _posted(channel) == [NOT_IN_A_CHANNEL]
+
+
+@pytest.mark.anyio
+async def test_slack_send_cancelled_midway_keeps_the_sentence_for_the_next(repo):
+    connection = await _connect(repo, "slack", "U-poster", "T1")
+    channel = _slack(repo)
+    started, release = threading.Event(), threading.Event()
+
+    def hang(**_):
+        started.set()
+        release.wait(5)
+
+    channel._web_client.chat_postMessage.side_effect = hang
+    sending = asyncio.create_task(channel.send(_answer(connection["id"])))
+    await asyncio.to_thread(started.wait, 5)
+    sending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await sending
+    release.set()
+
+    channel._web_client.chat_postMessage.side_effect = None
+    await channel.send(_answer(connection["id"]))
+
+    assert _posted(channel)[-1] == f"An answer\n\n{REPLY_DIRECT}"
+
+
+@pytest.mark.anyio
+async def test_a_long_answer_leaves_the_sentence_to_a_later_one(repo):
+    connection = await _connect(repo, "slack", "U-poster", "T1")
+    channel = _slack(repo)
+    long = _answer(connection["id"])
+    long.text = "a" * 39_950
+
+    await channel.send(long)
+    await channel.send(_answer(connection["id"]))
+
+    assert _posted(channel) == [long.text, f"An answer\n\n{REPLY_DIRECT}"]
+
+
+_QUESTION = [{"type": "ai", "content": "", "tool_calls": [{"name": "ask_clarification"}]}, {"type": "tool", "name": "ask_clarification", "content": "Which one?"}]
+_FALLBACK = [{"type": "ai", "content": "No reply came.", "additional_kwargs": {"deerflow_error_fallback": True, "error_type": "empty_response"}}]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("turn", [_QUESTION, [{"type": "ai", "content": ""}], _FALLBACK], ids=["question-back", "no-response", "fallback"])
+async def test_what_is_no_answer_is_not_marked(tmp_path, monkeypatch, turn):
+    sent = await _handled(tmp_path, monkeypatch, {"messages": [{"type": "human", "content": "hi"}, *turn]})
+
+    assert [message.metadata.get(CHANNEL_ANSWER_METADATA_KEY) for message in sent] == [None]

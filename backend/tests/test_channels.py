@@ -11049,7 +11049,7 @@ class TestSlackAllowedUsers:
             "user": "U-blocked",
             "text": "/connect slack-bind-code",
             "team": "T123",
-            "channel": "C123",
+            "channel": "D123",
             "ts": "1710000000.000100",
         }
 

@@ -47,7 +47,7 @@ _UPSERT_MAX_ATTEMPTS = 3
 _BINDING_GENERATION = "_deerflow_binding_generation"
 _BINDING_EVENT = "_deerflow_binding_event"
 _BINDING_OWNER_VERSION = "_deerflow_binding_owner_version"
-# On a code that was posted where others could read it: the only account it still works for.
+# On a code that was posted where others could read it: the only identity it still works for.
 _POSTED_BY = "_posted_by"
 # On a connection: its account has read how to continue a conversation.
 _THREAD_HINT = "_thread_hint_said"
@@ -792,7 +792,10 @@ class ChannelConnectionRepository:
                 return None
             return _attempt_metadata(row.metadata_json)
 
-    async def reserve_binding_code(self, *, provider: str, state: str, external_account_id: str) -> None:
+    def _identity_hash(self, external_account_id: str | None, workspace_id: str | None) -> str:
+        return self.hash_state(json.dumps((self._normalize_optional_identity(external_account_id), self._normalize_optional_identity(workspace_id))))
+
+    async def reserve_binding_code(self, *, provider: str, state: str, external_account_id: str, workspace_id: str | None) -> None:
         """Leave an unused code to the first account seen to post it where others read it."""
 
         async def write(session: AsyncSession) -> None:
@@ -800,7 +803,7 @@ class ChannelConnectionRepository:
                 select(ChannelOAuthStateRow).where(ChannelOAuthStateRow.state_hash == self.hash_state(state), ChannelOAuthStateRow.provider == provider, ChannelOAuthStateRow.consumed_at.is_(None), _personal_code()).with_for_update()
             )
             if attempt is not None and _POSTED_BY not in (attempt.metadata_json or {}):
-                attempt.metadata_json = {**(attempt.metadata_json or {}), _POSTED_BY: self.hash_state(self._normalize_optional_identity(external_account_id))}
+                attempt.metadata_json = {**(attempt.metadata_json or {}), _POSTED_BY: self._identity_hash(external_account_id, workspace_id)}
 
         await self._write_connection(write, reserve_sqlite_writer=True)
 
@@ -840,7 +843,7 @@ class ChannelConnectionRepository:
             if attempt is None or not await _binding_owner_live(session, attempt):
                 return None
             posted_by = (attempt.metadata_json or {}).get(_POSTED_BY)
-            if posted_by is not None and posted_by != self.hash_state(self._normalize_optional_identity(external_account_id)):
+            if posted_by is not None and posted_by != self._identity_hash(external_account_id, workspace_id):
                 return None
             confirmed_at = now or datetime.now(UTC)
             expires_at = self._coerce_datetime(attempt.expires_at)

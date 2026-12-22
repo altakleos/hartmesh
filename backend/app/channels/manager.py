@@ -991,6 +991,15 @@ def _ends_in_model_failure(result: dict | list) -> bool:
     return False
 
 
+def _ends_in_error_fallback(result: dict | list) -> bool:
+    """Whether the turn's last assistant message stands in for one the model never gave."""
+    for message in reversed(_current_turn_messages(result)):
+        if message.get("type") == "ai":
+            fields = message.get("additional_kwargs")
+            return isinstance(fields, dict) and fields.get("deerflow_error_fallback") is True
+    return False
+
+
 def _has_current_turn_clarification(result: dict | list) -> bool:
     """Return True only when the current turn's final result is clarification."""
     for msg in reversed(_current_turn_messages(result)):
@@ -3920,6 +3929,8 @@ class ChannelManager:
         response_text = _extract_response_text(result, thread_id=thread_id)
         pending_clarification = _has_current_turn_clarification(result)
         artifacts = _extract_artifacts(result, thread_id=thread_id)
+        # Text or files of the agent's own: not a question back, nor a stand-in.
+        answered = bool(response_text or artifacts) and not pending_clarification and not _ends_in_error_fallback(result)
 
         logger.info(
             "[Manager] agent response received: thread_id=%s, response_len=%d, artifacts=%d",
@@ -3942,7 +3953,7 @@ class ChannelManager:
         if notice := await self._model_notice(msg, client, thread_id, receipt):
             response_text = f"{notice}\n{response_text}"
         metadata = _response_metadata_with_clarification(result, msg.metadata, pending_clarification=pending_clarification)
-        if msg.connection_id and not _ends_in_model_failure(result):
+        if msg.connection_id and answered:
             metadata[CHANNEL_ANSWER_METADATA_KEY] = True
         outbound = OutboundMessage(
             channel_name=msg.channel_name,
