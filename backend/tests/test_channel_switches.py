@@ -52,7 +52,10 @@ def test_after_an_update_what_ran_runs_and_nothing_else_starts(template, tmp_pat
     """A database written by the release before the switches, then updated and started."""
     db = template.blank()
     db.upgrade("0068_company_model_keys")  # the schema of release 130
-    sync = create_engine(make_url(db.url).set(drivername="postgresql+psycopg" if db.backend == "postgres" else "sqlite"))
+    url = make_url(db.url).set(drivername="postgresql+psycopg" if db.backend == "postgres" else "sqlite")
+    if ssl := url.query.get("ssl"):  # asyncpg's name for what psycopg calls sslmode
+        url = url.difference_update_query(["ssl"]).update_query_dict({"sslmode": ssl})
+    sync = create_engine(url)
     store = _store(sessionmaker(sync), cipher=_cipher())
     store.set_provider_config("slack", {"enabled": True, "bot_token": "xoxb-kept", "app_token": "xapp-kept"})
     store.set_provider_disconnected("discord")
