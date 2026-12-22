@@ -100,11 +100,7 @@ test("adding, replacing and removing a web search credential @phone", async ({
     dialog.getByRole("radio", { name: /No key needed/ }),
   ).toBeChecked();
   await expect.poll(() => focusedText(page)).toBe("Key removed.");
-  expect(writes).toEqual([
-    "add sample-one",
-    "replace sample-two",
-    "remove",
-  ]);
+  expect(writes).toEqual(["add sample-one", "replace sample-two", "remove"]);
   expect(await alerts(page)).toEqual([]);
   // One step back is the page before Web search, whatever was opened above it.
   await page.goBack();

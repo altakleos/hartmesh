@@ -295,9 +295,7 @@ describe("the first screen", () => {
     show();
     const press = async (name: string | RegExp) => {
       const button = await screen.findByRole("button", { name });
-      await waitFor(() =>
-        expect(button.hasAttribute("disabled")).toBe(false),
-      );
+      await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
       fireEvent.click(button);
     };
     await press(/Web search/);
@@ -345,9 +343,7 @@ describe("the first screen", () => {
       await screen.findByRole("radio", { name: /Built-in search/ }),
     ).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
-    await waitFor(() =>
-      expect(activeSettingsLayer()).toBe("ai-models-search"),
-    );
+    await waitFor(() => expect(activeSettingsLayer()).toBe("ai-models-search"));
   });
 
   it("says the source once above the list with a key of the company's", async () => {
