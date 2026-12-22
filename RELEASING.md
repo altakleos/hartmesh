@@ -410,6 +410,11 @@ and leave newly introduced switches off. The rehearsal then restarts the
 candidate without the pack, checks retained rows and saves a connection by
 address. It restores the example pack and checks that the earlier view returns.
 
+Every job also saves one synthetic web-search key with the older release's own
+code. The candidate must hold it, with who added it and when, and so must the
+older release after the way back. A release that saves no search keys is said so
+in the evidence.
+
 The `agents` job also opens a separate populated SQLite database using the
 older, candidate, then older backend image. Each runs its installed migrations
 with networking disabled. For a snapshot return, the older image reads a

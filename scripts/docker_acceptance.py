@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -12,6 +14,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import urllib.error
@@ -340,6 +343,23 @@ def file_browser_image_revision(
     return commit, version
 
 
+@contextlib.contextmanager
+def release_verifier(revision: str, commit: str):
+    """The script that verifies an image of *revision*.
+
+    Which files count as build inputs can change, so a previous release is
+    checked by its own scripts, taken from its tag's commit.
+    """
+    if revision == commit:
+        yield ROOT / "scripts/release_artifacts.py"
+        return
+    archive = subprocess.check_output(["git", "archive", revision, "scripts"], cwd=ROOT)
+    with tempfile.TemporaryDirectory() as folder:
+        with tarfile.open(fileobj=io.BytesIO(archive)) as scripts:
+            scripts.extractall(folder, filter="data")
+        yield Path(folder) / "scripts/release_artifacts.py"
+
+
 def build_source_images(
     backend: str,
     frontend: str,
@@ -554,26 +574,27 @@ def run_profile(args: argparse.Namespace, source_build: dict | None = None) -> i
                         image["source_revision"],
                         commit,
                     )
-                run(
-                    [
-                        sys.executable,
-                        str(ROOT / "scripts/release_artifacts.py"),
-                        "verify-candidate",
-                        "--repository",
-                        identity["repository"],
-                        "--component",
-                        name,
-                        "--version",
-                        expected_version,
-                        "--image",
-                        image["requested"],
-                        "--revision",
-                        expected_revision,
-                    ],
-                    env=verifier_env,
-                    log=artifacts / "provenance.log",
-                    timeout=180,
-                )
+                with release_verifier(expected_revision, commit) as verifier:
+                    run(
+                        [
+                            sys.executable,
+                            str(verifier),
+                            "verify-candidate",
+                            "--repository",
+                            identity["repository"],
+                            "--component",
+                            name,
+                            "--version",
+                            expected_version,
+                            "--image",
+                            image["requested"],
+                            "--revision",
+                            expected_revision,
+                        ],
+                        env=verifier_env,
+                        log=artifacts / "provenance.log",
+                        timeout=180,
+                    )
                 image["verified_candidate"] = True
         if args.measure_previews:
             summary["activation_evidence"] = {
