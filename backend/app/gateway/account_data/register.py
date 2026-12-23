@@ -812,7 +812,7 @@ ELSEWHERE: tuple[Place, ...] = (
     Place(
         "Redis: *:auth:login-throttle:*",
         GOES,
-        "Failed sign-ins to one account hold its address. Cleared by the address (``clear_account``), so before it is replaced; those of a network address run out by themselves.",
+        "Failed sign-ins to one account hold its address. Cleared by the address (``clear_account``), so before it is replaced; those of a network address run out by themselves, as do wrong tries at an open session, which hold no name.",
         PERSON,
         "app/gateway/auth/login_throttle.py",
     ),

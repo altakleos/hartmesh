@@ -126,7 +126,7 @@ async def test_concurrent_password_changes_have_one_winner_and_no_cookie_for_sta
     monkeypatch.setattr("app.gateway.auth.password.hash_password_async", delayed_hash)
 
     def request(snapshot):
-        req = Request({"type": "http", "method": "POST", "path": "/", "headers": [], "scheme": "https", "server": ("owned.test", 443)})
+        req = Request({"type": "http", "method": "POST", "path": "/", "headers": [], "scheme": "https", "server": ("owned.test", 443), "app": SimpleNamespace(state=SimpleNamespace())})
         req.state.user = snapshot
         req.state.auth_source = "session"
         return req

@@ -85,7 +85,11 @@ export function ChangePasswordDialog({
           return;
         }
       }
-      setRequestError(copy.passwordFailed);
+      setRequestError(
+        response.status === 429
+          ? t.login.tooManyTries.join(" ")
+          : copy.passwordFailed,
+      );
     } catch {
       setRequestError(copy.passwordFailed);
     } finally {
