@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.gateway.account_data.delete import Refused
 from app.gateway.auth import account_acts, account_holds
 from app.gateway.auth.models import User
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
@@ -28,14 +29,6 @@ if TYPE_CHECKING:
 
 #: The act stands with every account it changed; this tells which one it made.
 _NEW = {"new": 1}
-
-
-class Refused(Exception):
-    """Nothing was changed. ``code`` is the word for the page."""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
 
 
 @dataclass(frozen=True)

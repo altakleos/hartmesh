@@ -138,8 +138,19 @@ async def leave(authority, *, actor, instance_id, thread_id, reserved):
             return LEFT
         if not reserved:
             raise ReservedElsewhere()
+        await ends(session, thread_id)
         await session.delete(thread)
         return DELETED
+
+
+async def ends(session, thread_id):
+    """Nobody is in it any more, in the transaction that deletes its thread row.
+
+    Otherwise it looks like one that lost that row, and what a deleted account
+    has in it would stay for the sake of somebody who no longer has it either.
+    """
+    for row in await current(session, thread_id):
+        row.left_at = datetime.now(UTC)
 
 
 async def require_alone(authority, session, thread_id, user_id):

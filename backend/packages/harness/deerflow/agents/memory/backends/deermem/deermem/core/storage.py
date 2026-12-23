@@ -63,6 +63,10 @@ class MemoryStorageError(RuntimeError):
     """Base error for persistent memory failures."""
 
 
+class MemoryOwnerGone(MemoryStorageError):
+    """The host no longer lets anything be written for this person."""
+
+
 class MemoryStorageCorruption(MemoryStorageError):
     """The global memory JSON or a canonical fact cannot be parsed safely."""
 
@@ -564,7 +568,7 @@ def _process_file_lock(lock_path: Path, timeout_seconds: float) -> Iterator[None
 
 
 class MemoryStorage(abc.ABC):
-    def before_extraction(self) -> None:
+    def before_extraction(self, user_id: str | None = None) -> None:
         """Optional scope admission before any judging or model call."""
 
     @abc.abstractmethod
@@ -685,6 +689,23 @@ class FileMemoryStorage(MemoryStorage):
         if self._retrieval is not None:
             self._retrieval.close()
 
+    def before_extraction(self, user_id: str | None = None) -> None:
+        if self._config.may_write is not None and not self._config.may_write(user_id):
+            raise MemoryOwnerGone("Nothing more is remembered of this person")
+
+    @contextmanager
+    def _writing(self, path: Path, user_id: str | None) -> Iterator[None]:
+        """The lock of a person's memory, for somebody who may still write there.
+
+        Asked first, because the lock alone makes the folder anew, and again with the
+        lock in hand: ``clear_all`` waits for that lock, so a write is either finished
+        before it clears, or asks after the account was deleted and is refused.
+        """
+        self.before_extraction(user_id)
+        with _process_file_lock(path.parent / ".memory.lock", float(getattr(self._config, "file_lock_timeout_seconds", 10))):
+            self.before_extraction(user_id)
+            yield
+
     @staticmethod
     def _read_json_sidecar(path: Path, *, expected_type: type[dict] | type[list]) -> dict[str, Any] | list[Any]:
         if not path.exists():
@@ -733,10 +754,7 @@ class FileMemoryStorage(MemoryStorage):
         key = self._cache_key(agent_name, user_id=user_id)
         with (
             self._scope_lock(key),
-            _process_file_lock(
-                path.parent / ".memory.lock",
-                float(getattr(self._config, "file_lock_timeout_seconds", 10)),
-            ),
+            self._writing(path, user_id),
         ):
             raw = self._read_json_sidecar(
                 agent_usage_path(path, agent_name),
@@ -761,10 +779,7 @@ class FileMemoryStorage(MemoryStorage):
         key = self._cache_key(agent_name, user_id=user_id)
         with (
             self._scope_lock(key),
-            _process_file_lock(
-                path.parent / ".memory.lock",
-                float(getattr(self._config, "file_lock_timeout_seconds", 10)),
-            ),
+            self._writing(path, user_id),
         ):
             # Coordinate with deletion under the same lock. If a search raced
             # with an explicit delete, never recreate usage metadata for a fact
@@ -847,10 +862,7 @@ class FileMemoryStorage(MemoryStorage):
         key = self._cache_key(agent_name, user_id=user_id)
         with (
             self._scope_lock(key),
-            _process_file_lock(
-                path.parent / ".memory.lock",
-                float(getattr(self._config, "file_lock_timeout_seconds", 10)),
-            ),
+            self._writing(path, user_id),
         ):
             raw = self._read_json_sidecar(sidecar_path, expected_type=list)
             events = raw if isinstance(raw, list) else []
@@ -948,10 +960,7 @@ class FileMemoryStorage(MemoryStorage):
         key = self._cache_key(agent_name, user_id=user_id)
         with (
             self._scope_lock(key),
-            _process_file_lock(
-                path.parent / ".memory.lock",
-                float(getattr(self._config, "file_lock_timeout_seconds", 10)),
-            ),
+            self._writing(path, user_id),
         ):
             raw = self._read_watermark_sidecar(agent_watermark_path(path, agent_name))
         value = raw.get(thread_id)
@@ -979,10 +988,7 @@ class FileMemoryStorage(MemoryStorage):
         key = self._cache_key(agent_name, user_id=user_id)
         with (
             self._scope_lock(key),
-            _process_file_lock(
-                path.parent / ".memory.lock",
-                float(getattr(self._config, "file_lock_timeout_seconds", 10)),
-            ),
+            self._writing(path, user_id),
         ):
             raw = self._read_watermark_sidecar(sidecar_path)
             watermarks = {other: value for other, value in raw.items() if other != thread_id and _is_extraction_watermark(value)}
@@ -1734,7 +1740,6 @@ class FileMemoryStorage(MemoryStorage):
         """
         path = self._get_memory_file_path(agent_name, user_id=user_id)
         key = self._cache_key(agent_name, user_id=user_id)
-        lock_path = path.parent / ".memory.lock"
         notifications: list[RetrievalNotification] = []
         deleted_metadata_ids: list[str] = []
         committed: tuple[int, tuple[Any, ...]] | None = None
@@ -1750,7 +1755,7 @@ class FileMemoryStorage(MemoryStorage):
                 raise ValueError("memory_data.facts must contain only fact objects")
             if agent_name is None and facts_raw:
                 raise ValueError("agent_name is required to persist facts")
-            with self._scope_lock(key), _process_file_lock(lock_path, float(getattr(self._config, "file_lock_timeout_seconds", 10))):
+            with self._scope_lock(key), self._writing(path, user_id):
                 self._recover_if_needed(path)
                 ids = [str(fact.get("id") or "") for fact in facts_raw]
                 if len(ids) != len(set(ids)):
@@ -1880,7 +1885,7 @@ class FileMemoryStorage(MemoryStorage):
         key = self._cache_key(agent_name, user_id=user_id)
         legacy_path = self._legacy_agent_memory_path(path, agent_name)
         notifications: list[RetrievalNotification] = []
-        with self._scope_lock(key), _process_file_lock(path.parent / ".memory.lock", float(getattr(self._config, "file_lock_timeout_seconds", 10))):
+        with self._scope_lock(key), self._writing(path, user_id):
             self._recover_if_needed(path)
             if legacy_path.exists():
                 _, _, notifications = self._migrate_locked(path, agent_name, user_id=user_id, include_global=False)
@@ -1959,7 +1964,7 @@ class FileMemoryStorage(MemoryStorage):
         safe_upsert_rebase = all(str(incoming["id"]) in normalized_upsert_revisions for incoming in upserts)
         for attempt in range(3):
             try:
-                with self._scope_lock(key), _process_file_lock(path.parent / ".memory.lock", float(getattr(self._config, "file_lock_timeout_seconds", 10))):
+                with self._scope_lock(key), self._writing(path, user_id):
                     self._recover_if_needed(path)
                     pre_revision = int((self._load_memory_file(path) or {}).get("revision") or 0)
                     memory_file, notifications = self._commit_changes_locked(

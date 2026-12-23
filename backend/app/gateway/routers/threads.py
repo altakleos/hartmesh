@@ -899,13 +899,14 @@ async def _delete_thread_data_impl(thread_id: str, request: Request, *, native_r
         # and precedes the trusted cleanup tail in other persistence stores.
         from app.gateway.conversation_people import people_refusal
         from app.gateway.routers.spaces import _actor
-        from deerflow.agent_instances.conversation_people import PeopleRefusal, require_alone
+        from deerflow.agent_instances.conversation_people import PeopleRefusal, ends, require_alone
 
         authority = request.app.state.agent_conversations
         person = (await _actor(request)).subject_id
 
         async def alone(session):
             await require_alone(authority, session, thread_id, person)
+            await ends(session, thread_id)
 
         thread_store = get_thread_store(request)
         try:

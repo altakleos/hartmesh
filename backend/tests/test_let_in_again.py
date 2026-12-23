@@ -13,6 +13,7 @@ from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
 
+from app.gateway.account_data.delete import delete_account
 from app.gateway.account_data.let_in import Refused, let_in_again
 from app.gateway.account_data.register import Gone
 from app.gateway.account_data.selection import statements
@@ -214,6 +215,18 @@ async def test_deleted_again_before_the_first_sign_in(installation):
     third = (await _let_in(installation, second)).account_id
     assert str((await _sign_in(installation)).id) == third
     assert await installation.users.list_refused_user_ids() == {first, second}
+
+
+@pytest.mark.asyncio
+async def test_removing_what_is_left_once_more_does_not_touch_the_new_account(installation):
+    old = await _deleted(installation)
+    new = (await _let_in(installation, old)).account_id
+    before = await _row(installation, new), await _refusals(installation)
+    assert (await delete_account(installation.users, old, actor=account_acts.OPERATOR, again=True)).acted
+    assert (await _row(installation, new), await _refusals(installation)) == before
+    row = await _row(installation, old)
+    assert (row["email_released_from"], row["released_name"]) == (None, None), "not among the deleted a second time"
+    assert str((await _sign_in(installation)).id) == new
 
 
 @pytest.mark.asyncio

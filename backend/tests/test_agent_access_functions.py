@@ -237,7 +237,8 @@ WRITERS = {
     "packages/harness/deerflow/persistence/agent_instances/model.py",
     "packages/harness/deerflow/persistence/models/__init__.py",
     "app/gateway/agent_operator_services.py",
-    "app/gateway/auth/accounts.py",
+    # Ends every row of a synth that goes with its owner's account.
+    "app/gateway/account_data/delete.py",
     # The changes of owner, and what an administrator counts and a person has not seen.
     "packages/harness/deerflow/agent_instances/ownership.py",
     "packages/harness/deerflow/agent_instances/company.py",
