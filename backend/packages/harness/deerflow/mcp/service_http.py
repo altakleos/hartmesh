@@ -45,8 +45,8 @@ async def _request(method, url, *, timeout, auth=None, limit=None, **content):
     return response.status_code, payload if isinstance(payload, dict) else None
 
 
-async def post_service_json(url, *, form=None, document=None, timeout, limit=None):
-    status, payload = await _request("POST", url, timeout=timeout, limit=limit, data=form, json=document)
+async def post_service_json(url, *, form=None, document=None, auth=None, timeout, limit=None):
+    status, payload = await _request("POST", url, timeout=timeout, auth=auth, limit=limit, data=form, json=document)
     return status, payload or {}
 
 

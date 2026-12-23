@@ -41,6 +41,10 @@ class InboundDedupeStore(Protocol):
     async def try_record(self, key: InboundDedupeKey) -> bool: ...
     async def release(self, key: InboundDedupeKey) -> None: ...
 
+    # The same two, but they raise what goes wrong in the store.
+    async def record(self, key: InboundDedupeKey) -> bool: ...
+    async def forget(self, key: InboundDedupeKey) -> None: ...
+
 
 class MemoryInboundDedupeStore:
     """Process-local ``OrderedDict`` store — preserves the pre-#4120 behavior exactly."""
@@ -78,6 +82,8 @@ class MemoryInboundDedupeStore:
 
     async def release(self, key: InboundDedupeKey) -> None:
         self._store.pop(key, None)
+
+    record, forget = try_record, release
 
 
 class PostgresInboundDedupeStore:
@@ -120,6 +126,18 @@ class PostgresInboundDedupeStore:
         return sf
 
     async def try_record(self, key: InboundDedupeKey) -> bool:
+        return await self._record(key, strict=False)
+
+    async def record(self, key: InboundDedupeKey) -> bool:
+        return await self._record(key, strict=True)
+
+    async def release(self, key: InboundDedupeKey) -> None:
+        await self._forget(key, strict=False)
+
+    async def forget(self, key: InboundDedupeKey) -> None:
+        await self._forget(key, strict=True)
+
+    async def _record(self, key: InboundDedupeKey, *, strict: bool) -> bool:
         channel, workspace_id, chat_id, message_id = key
         try:
             sf = self._resolve_session_factory()
@@ -180,13 +198,15 @@ class PostgresInboundDedupeStore:
             # inserted=True -> admitted (proceed, not a duplicate).
             return not inserted
         except Exception:
+            if strict:
+                raise
             # Fail-open: if the store is unavailable we must NOT drop the
             # message. Return False so the caller treats it as a new delivery
             # and proceeds (at worst a possible duplicate, never silent loss).
             logger.exception("PostgresInboundDedupeStore.try_record failed; proceeding without dedupe (fail-open)")
             return False
 
-    async def release(self, key: InboundDedupeKey) -> None:
+    async def _forget(self, key: InboundDedupeKey, *, strict: bool) -> None:
         channel, workspace_id, chat_id, message_id = key
         try:
             sf = self._resolve_session_factory()
@@ -197,6 +217,8 @@ class PostgresInboundDedupeStore:
                         {"c": channel, "w": workspace_id, "ch": chat_id, "m": message_id},
                     )
         except Exception:
+            if strict:
+                raise
             logger.exception("PostgresInboundDedupeStore.release failed; key left for TTL expiry (fail-open)")
 
 
