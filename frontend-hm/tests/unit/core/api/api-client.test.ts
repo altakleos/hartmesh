@@ -1120,6 +1120,54 @@ test("a caller aborting during the retry delay prevents another thread read", as
   expect(fetchFn).toHaveBeenCalledTimes(1);
 });
 
+test.each([
+  ["stream", ["/runs/run-1", "/runs/run-1/stream"]],
+  ["status", ["/runs/run-1"]],
+])(
+  "Stop ends a join at once while its %s request is unanswered",
+  async (held, expected) => {
+    const asked: string[] = [];
+    let reach!: () => void;
+    const reached = new Promise<void>((resolve) => {
+      reach = resolve;
+    });
+    const fetchFn = rs.fn(async (url: string | URL, init?: RequestInit) => {
+      const path = new URL(url).pathname.split("/threads/thread-1")[1]!;
+      asked.push(path);
+      if (held === "stream" && path === "/runs/run-1")
+        return Response.json({ status: "running" });
+      // Like a browser: headers never arrive, and a stopped request fails.
+      return new Promise<Response>((_, reject) => {
+        const fail = () => reject(init?.signal?.reason as Error);
+        if (init?.signal?.aborted) return fail();
+        init?.signal?.addEventListener("abort", fail);
+        reach();
+      });
+    });
+    rs.stubGlobal("window", {
+      location: { origin: "http://localhost:2026" },
+      sessionStorage: makeSessionStorage(),
+    });
+    rs.stubGlobal("fetch", fetchFn);
+    const controller = new AbortController();
+    const joined = getAPIClient(true)
+      .runs.joinStream("thread-1", "run-1", { signal: controller.signal })
+      .next()
+      .catch((error: Error) => error.name);
+    await reached;
+    controller.abort();
+    const ended = await Promise.race([
+      joined,
+      new Promise((resolve) => setTimeout(resolve, 500, "still joining")),
+    ]);
+    // Only an abort or a plain end keeps the chat free of an error.
+    expect(ended).toEqual(
+      held === "stream" ? "AbortError" : { done: true, value: undefined },
+    );
+    expect(asked).toEqual(expected);
+  },
+);
+
 test("a transport failure during thread creation does not repeat the write", async () => {
   const fetchFn = rs.fn(async () => {
     throw new TypeError("Failed to fetch");

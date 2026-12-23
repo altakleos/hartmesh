@@ -211,9 +211,10 @@ async function shouldSkipReconnect(
   client: LangGraphClient,
   threadId: string,
   runId: string,
+  signal: AbortSignal | undefined,
 ): Promise<boolean> {
   try {
-    const run = await client.runs.get(threadId, runId);
+    const run = await client.runs.get(threadId, runId, { signal });
     return TERMINAL_RUN_STATUSES.has(run.status);
   } catch {
     return false;
@@ -375,18 +376,16 @@ async function fetchWithThreadReadRetry(
     // Its history lookup is a read even though it posts a checkpoint filter.
     const signal =
       init?.signal ?? (input instanceof Request ? input.signal : undefined);
-    if (!(error instanceof TypeError) && !signal?.aborted) throw error;
+    if (signal?.aborted) {
+      // The SDK recognizes an abort only by this message prefix. With the
+      // browser's own text it repeats the stopped request for 15 to 30 seconds,
+      // and the chat counts as running until it gives up.
+      throw new DOMException("AbortError: request stopped", "AbortError");
+    }
+    if (!(error instanceof TypeError)) throw error;
     const path = new URL(input instanceof Request ? input.url : input).pathname;
     const method =
       init?.method ?? (input instanceof Request ? input.method : "GET");
-    if (signal?.aborted && method === "POST" && path.endsWith("/runs/stream")) {
-      // The SDK's admission retry recognizes this abort by its message prefix.
-      throw new DOMException(
-        "AbortError: run submission stopped",
-        "AbortError",
-      );
-    }
-    if (!(error instanceof TypeError) || signal?.aborted) throw error;
     if (method === "POST" && path.endsWith("/runs/stream")) {
       // The write may have reached the Gateway. Use the SDK's terminal
       // network-error path on browsers that report transport errors differently.
@@ -538,7 +537,11 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
     // reload after the backend's stream bridge is reaped blocks forever on a
     // drained condition variable, pinning ``isLoading`` true so the first
     // post-reload message is routed to ``stop`` instead of ``submit``.
-    if (threadId && (await shouldSkipReconnect(client, threadId, runId))) {
+    const signal = options instanceof AbortSignal ? options : options?.signal;
+    if (
+      threadId &&
+      (await shouldSkipReconnect(client, threadId, runId, signal))
+    ) {
       clearReconnectRun(threadId, runId);
       return;
     }
@@ -551,10 +554,7 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
         threadId,
         expectedRunId: () => runId,
         initialStream: originalJoinStream(threadId, runId, sanitizedOptions),
-        signal:
-          sanitizedOptions instanceof AbortSignal
-            ? sanitizedOptions
-            : sanitizedOptions?.signal,
+        signal,
         resume: (resolvedRunId, lastEventId) =>
           originalJoinStream(threadId, resolvedRunId, {
             ...sanitizedOptions,
