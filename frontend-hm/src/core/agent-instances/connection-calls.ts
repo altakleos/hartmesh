@@ -109,13 +109,67 @@ export function useConnectionCall(
   return query.isError ? null : (query.data?.get(callId) ?? null);
 }
 
+/** For a connection that is kept, and that nobody reconnects. */
+function keptText(
+  t: Translations,
+  call: ConnectionCall,
+  reader?: {
+    viewer: string;
+    admin?: boolean;
+    provider?: string;
+    vendor?: string;
+    canSignIn?: boolean;
+  },
+) {
+  const { chat, account, checkUnreachable } = t.connections.signIn;
+  if (call.outcome !== "refused" && call.outcome !== "failed") return "";
+  const args = {
+    name: call.connection,
+    // The record knows neither the account nor whose it is.
+    vendor: reader?.vendor ?? call.connection,
+    account,
+    provider: reader?.provider ?? t.agentInstances.administratorSupport,
+  };
+  switch (call.reason) {
+    case "sign-in-unreachable":
+      return checkUnreachable;
+    case "app-unavailable":
+      return fill(
+        reader?.admin ? chat.unavailableForAdmin : chat.unavailable,
+        args,
+      );
+    case "private-not-allowed": {
+      const next = call.owner
+        ? reader?.canSignIn && reader.viewer === call.owner && chat.privateOwn
+        : reader?.admin
+          ? reader.canSignIn && chat.privateForAdmin
+          : chat.privateCompany;
+      return [fill(chat.private, args), next].filter(Boolean).join(" ");
+    }
+    default:
+      return "";
+  }
+}
+
 /** What a tool call's line says about the connection it went through. */
 export function connectionCallText(
   t: Translations,
   call: ConnectionCall,
   name: string,
-  reader?: { viewer: string; person: string; product: string },
+  reader?: {
+    viewer: string;
+    person: string;
+    product: string;
+    admin?: boolean;
+    provider?: string;
+    /** Whose account people sign in with, where the service is known. */
+    vendor?: string;
+    /** Whether another account can be connected at the service now. */
+    canSignIn?: boolean;
+  },
 ): string {
+  const kept = keptText(t, call, reader);
+  if (kept) return kept;
   if (call.owner) {
     if (!reader) return "";
     const own = reader.viewer === call.owner;

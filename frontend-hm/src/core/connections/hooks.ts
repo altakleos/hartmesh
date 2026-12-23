@@ -15,12 +15,12 @@ export const connectionKey = (
   id: string | undefined,
   role: string | undefined,
 ) => ["connections", id, role] as const;
-export function useConnections() {
+export function useConnections(enabled = true) {
   const { user } = useAuth();
   return useQuery({
     queryKey: connectionKey(user?.id, user?.system_role),
     queryFn: ({ signal }) => loadConnections(signal),
-    enabled: !!user,
+    enabled: enabled && !!user,
     retry: false,
     staleTime: 0,
     refetchOnWindowFocus: "always",
@@ -67,7 +67,7 @@ export function refusal(
     copy.actionFailed
   );
 }
-export function useConnectionCopy(service = "") {
+export function useConnectionCopy(service = "", vendor = service) {
   const { t, locale } = useI18n();
   const { providerName, providerLabel, supportURL } = useBranding();
   const provider = providerLabel ?? t.agentInstances.administratorSupport;
@@ -75,7 +75,14 @@ export function useConnectionCopy(service = "") {
     sentence: string,
     values: Record<string, string | number> = {},
   ) =>
-    fill(sentence, { service, product: t.pages.appName, provider, ...values });
+    fill(sentence, {
+      service,
+      name: service,
+      vendor,
+      product: t.pages.appName,
+      provider,
+      ...values,
+    });
   return {
     t,
     copy: t.connections,
@@ -88,8 +95,12 @@ export function useConnectionCopy(service = "") {
   };
 }
 /** Mutations and their feedback belong to a single mounted identity and row. */
-export function useConnectionAction(service: string, admin: boolean) {
-  const { copy, fmt } = useConnectionCopy(service);
+export function useConnectionAction(
+  service: string,
+  admin: boolean,
+  vendor = service,
+) {
+  const { copy, fmt } = useConnectionCopy(service, vendor);
   const { user } = useAuth();
   const client = useQueryClient();
   const owner = useRef<AbortController | null>(null);

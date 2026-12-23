@@ -4,16 +4,23 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { Switch } from "@/components/ui/switch";
-import { ServiceName } from "@/components/workspace/connections/parts";
+import { ServiceTile } from "@/components/workspace/connections/parts";
+import { LowRow } from "@/components/workspace/settings/low-row";
 import { InstanceApiError } from "@/core/agent-instances/api";
 import {
   changePersonalGrant,
   usePersonalGrants,
+  type PersonalGrantList,
 } from "@/core/agent-instances/connections";
 import type { SynthView } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { refusal, useConnectionCopy } from "@/core/connections/hooks";
-import { entryText, fill, fillEntry } from "@/core/connections/presentation";
+import {
+  entryText,
+  fill,
+  fillEntry,
+  stateText,
+} from "@/core/connections/presentation";
 import { useAgentInstances } from "@/core/features";
 
 type Synth = Pick<
@@ -61,6 +68,13 @@ function Controls({
       if (owner.signal.aborted) return;
       const failure = cause instanceof InstanceApiError ? cause : undefined;
       const reason = failure?.reason;
+      if (!failure) {
+        // The answer was lost on its way: the list says what became of it.
+        await client.invalidateQueries({ queryKey: grants.key, exact: true });
+        const list = client.getQueryData<PersonalGrantList>(grants.key);
+        const now = list?.connections.find((row) => row.service_id === service);
+        if (owner.signal.aborted || now?.granted === enable) return;
+      }
       if (reason === "not-available" || reason === "unavailable")
         setError(t.synths.refusals[reason]);
       else
@@ -98,14 +112,8 @@ function Controls({
       ) : grants.rows.length === 0 ? (
         <p>{copy.empty}</p>
       ) : (
-        <ul className="divide-y">
+        <ul>
           {grants.rows.map((row) => {
-            const state = {
-              connected: "connected",
-              "needs-reconnect": "needsReconnect",
-              "switched-off": "switchedOff",
-              "no-longer-offered": "noLongerOffered",
-            } as const;
             const values = {
               name: instance.name,
               service: row.name,
@@ -118,41 +126,44 @@ function Controls({
                   ? t.connections.limit.sharedSynth
                   : t.connections.limit.personal));
             return (
-              <li
+              <LowRow
                 key={row.service_id}
-                className="flex items-center justify-between gap-4 py-3"
+                name={row.name}
+                picture={
+                  <ServiceTile
+                    name={row.name}
+                    picture={row.picture}
+                    glyph={row.glyph}
+                  />
+                }
+                state={[row.account_label, stateText(t.connections, row.state)]
+                  .filter(Boolean)
+                  .join(" · ")}
+                control={
+                  <Switch
+                    aria-label={fill(copy.switchLabel, {
+                      name: instance.name,
+                      service: row.name,
+                    })}
+                    checked={row.granted}
+                    disabled={
+                      row.state === "switched-off" ||
+                      row.state === "no-longer-offered" ||
+                      (!feature.connections && !row.granted)
+                    }
+                    aria-disabled={pending}
+                    onClick={(event) =>
+                      // WebKit leaves the focus elsewhere when a button is pressed.
+                      event.currentTarget.focus({ preventScroll: true })
+                    }
+                    onCheckedChange={(value) =>
+                      void change(row.service_id, row.name, value)
+                    }
+                  />
+                }
               >
-                <div>
-                  <ServiceName row={row} />
-                  {row.account_label && (
-                    <div className="text-sm">{row.account_label}</div>
-                  )}
-                  <div className="text-muted-foreground text-sm">
-                    {t.connections.state[state[row.state]]}
-                  </div>
-                  {limit && (
-                    <p className="text-sm [overflow-wrap:anywhere]">
-                      {fillEntry(limit, values)}
-                    </p>
-                  )}
-                </div>
-                <Switch
-                  aria-label={fill(copy.switchLabel, {
-                    name: instance.name,
-                    service: row.name,
-                  })}
-                  checked={row.granted}
-                  disabled={
-                    pending ||
-                    row.state === "switched-off" ||
-                    row.state === "no-longer-offered" ||
-                    (!feature.connections && !row.granted)
-                  }
-                  onCheckedChange={(value) =>
-                    void change(row.service_id, row.name, value)
-                  }
-                />
-              </li>
+                {limit && <p>{fillEntry(limit, values)}</p>}
+              </LowRow>
             );
           })}
         </ul>

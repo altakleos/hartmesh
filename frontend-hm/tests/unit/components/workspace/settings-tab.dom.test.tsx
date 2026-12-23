@@ -601,7 +601,7 @@ test.each(["shared", "private"] as const)(
     expect(
       Boolean(screen.queryByText(/your Sample Mail connection can only read/)),
     ).toBe(sharing === "shared");
-    expect(screen.getByText("reader@example.test")).toBeTruthy();
+    expect(screen.getByText("reader@example.test · Connected")).toBeTruthy();
     fireEvent.click(toggle);
     await waitFor(() =>
       expect(toggle.getAttribute("aria-checked")).toBe("true"),

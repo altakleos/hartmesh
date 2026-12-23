@@ -30,10 +30,17 @@ export async function expectUncoveredFocus(window: Locator) {
       let clear = false;
       do {
         await new Promise(requestAnimationFrame);
-        const { left, right, top, bottom } = control.getBoundingClientRect();
-        clear = [top + 3, (top + bottom) / 2, bottom - 3].every((y) =>
-          control.contains(document.elementFromPoint((left + right) / 2, y)),
-        );
+        // A link in a text can take two lines, with nothing of it between them.
+        const boxes = [...control.getClientRects()];
+        clear =
+          boxes.length > 0 &&
+          boxes.every(({ left, right, top, bottom }) =>
+            [top + 3, (top + bottom) / 2, bottom - 3].every((y) =>
+              control.contains(
+                document.elementFromPoint((left + right) / 2, y),
+              ),
+            ),
+          );
       } while (!clear && performance.now() < limit);
       if (!clear) found.push(control.outerHTML.slice(0, 200));
     }

@@ -181,6 +181,41 @@ export const connectionsEn = {
     noDatabaseForAdmin:
       "Your installation does not keep its data in a database that connections can use, so nothing can be connected and no connection is used.",
   },
+  /** What people read of their connections where the provider's app can be used. */
+  signIn: {
+    again: "Sign in again",
+    workAccount: "Use a work account",
+    works: "Works. Sign in again when it suits you",
+    moved:
+      "{name} has a new sign-in. Yours still works. Sign in again when it suits you; nothing else changes.",
+    movedCompany:
+      "{name} has a new sign-in. This connection still works. Sign in again with the company's account when it suits you; nothing else changes.",
+    state: {
+      "app-unavailable": "Not available right now",
+      "private-not-allowed": "Private accounts are not allowed",
+    },
+    kept: "{name} isn't available right now, so nothing uses this connection. It is kept. Ask an administrator.",
+    keptForAdmin:
+      "{name} isn't available right now, so nothing uses this connection. It is kept. Ask {provider}, or use your own {vendor} app: under Services, open Details.",
+    private:
+      "{account} is a private {vendor} account, and your company allows only work accounts. Nothing uses this connection. It is kept.",
+    privateForAdmin:
+      "{account} is a private {vendor} account, so nothing uses this connection. It is kept. To allow private accounts, open Details at {name} under Services.",
+    /** Stands for an account whose name is not known. */
+    account: "This",
+    checkUnreachable:
+      "It does not work right now. Nothing needs to be done: it works again by itself.",
+    chat: {
+      unavailable: "{name} isn't available right now. Ask an administrator.",
+      unavailableForAdmin: "{name} isn't available right now. Ask {provider}.",
+      private:
+        "{account} is a private {vendor} account, and your company allows only work accounts.",
+      privateOwn:
+        "You can connect your work account in Settings > Connections.",
+      privateForAdmin: "Connect a work account in Settings > Connections.",
+      privateCompany: "Ask an administrator.",
+    },
+  },
   companyView: {
     heading: "Company connections",
     help: "Your company has connected these accounts. Your chats can use them too. An administrator manages them.",

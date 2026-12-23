@@ -287,6 +287,21 @@ it("leaves the focus where somebody moved it before the page is there", async ()
   expect(document.activeElement).toBe(close);
 });
 
+it("keeps the focus on the section pressed to leave a list before the page is there", async () => {
+  mock.held = true;
+  await load("?settings=connections&connections_page=company");
+  const section = within(screen.getByRole("navigation")).getByRole("button", {
+    name: "Connections",
+  });
+  section.focus();
+  await act(async () => void fireEvent.click(section));
+  await title("Connections");
+  expect(document.activeElement).toBe(section);
+  await drawPage();
+  await row("Company connections");
+  expect(document.activeElement).toBe(section);
+});
+
 it("forgets the list once another section is open", async () => {
   await backBeforeThePage();
   const go = (name: string) =>

@@ -58,7 +58,13 @@ export async function signIn(
 export function checkConnection(id: string, scope: Scope, signal: AbortSignal) {
   return request<{
     state: ConnectionState;
-    problem: "timeout" | "unreachable" | "not-mcp" | "refused" | null;
+    problem:
+      | "timeout"
+      | "unreachable"
+      | "not-mcp"
+      | "refused"
+      | "sign-in-unreachable"
+      | null;
   }>(service(id) + "/check?scope=" + scope, { method: "POST", signal });
 }
 export function disconnect(id: string, scope: Scope, signal: AbortSignal) {

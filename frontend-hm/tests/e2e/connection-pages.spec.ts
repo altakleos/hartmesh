@@ -42,12 +42,18 @@ const back = (page: Page) =>
     name: /^(?:Back to Settings|返回设置)$/,
   });
 
+/** Loads the page and waits for its rows, for longer than a press does. */
+async function openPage(page: Page) {
+  await page.goto(CONNECTIONS);
+  await expect(row(page, "Services")).toBeVisible();
+}
+
 test("@workspace-smoke Back, Escape and Forward take one step each", async ({
   page,
   isMobile,
 }) => {
   await start(page);
-  await page.goto(CONNECTIONS);
+  await openPage(page);
   for (const [id, name] of PAGES) {
     for (const leave of [
       () => back(page).press("Enter"),
@@ -232,7 +238,7 @@ test("@workspace-smoke the focus stays on the section pressed to leave a page", 
 }) => {
   test.skip(isMobile, "The sections stand beside a page at a desk only");
   await start(page);
-  await page.goto(CONNECTIONS);
+  await openPage(page);
   await pressControl(page, row(page, "Services"));
   const section = page
     .getByRole("navigation", { name: "Sections of Settings" })
@@ -248,7 +254,7 @@ test("@workspace-smoke whoever loses the role on a page keeps the focus in Setti
   isMobile,
 }) => {
   const state = await start(page);
-  await page.goto(CONNECTIONS);
+  await openPage(page);
   await pressControl(page, row(page, "Company connections"));
   await expect(listPage(page).getByRole("listitem").first()).toBeVisible();
   state.view = { ...state.view, administrator: false, services: [] };

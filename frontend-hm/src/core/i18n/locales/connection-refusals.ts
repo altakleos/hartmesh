@@ -32,6 +32,14 @@ export const connectionRefusalsEn = {
     "{service} is not available here right now, so it cannot be connected. Ask an administrator.",
   "no-longer-offeredForAdmin":
     "{service} is not in this installation's list of services right now, so it cannot be connected. Ask {provider} to restore it.",
+  "sign-in-stopped":
+    "Signing in to {name} isn't available right now. Ask an administrator.",
+  "sign-in-stoppedForAdmin":
+    "Signing in to {name} isn't available right now. Ask {provider}, or use your own {vendor} app: under Services, open Details.",
+  "private-account":
+    "{name} was not connected. {account} is a private {vendor} account. Choose your work account, or ask an administrator to allow private ones.",
+  "private-accountForAdmin":
+    "{name} was not connected. {account} is a private {vendor} account. Choose a work account. Or allow private accounts: open Details at {name} under Services.",
   "service-unknown": "This service is not offered here. Reload the page.",
   "setup-needed":
     "{service} is not set up for your company right now, so it cannot be connected. Ask an administrator to set it up, then connect it again.",
@@ -83,6 +91,13 @@ export const connectionRefusalsZh = {
     "此处目前无法使用 {service}，因此无法连接。请联系管理员。",
   "no-longer-offeredForAdmin":
     "此安装的服务列表目前没有 {service}，因此无法连接。请联系 {provider} 恢复该服务。",
+  "sign-in-stopped": "目前无法登录 {name}。请联系管理员。",
+  "sign-in-stoppedForAdmin":
+    "目前无法登录 {name}。请联系 {provider}，或使用自己的 {vendor} 应用：在“服务”中打开“详情”。",
+  "private-account":
+    "未连接 {name}。{account} 是私人 {vendor} 账号。请选择你的工作账号，或请管理员允许私人账号。",
+  "private-accountForAdmin":
+    "未连接 {name}。{account} 是私人 {vendor} 账号。请选择工作账号，或允许私人账号：在“服务”中打开 {name} 的“详情”。",
   "service-unknown": "此处不提供该服务。请刷新页面。",
   "setup-needed":
     "公司目前未完成 {service} 的设置，因此无法连接。请联系管理员完成设置，然后重新连接。",

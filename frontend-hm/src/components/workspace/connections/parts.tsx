@@ -25,6 +25,7 @@ import {
   useId,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -114,25 +115,72 @@ export function ServiceTile({
   );
 }
 
-export function ServiceName({
-  row,
-  large = false,
-}: {
-  row: ServiceMark & { name: string };
-  large?: boolean;
+/**
+ * A button that waits without losing the focus, as a disabled one does. The
+ * act behind it takes no second press.
+ */
+export function WaitingButton({
+  busy,
+  className,
+  onPress,
+  ...props
+}: Omit<ComponentProps<typeof Button>, "onClick"> & {
+  busy: boolean;
+  onPress: () => void;
 }) {
   return (
-    <span className="flex min-w-0 items-center gap-3 font-medium">
-      <ServiceTile
-        name={row.name}
-        picture={row.picture}
-        glyph={row.glyph}
-        large={large}
-      />
-      <bdi className="min-w-0 [overflow-wrap:anywhere]">{row.name}</bdi>
-    </span>
+    <Button
+      {...props}
+      className={cn(className, busy && "cursor-default opacity-50")}
+      aria-disabled={busy || undefined}
+      onClick={(event) => {
+        // WebKit leaves the focus elsewhere when a button is pressed.
+        event.currentTarget.focus({ preventScroll: true });
+        if (!busy) onPress();
+      }}
+    />
   );
 }
+
+/**
+ * What is said where a card is of no use, after what its button was refused.
+ * It takes the focus that button had.
+ */
+export function InPlaceOfCard({
+  pressed,
+  error,
+  sentence,
+}: {
+  pressed: RefObject<boolean>;
+  error: string;
+  sentence?: string;
+}) {
+  // The card has read this one out already. It only stays to be seen.
+  const [told] = useState(error);
+  const refused = error !== sentence && error;
+  const place = {
+    tabIndex: -1,
+    ref: (element: HTMLElement | null) => {
+      if (!element || !pressed.current) return;
+      pressed.current = false;
+      if (document.activeElement === document.body) element.focus();
+    },
+  };
+  return (
+    <>
+      {refused && (
+        <p
+          role={refused === told ? undefined : "alert"}
+          {...(!sentence && place)}
+        >
+          {refused}
+        </p>
+      )}
+      {sentence && <p {...place}>{sentence}</p>}
+    </>
+  );
+}
+
 export function ActionDialog({
   title,
   confirm,

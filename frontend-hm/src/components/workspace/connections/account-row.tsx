@@ -35,6 +35,10 @@ import {
   canReconnect,
   entryText,
   fillEntry,
+  signInAgain,
+  signInOpen,
+  stateText,
+  vendorOf,
 } from "@/core/connections/presentation";
 import type {
   Connection,
@@ -44,6 +48,7 @@ import type {
   Unavailability,
 } from "@/core/connections/types";
 import type { Translations } from "@/core/i18n/locales/types";
+import { cn } from "@/lib/utils";
 
 import { LowRow, type LowRowLink } from "../settings/low-row";
 
@@ -52,6 +57,7 @@ import {
   CompanyWarning,
   ServiceLimit,
   ServiceTile,
+  WaitingButton,
 } from "./parts";
 import { ApprovalsSentence } from "./service-notices";
 
@@ -69,11 +75,20 @@ export function stateHelp(
     return admin
       ? copy.state.noLongerOfferedHelpForAdmin
       : copy.state.noLongerOfferedHelp;
+  if (c.state === "app-unavailable")
+    return admin ? copy.signIn.keptForAdmin : copy.signIn.kept;
+  if (c.state === "private-not-allowed")
+    // With the company's own app in use there is no switch to send them to.
+    return admin && !c.other_app
+      ? copy.signIn.privateForAdmin
+      : copy.signIn.private;
   if (c.state !== "needs-reconnect") return "";
+  if (c.state_reason === "secret-unreadable" && !admin)
+    return copy.state.secretUnreadableHelp;
+  if (!signInOpen(row, c.method))
+    return refusal(copy, "sign-in-stopped", admin);
   if (c.state_reason === "secret-unreadable")
-    return admin
-      ? copy.state.secretUnreadableHelpForAdmin
-      : copy.state.secretUnreadableHelp;
+    return copy.state.secretUnreadableHelpForAdmin;
   if (row.status === "being-set-up" && !admin)
     return refusal(copy, "setup-needed", false);
   if (c.state_reason === "service-moved") return copy.state.serviceMovedHelp;
@@ -83,12 +98,6 @@ export function stateHelp(
     return copy.state.keyRefusedHelpForAdmin;
   return copy.state.needsReconnectHelp;
 }
-const stateKeys = {
-  connected: "connected",
-  "needs-reconnect": "needsReconnect",
-  "switched-off": "switchedOff",
-  "no-longer-offered": "noLongerOffered",
-} as const;
 
 /** One of the company's connections, as an administrator reads the list of them. */
 export function CompanyRow({
@@ -101,13 +110,20 @@ export function CompanyRow({
   /** `connecting` goes straight to the question or the key. */
   open: (button: HTMLButtonElement, connecting: boolean) => void;
 }) {
-  const { copy, fmt, locale } = useConnectionCopy(row.name);
+  const { copy, fmt, locale } = useConnectionCopy(row.name, vendorOf(row));
   const c = row.company;
   if (c && !("method" in c)) return null;
   const separator = locale === "zh-CN" ? "：" : ": ";
   const method = c?.method ?? row.offered.company;
   const links: LowRowLink[] = [];
-  if (reason !== "no-secret" && (!c || canReconnect(row, c, true)))
+  const again = c && signInAgain(row, c, reason);
+  const canConnect = signInOpen(row, method);
+  if (again)
+    links.push({
+      label: copy.signIn[again],
+      onClick: (button) => open(button, true),
+    });
+  if (reason !== "no-secret" && (c ? canReconnect(row, c, true) : canConnect))
     links.push({
       label: c
         ? copy.reconnect
@@ -135,10 +151,14 @@ export function CompanyRow({
       }
       state={
         c
-          ? c.state === "connected" && c.account_label
-            ? c.account_label
-            : copy.state[stateKeys[c.state]]
-          : copy.sheets.notConnected
+          ? c.state !== "connected"
+            ? stateText(copy, c.state)
+            : again
+              ? copy.signIn.works
+              : (c.account_label ?? copy.state.connected)
+          : canConnect
+            ? copy.sheets.notConnected
+            : copy.signIn.state["app-unavailable"]
       }
       linkSubject={row.name}
       separator={separator}
@@ -147,6 +167,63 @@ export function CompanyRow({
         c?.state === "needs-reconnect" && fmt(stateHelp(copy, row, c, true))
       }
     />
+  );
+}
+
+/**
+ * Why signing in again helps, with its button. A refusal takes the sentence's
+ * place. It stays there when the button goes, so that it is read out once.
+ */
+function SignInAgain({
+  sentence,
+  room,
+  label,
+  note,
+  busy,
+  opening,
+  error,
+  button,
+  onPress,
+}: {
+  sentence: string;
+  /** The longest refusal shown here after which the button stays. */
+  room?: string;
+  /** Without it signing in again is of no use any more. */
+  label: string | null;
+  /** The connection works: this is only something to know. */
+  note: boolean;
+  busy: boolean;
+  opening?: string;
+  error: string;
+  button: RefObject<HTMLButtonElement | null>;
+  onPress: () => void;
+}) {
+  return (
+    <div
+      className={cn("space-y-2", note && "bg-accent/50 rounded-lg border p-3")}
+    >
+      {/* All stand in one place, so that the button stays under the finger. */}
+      <div className="grid *:col-start-1 *:row-start-1">
+        {label && <p className={cn(error && "invisible")}>{sentence}</p>}
+        {label && room && (
+          <p aria-hidden="true" className="invisible">
+            {room}
+          </p>
+        )}
+        {error && <p role="alert">{error}</p>}
+      </div>
+      {label && (
+        <WaitingButton
+          ref={button}
+          variant="outline"
+          className="h-auto w-full whitespace-normal"
+          busy={busy}
+          onPress={onPress}
+        >
+          {opening ?? label}
+        </WaitingButton>
+      )}
+    </div>
   );
 }
 
@@ -171,8 +248,16 @@ export function AccountRow({
   person: (id: string | null) => string;
   notify: (s: string, focusService?: string) => void;
 }) {
-  const { copy, fmt, locale, language, t } = useConnectionCopy(row.name);
-  const { run, busy, error, setError } = useConnectionAction(row.name, admin);
+  const vendor = vendorOf(row);
+  const { copy, fmt, locale, language, t } = useConnectionCopy(
+    row.name,
+    vendor,
+  );
+  const { run, busy, error, setError } = useConnectionAction(
+    row.name,
+    admin,
+    vendor,
+  );
   const company = scope === "company";
   const [opened] = useState<ServiceView["company"]>(row[scope]);
   // Somebody else can disconnect the company while this window is open. It
@@ -184,15 +269,30 @@ export function AccountRow({
   );
   const fieldPrefix = useId();
   const primaryAction = useRef<HTMLButtonElement>(null);
+  const againAction = useRef<HTMLButtonElement>(null);
   const sheetTitle = useRef<HTMLHeadingElement>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
   const [done, setDone] = useState("");
+  /** Which button the last act was to go to the service with, if it was that. */
+  const [leaving, setLeaving] = useState<"again" | "primary" | null>(null);
+  const canSignIn = signInOpen(row, method);
+  const again = c && "method" in c ? signInAgain(row, c, reason) : null;
   // Another administrator can be first, or the answer was lost on its way.
   const repaired =
     (dialog === "company" || dialog === "key") &&
     !!error &&
-    row.company?.state === "connected";
+    row.company?.state === "connected" &&
+    !row.company.other_app;
+  // The pressed button can go with what the answer brought.
+  const acts = `${c?.state} ${again} ${canSignIn}`;
+  const drawn = useRef(acts);
+  useEffect(() => {
+    if (drawn.current === acts) return;
+    drawn.current = acts;
+    if (document.activeElement === document.body)
+      primaryAction.current?.focus({ preventScroll: true });
+  }, [acts]);
   const settled = repaired || (!connecting && !!opened && !row.company);
   const over = company && !busy && (!!done || settled);
   const tell = useEffectEvent(() => {
@@ -246,6 +346,8 @@ export function AccountRow({
     setError("");
   }
   function start() {
+    setLeaving(again ? "again" : "primary");
+    setMessage("");
     const navigate = (target: string) =>
       closeSettingsLayers(() => window.location.assign(target));
     void run(
@@ -256,7 +358,13 @@ export function AccountRow({
     );
   }
   const reconnect = c && canReconnect(row, c, admin);
-  const help = c ? stateHelp(copy, row, c, admin) : "";
+  const help = c
+    ? stateHelp(copy, row, c, admin)
+    : keptOnly || method !== "sign-in"
+      ? ""
+      : canSignIn
+        ? copy.connectHelp
+        : refusal(copy, "sign-in-stopped", admin);
   const values = { service: row.name, product: t.pages.appName };
   const sharedServices = new Intl.ListFormat(locale).format(
     row.shared?.services ?? [row.name],
@@ -267,7 +375,7 @@ export function AccountRow({
       (method === "key" ? copy.key.staysThere : copy.disconnect.removeThere),
     {
       ...values,
-      vendor: row.shared?.vendor ?? row.name,
+      vendor,
       services: sharedServices,
     },
   );
@@ -276,7 +384,7 @@ export function AccountRow({
   const count = c?.agent_count ?? 0;
   const args = {
     date,
-    account: c?.account_label ?? "",
+    account: c?.account_label ?? copy.signIn.account,
     person: person(c?.connected_by ?? null),
     count,
   };
@@ -284,8 +392,21 @@ export function AccountRow({
     c?.state === "connected"
       ? fmt(c.account_label ? copy.row.connectedAs : copy.row.connectedOn, args)
       : c
-        ? copy.state[stateKeys[c.state]]
+        ? stateText(copy, c.state)
         : copy.sheets.notConnected;
+  const signInHelp =
+    c?.state === "connected"
+      ? company
+        ? copy.signIn.movedCompany
+        : copy.signIn.moved
+      : help;
+  // The window's own sentence can say the same by now. An open question has it.
+  const refused = !dialog && (again || error !== fmt(help, args)) ? error : "";
+  const askCompany = () => {
+    setMessage("");
+    setError("");
+    setDialog(method === "key" ? "key" : "company");
+  };
   const content = (
     <>
       {row.description && (
@@ -318,10 +439,27 @@ export function AccountRow({
           </div>
         </div>
       ) : (
-        help && <p>{fmt(help)}</p>
+        !again && help && <p>{fmt(help, args)}</p>
       )}
-      {!c && !keptOnly && method === "sign-in" && (
-        <p>{fmt(copy.connectHelp)}</p>
+      {(!!again || (leaving === "again" && refused)) && (
+        <SignInAgain
+          sentence={fmt(signInHelp, args)}
+          // The company's is refused in its question.
+          room={
+            company
+              ? undefined
+              : fmt(refusal(copy, "sign-in-unreachable", admin))
+          }
+          label={again && copy.signIn[again]}
+          note={!!again && c?.state === "connected"}
+          busy={busy}
+          opening={
+            busy && leaving && !company ? fmt(copy.sheets.opening) : undefined
+          }
+          error={leaving === "again" ? refused : ""}
+          button={againAction}
+          onPress={company ? askCompany : start}
+        />
       )}
       <div className="flex flex-wrap items-center gap-2">
         {canCheck && (
@@ -331,11 +469,16 @@ export function AccountRow({
             disabled={busy}
             onClick={() => {
               setMessage("");
+              setLeaving(null);
               void run(
                 (signal) => checkConnection(row.service_id, scope, signal),
                 (result) => {
                   if (result.problem) {
-                    setMessage(fmt(copy.checkProblem[result.problem]));
+                    setMessage(
+                      result.problem === "sign-in-unreachable"
+                        ? copy.signIn.checkUnreachable
+                        : fmt(copy.checkProblem[result.problem]),
+                    );
                   } else if (result.state === "connected") {
                     setMessage(copy.checkOk);
                   }
@@ -352,7 +495,7 @@ export function AccountRow({
               );
             }}
           >
-            {busy ? copy.checking : copy.check}
+            {busy && !leaving ? copy.checking : copy.check}
           </Button>
         )}
         {message && <p role="status">{message}</p>}
@@ -377,11 +520,11 @@ export function AccountRow({
           </Button>
         </div>
       )}
-      {error && !dialog && <p role="alert">{error}</p>}
+      {refused && leaving !== "again" && <p role="alert">{refused}</p>}
     </>
   );
   // Asked from the window, a cancelled question leads back to its button.
-  const asker = connecting ? sheet.opener : primaryAction;
+  const asker = connecting ? sheet.opener : again ? againAction : primaryAction;
   const questions = (
     <>
       {dialog === "company" && (
@@ -514,7 +657,8 @@ export function AccountRow({
     </>
   );
   if (connecting) return questions;
-  const canStart = !keptOnly && (company ? reconnect : !c || reconnect);
+  const canStart =
+    !keptOnly && (company ? reconnect : c ? reconnect : canSignIn);
   return (
     <Dialog open onOpenChange={(open) => !open && sheet.close()}>
       <DialogContent
@@ -523,7 +667,8 @@ export function AccountRow({
         aria-describedby={undefined}
         returnFocus={sheet.opener}
         onOpenAutoFocus={(event) => {
-          if (!company && (!c || canCheck)) return;
+          // Signing in again leaves this page, so it is not what is focused.
+          if (!company && (!c || (canCheck && !again))) return;
           const primary = primaryAction.current;
           // Much stands before the company's buttons: start at the top.
           const action =
@@ -567,15 +712,8 @@ export function AccountRow({
               disabled={
                 busy || (method === "sign-in" && reason === "no-public-host")
               }
-              onClick={() => {
-                setMessage("");
-                // The company's is asked about first, as from its row.
-                if (!company) start();
-                else {
-                  setError("");
-                  setDialog(method === "key" ? "key" : "company");
-                }
-              }}
+              // The company's is asked about first, as from its row.
+              onClick={company ? askCompany : start}
             >
               {busy && !company
                 ? fmt(copy.sheets.opening)

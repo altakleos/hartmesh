@@ -11,7 +11,7 @@ import {
   refusal,
   useConnectionCopy,
 } from "@/core/connections/hooks";
-import { signInReturnPath } from "@/core/connections/presentation";
+import { signInReturnPath, vendorOf } from "@/core/connections/presentation";
 import type { Connections } from "@/core/connections/types";
 
 import {
@@ -26,6 +26,13 @@ export type ConnectionNotice = {
   /** Told in the list of the company's connections. */
   company?: boolean;
 };
+
+/** With the provider's app: the row is there as before, and gets the focus. */
+const LEFT_AS_IT_WAS = new Set([
+  "private-account",
+  "sign-in-stopped",
+  "sign-in-unreachable",
+]);
 
 export const returnNoticeKey = (id: string, role: string) => [
   "connection-return-notice",
@@ -84,9 +91,15 @@ function ConsumeReturn({
             );
             const c = row?.[returned.scope];
             const account = c && "account_label" in c ? c.account_label : null;
+            const name = row?.name ?? returned.service_id;
+            const refused = returned.outcome === "private-account";
             const args = {
-              service: row?.name ?? returned.service_id,
-              account: account ?? "",
+              service: name,
+              name,
+              vendor: row ? vendorOf(row) : name,
+              account: refused
+                ? (returned.account ?? copy.signIn.account)
+                : (account ?? ""),
               detail: returned.detail ?? "",
             };
             const admin = role === "admin" && data.administrator;
@@ -94,7 +107,11 @@ function ConsumeReturn({
               returned.outcome === "connected" ||
               returned.outcome === "reconnected";
             company = admin && returned.scope === "company";
-            if (company || (success && returned.scope === "personal"))
+            if (
+              company ||
+              (returned.scope === "personal" &&
+                (success || LEFT_AS_IT_WAS.has(returned.outcome)))
+            )
               service = returned.service_id;
             if (success)
               notice = fmt(
@@ -107,8 +124,8 @@ function ConsumeReturn({
               );
             else {
               notice =
-                fmt(copy.return.failed, args) +
-                " " +
+                // The refusal of a private account begins with this itself.
+                (refused ? "" : fmt(copy.return.failed, args) + " ") +
                 fmt(
                   refusal(copy, returned.outcome, admin, {
                     cause: data.reason,
@@ -142,7 +159,7 @@ function ConsumeReturn({
           client.setQueryData<ConnectionNotice>(returnNoticeKey(id, role), {
             text: notice,
             service,
-            connected: success,
+            connected: success || undefined,
             company,
           });
           if (company) {

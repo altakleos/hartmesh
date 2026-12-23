@@ -130,6 +130,33 @@ test.each([
   );
   expect((await toggle()).disabled).toBe(true);
 });
+test.each([
+  ["app-unavailable", "Not available right now"],
+  ["private-not-allowed", "Private accounts are not allowed"],
+] as const)(
+  "a connection that is kept says so and can still be switched: %s",
+  async (reason, line) => {
+    rows = [row({ service_name: "Calendar", reason })];
+    owner().unmount();
+    owner();
+    await screen.findByText(line);
+    expect((await toggle()).disabled).toBe(false);
+    cleanSynth();
+    rows = [
+      row({
+        service_name: "Calendar",
+        reason,
+        given: true,
+        given_by: "kim",
+        given_at: "2026-11-02T10:00:00Z",
+      }),
+    ];
+    owner();
+    await screen.findByText(copy.givenBy("Kim", "Nov 2, 2026"));
+    expect(screen.getByText(line)).toBeDefined();
+    expect((await toggle()).disabled).toBe(false);
+  },
+);
 test("a person it is shared with reads one line and switches nothing", async () => {
   rows = [{ name: "Calendar" }, { name: "Mail" }];
   const shared = { access: "shared", owner_id: "kim" } as const;

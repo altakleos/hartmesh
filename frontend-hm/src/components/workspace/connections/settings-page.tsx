@@ -31,7 +31,13 @@ import {
   useConnectionCopy,
   useConnections,
 } from "@/core/connections/hooks";
-import { entryText, serviceGroups } from "@/core/connections/presentation";
+import {
+  entryText,
+  serviceGroups,
+  signInAgain,
+  signInOpen,
+  stateText,
+} from "@/core/connections/presentation";
 import type { Connections, ServiceView } from "@/core/connections/types";
 import { usePeople } from "@/core/people/hooks";
 
@@ -370,8 +376,9 @@ function Catalogue({
     (s) =>
       data?.reason !== "no-secret" &&
       (s.status === "on" || s.status === "being-set-up") &&
-      (s.company?.state === "connected" ||
-        s.company?.state === "needs-reconnect"),
+      !!s.company &&
+      s.company.state !== "switched-off" &&
+      s.company.state !== "no-longer-offered",
   );
   // What the dot at the account name counts for a set-up: a refused one, or
   // that the provider's app has ended.
@@ -453,7 +460,9 @@ function Catalogue({
     const target = rows.current.get(notice.service);
     if (!entry || !target) return;
     const isConnected = entry.personal?.state === "connected";
-    if (isConnected !== notice.connected) return;
+    // A sign-in that changed nothing leaves nothing to wait for.
+    if (notice.connected !== undefined && isConnected !== notice.connected)
+      return;
     focusedNotice.current = notice;
     requestAnimationFrame(() => {
       if (target.isConnected) target.focus();
@@ -590,16 +599,14 @@ function Catalogue({
                   if (!connection) return null;
                   const state = connection.state;
                   const detail =
-                    state === "connected"
-                      ? (connection.account_label ??
-                        fmt(copy.row.connectedOn, {
-                          date: dateText(connection.connected_at, locale),
-                        }))
-                      : state === "needs-reconnect"
-                        ? copy.state.needsReconnect
-                        : state === "switched-off"
-                          ? copy.state.switchedOff
-                          : copy.state.noLongerOffered;
+                    state !== "connected"
+                      ? stateText(copy, state)
+                      : signInAgain(row, connection, data?.reason ?? null)
+                        ? copy.signIn.works
+                        : (connection.account_label ??
+                          fmt(copy.row.connectedOn, {
+                            date: dateText(connection.connected_at, locale),
+                          }));
                   return rowButton(row, detail, state === "needs-reconnect");
                 })}
               </ul>
@@ -624,7 +631,9 @@ function Catalogue({
                     {entries.map((row) =>
                       rowButton(
                         row,
-                        entryText(row.description, language),
+                        signInOpen(row)
+                          ? entryText(row.description, language)
+                          : stateText(copy, "app-unavailable"),
                         false,
                         true,
                       ),
@@ -661,7 +670,9 @@ function Catalogue({
                       <span className="text-muted-foreground text-sm">
                         {row.company?.state === "connected"
                           ? copy.companyView.working
-                          : copy.companyView.needsReconnect}
+                          : row.company?.state === "needs-reconnect"
+                            ? copy.companyView.needsReconnect
+                            : row.company && stateText(copy, row.company.state)}
                       </span>
                     </span>
                   </li>
