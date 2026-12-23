@@ -141,9 +141,10 @@ async def settle_role(session: AsyncSession, account_id: str, *, says: str | Non
     row = await session.get(UserRow, account_id, populate_existing=True)
     recorded = set(await session.scalars(select(AdministratorSourceRow.source).where(AdministratorSourceRow.account_id == account_id)))
     origin, sources = START if local_account(row) else PROVIDER, set(recorded)
-    # A Gateway of an earlier release writes the role alone, and what it wrote counts.
+    # A Gateway of an earlier release writes the role alone, and what it wrote counts:
+    # no source outlives a role it took away, or the role would come back by itself.
     if row.system_role != "admin":
-        sources.discard(PROVIDER)
+        sources.clear()
     elif not sources:
         sources.add(origin)
     if says == "admin":

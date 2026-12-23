@@ -13,6 +13,7 @@ from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
 
 from app.gateway.account_export import administrator_sources_export_document
+from app.gateway.auth import account_rules
 from app.gateway.auth.models import User
 
 BACKEND = Path(__file__).parents[1]
@@ -108,6 +109,40 @@ async def test_what_a_gateway_of_an_earlier_release_wrote_beside_this_one_counts
     await _sign_in(installation, casey, "user")
     await _sign_in(installation, bo, "admin")
     assert await _kept(installation) == {toni: ("admin", ["provider"]), casey: ("user", []), bo: ("admin", ["provider"])}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("says", ["user", "admin"])
+async def test_no_source_outlives_a_role_that_an_earlier_release_took_away(installation, says):
+    """There the operator limits somebody and lifts it again: the stored role stays lowered, and the sources stay as they were."""
+    toni, casey = await _company(installation, "toni"), await _company(installation, "casey")
+    for source in ("here", "start"):
+        await installation.write("INSERT INTO administrator_sources (account_id, source, by_kind, by_id) VALUES (:casey, :source, 'administrator', :toni)", casey=casey, toni=toni, source=source)
+    await installation.write("UPDATE users SET system_role = 'user', token_version = token_version + 1 WHERE id = :casey", casey=casey)
+    await _sign_in(installation, casey, says)
+    assert (await _kept(installation))[casey] == ((says, ["provider"]) if says == "admin" else ("user", []))
+
+
+@pytest.mark.asyncio
+async def test_no_source_of_a_password_account_outlives_its_role_either(installation):
+    await _company(installation, "toni")
+    casey = str((await installation.users.create_user(User(email="casey@example.com", password_hash="x", system_role="admin"))).id)
+    assert (await _kept(installation))[casey] == ("admin", ["start"])
+    await installation.write("UPDATE users SET system_role = 'user' WHERE id = :casey", casey=casey)
+    async with installation.sf() as session, session.begin():
+        assert await account_rules.settle_role(session, casey) == "user"
+    assert (await _kept(installation))[casey] == ("user", [])
+
+
+@pytest.mark.asyncio
+async def test_an_administrator_without_a_recorded_source_gets_one_and_keeps_the_role(installation):
+    toni = await _company(installation, "toni")
+    casey = str((await installation.users.create_user(User(email="casey@example.com", password_hash="x", system_role="admin"))).id)
+    await installation.write("DELETE FROM administrator_sources")
+    for account_id in (toni, casey):
+        async with installation.sf() as session, session.begin():
+            assert await account_rules.settle_role(session, account_id) == "admin"
+    assert await _kept(installation) == {toni: ("admin", ["provider"]), casey: ("admin", ["start"])}
 
 
 @pytest.mark.asyncio
