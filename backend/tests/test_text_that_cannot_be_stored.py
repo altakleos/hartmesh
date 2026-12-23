@@ -1,4 +1,4 @@
-"""A NUL or half a surrogate in what a person sends is refused, wherever their text is stored."""
+"""Wherever a person's text is stored, a NUL in it is dropped and half a surrogate is refused."""
 
 import json
 from types import SimpleNamespace
@@ -20,7 +20,7 @@ from deerflow.config.app_config import reset_app_config
 from deerflow.config.scheduler_config import SchedulerConfig
 
 pytestmark = pytest.mark.asyncio
-BAD = {"nul": "\x00", "half a surrogate": "\ud800"}
+BAD = {"nul": "No\x00te", "half a surrogate": "No\ud800te"}
 
 
 def sent(body, bad):
@@ -67,8 +67,16 @@ SYNTH = {
 async def test_of_a_synths_work(synth, case, bad):
     client, base, record = synth
     path, body = SYNTH[case]
-    answered = await client.post(base + path.format(work=record["id"]), **sent(body | {"operation_id": operation()}, BAD[bad]))
-    assert answered.status_code == 422, answered.text
+    body = body | {"operation_id": operation()}
+    answered = await client.post(base + path.format(work=record["id"]), **sent(body, BAD[bad]))
+    if bad == "half a surrogate":
+        assert (answered.status_code, "cannot be stored" in answered.text) == (422, True), answered.text
+        return
+    assert answered.status_code < 300, answered.text
+    assert "u0000" not in answered.text and ("Note" in answered.text or case == "a note")
+    # The act is compared with the one that was kept: sent again, it is the same.
+    again = await client.post(base + path.format(work=record["id"]), **sent(body, BAD[bad]))
+    assert again.status_code < 300, again.text
 
 
 @pytest.mark.parametrize("bad", BAD)
@@ -79,18 +87,34 @@ async def test_of_a_synths_name_and_memory(synth, bad):
         await client.post(base + "/memory/facts", **sent({"content": "Likes BAD"}, BAD[bad])),
         await client.post(base + "/memory/import", **sent({"document": {"facts": ["BAD"]}}, BAD[bad])),
     ]
-    assert [answered.status_code for answered in answers] == [422] * 3, [answered.text for answered in answers]
+    refused = [answered.status_code == 422 and "cannot be stored" in answered.text for answered in answers]
+    assert refused == [bad == "half a surrogate"] * 3, [answered.text for answered in answers]
 
 
-@pytest.mark.parametrize("bad", BAD)
+ANSWER = {"expected_request_revision": 1, "expected_assignment_revision": 1}
+
+
 @pytest.mark.parametrize("field", ["text", "choice"])
-async def test_of_an_answer(synth, field, bad):
+async def test_of_an_answer(synth, field):
     client, base, record = synth
     asked = await client.post(f"{base}/work/{record['id']}/requests", json=ASK | {"operation_id": operation(), "choices": ["One", "Two"]})
     assert asked.status_code == 201, asked.text
-    body = {"operation_id": operation(), "expected_request_revision": 1, "expected_assignment_revision": 1, field: "BAD"}
-    answered = await client.post(f"/api/human-input/{asked.json()['id']}/responses", **sent(body, BAD[bad]))
-    assert answered.status_code == 422, answered.text
+    path = f"/api/human-input/{asked.json()['id']}/responses"
+    refused = await client.post(path, **sent(ANSWER | {"operation_id": operation(), field: "BAD"}, BAD["half a surrogate"]))
+    assert (refused.status_code, f'"{field}\\"' in refused.text) == (422, True), refused.text
+    answered = await client.post(path, **sent(ANSWER | {"operation_id": operation(), field: "OBADe"}, "\x00n"))
+    assert answered.status_code < 300, answered.text
+
+
+async def test_a_choice_stored_with_a_nul_can_be_chosen(synth, work):
+    from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
+
+    client, base, record = synth
+    asked = (await client.post(f"{base}/work/{record['id']}/requests", json=ASK | {"operation_id": operation(), "choices": ["One", "Two"]})).json()
+    async with work[2].begin() as session:
+        (await session.get(HumanInputRequestRow, asked["id"])).choices = ["O\x00ne", "Two"]
+    answered = await client.post(f"/api/human-input/{asked['id']}/responses", json=ANSWER | {"operation_id": operation(), "choice": "O\x00ne"})
+    assert answered.status_code < 300, answered.text
 
 
 THREAD = "11111111-1111-4111-8111-111111111111"
@@ -158,8 +182,59 @@ async def test_of_everything_else_a_person_writes(person, bad):
     told = {}
     for case, (method, path, body) in STORED.items():
         answered = await browser.request(method, path.format(**ids), **sent(body, BAD[bad]))
-        told[case] = (answered.status_code, answered.text[:80])
-    assert {case: answer for case, answer in told.items() if answer[0] != 422 or "cannot be stored" not in answer[1]} == {}
+        told[case] = (answered.status_code, answered.text[:200])
+        assert "u0000" not in answered.text, case
+    if bad == "nul":
+        # The text was read, but there is no such message to branch from.
+        assert {case: answer[0] for case, answer in told.items() if answer[0] >= 300} == {"a branch's title": 409}
+    else:
+        assert {case: answer for case, answer in told.items() if answer[0] != 422 or "cannot be stored" not in answer[1]} == {}
+
+
+async def test_of_the_names_of_fields(person):
+    browser, _ids = person
+    path = f"/api/threads/{THREAD}"
+    refused = await browser.patch(path, **sent({"metadata": {"deep": [{"BAD": 1}]}}, BAD["half a surrogate"]))
+    assert (refused.status_code, refused.json()["detail"]) == (422, 'The text in "deep" holds a character that cannot be stored. Remove it and try again.')
+    kept = await browser.patch(path, **sent({"metadata": {"deep": [{"BAD": 1}]}}, BAD["nul"]))
+    assert (kept.status_code, kept.json()["metadata"]["deep"]) == (200, [{"Note": 1}]), kept.text
+
+
+async def test_a_required_text_of_nothing_else_is_missing(person):
+    browser, _ids = person
+    answered = await browser.post("/api/projects", json={"name": "\x00"})
+    assert (answered.status_code, answered.json()["detail"][0]["type"]) == (422, "string_too_short")
+
+
+async def test_exported_memory_with_a_nul_can_be_imported(person):
+    browser, _ids = person
+    document = (await browser.get("/api/memory/export")).json()
+    fact = {"content": "Likes \x00tea", "category": "preference", "confidence": 0.9, "createdAt": "2026-01-01T00:00:00Z", "source": "chat"}
+    document["facts"] = [fact | {"id": "one"}, fact | {"id": "two", "content": "Lives by the sea"}]
+    imported = await browser.post("/api/memory/import", json=document)
+    assert imported.status_code == 200, imported.text
+    assert [fact["content"] for fact in (await browser.get("/api/memory")).json()["facts"]] == ["Likes tea", "Lives by the sea"]
+
+
+async def test_a_stored_nul_does_not_hold_up_another_change(person, installation):
+    """The forms send every text back, and the project's with what they were shown before."""
+    from deerflow.persistence.projects.model import ProjectRow
+    from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
+
+    browser, ids = person
+    old = "Wri\x00te"
+    async with installation.sf.begin() as session:
+        if session.bind.dialect.name == "sqlite":
+            (await session.get(ScheduledTaskRow, ids["task"])).prompt = old
+            (await session.get(ProjectRow, ids["project"])).instructions = old
+        else:
+            # PostgreSQL never held one there; a form of another place can still send it.
+            (await session.get(ProjectRow, ids["project"])).instructions = "Write"
+    task = await browser.patch(f"/api/scheduled-tasks/{ids['task']}", json={"title": "Weekly", "prompt": old})
+    assert (task.status_code, task.json()["title"], task.json()["prompt"]) == (200, "Weekly", "Write"), task.text
+    changed = {"name": "Prices", "instructions": old, "expected_instructions": old}
+    project = await browser.patch(f"/api/projects/{ids['project']}", json=changed)
+    assert (project.status_code, project.json()["name"], project.json()["instructions"]) == (200, "Prices", "Write"), project.text
 
 
 async def test_other_text_is_stored_as_it_was(person):
