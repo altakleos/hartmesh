@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
+from deerflow.config import synth_start
 from deerflow.mcp.service_catalog import (
     _ID,
     _REGISTRATION_FIELDS,
@@ -707,7 +708,7 @@ class _PackReader:
         for path in paths:
             if path.name in _LEGACY:
                 continue
-            if path.name.startswith(".") or path.name in _TOP_LEVEL or (path.name == "themes" and path.is_dir()):
+            if path.name.startswith(".") or path.name in _TOP_LEVEL or (path.name == "themes" and path.is_dir()) or (path.name == "roles" and synth_start.SYNTH_START_READY):
                 continue
             if _ID_PATTERN.fullmatch(path.name) and not path.is_symlink() and path.is_dir():
                 self.problem(path.name, "", "not a folder this release reads")

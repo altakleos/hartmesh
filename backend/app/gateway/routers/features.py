@@ -29,6 +29,7 @@ from app.gateway.search_corpus import available_message_search_provider
 from app.telegram_bots.router import telegram_feature
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.service import NOT_DELETED
+from deerflow.config import synth_start
 from deerflow.config.app_config import AppConfig
 from deerflow.config.scheduler_config import DEFAULT_MAX_ACTIVE_TASKS_PER_USER
 from deerflow.config.tenant_bundle import MAX_COMPANY_NAME_CHARS, MAX_SUPPORT_URL_CHARS, TenantBundle, configured_tenant_bundle
@@ -300,10 +301,13 @@ class VoiceInputFeature(BaseModel):
 
 
 class _DescribedOnceOpen:
-    """Leaves a field out of the API description while tasks at set times are closed."""
+    """Leaves a field out of the API description while what it tells of is closed."""
+
+    def __init__(self, is_open):
+        self.is_open = is_open
 
     def __get_pydantic_json_schema__(self, schema, handler):
-        if not timed_tasks.SYNTH_TASKS_READY:
+        if not self.is_open():
             raise PydanticOmit
         return handler(schema)
 
@@ -331,7 +335,8 @@ class FeaturesResponse(BaseModel):
     branding: BrandingFeature
     telegram: TelegramFeature | None = None
     scheduled_tasks: ScheduledTasksFeature
-    synth_tasks: Annotated[bool, _DescribedOnceOpen()] = Field(default=False, exclude_if=lambda value: not value)
+    synth_tasks: Annotated[bool, _DescribedOnceOpen(lambda: timed_tasks.SYNTH_TASKS_READY)] = Field(default=False, exclude_if=lambda value: not value)
+    synth_start: Annotated[bool, _DescribedOnceOpen(lambda: synth_start.SYNTH_START_READY)] = Field(default=False, exclude_if=lambda value: not value)
     thread_activity: ThreadActivityFeature
     run_inputs: bool = False
     message_search: bool = False
@@ -429,6 +434,7 @@ async def list_features(request: Request, response: Response, config: AppConfig 
         ),
         scheduled_tasks=_scheduled_tasks_feature(request, config),
         synth_tasks=timed_tasks.SYNTH_TASKS_READY,
+        synth_start=synth_start.SYNTH_START_READY,
         # Startup-scoped: the read repository exists only with SQL persistence.
         thread_activity=ThreadActivityFeature(available=thread_activity_available(request.app.state)),
         # Presentation the frontend cannot decide for itself: the profile is
