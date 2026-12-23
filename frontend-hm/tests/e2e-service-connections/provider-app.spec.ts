@@ -26,6 +26,24 @@ const test = base.extend<{ company: Company }>({
 
 test.use({ actionTimeout: 15_000 });
 
+// The development server builds a page when it is first asked for, which can
+// take longer than a walk waits: until then the page says "Loading…".
+test.beforeAll(async ({ browser, request, baseURL }) => {
+  test.setTimeout(180_000);
+  const company = new Company(request, baseURL!);
+  await company.start();
+  const page = await browser.newPage({ baseURL });
+  await company.browser(page, "dora");
+  const memory = page.waitForResponse("**/api/memory", { timeout: 150_000 });
+  await page.goto(CONNECTIONS);
+  await expect(
+    page.getByRole("heading", { name: "Connections", exact: true }),
+  ).toBeVisible({ timeout: 150_000 });
+  await memory;
+  await company.leave();
+  await page.close();
+});
+
 const WORK = { email: "ana@example.test", org: "example.test" };
 /** What the list says of a connection that works, and of a service without one. */
 const WORKS = WORK.email;
@@ -112,6 +130,8 @@ async function connectCompany(settings: Settings) {
 }
 async function switchApp(settings: Settings) {
   const window = await settings.app("Change setup");
+  // Private accounts are nothing to decide with the company's own app.
+  await expect(window.getByRole("switch")).toHaveCount(0);
   await settings.button("Switch", window).click();
   await expect(settings.list.getByRole("status")).toHaveText(
     "Done. People now just sign in with Fennel.",
@@ -160,6 +180,8 @@ test("a new company switches a service on, and people just sign in", async ({
   await expect(question).not.toContainText("also asks");
   await ana.button("Disconnect", question).click();
   await expect(ana.button("Fern Mail")).toContainText(ABOUT);
+  const stored = await company.stored();
+  expect(stored).toContain('"locale"');
   await second.close();
 
   const { requests, secret_seen_at, rows: left } = await company.state();
@@ -176,10 +198,10 @@ test("a new company switches a service on, and people just sign in", async ({
   expect(kept.codes).toHaveLength(2);
   expect(kept.secrets.length).toBeGreaterThan(3);
   for (const value of kept.secrets)
-    for (const place of [read, kept.log, kept.operator])
+    for (const place of [read, stored, kept.log, kept.operator])
       expect(place.includes(value)).toBe(false);
   for (const code of kept.codes) {
-    expect(kept.log + kept.operator).not.toContain(code);
+    expect(stored + kept.log + kept.operator).not.toContain(code);
     expect(
       company.seen.filter((text) => text.includes(code)),
       "the return address, on both of its ways",
@@ -528,7 +550,7 @@ test("a switch that is refused changes nothing, a slow one is waited for, and a 
   expect(company.losesAnswerOf).toBeNull();
 });
 
-for (const [what, changes, text] of [
+for (const [what, changes, text, forAdmin] of [
   ["answers 503", { answer: { authorization_code: "503" } }, LATER],
   [
     "does not know the installation",
@@ -539,14 +561,16 @@ for (const [what, changes, text] of [
   [
     "refuses the person",
     { answer: { authorization_code: "invalid_grant" } },
-    "Fern Mail did not finish the sign-in, so nothing was connected.",
+    "Fern Mail did not finish the sign-in, so nothing was connected. Press Connect again.",
+    "Fern Mail was not connected. Fern Mail did not finish the sign-in, so nothing was connected. If it happens again, check the setup of Fern Mail under Services. Fern Mail said: invalid_grant: A made-up reason.",
   ],
   [
     "says that the person declined",
     { declines: true },
     "You did not allow HartMesh to use Fern Mail, so nothing was connected.",
+    "Fern Mail was not connected. You did not allow HartMesh to use Fern Mail, so nothing was connected. Press Connect again if you want to.",
   ],
-] as const)
+] satisfies [string, object, string, string?][])
   test(`signing in while the service ${what}`, async ({ browser, company }) => {
     await company.start();
     await company.become(changes);
@@ -558,7 +582,9 @@ for (const [what, changes, text] of [
         .getByRole("alert")
         .or(settings.status)
         .filter({ hasText: "Fern Mail" });
-      await expect(said).toContainText(text);
+      if (person === "dora" && forAdmin)
+        await expect(said).toHaveText(forAdmin);
+      else await expect(said).toContainText(text);
       expect((await said.textContent())!.includes("tell your")).toBe(
         person === "dora" && text === LATER,
       );
@@ -665,21 +691,36 @@ test("while the provider's app is stopped or ended everybody reads so, and nobod
     );
   const { dora, ana, ben } = people as Record<Person, Settings>;
   await connect(ana);
+  const calm = (settings: Settings) =>
+    expect(settings.page.locator("body")).not.toContainText(
+      /Needs reconnecting/i,
+    );
   const line = async (settings: Settings, words: string) => {
     await settings.open();
     await expect(settings.button("Fern Mail")).toContainText(words);
-    await expect(settings.page.locator("body")).not.toContainText(
-      /Needs reconnecting/i,
-    );
+    await calm(settings);
+  };
+  /** The administrator's three pages: the company's connections, Services and Details. */
+  const pages = async (connection: string, service: string, app: string) => {
+    await dora.openList("Company connections");
+    await expect(dora.row()).toContainText(connection);
+    await calm(dora);
+    await dora.openList("Services");
+    await expect(dora.row()).toContainText(`${service} ${OPEN}`);
+    await calm(dora);
+    await dora.button("Details: Fern Mail", dora.row()).click();
+    await expect(dora.windows).toContainText(app);
+    await calm(dora);
   };
 
   await company.become({ word: "stopped" });
   expect(await company.chat("ana")).toBeNull();
   await line(ana, WORKS);
   await line(ben, "Not available right now");
-  await dora.openList("Services");
-  await expect(dora.row()).toContainText(
-    `New sign-ins are stopped for now. ${OPEN}`,
+  await pages(
+    WORKS,
+    "New sign-ins are stopped for now.",
+    "Whoever is connected stays connected.",
   );
 
   await company.become({ word: "ended" });
@@ -688,13 +729,11 @@ test("while the provider's app is stopped or ended everybody reads so, and nobod
   await line(ana, "Not available right now");
   await line(ben, "Not available right now");
   await expect(await ana.own()).toContainText("It is kept.");
-  await dora.openList("Company connections");
-  await expect(dora.row()).toContainText("Not available right now");
-  await dora.openList("Services");
-  await expect(dora.row()).toContainText(
-    `Nobody can use it right now. ${OPEN}`,
+  await pages(
+    "Not available right now",
+    "Nobody can use it right now.",
+    "Every connection is kept.",
   );
-  await expect(await dora.app()).toContainText("Every connection is kept.");
 
   // Open again, and nobody signs in anew. A service that says nothing is no news.
   await company.become({ word: "open", lost: ["status"] });
@@ -760,6 +799,14 @@ test("private accounts connect only while an administrator allows them", async (
   expect((await company.state()).rows).toEqual({});
 
   await toggle(true);
+  // Nobody uses one yet, so switching it off is done without a question.
+  const flip = dora.windows.getByRole("switch");
+  for (const allowed of [false, true]) {
+    await flip.click();
+    await expect(flip).toBeChecked({ checked: allowed });
+    await expect(flip).not.toHaveAttribute("aria-disabled", "true");
+    await expect(dora.windows).toHaveCount(1);
+  }
   await connect(ben);
   expect(await company.chat("ben")).toBeNull();
   await toggle(false);
