@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect as shared, test, type Page } from "@playwright/test";
 
 import {
   adminService,
@@ -13,6 +13,11 @@ import {
   openSettingsFromMenu,
   openSettingsSection,
 } from "./utils/settings-menu";
+
+// The longest walks take over 20 seconds in WebKit on two processors.
+test.describe.configure({ timeout: 60_000 });
+// A page loaded from its address takes up to 5 seconds there.
+const expect = shared.configure({ timeout: 15_000 });
 
 const PAGES = [
   ["services", "Services", "服务"],
@@ -86,51 +91,120 @@ for (const [id, name, chinese] of PAGES)
 
 for (const [width, height] of [
   [320, 568],
+  [360, 640],
   [768, 1024],
   [1280, 800],
 ] as const)
-  test(`@workspace-smoke each page holds its title and large text at ${width} px`, async ({
+  for (const zh of [false, true])
+    test(`@workspace-smoke each page holds its title and large text at ${width} px, Chinese ${zh}`, async ({
+      page,
+      isMobile,
+    }) => {
+      test.skip(isMobile !== width < 768, "The other kind of screen");
+      await page.setViewportSize({ width, height });
+      await start(page, zh);
+      for (const [id, english, chinese] of PAGES) {
+        const name = zh ? chinese : english;
+        await page.goto(`${CONNECTIONS}&connections_page=${id}`);
+        await expect(listPage(page)).toBeVisible();
+        // Beside the page, where there is room, its section stays marked.
+        if (width >= 768)
+          await expect(
+            page
+              .getByRole("navigation", {
+                name: zh ? "设置分类" : "Sections of Settings",
+              })
+              .getByRole("button", {
+                name: zh ? "连接" : "Connections",
+                exact: true,
+              }),
+          ).toHaveAttribute("aria-current", "page");
+        await page.addStyleTag({ content: "html{font-size:200%!important}" });
+        const title = heading(page, name);
+        expect(
+          await title.evaluate(
+            (element) => element.scrollWidth - element.clientWidth,
+          ),
+        ).toBeLessThanOrEqual(1);
+        await expect(title).toBeInViewport({ ratio: 1 });
+        await expect(back(page)).toBeInViewport({ ratio: 1 });
+        await expect(row(page, zh ? "关闭" : "Close")).toBeInViewport({
+          ratio: 1,
+        });
+        expect(await sideways(listPage(page))).toBeLessThanOrEqual(1);
+        // A word is broken only where no line of the title would hold it.
+        expect(
+          await title.evaluate((element) => {
+            const text = element.firstChild!;
+            const canvas = document.createElement("canvas").getContext("2d")!;
+            canvas.font = getComputedStyle(element).font;
+            return [...text.textContent!.matchAll(/\S+/g)]
+              .filter((word) => {
+                const range = document.createRange();
+                range.setStart(text, word.index);
+                range.setEnd(text, word.index + word[0].length);
+                return (
+                  range.getClientRects().length > 1 &&
+                  canvas.measureText(word[0]).width <= element.clientWidth
+                );
+              })
+              .map((word) => word[0]);
+          }),
+        ).toEqual([]);
+      }
+    });
+
+test("@workspace-smoke the dot at the name leads to the company's broken connection", async ({
+  page,
+  isMobile,
+}) => {
+  await connections(page, [
+    adminService("sample-mail", 1, {
+      company: connection({
+        state: "needs-reconnect",
+        state_reason: "token-refused",
+      }),
+    }),
+  ]);
+  await page.route("**/api/features", (route) =>
+    route.fulfill({
+      json: {
+        agents_api: { enabled: false },
+        connection_sign_in: {
+          enabled: true,
+          reason: null,
+          attention: 1,
+          attention_services: ["Sample Mail"],
+        },
+      },
+    }),
+  );
+  await page.goto("/workspace/chats/new");
+  const sidebar = page.locator("[data-sidebar='trigger']:visible").first();
+  if (isMobile) await pressControl(page, sidebar);
+  const name = page.getByRole("button", { name: /Settings and more/ });
+  await expect(name.locator("[data-mark='attention']")).toBeVisible();
+  await pressControl(page, name);
+  await pressControl(
     page,
-    isMobile,
-  }) => {
-    test.skip(isMobile !== width < 768, "The other kind of screen");
-    await page.setViewportSize({ width, height });
-    await start(page);
-    for (const [id, name] of PAGES) {
-      await page.goto(`${CONNECTIONS}&connections_page=${id}`);
-      await expect(listPage(page)).toBeVisible();
-      await page.addStyleTag({ content: "html{font-size:200%!important}" });
-      const title = heading(page, name);
-      expect(
-        await title.evaluate(
-          (element) => element.scrollWidth - element.clientWidth,
-        ),
-      ).toBeLessThanOrEqual(1);
-      await expect(title).toBeInViewport({ ratio: 1 });
-      await expect(back(page)).toBeInViewport({ ratio: 1 });
-      await expect(row(page, "Close")).toBeInViewport({ ratio: 1 });
-      expect(await sideways(listPage(page))).toBeLessThanOrEqual(1);
-      // A word is broken only where no line of the title would hold it.
-      expect(
-        await title.evaluate((element) => {
-          const text = element.firstChild!;
-          const canvas = document.createElement("canvas").getContext("2d")!;
-          canvas.font = getComputedStyle(element).font;
-          return [...text.textContent!.matchAll(/\S+/g)]
-            .filter((word) => {
-              const range = document.createRange();
-              range.setStart(text, word.index);
-              range.setEnd(text, word.index + word[0].length);
-              return (
-                range.getClientRects().length > 1 &&
-                canvas.measureText(word[0]).width <= element.clientWidth
-              );
-            })
-            .map((word) => word[0]);
-        }),
-      ).toEqual([]);
-    }
-  });
+    page.getByRole("button", { name: /^Settings\s+To check: Sample Mail$/ }),
+  );
+  const section = page
+    .getByRole("navigation", { name: "Sections of Settings" })
+    .getByRole("button", { name: "Connections", exact: true });
+  const warn = /(?:^| )text-warn(?: |$)/;
+  await expect(
+    section.getByText("To check: Sample Mail", { exact: true }),
+  ).toHaveClass(warn);
+  await pressControl(page, section);
+  const entry = row(page, "Company connections");
+  await expect(
+    entry.getByText("1 needs reconnecting", { exact: true }),
+  ).toHaveClass(warn);
+  await pressControl(page, entry);
+  await expect(listPage(page)).toContainText("Needs reconnecting");
+  await expect(row(page, "Reconnect: Sample Mail")).toBeVisible();
+});
 
 test("@workspace-smoke Back while the list still loads ends on the pressed row", async ({
   page,
@@ -230,8 +304,14 @@ test("@workspace-smoke what came of an act is scrolled to above a long list", as
   ).toBeInViewport({ ratio: 1 });
 });
 
-for (const over of ["the page", "a window"])
-  test(`@workspace-smoke the account's role is taken away with ${over} open`, async ({
+for (const [name, opener, window] of [
+  ["Company connections", "Details: Sample Mail", null],
+  ["Company connections", "Details: Sample Mail", "Sample Mail"],
+  ["Add by address", "Add connection", null],
+  ["Add by address", "Add connection", "Add connection"],
+  ["Services", "Change setup: Sample Mail", /^Set up/],
+] as const)
+  test(`@workspace-smoke the account's role is taken away on ${name}, ${window ? "a window" : "the page"} open`, async ({
     page,
     isMobile,
   }) => {
@@ -239,12 +319,12 @@ for (const over of ["the page", "a window"])
     await page.goto("/workspace/chats/new");
     await openSettingsFromMenu(page);
     await openSettingsSection(page, "Connections");
-    await pressControl(page, row(page, "Company connections"));
-    await expect(listPage(page).getByRole("listitem").first()).toBeVisible();
-    if (over === "a window") {
-      await pressControl(page, row(page, "Details: Sample Mail"));
+    await pressControl(page, row(page, name));
+    await expect(row(page, opener)).toBeVisible();
+    if (window) {
+      await pressControl(page, row(page, opener));
       await expect(
-        page.getByRole("dialog", { name: "Sample Mail", exact: true }),
+        page.getByRole("dialog", { name: window, exact: true }),
       ).toBeVisible();
     }
     const me = await page.evaluate(
@@ -264,6 +344,7 @@ for (const over of ["the page", "a window"])
     await expect(page).toHaveURL(/settings=connections$/);
     await expect(listPage(page)).toHaveCount(0);
     await expect(page.getByRole("dialog")).toHaveCount(1);
+    await expect(row(page, name)).toHaveCount(0);
     // One Back is one step: no entry of the page is left behind.
     await page.goBack();
     if (isMobile) {
