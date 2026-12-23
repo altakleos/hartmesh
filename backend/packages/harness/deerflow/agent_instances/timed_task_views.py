@@ -1,0 +1,234 @@
+"""What the screens read of a synth's tasks: a person's, a synth's, and one with its earlier times.
+
+What the latest assignment looks like at this moment decides the state of its
+task; if there is none, the time does. Everything here takes the same few queries for two
+hundred tasks as for one. People are named by their id, as in every answer of
+a synth, so that the reader sees their name as it is today.
+"""
+
+from dataclasses import dataclass, field
+
+from sqlalchemy import func, or_, select
+
+from deerflow.agent_instances import timed_tasks
+from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.work import UNRESOLVED, AgentWork, _date
+from deerflow.agent_instances.work_states import _before, _sign
+from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
+from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow, ScheduledTaskPieceRow
+from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
+from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, SYNTH_CONTEXT_MODE, ScheduledTaskRow
+
+# States in which the task's owner has to do something before it goes on.
+WAITS = frozenset({"question", "answered", "changes", "review"})
+_ORDERS = ("decide", "changes_requested", "edit", "reopen", "reconcile_mandate")
+
+
+@dataclass
+class _Piece:
+    """An assignment and what decides how it stands."""
+
+    work: AgentWorkRow
+    attempt: AgentWorkAttemptRow | None
+    question: str | None = None
+    revisions: dict[str, int] = field(default_factory=dict)
+
+    def state(self, beside: ScheduledTaskPieceRow | None) -> str:
+        """As ``timed_tasks.holds_back`` reads it, and otherwise how its last attempt ended."""
+        if self.attempt is not None and self.attempt.status in UNRESOLVED:
+            return "working"
+        settled = {"completed": "result", "submitted": "review", "cancelled": "stopped"}.get(self.work.status)
+        if settled is not None:
+            return settled
+        began = self.revisions.get("activate", 0)
+        if self.question is not None:
+            if self.revisions.get("human_response", 0) > began:
+                return "answered"
+            if self.question == "pending":
+                return "question"
+        ordered = max(_ORDERS, key=lambda action: self.revisions.get(action, 0))
+        if self.revisions.get(ordered, 0) <= began:
+            ordered = None
+        if ordered in {"decide", "changes_requested"}:
+            return "answered" if ordered == "decide" else "changes"
+        return self._ended(beside) or ("changed" if ordered is not None else "no_report")
+
+    def _ended(self, beside) -> str | None:
+        attempt = self.attempt
+        if beside is not None and attempt is not None and beside.activation_id == attempt.activation_id and beside.outcome is not None:
+            return beside.outcome if beside.outcome not in {"result", "question"} else None
+        # Somebody resumed it since: that attempt has no time of its own.
+        if attempt is None or attempt.status == "succeeded":
+            return None
+        return "paused" if attempt.contained_reason == "lifecycle" else "stopped" if attempt.status == "cancelled" else "error"
+
+
+async def _pieces(session, work_ids) -> dict[str, _Piece]:
+    work_ids = set(work_ids) - {None}
+    if not work_ids:
+        return {}
+    rows = await session.execute(AgentWork._with_attempt(select(AgentWorkRow).where(AgentWorkRow.id.in_(work_ids))))
+    pieces = {work.id: _Piece(work, attempt) for work, attempt in rows}
+    question, event = HumanInputRequestRow, AgentWorkEventRow
+    asked = select(question.work_id, question.state).where(question.work_id.in_(work_ids), question.state != "closed", question.purpose != "review")
+    for work_id, state in await session.execute(asked):
+        pieces[work_id].question = state
+    orders = select(event.work_id, event.action, func.max(event.revision)).where(event.work_id.in_(work_ids), event.action.in_(("activate", "human_response", *_ORDERS)))
+    for work_id, action, revision in await session.execute(orders.group_by(event.work_id, event.action)):
+        pieces[work_id].revisions[action] = revision
+    return pieces
+
+
+def _at():
+    """Where a time stands among the others: a counted skip at its last one."""
+    return func.coalesce(ScheduledTaskPieceRow.last_at, ScheduledTaskRunRow.created_at)
+
+
+def _started():
+    return select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.work_id == ScheduledTaskPieceRow.work_id).correlate(ScheduledTaskPieceRow).exists()
+
+
+async def _newest(session, task_ids, *where) -> dict[str, tuple]:
+    """Of each task the newest time that meets the condition, with what stands beside it."""
+    time, piece = ScheduledTaskRunRow, ScheduledTaskPieceRow
+    last = select(piece.task_id, func.max(time.occurrence_seq).label("seq")).join(time, time.id == piece.occurrence_id).where(piece.task_id.in_(task_ids), *where).group_by(piece.task_id).subquery()
+    query = select(time, piece).join(piece, piece.occurrence_id == time.id).join(last, (last.c.task_id == time.task_id) & (last.c.seq == time.occurrence_seq))
+    return {row.task_id: (row, beside) for row, beside in await session.execute(query)}
+
+
+def _time(row, beside, pieces) -> dict:
+    piece = pieces.get(beside.work_id)
+    skipped = {"reason": beside.outcome, "count": beside.skipped, "first_at": _date(beside.first_at), "last_at": _date(beside.last_at), "work_id": beside.held_by} if row.status == "skipped" else None
+    if piece is not None and piece.attempt is not None:
+        state = piece.state(beside)
+    else:
+        state = "waiting" if row.status in ACTIVE_RUN_STATUSES else "skipped" if skipped else beside.outcome
+    return {
+        "id": row.id,
+        "due_at": _date(beside.due_at),
+        "at": _date(beside.last_at or row.created_at),
+        "state": state,
+        "detail": beside.detail,
+        "skipped": skipped,
+        "pressed_by": beside.pressed_by,
+        "work_id": beside.work_id if piece is not None and piece.attempt is not None else None,
+        "result": piece.work.outcome["statement"] if piece is not None and piece.work.outcome else None,
+    }
+
+
+def _acts(task, synth, state) -> list[str]:
+    """What the owner can do now."""
+    if task.status == "cancelled":
+        return []
+    acts = ["change", "withdraw"]
+    if task.status in {"enabled", "running"}:
+        acts.append("pause")
+    elif task.status == "paused":
+        acts.append("resume")
+    if synth.status == "active" and state not in WAITS - {"review"} | {"working", "waiting"}:
+        acts.append("run")
+    return acts
+
+
+def _row(task, details, synth, newest, started, pieces, reader: str) -> dict:
+    last = _time(*newest, pieces) if newest is not None else None
+    if last is not None and last["state"] not in {"skipped", "stopped"}:
+        state = last["state"]
+    else:
+        # Nothing began at the newest time: what counts is how the piece before stands.
+        state = _time(*started, pieces)["state"] if started is not None else None
+    withdrawn = {"by": details.withdrawn_by, "at": _date(details.withdrawn_at)} if details.withdrawn_at is not None else None
+    return {
+        "id": task.id,
+        "name": task.title,
+        "synth": {"id": synth.id, "name": synth.name, "status": synth.status, "owner_id": synth.owner_id},
+        "shared": synth.sharing == "shared",
+        "status": "enabled" if task.status == "running" else task.status,
+        "schedule_type": task.schedule_type,
+        "schedule_spec": task.schedule_spec,
+        "timezone": task.timezone,
+        "next_run_at": _date(task.next_run_at) if task.next_run_at is not None else None,
+        "revision": details.revision,
+        "off": {"reason": details.off_reason, "at": _date(details.off_at), "previous_owner": details.previous_owner} if details.off_reason is not None else None,
+        "withdrawn": withdrawn,
+        "state": state,
+        "waits_for": synth.owner_id if state in WAITS and withdrawn is None else None,
+        "last": last,
+        "work_id": started[1].work_id if started is not None else None,
+        "acts": _acts(task, synth, state) if synth.owner_id == reader else [],
+    }
+
+
+async def _rows(session, reader: str, *where) -> list[dict]:
+    task, details, synth = ScheduledTaskRow, ScheduledTaskDetailsRow, AgentInstanceRow
+    query = select(task, details, synth).join(details, details.task_id == task.id).join(synth, synth.id == details.instance_id)
+    found = (await session.execute(query.where(task.context_mode == SYNTH_CONTEXT_MODE, synth.status != "deleted", *where).order_by(task.created_at.desc(), task.id.desc()))).all()
+    task_ids = [row.id for row, _details, _synth in found]
+    if not task_ids:
+        return []
+    newest = await _newest(session, task_ids)
+    started = await _newest(session, task_ids, _started())
+    pieces = await _pieces(session, [beside.work_id for _time_row, beside in [*newest.values(), *started.values()]])
+    return [_row(row, given, of, newest.get(row.id), started.get(row.id), pieces, reader) for row, given, of in found]
+
+
+async def of_person(session, user_id: str) -> list[dict]:
+    """The tasks of the synths a person owns."""
+    return await _rows(session, user_id, ScheduledTaskRow.user_id == user_id)
+
+
+class TimedTaskViews:
+    """For everybody who may see the synth. To others the task does not exist."""
+
+    def __init__(self, work: AgentWork) -> None:
+        self.work, self._sf = work, work._sf
+
+    async def of_synth(self, *, actor, instance_id: str) -> list[dict]:
+        async with self._sf() as session:
+            await self.work._parent(session, actor, instance_id)
+            return await _rows(session, actor.subject_id, ScheduledTaskDetailsRow.instance_id == instance_id)
+
+    async def _visible(self, session, actor, task_id: str):
+        instance_id = await session.scalar(select(ScheduledTaskDetailsRow.instance_id).where(ScheduledTaskDetailsRow.task_id == task_id))
+        if instance_id is None:
+            raise AgentDenied("Task is unavailable")
+        return await self.work._parent(session, actor, instance_id)
+
+    async def get(self, *, actor, task_id: str) -> dict:
+        async with self._sf() as session:
+            parent, _view = await self._visible(session, actor, task_id)
+            (row,) = await _rows(session, actor.subject_id, ScheduledTaskRow.id == task_id)
+            task, details = await session.get(ScheduledTaskRow, task_id), await session.get(ScheduledTaskDetailsRow, task_id)
+            words = {
+                "objective": task.prompt,
+                "success_criteria": details.done_when or "",
+                "sources": await self.work._redact(session, actor, parent, details.sources),
+                "responsibility": details.responsibility,
+                "review_required": details.review,
+                "own_name": details.own_name,
+                "given_by": details.given_by,
+                "given_at": _date(details.given_at),
+            }
+        piece = await self.work.get(actor=actor, instance_id=parent.id, work_id=row["work_id"], web_detail=True) if row["work_id"] is not None else None
+        return row | words | {"piece": piece}
+
+    async def earlier(self, *, actor, task_id: str, limit: int = 20, cursor: str | None = None) -> dict:
+        """The times before the newest piece and those that made none, newest first."""
+        time, beside, at = ScheduledTaskRunRow, ScheduledTaskPieceRow, _at()
+        scope = (actor.subject_id, task_id, "earlier")
+        async with self._sf() as session:
+            await self._visible(session, actor, task_id)
+            newest = await timed_tasks.newest(session, task_id)
+            query = select(time, beside, at).join(beside, beside.occurrence_id == time.id).where(time.task_id == task_id, time.status.not_in(ACTIVE_RUN_STATUSES), or_(beside.work_id.is_(None), beside.work_id != (newest or "")))
+            if cursor is not None:
+                query = query.where(_before(scope, cursor, at, time.id))
+            found = (await session.execute(query.order_by(at.desc(), time.id.desc()).limit(limit + 1))).all()
+            pieces = await _pieces(session, [piece.work_id for _row_, piece, _at_ in found[:limit]])
+            position = None
+            if len(found) > limit:
+                last, _piece, moment = found[limit - 1]
+                position = f"{_date(moment)}/{last.id}"
+                position += "." + _sign(scope, position)
+            return {"times": [_time(row, piece, pieces) for row, piece, _moment in found[:limit]], "next_cursor": position}

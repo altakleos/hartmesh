@@ -2,20 +2,25 @@
 
 import asyncio
 from functools import partial
+from typing import Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from starlette.routing import Match
 
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_config, get_run_manager, get_scheduled_task_repo, is_scheduler_running
 from app.gateway.routers.agent_instances import InstanceRoute, _service
+from app.gateway.routers.scheduled_tasks import _with_run_state
 from app.gateway.routers.spaces import _actor
 from app.gateway.scheduled_task_errors import scheduler_error
 from app.gateway.scheduled_task_validation import _validate_schedule, prepare_resume_updates, validate_scheduled_task_update
+from app.gateway.stored_sources import with_sources
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.timed_acts import Schedules, TimedTasks
 from deerflow.agent_instances.timed_task_contract import ChangeTask, MakeTask, TaskAct
+from deerflow.agent_instances.timed_task_views import TimedTaskViews, of_person
 from deerflow.agent_instances.work import AgentWork
+from deerflow.agent_instances.work_states import InvalidPosition
 
 
 class SynthTaskRoute(InstanceRoute):
@@ -32,6 +37,7 @@ class SynthTaskRoute(InstanceRoute):
 
 
 router = APIRouter(prefix="/api/synth-tasks", tags=["synth-tasks"], route_class=SynthTaskRoute)
+lists = APIRouter(tags=["synth-tasks"], route_class=SynthTaskRoute)
 
 
 async def _tasks(request: Request) -> TimedTasks:
@@ -60,6 +66,48 @@ def _require_scheduler(request: Request) -> None:
 async def make_synth_task(body: MakeTask, request: Request):
     _require_scheduler(request)
     return await (await _tasks(request)).make(actor=await _actor(request), body=body)
+
+
+@router.get("/{task_id}")
+@require_permission("agents", "read")
+@with_sources
+async def get_synth_task(task_id: str, request: Request):
+    """Its words, times, state and newest piece."""
+    return await TimedTaskViews(AgentWork(await _service(request))).get(actor=await _actor(request), task_id=task_id)
+
+
+@router.get("/{task_id}/earlier")
+@require_permission("agents", "read")
+async def list_earlier_times(task_id: str, request: Request, limit: int = Query(20, ge=1, le=100), cursor: str | None = Query(None, max_length=200)):
+    try:
+        return await TimedTaskViews(AgentWork(await _service(request))).earlier(actor=await _actor(request), task_id=task_id, limit=limit, cursor=cursor)
+    except InvalidPosition as exc:
+        raise HTTPException(422, "Invalid position") from exc
+
+
+@lists.get("/api/tasks/scheduled")
+@require_permission("agents", "read")
+@require_permission("threads", "read")
+async def list_scheduled_tasks_of_a_person(request: Request):
+    """The person's own scheduled tasks, as they were released, and those of the synths they own, in one list."""
+    actor, repo = await _actor(request), get_scheduled_task_repo(request)
+    own = await _with_run_state(request, repo, await repo.list_by_user(actor.subject_id))
+    async with repo._sf() as session:
+        synths = await of_person(session, actor.subject_id)
+    return {"tasks": [*({**task, "synth": None, "shared": False} for task in own), *synths]}
+
+
+@lists.get("/api/agent-instances/{instance_id}/tasks")
+@require_permission("agents", "read")
+@with_sources
+async def list_tasks_of_a_synth(instance_id: str, request: Request, state: Literal["finished", "unfinished"] = "unfinished", limit: int = Query(50, ge=1, le=100), cursor: str | None = Query(None, max_length=200)):
+    """Its tasks with set times, each once, and a page of its assignments without one. Later pages have only the latter."""
+    actor, work = await _actor(request), AgentWork(await _service(request))
+    try:
+        page = await work.list_state(actor=actor, instance_id=instance_id, state=state, limit=limit, cursor=cursor, timed=False)
+    except InvalidPosition as exc:
+        raise HTTPException(422, "Invalid position") from exc
+    return page | ({"tasks": await TimedTaskViews(work).of_synth(actor=actor, instance_id=instance_id)} if cursor is None else {})
 
 
 @router.patch("/{task_id}")

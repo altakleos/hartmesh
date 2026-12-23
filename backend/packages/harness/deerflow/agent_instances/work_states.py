@@ -9,7 +9,7 @@ from datetime import datetime
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import agent_access, timed_tasks
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.work import UNRESOLVED, _date
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
@@ -26,16 +26,16 @@ def _sign(scope, position):
     return hmac.new(_KEY, data, hashlib.sha256).hexdigest()
 
 
-def _before(scope, cursor, column):
+def _before(scope, cursor, column, row_id=AgentWorkRow.id):
     position, _, signature = cursor.rpartition(".")
     if not hmac.compare_digest(signature.encode(), _sign(scope, position).encode()):
         raise InvalidPosition
     timestamp, key = position.split("/")
     when = datetime.fromisoformat(timestamp)
-    return or_(column < when, and_(column == when, AgentWorkRow.id < key))
+    return or_(column < when, and_(column == when, row_id < key))
 
 
-async def read_state(service, session, actor, instance_id, state, limit, cursor):
+async def read_state(service, session, actor, instance_id, state, limit, cursor, *, shown):
     if state not in ("finished", "unfinished"):
         raise ValueError("Unknown Work state")
     scope = (actor.subject_id, instance_id, state)
@@ -49,7 +49,7 @@ async def read_state(service, session, actor, instance_id, state, limit, cursor)
     base = (
         select(AgentWorkRow, AgentInstanceRow)
         .join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
-        .where(AgentWorkRow.instance_id == instance_id, agent_access.has_access(actor.subject_id), AgentInstanceRow.status != "deleted", finished if history else ~finished, timed_tasks.listed())
+        .where(AgentWorkRow.instance_id == instance_id, agent_access.has_access(actor.subject_id), AgentInstanceRow.status != "deleted", finished if history else ~finished, shown)
     )
     result = {"next_cursor": None}
     if history:

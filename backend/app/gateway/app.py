@@ -1762,6 +1762,7 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     app.include_router(synth_files.router)
     app.include_router(agent_work.router)
     app.include_router(synth_tasks.router)
+    app.include_router(synth_tasks.lists)
     app.include_router(human_input.router)
     # Projects API is mounted at /api/projects
     app.include_router(projects.router)

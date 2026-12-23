@@ -21,13 +21,16 @@ from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, TERM
 SYNTH_TASKS_READY = False
 
 
+def made_for_a_time():
+    return select(ScheduledTaskPieceRow.occurrence_id).where(ScheduledTaskPieceRow.work_id == AgentWorkRow.id).correlate(AgentWorkRow).exists()
+
+
 def listed():
     """Leaves an assignment made for a set time out of every list until it was started: it can still be taken back."""
     if not SYNTH_TASKS_READY:
         return true()
-    for_a_time = select(ScheduledTaskPieceRow.occurrence_id).where(ScheduledTaskPieceRow.work_id == AgentWorkRow.id).correlate(AgentWorkRow).exists()
     started = select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.work_id == AgentWorkRow.id).correlate(AgentWorkRow).exists()
-    return or_(~for_a_time, started)
+    return or_(~made_for_a_time(), started)
 
 
 async def goes_without_review(session, work_id: str) -> bool:

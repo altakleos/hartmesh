@@ -43,7 +43,7 @@ from deerflow.spaces.contract import PrincipalRef
 
 pytestmark = pytest.mark.asyncio
 STRANGER = PrincipalRef("human", "casey")
-RIGHTS = ("agents:read", "agents:write", "runs:create")
+RIGHTS = ("agents:read", "agents:write", "runs:create", "threads:read")
 UNKNOWN = "task-" + "0" * 32
 TASKS = "/api/synth-tasks"
 
@@ -71,6 +71,7 @@ async def ask(company, monkeypatch):
         app = request_app(company.service.agents, actor=by, permissions=rights)
         app.include_router(assignments)
         app.include_router(synth_tasks.router)
+        app.include_router(synth_tasks.lists)
         app.state.scheduled_task_repo = company.tasks
         app.state.scheduled_task_service = SimpleNamespace(is_running=running)
         app.state.run_manager = company.app.state.run_manager

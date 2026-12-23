@@ -233,14 +233,15 @@ class AgentWork:
                     states[parent.id] = await self.agents.execution_probe(parent.id)
         return [self._execution_projection(record, states.get(parent.id)) for record, (_row, parent, _attempt) in zip(records, results, strict=True)]
 
-    async def list_state(self, *, actor, instance_id, state, limit=50, cursor=None):
+    async def list_state(self, *, actor, instance_id, state, limit=50, cursor=None, timed=True):
+        """``timed=False`` leaves out what a task at set times made."""
         from deerflow.agent_instances.work_states import read_state
 
         self._pagination(limit, 0)
         await self.agents._human(actor)
         async with self._sf() as session:
             await self._parent(session, actor, instance_id)
-            result = await read_state(self, session, actor, instance_id, state, limit, cursor)
+            result = await read_state(self, session, actor, instance_id, state, limit, cursor, shown=timed_tasks.listed() if timed else ~timed_tasks.made_for_a_time())
         if self.agents.execution_probe is not None:
             availability = await self.agents.execution_probe(instance_id)
             result["work"] = [self._execution_projection(record, availability) for record in result["work"]]
