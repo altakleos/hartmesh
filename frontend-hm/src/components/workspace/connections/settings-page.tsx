@@ -37,6 +37,7 @@ import {
   signInAgain,
   signInOpen,
   stateText,
+  stopsSoon,
 } from "@/core/connections/presentation";
 import type { Connections, ServiceView } from "@/core/connections/types";
 import { usePeople } from "@/core/people/hooks";
@@ -401,6 +402,7 @@ function Catalogue({
   const held = company.flatMap((row) => row.company?.state ?? []);
   const connected = held.filter((state) => state === "connected").length;
   const broken = held.filter((state) => state === "needs-reconnect").length;
+  const stopping = company.some((row) => row.company && stopsSoon(row.company));
   const shown = new Set(
     [...own, ...available, ...readonlyCompany].map((item) => item.service_id),
   );
@@ -552,10 +554,12 @@ function Catalogue({
           copy.company.heading,
           broken
             ? t.settings.navigation.reconnect(broken)
-            : held.length
-              ? fmt(copy.sheets.connected, { n: connected })
-              : copy.sheets.none,
-          broken > 0,
+            : stopping
+              ? copy.signIn.stops
+              : held.length
+                ? fmt(copy.sheets.connected, { n: connected })
+                : copy.sheets.none,
+          broken > 0 || stopping,
         )
       : null,
     offered.services
@@ -598,16 +602,23 @@ function Catalogue({
                   const connection = row.personal;
                   if (!connection) return null;
                   const state = connection.state;
+                  const stops = stopsSoon(connection);
                   const detail =
                     state !== "connected"
                       ? stateText(copy, state)
-                      : signInAgain(row, connection, data?.reason ?? null)
-                        ? copy.signIn.works
-                        : (connection.account_label ??
-                          fmt(copy.row.connectedOn, {
-                            date: dateText(connection.connected_at, locale),
-                          }));
-                  return rowButton(row, detail, state === "needs-reconnect");
+                      : stops
+                        ? copy.signIn.stops
+                        : signInAgain(row, connection, data?.reason ?? null)
+                          ? copy.signIn.works
+                          : (connection.account_label ??
+                            fmt(copy.row.connectedOn, {
+                              date: dateText(connection.connected_at, locale),
+                            }));
+                  return rowButton(
+                    row,
+                    detail,
+                    stops || state === "needs-reconnect",
+                  );
                 })}
               </ul>
             </section>

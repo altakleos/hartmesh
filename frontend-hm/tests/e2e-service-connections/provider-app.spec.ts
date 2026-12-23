@@ -123,7 +123,7 @@ test("a new company switches a service on, and people just sign in", async ({
   browser,
   company,
 }) => {
-  await company.start({ off: true });
+  await company.start({ off: true, cancels: true });
   const dora = await company.browser(page, "dora");
   await dora.openList("Services");
   await dora.row().getByRole("switch").click();
@@ -283,6 +283,168 @@ test("a company with its own app switches, and its people sign in again when it 
   await third.close();
 });
 
+const AGAIN = "Sign in again";
+
+test("a connection whose old app is removed says that it stops, and then that it has stopped", async ({
+  page,
+  company,
+}) => {
+  test.slow();
+  await company.start({ own: true });
+  const dora = await company.browser(page, "dora");
+  await connect(dora);
+  await connectCompany(dora);
+  await switchApp(dora);
+  const { rows } = await company.state();
+  const entry = dora.button("Fern Mail");
+  const companys = async () => {
+    await dora.openList("Company connections");
+    return dora.row();
+  };
+  const stops = "Stops soon. Sign in again";
+
+  // The old app is kept: nothing hurries.
+  await dora.open();
+  await expect(entry).toHaveText(
+    "Fern MailWorks. Sign in again when it suits you",
+  );
+
+  const window = await dora.app();
+  await dora.button("Remove the old app", window).click();
+  await dora
+    .button("Remove", dora.window("Remove your old Fennel app?"))
+    .click();
+  await expect(dora.list.getByRole("status")).toHaveText(
+    "Your old Fennel app is removed.",
+  );
+  const asks = "Signing in to Fern Mail isn't available right now. Ask ";
+  for (const word of ["open", "stopped"]) {
+    await company.become({ word });
+    const reads = async (sentence: string) => {
+      const shown = dora.windows;
+      await expect(shown).toContainText(sentence);
+      await expect(
+        shown.locator("svg.lucide-triangle-alert").first(),
+      ).toBeVisible();
+      await expect(shown).not.toContainText("Needs reconnecting");
+      await expect(dora.button(AGAIN, shown)).toHaveCount(
+        word === "open" ? 1 : 0,
+      );
+      if (word === "stopped") await expect(shown).toContainText(asks);
+      else await expect(shown).not.toContainText(asks);
+    };
+    await dora.open();
+    await expect(entry).toHaveText(`Fern Mail${stops}`);
+    await expect(entry.locator("svg.lucide-triangle-alert")).toBeVisible();
+    await entry.click();
+    await reads(
+      "The sign-in of Fern Mail was changed. This connection stops within about an hour. Sign in again; nothing else changes.",
+    );
+    const row = await companys();
+    await expect(row).toContainText(stops);
+    await dora.button("Details: Fern Mail", row).click();
+    await reads(
+      "The sign-in of Fern Mail was changed. This connection stops within about an hour. Sign in again with the company's account; nothing else changes.",
+    );
+  }
+  await company.become({ word: "open" });
+  for (const holder of ["dora", "company"] as const)
+    expect(await company.chat(holder)).toBeNull();
+
+  // The hour is over, and nobody has used them since.
+  for (const holder of ["dora", "company"] as const)
+    await company.endAccess(holder);
+  await dora.open();
+  await expect(entry).toHaveText("Fern MailNeeds reconnecting");
+  await expect(await companys()).toContainText("Needs reconnecting");
+  await dora.connect("Reconnect");
+  await connected(dora, true);
+  expect((await company.state()).rows).toEqual({
+    ...rows,
+    dora: { id: rows.dora!.id, app: "provider" },
+  });
+});
+
+test("signing in again that comes to nothing leaves a working connection, and says so", async ({
+  page,
+  company,
+}) => {
+  test.slow();
+  await company.start({ own: true });
+  const dora = await company.browser(page, "dora");
+  await connect(dora);
+  await connectCompany(dora);
+  await switchApp(dora);
+  const { rows, holds } = await company.state();
+  const still = "Nothing was changed. Fern Mail is still connected.";
+  for (const [changes, after] of [
+    [{ declines: true }, ""],
+    [
+      { declines: false, person: PRIVATE },
+      " kim@home.test is a private Fennel account. Choose a work account. Or allow private accounts: open Details at Fern Mail under Services.",
+    ],
+    [
+      { person: WORK, answer: { authorization_code: "invalid_grant" } },
+      " Fern Mail did not finish the sign-in. If it happens again, check the setup of Fern Mail under Services. Fern Mail said: invalid_grant: A made-up reason.",
+    ],
+  ] as const) {
+    await company.become(changes);
+    await dora.open();
+    await dora.button("Fern Mail").click();
+    await dora.button(AGAIN, dora.window()).click();
+    await expect(dora.status.filter({ hasText: "Fern Mail" })).toHaveText(
+      still + after,
+    );
+    await expect(dora.button("Fern Mail")).toBeFocused();
+
+    await dora.openList("Company connections");
+    const act = dora.button(`${AGAIN}: Fern Mail`, dora.row());
+    await act.click();
+    await dora.button("Continue to Fern Mail").click();
+    await expect(dora.list.getByRole("status")).toHaveText(still + after);
+    await expect(act).toBeFocused();
+  }
+  // Not one token was replaced, and what was there works and renews.
+  const after = await company.state();
+  expect([after.rows, after.holds]).toEqual([rows, holds]);
+  for (const holder of ["dora", "company"] as const) {
+    expect(await company.chat(holder)).toBeNull();
+    await company.endAccess(holder);
+    expect(await company.chat(holder)).toBeNull();
+  }
+});
+
+test("a new chat during an outage is told which connection it cannot reach, and has it again by itself", async ({
+  page,
+  browser,
+  company,
+}) => {
+  await company.start();
+  const dora = await company.browser(page, "dora");
+  await connectCompany(dora);
+  const context = await browser.newContext();
+  await connect(await company.browser(await context.newPage(), "ana"));
+  await company.become({ lost: ["refresh_token"] });
+  await company.endAccess("ana");
+  const { tools, told } = await company.newChat("ana");
+  expect(tools.filter((name) => name.startsWith("my_"))).toEqual([]);
+  expect(tools).not.toEqual([]);
+  expect(told).toContain("- Fern Mail (the person's own)");
+  expect(told).not.toContain("- Fern Mail (the company's)");
+  for (const words of [
+    "cannot be reached right now",
+    "works again by itself",
+    "Do not tell them to reconnect it",
+    "without saying so",
+  ])
+    expect(told).toContain(words);
+  await company.become({ lost: [] });
+  const next = await company.newChat("ana");
+  expect(next.told).toBe("");
+  expect(next.tools.some((name) => name.startsWith("my_"))).toBe(true);
+  await context.close();
+});
+
 test("an old app that nobody uses is removed without a word to anybody", async ({
   page,
   company,
@@ -353,7 +515,7 @@ test("a switch that is refused changes nothing, a slow one is waited for, and a 
   await expect(window.getByRole("alert")).toContainText(
     "isn't available right now",
   );
-  await company.become({ state: "open", slow: { status: 4 } });
+  await company.become({ state: "open", slow: { status: 2 } });
   // On a busy machine the click itself may return after the wait is over.
   await Promise.all([expect(act).toHaveText("Switching…"), act.click()]);
   await expect(dora.list.getByRole("status")).toHaveText(
@@ -419,7 +581,9 @@ test("renewing while the service has a fault keeps the connection, unless the pe
     { answer: {}, lost: ["refresh_token"] },
   ]) {
     await company.become(changes);
-    expect(await company.chat("ana")).not.toBeNull();
+    const refused = await company.chat("ana");
+    expect(refused).toContain("cannot be reached right now");
+    expect(refused).toContain("do not tell the person to reconnect it");
     await ana.open();
     await expect(ana.button("Fern Mail")).toHaveText(`Fern Mail${WORKS}`);
   }
@@ -534,6 +698,8 @@ test("while the provider's app is stopped or ended everybody reads so, and nobod
 
   // Open again, and nobody signs in anew. A service that says nothing is no news.
   await company.become({ word: "open", lost: ["status"] });
+  await ben.connect("Connect");
+  await expect(ben.window().getByRole("alert")).toHaveText(LATER);
   for (const holder of ["ana", "company"] as const)
     expect(await company.chat(holder)).toBeNull();
   await line(ana, WORKS);
@@ -613,18 +779,6 @@ test("private accounts connect only while an administrator allows them", async (
   await ben.connect("Use a work account");
   await connected(ben, true);
   expect(await company.chat("ben")).toBeNull();
-
-  // A private account chosen at a working connection leaves it as it was.
-  const { rows } = await company.state();
-  await company.become({
-    person: PRIVATE,
-    answer: { refresh_token: "invalid_grant" },
-  });
-  await company.endAccess("ben");
-  await company.chat("ben");
-  await ben.connect("Reconnect");
-  await expect(refusal).toBeVisible();
-  expect((await company.state()).rows).toEqual(rows);
   await context.close();
 });
 

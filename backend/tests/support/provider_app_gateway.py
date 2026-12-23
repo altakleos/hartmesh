@@ -7,6 +7,8 @@ product itself is not what these tests are about. ``/fixture`` is where a test
 builds the company, breaks the other side, and does what a chat would do.
 """
 
+import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -25,10 +27,13 @@ from app.connections import sign_in_routes
 from app.gateway.refusals import refusal_handler
 from app.gateway.routers import connections as setup_routes
 from deerflow.agent_instances.contract import Refusal
+from deerflow.agents.lead_agent.agent import _reconnect_prompt
+from deerflow.mcp import service_connections
+from deerflow.mcp.service_tools import get_service_connection_tools
 from deerflow.persistence.service_connections.model import ConnectionServiceRow, ServiceConnectionRow
 from deerflow.persistence.user.model import UserRow
 from support.provider_app import ADDRESS, ADMINISTRATOR, SERVICE_SECRET, SETTINGS, SHARED
-from support.provider_app_company import TABLES, company, open_database
+from support.provider_app_company import TABLES, as_person, company, open_database
 from support.sign_in_service_stub import UNAVAILABLE, refusal
 
 ADMINISTRATORS = (ADMINISTRATOR, "erin")  # Two of them, for what both do at once.
@@ -135,13 +140,31 @@ def main():
             refused = await now.here.call(None if person == "company" else person)
             return {"refused": None if refused is None else str(refused)}
 
+        @app.post("/fixture/new-chat/{person}")
+        async def new_chat(person: str):
+            """What a new chat of this person starts with when nothing is remembered: its tools, and what it is told of the rest."""
+
+            def start():
+                service_connections._cache.clear()
+                with as_person(person):
+                    tools, _ = get_service_connection_tools(person, set())
+                    return {"tools": sorted(tool.name for tool in tools), "told": _reconnect_prompt(person)}
+
+            return await asyncio.to_thread(start)
+
         @app.get("/fixture/state")
         async def state():
             here = now.here
+
+            def holds(person):
+                """Changes with every token that is saved, and says nothing of it."""
+                return hashlib.sha256(repr(here.tokens(person)).encode()).hexdigest()[:12]
+
             with here.sessions() as session:
                 rows = {row.owner_user_id or "company": {"id": row.id, "app": row.client_origin} for row in session.scalars(sa.select(ServiceConnectionRow))}
             return {
                 "rows": rows,
+                "holds": {holder: holds(None if holder == "company" else holder) for holder in rows},
                 "requests": {"sign-in service": [path for _, path in here.signer.calls()], "vendor": [path for _, path in here.vendor.calls() if path != "/mcp"]},
                 "grants": [form["grant_type"] for form in here.signer.requests_to(f"/{here.key}/token")],
                 "secret_seen_at": sorted(here.signer.saw(SERVICE_SECRET)),

@@ -88,8 +88,8 @@ def _services():
     yield _service("hazel-pay", "Hazel Pay", "hazel", company="key", personal=None, client=None, key_fields=[key])
 
 
-def write_pack(root, *, shared=None, address=None):
-    """Write the pack; ``shared`` goes to every client that is set up by hand."""
+def write_pack(root, *, shared=None, address=None, cancels=False):
+    """Write the pack; ``shared`` goes to every client that is set up by hand. ``cancels``: Fennel takes access back."""
 
     def write(name, document):
         path = root / name
@@ -99,6 +99,8 @@ def write_pack(root, *, shared=None, address=None):
     write("pack.json", {"format": 2, "revision": "as-before", **({"sign_in_service": {"address": address}} if address is not None else {})})
     write("connections/connections.json", {"format": 1, "categories": [{"id": "work", "name": _words("Work", "工作")}]})
     for service in _services():
+        if cancels and service["client_key"] == "fennel":
+            service["revocation_endpoint"] = "https://fennel.example.test/revoke"
         write(f"connections/services/{service['id']}.json", service)
     for key, vendor in (("fennel", "Fennel"), ("moss", "Moss"), ("reed", "Reed"), ("brook", "Brook"), ("alder", "Alder")):
         guide = {"steps": [{"text": _words("Open **Apps** at {vendor} and add {scopes}.", "在 {vendor} 打开 **Apps**，添加 {scopes}。"), "return_address": True}]}

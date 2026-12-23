@@ -47,6 +47,7 @@ const LOST = "That did not work, and nothing was changed. Try again.";
 const held = (changes: Partial<Connection> = {}) =>
   connection({ account_label: ACCOUNT, ...changes });
 const moved = () => held({ other_app: true });
+const stopping = () => held({ other_app: true, app_removed: true });
 const ended = () =>
   held({ state: "app-unavailable", state_reason: "app-unavailable" });
 const refused = () =>
@@ -116,6 +117,16 @@ for (const [width, height] of [...SIZES, [640, 400]] as const)
           "sample-notes",
           { personal: refused(), sign_in_state: "open" },
           say("Private accounts are not allowed", "不允许使用私人账号"),
+        ],
+        [
+          "sample-board",
+          { personal: stopping(), sign_in_state: "open" },
+          say("Stops soon. Sign in again", "即将停止。请重新登录"),
+        ],
+        [
+          "sample-desk",
+          { personal: stopping(), sign_in_state: "stopped" },
+          say("Stops soon. Sign in again", "即将停止。请重新登录"),
         ],
         [
           "sample-crm",
@@ -244,8 +255,11 @@ for (const [name, personal] of [
     await page.getByRole("link", { name: "Finish" }).click();
     await expect(
       page.getByRole("status").filter({
-        hasText:
-          "Sample Mail was not connected. home@example.test is a private Sample Suite account. Choose your work account, or ask an administrator to allow private ones.",
+        hasText: `${
+          personal.state === "connected"
+            ? "Nothing was changed. Sample Mail is still connected."
+            : "Sample Mail was not connected."
+        } home@example.test is a private Sample Suite account. Choose your work account, or ask an administrator to allow private ones.`,
       }),
     ).toBeVisible();
     await expect(button(page, "Sample Mail")).toBeFocused();

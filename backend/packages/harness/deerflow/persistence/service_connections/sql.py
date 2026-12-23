@@ -20,7 +20,7 @@ from deerflow.persistence.channel_leases.sql import db_now
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
 
 _REFRESH_LEASE_SECONDS = 15
-_REMOVED_CLIENT_SECONDS = 3600
+REMOVED_CLIENT_SECONDS = 3600
 # How far apart the clocks of two processes may be.
 _CLOCKS_DIFFER = timedelta(minutes=1)
 # How long the outcome of a sign-in is told to the person who comes back.
@@ -272,7 +272,7 @@ class ServiceConnectionRepository:
         made = (row.c.service_id.in_(service_ids), row.c.client_id == client_id, row.c.client_origin == "own", row.c.method == "sign-in")
         # In the order in which a released seat locks them.
         ids = self.session.scalars(select(row.c.id).where(*made).order_by(row.c.id).with_for_update()).all()
-        until = now.timestamp() + _REMOVED_CLIENT_SECONDS
+        until = now.timestamp() + REMOVED_CLIENT_SECONDS
         ended = dict(version=row.c.version + 1, refresh_lease_owner=None, refresh_lease_until=None)
         sooner = case((row.c.access_expires_at < until, row.c.access_expires_at), else_=until)
         self.session.execute(update(row).where(row.c.id.in_(ids), row.c.refresh_token_enc.is_not(None)).values(**ended, access_expires_at=sooner))

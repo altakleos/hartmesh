@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -34,7 +35,7 @@ from deerflow.mcp.theme_pack import load_themes
 from deerflow.persistence.agents.sql import get_sync_sessionmaker
 from deerflow.persistence.json_compat import dumps_json_safe
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow
-from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
+from deerflow.persistence.service_connections.sql import REMOVED_CLIENT_SECONDS, ServiceConnectionRepository
 from deerflow.persistence.user.model import UserPreferenceRow
 from deerflow.utils.time import coerce_iso
 
@@ -305,7 +306,25 @@ class ConnectionService:
         elif lost := self._app_reason(service, row.client_origin, snap) or private_reason(row, snap.private_accounts.get(service.client_key, {}).get("allowed")):
             # Worked out here and never stored, so that nothing needs a repair when it can be used again.
             state, reason = lost, "client-replaced" if lost == "needs-reconnect" else lost
+        elif state == "connected" and self._other_app(row, service, snap).get("app_removed") and row.access_expires_at <= time.time():
+            # The next use would store the same.
+            state, reason = "needs-reconnect", "client-replaced"
         return state, reason
+
+    @staticmethod
+    def _other_app(row, service, snap):
+        """Whether signing in again moves the connection to another app: the one in use, where the provider's is there
+        too, or whatever came after its own one, which is gone. Then it stops within the hour, except that a removal
+        by the operator, or without the provider's app, cuts nothing short."""
+        if row.method != "sign-in" or service is None or service.client != "provided":
+            return {}
+        key = service.client_key
+        client = snap.clients.get(key)
+        gone = row.client_origin == "own" and (client is None or client.client_id != row.client_id)
+        # The end was set by the process that removed the app, whose clock may be a minute ahead of this one's.
+        if gone and row.access_expires_at is not None and row.access_expires_at <= time.time() + REMOVED_CLIENT_SECONDS + 60:
+            return {"other_app": True, "app_removed": True}
+        return {"other_app": True} if snap.app_states.get(key) and row.client_origin != snap.in_use[key] else {}
 
     def _app_reason(self, service, origin, snap):
         key = service.client_key
@@ -352,10 +371,8 @@ class ConnectionService:
             return {"state": state} if state not in {"switched-off", "no-longer-offered"} else None
         entry = self._entry_of(row)
         service = self._offered.get(row.service_id)
-        # Only where the provider's app is there: signing in again moves the connection to the app in use.
-        other_app = bool(row.method == "sign-in" and service and snap.app_states.get(service.client_key) and row.client_origin != snap.in_use[service.client_key])
         return {
-            **({"other_app": True} if other_app else {}),
+            **self._other_app(row, service, snap),
             "state": state,
             "state_reason": reason,
             "state_since": _iso(row.state_since),
@@ -436,7 +453,8 @@ class ConnectionService:
             can_sign_in = self._setup_state(entry, snap) not in _BLOCKED_SETUP and self._sign_in_state(entry, snap) in (None, "open")
             for row in rows:
                 state, reason = self._state(row, snap)
-                if state == "needs-reconnect" and (administrator or (reason != "secret-unreadable" and can_sign_in)):
+                stops = state == "connected" and self._other_app(row, entry, snap).get("app_removed")
+                if (state == "needs-reconnect" or stops) and (administrator or (reason != "secret-unreadable" and can_sign_in)):
                     faulty.add(identifier)
         if administrator:
             for identifier, entry in self._offered.items():
