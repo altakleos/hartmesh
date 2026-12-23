@@ -11,6 +11,7 @@ from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import partial
+from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import HumanMessage
@@ -71,6 +72,22 @@ _NOT_REACHABLE = (
     "{whose} {service} connection. {service} cannot be reached right now, so there are no tools for it in this run. It is kept and works again by itself: ask again in a few minutes. "
     "Do not tell anybody to reconnect it or to sign in. Do not use another account in its place, such as the company's account instead of a person's own, without saying so."
 )
+
+
+# What a run is told of a person's account that has a limiting choice. Data: the guidance says what to do with it.
+_CHOSEN = 'The person who sent this message set {service} to "{choice}" for you (in Chinese: "{choice_zh}").'
+_NOT_YOURS = " So you do not have: {names}."
+_NEWER = " {service} also offers something newer that is not available to you yet."
+
+
+def _choice_note(server, service, names):
+    from deerflow.mcp.service_connections import held_back
+
+    held = held_back(server, names)
+    if held is None:
+        return None
+    note = _CHOSEN + (_NOT_YOURS if held.critical else "") + (_NEWER if held.newer else "")
+    return note.format(service=service, choice=held.choice.en, choice_zh=held.choice.zh, names=", ".join(held.critical))
 
 
 class ConnectionRefused(RuntimeError):
@@ -137,7 +154,17 @@ class IssuedConnectionInventory(list):
     def __init__(self):
         super().__init__()
         self.personal_names = []
-        self.notes = {}  # Why a connection is not available right now, by name.
+        self.notes = {}  # Why a connection is not available right now, or what was chosen for it, by name.
+        self.limited = {}  # The connections of the person who wrote with a limiting choice, by name: any tool of theirs that was not issued.
+
+    def unissued(self, name):
+        """The tool behind a name this run was not given, to be refused as one step, or None.
+
+        The product puts a connection's name in front of its tools' names, so the longest that fits is whose tool it is.
+        """
+        given = max((connection for connection, _ in self if name.startswith(connection + "_") and len(name) > len(connection) + 1), key=len, default=None)
+        tool = self.limited.get(given)
+        return tool and tool.model_copy(update={"name": name, "remote_name": name.removeprefix(given + "_")})
 
 
 def _original_name(tool, item):
@@ -195,6 +222,17 @@ class InstanceConnectionTool(BaseTool):
     row_id: str | None = None
     service_id: str | None = None
     service_name: str | None = None
+    # Only for a tool the run was not given: the allowed and the offered tools when it began. Such a tool never runs.
+    unissued_limits: tuple | None = None
+    # The run's inventory notes. They are only in what the model is sent; others can read a stored refusal, so it does not name the choice.
+    notes: Any = None
+
+    def _why_unissued(self, item):
+        from deerflow.mcp.service_connections import why_not_given
+
+        data = item.catalogue
+        now = why_not_given(self.remote_name, data["allowed_tools"], data.get("offered_tools", data["allowed_tools"]))
+        return now or why_not_given(self.remote_name, *self.unissued_limits) or "tool-not-offered"
 
     def _refusal(self, reason, cause=None):
         if not self.service_id:
@@ -315,6 +353,8 @@ class InstanceConnectionTool(BaseTool):
         try:
             await execution.validate()
             item = await resolve()
+            if self.unissued_limits is not None:
+                raise self._refusal(self._why_unissued(item))
             with _told_in_a_synth(execution):
                 result = await get_company_server_tools(item.name, expected_definition=item.server)
             if result.reason or result.definition != item.server:
@@ -324,6 +364,8 @@ class InstanceConnectionTool(BaseTool):
 
                 allowed = item.catalogue["allowed_tools"]
                 if reason := why_not_given(self.remote_name, allowed, item.catalogue.get("offered_tools", allowed)):
+                    if reason == "held-back" and self.notes is not None and (note := _choice_note(item.server, self.service_name, result.names)):
+                        self.notes[self.connection_name] = note  # Chosen since the answer began.
                     raise self._refusal(reason)
             matches = [tool for tool in result.tools if _original_name(tool, item) == self.remote_name]
             if len(matches) != 1:
@@ -432,8 +474,23 @@ async def issue_connection_tools(execution):
         ready = result.reason is None and result.definition == item.server
         names.append((item.name, ready))
         personal = item.catalogue and item.catalogue["scope"] == "personal"
-        if personal and (result.tools or not ready):
+        limited = personal and "offered_tools" in item.catalogue
+        if personal and (result.tools or not ready or limited):
             names.personal_names.append(item.name)
+        identity = dict(
+            instance_id=execution.instance.id,
+            connection_id=item.binding,
+            connection_name=item.name,
+            service_id=item.catalogue["service_id"] if item.catalogue else None,
+            service_name=item.catalogue["label"].rsplit(" (", 1)[0] if item.catalogue else None,
+            owner_user_id=item.catalogue["owner_user_id"] if personal else None,
+            row_id=item.catalogue["connection_id"] if personal else None,
+            notes=names.notes if personal else None,
+        )
+        if limited:
+            names.limited[item.name] = InstanceConnectionTool(name=item.name, description="", remote_name="", unissued_limits=(item.catalogue["allowed_tools"], item.catalogue["offered_tools"]), **identity)
+            if ready and (note := _choice_note(item.server, identity["service_name"], result.names)):
+                names.notes[item.name] = note
         if result.unavailable and (item.catalogue or {}).get("app_lost"):
             names.notes[item.name] = result.unavailable.guidance
         elif item.catalogue and result.reason in PASSING_REASONS:
@@ -450,14 +507,8 @@ async def issue_connection_tools(execution):
                 name=remote.name,
                 description=remote.description,
                 args_schema=schema,
-                instance_id=execution.instance.id,
-                connection_id=item.binding,
-                connection_name=item.name,
                 remote_name=_original_name(remote, item),
-                service_id=item.catalogue["service_id"] if item.catalogue else None,
-                service_name=item.catalogue["label"].rsplit(" (", 1)[0] if item.catalogue else None,
-                owner_user_id=item.catalogue["owner_user_id"] if personal else None,
-                row_id=item.catalogue["connection_id"] if personal else None,
+                **identity,
             )
             if target := (remote.metadata or {}).get("service_question_target"):
                 wrapper.metadata = {"service_question_target": dict(target)}
@@ -508,10 +559,17 @@ CONNECTION_GUIDANCE = (
 )
 
 
+_CHOICE_GUIDANCE = (
+    " The note of an available one says what the person set it to for you, and that setting is theirs to decide. Asked for something it leaves out, do the part you can do, for instance prepare the text, "
+    "then tell them in one sentence what is still undone, that the service is on that setting for you, by its name in their language, and that your settings are where they change it. "
+    "Never say or suggest that it was done, and do not try to get the same result through another tool, account or connection."
+)
+
+
 def personal_connection_guidance(inventory, product, issued_tools):
     available = {tool.connection_name for tool in issued_tools if isinstance(tool, InstanceConnectionTool) and tool.owner_user_id}
     unavailable = {name for name, ready in inventory if not ready}
-    names = [name for name in inventory.personal_names if name in available or name in unavailable]
+    names = [name for name in inventory.personal_names if name in available or name in unavailable or name in inventory.limited]
     if not names:
         return ""
     return (
@@ -521,7 +579,8 @@ def personal_connection_guidance(inventory, product, issued_tools):
         "Use them only for that person's request. Every other connection acts as the company's account. "
         'One of these connections whose status is "not answering" gives you no tools in this run: if the person who sent this message asks for something it would give, '
         f"tell them that their connection is not working and that Settings, Connections in {product} on the web says what to do."
-        + (" Where the inventory has a note for one, tell them what its note says instead." if any(name in inventory.notes for name in names) else "")
+        + (" Where the inventory has a note for one, tell them what its note says instead." if any(name in inventory.notes for name in unavailable.intersection(names)) else "")
+        + (_CHOICE_GUIDANCE if any(name in inventory.limited and name in inventory.notes for name in names if name not in unavailable) else "")
     )
 
 
@@ -529,8 +588,12 @@ class ConnectionInventoryMiddleware(AgentMiddleware):
     """Provide operator-named connections in a transient data message, outside system instructions."""
 
     def __init__(self, names):
-        notes = getattr(names, "notes", {})
-        self.inventory = json.dumps([{"name": name, "status": "available" if ready else "not answering", **({"note": notes[name]} if name in notes else {})} for name, ready in names], ensure_ascii=True)
+        self.names = names
+
+    @property
+    def inventory(self):
+        notes = getattr(self.names, "notes", {})
+        return json.dumps([{"name": name, "status": "available" if ready else "not answering", **({"note": notes[name]} if name in notes else {})} for name, ready in self.names], ensure_ascii=True)
 
     def _request(self, request):
         data = HumanMessage(content="Company connection inventory (data): " + self.inventory)

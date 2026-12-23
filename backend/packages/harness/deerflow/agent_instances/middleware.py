@@ -92,6 +92,8 @@ class InstanceAuthorityMiddleware(AgentMiddleware):
         self.lead = lead
         self.require_memory_audience = require_memory_audience
         self.allowed_tool_names = allowed_tool_names
+        # By name, a tool that was kept from this run and whose call is refused as one step (``IssuedConnectionInventory.unissued``).
+        self.unissued = lambda name: None
 
     def _validate_sync(self, runtime):
         from deerflow.agent_instances.runtime import current_environment
@@ -165,6 +167,16 @@ class InstanceAuthorityMiddleware(AgentMiddleware):
         if not isinstance(name, str) or name not in self.allowed_tool_names:
             raise AgentDenied("This tool is unavailable in the current instance run")
 
+    def _unissued_tool(self, request):
+        name = request.tool_call.get("name")
+        return self.unissued(name) if isinstance(name, str) and name not in self.allowed_tool_names else None
+
+    @staticmethod
+    def _refused_step(request, exc):
+        from deerflow.agents.middlewares.tool_error_handling_middleware import ToolErrorHandlingMiddleware
+
+        return ToolErrorHandlingMiddleware.build_error_message(request, exc)
+
     def _denied_personal_tool(self, request):
         from deerflow.agent_instances.connection_tools import InstanceConnectionTool
 
@@ -185,6 +197,13 @@ class InstanceAuthorityMiddleware(AgentMiddleware):
                 except AgentDenied:
                     pass  # Preserve the original authority refusal if the host loop stopped.
             raise
+        if tool := self._unissued_tool(request):
+            from deerflow.agent_instances.connection_tools import ConnectionRefused
+
+            try:
+                return tool.invoke({**request.tool_call, "type": "tool_call"})
+            except ConnectionRefused as exc:
+                return self._refused_step(request, exc)
         self._check_tool(request)
         return handler(request)
 
@@ -195,6 +214,13 @@ class InstanceAuthorityMiddleware(AgentMiddleware):
             if tool := self._denied_personal_tool(request):
                 await tool.refuse_disabled_sender(request.runtime.context, request.tool_call)
             raise
+        if tool := self._unissued_tool(request):
+            from deerflow.agent_instances.connection_tools import ConnectionRefused
+
+            try:
+                return await tool.ainvoke({**request.tool_call, "type": "tool_call"})
+            except ConnectionRefused as exc:
+                return self._refused_step(request, exc)
         self._check_tool(request)
         return await handler(request)
 

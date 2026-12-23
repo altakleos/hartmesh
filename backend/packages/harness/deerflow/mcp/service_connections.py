@@ -21,7 +21,7 @@ from deerflow.agent_instances.contract import KEPT_REASONS
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
 from deerflow.mcp.headers import apply_header_overrides, illegal_header_value_reason
-from deerflow.mcp.service_catalog import ServiceCatalog
+from deerflow.mcp.service_catalog import GENERAL_CHOICES, TOOL_NAME, LocalizedText, ServiceCatalog
 from deerflow.mcp.service_host_binding import connection_hosts, hosts_changed
 from deerflow.mcp.stateless_http import forms
 from deerflow.persistence.service_connections.model import WITH, WITHOUT, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
@@ -47,6 +47,8 @@ class ConnectionStore(Protocol):
 
     def private_accounts_allowed(self, session, entry) -> bool | None: ...
 
+
+logger = logging.getLogger(__name__)
 
 _store: ConnectionStore | None = None
 _generation = 0
@@ -301,6 +303,31 @@ def given_tools(service, offered, choice):
     return tuple(name for name in service.actions.ordinary if offered is None or name in offered)
 
 
+@dataclass(frozen=True)
+class HeldBack:
+    """What a choice keeps from a synth, as far as the service offers it now."""
+
+    choice: LocalizedText
+    critical: tuple[str, ...]
+    newer: bool  # The service offers something the provider has not sorted.
+
+
+def held_back(definition, names):
+    """For a definition with a limiting choice, or None. ``names``: all that the service offers."""
+    data, store = definition.service_connection, definition.store_for_use()
+    entry = store.catalog.entry(data["service_id"], "own")
+    if "offered_tools" not in data or not entry or not entry.actions:
+        return None
+    from deerflow.config.ui_config import DEFAULT_PRODUCT_NAME
+
+    limit, actions = data["offered_tools"], entry.actions
+    offered = {name for name in names if limit is None or name in limit}
+    called = (entry.display.choices or GENERAL_CHOICES).without.name
+    product = getattr(store, "product_name", DEFAULT_PRODUCT_NAME)
+    filled = {language: text.replace("{service}", entry.name).replace("{product}", product) for language, text in called.model_dump().items()}
+    return HeldBack(LocalizedText(**filled), tuple(name for name in actions.critical if name in offered), bool(offered.difference(actions.critical, actions.ordinary)))
+
+
 def _build(store, db, row, *, shared_synth=False, choice=WITH):
     """``choice`` is the one saved with a synth's switch; every other use of a connection has none."""
     from deerflow.agent_instances.connections import catalogue_binding_secret
@@ -463,6 +490,7 @@ class _Discovery:
     definition: StoredConnectionDefinition
     headers: dict = field(repr=False)
     names: list = field(default_factory=list)
+    marks: dict = field(default_factory=dict)  # What the service itself says of each tool.
 
 
 _discovery: ContextVar[_Discovery | None] = ContextVar("service_discovery", default=None)
@@ -485,11 +513,48 @@ def prepare_service_client(definition, connection):
     connection["httpx_client_factory"] = restricted
 
 
+_MARKS = ("readOnlyHint", "destructiveHint", "openWorldHint")
+# The names the log has shown, by service and kind. A service may invent new ones without end.
+_shown: dict[tuple[str, str], set[str]] = {}
+_SHOWN_MOST = 1000
+_NAMES_IN_A_LINE = 20
+
+
+def compare_tools(definition, names, marks):
+    """How the service's tools differ from the provider's lists, or None where it sorts none. The marks decide nothing."""
+    entry = definition.store_for_use().catalog.entry(definition.service_connection["service_id"], "own")
+    if not entry or not entry.actions:
+        return None
+    critical, ordinary = entry.actions.critical, entry.actions.ordinary
+    offered = dict.fromkeys(names or ())
+    return {
+        "tools_unsorted": [name for name in offered if name not in critical and name not in ordinary],
+        "tools_gone": [name for name in (*critical, *ordinary) if name not in offered],
+        "tools_marked_otherwise": [name for name in offered if (name in ordinary and marks[name] & {"destructiveHint", "openWorldHint"}) or (name in critical and "readOnlyHint" in marks[name])],
+    }
+
+
+def _tell_differences(definition, names, marks):
+    """The log names each tool once, until the next start."""
+    found = compare_tools(definition, names, marks) or {}
+    service = definition.service_connection["service_id"]
+    for kind, text in (("tools_unsorted", "offers tools that the pack does not sort, so they count as critical"), ("tools_gone", "no longer offers tools that the pack sorts")):
+        with _cache_lock:
+            shown = _shown.setdefault((service, kind), set())
+            new = [name for name in found.get(kind, ()) if name not in shown][: max(0, _SHOWN_MOST - len(shown))]
+            shown.update(new)
+        if new:
+            named = [name for name in new if len(name) <= 128 and TOOL_NAME.fullmatch(name)][:_NAMES_IN_A_LINE]
+            more = len(new) - len(named)
+            logger.warning("connections: %s %s: %s", service, text, ", ".join(named) + (f"{' and ' if named else ''}{more} more" if more else ""))
+
+
 def include_service_tool(definition, original_name, tool):
     data = definition.service_connection
     admission = _discovery.get()
     if admission and admission.definition is definition:
         admission.names.append(original_name)
+        admission.marks[original_name] = {mark for mark in _MARKS if (tool.metadata or {}).get(mark) is True}
     if data["allowed_tools"] is not None and original_name not in data["allowed_tools"]:
         return False
     name = data["label"].rsplit(" (", 1)[0]
@@ -547,7 +612,8 @@ async def _list_tools(definition, headers):
         grouped = await get_mcp_tools_by_server(config, server_names={name}, raise_on_error=True)
         if name not in grouped:
             raise ServiceConnectionUnavailable("unreachable")
-        return grouped[name].tools, admission.names
+        _tell_differences(definition, admission.names, admission.marks)
+        return grouped[name].tools, admission.names, admission.marks
     finally:
         listing_ceiling.reset(ceiling)
         _discovery.reset(token)
@@ -583,11 +649,11 @@ async def discover_service_connection(name, *, expected_definition, fresh=False)
             async def discover(headers):
                 return await _list_tools(definition, headers)
 
-            tools, _ = await authorized_operation(definition, discover, deadline=time.monotonic() + DISCOVERY_SECONDS)
+            tools, names, _ = await authorized_operation(definition, discover, deadline=time.monotonic() + DISCOVERY_SECONDS)
             latest = await asyncio.to_thread(_current, data["connection_id"], shared_synth=definition._shared_synth, synth_id=definition._synth_id, requester_id=data["owner_user_id"])
             if latest != definition:
                 return CompanyServerTools(reason="changed")
-            result = CompanyServerTools(tools=tools, definition=definition)
+            result = CompanyServerTools(tools=tools, definition=definition, names=tuple(names))
             with _cache_lock:
                 _cache[cache_key] = (time.monotonic() + _CACHE_SECONDS, result)
                 _cache.move_to_end(cache_key)
@@ -627,7 +693,7 @@ async def probe_service_key(service_id, values):
     forms.forget({"url": entry.mcp_url})  # A check asks anew.
     try:
         async with asyncio.timeout(DISCOVERY_SECONDS):
-            _, names = await _list_tools(definition, headers)
+            _, names, _ = await _list_tools(definition, headers)
             return names
     except Exception as exc:
         reason = "refused" if http_status_of(exc) in (401, 403) else _discovery_reason(exc)
@@ -638,8 +704,7 @@ async def probe_connection(row_id, *, verification=False):
     """Fresh Check. A successful, version-fenced tool listing can restore a saved connection."""
     from deerflow.mcp.service_credentials import authorized_operation
 
-    names = None
-    problem = None
+    names = marks = problem = None
     try:
         async with asyncio.timeout(DISCOVERY_SECONDS):
             deadline = time.monotonic() + DISCOVERY_SECONDS
@@ -653,7 +718,7 @@ async def probe_connection(row_id, *, verification=False):
             async def discover(headers):
                 return await _list_tools(definition, headers)
 
-            _, names = await authorized_operation(definition, discover, check=True, deadline=deadline)
+            _, names, marks = await authorized_operation(definition, discover, check=True, deadline=deadline)
     except ConnectionNeedsReconnect:
         pass
     except ServiceConnectionUnavailable as exc:
@@ -680,6 +745,8 @@ async def probe_connection(row_id, *, verification=False):
     result = dict(state=current or "connected", tool_count=len(names) if names is not None else None, problem=problem)
     if verification:
         result["tool_names"] = names
+        if (found := compare_tools(latest, names, marks)) is not None:
+            result.update(found if names is not None else dict.fromkeys(found))
     return result
 
 

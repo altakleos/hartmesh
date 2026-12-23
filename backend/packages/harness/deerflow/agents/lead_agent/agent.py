@@ -1948,6 +1948,8 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
             system_prompt += suggestion_prompt
     if instance_execution:
         graph_middlewares[0].allowed_tool_names = instance_tool_names(final_tools, graph_middlewares, external_positions)
+        if unissued := getattr(connection_status, "unissued", None):
+            graph_middlewares[0].unissued = unissued
         if instance_execution.execution_allowed:
             from deerflow.agent_instances.connection_tools import verify_connection_inventory
 

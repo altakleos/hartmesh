@@ -20,6 +20,7 @@ _PROTECTED_PARAMS = {"response_type", "client_id", "redirect_uri", "scope", "sta
 _REGISTRATION_FIELDS = ("client", "authorization_endpoint", "token_endpoint", "registration_endpoint", "revocation_endpoint", "token_endpoint_auth_method")
 Identifier = Annotated[str, Field(pattern=_ID)]
 ShortText = Annotated[str, Field(min_length=1, max_length=160, pattern=r"^[^\r\n]+$")]
+TOOL_NAME = re.compile(r"[A-Za-z0-9_-]+")
 ToolName = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]+$")]
 ToolList = Annotated[tuple[ToolName, ...], Field(min_length=1)]
 

@@ -151,3 +151,13 @@ limit out from the locked row before every call and after a renewed sign-in; nev
 trust the definition's list there. Switching on names no choice: `without` where the
 tools are sorted, else `with`, so closed it is always `with`. Only the person reads
 their choice. A company connection has none (`test_synth_service_choice.py`).
+
+A model may call a tool it was not given. Where the name stands under a connection
+whose choice limits it, `InstanceAuthorityMiddleware` refuses that one step, before
+anything that would ask for approval, and the model writes on. A made-up name from
+anywhere else still stops the run. The synth learns the choice's name and the tools it lacks from
+the inventory note, which only the model is sent. Never put the choice into a stored
+refusal or event: others in the conversation read those. The log names each tool once
+per start that the pack does not sort or the service no longer offers; the check in
+verification mode returns both, and tools whose own marks do not fit their list. The
+marks decide nothing (`test_synth_refused_step.py`).
