@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Double, Index, Integer, String, select, true
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Double, Index, Integer, String, select, text, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -106,11 +106,12 @@ class AccountIsOff(Exception):
 async def account_stays_on(session: AsyncSession, user_id: str | None) -> bool:
     """Whether the account is on, which it then stays until the caller's transaction ends.
 
-    Whoever stores work that will run asks this in the transaction that stores it.
     The refusal writes the account's row, so on PostgreSQL one waits for the other:
     the work is refused, or it is there when the refusal looks for what to end. On
-    SQLite the caller has to be the writer already. A job, a run and a conversation
-    are locked before the account; a schedule after it, as the refusal does.
+    SQLite the caller has to be the writer already. The account comes after a
+    conversation and before every other row the caller takes, the refusal's own
+    order: somebody else may hold one of those rows and wait for what the refusal
+    has, in two transactions, and the database notices no such circle.
 
     Somebody without a row, as where nobody signs in, can't be turned off.
     """
@@ -120,10 +121,11 @@ async def account_stays_on(session: AsyncSession, user_id: str | None) -> bool:
     return row is None or (row.released_at is None and await disabled_at(session, row) is None)
 
 
-async def refuse_if_off(session: AsyncSession, user_id: str | None) -> None:
-    """``account_stays_on``, or raise ``AccountIsOff``; the caller's transaction ends with it."""
-    if not await account_stays_on(session, user_id):
-        raise AccountIsOff("This account is off")
+async def hold_account(session: AsyncSession, user_id: str | None) -> bool:
+    """``account_stays_on`` as the first thing of a transaction that stores work; the caller refuses when it stores."""
+    if session.get_bind().dialect.name == "sqlite":
+        await session.execute(text("BEGIN IMMEDIATE"))
+    return await account_stays_on(session, user_id)
 
 
 class RoleLimitRow(Base):

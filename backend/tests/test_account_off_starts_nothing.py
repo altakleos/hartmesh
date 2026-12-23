@@ -110,16 +110,17 @@ async def test_a_long_task_that_runs_elsewhere_is_kept_and_asked_to_end_at_once(
 
 
 async def test_turning_off_waits_for_a_run_that_is_being_stored_and_then_ends_it(pat, monkeypatch):
-    stored, go_on, refuse = asyncio.Event(), asyncio.Event(), run_store.refuse_if_off
+    held, go_on, hold = asyncio.Event(), asyncio.Event(), run_store.hold_account
 
     async def slowly(*args):
-        await refuse(*args)
-        stored.set()
+        on = await hold(*args)
+        held.set()
         await go_on.wait()
+        return on
 
-    monkeypatch.setattr(run_store, "refuse_if_off", slowly)
+    monkeypatch.setattr(run_store, "hold_account", slowly)
     beginning = asyncio.create_task(pat.run())
-    await asyncio.wait_for(stored.wait(), 10)
+    await asyncio.wait_for(held.wait(), 10)
     turning_off = asyncio.create_task(pat.off())
     await asyncio.sleep(0.3)
     assert not turning_off.done()

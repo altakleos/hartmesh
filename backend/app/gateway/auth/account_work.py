@@ -211,7 +211,7 @@ async def _everything_left(session: AsyncSession, account_id: str) -> list[Open]
     """One statement over everything of the account that still goes on.
 
     Each step looked at its own part at another moment. Nothing new begins for an
-    account that is off (``refuse_if_off``), so nothing here means nothing later.
+    account that is off (``hold_account``), so nothing here means nothing later.
     """
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
     from deerflow.persistence.mcp_tasks.model import McpTaskRow

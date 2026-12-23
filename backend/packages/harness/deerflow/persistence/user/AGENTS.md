@@ -72,11 +72,14 @@ path may leave steps out, never go back. Whoever looks at a second Space after a
 synth, as an import does at its source, names it in `read_later`, so it is locked
 with the Home. The row of an ordinary chat a file is
 imported from may come last: who holds one waits for no synth. Never take the
-installation's lock while holding one of the later ones, and never take a row of
-large jobs, runs or Telegram links while holding a `users` row, except the source
-run of a large job. Delete files outside it.
+installation's lock while holding one of the later ones. Whoever changes an account
+takes no row of large jobs, runs or Telegram links with it. Whoever stores work takes the
+account first, shared, and only after a conversation: before the run clock,
+occurrences, runs and jobs. The other way round everything stands still: the
+recovery of schedules holds a schedule in one transaction and waits for the clock
+in another, and PostgreSQL sees no circle there. Delete files outside the lock.
 `tests/test_account_lock.py` records the order, `tests/test_account_lock_forced.py`
-forces who meets whom.
+forces who meets whom, `tests/test_account_before_work_forced.py` for stored work.
 
 `app/gateway/auth/account_rules.py` decides under that lock. An able
 administrator has the role after the limit, is on, not released, past set-up and
@@ -103,13 +106,12 @@ not, and a restore whose record is gone is rolled back. A chat app needs none:
 only a refusal leaves it `held`.
 
 Nothing begins for an account that is off, also not for a request that was let in
-before. Whoever stores something that runs calls `refuse_if_off` (`access.py`) in that
-transaction, after its own rows are written and before the commit; the refusal
-takes neither runs nor jobs, so the two can't wait for each other. A schedule asks
-before its quota and its row on PostgreSQL, as the order above says; on SQLite the
-write lock comes first. A task that already runs on another server is stored with
-its cancel request instead. A new kind of work needs this and a case in
-`tests/test_account_off_starts_nothing.py`.
+before. Whoever stores something that runs calls `hold_account` (`access.py`) as the
+first thing in that transaction and raises `AccountIsOff` when it would store; a path
+that holds the conversation or the SQLite write lock already calls `account_stays_on`.
+If the owner is not known yet, read it unlocked, as an occurrence does. A task that
+already runs on another server is stored with its cancel request instead. A new kind of work needs this and a case in both
+`tests/test_account_off_starts_nothing.py` and `tests/test_account_before_work_forced.py`.
 
 What still has to end or come back is one `account_work` row, written last in the
 transaction that turns the account off, on, or deletes it. `app/gateway/auth/account_work.py`
@@ -122,7 +124,9 @@ line in `_everything_left`: the row goes only when that one statement finds noth
 A provider that can't tell whether a sandbox has ended leaves the row unconfirmed. What
 only one process holds (streams, exports, tool sessions, browsers) ends in
 `app/gateway/account_ends.py`, by asking whose account is off, each in a task of
-its own: one that hangs may hold up neither the loop nor another account.
+its own: one that hangs may hold up neither the loop nor another account. A
+browser or a tool session that never closes is only asked again and logged; the final
+statement can't see it, so the row may go while one is still open in its process.
 `account_acts.changed` is false for a request that changed nothing; `last` skips it.
 
 `installation_facts.administrator_existed` closes `/initialize` for good. Every

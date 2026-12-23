@@ -291,7 +291,8 @@ class ScheduledTaskRunRepository:
                 task.status = "running"
                 task.last_error = None
         elif not (row.trigger == "manual" and task.status == "paused"):
-            task.status = "enabled"
+            if not keeps_pause(task, "enabled"):
+                task.status = "enabled"
             task.last_error = candidate.error if candidate.status in {"error", "timeout", "interrupted"} else None
         previous_notice = task.web_notice
         pause_unschedulable(task, schedule_error, notice_at=launched_at if row.trigger == "scheduled" else None)

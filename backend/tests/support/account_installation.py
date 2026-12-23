@@ -149,8 +149,9 @@ def unasked():
         return True
 
     with (
-        patch("deerflow.persistence.run.sql.refuse_if_off", on),
-        patch("deerflow.persistence.subagent_batches.sql.refuse_if_off", on),
+        patch("deerflow.persistence.run.sql.hold_account", on),
+        patch("deerflow.persistence.subagent_batches.sql.hold_account", on),
+        patch("deerflow.persistence.subagent_batches.sql.account_stays_on", on),
         patch("deerflow.persistence.mcp_tasks.sql.account_stays_on", on),
         patch("deerflow.persistence.scheduled_tasks.sql.account_stays_on", on),
         patch("deerflow.persistence.scheduled_task_runs.sql.account_stays_on", on),

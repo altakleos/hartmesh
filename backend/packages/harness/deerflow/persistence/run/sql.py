@@ -22,7 +22,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
 
 from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunModelAnswerRow, RunRow
-from deerflow.persistence.user.access import refuse_if_off
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.persistence.user.access import AccountIsOff, hold_account
 from deerflow.runtime.run_origin import origin_kind_of
 from deerflow.runtime.runs.store.base import (
     SETTLED_TOKEN_RUN_STATUSES,
@@ -313,6 +314,7 @@ class RunRepository(RunStore):
             "updated_at": now,
         }
         async with self._sf() as session:
+            on = operation_kind != "run" or status not in ("pending", "running") or await hold_account(session, resolved_user_id)
             values["change_seq"] = await self._next_change_seq(session)
             row = await session.get(RunRow, run_id)
             from deerflow.runtime.runs.output import OutputEvidenceError
@@ -321,13 +323,12 @@ class RunRepository(RunStore):
                 if row is None and status in {"success", "error", "timeout", "interrupted"} or row is not None and any(getattr(row, key) != values[key] for key in ("status", "kwargs_json", "user_id", "thread_id", "owner_worker_id")):
                     raise OutputEvidenceError() from None
             if row is None:
+                if not on:
+                    raise AccountIsOff("This account is off")
                 # Explicit None writes JSON null. Reserve SQL NULL for runs
                 # from before answer history, including on a retried put.
                 row = RunRow(run_id=run_id, model_record=None, created_at=created, evidence_seal_state="pending", run_incarnation=uuid4().hex, producer_epoch=uuid4().hex, producer_state="open", **values)
                 session.add(row)
-                await session.flush()
-                if operation_kind == "run" and status in ("pending", "running"):
-                    await refuse_if_off(session, resolved_user_id)
             else:
                 for key, value in values.items():
                     setattr(row, key, value)
@@ -1703,6 +1704,11 @@ class RunRepository(RunStore):
         }
 
         async with self._terminal_session() as session:
+            if isinstance(execution_fence, BoundBatchExecutionFence) and session.get_bind().dialect.name == "postgresql":
+                # A conversation comes before the account, and this run asks for it below.
+                await session.execute(select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id == thread_id).with_for_update())
+            # Anything else that reserves the conversation executes nothing, and a deletion needs it.
+            on = operation_kind != "run" or await hold_account(session, user_id)
             if scheduled_launch_claim is not None:
                 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 
@@ -1820,9 +1826,8 @@ class RunRepository(RunStore):
             session.add(new_row)
             try:
                 await session.flush()
-                if operation_kind == "run":
-                    # Anything else that reserves the conversation executes nothing, and a deletion needs it.
-                    await refuse_if_off(session, user_id)
+                if not on:
+                    raise AccountIsOff("This account is off")
                 admitted = self._row_to_dict(new_row)
                 await session.commit()
             except IntegrityError as exc:

@@ -304,12 +304,11 @@ class McpTaskRepository:
             ):
                 raise McpTaskThreadMismatchError("MCP task submission crossed a thread lifecycle boundary")
             row.thread_incarnation = expected_thread_incarnation
+            if row.completed_at is None and not await account_stays_on(session, user_id):
+                # It runs on another server already, so it is kept and asked to end, not forgotten.
+                row.cancel_requested_at = row.next_cancel_at = now
             session.add(row)
             try:
-                await session.flush()
-                if row.completed_at is None and not await account_stays_on(session, user_id):
-                    # It runs on another server already, so it is kept and asked to end, not forgotten.
-                    row.cancel_requested_at = row.next_cancel_at = now
                 await session.commit()
             except IntegrityError as exc:
                 await session.rollback()
