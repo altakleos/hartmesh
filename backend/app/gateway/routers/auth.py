@@ -18,6 +18,7 @@ from starlette.responses import RedirectResponse
 from app.gateway.auth import (
     UserResponse,
     create_access_token,
+    people_page,
 )
 from app.gateway.auth.config import get_auth_config
 from app.gateway.auth.errors import AuthErrorCode, AuthErrorResponse
@@ -756,7 +757,8 @@ async def list_people(request: Request, response: Response, query: str | None = 
         raise HTTPException(503, "Directory lookup unavailable") from None
 
 
-@router.post("/users", response_model=AddedUserResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_session_source)])
+# With the page "People" another route answers here, and the description must not name this one.
+@router.post("/users", response_model=AddedUserResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_session_source)], include_in_schema=not people_page.PEOPLE_PAGE_READY)
 async def add_user(request: Request, response: Response, body: AddUserRequest):
     """Add a local-password account for someone, whether or not self-registration is open.
 

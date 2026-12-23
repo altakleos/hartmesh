@@ -2305,6 +2305,12 @@ The authenticated auth endpoints are:
 
 - `GET /api/v1/auth/me` returns the current user. Its `name` field carries the optional display name from the last successful SSO sign-in, up to 200 characters. Local accounts and sign-ins without a usable name return `null`. Authorized `GET /api/v1/auth/users` lookups return the same `name` field.
 - `POST /api/v1/auth/change-password` changes password, optionally changes email during setup, increments `token_version`, and reissues the cookie. A `new_email` that another account already uses returns `400` `email_already_exists`, including an address registered while the request runs, and changes nothing.
+- `POST /api/v1/auth/users` adds a person with a local password account, for an administrator's own browser session: `{"email", "today": "2026-01-31", "name"?}`, where `today` is the date where the administrator is. It answers `201` with `{"id", "address", "key", "last_day"}`, once; the link is `/start#<key>`. It no longer returns a one-time password; `python -m app.gateway.auth.add_user` still does.
+- `GET` and `POST /api/v1/auth/returned-work` tell people whose account was turned on again what works again, and record that they read it (`{"id"}`). While there is something to read, `/api/features` has `"returned_work": true`.
+
+`/api/v1/people` is for an administrator's own browser session; no access token opens it. `GET` lists the accounts and the seats, and what may be done with each account. `POST /api/v1/people/{account_id}/` with `turn-off`, `turn-on`, `delete`, `let-in`, `name` or `new-link` acts on one. Each act takes an `act_id`, a UUID of the caller's; the same one sent again is not carried out again. `GET /api/v1/people?act_id=` says whether it was. A refusal has a `code` in `detail` and means that nothing changed; a `500` without a `code` means that it is not known.
+
+A link opens nothing by itself: `POST /api/v1/auth/links/check` says whose it is, and `POST /api/v1/auth/links/choose` stores the password, uses the link up and signs the person in. Both are public. A link that was used, replaced or is too old answers `410` `link_dead`.
 
 Protected state-changing requests also require the CSRF double-submit token: send the `csrf_token` cookie value as the `X-CSRF-Token` header. Login/register/initialize/logout are bootstrap auth endpoints: they are exempt from the double-submit token but still reject hostile browser `Origin` headers.
 

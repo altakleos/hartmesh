@@ -701,10 +701,10 @@ async def test_while_the_page_is_closed_nothing_of_it_is_there(page, casey, monk
     assert await page.everything() == before
 
 
-async def test_the_page_is_not_open_yet():
+async def test_the_page_is_open():
     from pathlib import Path
 
-    assert "PEOPLE_PAGE_READY = False\n" in Path(people_page.__file__).read_text(encoding="utf-8")
+    assert "PEOPLE_PAGE_READY = True\n" in Path(people_page.__file__).read_text(encoding="utf-8")
 
 
 async def test_the_directory_answers_as_released(page, casey):
