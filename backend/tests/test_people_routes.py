@@ -681,7 +681,12 @@ async def test_while_the_page_is_closed_nothing_of_it_is_there(page, casey, monk
         assert "people" not in (await browser.get("/api/features")).json()
     monkeypatch.setattr(people_page, "PEOPLE_PAGE_READY", False)
     closed = await casey.get("/api/features")
-    assert closed.content == opened.content.replace(b'"people":true,', b"") and b'"people":' not in closed.content
+    fields = (b'"people":true,', b'"password_links":{"news":false},')
+    without = opened.content
+    for field in fields:
+        assert without.count(field) == 1
+        without = without.replace(field, b"")
+    assert closed.content == without and not {"people", "password_links"} & closed.json().keys()
     before = await page.everything()
     unknown = await casey.get("/api/v1/no-such-thing")
     csrf = {"X-CSRF-Token": casey.cookies["csrf_token"]}
