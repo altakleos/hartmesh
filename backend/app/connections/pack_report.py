@@ -132,6 +132,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"changed: sign-in service address: {before.sign_in_address or 'none'} to {catalogue.sign_in_address or 'none'}")
         for key in sorted(before.shared_apps().keys() - apps.keys()):
             print(f"removed: {key}: the provider's app")
+    from deerflow.config.starter_catalog import report_lines
+
+    for line in report_lines(args.directory, args.tenant):
+        print(line)
     for line in load_providers(args.directory, os.environ.get("HARTMESH_MODEL_VERIFY") == "on").lines():
         print(line)
     for line in channels.lines():

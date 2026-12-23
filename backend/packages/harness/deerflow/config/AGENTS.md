@@ -4,6 +4,8 @@ Tenant branding/provider/starters are generic. Skills own additional resources;
 never enumerate report profiles in the Gateway or Compose diagnostics. Business
 starter defaults cover documents/spreadsheets; providers select domain starters
 explicitly through `ui.starters` or tenant `starters.json`, including empty overrides.
+`starter_catalog.py` reads new-chat rows (customer's `starters.json`, else the
+pack's `starters/`, else built in), entry by entry; no screen calls it yet.
 Ask `ui.technical_screens` AND administrator, never `ui.profile`, whether a person is shown them.
 
 `Paths.resolve_virtual_path(follow_symlinks=False)` confines paths lexically for
