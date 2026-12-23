@@ -249,24 +249,15 @@ error to `run_drained_write` to avoid a duplicate diagnostic. It still drains
 retired-pool cleanup outside the config locks and reports the fixed-detail 500.
 
 Custom-skill edit, delete and rollback hold the owning root's process mutex and
-`.custom.mutation.lock` sidecar across predecessor read, storage mutation and
-history append. Peer Gateway processes sharing that root must use this same
-critical section to preserve history ordering. Keep the sidecar distinct from
-the nested projection lock, retain it across requests, and acquire/release both
-off-loop inside the drained worker. Unrelated users retain independent locks;
-external filesystem writers do not participate in this history guarantee.
+its `.custom.mutation.lock` from the predecessor read to the history append:
+[details](../../../docs/gateway-guidance-details.md#skill-archives-and-skill-history).
 
 Plugin actions stamp `ActionContext.interaction=session` only from authenticated
 session provenance. Never accept it from payloads or propagate it to model tools;
 extensions use it to distinguish owner review from model/tool output.
 
-Skill archive upload copies (`_copy_uploaded_skill_archive`) report the original
-size-limit or read error when temporary cleanup or its warning log fails.
-Successful copies still return the uploaded bytes unchanged. The upload route's
-`finally` discards that archive through the same helper before closing the
-multipart form. Form close is suppressed, so a close, cleanup, or warning
-failure cannot turn a successful install into a 500, replace an install
-error, or skip the discard. Coverage: `tests/test_skill_archive_upload_cleanup.py`.
+A failed clean-up never changes the result of a skill archive upload:
+[details](../../../docs/gateway-guidance-details.md#skill-archives-and-skill-history).
 
 State updates synchronize titles into thread metadata only for the root checkpoint
 namespace. Nonroot writes preserve the conversation title, branch-title sequence
