@@ -101,12 +101,21 @@ def account_launch(task: ScheduledTaskRow, occurrence: ScheduledTaskRunRow, run_
     return True
 
 
-def is_trial(task: ScheduledTaskRow, occurrence: ScheduledTaskRunRow) -> bool:
-    """Whether a time leaves its task as it was: one started by hand, unless that used up a synth's only date."""
+def date_used_up(task: ScheduledTaskRow) -> bool:
+    """Whether a synth's one-time task had its time, by its date or by hand. Only a new date gives it another.
+
+    Its date is emptied for no other reason: whatever turns the task off
+    keeps one that is still to come. The schedule goes on naming a used one,
+    so nothing may compute the next date from that without asking here.
+    """
     from deerflow.persistence.scheduled_tasks.model import SYNTH_CONTEXT_MODE
 
-    used_up = task.context_mode == SYNTH_CONTEXT_MODE and task.schedule_type == "once" and task.next_run_at is None
-    return occurrence.trigger == "manual" and not used_up
+    return task.context_mode == SYNTH_CONTEXT_MODE and task.schedule_type == "once" and task.next_run_at is None
+
+
+def is_trial(task: ScheduledTaskRow, occurrence: ScheduledTaskRunRow) -> bool:
+    """Whether a time leaves its task as it was: one started by hand, unless that used up a synth's only date."""
+    return occurrence.trigger == "manual" and not date_used_up(task)
 
 
 def after_nothing_started(task: ScheduledTaskRow, *, now: datetime) -> tuple[str, datetime | None, str | None]:

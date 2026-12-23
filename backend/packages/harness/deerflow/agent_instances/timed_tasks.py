@@ -194,7 +194,9 @@ async def pass_on(session, instance_id: str, owner_id: str | None, *, now) -> No
         details.results_from = now
         task.user_id, task.updated_at = owner_id or nobody, now
         if task.status not in TERMINAL_TASK_STATUSES:
-            task.status, task.next_run_at, task.lease_owner, task.lease_expires_at = "paused", None, None, None
+            task.status, task.lease_owner, task.lease_expires_at = "paused", None, None
+            if task.schedule_type != "once":
+                task.next_run_at = None
             details.off_reason, details.off_at = NEW_OWNER if owner_id is not None else NO_OWNER, now
     await session.flush()
     await end_what_waits(session, [task.id for task in tasks], now=now, error="owner-changed")

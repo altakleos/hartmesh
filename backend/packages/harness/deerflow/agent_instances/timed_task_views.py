@@ -19,6 +19,7 @@ from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
+from deerflow.persistence.scheduled_task_runs.projection import date_used_up
 from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, SYNTH_CONTEXT_MODE, ScheduledTaskRow
 
 # States in which the task's owner has to do something before it goes on.
@@ -125,7 +126,7 @@ def _acts(task, synth, state) -> list[str]:
     acts = ["change", "withdraw"]
     if task.status in {"enabled", "running"}:
         acts.append("pause")
-    elif task.status == "paused":
+    elif task.status == "paused" and not date_used_up(task):
         acts.append("resume")
     if synth.status == "active" and state not in WAITS - {"review"} | {"working", "waiting"}:
         acts.append("run")

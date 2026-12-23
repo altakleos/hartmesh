@@ -17,7 +17,7 @@ from deerflow.persistence.scheduled_task_details.model import NEW_OWNER, NewTask
 from deerflow.persistence.scheduled_task_runs.finalization import FinalizationObserver, automatic_runs_used, end_condition_reached, finalize_occurrence, finish_task_at_end_condition, is_host_pause_marker, utc
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_task_runs.notices import WebNoticeObserver, changes_failure_mark, observe_web_notice, record_failure, record_pause
-from deerflow.persistence.scheduled_task_runs.projection import account_launch, can_project, keeps_pause, run_metadata_links_occurrence, run_metadata_matches_occurrence
+from deerflow.persistence.scheduled_task_runs.projection import account_launch, can_project, date_used_up, keeps_pause, run_metadata_links_occurrence, run_metadata_matches_occurrence
 from deerflow.persistence.scheduled_task_runs.retirement import EXECUTION_RETIREMENT_PENDING, holds_occurrence, retirement_pending
 from deerflow.persistence.scheduled_tasks.model import (
     ACTIVE_RUN_STATUSES,
@@ -954,7 +954,7 @@ class ScheduledTaskRepository:
         if task.status != "paused" or passed_on:
             return "changed_since"
         upcoming = compute_next_run_at(task.schedule_type, task.schedule_spec, task.timezone, now=now)
-        if upcoming is None:
+        if upcoming is None or date_used_up(task):
             return "time_passed"
         task.status = "enabled"
         task.next_run_at = upcoming

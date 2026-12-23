@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
@@ -23,10 +24,11 @@ from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, Agent
 from deerflow.persistence.scheduled_task_details.model import NewTaskDetails, ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_details.sql import first_answer, keep_act
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
+from deerflow.persistence.scheduled_task_runs.projection import date_used_up
 from deerflow.persistence.scheduled_tasks import ScheduledTaskQuotaExceeded, ScheduledTaskRepository
 from deerflow.persistence.scheduled_tasks.model import SYNTH_CONTEXT_MODE, TERMINAL_TASK_STATUSES, ScheduledTaskRow
 from deerflow.persistence.scheduled_tasks.sql import ACTIVE_TASK_STATUSES, _decided_by_the_person
-from deerflow.scheduler.schedules import synth_schedule_allowed
+from deerflow.scheduler.schedules import next_run_at, synth_schedule_allowed
 from deerflow.utils.file_io import await_drained
 
 NAME_MAX = 64
@@ -271,6 +273,9 @@ class TimedTasks:
         self._not_an_interval(times.get("schedule_type"))
         updates = await self.schedules.changed(existing, times, now=now)
         self._no_more_than_daily(updates.get("schedule_type", task.schedule_type), updates.get("schedule_spec", task.schedule_spec))
+        if date_used_up(task) and self._names_the_same_date(existing, existing | updates):
+            del updates["next_run_at"]
+            updates.pop("status", None)
         if updates.get("status") in ACTIVE_TASK_STATUSES and task.status not in ACTIVE_TASK_STATUSES:
             await self._within_limit(session, task.user_id)
         for key, value in updates.items():
@@ -278,6 +283,16 @@ class TimedTasks:
         if task.status == "paused" and task.schedule_type != "once":
             task.next_run_at = None
         return True
+
+    @staticmethod
+    def _names_the_same_date(before: dict, after: dict) -> bool:
+        """Whether two one-time schedules mean one moment, or one time of the clock in two zones."""
+
+        def moments(schedule):
+            moment = next_run_at("once", schedule["schedule_spec"], schedule["timezone"], now=datetime.min.replace(tzinfo=UTC))
+            return {moment, moment.astimezone(ZoneInfo(schedule["timezone"])).replace(tzinfo=None)}
+
+        return after["schedule_type"] == "once" and not moments(before).isdisjoint(moments(after))
 
     async def _tell_the_piece(self, session, actor, task, operation_id: str, words: dict) -> None:
         """Give the newest assignment the new words too, if it rests without a result.
@@ -318,6 +333,8 @@ class TimedTasks:
             if task.status == "enabled":
                 return
             updates = await self.schedules.resumed(self.tasks._row_to_dict(task), now=now)
+            if date_used_up(task):
+                raise Refusal("The task's only date is used up. Give it a new one to run it again.", reason="task-finished")
             await self._within_limit(session, task.user_id)
             for key, value in updates.items():
                 setattr(task, key, value)

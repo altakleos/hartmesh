@@ -7,9 +7,10 @@ else the task and an unknown one are the same.
 import asyncio
 import json
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -550,6 +551,92 @@ async def test_run_now_before_the_only_time_uses_it_up(company, act, paused):
     await company.poll(2)
     task = await company.task("once")
     assert (task.status, task.next_run_at, len(await company.made())) == ("completed", None, 1)
+
+
+USED = {
+    "resumed while it waits": ("pause", "run", "resume"),
+    "resumed while it works": ("run", "poll", "resume"),
+    "resumed after the result": ("run", "poll", "done", "resume"),
+    "another zone while it waits": ("run", "zone"),
+    "another zone while it works": ("run", "poll", "zone"),
+    "another zone after the result": ("run", "poll", "done", "zone"),
+    "another zone, as the form sends it": ("run", "poll", "done", "form"),
+    "the same moment written in another way": ("run", "poll", "done", "same"),
+    "paused while it waits and resumed": ("run", "pause", "resume"),
+    "the account was off meanwhile": ("run", "off and on"),
+    "resumed by a new owner": ("run", "poll", "done", "hand over", "resume"),
+}
+
+
+@pytest.mark.parametrize("way", USED)
+async def test_a_date_used_up_by_hand_never_comes_back(company, works, act, ask, way):
+    await tomorrow(company)
+    (due,) = [datetime.fromisoformat((await company.task("once")).schedule_spec["run_at"])]
+    owner = ALICE
+    for step in USED[way]:
+        if step == "poll":
+            await company.poll()
+        elif step == "done":
+            await works[0].report(**RESULT)
+            await works[0].end()
+            await company.poll()
+        elif step == "hand over":
+            await give_to(company, company.instance, "bob")
+            owner = BOB
+        elif step == "off and on":
+            now = datetime.now(UTC)
+            async with company.sf.begin() as session:
+                await hold_active_tasks(session, ["alice"], now=now)
+            assert (await company.task("once")).status == "paused"
+            assert await company.tasks.restore_held("once", user_id="alice", now=now) == "time_passed"
+        elif step == "zone":
+            assert (await act("change", "once", timezone="Europe/Paris")).status_code == 200
+            assert (await company.task("once")).timezone == "Europe/Paris"
+        elif step == "form":
+            # The clock shows the same time, which is another moment in the new zone.
+            moment = due.replace(tzinfo=ZoneInfo("America/New_York")).astimezone(UTC).isoformat()
+            assert (await act("change", "once", schedule_spec={"run_at": moment}, timezone="America/New_York")).status_code == 200
+        elif step == "same":
+            moment = due.astimezone(timezone(timedelta(hours=2))).isoformat()
+            assert (await act("change", "once", schedule_spec={"run_at": moment})).status_code == 200
+        else:
+            answered = await act(step, "once", by=owner)
+            if step == "resume" and answered.status_code != 200:
+                assert said(answered) == (409, "task-finished")
+        assert (await company.task("once")).next_run_at is None or step == "pause"
+    task = await company.task("once")
+    # What is offered never leads into a refusal, and there is a way on.
+    offered = (await ask("GET", f"{TASKS}/once", by=owner)).json()["acts"]
+    assert "resume" not in offered and {"change", "withdraw"} <= set(offered)
+
+    await company.write(ScheduledTaskRow, ScheduledTaskRow.next_run_at.is_not(None), next_run_at=datetime.now(UTC) - timedelta(minutes=1))
+    company.runs = MemoryRunStore()
+    company.start_gateway()
+    await company.poll(2)
+    assert len(await company.made()) == (0 if way.startswith("paused while") else 1)
+    if task.status == "paused" and "run" in offered:
+        assert (await act("run", "once", by=owner)).status_code == 200
+
+
+async def test_a_new_date_after_a_used_one_is_a_new_time(company, works, act):
+    await tomorrow(company)
+    await act("run", "once")
+    await company.poll()
+    await works[0].report(**RESULT)
+    await works[0].end()
+    await company.poll()
+    changed = (await act("change", "once", schedule_spec={"run_at": ahead(days=2)}, timezone="Europe/Paris")).json()
+    assert changed["status"] == "enabled" and datetime.fromisoformat(changed["next_run_at"]) > datetime.now(UTC) + timedelta(days=1)
+
+
+async def test_an_unused_date_comes_back_with_the_new_owners_resume(company, act):
+    await tomorrow(company)
+    due = (await company.task("once")).next_run_at
+    await give_to(company, company.instance, "bob")
+    await company.poll()
+    assert await company.history("once") == [] and (await company.task("once")).status == "paused"
+    resumed = (await act("resume", "once", by=BOB)).json()
+    assert (resumed["status"], (await company.task("once")).next_run_at) == ("enabled", due)
 
 
 @pytest.mark.parametrize("why", ["it could not start", "it waited too long"])
