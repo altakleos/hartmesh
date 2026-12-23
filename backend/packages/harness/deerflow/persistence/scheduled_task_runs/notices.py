@@ -16,8 +16,12 @@ from deerflow.utils.time import coerce_iso
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from deerflow.persistence.scheduled_task_details.model import ScheduledTaskPieceRow
     from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 
+# Every session of the installation carries the observer under this name: a time
+# also ends in transactions that know nothing of the repository.
+TIME_OBSERVER = "synth_time_observer"
 _HOST_INTERRUPTION_ERRORS = (RUN_ERROR_RESTARTED, RUN_ERROR_LEASE_LOST)
 WebNoticeObserver = Callable[["AsyncSession", "ScheduledTaskRow", ScheduledTaskRunRow | None, dict | None], Awaitable[None]]
 
@@ -31,6 +35,13 @@ async def observe_web_notice(
 ) -> None:
     if observer is not None and task is not None and task.web_notice is not previous:
         await observer(session, task, occurrence, previous)
+
+
+async def time_ended(session: AsyncSession, task: ScheduledTaskRow, time: ScheduledTaskRunRow, piece: ScheduledTaskPieceRow) -> None:
+    """Whoever ends a time of a synth's task calls this before the commit; ``set_time_observer`` says who listens."""
+    observer = session.info.get(TIME_OBSERVER)
+    if observer is not None:
+        await observer(session, task, time, piece)
 
 
 def changes_failure_mark():

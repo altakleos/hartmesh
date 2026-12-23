@@ -18,7 +18,7 @@ from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_details.model import Held, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.finalization import FinalizationObserver, end_condition_reached, finalize_occurrence, finish_task_at_end_condition, is_host_pause_marker
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
-from deerflow.persistence.scheduled_task_runs.notices import WebNoticeObserver, observe_web_notice, record_scheduled_run_failure
+from deerflow.persistence.scheduled_task_runs.notices import TIME_OBSERVER, WebNoticeObserver, observe_web_notice, record_scheduled_run_failure, time_ended
 from deerflow.persistence.scheduled_task_runs.projection import (
     account_launch,
     after_nothing_started,
@@ -216,7 +216,6 @@ class ScheduledTaskRunRepository:
         self._recovery_terminal_publisher = recovery_terminal_publisher
         self._finalization_observer: FinalizationObserver | None = None
         self._web_notice_observer: WebNoticeObserver | None = None
-        self._time_observer: TimeObserver | None = None
         # Occurrences whose startup repair failed, with the launch-claim
         # generation observed at the scan. Nothing later in a single-instance
         # poll revisits a ``running`` occurrence whose durable run is missing,
@@ -232,12 +231,11 @@ class ScheduledTaskRunRepository:
         self._web_notice_observer = callback
 
     def set_time_observer(self, callback: TimeObserver | None) -> None:
-        """``callback(session, task, time, piece)`` is told, before the commit, of each time of a synth's task that ends by itself without a result of its work."""
-        self._time_observer = callback
+        """``callback(session, task, time, piece)`` is told, before the commit, of each time of a synth's task that ends other than by a change to the task.
 
-    async def _tell(self, session: AsyncSession, task: ScheduledTaskRow, row: ScheduledTaskRunRow, piece: ScheduledTaskPieceRow) -> None:
-        if self._time_observer is not None:
-            await self._time_observer(session, task, row, piece)
+        All sessions made here from now on carry it, whoever they are for: see ``time_ended``.
+        """
+        self._sf.configure(info={**(self._sf.kw.get("info") or {}), TIME_OBSERVER: callback})
 
     @staticmethod
     def _row_to_dict(row: ScheduledTaskRunRow) -> dict[str, Any]:
@@ -447,7 +445,7 @@ class ScheduledTaskRunRepository:
                     await session.flush()
                     session.add(piece)
                     if held is not None:
-                        await self._tell(session, task, row, piece)
+                        await time_ended(session, task, row, piece)
                 await session.commit()
             except IntegrityError:
                 await session.rollback()
@@ -523,7 +521,7 @@ class ScheduledTaskRunRepository:
             await session.delete(row)
             row, piece = await session.get(ScheduledTaskRunRow, before.occurrence_id), before
         self._nothing_starts(task, row, piece, held, due_at=due_at, now=now)
-        await self._tell(session, task, row, piece)
+        await time_ended(session, task, row, piece)
         return row
 
     async def request_stop(self, task_run_id: str, *, task_id: str, run_id: str, user_id: str) -> bool:
@@ -1062,7 +1060,7 @@ class ScheduledTaskRunRepository:
             started = piece.work_id is not None and await session.scalar(attempt) is not None
             piece.outcome, piece.detail = "error" if started else outcome, detail
             piece.ended_at = piece.ended_at or row.finished_at
-            await self._tell(session, task, row, piece)
+            await time_ended(session, task, row, piece)
 
     async def fail_launching_run(
         self,

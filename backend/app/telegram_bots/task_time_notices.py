@@ -81,6 +81,8 @@ async def _enqueue(session, task, time, piece, *, config, outbox) -> None:
             return
         # Ten days with one open question are one message, also with a pause between them.
         about = (task.id, piece.outcome, piece.held_on or "")
+    elif piece.outcome == "stopped":
+        return  # by a person, who knows
     else:
         ran = select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.work_id == piece.work_id, AgentWorkAttemptRow.run_id.is_not(None)).limit(1)
         if piece.work_id is not None and await session.scalar(ran) is not None:
@@ -176,8 +178,9 @@ async def tells_of_pause(sessions, item) -> bool:
 def _why(found: _Time, write, locale: str) -> str:
     outcome, detail = found.piece.outcome, found.piece.detail or {}
     code = detail.get("code")
-    if outcome in {"synth_paused", "waited_too_long"}:
-        key = {"synth_paused": "task.why.paused_before", "waited_too_long": "task.why.waited"}[outcome]
+    if outcome in {"synth_paused", "paused", "waited_too_long"}:
+        # "paused": its start was lost, and then all synths were paused.
+        key = "task.why.waited" if outcome == "waited_too_long" else "task.why.paused_before"
     elif code == "source-missing":
         key = "task.why.file_gone"
     elif code == "run-never-started":

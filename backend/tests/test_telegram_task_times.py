@@ -12,11 +12,12 @@ from test_agent_instances import create
 from test_agent_instances import instances as instances
 from test_agent_work_records import work as work
 from test_scheduled_telegram_notices import connected_bot
+from test_synth_worker import CUTS, Killed
 from test_synth_worker import company as company
 from test_telegram_task_attempts import in_language, sent, timed
 from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_timed_piece_ends import works as works
-from test_timed_piece_skips import _asks, answer, status_of
+from test_timed_piece_skips import _asks, answer, restarted, status_of
 from test_work_attention_pages import work_pages as work_pages
 from test_work_execution import execution as execution
 
@@ -127,7 +128,7 @@ async def test_a_time_that_could_not_start_and_one_given_up_are_told(company, wo
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["another person's bot", "only questions", "Telegram is off", "run by hand"])
+@pytest.mark.parametrize("case", ["another person's bot", "only questions", "Telegram is off", "run by hand", "stopped before a run"])
 async def test_nobody_else_is_told_and_nothing_when_unwanted(company, works, telegram, case):
     await company.give()
     await company.poll()
@@ -140,16 +141,62 @@ async def test_nobody_else_is_told_and_nothing_when_unwanted(company, works, tel
         from deerflow.persistence.channel_runtime_configs.switches import set_switch
 
         await set_switch(company.sf, "telegram", False, "admin")
-    if case == "run by hand":
+    if case in {"run by hand", "stopped before a run"}:
+        trigger, status, outcome = ("manual", "skipped", "question") if case == "run by hand" else ("scheduled", "interrupted", "stopped")
         async with company.sf() as session:
-            row, piece = ScheduledTaskRunRow(id=operation(), task_id="weekly", thread_id="", scheduled_for=datetime.now(UTC), trigger="manual", status="skipped"), None
-            piece = ScheduledTaskPieceRow(occurrence_id=row.id, task_id="weekly", repeats=True, due_at=datetime.now(UTC), pressed_by="alice", outcome="question", held_on="q", skipped=1)
+            row = ScheduledTaskRunRow(id=operation(), task_id="weekly", thread_id="", scheduled_for=datetime.now(UTC), trigger=trigger, status=status)
+            piece = ScheduledTaskPieceRow(occurrence_id=row.id, task_id="weekly", repeats=True, due_at=datetime.now(UTC), pressed_by="alice", outcome=outcome, held_on="q", skipped=1)
             await task_time_observer(company.sf, telegram.config)(session, await session.get(ScheduledTaskRow, "weekly"), row, piece)
             await session.commit()
     else:
         await company.come_due()
         await company.poll()
     assert await queued(telegram) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("schedule", ["weekly", "once"])
+async def test_a_start_lost_before_the_storage_was_turned_off_is_told(company, works, telegram, schedule):
+    """Nobody makes the start again then, and its assignment says nothing of it."""
+    await (company.give() if schedule == "weekly" else company.once())
+    with company.monkeypatch.context() as patched:
+        CUTS["the attempt is written"](patched)
+        with pytest.raises(Killed):
+            await company.poll()
+    await company.settle("failed", contained_reason="run-never-started")
+    assert await queued(telegram) == []
+    await restarted(company, storage_on=False)
+    await company.poll(3)
+    ((time, piece),) = await company.history(schedule)
+    assert (time.status, time.error, piece.outcome) == ("failed", "provider_paused", "paused")
+    assert [row.payload["task_time"] for row in await queued(telegram)] == [time.id]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["succeeded", "failed"])
+async def test_a_time_whose_work_had_a_run_is_left_to_that_work(company, works, telegram, status):
+    await company.give()
+    await company.poll()
+    await company.settle(status)
+    await company.poll()
+    ((time, _piece),) = await company.history()
+    assert time.status in {"success", "failed"} and time.run_id is not None
+    assert await queued(telegram) == []
+
+
+@pytest.mark.asyncio
+async def test_a_time_that_waited_in_the_queue_is_told_when_the_pause_ends_it(company, works, telegram):
+    await company.give("first", instance=await create(company.service.agents, name="Reporter"))
+    await company.poll()
+    await company.once()
+    await company.poll()
+    assert [time.status for time, _piece in await company.history("once")] == ["queued"]
+    await status_of(company, "suspended")
+    await company.settle()
+    await company.poll(2)
+    ((time, piece),) = await company.history("once")
+    assert (time.status, piece.outcome) == ("failed", "synth_paused")
+    assert [row.payload["task_time"] for row in await queued(telegram)] == [time.id]
 
 
 # ── What is sent ──────────────────────────────────────────────────────────
@@ -213,6 +260,7 @@ async def test_the_message_reaches_the_owners_chat_with_a_way_to_the_question(wo
 
 FAILED = [
     ("synth_paused", None, "{name} was paused at its time.", "到执行时间时，{name} 处于暂停状态。"),
+    ("paused", None, "{name} was paused at its time.", "到执行时间时，{name} 处于暂停状态。"),
     ("waited_too_long", None, "The task waited too long to start. Try again later.", "任务等待启动的时间过长。请稍后重试。"),
     (
         "could_not_start",
@@ -271,12 +319,16 @@ async def test_what_changed_since_it_was_queued_is_not_sent(work_delivery, monke
 
 
 @pytest.mark.asyncio
-async def test_a_task_handed_over_in_the_last_moment_is_not_told_to_the_one_before(work_delivery, monkeypatch):
+@pytest.mark.parametrize(
+    ("outcome", "change", "goes_out"),
+    [("question", "handed over", False), ("could_not_start", "paused", False), ("synth_paused", "paused", True)],
+)
+async def test_a_change_in_the_last_moment_is_seen_before_it_is_sent(work_delivery, monkeypatch, outcome, change, goes_out):
     """The last look before Telegram's client asks the database once more."""
     from app.telegram_bots import notification_authority, task_time_notices
 
     e = work_delivery
-    await tell(e, monkeypatch, outcome="question")
+    await tell(e, monkeypatch, outcome=outcome, status="skipped" if outcome == "question" else "failed")
     whole, looks = task_time_notices.eligibility, []
 
     async def then_hand_over(*args):
@@ -289,14 +341,21 @@ async def test_a_task_handed_over_in_the_last_moment_is_not_told_to_the_one_befo
 
     async def last(*args, **kwargs):
         async with e.db.sessions.begin() as writer:
-            (await writer.get(ScheduledTaskRow, "task-1")).user_id = "somebody-else"
+            if change == "handed over":
+                (await writer.get(ScheduledTaskRow, "task-1")).user_id = "somebody-else"
+            else:
+                (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended"
         return await authorize(*args, **kwargs)
 
     monkeypatch.setattr(notification_authority, "authorize_notification", last)
     message_calls = lambda: [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]  # noqa: E731
+    if goes_out:
+        from test_telegram_bot_adapter import message
+
+        message(e.channel.bot.request, identity=901)
     assert await e.sender.tick() == 1
     await e.sender.drain()
-    assert looks and message_calls() == []
+    assert looks and len(message_calls()) == goes_out
 
 
 @pytest.mark.asyncio

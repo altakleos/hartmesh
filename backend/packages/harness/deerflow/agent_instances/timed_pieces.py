@@ -29,6 +29,7 @@ from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, Agent
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
+from deerflow.persistence.scheduled_task_runs.notices import time_ended
 from deerflow.persistence.scheduled_task_runs.projection import account_launch
 from deerflow.persistence.scheduled_task_runs.sql import ScheduledTaskRunRepository, _launch_lease_is_alive
 from deerflow.persistence.scheduled_tasks.model import TERMINAL_RUN_STATUSES, ScheduledTaskRow
@@ -351,6 +352,14 @@ class TimedPieces:
         attempt = await session.scalar(select(AgentWorkAttemptRow).where(_attempt_of(piece)))
         if time.status == "queued" and (attempt is None or not storage_off):
             return None
+        too_long = await cls._bring(session, task, time, piece, attempt, now=now, limit_seconds=limit_seconds, storage_off=storage_off)
+        if time.status in TERMINAL_RUN_STATUSES:
+            await time_ended(session, task, time, piece)
+        return too_long
+
+    @classmethod
+    async def _bring(cls, session: AsyncSession, task, time, piece, attempt, *, now: datetime, limit_seconds: int | None, storage_off: bool) -> str | None:
+        """Write into a time, which these locked rows are, what its attempt says of it."""
         time.lease_owner = time.lease_expires_at = None
         given_up = storage_off and attempt is not None and (attempt.run_id is None or attempt.status in UNRESOLVED)
         if (time.status == "launching") if attempt is None else (attempt.contained_reason == "run-never-started" and not given_up):
