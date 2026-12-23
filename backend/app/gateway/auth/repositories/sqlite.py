@@ -845,7 +845,7 @@ class SQLiteUserRepository(UserRepository):
             if written is not None:
                 before, subject = written
                 now = await account_rules.settle_role(session, user_id, says=says, by_claim=by_claim)
-                if listed is not None:
+                if people_page.ADMINISTRATORS_READY:
                     self._note_role_change(session, user_id, (oauth_issuer, subject) if oauth_issuer else None, before, now)
             await session.commit()
 
@@ -869,7 +869,7 @@ class SQLiteUserRepository(UserRepository):
 
     @staticmethod
     def _note_role_change(session: AsyncSession, account_id: str, identity: tuple[str, str] | None, before: str, now: str) -> None:
-        """Record that the operator's list or limit made somebody an administrator, or ended that."""
+        """Record that the claim, the operator's list or a limit made somebody an administrator, or ended that."""
         if (before == "admin") != (now == "admin"):
             act = account_acts.MADE_ADMINISTRATOR if now == "admin" else account_acts.NO_LONGER_ADMINISTRATOR
             account_acts.record(session, act, actor=account_acts.OPERATOR, account_id=account_id, identity=identity)

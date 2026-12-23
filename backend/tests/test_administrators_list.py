@@ -12,12 +12,12 @@ from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
 
 from app.gateway.auth import accounts, administrators, people_page
-from app.gateway.auth.account_acts import administrator
+from app.gateway.auth.account_acts import OPERATOR, administrator
 from app.gateway.auth.account_rules import SignInWays
 from app.gateway.auth.models import User
 from app.gateway.auth.oidc import OIDCIdentity
 from app.gateway.auth.user_provisioning import get_or_provision_oidc_user
-from deerflow.config.auth_config import OIDCProviderConfig
+from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER, OIDCProviderConfig
 
 pytestmark = pytest.mark.asyncio
 TONI, NEW, OTHER = "toni@example.com", "toni.new@example.com", "kim@example.com"
@@ -160,6 +160,28 @@ async def test_a_claim_overrules_what_was_pressed_here(installation, made, says)
     user = await _sign_in(installation, groups=["boss" if says == "admin" else "staff"], **CLAIM)
     assert user.system_role == says
     assert await _kept(installation, toni) == ((says, {"provider", "here"} if made else {"provider"}) if says == "admin" else (says, set()))
+
+
+@pytest.mark.parametrize("ready", [True, False], ids=["open", "closed"])
+async def test_what_a_claim_changed_is_recorded_once_as_the_operator_s(installation, monkeypatch, ready):
+    ana, toni = await _ana(installation), await _toni(installation)
+    await _change(installation, toni, ana, make=True)
+    monkeypatch.setattr(people_page, "ADMINISTRATORS_READY", ready)
+    for says in ("staff", "staff", "boss", "boss"):
+        await _sign_in(installation, groups=[says], **CLAIM)
+    by_the_claim = [(ENDED, "operator", None, ISSUER, "sub-toni"), (MADE, "operator", None, ISSUER, "sub-toni")] if ready else []
+    assert sorted(await _acts(installation), key=str) == sorted([(MADE, "administrator", ana, ISSUER, "sub-toni"), *by_the_claim], key=str)
+
+
+async def test_a_claim_leaves_the_last_administrator_the_role_and_who_gave_it(installation, caplog):
+    ana, toni = await _ana(installation), await _toni(installation)
+    await _change(installation, toni, ana, make=True)
+    await installation.users.disable_identity(LOCAL_ACCOUNT_ISSUER, ana, actor=OPERATOR)
+    before = await _acts(installation)
+    with caplog.at_level(logging.WARNING):
+        assert (await _sign_in(installation, groups=["staff"], **CLAIM)).system_role == "admin"
+    assert "it is the last administrator here" in caplog.text
+    assert await _kept(installation, toni) == ("admin", {"here"}) and await _acts(installation) == before
 
 
 @pytest.mark.parametrize("configured", [{"groups": ["boss"], **CLAIM}, {"admin_emails": [TONI]}], ids=["claim", "list"])
