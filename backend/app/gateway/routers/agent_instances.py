@@ -60,7 +60,7 @@ class InstanceRoute(APIRoute):
         return admitted
 
 
-router = APIRouter(prefix="/api/agent-instances", tags=["agent-instances"], route_class=InstanceRoute, dependencies=[Depends(storable_text)])
+router = APIRouter(prefix="/api/agent-instances", tags=["agent-instances"], route_class=InstanceRoute, dependencies=[Depends(storable_text("content", "summary", "category", "categoryExtension", "topics", "sourceError", "description"))])
 logger = logging.getLogger(__name__)
 
 

@@ -33,7 +33,7 @@ from deerflow.persistence.agents.file import FileAgentStore
 from deerflow.runtime.user_context import get_effective_user_id
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api", tags=["agents"], dependencies=[Depends(storable_text)])
+router = APIRouter(prefix="/api", tags=["agents"], dependencies=[Depends(storable_text("description", "soul", "content", "label"))])
 
 
 AGENT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9-]+$")

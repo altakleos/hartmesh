@@ -26,7 +26,7 @@ from deerflow.utils.thread_id import ThreadId
 from deerflow.utils.time import coerce_iso
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/projects", tags=["projects"], dependencies=[Depends(storable_text)])
+router = APIRouter(prefix="/api/projects", tags=["projects"], dependencies=[Depends(storable_text("name", "instructions", "presentation", "source_quote", "successor_text"))])
 
 ProjectStatus = Literal["active", "archived"]
 

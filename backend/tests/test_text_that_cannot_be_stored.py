@@ -7,6 +7,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import operation
+from fastapi.routing import APIRoute
 from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
@@ -31,7 +32,9 @@ def sent(body, bad):
 @pytest.fixture(autouse=True)
 def configured(tmp_path, monkeypatch):
     path = tmp_path / "config.yaml"
-    path.write_text("sandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\nagents_api:\n  enabled: true\n", encoding="utf-8")
+    path.write_text(
+        "sandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\nagents_api:\n  enabled: true\nmodels:\n  - {name: m, use: 'langchain_openai:ChatOpenAI', model: m, api_key: synthetic, base_url: http://127.0.0.1:9}\n", encoding="utf-8"
+    )
     monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", str(path))
     monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path))
     yield
@@ -44,7 +47,7 @@ async def synth(work, monkeypatch):
 
     monkeypatch.setattr(agent_instances, "get_agents_api_config", lambda: SimpleNamespace(enabled=True))
     service, instance, _sf = work
-    app = request_app(service.agents, permissions=("agents:read", "agents:write", "runs:create", "memory:read", "memory:write"))
+    app = request_app(service.agents, permissions=("agents:read", "agents:write", "runs:create", "memory:read", "memory:write", "threads:read", "threads:write"))
     app.include_router(agent_work.router)
     app.include_router(human_input.router)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url="http://test", headers={"content-type": "application/json"}) as client:
@@ -244,3 +247,317 @@ async def test_other_text_is_stored_as_it_was(person):
     assert (changed.status_code, changed.json()["instructions"]) == (200, text)
     assert (await browser.post(f"/api/projects/{ids['project']}/archive")).status_code == 200
     assert (await browser.request("PATCH", f"/api/projects/{ids['project']}", content="{", headers={"content-type": "application/json"})).status_code == 422
+
+
+# Every route that cleans text, with a body that names each field of it.
+NEW, NAME = "{new}", "{name}"
+SPACE = {"kind": "space_file", "space_id": "a" * 32, "path": "notes/one.md"}
+CRON = {"cron": "0 9 * * 1"}
+AGENT = {
+    "description": "Looks",
+    "display_name": "One",
+    "model": "m",
+    "tool_groups": ["web"],
+    "mcp_plugins": ["one"],
+    "skills": ["one"],
+    "allowed_subagents": ["general-purpose"],
+    "knowledge_scope": {"version": 1, "mode": "selected", "dataset_ids": ["one"]},
+    "work_policy": {"default_priority": "low", "responsibilities": [{"key": "one", "label": "One"}]},
+    "reasoning_effort": "low",
+    "soul": "Look",
+}
+HELPER = {"display_name": "One", "description": "Looks", "system_prompt": "Look", "tools": ["bash"], "disallowed_tools": ["task"], "skills": ["one"], "model": "inherit", "reasoning_effort": "low"}
+SUMMARY = {"summary": "Writes", "updatedAt": "2026-01-01T00:00:00Z"}
+FACT = {
+    "id": "one",
+    "content": "Likes tea",
+    "category": "preference",
+    "categoryExtension": "drink",
+    "topics": ["tea"],
+    "createdAt": "2026-01-01T00:00:00Z",
+    "updatedAt": "2026-01-01T00:00:00Z",
+    "consolidatedAt": "2026-01-01T00:00:00Z",
+    "consolidatedFrom": ["zero"],
+    "confidence": 0.9,
+    "source": "chat",
+    "sourceError": "none",
+    "status": "active",
+    "scope": {"kind": "user"},
+}
+MEMORY = {
+    "version": "1.0",
+    "lastUpdated": "2026-01-01T00:00:00Z",
+    "user": {"workContext": SUMMARY, "personalContext": SUMMARY, "topOfMind": SUMMARY},
+    "history": {"recentMonths": SUMMARY, "earlierContext": SUMMARY, "longTermBackground": SUMMARY},
+    "facts": [FACT],
+}
+TASK_FIELDS = {
+    "plain": {},
+    "for an assistant": {"assistant_id": "lead_agent"},
+    "mode": {"context_mode": "fresh_thread_per_run"},
+    "in a conversation": {"context_mode": "reuse_thread", "thread_id": THREAD},
+    "a goal": {"goal_objective": "Done"},
+    "a stop": {"stop_condition": "Done"},
+    "an end": {"end_at": "2099-01-01T00:00:00Z"},
+    "a group": {"notification_group_connection_id": "one"},
+}
+EVERY_PERSONAL = {
+    "conversation": ("POST", "/api/threads", {"thread_id": NEW, "assistant_id": "lead_agent", "metadata": {"note": "One"}}),
+    "conversation in a project": ("POST", "/api/threads", {"project_id": "{project}"}),
+    "branch": ("POST", "/api/threads/" + THREAD + "/branches", {"message_id": "one", "message_ids": ["one"], "title": "Branch"}),
+    "conversation change": ("PATCH", "/api/threads/" + THREAD, {"title": "One", "metadata": {"note": "One"}}),
+    "goal": ("PUT", "/api/threads/" + THREAD + "/goal", {"objective": "Done"}),
+    "preview": ("POST", "/api/scheduled-tasks/preview-cron", {"cron": "0 9 * * 1", "timezone": "UTC", "start_at": "2099-01-01T00:00:00Z"}),
+    "notice": ("POST", "/api/scheduled-tasks/{task}/notice/read", {"notice_id": "a" * 32}),
+    **{f"task {name}": ("POST", "/api/scheduled-tasks", TASK | fields) for name, fields in TASK_FIELDS.items()},
+    **{f"task change {name}": ("PATCH", "/api/scheduled-tasks/{task}", TASK | fields) for name, fields in TASK_FIELDS.items()},
+    "resume": ("POST", "/api/scheduled-tasks/{task}/resume", {"end_at": "2099-01-01T00:00:00Z"}),
+    "project": ("POST", "/api/projects", {"name": "One", "instructions": "Look", "presentation": {"color": "red"}}),
+    "project change": ("PATCH", "/api/projects/{own}", {"name": "Two", "instructions": "Look", "expected_instructions": "", "presentation": {"color": "red"}}),
+    "promotion": ("POST", "/api/projects/{project}/memory/one/promote", {"expected_instructions": "Look"}),
+    "rule": ("PUT", "/api/projects/{project}/memory/one/lifecycle", {"operation": "track", "effective_on": "2026-01-01"}),
+    "rule retired": (
+        "PUT",
+        "/api/projects/{project}/memory/one/lifecycle",
+        {"operation": "retire", "effective_on": "2026-01-01", "source_thread_id": THREAD, "source_message_seq": 1, "source_quote": "Old", "successor_fact_id": "two", "successor_text": "New"},
+    ),
+    "assistant": ("POST", "/api/agents", {"name": NAME, **AGENT}),
+    "assistant plain": ("POST", "/api/agents", {"name": NAME, "description": "Looks", "soul": "Look"}),
+    "assistant change": ("PUT", "/api/agents/kept", AGENT),
+    "assistant change plain": ("PUT", "/api/agents/kept", {"description": "Looks", "soul": "Look"}),
+    "package": ("POST", "/api/agents/import", {"format": "deerflow.custom-agent", "version": 1, "agent": {"name": NAME, **AGENT}}),
+    "profile": ("PUT", "/api/user-profile", {"content": "Likes tea"}),
+    "helper": ("POST", "/api/subagents", {"name": NAME, **HELPER}),
+    "helper change": ("PUT", "/api/subagents/kept", HELPER),
+    "token": ("POST", "/api/v1/auth/pats", {"name": "One", "scopes": ["threads:read"]}),
+    "fact": ("POST", "/api/memory/facts", {"content": NAME, "category": "preference"}),
+    "fact change": ("PATCH", "/api/memory/facts/{fact}", {"content": "Likes tea", "category": "preference"}),
+    "memory": ("POST", "/api/memory/import", MEMORY),
+    "feedback": ("PUT", "/api/threads/" + THREAD + "/runs/run-1/feedback", {"rating": 1, "comment": "Good"}),
+    "feedback added": ("POST", "/api/threads/" + THREAD + "/runs/run-1/feedback", {"rating": 1, "comment": "Good", "message_id": "one"}),
+}
+
+SYNTH_PATH = "/api/agent-instances/{instance}"
+REVISIONS = {"operation_id": NEW, "expected_revision": 1, "expected_assignment_revision": 1}
+ASSIGNMENT = {"objective": "Look", "success_criteria": "One", "priority": "low", "due_at": "2099-01-01T00:00:00Z"}
+ASKED = {"operation_id": NEW, "expected_request_revision": 1, "expected_assignment_revision": 1}
+EVERY_SYNTH = {
+    "sharing": ("POST", "/api/agent-instances/sharing", {"instance_ids": ["{instance}"], "add": ["bob"], "remove": ["carol"]}),
+    "owners": ("POST", "/api/agent-instances/company/owner", {"operation_id": NEW, "instance_ids": ["{instance}"], "owner_id": "bob"}),
+    "notices": ("POST", "/api/agent-instances/notices/seen", {"loaded_at": "2026-01-01T00:00:00Z"}),
+    "synth": ("POST", "/api/agent-instances", {"creation_id": NEW, "name": "Analyst", "sharing": "private", "brief": "Look", "settings": {"description": "Looks", "model": "m", "skills": ["one"]}}),
+    "synth plain": ("POST", "/api/agent-instances", {"creation_id": NEW, "name": "Analyst", "sharing": "private", "brief": "Look"}),
+    "synth name": ("PATCH", SYNTH_PATH, {"generation": 1, "name": "Two"}),
+    "synth conversation": ("POST", SYNTH_PATH + "/conversations", {"creation_id": NEW}),
+    "participant": ("POST", SYNTH_PATH + "/conversations/{thread}/participants", {"user_id": "bob"}),
+    "suspension": ("POST", SYNTH_PATH + "/lifecycle", {"operation_id": NEW, "generation": 1, "action": "suspend"}),
+    "adoption": ("POST", SYNTH_PATH + "/lifecycle", {"operation_id": NEW, "generation": 1, "action": "adopt", "brief": "Look", "settings": {"description": "Looks"}}),
+    "abandon": ("POST", SYNTH_PATH + "/lifecycle/abandon", {"operation_id": NEW, "generation": 1}),
+    "hand over": ("POST", SYNTH_PATH + "/owner", {"operation_id": NEW, "owner_id": "bob"}),
+    "synth memory": ("POST", SYNTH_PATH + "/memory/import", {"document": MEMORY}),
+    "synth fact": ("POST", SYNTH_PATH + "/memory/facts", {"content": NAME, "category": "preference"}),
+    "synth fact change": ("PATCH", SYNTH_PATH + "/memory/facts/{fact}", {"content": "Likes tea", "category": "preference"}),
+    "assignment": ("POST", SYNTH_PATH + "/work", {"operation_id": NEW, **ASSIGNMENT}),
+    "assignment responsibility": ("POST", SYNTH_PATH + "/work", {"operation_id": NEW, **ASSIGNMENT, "responsibility": "one"}),
+    "assignment sources": ("POST", SYNTH_PATH + "/work", {"operation_id": NEW, **ASSIGNMENT, "sources": [SPACE]}),
+    "work sources": ("POST", SYNTH_PATH + "/work/{work}/commands", {"action": "edit", **REVISIONS, "responsibility": "one", "sources": [SPACE]}),
+    "assignment plain": ("POST", SYNTH_PATH + "/work", {"operation_id": NEW, "objective": "Look", "success_criteria": "One"}),
+    "assignment with files": ("POST", SYNTH_PATH + "/work", {"operation_id": NEW, "objective": "Look", "success_criteria": "One", "conversation_files": {"thread_id": "one", "paths": ["mnt/user-data/outputs/one"]}}),
+    "work edit": ("POST", SYNTH_PATH + "/work/{work}/commands", {"action": "edit", **REVISIONS, **ASSIGNMENT}),
+    "work words": ("POST", SYNTH_PATH + "/work/{work}/commands", {"action": "edit", **REVISIONS, "objective": "Look"}),
+    "work note": ("POST", SYNTH_PATH + "/work/{work}/commands", {"action": "cancel", **REVISIONS, "note": "Done"}),
+    "work accept": ("POST", SYNTH_PATH + "/work/{work}/commands", {"action": "accept", **REVISIONS, "outcome_id": "a" * 32, "evidence_revision": 1, "basis": "outcome_statement"}),
+    "work answer": (
+        "POST",
+        SYNTH_PATH + "/work/{work}/commands",
+        {"action": "input", **REVISIONS, "request_basis": {"id": "a" * 32, "revision": 1, "request_revision": 1, "response_ids": ["a" * 32]}},
+    ),
+    "work blocker": ("POST", SYNTH_PATH + "/work/{work}/commands", {"action": "reconcile_mandate", **REVISIONS, "blocker_id": "a" * 32, "blocker_revision": 1, "note": "Done"}),
+    "work attempt": ("POST", SYNTH_PATH + "/work/{work}/commands", {"action": "reconcile_attempt", **REVISIONS, "attempt_id": "a" * 32, "containment_operation_id": "a" * 32, "note": "Done"}),
+    "activation": ("POST", SYNTH_PATH + "/work/{work}/activate", REVISIONS),
+    "question": ("POST", SYNTH_PATH + "/work/{work}/requests", ASK | {"operation_id": NEW, "choices": ["One"]}),
+    "question sources": ("POST", SYNTH_PATH + "/work/{work}/requests", ASK | {"operation_id": NEW, "sources": [SPACE]}),
+    "answer": ("POST", "/api/human-input/{request}/responses", ASKED | {"disposition": "supplied", "text": "One"}),
+    "answer sources": ("POST", "/api/human-input/{request}/responses", ASKED | {"disposition": "supplied", "text": "One", "sources": [SPACE]}),
+    "chosen": ("POST", "/api/human-input/{request}/responses", ASKED | {"disposition": "supplied", "choice": "One"}),
+    "withdrawal": ("POST", "/api/human-input/{request}/commands", {"operation_id": NEW, "expected_revision": 1, "expected_request_revision": 1, "action": "withdraw", "note": "Done", "response_ids": ["a" * 32]}),
+}
+
+
+def texts(value, path=()):
+    """Where each text of a body is."""
+    if isinstance(value, str):
+        yield path
+    elif isinstance(value, dict):
+        for name, part in value.items():
+            yield from texts(part, (*path, name))
+    elif isinstance(value, list):
+        for place, part in enumerate(value):
+            yield from texts(part, (*path, place))
+
+
+def filled(value, ids, spoiled, path=()):
+    """The body with its references filled in, and a NUL inside the text at ``spoiled``."""
+    if isinstance(value, dict):
+        return {name: filled(part, ids, spoiled, (*path, name)) for name, part in value.items()}
+    if isinstance(value, list):
+        return [filled(part, ids, spoiled, (*path, place)) for place, part in enumerate(value)]
+    if not isinstance(value, str):
+        return value
+    value = operation() if value == NEW else "n" + operation() if value == NAME else value.format(**ids) if "{" in value else value
+    return value[:1] + "\x00" + value[1:] if path == spoiled else value
+
+
+async def answers(client, make, cases):
+    """The status and the text of each answer: once as written, then with a NUL in one text after another."""
+    told = {}
+    for case, (method, path, body) in cases.items():
+        for spoiled in [None, *texts(body)]:
+            ids = await make(path + str(body))
+            answered = await client.request(method, path.format(**ids), json=filled(body, ids, spoiled))
+            told[case, "" if spoiled is None else ".".join(map(str, spoiled))] = (answered.status_code, answered.text)
+    return told
+
+
+@pytest_asyncio.fixture
+async def every_personal(person, installation, monkeypatch):
+    # One task for every text of every task body.
+    installation.app.state.scheduled_task_repo.max_active_tasks_per_user = 1000
+    browser, ids = person
+    fact = (await browser.post("/api/memory/facts", json={"content": "Kept"})).json()["facts"][-1]["id"]
+    made = [await browser.post("/api/agents", json={"name": "kept", "soul": "Look"}), await browser.post("/api/subagents", json={"name": "kept", "description": "Looks", "system_prompt": "Look"})]
+    assert [answered.status_code for answered in made] == [201, 201], [answered.text for answered in made]
+
+    async def make(uses):
+        own = (await browser.post("/api/projects", json={"name": "Own"})).json()["id"] if "{own}" in uses else None
+        return ids | {"fact": fact, "own": own}
+
+    return browser, make
+
+
+@pytest_asyncio.fixture
+async def every_synth(synth, work, instances, tmp_path, monkeypatch):
+    from test_agent_instance_memory import backend, setup_memory
+
+    from app.gateway.routers import agent_instances
+
+    client, _base, record = synth
+    service, instance, _sf = work
+    service.agents.memory_service = (await setup_memory(instances))[-1]
+    base = backend(tmp_path)
+    monkeypatch.setattr(agent_instances, "_get_host_memory_manager", lambda: base)
+
+    async def make(uses):
+        ids = {"instance": instance.id, "work": record["id"], "thread": THREAD, "fact": "one", "request": "a" * 32}
+        if "{fact}" in uses:
+            made = await client.post(f"/api/agent-instances/{instance.id}/memory/facts", json={"content": "Kept"})
+            assert made.status_code < 300, made.text
+            ids["fact"] = made.json()["fact_id"]
+        if "{work}" in uses or "{request}" in uses:
+            own = await delegate(service, instance)
+            ids["work"] = own["id"]
+            if "{request}" in uses:
+                asked = await client.post(f"/api/agent-instances/{instance.id}/work/{own['id']}/requests", json=ASK | {"operation_id": operation(), "choices": ["One"]})
+                ids["request"] = asked.json()["id"]
+        return ids
+
+    return client, make
+
+
+# What the release before the clean-up answered to a NUL in a text that its own rules refused.
+# A route that cleans such a text would act on another one than was sent.
+REFUSED = {
+    "conversation": {"thread_id": 422, "assistant_id": 422},
+    "conversation in a project": {"project_id": 404},
+    "preview": {"cron": 422, "timezone": 422, "start_at": 422},
+    "notice": {"notice_id": 422},
+    "task plain": {"schedule_type": 422, "schedule_spec.cron": 422, "timezone": 422},
+    "task for an assistant": {"schedule_type": 422, "schedule_spec.cron": 422, "timezone": 422, "assistant_id": 422},
+    "task mode": {"schedule_type": 422, "schedule_spec.cron": 422, "timezone": 422, "context_mode": 422},
+    "task in a conversation": {"schedule_type": 422, "schedule_spec.cron": 422, "timezone": 422, "context_mode": 422, "thread_id": 422},
+    "task a goal": {"schedule_type": 422, "schedule_spec.cron": 422, "timezone": 422},
+    "task a stop": {"schedule_type": 422, "schedule_spec.cron": 422, "timezone": 422},
+    "task an end": {"schedule_type": 422, "schedule_spec.cron": 422, "timezone": 422, "end_at": 422},
+    "task change plain": {"schedule_type": 422, "schedule_spec.cron": 422, "timezone": 422},
+    "task change for an assistant": {"schedule_type": 422, "schedule_spec.cron": 422, "timezone": 422, "assistant_id": 422},
+    "task change mode": {"schedule_type": 422, "schedule_spec.cron": 422, "timezone": 422, "context_mode": 422},
+    "task change in a conversation": {"schedule_type": 422, "schedule_spec.cron": 422, "timezone": 422, "context_mode": 422, "thread_id": 422},
+    "task change a stop": {"schedule_type": 422, "schedule_spec.cron": 422, "timezone": 422},
+    "task change an end": {"schedule_type": 422, "schedule_spec.cron": 422, "timezone": 422, "end_at": 422},
+    "resume": {"end_at": 422},
+    "rule": {"operation": 422, "effective_on": 422},
+    "assistant": {"name": 422, "display_name": 422, "model": 422, "knowledge_scope.mode": 422, "work_policy.default_priority": 422, "reasoning_effort": 422},
+    "assistant plain": {"name": 422},
+    "assistant change": {"display_name": 422, "model": 422, "knowledge_scope.mode": 422, "work_policy.default_priority": 422, "reasoning_effort": 422},
+    "package": {"format": 422, "agent.name": 422, "agent.display_name": 422, "agent.model": 422, "agent.knowledge_scope.mode": 422, "agent.work_policy.default_priority": 422, "agent.reasoning_effort": 422},
+    "helper": {"name": 422, "model": 422},
+    "helper change": {"model": 422},
+    "token": {"scopes.0": 400},
+    "memory": {"facts.0.id": 400, "facts.0.status": 400},
+    "notices": {"loaded_at": 422},
+    "synth": {"creation_id": 422, "name": 400, "sharing": 422, "brief": 422, "settings.skills.0": 409},
+    "synth plain": {"creation_id": 422, "name": 400, "sharing": 422, "brief": 422},
+    "synth name": {"name": 400},
+    "synth conversation": {"creation_id": 422},
+    "participant": {"user_id": 422},
+    "synth memory": {"document.facts.0.id": 400, "document.facts.0.status": 400},
+    "assignment": {"operation_id": 422, "priority": 422, "due_at": 422},
+    "assignment responsibility": {"operation_id": 422, "priority": 422, "due_at": 422},
+    "assignment sources": {"operation_id": 422, "priority": 422, "due_at": 422, "sources.0.kind": 422, "sources.0.space_id": 422, "sources.0.path": 422},
+    "work sources": {"action": 422, "operation_id": 422, "sources.0.kind": 422, "sources.0.space_id": 422, "sources.0.path": 422},
+    "assignment plain": {"operation_id": 422},
+    "assignment with files": {"operation_id": 422, "conversation_files.thread_id": 422, "conversation_files.paths.0": 422},
+    "work edit": {"action": 422, "operation_id": 422, "priority": 422, "due_at": 422},
+    "work words": {"action": 422, "operation_id": 422},
+    "work note": {"action": 422, "operation_id": 422},
+    "work attempt": {"action": 422, "operation_id": 422, "attempt_id": 422, "containment_operation_id": 422},
+    "activation": {"operation_id": 422},
+    "question": {"purpose": 422, "operation_id": 422},
+    "question sources": {"purpose": 422, "operation_id": 422, "sources.0.kind": 422, "sources.0.space_id": 422, "sources.0.path": 422},
+    "answer": {"operation_id": 422, "disposition": 422},
+    "answer sources": {"operation_id": 422, "disposition": 422, "sources.0.kind": 422, "sources.0.space_id": 422, "sources.0.path": 422},
+    "chosen": {"operation_id": 422, "disposition": 422},
+    "withdrawal": {"operation_id": 422, "action": 422, "response_ids.0": 422},
+    "sharing": {"instance_ids.0": 422},
+    "owners": {"operation_id": 422, "instance_ids.0": 422, "owner_id": 422},
+    "suspension": {"operation_id": 422, "action": 422},
+    "adoption": {"operation_id": 422, "action": 422, "brief": 422},
+    "abandon": {"operation_id": 422},
+    "hand over": {"operation_id": 422},
+}
+
+
+async def still_refused(client, make, cases, refused=REFUSED):
+    told = await answers(client, make, cases)
+    expected = {(case, field): status for case in cases for field, status in refused.get(case, {}).items()}
+    assert {key: told[key][0] for key in expected} == expected
+
+
+async def test_a_text_that_was_refused_is_still_refused(every_personal, installation):
+    # PostgreSQL cannot look a project up by such an ID, and the release failed there too.
+    failed = {"conversation in a project": {"project_id": 500}} if installation.sf.kw["bind"].dialect.name == "postgresql" else {}
+    await still_refused(*every_personal, EVERY_PERSONAL, REFUSED | failed)
+
+
+async def test_a_synths_text_that_was_refused_is_still_refused(every_synth):
+    # These change who may do what, so they come after the others.
+    last = ["sharing", "owners", "suspension", "adoption", "abandon", "hand over"]
+    cases = {name: case for name, case in EVERY_SYNTH.items() if name not in last} | {name: EVERY_SYNTH[name] for name in last}
+    await still_refused(*every_synth, cases)
+
+
+def routes(of):
+    for route in of:
+        if isinstance(route, APIRoute):
+            yield route
+        elif hasattr(route, "original_router"):
+            yield from routes(route.original_router.routes)
+
+
+async def test_the_table_has_every_route_that_cleans_text(installation):
+    sent = [(method, path.replace("{", "").replace("}", "")) for method, path, _body in (EVERY_PERSONAL | EVERY_SYNTH).values()]
+    cleaning = [route for route in routes(installation.app.routes) if any(hasattr(part.call, "free_fields") for part in route.dependant.dependencies)]
+    assert cleaning
+    missing = [(route.path, route.methods) for route in cleaning if route.body_field and not any(method in route.methods and route.path_regex.match(path) for method, path in sent)]
+    # Their bodies have no text.
+    assert [path.rsplit("/", 1)[-1] for path, _methods in missing] == ["leave", "read", "memory"]

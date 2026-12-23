@@ -15,7 +15,7 @@ from deerflow.agent_instances.work_contract import DelegateWork, WorkCommand
 from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.utils.file_io import run_file_io
 
-router = APIRouter(prefix="/api/agent-instances", tags=["agent-work"], route_class=InstanceRoute, dependencies=[Depends(storable_text)])
+router = APIRouter(prefix="/api/agent-instances", tags=["agent-work"], route_class=InstanceRoute, dependencies=[Depends(storable_text("objective", "success_criteria", "note"))])
 
 
 async def _work_capacity(agents, actor):

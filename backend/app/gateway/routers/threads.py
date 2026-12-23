@@ -1131,7 +1131,7 @@ def _existing_thread_response(thread_id: str, record: dict, *, agent_instance: d
     )
 
 
-@router.post("", response_model=ThreadResponse, dependencies=[Depends(storable_text)])
+@router.post("", response_model=ThreadResponse, dependencies=[Depends(storable_text("title", "metadata", "objective"))])
 @require_permission("threads", "write")
 async def create_thread(body: ThreadCreateRequest, request: Request) -> ThreadResponse:
     """Create a new thread.
@@ -1285,7 +1285,7 @@ async def _get_or_create_thread_record(
         raise HTTPException(status_code=500, detail="Failed to create thread")
 
 
-@router.post("/{thread_id}/branches", response_model=ThreadBranchResponse, dependencies=[Depends(storable_text)])
+@router.post("/{thread_id}/branches", response_model=ThreadBranchResponse, dependencies=[Depends(storable_text("title", "metadata", "objective"))])
 @require_permission("threads", "write", owner_check=True, require_existing=True)
 async def branch_thread(thread_id: ThreadId, body: ThreadBranchRequest, request: Request) -> ThreadBranchResponse:
     """Create a new main-thread branch from a completed assistant turn."""
@@ -1764,7 +1764,7 @@ async def mark_thread_read(thread_id: ThreadId, request: Request) -> ThreadReadR
     return ThreadReadResponse(unread=False, read_version=await repo.read_version(user_id=user_id))
 
 
-@router.patch("/{thread_id}", response_model=ThreadResponse, dependencies=[Depends(storable_text)])
+@router.patch("/{thread_id}", response_model=ThreadResponse, dependencies=[Depends(storable_text("title", "metadata", "objective"))])
 @require_permission("threads", "write", owner_check=True, require_existing=True)
 async def patch_thread(thread_id: ThreadId, body: ThreadPatchRequest, request: Request) -> ThreadResponse:
     """Rename a thread and merge its metadata."""
@@ -1937,7 +1937,7 @@ async def get_thread_goal(thread_id: ThreadId, request: Request) -> ThreadGoalRe
     return ThreadGoalResponse(goal=goal)
 
 
-@router.put("/{thread_id}/goal", response_model=ThreadGoalResponse, dependencies=[Depends(storable_text)])
+@router.put("/{thread_id}/goal", response_model=ThreadGoalResponse, dependencies=[Depends(storable_text("title", "metadata", "objective"))])
 @require_permission("threads", "write", owner_check=True)
 async def set_thread_goal(thread_id: ThreadId, body: ThreadGoalRequest, request: Request) -> ThreadGoalResponse:
     """Set or replace the active goal for a thread.

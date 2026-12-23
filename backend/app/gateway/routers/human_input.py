@@ -14,7 +14,7 @@ from deerflow.agent_instances.human_input_contract import CreateRequest, Request
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import Revision, StrictModel
 
-router = APIRouter(prefix="/api", tags=["human-input"], route_class=InstanceRoute, dependencies=[Depends(storable_text)])
+router = APIRouter(prefix="/api", tags=["human-input"], route_class=InstanceRoute, dependencies=[Depends(storable_text("question", "reason", "expected_response", "choices", "text", "choice", "note"))])
 
 
 async def service(request):

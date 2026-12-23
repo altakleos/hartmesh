@@ -844,7 +844,7 @@ def _pat_summary(record: dict) -> PATSummaryResponse:
     )
 
 
-@router.post("/pats", status_code=status.HTTP_201_CREATED, response_model=PATCreatedResponse, dependencies=[Depends(require_session_source), Depends(storable_text)])
+@router.post("/pats", status_code=status.HTTP_201_CREATED, response_model=PATCreatedResponse, dependencies=[Depends(require_session_source), Depends(storable_text("name"))])
 async def create_pat(request: Request, body: PATCreateRequest):
     """Create a personal access token for the session user.
 

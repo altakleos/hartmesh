@@ -43,7 +43,7 @@ from deerflow.utils.thread_id import ThreadId
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api", tags=["scheduled-tasks"], dependencies=[Depends(storable_text)])
+router = APIRouter(prefix="/api", tags=["scheduled-tasks"], dependencies=[Depends(storable_text("title", "prompt", "goal_objective", "stop_condition", "note"))])
 
 _DEFAULT_ASSISTANT_ID = "lead_agent"
 

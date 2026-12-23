@@ -19,7 +19,7 @@ from deerflow.config.paths import make_safe_user_id
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.utils.host_paths import windows_incompatible_segment
 
-router = APIRouter(prefix="/api", tags=["memory"], dependencies=[Depends(storable_text)])
+router = APIRouter(prefix="/api", tags=["memory"], dependencies=[Depends(storable_text("content", "summary", "category", "categoryExtension", "topics", "sourceError"))])
 
 
 def _resolve_memory_user_id(request: Request) -> str:

@@ -23,7 +23,7 @@ from deerflow.persistence.managed_subagents.base import (
 )
 from deerflow.subagents.builtins import BUILTIN_SUBAGENTS
 
-router = APIRouter(prefix="/api/subagents", tags=["subagents"], dependencies=[Depends(storable_text)])
+router = APIRouter(prefix="/api/subagents", tags=["subagents"], dependencies=[Depends(storable_text("display_name", "description", "system_prompt"))])
 _ADMIN_REQUIRED_DETAIL = "Admin privileges are required to manage subagents."
 
 

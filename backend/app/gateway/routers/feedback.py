@@ -19,7 +19,7 @@ from deerflow.persistence.feedback import FeedbackAlreadyExistsError
 from deerflow.utils.thread_id import ThreadId
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/threads", tags=["feedback"], dependencies=[Depends(storable_text)])
+router = APIRouter(prefix="/api/threads", tags=["feedback"], dependencies=[Depends(storable_text("comment"))])
 
 
 # ---------------------------------------------------------------------------
