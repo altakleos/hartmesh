@@ -27,7 +27,7 @@ export type ActProblem = {
 /** What the list says above itself, once its row is gone. */
 export type Told = {
   act: "delete" | "let_in";
-  person: Pick<Account, "name" | "email">;
+  person: Pick<Account, "id" | "name" | "email">;
   /** Nobody had ever used the account. */
   unused: boolean;
 };
@@ -46,6 +46,17 @@ const toldOf = (act: Act, person: Account | Deleted): Told | null =>
         unused: "delete_loses" in person && person.delete_loses === "nothing",
       }
     : null;
+
+/**
+ * Whether the list agrees: a row that is still there will go, and somebody let
+ * in can have been deleted once more, with another id.
+ */
+const holds = ({ act, person }: Told, { people, deleted }: Accounts) =>
+  act === "delete"
+    ? !people.some(({ id }) => id === person.id)
+    : !deleted.some(
+        ({ id, email }) => id === person.id || email === person.email,
+      );
 
 /** The accounts of this installation, and the acts on them. */
 export function useAccounts() {
@@ -86,7 +97,8 @@ export function useAccounts() {
           open.current = null;
           setProblem(null);
           // Late, and done all the same.
-          if (accounts.act?.done && !now) setTold(sent.tells);
+          if (accounts.act?.done && sent.tells && holds(sent.tells, accounts))
+            setTold(sent.tells);
         }
         return accounts;
       } catch (error) {
@@ -176,7 +188,7 @@ export function useAccounts() {
     barred,
     busy,
     problem,
-    told,
+    told: told && query.data && holds(told, query.data) ? told : null,
     /** Before something else is looked at. */
     forget: () => {
       setProblem(null);

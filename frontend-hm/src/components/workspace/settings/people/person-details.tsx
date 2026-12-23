@@ -34,7 +34,7 @@ import {
 import { TIGHT, usePeopleCopy } from "./copy";
 
 /** What is known about somebody, one sentence for each fact. */
-function useFacts(person: Account) {
+function useFacts(person: Account, seats: boolean) {
   const { copy, locale, who } = usePeopleCopy();
   const { last_change: change, last_sign_in_at: signIn, came, synths } = person;
   const { facts } = copy;
@@ -45,7 +45,7 @@ function useFacts(person: Account) {
   if (person.state === "off") {
     if (change?.act === "turned_off")
       lines.push(facts.turnedOff(who(change.by), day(change.at)));
-    lines.push(facts.kept);
+    lines.push(facts.kept(seats));
   }
   if (signIn) lines.push(facts.lastSignIn(momentText(signIn, locale)));
   if (synths && (synths.shared || synths.private))
@@ -129,7 +129,7 @@ export function PersonDetails({
   accounts: Accounts;
   acts: Pick<
     ReturnType<typeof useAccounts>,
-    "busy" | "problem" | "forget" | "carry"
+    "busy" | "problem" | "forget" | "carry" | "isError" | "isFetching"
   >;
   opener: RefObject<HTMLElement | null>;
   close: () => void;
@@ -137,7 +137,7 @@ export function PersonDetails({
 }) {
   const { copy, t, provider } = usePeopleCopy();
   const router = useRouter();
-  const facts = useFacts(person);
+  const facts = useFacts(person, !!accounts.seats);
   const title = useRef<HTMLHeadingElement>(null);
   const asker = useRef<HTMLButtonElement>(null);
   // Once the act is done, the button that asked is gone.
@@ -182,6 +182,11 @@ export function PersonDetails({
       return "";
     if (problem.kind === "unsaved") return copy.refused.unsaved;
     if (problem.kind === "unread") return copy.failed;
+    // An account that is gone: only the list can say what became of it.
+    if (problem.kind === "not_found" && act === "delete") {
+      if (acts.isError) return copy.failed;
+      if (acts.isFetching) return "";
+    }
     return problem.kind === "last_administrator" && act !== "delete"
       ? copy.refused.lastAdministrator(full)
       : refused;
@@ -358,7 +363,7 @@ export function PersonDetails({
             onConfirm={() => void carry("turn_off")}
           >
             <p>{copy.off.signedOut(name)}</p>
-            <p>{copy.off.kept}</p>
+            <p>{copy.off.kept(!!seats)}</p>
             {shared > 0 && <p>{copy.off.synths(name, shared)}</p>}
             {person.sign_in === "company" && (
               <p>
@@ -390,7 +395,7 @@ export function PersonDetails({
             ) : (
               <>
                 <p>
-                  {copy.delete.goes(name)}
+                  {copy.delete.goes(name, !!seats)}
                   <strong>{copy.delete.forGood}</strong>
                 </p>
                 <p>{copy.delete.stays(name)}</p>

@@ -4,6 +4,10 @@ const s = (n: number) => (n === 1 ? "" : "s");
 const all = (m: number, verb: string) =>
   m === 1 ? `The only seat is ${verb}` : `All ${m} seats are ${verb}`;
 
+/** Seats are spoken of only where they are counted. */
+const staysTaken = (seats: boolean) =>
+  seats ? ", and the seat stays taken" : "";
+
 export const peopleEn = {
   seats: (n: number, m: number) => `${n} of ${m} seat${s(m)} in use`,
   people: (n: number) => (n === 1 ? "1 person" : `${n} people`),
@@ -53,7 +57,7 @@ export const peopleEn = {
     turnedOff: (who: string, date: string) => `Turned off by ${who}, ${date}.`,
     turnedOn: (who: string, date: string) =>
       `Turned on again by ${who}, ${date}.`,
-    kept: "Everything is kept, and the seat stays taken.",
+    kept: (seats: boolean) => `Everything is kept${staysTaken(seats)}.`,
     stillFull: (m: number) => `${all(m, "still in use")}.`,
     byProvider: (provider: string) =>
       `Administrator, set by ${provider}. Only ${provider} can change that.`,
@@ -88,7 +92,8 @@ export const peopleEn = {
     title: (full: string) => `Turn off the account of ${full}?`,
     signedOut: (name: string) =>
       `${name} is signed out and can't sign in. Work running for ${name} stops.`,
-    kept: "Everything is kept, and the seat stays taken. You can turn it on again at any time.",
+    kept: (seats: boolean) =>
+      `Everything is kept${staysTaken(seats)}. You can turn it on again at any time.`,
     synths: (name: string, n: number) =>
       n === 1
         ? `${name} owns 1 shared synth. It needs a new owner afterwards.`
@@ -103,8 +108,8 @@ export const peopleEn = {
   delete: {
     button: "Delete account",
     title: (full: string) => `Delete the account of ${full}?`,
-    goes: (name: string) =>
-      `This frees the seat and deletes ${name}'s files, chats, private synths and connections. `,
+    goes: (name: string, seats: boolean) =>
+      `This ${seats ? "frees the seat and " : ""}deletes ${name}'s files, chats, private synths and connections. `,
     forGood: "It can't be undone.",
     stays: (name: string) =>
       `Shared synths, conversations other people are still in, and files ${name} shared with everyone, stay.`,
@@ -112,8 +117,8 @@ export const peopleEn = {
     unused: (name: string) => `${name} never signed in, so nothing is lost.`,
     unusedCompany: (name: string) =>
       `${name} has not signed in yet, so nothing is lost. After that, ${name} can't sign in.`,
-    done: (full: string) =>
-      `The account and files of ${full} are deleted. The seat is free.`,
+    done: (full: string, free: boolean) =>
+      `The account and files of ${full} are deleted.${free ? " The seat is free." : ""}`,
     doneUnused: (full: string) => `The account of ${full} is deleted.`,
   },
   deleted: {
@@ -124,8 +129,8 @@ export const peopleEn = {
     button: "Let in again",
     spoken: (full: string) => `Let ${full} in again`,
     title: (full: string) => `Let ${full} in again?`,
-    explains: (name: string) =>
-      `${name} can then sign in with the company account, and starts with an empty account. It takes one seat.`,
+    explains: (name: string, seats: boolean) =>
+      `${name} can then sign in with the company account, and starts with an empty account.${seats ? " It takes one seat." : ""}`,
     done: (full: string) => `${full} can sign in again.`,
     taken: (address: string) => `${address} belongs to another account now.`,
   },

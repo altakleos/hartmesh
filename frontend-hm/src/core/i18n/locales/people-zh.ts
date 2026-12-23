@@ -6,6 +6,8 @@ const spaced = (who: string) =>
 
 const all = (m: number) => (m === 1 ? "唯一的席位" : `全部 ${m} 个席位`);
 
+const staysTaken = (seats: boolean) => (seats ? "，席位仍被占用" : "");
+
 export const peopleZh: PeopleCopy = {
   seats: (n, m) => `已使用 ${n} 个席位，共 ${m} 个`,
   people: (n) => `${n} 人`,
@@ -52,7 +54,7 @@ export const peopleZh: PeopleCopy = {
     letIn: (who, date) => `由${spaced(who)}于 ${date} 重新允许登录。`,
     turnedOff: (who, date) => `由${spaced(who)}于 ${date} 停用。`,
     turnedOn: (who, date) => `由${spaced(who)}于 ${date} 重新启用。`,
-    kept: "所有内容都会保留，席位仍被占用。",
+    kept: (seats) => `所有内容都会保留${staysTaken(seats)}。`,
     stillFull: (m) => `${all(m)}仍在使用中。`,
     byProvider: (provider) =>
       `管理员，由 ${provider} 设定。只有 ${provider} 可以更改。`,
@@ -79,7 +81,8 @@ export const peopleZh: PeopleCopy = {
     title: (full) => `停用 ${full} 的账号？`,
     signedOut: (name) =>
       `${name} 会被退出登录，且无法再登录。为 ${name} 运行的工作会停止。`,
-    kept: "所有内容都会保留，席位仍被占用。你可以随时重新启用。",
+    kept: (seats) =>
+      `所有内容都会保留${staysTaken(seats)}。你可以随时重新启用。`,
     synths: (name, n) =>
       `${name} 拥有 ${n} 个共享 Synth，之后需要为它们指定新的所有者。`,
     closeAt: (name, signIn) =>
@@ -91,8 +94,8 @@ export const peopleZh: PeopleCopy = {
   delete: {
     button: "删除账号",
     title: (full) => `删除 ${full} 的账号？`,
-    goes: (name) =>
-      `这会释放席位，并删除 ${name} 的文件、对话、私有 Synth 和连接。`,
+    goes: (name, seats) =>
+      `这会${seats ? "释放席位，并" : ""}删除 ${name} 的文件、对话、私有 Synth 和连接。`,
     forGood: "此操作无法撤销。",
     stays: (name) =>
       `共享 Synth、仍有其他人参与的对话，以及 ${name} 与所有人共享的文件会保留。`,
@@ -100,7 +103,8 @@ export const peopleZh: PeopleCopy = {
     unused: (name) => `${name} 从未登录，因此不会丢失任何内容。`,
     unusedCompany: (name) =>
       `${name} 尚未登录，因此不会丢失任何内容。删除后，${name} 将无法登录。`,
-    done: (full) => `${full} 的账号和文件已删除，席位已释放。`,
+    done: (full, free) =>
+      `${full} 的账号和文件已删除${free ? "，席位已释放" : ""}。`,
     doneUnused: (full) => `${full} 的账号已删除。`,
   },
   deleted: {
@@ -111,8 +115,8 @@ export const peopleZh: PeopleCopy = {
     button: "重新允许登录",
     spoken: (full) => `重新允许 ${full} 登录`,
     title: (full) => `重新允许 ${full} 登录？`,
-    explains: (name) =>
-      `之后 ${name} 可以使用公司账号登录，并从一个空账号开始。这会占用一个席位。`,
+    explains: (name, seats) =>
+      `之后 ${name} 可以使用公司账号登录，并从一个空账号开始。${seats ? "这会占用一个席位。" : ""}`,
     done: (full) => `${full} 可以重新登录了。`,
     taken: (address) => `${address} 现在属于另一个账号。`,
   },

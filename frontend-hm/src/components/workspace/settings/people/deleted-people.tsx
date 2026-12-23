@@ -162,7 +162,7 @@ function LetIn({
       cancelBelow
       onConfirm={() => void carry(person, "let_in")}
     >
-      <p>{copy.letIn.explains(firstName(person))}</p>
+      <p>{copy.letIn.explains(firstName(person), !!seats)}</p>
       {kind && (
         <p role="alert" className="text-bad">
           {kind === "unsaved"

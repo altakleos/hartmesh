@@ -45,8 +45,11 @@ export function MessagePage({
           <Button
             onClick={() =>
               void navigator.share({ text }).catch((error: unknown) => {
-                // Closed without choosing an app: nothing went wrong.
-                if ((error as Error | null)?.name === "AbortError") return;
+                // Closed without choosing an app, or pressed twice while the
+                // sheet opens: nothing went wrong.
+                const name = (error as Error | null)?.name;
+                if (name === "AbortError" || name === "InvalidStateError")
+                  return;
                 copyButton.current?.focus();
                 setSends(false);
               })

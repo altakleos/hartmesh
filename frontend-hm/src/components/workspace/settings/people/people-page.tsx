@@ -239,7 +239,10 @@ function List({
 
   const { told } = acts;
   useEffect(() => {
-    if (!told) return;
+    const at = document.activeElement;
+    // It can come late. Whoever is at another place by then stays there; a row
+    // that went has left the focus to something around the whole list.
+    if (!told || (at && !at.contains(said.current))) return;
     said.current?.scrollIntoView?.({ block: "nearest" });
     said.current?.focus({ preventScroll: true });
   }, [told]);
@@ -263,11 +266,15 @@ function List({
           tabIndex={-1}
           className="scroll-mt-4 font-medium focus:outline-none"
         >
-          {(told.act === "let_in"
-            ? copy.letIn.done
+          {told.act === "let_in"
+            ? copy.letIn.done(fullName(told.person))
             : told.unused
-              ? copy.delete.doneUnused
-              : copy.delete.done)(fullName(told.person))}
+              ? copy.delete.doneUnused(fullName(told.person))
+              : copy.delete.done(
+                  fullName(told.person),
+                  // Where there were too many accounts, none is free yet.
+                  data.seats?.state === "free",
+                )}
         </p>
       )}
       <Top data={data} pageButtons={pageButtons} />

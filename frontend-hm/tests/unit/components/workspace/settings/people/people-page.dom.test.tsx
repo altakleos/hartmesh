@@ -1197,6 +1197,67 @@ describe("deleting an account", () => {
     expect(posts).toHaveLength(1);
   }, 15_000);
 
+  /** Loses a deletion, leaves its question and Details, and lets it arrive. */
+  async function late(before: () => HTMLElement) {
+    const crowd = Array.from({ length: 20 }, (_, i) =>
+      account({ name: `Person ${i}`, id: `p${i}` }),
+    );
+    show(accounts([reader(), turnedOff(), ...crowd]));
+    await open("Blake Rivers");
+    fireEvent.click(button("Delete account"));
+    await screen.findByRole("dialog", { name: /^Delete the/ });
+    answer = lostAnswer;
+    press("Delete account and files");
+    await screen.findByText(/^It was not saved/, {}, { timeout: 9000 });
+    fireEvent.click(button("Cancel"));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(button("Delete account")),
+    );
+    fireEvent.click(button("Done"));
+    const details = button("Details: Blake Rivers");
+    await waitFor(() => expect(document.activeElement).toBe(details));
+    const place = before();
+    place.focus();
+    list = () =>
+      accounts([reader(), ...crowd], {
+        act: { act_id: posts[0]!.act_id, act: "deleted", done: true, at: null },
+      });
+    comeBack();
+    const said = await screen.findByText(/^The account and files of Blake/);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    return { said, place };
+  }
+  it("leaves the focus with somebody who types when a deletion arrives late", async () => {
+    const { place } = await late(() => screen.getByRole("searchbox"));
+    expect(document.activeElement).toBe(place);
+  }, 15_000);
+  it("takes the focus of a row that goes with a late deletion", async () => {
+    const { said, place } = await late(() => button("Details: Blake Rivers"));
+    expect(place.isConnected).toBe(false);
+    expect(document.activeElement).toBe(said);
+  }, 15_000);
+
+  it("claims that nothing was lost only while the list can say so", async () => {
+    await ask();
+    answer = () => {
+      list = () => new Response("", { status: 500 });
+      return refusal("not_found", 404);
+    };
+    press("Delete account and files");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    const question = screen.getByRole("dialog", { name: /^Delete the/ });
+    const seen = new Set<string>();
+    await waitFor(
+      () => {
+        const alert = within(question).queryByRole("alert");
+        if (alert) seen.add(alert.textContent);
+        expect(alert).toBeTruthy();
+      },
+      { timeout: 5000 },
+    );
+    expect([...seen]).toEqual(["The people could not be loaded."]);
+  }, 10_000);
+
   it("claims no deletion that somebody else made", async () => {
     await ask();
     list = () => accounts([reader()]);
@@ -1313,6 +1374,45 @@ describe("who was deleted", () => {
       expect(document.activeElement?.closest("[role=dialog]")).toBeTruthy(),
     );
   });
+  it("claims nothing of somebody who was deleted once more", async () => {
+    await ask();
+    answer = lostAnswer;
+    press("Let in again");
+    await screen.findByText(/^It was not saved/, {}, { timeout: 9000 });
+    list = () =>
+      view(
+        { id: "blake-once-more", deleted_at: "2026-12-20T10:00:00Z" },
+        {
+          act: {
+            act_id: posts[0]!.act_id,
+            act: "let_in",
+            done: true,
+            at: null,
+          },
+        },
+      );
+    comeBack();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await screen.findByText("Deleted December 20");
+    expect(screen.queryByText(/can sign in again/)).toBeNull();
+  }, 15_000);
+  it("takes the sentence back once they are deleted again", async () => {
+    await ask();
+    const back = account({ id: "new-blake", not_signed_in_yet: true });
+    answer = () => {
+      list = () => accounts([back, reader()], { begin: COMPANY });
+      return Promise.resolve(
+        Response.json({ act: { act_id: "x", done: true }, person: back }),
+      );
+    };
+    press("Let in again");
+    await screen.findByText("Blake Rivers can sign in again.");
+    list = () => view({ id: "new-blake" });
+    comeBack();
+    await waitFor(() =>
+      expect(screen.queryByText(/can sign in again/)).toBeNull(),
+    );
+  });
   it("sends a lost one again as the same act", async () => {
     await ask();
     answer = lostAnswer;
@@ -1322,6 +1422,96 @@ describe("who was deleted", () => {
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1]!.act_id).toBe(posts[0]!.act_id);
   }, 15_000);
+});
+
+describe("seats in the sentences", () => {
+  const free = { in_use: 2, allowed: 5, state: "free" as const };
+  const none = { begin: COMPANY, seats: null };
+
+  it.each([
+    [
+      false,
+      "Everything is kept.",
+      "Everything is kept. You can turn it on again at any time.",
+      "This deletes Blake's files, chats, private synths and connections. It",
+      "starts with an empty account.",
+    ],
+    [
+      true,
+      "所有内容都会保留。",
+      "所有内容都会保留。你可以随时重新启用。",
+      "这会删除 Blake 的文件、对话、私有 Synth 和连接。此",
+      "从一个空账号开始。",
+    ],
+  ])(
+    "are left out where none are counted (Chinese: %s)",
+    async (zh, kept, keeps, goes, starts) => {
+      const say = (en: string, cn: string) => (zh ? cn : en);
+      const seen = () => document.body.textContent;
+      show(accounts([turnedOff()], none), zh);
+      await open("Blake Rivers", zh);
+      expect(screen.getByText(kept)).toBeTruthy();
+      fireEvent.click(button(say("Delete account", "删除账号")));
+      await screen.findByRole("dialog", { name: /^Delete the|^删除/ });
+      expect(seen()).toContain(goes);
+      expect(seen()).not.toMatch(/seat|席位/);
+      cleanup();
+      show(accounts([account()], none), zh);
+      await open("Blake Rivers", zh);
+      fireEvent.click(button(say("Turn off account", "停用账号")));
+      expect(await screen.findByText(keeps)).toBeTruthy();
+      expect(seen()).not.toMatch(/seat|席位/);
+      cleanup();
+      show(accounts([reader()], { ...none, deleted: [deleted()] }), zh);
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: say("Deleted (1)", "已删除（1）"),
+        }),
+      );
+      fireEvent.click(
+        button(say("Let Blake Rivers in again", "重新允许 Blake Rivers 登录")),
+      );
+      expect((await screen.findByRole("dialog")).textContent).toContain(starts);
+      expect(seen()).not.toMatch(/seat|席位/);
+    },
+  );
+
+  it.each([
+    ["none are counted", null, false],
+    ["one is free", free, true],
+    ["all are taken again", { in_use: 5, allowed: 5, state: "full" }, false],
+    [
+      "there are still more accounts",
+      { in_use: 6, allowed: 5, state: "over" },
+      false,
+    ],
+  ] as const)(
+    "a deletion frees one for others only then: %s",
+    async (_, seats, frees) => {
+      for (const zh of [false, true]) {
+        show(accounts([reader(), turnedOff()], { seats }), zh);
+        await open("Blake Rivers", zh);
+        fireEvent.click(button(zh ? "删除账号" : "Delete account"));
+        await screen.findByRole("dialog", { name: /^Delete the|^删除/ });
+        answer = () => {
+          list = () => accounts([reader()], { seats });
+          return Promise.resolve(
+            Response.json({ act: { act_id: "x", done: true }, person: null }),
+          );
+        };
+        press(zh ? "删除账号和文件" : "Delete account and files");
+        const said = await screen.findByText(
+          /^The account and files of|的账号和文件已删除/,
+        );
+        expect(said.textContent).toBe(
+          zh
+            ? `Blake Rivers 的账号和文件已删除${frees ? "，席位已释放" : ""}。`
+            : `The account and files of Blake Rivers are deleted.${frees ? " The seat is free." : ""}`,
+        );
+        cleanup();
+      }
+    },
+  );
 });
 
 describe("the message for a new person", () => {
@@ -1411,6 +1601,11 @@ describe("the message for a new person", () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(button("Send…")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
+    // Pressed twice while the sheet opens: the first press goes on.
+    share.mockRejectedValueOnce(new DOMException("busy", "InvalidStateError"));
+    fireEvent.click(button("Send…"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(button("Send…")).toBeTruthy();
     share.mockRejectedValueOnce(new DOMException("no", "NotAllowedError"));
     fireEvent.click(button("Send…"));
     await waitFor(() =>
