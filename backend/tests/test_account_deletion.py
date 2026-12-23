@@ -336,7 +336,7 @@ async def test_the_operator_runs_it_again_and_sees_in_the_list_what_is_left(inst
         return next(row for row in (await command.run("list"))["accounts"] if row["id"] == dee)
 
     entry = await listed()
-    assert entry["released"] and set(entry["removing"]) == {"since", "left", "because"}
+    assert entry["released"] and set(entry["removing"]) == {"since", "left", "because", "conversations"}
     await installation.write("DELETE FROM account_work")
     assert (await listed())["removing"] is None
     # One that an earlier release has let go keeps what it had; again removes that too.

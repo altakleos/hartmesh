@@ -491,7 +491,7 @@ def test_one_chat_that_can_not_go_holds_back_only_what_leads_to_it(copies, tmp_p
             for _ in range(3):
                 await made.look()
             async with made.sf() as session:
-                assert (await account_work.removing(session))["ann"] | {"since": None} == {"since": None, "left": {"chats": 1}, "because": {"sandbox": 1}}
+                assert (await account_work.removing(session))["ann"] | {"since": None} == {"since": None, "left": {"chats": 1}, "because": {"sandbox": 1}, "conversations": {"sandbox": {"ids": ["t-ann"], "more": 0}}}
                 assert await session.scalar(sa.text("SELECT count(*) FROM threads_meta WHERE thread_id = 't-ann'")) == 1
                 assert await session.scalar(sa.text("SELECT count(*) FROM runs WHERE thread_id = 't-ann'"))
             for table in ("scheduled_tasks", "user_preferences", "channel_connections", "projects", "telegram_bot_links"):
@@ -637,6 +637,7 @@ def test_a_chat_without_an_owner_goes_only_where_it_is_proved_to_be_hers(copies,
                 async with made.sf() as session:
                     said = (await account_work.removing(session))["ann"]
                 assert said["left"] == {"chats": len(cases)} and said["because"] == {chats.UNPROVED: len(cases)}
+                assert said["conversations"] == {chats.UNPROVED: {"ids": sorted(cases), "more": 0}}
             hers = {key for keys in before.values() for key in keys if key[0] == "thread_read_markers"}
             wanted = {cases[chat][0]: set() if becomes == GOES_TOO else keys - hers for chat, keys in before.items()}
             assert {cases[chat][0]: await of(chat) for chat in cases} == wanted
@@ -750,6 +751,26 @@ def test_what_kept_a_shared_chat_together_goes_when_its_last_person_ends_it(copi
             assert not (made.home / "users/ann").exists() and not (made.home / "chat-runtime/ann").exists()
             async with made.sf() as session:
                 assert not await session.scalar(sa.text("SELECT count(*) FROM checkpoints WHERE thread_id = 't-both'"))
+
+    asyncio.run(body())
+
+
+def test_of_many_conversations_that_wait_the_list_names_some_and_counts_the_others(copies, tmp_path, monkeypatch):
+    waiting = {f"t-{number:02}" for number in range(account_work.NAMED + 3)}
+
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            await _delete(made)
+            claim = await account_work.claim(made.sf, "ann")
+            await account_work.report(made.sf, claim, [account_work.Open("chats", 23), account_work.Open(f"chats{account_work.BECAUSE}why", 23, which=frozenset(waiting)), account_work.Open("space", 1)])
+            async with made.sf() as session:
+                said = (await account_work.removing(session))["ann"]
+            assert said | {"since": None} == {
+                "since": None,
+                "left": {"chats": 23, "space": 1},
+                "because": {"why": 23},
+                "conversations": {"why": {"ids": sorted(waiting)[:20], "more": 3}},
+            }
 
     asyncio.run(body())
 

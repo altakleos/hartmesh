@@ -238,7 +238,8 @@ class AccountWorkRow(Base):
     Written by ``app.gateway.auth.account_work``. Times are epoch seconds of the
     database's clock. Whoever holds the lease works; every claim raises
     ``epoch``, and a write asks for its own holder and epoch, so a process that
-    lost the row can't write to it. ``detail`` holds numbers by plain words.
+    lost the row can't write to it. ``detail`` holds numbers by plain words,
+    and the ids of some conversations that wait.
     """
 
     __tablename__ = "account_work"
