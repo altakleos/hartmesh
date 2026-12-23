@@ -446,7 +446,7 @@ for (const zh of [false, true]) {
     await opened(
       page,
       isMobile,
-      say("New link", "新链接"),
+      say("New link", "生成新链接"),
       say("Your own password", "你自己的密码"),
       [
         say("Show", "显示"),

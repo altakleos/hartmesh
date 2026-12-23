@@ -262,7 +262,21 @@ const STATES: [
     {
       row: "Not signed in yet",
       says: ["Not signed in yet.", "Let in again by you, October 5."],
-      acts: ["Done", "Turn off account", "Delete account"],
+      acts: ["Done", "Delete account"],
+    },
+  ],
+  [
+    "not signed in yet, and not to be deleted before it is off",
+    account({
+      group: "waiting",
+      not_signed_in_yet: true,
+      may: ["turn_off"],
+      delete_loses: "everything",
+    }),
+    {
+      row: "Not signed in yet",
+      says: ["Not signed in yet."],
+      acts: ["Done", "Turn off account"],
     },
   ],
   [
@@ -518,13 +532,29 @@ describe("above the list", () => {
       show(accounts([turnedOff()], { seats }), true);
       expect(
         await screen.findByText(
-          "唯一的席位已被使用。请联系 Acme 增加席位，或删除已离职人员的账号。",
+          "唯一的席位已被使用。请联系 Acme 增加席位，或自行删除已离职人员的账号。",
         ),
       ).toBeTruthy();
       expect((await open("Blake Rivers", true)).textContent).toContain(
         "唯一的席位仍在使用中。",
       );
     });
+  });
+  it("says in Chinese who adds seats and who deletes, and how a seat becomes free", async () => {
+    const seats = { in_use: 2, allowed: 2, state: "full" as const };
+    show(accounts([reader(), account()], { seats, begin: COMPANY }), true);
+    expect(
+      await screen.findByText(
+        "全部 2 个席位均已使用，新同事无法登录。请联系 Acme 增加席位，或自行删除已离职人员的账号。",
+      ),
+    ).toBeTruthy();
+    await open("Blake Rivers", true);
+    fireEvent.click(button("停用账号"));
+    expect(
+      await screen.findByText(
+        "所有内容都会保留，席位仍被占用。你可以随时重新启用。如需释放席位，请之后再删除该账号。",
+      ),
+    ).toBeTruthy();
   });
   it("says in Details that turning off did not free a seat", async () => {
     show(
@@ -729,7 +759,7 @@ describe("turning off and on", () => {
     for (const sentence of [
       "Turn off the account of Blake Rivers?",
       "Blake is signed out and can't sign in. Work running for Blake stops.",
-      "Everything is kept, and the seat stays taken. You can turn it on again at any time.",
+      "Everything is kept, and the seat stays taken. You can turn it on again at any time. To free the seat, delete the account afterwards.",
       "Blake owns 2 shared synths. They need a new owner afterwards.",
     ])
       expect(within(question).getByText(sentence)).toBeTruthy();
@@ -771,6 +801,10 @@ describe("turning off and on", () => {
       expect(document.activeElement?.textContent).toBe("Blake Rivers");
       expect(reads).toBeGreaterThan(before);
     });
+    // Whoever presses the main button once more lets nobody back in.
+    expect(button("Done").dataset.variant).toBe("default");
+    expect(button("Turn on again").dataset.variant).toBe("outline");
+    expect(button("Turn on again").nextElementSibling).toBe(button("Done"));
     answer = () => {
       list = () => accounts([reader(), account()]);
       return Promise.resolve(done(account()));

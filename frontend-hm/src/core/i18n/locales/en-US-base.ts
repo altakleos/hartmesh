@@ -1099,15 +1099,15 @@ export function createEnUS(product: string): Translations {
         over: (inUse, allowed) =>
           `The company has ${inUse} synths and ${allowed} are allowed. No synth can be created until there are fewer than ${allowed}.`,
         providerOnly:
-          "Only your provider can turn a person's account off or release their seat. Tell them when someone leaves.",
+          "When someone leaves, turn their account off in Settings > People.",
         perPerson: "Synths per person",
         person: "Person",
         owned: "Synths they own",
         perPersonNote:
           "These counts include private synths, which only their owners can see. You see shared synths by name below.",
         accountOff: "(account turned off)",
-        accountOffNote:
-          "Private synths of a person whose account is off come back with that person, or are deleted when your provider releases their seat. Your provider can also delete them, which frees their places without releasing the seat.",
+        accountOffNote: (provider) =>
+          `Private synths of a person whose account is off come back when it is turned on, or are deleted with the account. ${provider ?? "Your provider"} can also delete only these synths, which frees their places while the seat stays taken.`,
         ownerless: "Synths without an owner",
         ownerlessNote:
           "These synths' owners have left. They keep working for the people they are shared with, but nothing about them can change until they have an owner. A synth shared with nobody can be used by nobody until then.",
@@ -1115,7 +1115,7 @@ export function createEnUS(product: string): Translations {
         previous: (person) => `Previous owner: ${person}`,
         since: (date) => `No owner since ${date}`,
         reasonOff: "Account turned off",
-        reasonLeft: "Seat released",
+        reasonLeft: "Account deleted",
         none: "Every synth has an owner.",
         assign: "Assign owner",
         assignTitle: (count) =>
