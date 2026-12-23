@@ -76,6 +76,12 @@ class TaskAct(StrictModel):
         return sent
 
 
+class OpenedTask(StrictModel):
+    """``key`` is the one the answer named that was shown."""
+
+    key: str = Field(min_length=1, max_length=64)
+
+
 class MakeTask(TaskAct):
     instance_id: Key
     objective: Words

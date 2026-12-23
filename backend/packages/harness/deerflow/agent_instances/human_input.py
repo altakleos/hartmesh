@@ -100,19 +100,24 @@ class HumanInput:
             parent, work, row = await self._lookup(session, actor, request_id)
             return await self._project(session, actor, parent, work, row, can_write=can_write)
 
+    @staticmethod
+    def visible(actor):
+        """The questions of every synth the person has access to, newest first."""
+        return (
+            select(HumanInputRequestRow, AgentInstanceRow, AgentWorkRow)
+            .join(AgentInstanceRow, AgentInstanceRow.id == HumanInputRequestRow.instance_id)
+            .join(AgentWorkRow, AgentWorkRow.id == HumanInputRequestRow.work_id)
+            .where(agent_access.has_access(actor.subject_id), AgentInstanceRow.status.not_in(("provisioning", "deleted")))
+            .order_by(HumanInputRequestRow.updated_at.desc(), HumanInputRequestRow.id.desc())
+        )
+
     async def list(self, *, actor, view="pending", instance_id=None, work_id=None, limit=50, offset=0, can_write=True):
         self.work._pagination(limit, offset)
         if view not in {"pending", "answered", "all"}:
             raise ValueError("Unknown Attention view")
         await self.agents._human(actor)
         async with self._sf() as session:
-            query = (
-                select(HumanInputRequestRow, AgentInstanceRow, AgentWorkRow)
-                .join(AgentInstanceRow, AgentInstanceRow.id == HumanInputRequestRow.instance_id)
-                .join(AgentWorkRow, AgentWorkRow.id == HumanInputRequestRow.work_id)
-                .where(agent_access.has_access(actor.subject_id), AgentInstanceRow.status.not_in(("provisioning", "deleted")))
-                .order_by(HumanInputRequestRow.updated_at.desc(), HumanInputRequestRow.id.desc())
-            )
+            query = self.visible(actor)
             if instance_id is not None:
                 query = query.where(HumanInputRequestRow.instance_id == instance_id)
             if work_id is not None:

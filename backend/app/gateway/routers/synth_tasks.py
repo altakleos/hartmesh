@@ -11,14 +11,16 @@ from starlette.routing import Match
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_config, get_run_manager, get_scheduled_task_repo, is_scheduler_running
 from app.gateway.routers.agent_instances import InstanceRoute, _service
+from app.gateway.routers.human_input import can_write
 from app.gateway.routers.scheduled_tasks import _with_run_state
 from app.gateway.routers.spaces import _actor
 from app.gateway.scheduled_task_errors import scheduler_error
 from app.gateway.scheduled_task_validation import _validate_schedule, prepare_resume_updates, validate_scheduled_task_update
 from app.gateway.stored_sources import with_sources
 from deerflow.agent_instances import timed_tasks
+from deerflow.agent_instances.attention import Attention
 from deerflow.agent_instances.timed_acts import Schedules, TimedTasks
-from deerflow.agent_instances.timed_task_contract import ChangeTask, MakeTask, TaskAct
+from deerflow.agent_instances.timed_task_contract import ChangeTask, MakeTask, OpenedTask, TaskAct
 from deerflow.agent_instances.timed_task_views import TimedTaskViews, of_person
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_states import InvalidPosition
@@ -122,6 +124,25 @@ async def list_tasks_of_a_synth(instance_id: str, request: Request, state: Liter
     except InvalidPosition as exc:
         raise HTTPException(422, "Invalid position") from exc
     return page | ({"tasks": await TimedTaskViews(work).of_synth(actor=actor, instance_id=instance_id)} if cursor is None else {})
+
+
+@lists.get("/api/attention")
+@require_permission("agents", "read")
+@with_sources
+async def list_attention(request: Request, view: Literal["pending", "answered", "all"] = "pending", limit: int = Query(50, ge=1, le=100), cursor: str | None = Query(None, max_length=200)):
+    """Questions, results and failed times in one order. ``/api/human-input`` goes on with the questions alone."""
+    attention = Attention(AgentWork(await _service(request)))
+    try:
+        return await attention.page(actor=await _actor(request), view=view, limit=limit, cursor=cursor, can_write=await can_write(request))
+    except InvalidPosition as exc:
+        raise HTTPException(422, "Invalid position") from exc
+
+
+@router.post("/{task_id}/opened")
+@require_permission("agents", "read")
+async def open_synth_task(task_id: str, body: OpenedTask, request: Request):
+    """The owner's page showed this result or failed time, so it does not wait any more."""
+    return await Attention(AgentWork(await _service(request))).opened(actor=await _actor(request), task_id=task_id, key=body.key)
 
 
 @router.patch("/{task_id}")

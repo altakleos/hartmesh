@@ -108,6 +108,8 @@ def _time(row, beside, pieces) -> dict:
         state = "waiting" if row.status in ACTIVE_RUN_STATUSES else "skipped" if skipped else beside.outcome
     return {
         "id": row.id,
+        # Another one with each result and each attempt: opening it says which of them was seen.
+        "key": row.id if piece is None or piece.attempt is None else piece.work.outcome_id or piece.attempt.id,
         "due_at": _date(beside.due_at),
         "at": _date(beside.last_at or row.created_at),
         "state": state,
@@ -135,11 +137,13 @@ def _acts(task, synth, state) -> list[str]:
 
 def _row(task, details, synth, newest, started, pieces, reader: str) -> dict:
     last = _time(*newest, pieces) if newest is not None else None
-    if last is not None and last["state"] not in {"skipped", "stopped"}:
-        state = last["state"]
-    else:
-        # Nothing began at the newest time: what counts is how the piece before stands.
-        state = _time(*started, pieces)["state"] if started is not None else None
+    before = _time(*started, pieces) if started is not None else None
+    # Where nothing began at the newest time, what counts is how the piece before stands.
+    shown = before if last is None or last["state"] in {"skipped", "stopped"} else last
+    state = shown["state"] if shown is not None else None
+    if state == "waiting":
+        # Until it starts, the piece before is still the one to be seen.
+        shown = before
     withdrawn = {"by": details.withdrawn_by, "at": _date(details.withdrawn_at)} if details.withdrawn_at is not None else None
     return {
         "id": task.id,
@@ -157,6 +161,7 @@ def _row(task, details, synth, newest, started, pieces, reader: str) -> dict:
         "state": state,
         "waits_for": synth.owner_id if state in WAITS and withdrawn is None else None,
         "last": last,
+        "key": shown["key"] if shown is not None else None,
         "work_id": started[1].work_id if started is not None else None,
         "acts": _acts(task, synth, state) if synth.owner_id == reader else [],
     }
