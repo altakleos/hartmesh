@@ -232,7 +232,7 @@ def test_the_signed_gateway_probe_uses_real_mcp_and_preserves_its_old_grant_and_
 @pytest.mark.parametrize("backend", ["sqlite", "postgres"])
 @pytest.mark.parametrize(
     ("before", "after"),
-    [("0059_synths", "0060_connection_sign_in"), ("0060_connection_sign_in", "0061_synth_connection_grants"), ("0079_batch_item_backoff", "0081_slack_shared_app")],
+    [("0059_synths", "0060_connection_sign_in"), ("0060_connection_sign_in", "0061_synth_connection_grants"), ("0079_batch_item_backoff", "head")],
 )
 async def test_rehearsal_data_survives_the_actual_upgrade_and_native_snapshot_restore(tmp_path, backend, before, after):
     import asyncio
