@@ -8,6 +8,7 @@ import pytest_asyncio
 from _storage_spaces_test_support import create_synth_tables, operation
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from app.gateway.storage_spaces import human_lookup
@@ -18,7 +19,7 @@ from deerflow.agent_instances.service import AgentInstances
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceRow
 from deerflow.persistence.spaces.model import SpaceRow
-from deerflow.persistence.user.access import DisabledIdentityRow, IdentityHoldRow, RoleLimitRow
+from deerflow.persistence.user.access import AccountActRow, DisabledIdentityRow, IdentityHoldRow, InstallationFactRow, RoleLimitRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import PrincipalRef
 from deerflow.spaces.service import SpaceFiles
@@ -29,7 +30,7 @@ async def synths(tmp_path, monkeypatch):
     monkeypatch.setattr("app.gateway.auth.mode.sign_on_only", lambda: False)
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/synths.db")
     async with engine.begin() as connection:
-        await connection.run_sync(lambda sync: UserRow.metadata.create_all(sync, tables=[row.__table__ for row in (UserRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow)]))
+        await connection.run_sync(lambda sync: UserRow.metadata.create_all(sync, tables=[row.__table__ for row in (UserRow, AccountActRow, InstallationFactRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow)]))
         await create_synth_tables(connection)
     sf = async_sessionmaker(engine, expire_on_commit=False)
     repo = SQLiteUserRepository(sf)
@@ -70,11 +71,11 @@ async def test_owners_lost_given_and_seen_do_not_block(synths):
                 owner_seen_at=now,
             )
         )
-    assert (await repo.disable_identity(LOCAL_ACCOUNT_ISSUER, owner)).ownerless == 1
+    assert (await repo.disable_identity(LOCAL_ACCOUNT_ISSUER, owner, actor=OPERATOR)).ownerless == 1
     actor = PrincipalRef("human", admin)
     answer = await company.company(service, actor, limit=10, offset=0)
     assert [item["id"] for item in answer["ownerless"]] == [key]
-    assert (await repo.enable_identity(LOCAL_ACCOUNT_ISSUER, owner)).owner_again == 1
+    assert (await repo.enable_identity(LOCAL_ACCOUNT_ISSUER, owner, actor=OPERATOR)).owner_again == 1
     assert await company.give_owners(service, actor, instance_ids=[key], owner_id=peer, operation_id=operation()) == [{"instance_id": key, "outcome": "done"}]
     person = PrincipalRef("human", peer)
     assert await company.notices(service, person) == {"new_for_me": 1, "ownerless": None}

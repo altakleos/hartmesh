@@ -363,8 +363,8 @@ async def test_a_failure_while_disabling_one_identity_does_not_stop_the_others(s
         # An account found only after refusal still needs end_sessions.
         disable_identity = stores.users.disable_identity
 
-        async def _disable_identity(issuer, subject):
-            change = await disable_identity(issuer, subject)
+        async def _disable_identity(issuer, subject, **kwargs):
+            change = await disable_identity(issuer, subject, **kwargs)
             if subject == "sub-a":
                 await stores.users.create_user(broken)
             return change

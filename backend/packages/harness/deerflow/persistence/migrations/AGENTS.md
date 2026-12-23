@@ -1,3 +1,6 @@
+`0082_account_acts`: a stored administrator or a limited account sets
+`administrator_existed`. An act, a kept name or a fact no account shows blocks downgrade.
+
 `0081_slack_shared_app`: `channel_app_tokens`. A row or Slack choice blocks downgrade.
 
 `0080_provider_apps`: rows start as `own`. Use blocks downgrade.
@@ -13,8 +16,7 @@ Older releases reject Telegram presses saved since; restore the backup to roll b
 block downgrade. For 0067 and 0079, drain old writers and drop columns natively
 to keep edges.
 
-`0062_user_display_name`: nullable, no backfill. Downgrade drops the column
-directly to preserve referencing rows.
+`0062_user_display_name`: no backfill. Drop the column natively to keep edges.
 
 `0061_synth_connection_grants` adds grants with cascading references
 to synths and connections. Downgrade drops only them.
@@ -35,10 +37,8 @@ proposals and decisions, reconcile or explicitly abandon linked lifecycle
 operations, and retain an audit backup. Downgrade retains a used table once its linked intents are terminal.
 Historical Work and adopted definition documents keep their original bytes.
 
-Revision `0057_run_cancel_actor_kind` adds the nullable first-accepted
-conversation Stop role. Older rows keep an unspecified role. Legacy metadata
-bootstrap can create this column before Alembic reaches 0057. The guarded
-upgrade preserves an existing column and its values.
+`0057_run_cancel_actor_kind` adds the nullable first-accepted conversation
+Stop role. Legacy bootstrap can create it first; the upgrade keeps its values.
 
 Revision `0056_upstream_adoption` joins HartMesh's published
 `0053_work_operation_indexes` and upstream `0055_thread_shares` without DDL.

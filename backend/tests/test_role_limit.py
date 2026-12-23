@@ -32,6 +32,7 @@ import pytest
 
 os.environ.setdefault("AUTH_JWT_SECRET", "test-secret-key-role-limit-min-32-chars")
 
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.accounts import EXIT_UNCONFIRMED_RUNS, AccountsCommand, CommandError
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
@@ -469,16 +470,16 @@ async def test_only_a_role_below_administrator_is_a_limit(stores) -> None:
 
 @pytest.mark.anyio
 async def test_in_local_mode_the_last_administrator_is_not_limited(stores) -> None:
-    """With local passwords on, no administrator reopens first-boot setup to whoever reaches it first."""
+    """With local passwords on, nobody could administer the installation then."""
     only = await stores.users.create_user(_account())
     local = _command(stores, setup_opens_without_admin=True)
-    with pytest.raises(CommandError, match="first-boot setup"):
+    with pytest.raises(CommandError, match="nobody could administer the installation"):
         await local.run("limit-role", issuer=ISSUER, subject="sub-pat", role="user")
     assert (await stores.users.get_user_by_id(str(only.id))).system_role == "admin" and await stores.users.role_limit_for(ISSUER, "sub-pat") is None, "refused before anything changed"
 
     await stores.users.create_user(_account("owner@example.com", "sub-owner"))
     assert (await local.run("limit-role", issuer=ISSUER, subject="sub-pat", role="user"))["verdict"] == "limited", "another administrator remains"
-    # Sign-on only has no first-boot setup to reopen; nothing to refuse there.
+    # Sign-on only: a claim makes the next administrator; nothing to refuse there.
     assert (await _command(stores).run("limit-role", issuer=ISSUER, subject="sub-owner", role="user"))["verdict"] == "limited"
 
 
@@ -487,7 +488,7 @@ async def test_in_local_mode_a_person_who_is_every_administrator_through_two_acc
     """The count is of administrator accounts, not people: two accounts of one person can be all there are."""
     await stores.users.create_user(_account())
     await stores.users.create_user(_account("pat.chen@example.com", provider="sso-basic"))
-    with pytest.raises(CommandError, match="first-boot setup"):
+    with pytest.raises(CommandError, match="nobody could administer the installation"):
         await _command(stores, setup_opens_without_admin=True).run("limit-role", issuer=ISSUER, subject="sub-pat", role="user")
     assert await stores.users.count_admin_users() == 2
 
@@ -630,8 +631,8 @@ async def test_the_refused_accounts_are_every_account_a_refusal_covers_derived_a
     await stores.users.create_user(_account("sam@example.com", "sub-sam", role="user"))
     assert await stores.users.list_refused_user_ids() == set()
 
-    await stores.users.disable_identity(ISSUER + "/", "sub-pat")
-    await stores.users.disable_identity(ISSUER, "sub-legacy")
+    await stores.users.disable_identity(ISSUER + "/", "sub-pat", actor=OPERATOR)
+    await stores.users.disable_identity(ISSUER, "sub-legacy", actor=OPERATOR)
 
     refused = await stores.users.list_refused_user_ids()
     assert refused == {str(under_sso.id), str(under_basic.id), str(legacy.id)}

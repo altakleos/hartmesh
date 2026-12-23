@@ -14,6 +14,7 @@ from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
 from test_synth_account_commands import world as any_world  # noqa: F401 (fixture)
 
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.models import User
 from deerflow.agent_instances import company, ownership, sharing
 from deerflow.agent_instances.contract import AgentDenied, Refusal
@@ -78,7 +79,7 @@ async def in_order(gate, first, second):
 
 
 def turn_off(world, user_id):
-    return world.repo.disable_identity(LOCAL_ACCOUNT_ISSUER, user_id)
+    return world.repo.disable_identity(LOCAL_ACCOUNT_ISSUER, user_id, actor=OPERATOR)
 
 
 async def answer(change):
@@ -237,7 +238,7 @@ async def test_a_release_and_the_same_identity_turned_off_or_on_never_wait_for_e
     agent, gate = await world.synth("shared", world.peer), Gate()
     await world.disable()
     gate.after(monkeypatch, ownership, "hold_people", before=True)
-    work = turn_off(world, world.owner) if command == "disable" else world.repo.enable_identity(LOCAL_ACCOUNT_ISSUER, world.owner)
+    work = turn_off(world, world.owner) if command == "disable" else world.repo.enable_identity(LOCAL_ACCOUNT_ISSUER, world.owner, actor=OPERATOR)
     outcomes = await in_order(gate, work, world.release())
     assert not any(isinstance(outcome, BaseException) for outcome in outcomes), outcomes
     if command == "disable":
@@ -249,7 +250,7 @@ async def test_a_release_and_the_same_identity_turned_off_or_on_never_wait_for_e
 @pytest.mark.parametrize("first", ["share", "release"])
 async def test_a_share_that_races_the_release_of_the_person_added_leaves_no_row(world, monkeypatch, first):
     agent, gate = await world.synth("shared"), Gate()
-    await world.repo.disable_identity(LOCAL_ACCOUNT_ISSUER, world.peer)
+    await world.repo.disable_identity(LOCAL_ACCOUNT_ISSUER, world.peer, actor=OPERATOR)
     release = world.command.run("release-seat", account_id=world.peer)
     if first == "share":
         # The share read the account as on just before it was turned off.

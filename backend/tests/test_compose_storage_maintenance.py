@@ -13,6 +13,7 @@ from test_compose_account_seats import seated_accounts as seated_accounts
 from test_storage_spaces_startup import startup as startup
 
 from app.gateway import storage_spaces as ss
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.models import User
 from deerflow.config.storage_spaces_config import StoragePlan, StorageSpacesConfig
 from deerflow.features.resources import StorageFeatureLinkRow
@@ -58,7 +59,7 @@ async def test_released_and_refused_accounts_never_receive_storage(maintenance):
     app, repo, sf = maintenance
     released = await repo.create_user(User(email="released@example.com"))
     await repo.create_user(User(email="disabled@example.com", oauth_provider="sso", oauth_id="disabled", oauth_issuer="https://identity.example.com"))
-    await repo.disable_identity("https://identity.example.com", "disabled")
+    await repo.disable_identity("https://identity.example.com", "disabled", actor=OPERATOR)
     async with sf() as session, session.begin():
         (await session.get(UserRow, str(released.id))).released_at = datetime.now(UTC)
     await ss.ensure_company_space(app)

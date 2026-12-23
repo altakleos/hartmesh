@@ -3,6 +3,7 @@
 import pytest
 from test_compose_account_seats import seated_accounts as seated_accounts
 
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.mode import ACCOUNT_DISABLED, account_refusal
 from app.gateway.auth.models import User
@@ -38,11 +39,11 @@ async def test_enable_preserves_python_issuer_normalization_and_other_issuers(se
     issuer = "https://identity.example.com"
     person = await repo.create_user(User(email="person@example.com", oauth_provider="one", oauth_id="same", oauth_issuer=padding + issuer + "/" + padding))
     other = await repo.create_user(User(email="other@example.com", oauth_provider="two", oauth_id="same", oauth_issuer="https://other.example.com"))
-    await repo.disable_identity(issuer, "same")
+    await repo.disable_identity(issuer, "same", actor=OPERATOR)
     async with sf() as session, session.begin():
         (await session.get(UserRow, str(person.id))).released_at = datetime.now(UTC)
     with pytest.raises(ReleasedAccount):
-        await repo.enable_identity(issuer, "same", account_id=str(person.id))
+        await repo.enable_identity(issuer, "same", actor=OPERATOR, account_id=str(person.id))
     assert (await repo.get_user_by_id(str(person.id))).disabled_at is not None
     assert (await repo.get_user_by_id(str(other.id))).disabled_at is None
 
@@ -58,7 +59,7 @@ async def test_enabling_sibling_of_released_account_preserves_identity_and_holds
     issuer = "https://identity.example.com"
     released = await repo.create_user(User(email="released@example.com", oauth_provider="one", oauth_id="same", oauth_issuer=issuer))
     sibling = await repo.create_user(User(email="sibling@example.com", oauth_provider="two", oauth_id="same", oauth_issuer=issuer))
-    await repo.disable_identity(issuer, "same")
+    await repo.disable_identity(issuer, "same", actor=OPERATOR)
     holds = [("schedule", "held-schedule", str(released.id))]
     await repo.record_holds(issuer, "same", holds)
     async with sf() as session, session.begin():

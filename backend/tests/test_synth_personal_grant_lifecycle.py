@@ -18,6 +18,7 @@ from test_synth_operator_commands import ownerless
 from test_synth_ownership import client_for
 from test_synth_ownership import room as room
 
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.models import User
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.ownership import hand_over
@@ -119,9 +120,9 @@ async def test_one_disabled_identity_removes_grants_for_every_covered_account_an
     users = [str((await world.repo.create_user(User(email=f"{name}@example.com", oauth_provider=name, oauth_id="same-subject", oauth_issuer=ISSUER))).id) for name in ("first", "second")]
     synth = await world.synth("shared", *users, world.peer)
     await switch_on(world.sf, synth, *users, world.peer)
-    await world.repo.disable_identity(ISSUER, "same-subject")
+    await world.repo.disable_identity(ISSUER, "same-subject", actor=OPERATOR)
     assert await given(world.sf, synth) == {world.peer}
-    await world.repo.enable_identity(ISSUER, "same-subject")
+    await world.repo.enable_identity(ISSUER, "same-subject", actor=OPERATOR)
     assert await given(world.sf, synth) == {world.peer}
 
 

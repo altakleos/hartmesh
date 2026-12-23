@@ -39,3 +39,22 @@ Account creation and sign-in write `display_name_search` alongside
 `display_name`. Seat release clears both. Keep the normalization in the
 backfill migration frozen. The normalized value is private account data
 and appears only in the account archive.
+
+`account_acts` keeps what was done to an account. Write it only through
+`app/gateway/auth/account_acts.py::record`, in the session that makes the change:
+ids and counts, never a name, an address or a credential. A repeated command that
+changes nothing is no act; registration and the first set-up are none either.
+
+Every door that gives a session stamps `last_sign_in_at` first and waits about
+a second for a lock, not the usual 30 (`_impatient_session`). When it can't be
+written, an account is let in as it is stored and the log says so, except one
+with `sign_ins_recorded` and no time: letting it in would make "never signed
+in" false. Nor is one let in as an administrator whose company just took that
+away. A door with a transaction of its own uses `stamp_sign_in`.
+A `sign_ins_recorded` row without a stamp has never signed in, except at a
+Gateway of an earlier release that ran beside this one and stamps no password
+sign-in. Never delete an account on that alone: refuse when it has a chat or a file.
+
+`installation_facts.administrator_existed` closes `/initialize` for good. Every
+write that stores or takes away the administrator role calls
+`note_administrator` first, before it locks any `users` row.

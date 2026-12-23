@@ -59,7 +59,7 @@ def _write_configs(directory: Path) -> tuple[Path, Path]:
 @pytest.fixture
 def local_provider(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     provider = AsyncMock()
-    provider.count_admin_users.return_value = 0
+    provider.administrator_has_existed.return_value = False
     monkeypatch.setattr(auth_router, "get_local_provider", lambda: provider)
     return provider
 

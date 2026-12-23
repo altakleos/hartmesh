@@ -10,10 +10,11 @@ from sqlalchemy import delete, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from app.subagent_batches.identity import resolve_batch_principal
-from deerflow.persistence.user.access import DisabledIdentityRow, RoleLimitRow
+from deerflow.persistence.user.access import AccountActRow, DisabledIdentityRow, InstallationFactRow, RoleLimitRow
 from deerflow.persistence.user.model import UserRow
 
 
@@ -21,7 +22,7 @@ from deerflow.persistence.user.model import UserRow
 async def accounts(tmp_path, monkeypatch):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/users.db")
     async with engine.begin() as connection:
-        await connection.run_sync(lambda sync: UserRow.metadata.create_all(sync, tables=[UserRow.__table__, DisabledIdentityRow.__table__, RoleLimitRow.__table__]))
+        await connection.run_sync(lambda sync: UserRow.metadata.create_all(sync, tables=[row.__table__ for row in (UserRow, AccountActRow, InstallationFactRow, DisabledIdentityRow, RoleLimitRow)]))
         await create_synth_tables(connection)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     repo = SQLiteUserRepository(sessions)
@@ -55,7 +56,7 @@ async def test_revoked_local_owner_cannot_fall_back_to_internal(accounts, change
     repo, owner, sessions = accounts
     batch = _batch(str(owner.id), user_role="admin", is_internal=internal)
     if change == "disabled":
-        await repo.disable_identity(owner.oauth_issuer, owner.oauth_id)
+        await repo.disable_identity(owner.oauth_issuer, owner.oauth_id, actor=OPERATOR)
     elif change == "demoted":
         await repo.limit_role(owner.oauth_issuer, owner.oauth_id, "user")
     elif change == "released":
@@ -101,7 +102,7 @@ async def test_auth_disabled_only_preserves_explicit_synthetic_owner(accounts, m
     batch = _batch("default", user_role="admin", oauth_provider=None, oauth_id=None)
     principal = await resolve_batch_principal(batch, load_user=repo.get_user_by_id)
     assert principal.user_id == "default" and principal.role == "admin"
-    await repo.disable_identity(owner.oauth_issuer, owner.oauth_id)
+    await repo.disable_identity(owner.oauth_issuer, owner.oauth_id, actor=OPERATOR)
     with pytest.raises(PermissionError):
         await resolve_batch_principal(_batch(str(owner.id), user_role="admin"), load_user=repo.get_user_by_id)
     monkeypatch.setenv("DEER_FLOW_AUTH_DISABLED", "0")

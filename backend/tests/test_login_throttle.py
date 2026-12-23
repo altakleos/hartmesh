@@ -86,6 +86,9 @@ class _Provider:
         await equalize_password_timing()
         return None
 
+    async def record_local_sign_in(self, user: Any) -> bool:
+        return True
+
 
 class _User:
     def __init__(self, email: str) -> None:

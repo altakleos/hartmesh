@@ -33,42 +33,21 @@ def _make_app_stub(store=None):
     return app
 
 
-def _make_provider(admin_count=0):
+def _make_provider(existed=False, admin=None):
     p = AsyncMock()
-    p.count_users = AsyncMock(return_value=admin_count)
-    p.count_admin_users = AsyncMock(return_value=admin_count)
+    p.administrator_has_existed = AsyncMock(return_value=existed)
+    p.first_administrator = AsyncMock(return_value=admin)
     p.create_user = AsyncMock()
     p.update_user = AsyncMock(side_effect=lambda u: u)
     return p
-
-
-def _make_session_factory(admin_row=None):
-    """Build a mock async session factory that returns a row from execute()."""
-    row_result = MagicMock()
-    row_result.scalar_one_or_none.return_value = admin_row
-
-    execute_result = MagicMock()
-    execute_result.scalar_one_or_none.return_value = admin_row
-
-    session = AsyncMock()
-    session.execute = AsyncMock(return_value=execute_result)
-
-    # Async context manager
-    session_cm = AsyncMock()
-    session_cm.__aenter__ = AsyncMock(return_value=session)
-    session_cm.__aexit__ = AsyncMock(return_value=False)
-
-    sf = MagicMock()
-    sf.return_value = session_cm
-    return sf
 
 
 # ── First boot: no admin → return early ──────────────────────────────────
 
 
 def test_first_boot_does_not_create_admin():
-    """admin_count==0 → do NOT create admin automatically."""
-    provider = _make_provider(admin_count=0)
+    """No admin has existed → do NOT create admin automatically."""
+    provider = _make_provider()
     app = _make_app_stub()
 
     with patch("app.gateway.deps.get_local_provider", return_value=provider):
@@ -81,7 +60,7 @@ def test_first_boot_does_not_create_admin():
 
 def test_first_boot_skips_migration():
     """No admin → return early before any migration attempt."""
-    provider = _make_provider(admin_count=0)
+    provider = _make_provider()
     store = AsyncMock()
     store.asearch = AsyncMock(return_value=[])
     app = _make_app_stub(store=store)
@@ -104,14 +83,13 @@ def test_admin_exists_triggers_migration():
     admin_row = MagicMock()
     admin_row.id = uuid4()
 
-    provider = _make_provider(admin_count=1)
-    sf = _make_session_factory(admin_row=admin_row)
+    provider = _make_provider(existed=True, admin=admin_row)
     store = AsyncMock()
     store.asearch = AsyncMock(return_value=[])
     app = _make_app_stub(store=store)
 
     with patch("app.gateway.deps.get_local_provider", return_value=provider):
-        with patch("deerflow.persistence.engine.get_session_factory", return_value=sf):
+        with patch("deerflow.persistence.engine.get_session_factory", return_value=MagicMock()):
             from app.gateway.app import _ensure_admin_user
 
             asyncio.run(_ensure_admin_user(app))
@@ -120,14 +98,13 @@ def test_admin_exists_triggers_migration():
 
 
 def test_admin_exists_no_admin_row_skips_migration():
-    """Admin count > 0 but DB row missing (edge case) → skip migration gracefully."""
-    provider = _make_provider(admin_count=2)
-    sf = _make_session_factory(admin_row=None)
+    """An admin has existed but every one is deleted → nobody is given the chats."""
+    provider = _make_provider(existed=True)
     store = AsyncMock()
     app = _make_app_stub(store=store)
 
     with patch("app.gateway.deps.get_local_provider", return_value=provider):
-        with patch("deerflow.persistence.engine.get_session_factory", return_value=sf):
+        with patch("deerflow.persistence.engine.get_session_factory", return_value=MagicMock()):
             from app.gateway.app import _ensure_admin_user
 
             asyncio.run(_ensure_admin_user(app))
@@ -142,12 +119,11 @@ def test_admin_exists_no_store_skips_migration():
     admin_row = MagicMock()
     admin_row.id = uuid4()
 
-    provider = _make_provider(admin_count=1)
-    sf = _make_session_factory(admin_row=admin_row)
+    provider = _make_provider(existed=True, admin=admin_row)
     app = _make_app_stub(store=None)
 
     with patch("app.gateway.deps.get_local_provider", return_value=provider):
-        with patch("deerflow.persistence.engine.get_session_factory", return_value=sf):
+        with patch("deerflow.persistence.engine.get_session_factory", return_value=MagicMock()):
             from app.gateway.app import _ensure_admin_user
 
             asyncio.run(_ensure_admin_user(app))
@@ -157,7 +133,7 @@ def test_admin_exists_no_store_skips_migration():
 
 def test_admin_exists_session_factory_none_skips_migration():
     """get_session_factory() returns None → return early, no crash."""
-    provider = _make_provider(admin_count=1)
+    provider = _make_provider(existed=True)
     store = AsyncMock()
     app = _make_app_stub(store=store)
 
@@ -177,14 +153,13 @@ def test_migration_failure_is_non_fatal():
     admin_row = MagicMock()
     admin_row.id = uuid4()
 
-    provider = _make_provider(admin_count=1)
-    sf = _make_session_factory(admin_row=admin_row)
+    provider = _make_provider(existed=True, admin=admin_row)
     store = AsyncMock()
     store.asearch = AsyncMock(side_effect=RuntimeError("store crashed"))
     app = _make_app_stub(store=store)
 
     with patch("app.gateway.deps.get_local_provider", return_value=provider):
-        with patch("deerflow.persistence.engine.get_session_factory", return_value=sf):
+        with patch("deerflow.persistence.engine.get_session_factory", return_value=MagicMock()):
             from app.gateway.app import _ensure_admin_user
 
             # Should not raise

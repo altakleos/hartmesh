@@ -12,6 +12,7 @@ from ipaddress import ip_address, ip_network
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr, Field, field_validator
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import RedirectResponse
 
 from app.gateway.auth import (
@@ -496,6 +497,25 @@ async def login_local(
         # a store that failed on the way out must not turn a good login into an
         # error. The counter expires on its own.
         logger.warning("Could not clear the login failure counter for %s: throttle store unavailable", account)
+    # Recorded before the session is given. Whoever is known to have signed in
+    # before gets in without the record too.
+    try:
+        recorded = await get_local_provider().record_local_sign_in(user)
+    except (SQLAlchemyError, OSError) as exc:
+        try:
+            stored = await get_local_provider().let_in_unrecorded(user, exc)
+        except (SQLAlchemyError, OSError):
+            stored = None
+        if stored is None:
+            raise _store_unavailable() from None
+        await asyncio.to_thread(require_live_account, stored, completing_setup=True)
+        recorded = stored.token_version == user.token_version
+    if not recorded:
+        # Turned off, deleted or given another password since it was read.
+        current = await get_local_provider().get_user(str(user.id))
+        if current is not None:
+            await asyncio.to_thread(require_live_account, current, completing_setup=True)
+        raise _invalid_credentials_error()
     token = create_access_token(str(user.id), token_version=user.token_version)
     _set_session_cookie(response, token, request, remember_me=remember_me)
 
@@ -549,7 +569,7 @@ async def register(request: Request, response: Response, body: RegisterRequest):
         )
 
     try:
-        user = await get_local_provider().create_user(email=body.email, password=body.password, system_role="user")
+        user = await get_local_provider().create_user(email=body.email, password=body.password, system_role="user", signing_in=True)
     except NoSeatLeft as exc:
         raise _no_seats_error(exc, status.HTTP_403_FORBIDDEN) from None
     except ValueError:
@@ -557,6 +577,9 @@ async def register(request: Request, response: Response, body: RegisterRequest):
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=AuthErrorResponse(code=AuthErrorCode.EMAIL_ALREADY_EXISTS, message="Email already registered").model_dump(),
         )
+    except (SQLAlchemyError, OSError) as exc:
+        logger.error("A registration was refused: it could not be stored (%s)", type(exc).__name__)
+        raise _store_unavailable() from None
 
     await assign_created_account(request.app, user)
     token = create_access_token(str(user.id), token_version=user.token_version)
@@ -731,11 +754,12 @@ async def add_user(request: Request, response: Response, body: AddUserRequest):
     setup (``app.gateway.auth.local_accounts``). No cookie is set: the
     administrator stays signed in as themselves.
     """
+    from app.gateway.auth.account_acts import administrator
     from app.gateway.auth.local_accounts import AddAccountRefused, add_local_account
 
     admin = await require_admin_user(request, detail=_ADD_USER_ADMIN_DETAIL)
     try:
-        added = await add_local_account(get_local_provider(), body.email)
+        added = await add_local_account(get_local_provider(), body.email, added_by=administrator(admin.id))
     except NoSeatLeft as exc:
         raise _no_seats_error(exc, status.HTTP_409_CONFLICT) from None
     except AddAccountRefused as refused:
@@ -945,10 +969,10 @@ async def clear_lockout(request: Request, body: LockoutClearRequest):
 
 @router.get("/setup-status")
 async def setup_status(request: Request):
-    """Check if an admin account exists. Returns needs_setup=True when no admin exists.
+    """Whether the first set-up is open. Returns needs_setup=True while no admin has ever existed.
 
     In sign-on-only mode the answer is a constant that names the mode and
-    nothing else: it does not vary with the admin count or with which
+    nothing else: it does not vary with the admins or with which
     accounts exist, so an unauthenticated caller learns nothing about
     bootstrap, and the frontend (whose own settings are fixed at build time)
     learns to show only the provider's sign-in.
@@ -988,9 +1012,9 @@ async def setup_status(request: Request):
                         del _SETUP_STATUS_CACHE[k]
 
             async def _compute_setup_status() -> dict:
-                admin_count = await get_local_provider().count_admin_users()
+                closed = await get_local_provider().administrator_has_existed()
                 registration_enabled = await asyncio.to_thread(_local_registration_enabled)
-                return {"needs_setup": admin_count == 0, "registration_enabled": registration_enabled, "sign_on_only": False}
+                return {"needs_setup": not closed, "registration_enabled": registration_enabled, "sign_on_only": False}
 
             task = asyncio.create_task(_compute_setup_status())
             _SETUP_STATUS_INFLIGHT[client_ip] = task
@@ -1024,15 +1048,15 @@ class InitializeAdminRequest(BaseModel):
 async def initialize_admin(request: Request, response: Response, body: InitializeAdminRequest):
     """Create the first admin account on initial system setup.
 
-    Only callable when no admin exists. Returns 409 Conflict if an admin
-    already exists, including when a concurrent first-boot request won the
-    claim: the account is created through an atomic check-and-insert rather
-    than a count followed by a create.
+    Only callable while no admin has ever existed. Returns 409 Conflict for
+    good afterwards, also when every admin is off, limited or deleted, and
+    when a concurrent first-boot request won the claim: the account is created
+    through an atomic check-and-insert.
 
     On success, the admin account is created with ``needs_setup=False`` and
     the session cookie is set.
 
-    In sign-on-only mode this refuses whatever the admin count: a tenant
+    In sign-on-only mode this refuses whatever has existed: a tenant
     whose owner has not signed in yet must not be claimable by whoever
     reaches this route first. Administrators come from the provider's
     ``admin_emails`` there.
@@ -1045,9 +1069,9 @@ async def initialize_admin(request: Request, response: Response, body: Initializ
     )
 
     # Fast path only: an initialized system answers without hashing a
-    # password. The claim below is what actually decides, because a count
-    # read here cannot exclude a request already in flight.
-    if await get_local_provider().count_admin_users() > 0:
+    # password. The claim below is what actually decides, because a read
+    # here cannot exclude a request already in flight.
+    if await get_local_provider().administrator_has_existed():
         raise already_initialized
 
     try:
@@ -1059,6 +1083,9 @@ async def initialize_admin(request: Request, response: Response, body: Initializ
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=AuthErrorResponse(code=AuthErrorCode.EMAIL_ALREADY_EXISTS, message="Email already registered").model_dump(),
         )
+    except (SQLAlchemyError, OSError) as exc:
+        logger.error("The first set-up was refused: it could not be stored (%s)", type(exc).__name__)
+        raise _store_unavailable() from None
 
     if user is None:
         raise already_initialized

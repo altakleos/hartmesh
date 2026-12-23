@@ -13,6 +13,7 @@ from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
 
 from app.gateway import storage_spaces as ss
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.models import User
 from deerflow.agent_instances import company, ownership
@@ -180,11 +181,11 @@ async def test_the_owner_change_and_the_refusal_commit_together_or_not_at_all(wo
     with monkeypatch.context() as patch:
         patch.setattr(ownership, "accounts_turned_off", interrupted)
         with pytest.raises(RuntimeError, match="interrupted"):
-            await world.repo.disable_identity(LOCAL_ACCOUNT_ISSUER, world.owner)
+            await world.repo.disable_identity(LOCAL_ACCOUNT_ISSUER, world.owner, actor=OPERATOR)
     assert not await world.repo.is_identity_disabled(LOCAL_ACCOUNT_ISSUER, world.owner)
     assert await world.owners(shared) == (world.owner, None, None)
 
-    assert await world.repo.disable_identity(LOCAL_ACCOUNT_ISSUER, world.owner)
+    assert await world.repo.disable_identity(LOCAL_ACCOUNT_ISSUER, world.owner, actor=OPERATOR)
     returned = ownership.accounts_turned_on
 
     async def stopped(*args, **kwargs):
@@ -194,7 +195,7 @@ async def test_the_owner_change_and_the_refusal_commit_together_or_not_at_all(wo
     with monkeypatch.context() as patch:
         patch.setattr(ownership, "accounts_turned_on", stopped)
         with pytest.raises(RuntimeError, match="interrupted"):
-            await world.repo.enable_identity(LOCAL_ACCOUNT_ISSUER, world.owner)
+            await world.repo.enable_identity(LOCAL_ACCOUNT_ISSUER, world.owner, actor=OPERATOR)
     assert await world.repo.is_identity_disabled(LOCAL_ACCOUNT_ISSUER, world.owner)
     assert await world.owners(shared) == (None, world.owner, "account-off")
 
@@ -202,10 +203,10 @@ async def test_the_owner_change_and_the_refusal_commit_together_or_not_at_all(wo
 async def test_every_account_the_identity_covers_loses_and_regains_its_synths(world):
     first, second = [str((await world.repo.create_user(User(email=f"{name}@example.com", oauth_provider=name, oauth_id="one-person", oauth_issuer=ISSUER))).id) for name in ("sso", "other-sso")]
     one, two, unrelated = await world.synth("shared", owner=first), await world.synth("shared", owner=second), await world.synth()
-    change = await world.repo.disable_identity(ISSUER, "one-person")
+    change = await world.repo.disable_identity(ISSUER, "one-person", actor=OPERATOR)
     assert change and (change.ownerless, change.operations_abandoned) == (2, 0)
     assert [await world.owners(agent) for agent in (one, two, unrelated)] == [(None, first, "account-off"), (None, second, "account-off"), (world.owner, None, None)]
-    assert (await world.repo.enable_identity(ISSUER, "one-person")).owner_again == 2
+    assert (await world.repo.enable_identity(ISSUER, "one-person", actor=OPERATOR)).owner_again == 2
     assert [await world.owners(agent) for agent in (one, two)] == [(first, None, None), (second, None, None)]
 
 
@@ -358,11 +359,11 @@ async def test_an_account_still_off_through_another_identity_gets_nothing_back(w
     """An account linked before its issuer was recorded matches on its subject alone."""
     legacy = str((await world.repo.create_user(User(email="legacy@example.com", oauth_provider="sso", oauth_id="legacy"))).id)
     shared = await world.synth("shared", owner=legacy)
-    await world.repo.disable_identity(ISSUER, "legacy")
-    await world.repo.disable_identity("https://second.example.com", "legacy")
-    assert (await world.repo.enable_identity(ISSUER, "legacy")).owner_again == 0
+    await world.repo.disable_identity(ISSUER, "legacy", actor=OPERATOR)
+    await world.repo.disable_identity("https://second.example.com", "legacy", actor=OPERATOR)
+    assert (await world.repo.enable_identity(ISSUER, "legacy", actor=OPERATOR)).owner_again == 0
     assert await world.owners(shared) == (None, legacy, "account-off")
-    assert (await world.repo.enable_identity("https://second.example.com", "legacy")).owner_again == 1
+    assert (await world.repo.enable_identity("https://second.example.com", "legacy", actor=OPERATOR)).owner_again == 1
     assert await world.owners(shared) == (legacy, None, None)
 
 
@@ -448,7 +449,7 @@ async def test_a_release_counts_the_conversations_nobody_remains_in_and_deletes_
         # Access removed and account off: their conversations come back, so they remain.
         await session.delete(await session.get(AgentInstanceGrantRow, (shared.id, world.peer)))
         (await session.get(UserRow, str(gone.id))).released_at = datetime.now(UTC)
-    await world.repo.disable_identity(LOCAL_ACCOUNT_ISSUER, str(third.id))
+    await world.repo.disable_identity(LOCAL_ACCOUNT_ISSUER, str(third.id), actor=OPERATOR)
     async with world.sf() as session:
         before = set(await session.scalars(select(ThreadMetaRow.thread_id)))
         participants = await session.scalar(select(func.count()).select_from(AgentConversationParticipantRow))

@@ -16,13 +16,10 @@ import asyncio
 import secrets
 import sys
 
-from sqlalchemy import select
-
 from app.gateway.auth.credential_file import write_initial_credentials
 from app.gateway.auth.password import hash_password
 from app.gateway.auth.repositories.base import UserNotFoundError
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
-from deerflow.persistence.user.model import UserRow
 
 
 async def _run(email: str | None) -> int:
@@ -55,16 +52,8 @@ async def _run(email: str | None) -> int:
         if email:
             user = await repo.get_user_by_email(email)
         else:
-            # Find first admin via direct SELECT — repository does not
-            # expose a "first admin" helper and we do not want to add
-            # one just for this CLI.
-            async with sf() as session:
-                stmt = select(UserRow).where(UserRow.system_role == "admin").limit(1)
-                row = (await session.execute(stmt)).scalar_one_or_none()
-            if row is None:
-                user = None
-            else:
-                user = await repo.get_user_by_id(row.id)
+            # Never a deleted one, and rather one whose account is on.
+            user = await repo.first_administrator()
 
         if user is None:
             if email:

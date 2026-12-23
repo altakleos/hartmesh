@@ -349,7 +349,7 @@ async def _ensure_admin_user(app: FastAPI) -> None:
     "no-auth → with-auth" upgrade path: users who ran DeerFlow without
     authentication have existing LangGraph thread data that needs an
     owner assigned.
-        First boot (no admin exists):
+        First boot (no admin has ever existed):
             - Does NOT create any user accounts automatically.
             - The operator must visit ``/setup`` to create the first admin.
 
@@ -362,11 +362,8 @@ async def _ensure_admin_user(app: FastAPI) -> None:
     alongside the auth module via create_all, so freshly created tables
     never contain NULL-owner rows.
     """
-    from sqlalchemy import select
-
     from app.gateway.deps import get_local_provider
     from deerflow.persistence.engine import get_session_factory
-    from deerflow.persistence.user.model import UserRow
 
     try:
         provider = get_local_provider()
@@ -376,29 +373,23 @@ async def _ensure_admin_user(app: FastAPI) -> None:
         logger.warning("Auth persistence not ready; skipping admin bootstrap check")
         return
 
-    sf = get_session_factory()
-    if sf is None:
+    if get_session_factory() is None:
         return
 
-    admin_count = await provider.count_admin_users()
-
-    if admin_count == 0:
+    if not await provider.administrator_has_existed():
         logger.info("=" * 60)
         logger.info("  First boot detected — no admin account exists.")
         logger.info("  Visit /setup to complete admin account creation.")
         logger.info("=" * 60)
         return
 
-    # Admin already exists — run orphan thread migration for any
-    # LangGraph thread metadata that pre-dates the auth module.
-    async with sf() as session:
-        stmt = select(UserRow).where(UserRow.system_role == "admin").limit(1)
-        row = (await session.execute(stmt)).scalar_one_or_none()
+    # Run orphan thread migration for any LangGraph thread metadata that
+    # pre-dates the auth module. A deleted administrator is given nothing.
+    admin = await provider.first_administrator()
+    if admin is None:
+        return
 
-    if row is None:
-        return  # Should not happen (admin_count > 0 above), but be safe.
-
-    admin_id = str(row.id)
+    admin_id = str(admin.id)
 
     # LangGraph store orphan migration — non-fatal.
     # This covers the "no-auth → with-auth" upgrade path for users

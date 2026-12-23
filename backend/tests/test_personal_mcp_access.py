@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from support.mcp_fake_client import remote_discovery_through_fake_client  # noqa: F401 - fixture
 
 from app.gateway import personal_mcp_access as gateway_access
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.local_provider import LocalAuthProvider
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
@@ -22,7 +23,7 @@ from deerflow.mcp import personal_access
 from deerflow.mcp.task_tool_caller import McpTaskToolCaller
 from deerflow.mcp.user_config import load_user_mcp_config, user_mcp_config_path
 from deerflow.mcp.user_tools import _guard, _load
-from deerflow.persistence.user.access import DisabledIdentityRow, IdentityHoldRow, RoleLimitRow
+from deerflow.persistence.user.access import AccountActRow, DisabledIdentityRow, IdentityHoldRow, InstallationFactRow, RoleLimitRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import reset_current_user, set_current_user
 
@@ -31,7 +32,7 @@ from deerflow.runtime.user_context import reset_current_user, set_current_user
 async def accounts(tmp_path, monkeypatch):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/users.db")
     async with engine.begin() as connection:
-        for row in (UserRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow):
+        for row in (UserRow, AccountActRow, InstallationFactRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow):
             await connection.run_sync(row.__table__.create)
         await create_synth_tables(connection)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -119,7 +120,7 @@ async def test_revocation_blocks_discovery_existing_tools_and_cached_durable_cal
             elif revocation == "disable":
                 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 
-                await repository.disable_identity(LOCAL_ACCOUNT_ISSUER, owner)
+                await repository.disable_identity(LOCAL_ACCOUNT_ISSUER, owner, actor=OPERATOR)
             elif revocation == "release":
                 from datetime import UTC, datetime
 

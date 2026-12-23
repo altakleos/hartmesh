@@ -34,6 +34,7 @@ from __future__ import annotations
 import secrets
 from dataclasses import dataclass, field
 
+from app.gateway.auth.account_acts import Actor
 from app.gateway.auth.errors import AuthErrorCode
 from app.gateway.auth.local_provider import LocalAuthProvider
 from app.gateway.auth.mode import sign_on_only
@@ -75,8 +76,10 @@ def refuse_unless_local_passwords() -> None:
         raise AddAccountRefused(AuthErrorCode.SIGN_ON_REQUIRED, SIGN_ON_ONLY_MESSAGE)
 
 
-async def add_local_account(provider: LocalAuthProvider, email: str) -> AddedAccount:
+async def add_local_account(provider: LocalAuthProvider, email: str, *, added_by: Actor) -> AddedAccount:
     """Create a ``user`` account for ``email`` whose first sign-in must choose a password.
+
+    ``added_by`` is recorded in the transaction that creates the account.
 
     ``email`` has already been validated as an address by the caller (the
     route's ``EmailStr``, the command's parser), exactly as ``/register``
@@ -86,7 +89,7 @@ async def add_local_account(provider: LocalAuthProvider, email: str) -> AddedAcc
     refuse_unless_local_passwords()
     one_time_password = secrets.token_urlsafe(ONE_TIME_PASSWORD_BYTES)
     try:
-        user = await provider.create_user(email=email, password=one_time_password, system_role=ADDED_ROLE, needs_setup=True)
+        user = await provider.create_user(email=email, password=one_time_password, system_role=ADDED_ROLE, needs_setup=True, added_by=added_by)
     except ValueError:
         raise AddAccountRefused(AuthErrorCode.EMAIL_ALREADY_EXISTS, EMAIL_TAKEN_MESSAGE) from None
     return AddedAccount(user=user, one_time_password=one_time_password)

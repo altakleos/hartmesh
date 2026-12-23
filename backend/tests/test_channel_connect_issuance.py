@@ -15,6 +15,7 @@ from sqlalchemy.schema import DropSchema
 from support.postgres import asyncpg_test_url
 
 from app.channels.runtime_config_store import ChannelRuntimeConfigStore, SqlChannelRuntimeConfigStore
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
@@ -143,7 +144,7 @@ async def test_browser_issuance_requires_a_live_account_before_session_invalidat
     async with client(user, issuing) as browser:
         assert (await browser.post(_CONNECT)).status_code == 409
         await users.create_user(user)
-        await users.disable_identity(user.oauth_issuer, user.oauth_id)
+        await users.disable_identity(user.oauth_issuer, user.oauth_id, actor=OPERATOR)
         assert (await browser.post(_CONNECT)).status_code == 409
     assert await issuing.count_oauth_states(owner_user_id=str(user.id), provider="slack") == 0
 
@@ -215,9 +216,9 @@ async def test_account_backed_code_cannot_become_an_unbound_or_restored_credenti
             await session.execute(delete(UserRow).where(UserRow.id == owner))
     else:
         # Simulate the disable command being interrupted before its code sweep.
-        await users.disable_identity(user.oauth_issuer, user.oauth_id)
+        await users.disable_identity(user.oauth_issuer, user.oauth_id, actor=OPERATOR)
         await users.end_sessions(owner)
-        await users.enable_identity(user.oauth_issuer, user.oauth_id)
+        await users.enable_identity(user.oauth_issuer, user.oauth_id, actor=OPERATOR)
 
     assert await peer.confirm_binding(provider="slack", state=code, external_account_id="platform", workspace_id="workspace") is None
     assert await peer.consume_oauth_state(provider="slack", state=code) is None

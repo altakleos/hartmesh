@@ -195,12 +195,13 @@ async def test_departure_or_disabled_sender_stops_cached_tool(instances, install
     from sqlalchemy.orm import sessionmaker
 
     from app.connections.store import ConnectionStore
+    from app.gateway.auth.account_acts import OPERATOR
     from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
     from app.gateway.storage_spaces import human_lookup
     from deerflow.agent_instances.contract import LeftConversation
     from deerflow.agent_instances.middleware import InstanceAuthorityMiddleware
     from deerflow.mcp.service_connections import get_connection_store, set_connection_store
-    from deerflow.persistence.user.access import RoleLimitRow
+    from deerflow.persistence.user.access import AccountActRow, RoleLimitRow
 
     env = installation("sample-mail")
     sender = PrincipalRef("human", str(uuid4()))
@@ -221,7 +222,7 @@ async def test_departure_or_disabled_sender_stops_cached_tool(instances, install
     store = ConnectionStore(sessionmaker(engine), env.store.cipher, env.store.catalog)
     try:
         with store.sessions.begin() as db:
-            for model in (RoleLimitRow, DisabledIdentityRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, SynthConnectionGrantRow):
+            for model in (AccountActRow, RoleLimitRow, DisabledIdentityRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, SynthConnectionGrantRow):
                 model.__table__.create(db.connection(), checkfirst=True)
             now = datetime.now(UTC)
             db.add(ConnectionServiceRow(service_id="sample-mail", enabled=True, enabled_by="admin", enabled_at=now))
@@ -260,7 +261,7 @@ async def test_departure_or_disabled_sender_stops_cached_tool(instances, install
         else:
             accounts = SQLiteUserRepository(sf)
             case.agents.directory.human = human_lookup(accounts)
-            await accounts.disable_identity(LOCAL_ACCOUNT_ISSUER, sender.subject_id)
+            await accounts.disable_identity(LOCAL_ACCOUNT_ISSUER, sender.subject_id, actor=OPERATOR)
             refusal, reason = connection_tools.ConnectionRefused, "account-off"
         count = len(env.stub.requests)
         tool = tools[0]

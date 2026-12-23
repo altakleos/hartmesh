@@ -252,7 +252,10 @@ identity-provider account is never linked onto a local one. Clearing them is
 the deployer's job, with the Gateway stopped:
 `DELETE FROM users WHERE password_hash IS NOT NULL AND oauth_provider IS NULL;`
 (their conversations stay in the database under the old account id and are
-not reachable by the new one). A tenant deployed in this mode starts with no
+not reachable by the new one). The first set-up does not open again after
+that, also not when local passwords are turned back on: the deployment
+remembers that it had an administrator. Make sure first that somebody signs in
+through the provider as an administrator. A tenant deployed in this mode starts with no
 local accounts and needs none.
 
 **An account never crosses issuers.** Each provider-created account records
@@ -573,8 +576,8 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   follow the claim, and where they come from `admin_emails` instead, only a
   sign-in that changes the account's address. Personal access tokens never
   reach an administrator route, whether or not a limit holds. With local
-  passwords on it refuses to limit the **last administrator**: a deployment
-  with none offers first-boot setup to whoever reaches it first. Restoring a
+  passwords on it refuses to limit the **last administrator**: nobody could
+  administer the installation then. Restoring a
   database backup taken before a limit was set drops that limit with it;
   re-apply your record afterwards, as after any restore.
 - The `disable` and role-limit documents say **when each surface
@@ -731,8 +734,12 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   refusal reached under `identity_also_covers`.
 - `list` shows every account -- issuer, subject, email, role, whether it is
   off and since when, whether its address was released and which one it held,
-  and its last sign-in (`users.last_sign_in_at`, stamped
-  at every provider sign-in), and its `role_limit` -- plus every identity
+  and its last sign-in (`users.last_sign_in_at`, stamped before a session is
+  given; `null` on an account from before the upgrade that began recording
+  them means unknown. When the database can't be written, a person who has
+  signed in before gets in after about a second all the same, and the Gateway
+  log says `The time of a sign-in ... was not noted`; somebody's first sign-in
+  is refused then and can be tried again), and its `role_limit` -- plus every identity
   turned off before it had an account (`disabled_without_account`) and
   every role limit held for one (`role_limits_without_account`), for the
   deployer to compare with the provider's list.
@@ -824,8 +831,12 @@ unmodified bundle serves a sign-on-only `.env` and a local-password one.
 The first administrator is created on the first-admin page (or
 `/api/v1/auth/initialize`) while there is none, whichever the key says --
 anyone who reaches the tenant first can take that page, so create the first
-administrator before the tenant is published. `reset_admin` works as before,
-and its reset account is confined like an added one (below) until its person
+administrator before the tenant is published. Once an administrator has
+existed the page is closed for good, also when that account is turned off,
+limited or deleted. No command makes somebody an administrator yet: without
+one left, `enable` or `lift-role-limit` can bring one back, a deleted one
+can't be brought back, so keep a second. `reset_admin` without `--email` takes the oldest
+administrator who is not deleted, one whose account is on first, and its reset account is confined like an added one (below) until its person
 completes setup. `/health` names the state (`"auth_mode":
 "local"`, `"registration": "open"` or `"closed"`), and so does the start line
 (`auth mode: local (local passwords on; registration closed)`).
