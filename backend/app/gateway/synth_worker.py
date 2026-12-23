@@ -1,0 +1,132 @@
+"""Does the times of the synths' tasks: each becomes one assignment and is started as its owner would.
+
+It implements ``app.scheduler.workers.Worker``. Nothing wires it while
+``timed_tasks.SYNTH_TASKS_READY`` is off.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Collection
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import select
+
+from app.gateway.work_execution import activate_work
+from app.scheduler.workers import Wait
+from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused, internal_request, require
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, ExecutionUnavailable, InstanceIdentity, Refusal
+from deerflow.agent_instances.timed_pieces import MAX_STARTS, TimedPieces
+from deerflow.agent_instances.work import AgentWork
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.persistence.scheduled_task_details import ScheduledTaskDetailsRepository
+from deerflow.persistence.scheduled_tasks.model import SYNTH_CONTEXT_MODE
+from deerflow.runtime.run_origin import make_origin
+from deerflow.scheduler.runtime import ScheduledLaunchClaim
+from deerflow.spaces.runtime_owner import StorageRuntimeUnavailable
+
+logger = logging.getLogger(__name__)
+
+# Nothing is wrong with the task: there is no room, or the host is not ready yet.
+WAITS = frozenset({"busy", "work-limit", "run-limit", "restarting", "starting-elsewhere", "storage-busy", "execution-unavailable", "lifecycle-pending"})
+
+
+class CannotStart(Exception):
+    """This time cannot start, and waiting would not help. ``str`` is the reason's code."""
+
+
+class SynthWorker:
+    kinds = frozenset({SYNTH_CONTEXT_MODE})
+    max_run_seconds = None
+
+    def __init__(self, app: Any) -> None:
+        self._app = app
+        self._recovered = False
+
+    def _agents(self):
+        agents = getattr(self._app.state, "agent_instances", None)
+        if agents is None:
+            raise Wait("execution-unavailable")
+        return agents
+
+    def _pieces(self) -> TimedPieces:
+        return TimedPieces(AgentWork(self._agents()))
+
+    async def preflight(self) -> Collection[str]:
+        """The waiting times whose synth has no room now. Reads only."""
+        agents = self._agents()
+        waiting = await ScheduledTaskDetailsRepository(agents._sf).list_waiting()
+        if not waiting:
+            return ()
+        async with agents._sf() as session:
+            rows = await session.scalars(select(AgentInstanceRow).where(AgentInstanceRow.id.in_({time["instance_id"] for time in waiting})))
+            synths = [InstanceIdentity.from_row(row) for row in rows]
+        busy = set()
+        for synth in synths:
+            state = await agents.execution_probe(synth.id) if agents.execution_probe is not None else None
+            try:
+                if state is not None and state.execution != "ready":
+                    raise ExecutionUnavailable(state.reason)
+                if agents.residents is not None and synth.home_id is not None:
+                    agents.residents.require_room(synth, work=True)
+            except Refusal:
+                busy.add(synth.id)
+        # One that has its assignment may be under way already: ``start`` finds out.
+        return {time["occurrence_id"] for time in waiting if time["instance_id"] in busy and time["work_id"] is None}
+
+    async def start(self, task: dict[str, Any], occurrence: dict[str, Any], *, now: datetime, claim: ScheduledLaunchClaim | None) -> dict[str, Any]:
+        if claim is None:
+            raise RuntimeError("a synth's time starts only under a numbered claim")
+        pieces = self._pieces()
+        try:
+            return await self._start(pieces, claim, owner_id=task["user_id"])
+        except Exception:
+            # Whatever was refused or changed meanwhile: with a run at work, the time follows it.
+            run = await pieces.run_of(claim)
+            if run is None:
+                raise
+            return run
+
+    async def _start(self, pieces: TimedPieces, claim: ScheduledLaunchClaim, *, owner_id: str) -> dict[str, Any]:
+        try:
+            await require(owner_id, "agents:write", "runs:create")
+            await pieces.make(claim, owner_id=owner_id)
+            return await self._activate(pieces, claim, owner_id=owner_id)
+        except AuthorityUnavailable:
+            raise Wait("authority-unavailable") from None
+        except AccessOff as exc:
+            raise CannotStart("account-off") from exc
+        except StorageRuntimeUnavailable as exc:
+            await pieces.discard(claim.occurrence_id, claim=claim)
+            raise Wait("execution-unavailable") from exc
+        except (Refusal, AgentDenied, AgentConflict, CeilingRefused) as exc:
+            reason = getattr(exc, "reason", None)
+            if reason in WAITS:
+                # The words are read again when there is room.
+                await pieces.discard(claim.occurrence_id, claim=claim)
+                raise Wait(reason) from exc
+            raise CannotStart(reason or str(exc)) from exc
+
+    async def _activate(self, pieces: TimedPieces, claim: ScheduledLaunchClaim, *, owner_id: str) -> dict[str, Any]:
+        request = internal_request(self._app, owner_id)
+        request.state.run_origin = make_origin("schedule")
+        for _ in range(MAX_STARTS + 1):
+            start = await pieces.next_start(claim, owner_id=owner_id)
+            if start.run_id is not None:
+                return {"run_id": start.run_id, "thread_id": start.thread_id}
+            await activate_work(request, instance_id=start.instance_id, work_id=start.work_id, body=start.request, admission=pieces.start_admission(claim, owner_id=owner_id))
+        raise CannotStart("run-never-started")
+
+    async def stop(self, run_id: str) -> object:
+        return await self._app.state.run_manager.cancel(run_id, action="interrupt")
+
+    async def ended(self, run_id: str) -> asyncio.Future | bool | None:
+        # ``recover`` reads the end from the attempt; there is nothing to observe here.
+        return None
+
+    async def recover(self, *, now: datetime, starting: bool = False) -> None:
+        if getattr(self._app.state, "agent_instances", None) is not None:
+            await self._pieces().recover(now=now, everything=not self._recovered)
+            self._recovered = True

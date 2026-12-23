@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import agent_access, work_files
+from deerflow.agent_instances import agent_access, timed_tasks, work_files
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal, WorkRefused
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.work_contract import AssignmentFields, DelegateWork, WorkBlocker, WorkCommand, WorkOutcome, WorkReview, WorkSource
@@ -215,7 +215,7 @@ class AgentWork:
             query = self._with_attempt(
                 select(AgentWorkRow, AgentInstanceRow)
                 .join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
-                .where(agent_access.has_access(actor.subject_id), AgentInstanceRow.status != "deleted")
+                .where(agent_access.has_access(actor.subject_id), AgentInstanceRow.status != "deleted", timed_tasks.listed())
                 .order_by(AgentWorkRow.created_at.desc(), AgentWorkRow.id.desc())
                 .limit(limit)
                 .offset(offset)
@@ -259,7 +259,7 @@ class AgentWork:
                 query = self._with_attempt(
                     select(AgentWorkRow, AgentInstanceRow)
                     .join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
-                    .where(AgentWorkRow.instance_id == instance_id, agent_access.has_access(actor.subject_id), *basis.where(AgentWorkRow))
+                    .where(AgentWorkRow.instance_id == instance_id, agent_access.has_access(actor.subject_id), timed_tasks.listed(), *basis.where(AgentWorkRow))
                     .order_by(AgentWorkRow.created_at, AgentWorkRow.id)
                     .limit(limit + 1)
                 )
@@ -475,7 +475,8 @@ class AgentWork:
         await session.flush()
         return snapshot
 
-    async def delegate(self, *, actor, instance_id, request: DelegateWork, admission=None):
+    async def delegate(self, *, actor, instance_id, request: DelegateWork, admission=None, timed_work_id=None, review_never=False):
+        """Record an assignment. The last two are the host's, for one it makes at a set time; no route takes them."""
         request = DelegateWork.model_validate(request.model_dump(exclude_unset=True))
         await self.agents._human(actor)
 
@@ -499,7 +500,7 @@ class AgentWork:
             return None, parent, view, policy
 
         async def perform():
-            work_id, copied = uuid4().hex, []
+            work_id, copied = timed_work_id or uuid4().hex, []
             if request.conversation_files is not None:
                 async with self._sf() as session, session.begin():
                     receipt, _parent, view, _policy = await admit(session)
@@ -529,7 +530,7 @@ class AgentWork:
                     revision=1,
                     status="open",
                     sources=[source.model_dump() for source in [*(request.sources or []), *copied]],
-                    review_required=policy.review_required if request.review_required is None else request.review_required,
+                    review_required=not review_never and (policy.review_required if request.review_required is None else request.review_required),
                     review_state="none",
                 )
                 session.add(row)
@@ -657,7 +658,7 @@ class AgentWork:
             else:
                 self._responsibility(policy, row.responsibility)
                 row.definition_revision = parent.definition_revision
-                row.review_required = row.review_required or policy.review_required
+                row.review_required = row.review_required or (policy.review_required and not await timed_tasks.goes_without_review(session, row.id))
             row.assignment_revision += 1
             row.blocker = None
             if row.status == "blocked":

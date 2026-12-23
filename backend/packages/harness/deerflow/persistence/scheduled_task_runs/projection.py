@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy.orm.attributes import flag_modified
 
 from deerflow.persistence.scheduled_task_runs.notices import record_pause
-from deerflow.scheduler.schedules import pauses_unschedulable
+from deerflow.scheduler.schedules import pauses_unschedulable, stored_next_run_at
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -99,6 +99,27 @@ def account_launch(task: ScheduledTaskRow, occurrence: ScheduledTaskRunRow, run_
     # timestamp. Callers that also project a result explicitly set updated_at.
     flag_modified(task, "updated_at")
     return True
+
+
+def after_nothing_started(task: ScheduledTaskRow, *, now: datetime) -> tuple[str, datetime | None, str | None]:
+    """The status and next date after a scheduled time that never started, and why no date computes.
+
+    A synth's task got its next date when the time entered the queue, and its
+    owner can withdraw it meanwhile: both stay. A one-time task has failed,
+    unless its owner gave it a new date, which is still to come.
+    """
+    from deerflow.persistence.scheduled_tasks.model import SYNTH_CONTEXT_MODE
+
+    if task.context_mode == SYNTH_CONTEXT_MODE:
+        status = task.status
+        if task.schedule_type == "once" and status != "cancelled":
+            if task.next_run_at is None:
+                status = "failed"
+            elif status == "completed":
+                status = "enabled"
+        return status, task.next_run_at, None
+    next_at, schedule_error = stored_next_run_at(task.schedule_type, task.schedule_spec, task.timezone, now=now)
+    return "failed" if task.schedule_type == "once" else "enabled", next_at, schedule_error
 
 
 def pause_unschedulable(task: ScheduledTaskRow, schedule_error: str | None, *, notice_at: datetime | None = None) -> None:

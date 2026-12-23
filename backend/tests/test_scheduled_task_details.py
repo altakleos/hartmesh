@@ -575,7 +575,13 @@ async def test_a_synths_task_that_fails_or_ends_sends_no_released_notice(stores)
 
     async with stores.sf() as session:
         rows = {row.id: (row.status, row.web_notice) for row in await session.scalars(select(ScheduledTaskRow))}
-    assert rows == {"fails": ("enabled", None), "ends": ("completed", None), "waits": ("paused", None)}
+    assert rows == {"fails": ("enabled", None), "ends": ("completed", None), "waits": ("enabled", None)}
+
+    # A date that no longer computes pauses the task when its next time enters the queue.
+    await stores.times.create(run_record_id="again", task_id="waits", thread_id="t", scheduled_for=now, trigger="scheduled", status="queued")
+    async with stores.sf() as session:
+        broken = await session.get(ScheduledTaskRow, "waits")
+        assert (broken.status, broken.next_run_at, broken.web_notice) == ("paused", None, None)
     assert (seen.await_count, chat.await_count) == (0, 0)
 
 

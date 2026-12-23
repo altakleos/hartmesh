@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from datetime import UTC, datetime
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
@@ -37,11 +37,12 @@ class Worker(Protocol):
     # Past this the scheduler fails the time and asks for ``stop``; None is no limit.
     max_run_seconds: int | None
 
-    async def preflight(self) -> None:
-        """Raise ``Wait`` while no time of these kinds could start.
+    async def preflight(self) -> Collection[str] | None:
+        """The ids of the times in the queue that could only wait now, if any.
 
-        Asked before a time is claimed, so waiting here costs it no attempt and
-        its place in the batch goes to another kind.
+        Raise ``Wait`` while no time of these kinds could start. Asked before a
+        time is claimed, so waiting here costs it no attempt and its place in
+        the batch goes to another.
         """
 
     async def start(self, task: dict[str, Any], occurrence: dict[str, Any], *, now: datetime, claim: ScheduledLaunchClaim | None) -> dict[str, Any]:

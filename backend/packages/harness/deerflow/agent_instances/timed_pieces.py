@@ -1,0 +1,282 @@
+"""What one time of a synth's task makes: an assignment, its start, and nothing twice.
+
+The time (``scheduled_task_runs``), the assignment and its attempt commit apart,
+so whoever starts one can be gone between any two of them. Every identity here
+therefore follows from the time: whoever comes next finds what is there and
+goes on with it. Each write names the claim it was made under and is refused
+once another claim has the time.
+"""
+
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import and_, delete, exists, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied
+from deerflow.agent_instances.work import UNRESOLVED, AgentWork
+from deerflow.agent_instances.work_contract import DelegateWork, WorkSource
+from deerflow.agent_instances.work_execution_contract import ActivateWork
+from deerflow.agent_instances.work_files import derived
+from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
+from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow, ScheduledTaskPieceRow
+from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
+from deerflow.persistence.scheduled_task_runs.projection import account_launch
+from deerflow.persistence.scheduled_task_runs.sql import ScheduledTaskRunRepository, _launch_lease_is_alive
+from deerflow.persistence.scheduled_tasks.model import TERMINAL_RUN_STATUSES, ScheduledTaskRow
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.scheduler.runtime import ScheduledLaunchClaim
+from deerflow.scheduler.schedules import UNSCHEDULABLE_ERROR_PREFIX
+from deerflow.spaces.contract import PrincipalRef
+from deerflow.utils.file_io import await_drained
+
+logger = logging.getLogger(__name__)
+
+# A start can be lost before a run exists. After so many the time has failed.
+MAX_STARTS = 3
+_READS = 3
+
+
+class ClaimLost(Exception):
+    """Another claim has the time now, or nobody waits for it any more."""
+
+
+class _TaskChanged(Exception):
+    """The words, files or times changed after they were read."""
+
+
+@dataclass(frozen=True)
+class TimedStart:
+    """The next start of a time's assignment. With a ``run_id`` it has happened."""
+
+    instance_id: str
+    work_id: str
+    request: ActivateWork
+    run_id: str | None = None
+    thread_id: str | None = None
+
+
+def _attempt_of(piece):
+    return and_(AgentWorkAttemptRow.work_id == piece.work_id, AgentWorkAttemptRow.activation_id == piece.activation_id)
+
+
+class TimedPieces:
+    def __init__(self, work: AgentWork) -> None:
+        self.work = work
+        self._sf = work._sf
+
+    @staticmethod
+    async def _locked(session: AsyncSession, occurrence_id: str):
+        """The task, the time and its record, in the order every writer takes them."""
+        task_id = await session.scalar(select(ScheduledTaskRunRow.task_id).where(ScheduledTaskRunRow.id == occurrence_id))
+        task = await ScheduledTaskRunRepository._lock_task(session, task_id) if task_id is not None else None
+        time = await session.get(ScheduledTaskRunRow, occurrence_id, with_for_update=True, populate_existing=True)
+        piece = await session.get(ScheduledTaskPieceRow, occurrence_id, with_for_update=True, populate_existing=True)
+        if task is None or time is None or piece is None:
+            raise ClaimLost
+        return task, time, piece
+
+    async def _claimed(self, session: AsyncSession, claim: ScheduledLaunchClaim):
+        task, time, piece = await self._locked(session, claim.occurrence_id)
+        if (time.status, time.lease_owner, time.attempt_count) != ("launching", claim.lease_owner, claim.attempt_count):
+            raise ClaimLost
+        return task, time, piece
+
+    async def _allowed(self, session: AsyncSession, claim: ScheduledLaunchClaim, owner_id: str):
+        """The same, while the task is still on and still the owner's, and so is the synth."""
+        task, time, piece = await self._claimed(session, claim)
+        details = await session.get(ScheduledTaskDetailsRow, task.id, populate_existing=True)
+        synth_owner = await session.scalar(select(AgentInstanceRow.owner_id).where(AgentInstanceRow.id == details.instance_id))
+        if not task.user_id == owner_id == synth_owner:
+            raise AgentDenied("The task has another owner now", reason="not-owner")
+        if task.status == "cancelled" or (task.status == "paused" and time.trigger != "manual"):
+            unschedulable = task.status == "paused" and (task.last_error or "").startswith(UNSCHEDULABLE_ERROR_PREFIX)
+            raise AgentDenied("The task was turned off", reason="schedule-invalid" if unschedulable else "task-off")
+        return task, time, piece, details
+
+    async def make(self, claim: ScheduledLaunchClaim, *, owner_id: str) -> None:
+        """Make the assignment of this time, unless it has one: then its words stay as they are."""
+        occurrence_id = claim.occurrence_id
+        work_id = derived("task-piece", occurrence_id)
+        for _ in range(_READS):
+            async with self._sf() as session:
+                query = (
+                    select(ScheduledTaskRow, ScheduledTaskDetailsRow, ScheduledTaskPieceRow)
+                    .join(ScheduledTaskDetailsRow, ScheduledTaskDetailsRow.task_id == ScheduledTaskRow.id)
+                    .join(ScheduledTaskPieceRow, ScheduledTaskPieceRow.task_id == ScheduledTaskRow.id)
+                )
+                found = (await session.execute(query.where(ScheduledTaskPieceRow.occurrence_id == occurrence_id))).one_or_none()
+            if found is None:
+                raise ClaimLost
+            task, given, piece = found
+            if piece.work_id is not None:
+                return
+            fields: dict[str, Any] = {"operation_id": derived("task-give", occurrence_id), "objective": task.prompt, "success_criteria": given.done_when or ""}
+            if given.sources:
+                fields["sources"] = [WorkSource.model_validate(source) for source in given.sources]
+            if given.responsibility is not None:
+                fields["responsibility"] = given.responsibility
+            # As the task is now: it can have changed since the time was queued.
+            repeats = task.schedule_type != "once"
+            if given.review is not None and not repeats:
+                fields["review_required"] = given.review
+
+            async def admission(session: AsyncSession, revision: int = given.revision, repeats: bool = repeats) -> None:
+                task, _time, piece, details = await self._allowed(session, claim, owner_id)
+                if details.revision != revision:
+                    raise _TaskChanged
+                piece.work_id, piece.activation_id, piece.repeats = work_id, self._start_id(piece), repeats
+                if task.schedule_type == "once" and task.next_run_at is None:
+                    # Its date left with this time. One it was given since is still to come.
+                    task.status = "completed"
+
+            try:
+                actor = PrincipalRef("human", owner_id)
+                await self.work.delegate(actor=actor, instance_id=given.instance_id, request=DelegateWork(**fields), admission=admission, timed_work_id=work_id, review_never=repeats)
+            except _TaskChanged:
+                continue
+            return
+        raise AgentConflict("The task kept changing while it was read", reason="task-changed")
+
+    @staticmethod
+    def _start_id(piece: ScheduledTaskPieceRow) -> str:
+        return derived("task-start", piece.occurrence_id, str(piece.starts))
+
+    async def next_start(self, claim: ScheduledLaunchClaim, *, owner_id: str) -> TimedStart:
+        """The start to ask for: the one under way, or a new one if that was lost before its run."""
+
+        async def perform() -> TimedStart:
+            async with self._sf() as session, session.begin():
+                await self.work.agents._reserve_writer(session)
+                _task, _time, piece, details = await self._allowed(session, claim, owner_id)
+                attempt = await session.scalar(select(AgentWorkAttemptRow).where(_attempt_of(piece)))
+                if attempt is not None and attempt.run_id is None and attempt.status not in UNRESOLVED:
+                    if piece.starts + 1 >= MAX_STARTS:
+                        raise AgentConflict("Every start was lost before a run existed", reason="run-never-started")
+                    piece.starts += 1
+                    piece.activation_id = self._start_id(piece)
+                    attempt = None
+                if attempt is not None:
+                    return TimedStart(details.instance_id, piece.work_id, ActivateWork.model_validate(attempt.request), attempt.run_id, attempt.thread_id)
+                row = await self.work._row(session, details.instance_id, piece.work_id)
+                request = ActivateWork(operation_id=piece.activation_id, expected_revision=row.revision, expected_assignment_revision=row.assignment_revision)
+                return TimedStart(details.instance_id, piece.work_id, request)
+
+        return await await_drained(perform())
+
+    async def run_of(self, claim: ScheduledLaunchClaim) -> dict[str, str] | None:
+        """The run this time started, if there is one, whatever became of its task since.
+
+        Refuses to say while an attempt is not settled and its run is not
+        known: that may be at work, so the time neither ends nor waits.
+        """
+        async with self._sf() as session, session.begin():
+            try:
+                _task, _time, piece = await self._claimed(session, claim)
+            except ClaimLost:
+                return None
+            attempt = await session.scalar(select(AgentWorkAttemptRow).where(_attempt_of(piece)))
+            if attempt is not None and attempt.run_id is None and attempt.status in UNRESOLVED:
+                raise AgentConflict("The start is not settled")
+            return {"run_id": attempt.run_id, "thread_id": attempt.thread_id} if attempt is not None and attempt.run_id is not None else None
+
+    def start_admission(self, claim: ScheduledLaunchClaim, *, owner_id: str) -> Callable[[AsyncSession], Awaitable[None]]:
+        """What must still be true in the transaction that writes the attempt."""
+
+        async def admission(session: AsyncSession) -> None:
+            _task, time, piece, _details = await self._allowed(session, claim, owner_id)
+            time.thread_id = await session.scalar(select(AgentConversationRow.thread_id).where(AgentConversationRow.work_id == piece.work_id))
+
+        return admission
+
+    async def discard(self, occurrence_id: str, *, claim: ScheduledLaunchClaim | None = None) -> bool:
+        """Take back an assignment that never started, with its conversation.
+
+        Under a ``claim`` the time goes on waiting and reads the task again;
+        without one the time must have ended. An attempt keeps all of it.
+        """
+
+        async def perform() -> bool:
+            async with self._sf() as session, session.begin():
+                await self.work.agents._reserve_writer(session)
+                work_id = await session.scalar(select(ScheduledTaskPieceRow.work_id).where(ScheduledTaskPieceRow.occurrence_id == occurrence_id))
+                if work_id is None:
+                    return False
+                thread_id = await session.scalar(select(AgentConversationRow.thread_id).where(AgentConversationRow.work_id == work_id))
+                await session.execute(select(ThreadMetaRow).where(ThreadMetaRow.thread_id == thread_id).with_for_update())
+                instance_id = select(AgentWorkRow.instance_id).where(AgentWorkRow.id == work_id).scalar_subquery()
+                await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update())
+                task, time, piece = await (self._claimed(session, claim) if claim is not None else self._locked(session, occurrence_id))
+                if piece.work_id != work_id or (claim is None and time.status not in TERMINAL_RUN_STATUSES):
+                    return False
+                if await session.scalar(select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.work_id == work_id).limit(1)) is not None:
+                    return False
+                await session.execute(delete(AgentWorkEventRow).where(AgentWorkEventRow.work_id == work_id))
+                await session.execute(delete(AgentConversationRow).where(AgentConversationRow.work_id == work_id))
+                await session.execute(delete(ThreadMetaRow).where(ThreadMetaRow.thread_id == thread_id))
+                await session.execute(delete(AgentWorkRow).where(AgentWorkRow.id == work_id))
+                piece.work_id = piece.activation_id = None
+                if claim is not None and task.schedule_type == "once" and task.status == "completed":
+                    task.status = "enabled"
+                return True
+
+        return await await_drained(perform())
+
+    async def recover(self, *, now: datetime, everything: bool = True) -> None:
+        """Bring each open time to where its attempt is, and take back what was given up.
+
+        What was given up is looked for among the times of the last hour, or
+        with ``everything`` in the whole history: once after each start.
+
+        A time ends when its attempt is settled, which only the synth's own
+        records say. Each row has its own transaction, so a damaged one holds
+        up no other.
+        """
+        piece, time = ScheduledTaskPieceRow, ScheduledTaskRunRow
+        started = exists(select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.work_id == piece.work_id))
+        async with self._sf() as session:
+            query = select(piece.occurrence_id, time.status).join(time, time.id == piece.occurrence_id)
+            given_up = and_(time.status.in_(TERMINAL_RUN_STATUSES), piece.work_id.is_not(None), ~started)
+            if not everything:
+                given_up = and_(given_up, time.finished_at > now - timedelta(hours=1))
+            rows = (await session.execute(query.where(or_(time.status.in_(("launching", "running")), given_up)))).all()
+        for occurrence_id, status in rows:
+            try:
+                await (self.discard(occurrence_id) if status in TERMINAL_RUN_STATUSES else self._follow(occurrence_id, now=now))
+            except ClaimLost:
+                continue
+            except Exception:
+                logger.exception("Could not settle the scheduled time %s of a synth's task", occurrence_id)
+
+    async def _follow(self, occurrence_id: str, *, now: datetime) -> None:
+        async def perform() -> None:
+            async with self._sf() as session, session.begin():
+                await self.work.agents._reserve_writer(session)
+                task, time, piece = await self._locked(session, occurrence_id)
+                if time.status not in {"launching", "running"} or (time.status == "launching" and await _launch_lease_is_alive(session, time.lease_expires_at)):
+                    return
+                attempt = await session.scalar(select(AgentWorkAttemptRow).where(_attempt_of(piece)))
+                time.lease_owner = time.lease_expires_at = None
+                if (time.status == "launching") if attempt is None else (attempt.contained_reason == "run-never-started"):
+                    # Whoever started it is gone. The next claim goes on from what is there.
+                    time.status = "queued"
+                    return
+                if attempt is not None and attempt.status in UNRESOLVED:
+                    # It may work, also when it is uncertain or its run is not
+                    # known yet, so the time keeps its place.
+                    time.status = "running"
+                else:
+                    time.status = {"succeeded": "success", "cancelled": "interrupted"}.get(attempt.status, "failed") if attempt is not None else "failed"
+                    time.error = None if time.status == "success" else (attempt.contained_reason or attempt.status) if attempt is not None else "attempt-missing"
+                    time.finished_at = attempt.settled_at or now if attempt is not None else now
+                if attempt is not None:
+                    time.run_id, time.thread_id = attempt.run_id, attempt.thread_id
+                    time.started_at = time.started_at or attempt.created_at.replace(tzinfo=attempt.created_at.tzinfo or UTC)
+                    if attempt.run_id is not None:
+                        account_launch(task, time, attempt.run_id)
+
+        await await_drained(perform())

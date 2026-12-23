@@ -12,13 +12,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
+from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 from deerflow.persistence.run import RunRepository
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.finalization import FinalizationObserver, end_condition_reached, finalize_occurrence, finish_task_at_end_condition, is_host_pause_marker
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_task_runs.notices import WebNoticeObserver, observe_web_notice, record_scheduled_run_failure
-from deerflow.persistence.scheduled_task_runs.projection import account_launch, can_project, keeps_pause, once_run_still_scheduled, pause_unschedulable, run_metadata_links_occurrence, run_metadata_matches_occurrence
+from deerflow.persistence.scheduled_task_runs.projection import account_launch, after_nothing_started, can_project, keeps_pause, once_run_still_scheduled, pause_unschedulable, run_metadata_links_occurrence, run_metadata_matches_occurrence
 from deerflow.persistence.scheduled_task_runs.retirement import EXECUTION_RETIREMENT_PENDING, blocks_thread, holds_execution, holds_occurrence, retirement_pending
 from deerflow.persistence.scheduled_tasks.model import (
     ACTIVE_RUN_STATUSES,
@@ -389,16 +390,22 @@ class ScheduledTaskRunRepository:
                     .returning(ScheduledTaskRow.last_occurrence_seq)
                 )
             session.add(row)
-            piece = None
+            piece = schedule_error = None
             if task is not None and task.context_mode == SYNTH_CONTEXT_MODE:
                 manual = trigger == "manual"
                 due_at = scheduled_for if manual or task.next_run_at is None else task.next_run_at
                 piece = ScheduledTaskPieceRow(occurrence_id=run_record_id, task_id=task_id, repeats=task.schedule_type != "once", due_at=due_at, pressed_by=task.user_id if manual else None)
+                if not manual:
+                    # With the time itself, so that a date is never given twice
+                    # and one that comes while this time waits is not passed over.
+                    task.next_run_at, schedule_error = stored_next_run_at(task.schedule_type, task.schedule_spec, task.timezone, now=scheduled_for)
             if coordinate_with_task and task is not None and release_task_lease_status is not None:
                 task.status = release_task_lease_status
                 task.lease_owner = None
                 task.lease_expires_at = None
                 task.updated_at = datetime.now(UTC)
+            if schedule_error is not None:
+                pause_unschedulable(task, schedule_error)
             try:
                 if piece is not None:
                     await session.flush()
@@ -894,13 +901,7 @@ class ScheduledTaskRunRepository:
                                 next_at = task.next_run_at
                                 task_status = task.status or "enabled"
                             else:
-                                next_at, schedule_error = stored_next_run_at(
-                                    task.schedule_type,
-                                    task.schedule_spec,
-                                    task.timezone,
-                                    now=now,
-                                )
-                                task_status = "failed" if task.schedule_type == "once" else "enabled"
+                                task_status, next_at, schedule_error = after_nothing_started(task, now=now)
                                 # Not for a manual start: a lease is then the due run's claim.
                                 task.lease_owner = None
                                 task.lease_expires_at = None
@@ -924,6 +925,17 @@ class ScheduledTaskRunRepository:
                 )
         return expired
 
+    @staticmethod
+    async def _may_be_at_work(session: AsyncSession, task: ScheduledTaskRow | None, row: ScheduledTaskRunRow) -> bool:
+        """Whether a synth's time has an attempt that is not settled, whatever is known of its run."""
+        if task is None or task.context_mode != SYNTH_CONTEXT_MODE:
+            return False
+        from deerflow.agent_instances.work import UNRESOLVED
+
+        piece, attempt = ScheduledTaskPieceRow, AgentWorkAttemptRow
+        found = select(attempt.id).join(piece, and_(piece.work_id == attempt.work_id, piece.activation_id == attempt.activation_id))
+        return await session.scalar(found.where(piece.occurrence_id == row.id, attempt.status.in_(UNRESOLVED)).limit(1)) is not None
+
     async def fail_launching_run(
         self,
         run_record_id: str,
@@ -934,7 +946,10 @@ class ScheduledTaskRunRepository:
         now: datetime,
         expected_attempt_count: int | None = None,
     ) -> bool:
-        """Fail a claimed launch and update its parent without a release gap."""
+        """Fail a claimed launch and update its parent without a release gap.
+
+        A synth's time that may be at work goes on instead, and False is returned.
+        """
         async with self._sf() as session:
             task = await self._lock_task(session, task_id)
             row = await session.get(ScheduledTaskRunRow, run_record_id, with_for_update=True)
@@ -946,6 +961,10 @@ class ScheduledTaskRunRepository:
                 # already lost the race; do not terminalize or release the
                 # fresh claim's lease.
                 await session.rollback()
+                return False
+            if await self._may_be_at_work(session, task, row):
+                row.status, row.lease_owner, row.lease_expires_at = "running", None, None
+                await session.commit()
                 return False
 
             row.status = "failed"
@@ -964,13 +983,7 @@ class ScheduledTaskRunRepository:
                     task_status = task.status or "enabled"
                     next_at = task.next_run_at
                 else:
-                    task_status = "failed" if task.schedule_type == "once" else "enabled"
-                    next_at, schedule_error = stored_next_run_at(
-                        task.schedule_type,
-                        task.schedule_spec,
-                        task.timezone,
-                        now=now,
-                    )
+                    task_status, next_at, schedule_error = after_nothing_started(task, now=now)
                     # Not for a manual start: a lease is then the due run's claim.
                     task.lease_owner = None
                     task.lease_expires_at = None
@@ -982,8 +995,9 @@ class ScheduledTaskRunRepository:
                 task.last_run_at = now
                 task.last_run_id = None
                 task.last_thread_id = row.thread_id
-                # A failed trial on a task the host paused keeps its pause reason.
-                if not (row.trigger == "manual" and task.status == "paused" and is_host_pause_marker(task.last_error)):
+                # A failed trial on a task the host paused keeps its pause reason,
+                # and so does a synth's task paused when this time entered the queue.
+                if not ((row.trigger == "manual" or task.context_mode == SYNTH_CONTEXT_MODE) and task.status == "paused" and is_host_pause_marker(task.last_error)):
                     task.last_error = error
                 task.updated_at = datetime.now(UTC)
                 pause_unschedulable(task, schedule_error, notice_at=now if row.trigger == "scheduled" else None)

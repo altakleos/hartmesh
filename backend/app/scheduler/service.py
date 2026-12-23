@@ -706,9 +706,11 @@ class ScheduledTaskService:
         trigger = queued["trigger"]
         worker = self._worker_for(task)
         try:
-            await worker.preflight()
+            waiting = await worker.preflight()
         except Wait as wait:
             return self._queued_result(task_run_id, execution_thread_id, error=wait.reason)
+        if waiting and task_run_id in waiting:
+            return self._queued_result(task_run_id, execution_thread_id)
         claimed = await self._task_run_repo.claim_queued_run(
             task_run_id,
             lease_owner=self._lease_owner,
@@ -965,30 +967,30 @@ class ScheduledTaskService:
             "existing": existing,
         }
 
-    async def _ready_kinds(self) -> frozenset[str]:
-        """The kinds whose worker can start something now.
+    async def _ready(self) -> dict[str, frozenset[str]]:
+        """The kinds whose worker can start something now, and the times of theirs that could only wait.
 
-        The batch is bounded: times that could only wait must not fill it and
-        hide another kind's.
+        The batch is bounded: such times must not fill it and hide the others.
         """
         ready: set[str] = set()
+        waiting: set[str] = set()
         for worker in self._workers:
             try:
-                await worker.preflight()
+                waiting.update(await worker.preflight() or ())
             except Wait:
                 continue
             except Exception:
                 logger.exception("Could not ask whether scheduled occurrences of %s can start; they wait", sorted(worker.kinds))
                 continue
             ready |= worker.kinds
-        return frozenset(ready)
+        return {"kinds": frozenset(ready)} | ({"leave_out": frozenset(waiting)} if waiting else {})
 
     async def _drain_queue(self, *, now: datetime) -> None:
         queued_rows = await self._task_run_repo.list_queued_runs(
             limit=max(16, self._max_concurrent_runs * 4),
             per_user_max_concurrent_runs=self._max_concurrent_runs_per_user,
             created_after=now - timedelta(seconds=self._queue_timeout_seconds),
-            kinds=await self._ready_kinds(),
+            **await self._ready(),
         )
         for queued in queued_rows:
             try:

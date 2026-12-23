@@ -780,6 +780,12 @@ class ScheduledTaskRepository:
                 if not can_project(row, occurrence):
                     await session.commit()
                     return True
+            if row.context_mode == SYNTH_CONTEXT_MODE and last_run_id is not None:
+                # Its date moved when the time entered the queue and its status
+                # when the assignment was made; both may have changed since.
+                row.last_run_at, row.last_run_id, row.last_thread_id, row.last_error = _coerce_datetime(last_run_at), last_run_id, last_thread_id, None
+                await session.commit()
+                return True
             previous_status = row.status
             if protect_terminal and (row.status in TERMINAL_TASK_STATUSES or (occurrence is not None and occurrence.status in TERMINAL_RUN_STATUSES)):
                 # A fast-failing run can reach handle_run_completion (which

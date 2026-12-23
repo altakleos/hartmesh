@@ -9,7 +9,7 @@ from datetime import datetime
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import agent_access
+from deerflow.agent_instances import agent_access, timed_tasks
 from deerflow.agent_instances.work import UNRESOLVED, _date
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
@@ -49,7 +49,7 @@ async def read_state(service, session, actor, instance_id, state, limit, cursor)
     base = (
         select(AgentWorkRow, AgentInstanceRow)
         .join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
-        .where(AgentWorkRow.instance_id == instance_id, agent_access.has_access(actor.subject_id), AgentInstanceRow.status != "deleted", finished if history else ~finished)
+        .where(AgentWorkRow.instance_id == instance_id, agent_access.has_access(actor.subject_id), AgentInstanceRow.status != "deleted", finished if history else ~finished, timed_tasks.listed())
     )
     result = {"next_cursor": None}
     if history:
