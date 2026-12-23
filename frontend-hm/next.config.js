@@ -36,6 +36,19 @@ const config = {
   // live.
   images: { unoptimized: true },
   allowedDevOrigins: getAllowedDevOrigins(),
+  async headers() {
+    // The page behind a link to choose a password: no site it leads to learns
+    // of it, and no search engine keeps it.
+    return [
+      {
+        source: "/start",
+        headers: [
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+        ],
+      },
+    ];
+  },
   async rewrites() {
     const rewrites = [];
     const gatewayURL = getInternalServiceURL(

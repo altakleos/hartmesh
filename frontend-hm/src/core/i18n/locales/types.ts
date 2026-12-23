@@ -2786,6 +2786,23 @@ export interface Translations {
     companyAccountDenied: [string, string];
     noSignInOffered: [string, string];
   };
+  passwordLink: {
+    setUpTitle: string;
+    newPasswordTitle: string;
+    /** What stands before and after the address. */
+    signInAs: [string, string];
+    choose: string;
+    save: string;
+    notSaved: string;
+    otherTitle: string;
+    otherBody: (address: string, person: string) => string;
+    otherHint: string;
+    deadTitle: string;
+    deadBody: string;
+    signedInAs: (person: string) => string;
+    open: string;
+    noKey: string;
+  };
   telegramBots: {
     policy: {
       heading: string;
