@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shutil
 import sqlite3
 import threading
@@ -23,6 +24,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 from langchain_core.messages import AIMessage, HumanMessage
+from sqlalchemy.dialects import postgresql
 from support.account_data import NOW, WORDS
 from test_chat_goes_completely import copies as copies
 from test_chat_goes_completely import gateway
@@ -34,7 +36,7 @@ from app.gateway import left_sessions
 from app.gateway.account_data import chats, removal, selection
 from app.gateway.account_data.chats import ChatRemains
 from app.gateway.account_data.delete import delete_account
-from app.gateway.account_data.register import CHAT, FOLDERS, GOES, LEFTOVER, PERSON, STAYS
+from app.gateway.account_data.register import CHAT, FOLDERS, GOES, LEFTOVER, PERSON, STAYS, Gone, Whose
 from app.gateway.auth import account_work
 from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
@@ -764,6 +766,27 @@ def test_what_kept_a_shared_chat_together_goes_when_its_last_person_ends_it(copi
                 assert not await session.scalar(sa.text("SELECT count(*) FROM checkpoints WHERE thread_id = 't-both'"))
 
     asyncio.run(body())
+
+
+def test_no_question_reads_a_whole_list_again_for_each_row():
+    """PostgreSQL does that for NOT IN with a query once the list is long, and the look for what is left never ends."""
+    gone = Gone("ann", thread_ids=("t",), synth_ids=("s",), space_ids=("p",), rowless=("r",))
+    asked = [query for _name, query in (*selection.left_behind(), *selection.statements(gone, "postgresql"), *selection.left(gone, "postgresql"), *selection.names_of_chats(gone), *selection.in_chats_of_nobody("ann"))]
+    asked += [statement for _name, _found_by, statement in selection.chat_statements(gone)] + [selection.allowed(whose, gone) for whose in (Whose.CHAT, Whose.SYNTH, Whose.SPACE, Whose.RECLAIMED)]
+    said = [str(query.compile(dialect=postgresql.dialect())) for query in asked]
+    assert len(said) > 100 and "NOT (EXISTS" in said[0]
+    assert [text for text in said if re.search(r"NOT IN\s*\(\s*SELECT", text)] == []
+
+
+def test_a_null_neither_hides_what_is_absent_nor_counts_as_absent():
+    with sa.create_engine("sqlite://").begin() as database:
+        for name, values in (("wanted", "(1), (2), (NULL)"), ("listed", "(1), (NULL)")):
+            database.execute(sa.text(f"CREATE TABLE {name} (id INTEGER)"))
+            database.execute(sa.text(f"INSERT INTO {name} VALUES {values}"))
+        listed = sa.table("listed", sa.column("id"))
+        # The same name in both, as with the ids of conversations.
+        absent = sa.select(sa.column("id")).select_from(sa.table("wanted")).where(selection._absent(sa.column("id"), sa.select(listed.c.id)))
+        assert database.scalars(absent).all() == [2]
 
 
 @pytest.mark.parametrize("restarted", [False, True], ids=["the same process", "after a restart"])

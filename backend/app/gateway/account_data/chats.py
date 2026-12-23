@@ -497,7 +497,7 @@ async def _waiting_files(chat: _Chat) -> None:
     for marker, manifest in await run_file_io(_markers, chat.thread_id):
         if (backing := manifest["backing"]) is not None:
             async with chat.sf() as session:
-                emptied = sa.select(SpaceRow.id).where(SpaceRow.backing_handle == backing["handle"], SpaceRow.status == "deleted", SpaceRow.id.not_in(sa.select(SpaceBackingRow.space_id)))
+                emptied = sa.select(SpaceRow.id).where(SpaceRow.backing_handle == backing["handle"], SpaceRow.status == "deleted", ~sa.select(SpaceBackingRow.space_id).where(SpaceBackingRow.space_id == SpaceRow.id).exists())
                 if await session.scalar(emptied) is not None:
                     # The Space was reclaimed with all that lay in it. Only the record is left.
                     await run_file_io(marker.unlink, True)

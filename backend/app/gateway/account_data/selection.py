@@ -39,6 +39,19 @@ def _ids(column, *where) -> sa.Select:
     return sa.select(column).where(*where).correlate(None)
 
 
+def _absent(value, among: sa.Select) -> sa.ColumnElement[bool]:
+    """That *value* is not one of *among*.
+
+    Never ``NOT IN`` with a query: PostgreSQL reads the whole list again for each row
+    once it is too long for ``work_mem``, and one NULL in it makes the answer unknown
+    for all. A NULL *value* is not said to be absent, so in doubt its row stays. The
+    list's column has a name of its own, because *value* may come without its table.
+    """
+    listed = among.subquery().c
+    one = sa.select(listed[0].label("among_id")).correlate(None).subquery()
+    return sa.and_(value.is_not(None), ~sa.select(sa.literal(1)).select_from(one).where(one.c.among_id == value).exists())
+
+
 def _in_it(*who) -> sa.Select:
     """The conversations somebody is in now, by the product's own rule."""
     row = AgentConversationParticipantRow
@@ -56,7 +69,7 @@ def still_shared(*who) -> sa.Select:
 
 def _ended(thread, *others) -> tuple[sa.ColumnElement[bool], ...]:
     """That a conversation is gone and nobody among *others* still has it."""
-    return thread.not_in(_ids(ThreadMetaRow.thread_id)), thread.not_in(still_shared(*others))
+    return _absent(thread, _ids(ThreadMetaRow.thread_id)), _absent(thread, still_shared(*others))
 
 
 def deleted_accounts() -> sa.Select:
@@ -87,17 +100,17 @@ def allowed(whose: Whose, gone: Gone) -> sa.Select:
     """
     if whose is Whose.CHAT:
         # An assignment belongs to its synth, whoever began it.
-        assignments = _ids(AgentConversationRow.thread_id, AgentConversationRow.kind == "assignment", AgentConversationRow.instance_id.not_in(allowed(Whose.SYNTH, gone)))
+        assignments = _ids(AgentConversationRow.thread_id, AgentConversationRow.kind == "assignment", _absent(AgentConversationRow.instance_id, allowed(Whose.SYNTH, gone)))
         person = AgentConversationParticipantRow
         # Also once the account is released, when the product's rule no longer counts the person.
         theirs = _ids(person.thread_id, person.user_id == gone.account_id, person.left_at.is_(None))
 
         def nobody_else(thread_id):
-            return thread_id.in_(list(gone.thread_ids)), thread_id.not_in(_in_it(person.user_id != gone.account_id)), thread_id.not_in(assignments)
+            return thread_id.in_(list(gone.thread_ids)), _absent(thread_id, _in_it(person.user_id != gone.account_id)), _absent(thread_id, assignments)
 
         # A synth's conversation whose own row went first: only its id and who began it are left, and what a deletion has still to remove.
         bound = AgentConversationRow
-        ended = _ids(bound.thread_id, *nobody_else(bound.thread_id), sa.or_(bound.requester_id == gone.account_id, bound.thread_id.in_(theirs)), bound.thread_id.not_in(_ids(ThreadMetaRow.thread_id)))
+        ended = _ids(bound.thread_id, *nobody_else(bound.thread_id), sa.or_(bound.requester_id == gone.account_id, bound.thread_id.in_(theirs)), _absent(bound.thread_id, _ids(ThreadMetaRow.thread_id)))
         there = _ids(ThreadMetaRow.thread_id, *nobody_else(ThreadMetaRow.thread_id), sa.or_(ThreadMetaRow.user_id == gone.account_id, ThreadMetaRow.thread_id.in_(theirs)))
         rowless = [sa.select(sa.cast(sa.literal(thread_id), sa.String).label("thread_id")).where(*_only_theirs(thread_id, gone)) for thread_id in gone.rowless]
         return sa.select(sa.union_all(there, ended, *rowless).subquery().c.thread_id)
@@ -107,26 +120,26 @@ def allowed(whose: Whose, gone: Gone) -> sa.Select:
             AgentInstanceRow.id.in_(list(gone.synth_ids)),
             AgentInstanceRow.sharing == "private",
             sa.func.coalesce(AgentInstanceRow.owner_id, AgentInstanceRow.previous_owner_id) == gone.account_id,
-            AgentInstanceRow.id.not_in(_ids(AgentInstanceGrantRow.instance_id, AgentInstanceGrantRow.user_id != gone.account_id)),
+            _absent(AgentInstanceRow.id, _ids(AgentInstanceGrantRow.instance_id, AgentInstanceGrantRow.user_id != gone.account_id)),
         )
     if whose in (Whose.SPACE, Whose.RECLAIMED):
         # The files of a synth lie in a Space that belongs to the company, so that one is found by the synth.
         own = sa.and_(SpaceRow.custody_kind == "personal", SpaceRow.custodian_kind == "human", SpaceRow.custodian_id == gone.account_id)
         homes = _ids(AgentInstanceRow.home_id, AgentInstanceRow.id.in_(allowed(Whose.SYNTH, gone)), AgentInstanceRow.home_id.is_not(None))
-        of_others = _ids(AgentInstanceRow.home_id, AgentInstanceRow.id.not_in(allowed(Whose.SYNTH, gone)), AgentInstanceRow.home_id.is_not(None))
-        synths = _ids("agent:" + AgentInstanceRow.id, AgentInstanceRow.id.not_in(allowed(Whose.SYNTH, gone)))
+        of_others = _ids(AgentInstanceRow.home_id, _absent(AgentInstanceRow.id, allowed(Whose.SYNTH, gone)), AgentInstanceRow.home_id.is_not(None))
+        synths = _ids("agent:" + AgentInstanceRow.id, _absent(AgentInstanceRow.id, allowed(Whose.SYNTH, gone)))
         granted = _ids(
             SpaceGrantRow.space_id,
             sa.or_(sa.and_(SpaceGrantRow.principal_kind == "human", SpaceGrantRow.subject_id != gone.account_id), SpaceGrantRow.subject_id.in_(synths)),
         )
         # The reclaiming takes the row that leads to the volume away, as its last step.
-        reclaimed = (SpaceRow.status == "deleted", SpaceRow.mode == "native", SpaceRow.id.not_in(_ids(SpaceBackingRow.space_id)))
+        reclaimed = (SpaceRow.status == "deleted", SpaceRow.mode == "native", _absent(SpaceRow.id, _ids(SpaceBackingRow.space_id)))
         return _ids(
             SpaceRow.id,
             SpaceRow.id.in_(list(gone.space_ids)),
             sa.or_(own, SpaceRow.id.in_(homes)),
-            SpaceRow.id.not_in(of_others),
-            SpaceRow.id.not_in(granted),
+            _absent(SpaceRow.id, of_others),
+            _absent(SpaceRow.id, granted),
             *(reclaimed if whose is Whose.RECLAIMED else ()),
         )
     raise ValueError(f"{whose} is not found by ids")
@@ -163,7 +176,7 @@ def without_a_name() -> set[str]:
 
 def in_chats_of_nobody(account_id: str) -> Iterator[tuple[str, sa.Select]]:
     """Conversations whose own row gives no owner and that hold a row of this person's."""
-    nobodys = _ids(ThreadMetaRow.thread_id, ThreadMetaRow.user_id.is_(None), ThreadMetaRow.thread_id.not_in(_ids(AgentConversationRow.thread_id)))
+    nobodys = _ids(ThreadMetaRow.thread_id, ThreadMetaRow.user_id.is_(None), _absent(ThreadMetaRow.thread_id, _ids(AgentConversationRow.thread_id)))
     for table in TABLES:
         for person in (column for column, whose in table.found.items() if whose is Whose.LEFTOVER):
             yield table.name, sa.select(sa.column("thread_id")).select_from(sa.table(table.name)).where(sa.column(person) == account_id, sa.column("thread_id").in_(nobodys)).distinct()
@@ -192,7 +205,7 @@ def _unused_definition(_gone: Gone) -> sa.ColumnElement[bool]:
     asked = AgentLifecycleRow.request["definition_revision"].as_string()
     used = [_ids(row.definition_revision) for row in (AgentInstanceRow, AgentWorkRow, AgentWorkAttemptRow)]
     used += [_ids(AgentProposalRow.base_revision), _ids(asked, AgentLifecycleRow.phase == "pending", asked.is_not(None))]
-    return sa.and_(*(sa.column("revision").not_in(one) for one in used))
+    return sa.and_(*(_absent(sa.column("revision"), one) for one in used))
 
 
 _CHAT_COLUMNS = ("thread_id", "origin_thread_id", "last_thread_id", "source_thread_id")
