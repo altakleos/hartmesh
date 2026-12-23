@@ -1256,6 +1256,7 @@ class AccountsCommand:
 
         ids = [str(covered.id) for covered in accounts]
         if self._batches is not None:
+            unconfirmed: set[str] = set()
             for user_id in ids:
                 for row in await self._batches.list_active_by_user(user_id):
                     batch_id = str(row["id"])
@@ -1273,7 +1274,9 @@ class AccountsCommand:
                     if result is not None and result.get("status") in BATCH_TERMINAL_STATUSES:
                         work.batches_ended.add(batch_id)
                         work.batches_stopped_ms = clock.now_ms()
-                work.unconfirmed_items.update(await self._batches.unconfirmed_cancelled_items(user_id))
+                unconfirmed |= await self._batches.unconfirmed_cancelled_items(user_id)
+            # The latest look: a worker may have confirmed since the one before.
+            work.unconfirmed_items = unconfirmed
 
     async def _report_durable_work(self, work: _DurableWork, clock: SurfaceClock, *, committed: int, channels: int) -> None:
         # Reported only where the command was given a batch store: a surface it
