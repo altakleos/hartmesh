@@ -38,7 +38,7 @@ from deerflow.spaces.workflows import acquire, close
 async def resident(turns):
     async with turns.sessions.kw["bind"].begin() as connection:
         for model in (RunRow, RunChangeClockRow, RunProducerPolicyRow, CompletedRunSnapshotRow):
-            await connection.run_sync(model.__table__.create)
+            await connection.run_sync(model.__table__.create, checkfirst=True)
     turns.host.app.state.run_store = RunRepository(turns.sessions)
     turns.host.registry.run_manager._store = turns.host.app.state.run_store
     # Idle expiry is independent of the file maintenance passes under test.
