@@ -227,7 +227,10 @@ def test_local_guidance_files_contain_the_split_original_sections() -> None:
 
 
 def test_mcp_task_lease_token_migration_is_documented() -> None:
-    guidance = (REPO_ROOT / "backend" / "packages" / "harness" / "deerflow" / "persistence" / "migrations" / "AGENTS.md").read_text(encoding="utf-8")
+    guide = (REPO_ROOT / "backend" / "packages" / "harness" / "deerflow" / "persistence" / "migrations" / "AGENTS.md").read_text(encoding="utf-8")
+    # The entries of the first revisions stand there; the guide links them.
+    assert "docs/migrations-guidance-details.md" in guide
+    guidance = (REPO_ROOT / "docs" / "migrations-guidance-details.md").read_text(encoding="utf-8")
 
     for required in (
         "0026_mcp_task_lease_tokens.py",
