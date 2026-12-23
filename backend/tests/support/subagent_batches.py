@@ -94,10 +94,16 @@ async def item_state(sessions, item_id):
 
 
 class RetrySession:
-    """Run a callback at the real item read or conditional update."""
+    """Run a callback at the last moment before a retry on SQLite is the writer, at the real item read or at the conditional update.
 
-    def __init__(self, session, after_read=None, after_write=None):
+    From ``before_lock`` on nobody else can commit until the retry has ended. So
+    whatever overtakes it has to do it there, and a writer that ``after_read``
+    begins has to wait.
+    """
+
+    def __init__(self, session, after_read=None, after_write=None, before_lock=None):
         self._session = session
+        self._before_lock = before_lock
         self._after_read = after_read
         self._after_write = after_write
 
@@ -118,6 +124,9 @@ class RetrySession:
         return row
 
     async def execute(self, statement, *args, **kwargs):
+        if self._before_lock is not None and str(statement) == "BEGIN IMMEDIATE":
+            hook, self._before_lock = self._before_lock, None
+            await hook()
         result = await self._session.execute(statement, *args, **kwargs)
         if self._after_write is not None and getattr(statement, "is_update", False) and statement.table.name == "subagent_batch_items":
             assert result.rowcount == 1
