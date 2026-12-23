@@ -405,3 +405,63 @@ test("signing out from Account shows the notice once", async ({
   ).toBeVisible();
   await expect(page.getByText("You signed out.")).toHaveCount(0);
 });
+
+const reasons = {
+  "en-US": {
+    button: "Continue with Work Account",
+    account_disabled:
+      "Your access to HartMesh is turned off. Ask an administrator at your company if you need it back.",
+    sso_wrong_account:
+      "This account has no access to HartMesh. Press the button again and choose your work account. If you did, ask an administrator at your company.",
+  },
+  "zh-CN": {
+    button: "使用 Work Account 继续",
+    account_disabled:
+      "你使用 HartMesh 的权限已被关闭。 如需恢复，请联系你所在公司的管理员。",
+    sso_wrong_account:
+      "此账号没有使用 HartMesh 的权限。 请再次点击按钮并选择你的工作账号。如果已经选择了工作账号，请联系你所在公司的管理员。",
+  },
+};
+
+for (const [locale, copy] of Object.entries(reasons)) {
+  for (const code of ["account_disabled", "sso_wrong_account"] as const) {
+    test(
+      `says why somebody cannot get in: ${code} in ${locale}`,
+      { tag: "@sign-in-webkit" },
+      async ({ page, context, baseURL }) => {
+        await context.addCookies([
+          { name: "locale", value: locale, url: baseURL! },
+        ]);
+        await configureLogin(page);
+        await page.route("**/api/v1/auth/oauth/company?**", (route) =>
+          route.fulfill({ status: 204 }),
+        );
+        const button = page.getByRole("button", { name: copy.button });
+        for (const width of [360, 768, 1280]) {
+          await page.setViewportSize({ width, height: 800 });
+          await page.goto(`/login?error=${code}`);
+          await expect(page.locator("main").getByRole("alert")).toHaveText(
+            copy[code],
+          );
+          await expect(button).toBeInViewport();
+          expect(
+            await page.evaluate(
+              () =>
+                document.documentElement.scrollWidth -
+                document.documentElement.clientWidth,
+            ),
+          ).toBe(0);
+        }
+        const openingRequest = page.waitForRequest(
+          "**/api/v1/auth/oauth/company?**",
+        );
+        // Not ``button.click()``: it waits for a navigation the 204 never commits.
+        await button.evaluate((node: HTMLButtonElement) => node.click());
+        const asked = new URL((await openingRequest).url()).searchParams;
+        expect(asked.get("prompt")).toBe(
+          code === "sso_wrong_account" ? "select_account" : null,
+        );
+      },
+    );
+  }
+}

@@ -2438,14 +2438,13 @@ export function createZhCN(product: string): Translations {
       device: "选择文件或拍照",
       speak: "说出你的消息",
       options: "此消息的选项",
-      optionsShort: "选项",
       modelAnswersOneWay: (model) =>
-        `${model} 只有一种回答方式。若需要更审慎或更详尽的回答，请选择另一个模型。`,
-      care: "回答的详尽程度",
+        `使用 ${model} 时无法选择思考时间。如需选择，请换用其他模型。`,
+      care: "思考多久",
       quick: "快速",
       quickHelp: "立即回答，适合简单问题，但可能遗漏复杂问题中的细节。",
-      careful: "仔细",
-      carefulHelp: "想清楚再回答，需要更多时间。",
+      normal: "标准",
+      normalHelp: "想清楚再回答。",
       thorough: "深入",
       thoroughHelp:
         "制定可见的计划并分工处理。最耗时，适合需要多个步骤的大任务。",
@@ -2470,7 +2469,7 @@ export function createZhCN(product: string): Translations {
       longDetail: "如果要换一个话题，新对话可以更好地回答。",
       model: "模型",
       failed: "你的消息已保留在这里。请重试。",
-      answering: (setting) => `此消息的选项。回答方式：${setting}`,
+      answering: (setting) => `此消息的选项。思考时间：${setting}`,
       attachFor: (name) => `为 ${name} 添加文件`,
       limits: (count, single, total) =>
         `最多 ${count} 个文件，单个不超过 ${single}，合计不超过 ${total}`,
@@ -3285,6 +3284,10 @@ export function createZhCN(product: string): Translations {
       noAccess: [
         `你没有使用 ${product} 的权限。`,
         "请联系你所在公司的管理员。",
+      ],
+      wrongAccount: [
+        `此账号没有使用 ${product} 的权限。`,
+        "请再次点击按钮并选择你的工作账号。如果已经选择了工作账号，请联系你所在公司的管理员。",
       ],
       noSeats: [
         "你所在公司的席位已满，",

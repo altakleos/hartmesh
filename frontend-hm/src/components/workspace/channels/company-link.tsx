@@ -1,5 +1,5 @@
 import { FOLLOW_MS, useStartingApps } from "@/core/channels/hooks";
-import { isOn } from "@/core/channels/provider-state";
+import { isOn, needsAdministrator } from "@/core/channels/provider-state";
 import type { ChannelProvider } from "@/core/channels/types";
 import { useFeatures, useTelegram } from "@/core/features/hooks";
 import { useTelegramSummary } from "@/core/telegram-bots/hooks";
@@ -46,8 +46,8 @@ export function CompanyLink({
     refetchInterval: telegramWaits ? FOLLOW_MS : false,
   });
   const faulty =
-    running.filter((p) => !p.running && !isStarting(p.provider)).length +
-    Number(telegramWaits && !isStarting("telegram"));
+    running.filter((p) => needsAdministrator(p) && !isStarting(p.provider))
+      .length + Number(telegramWaits && !isStarting("telegram"));
   const first = on
     ? say(`${on} of ${all} switched on`, `已开启 ${on} 项，共 ${all} 项`)
     : say("None switched on", "尚未开启任何应用");

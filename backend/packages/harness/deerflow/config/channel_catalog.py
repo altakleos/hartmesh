@@ -13,14 +13,12 @@ from functools import cache
 from pathlib import Path
 
 from .product_identity import _read, _unique
+from .sign_in_service import missing_for_chat_app
 
 SUPPORTED = ("slack", "discord", "feishu", "dingtalk", "wecom", "wechat", "qq")
 SHARED = (*SUPPORTED, "buzz")
 logger = logging.getLogger(__name__)
 
-# A provider's own Slack app is built in parts, and no setting opens it before
-# the last one. The pack is read and checked, and the operator told.
-SLACK_APP_READY = False
 _NOT_SHARED = "the provider's app is not offered"
 _PERMISSION = re.compile(r"[A-Za-z0-9_.:-]{1,100}")
 
@@ -44,6 +42,7 @@ class ChannelCatalog:
     problems: list[str] = field(default_factory=list)
     shared: dict[str, SharedChatApp] = field(default_factory=dict)  # app -> the provider's app
     left_out: set[str] = field(default_factory=set)  # apps whose provider's app the pack gives and nothing can use
+    missing: tuple[str, ...] = ()  # what the installation lacks to add a provider's app, in the operator's words
 
     @property
     def offered(self):
@@ -55,12 +54,12 @@ class ChannelCatalog:
         return app != "telegram" and app in self.days and bool(self.days[app] or self.verification)
 
     def shared_offered(self, app):
-        """What the pack says of the provider's app; the sign-in service's address, ID and secret are not asked here."""
+        """Whether the provider's app can be used on this installation. Nothing else decides it."""
         return bool(self._shared_allowed(app) and self.shared[app].permissions)
 
     def _shared_allowed(self, app):
         shared = self.shared.get(app)
-        return bool(SLACK_APP_READY and shared and (shared.verified or self.verification))
+        return bool(shared and (shared.verified or self.verification) and not self.missing)
 
     @property
     def urls(self):
@@ -178,7 +177,8 @@ def _invalid(_):
     raise ValueError
 
 
-def load_channels(root, verification=False):
+def load_channels(root, verification=False, missing=()):
+    """``missing``: see ``missing_for_chat_app``; nothing where a pack is only looked at."""
     if not root:
         return ChannelCatalog()
     try:
@@ -190,7 +190,9 @@ def load_channels(root, verification=False):
     try:
         if not os.fstat(fd).st_mode & 0o444:
             raise PermissionError
-        result = ChannelCatalog("ready", verification)
+        from deerflow.mcp.service_pack import read_sign_in_address
+
+        result = ChannelCatalog("ready", verification, missing=(() if read_sign_in_address(root) else ("address missing",)) + missing)
         result.read(fd)
         return result
     except Exception:
@@ -200,8 +202,8 @@ def load_channels(root, verification=False):
 
 
 @cache
-def installed(root, verification):
-    result = load_channels(root, verification)
+def installed(root, verification, missing):
+    result = load_channels(root, verification, missing)
     for line in result.lines():
         logger.info("%s", line)
     return result
@@ -209,7 +211,7 @@ def installed(root, verification):
 
 def configure(config):
     pack = config.product_pack
-    catalog = installed(pack.path, pack.channel_verification)
+    catalog = installed(pack.path, pack.channel_verification, missing_for_chat_app(config, os.environ) if pack.path else ())
     if catalog.state == "none":
         return
     connections = config.channel_connections.model_copy(deep=True)

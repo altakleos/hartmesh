@@ -2667,15 +2667,14 @@ export function createEnUS(product: string): Translations {
       device: "Choose a file or take a photo",
       speak: "Speak your message",
       options: "Options for this message",
-      optionsShort: "Options",
       modelAnswersOneWay: (model) =>
-        `${model} answers one way. For a careful or thorough answer, choose another model.`,
-      care: "How carefully to answer",
+        `With ${model} you can't choose how long it thinks. To choose, take another model.`,
+      care: "How long it thinks",
       quick: "Quick",
       quickHelp:
         "Answers at once. Good for simple questions; it can miss things on harder ones.",
-      careful: "Careful",
-      carefulHelp: "Thinks the task through before it answers. Slower.",
+      normal: "Normal",
+      normalHelp: "Thinks the task through before it answers.",
       thorough: "Thorough",
       thoroughHelp:
         "Makes a plan you can see and divides the work. Slowest. For large tasks with many steps.",
@@ -2702,7 +2701,7 @@ export function createEnUS(product: string): Translations {
       longDetail: "For a new subject, a new chat will answer better.",
       model: "Model",
       failed: "Your message is kept here. Try again.",
-      answering: (setting) => `Options for this message. Answering: ${setting}`,
+      answering: (setting) => `Options for this message. Thinking: ${setting}`,
       attachFor: (name) => `Attach a file for ${name}`,
       limits: (count, single, total) =>
         `Up to ${count} files, ${single} each, ${total} together`,
@@ -3573,6 +3572,10 @@ export function createEnUS(product: string): Translations {
       noAccess: [
         `You have no access to ${product}.`,
         "Ask an administrator at your company.",
+      ],
+      wrongAccount: [
+        `This account has no access to ${product}.`,
+        "Press the button again and choose your work account. If you did, ask an administrator at your company.",
       ],
       noSeats: [
         "Every seat at your company is taken,",

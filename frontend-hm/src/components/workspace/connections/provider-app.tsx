@@ -367,7 +367,15 @@ function AppQuestion({
   );
 }
 
-export function RemoveAppQuestion({ app, vendor, ...act }: Question) {
+export function RemoveAppQuestion({
+  app,
+  vendor,
+  inUse,
+  ...act
+}: Question & {
+  /** It was asked of the app in use, which the provider's then replaces. */
+  inUse: boolean;
+}) {
   const { copy, fmt } = useConnectionCopy();
   const n = app.own_connections;
   return (
@@ -384,6 +392,7 @@ export function RemoveAppQuestion({ app, vendor, ...act }: Question) {
             : copy.app.removeNone,
         { n },
       )}
+      {inUse && " " + fmt(copy.app.removeThen, { vendor })}
     </AppQuestion>
   );
 }

@@ -167,15 +167,15 @@ CSRF and logout via the same-origin proxy.
 
 Service cards retry status reads only. See `service-question-card.spec.ts`.
 
-With backend test dependencies installed:
+With backend test dependencies installed, `pnpm exec playwright test -c` runs:
 
-- `pnpm exec playwright test -c playwright.company-keys.config.ts`: local model server
-  and SQLite Gateway. Decode test results with `core/ai-models/ndjson.ts`.
-- `pnpm exec playwright test -c playwright.service-connections.config.ts`: Chromium,
-  Next.js, Gateway and local services (provided and registered clients, both company
-  key forms). Signed bundle dispatch supplies both servers and repeats Sample Mail
-  and Sample Pay on the candidate, observing MCP. Saved chats read the suggestion
-  checkpoint and recheck original tool eligibility after personal sign-in.
+- `playwright.company-keys.config.ts`: local model server and SQLite Gateway.
+  Decode test results with `core/ai-models/ndjson.ts`.
+- `playwright.service-connections.config.ts`: Gateways and local services (provided and registered clients, both key forms, and the
+  provider's app with a company per test). Signed bundle dispatch repeats Sample
+  Mail and Sample Pay on the candidate. Saved chats read the suggestion
+  checkpoint and recheck tool eligibility after sign-in.
+- `playwright.slack-app.config.ts`: its Slack app.
 
 `playwright.docker-acceptance.config.ts` exercises production images and real
 application services with synthetic inference. Run it from the repository root

@@ -29,7 +29,6 @@ from app.connections.store import ConnectionRefusal
 from app.gateway.refusals import refusal_handler
 from app.gateway.routers import connections
 from deerflow.agent_instances.contract import Refusal
-from deerflow.mcp import service_catalog
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, SynthConnectionGrantRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 from deerflow.persistence.user.model import UserRow
@@ -340,6 +339,105 @@ async def test_a_check_does_not_bring_back_what_ended_with_the_old_app(company, 
     assert await here.connect("ana") == "reconnected" and await here.call("ana") is None
 
 
+def _stops(here, person, scope="personal"):
+    """The state, and whether it is said that the connection stops by itself."""
+    view = here.view(person)[scope]
+    assert view.get("app_removed", True) is True and ("other_app" in view or "app_removed" not in view)
+    return view["state"], view["state_reason"], "app_removed" in view
+
+
+@BOTH_DATABASES
+async def test_only_a_connection_whose_old_app_is_gone_is_said_to_stop(company, database):
+    """While the old app is kept the connection works on; without it there is an hour, and then it has stopped."""
+    here = company(own=True)
+    for person, scope in (("ana", "personal"), ("ben", "personal"), ("dora", "company")):
+        await here.connect(person, scope=scope)
+    works, stops, stopped = ("connected", None, False), ("connected", None, True), ("needs-reconnect", "client-replaced", True)
+    assert _stops(here, "ana") == works
+    await _switch(here)
+    assert await here.connect("ben") == "reconnected"
+    assert _stops(here, "ana") == _stops(here, "dora", "company") == works
+    assert here.service.feature("dora", True)["attention"] == here.service.feature("ana", False)["attention"] == 0
+    here.end_access("ana")
+    assert _stops(here, "ana") == works, "It is renewed with the old app."
+    assert await here.call("ana") is None
+
+    await _remove(here)
+    assert _stops(here, "ana") == _stops(here, "dora", "company") == stops
+    assert _stops(here, "ben") == works
+    assert here.view("ana")["company"] == {"state": "connected"}
+
+    # Whoever can sign in again is marked in time, as for a connection that has stopped.
+    def marked():
+        return [person for person in ("ana", "ben", "dora") if here.service.feature(person, person == "dora")["attention_services"] == ["Fern Mail"]]
+
+    assert marked() == ["ana", "dora"]
+    assert [await here.call(person) for person in ("ana", "ben", None)] == [None] * 3
+    here.says("stopped")
+    assert _stops(here, "ana") == _stops(here, "dora", "company") == stops
+    assert marked() == ["dora"], "Ana can do nothing now."
+    here.says("open")
+
+    # The hour is over, and nobody has used either since.
+    for person in ("ana", None):
+        here.end_access(person)
+    assert _stops(here, "ana") == _stops(here, "dora", "company") == stopped
+    assert here.service.feature("ana", False)["attention_services"] == ["Fern Mail"]
+    assert (await here.call("ana")).reason == (await here.call()).reason == "needs-reconnect"
+    assert await here.connect("ana") == await here.connect("dora", scope="company") == "reconnected"
+    assert _stops(here, "ana") == _stops(here, "dora", "company") == works
+
+
+async def test_an_old_app_that_is_there_again_keeps_its_connections(company):
+    here = company(own=True)
+    await here.connect("ana")
+    await _switch(here)
+    await _remove(here)
+    assert _stops(here, "ana") == ("connected", None, True)
+    await _save(here)
+    await _switch(here)
+    assert _stops(here, "ana") == ("connected", None, False)
+    # Another app of the company does not renew what was made with the first one.
+    with here.sessions.begin() as session:
+        session.get(ConnectionClientRow, here.key).client_id = "another-app"
+    assert _stops(here, "ana") == ("connected", None, True)
+
+
+@pytest.mark.parametrize("ends_in", [8 * HOUR, None])
+async def test_an_app_that_the_operator_removed_ends_nothing_sooner_so_nobody_is_told_of_an_hour(company, ends_in):
+    here = company(own=True)
+    await here.connect("ana")
+    await _switch(here)
+    here.change("ana", access_expires_at=ends_in and time.time() + ends_in)
+    assert (await _remove(here, kept=False, operator=True))["verdict"] == "cleared"
+    assert _stops(here, "ana") == ("connected", None, False) and here.view("ana")["personal"]["other_app"]
+    # Its last hour, by a database whose clock is ahead of this process.
+    here.change("ana", access_expires_at=time.time() + HOUR + 30)
+    assert _stops(here, "ana") == ("connected", None, True)
+
+
+@BOTH_DATABASES
+@pytest.mark.parametrize("then", ["another own app", "the provider's app is gone", "both"])
+async def test_a_connection_is_compared_with_the_app_it_was_made_with(company, database, then):
+    here = company(own=True)
+    here.vendor.expires_in = 8 * HOUR
+    for person, scope in (("ana", "personal"), ("dora", "company")):
+        await here.connect(person, scope=scope)
+    await _switch(here)
+    await _remove(here)
+    if then != "another own app":
+        here = company(shared=None)
+    if then != "the provider's app is gone":
+        await _save(here, "another-app", "another-secret")
+    assert _stops(here, "ana") == _stops(here, "dora", "company") == ("connected", None, True)
+    assert here.service.feature("dora", True)["attention"] == 1
+    for person in ("ana", None):
+        here.change(person, access_expires_at=time.time() - 1)
+    assert _stops(here, "ana") == _stops(here, "dora", "company") == ("needs-reconnect", "client-replaced", True)
+    assert (await here.call("ana")).reason == "needs-reconnect"
+    assert _stops(here, "ana")[:2] == ("needs-reconnect", "client-replaced")
+
+
 def _beside(here, person, service_id, **values):
     """The same connection at another service."""
     row = here.row(person)
@@ -550,17 +648,15 @@ async def test_the_routes_switch_go_back_and_remove(company, browser):
     assert (unknown.status_code, unknown.json()["reason"]) == (404, "service-unknown")
 
 
-async def test_the_routes_are_an_administrators_and_are_not_there_while_the_providers_app_is_closed(company, browser, monkeypatch):
-    here = company(own=True)
-    asked = here.signer.calls()
+async def test_the_routes_are_an_administrators_and_need_the_providers_app(company, browser):
+    here = company(own=True, shared=None)
     refused = await asyncio.to_thread(browser(here, administrator=False).put, CLIENT + "/app", json={"use": "provider"})
     assert (refused.status_code, refused.json()["reason"]) == (403, "not-administrator")
-    monkeypatch.setattr(service_catalog, "PROVIDER_APPS_READY", False)
-    closed = await asyncio.to_thread(browser(here).put, CLIENT + "/app", json={"use": "own"})
-    assert (closed.status_code, closed.json()) == (404, {"detail": "Not Found"})
-    assert here.signer.calls() == asked and _choice(here) is None
-    closed = await asyncio.to_thread(browser(here).delete, CLIENT + "?kept=true")
-    assert (closed.status_code, closed.json()) == (404, {"detail": "Not Found"}) and _own_app(here) is not None
+    absent = await asyncio.to_thread(browser(here).put, CLIENT + "/app", json={"use": "provider"})
+    assert (absent.status_code, absent.json()["reason"]) == (409, "app-not-offered")
+    assert here.signer.calls() == [] and _choice(here) is None
+    kept = await asyncio.to_thread(browser(here).delete, CLIENT + "?kept=true")
+    assert (kept.status_code, kept.json()["reason"]) == (409, "app-in-use") and _own_app(here) is not None
     assert (await asyncio.to_thread(browser(here).delete, CLIENT)).status_code == 204 and _own_app(here) is None
 
 

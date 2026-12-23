@@ -40,6 +40,7 @@ import {
   threadDeliveryQueryKey,
   useArtifactDeliveryContext,
 } from "../artifact-delivery";
+import { parseAuthError } from "../auth/types";
 import { getBackendBaseURL } from "../config";
 import { useFileActionLifetime } from "../file-areas/file-action-lifetime";
 import {
@@ -2019,16 +2020,31 @@ export function endsInModelFailure(messages: readonly Message[]): boolean {
 export type ComposerSendFailure =
   | "busy"
   | "signed-out"
+  // Signed out because access was turned off: the sign-in link says so.
+  | "access-off"
   | "offline"
   | "no-model"
   | "other";
+
+/** The chat client's error keeps the refused response's body as ``text``. */
+function refusedSendFailure(error: unknown): ComposerSendFailure {
+  let body: unknown;
+  try {
+    body = JSON.parse(String(Reflect.get(error as object, "text")));
+  } catch {
+    // No reason to carry.
+  }
+  return parseAuthError(body).code === "account_disabled"
+    ? "access-off"
+    : "signed-out";
+}
 
 export function classifyComposerSendFailure(
   error: unknown,
 ): ComposerSendFailure {
   if (isNoModelRefusal(error)) return "no-model";
   const status = getHttpStatus(error);
-  if (status === 401) return "signed-out";
+  if (status === 401) return refusedSendFailure(error);
   if (
     status === 409 &&
     /another run is active|run already active|run in progress/i.test(

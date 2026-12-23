@@ -38,6 +38,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { ConfirmButton } from "@/components/workspace/confirm-button";
 import { useConnectionCopy } from "@/core/connections/hooks";
 import { entryText, fillEntry, valueIn } from "@/core/connections/presentation";
 import type { Scope, ServiceMark, ServiceView } from "@/core/connections/types";
@@ -194,6 +195,7 @@ export function ActionDialog({
   returnFocus,
   topOnPhone = false,
   atTitle = false,
+  cancelBelow = false,
   view,
 }: {
   title: string;
@@ -202,6 +204,11 @@ export function ActionDialog({
   topOnPhone?: boolean;
   /** The same on every screen. */
   atTitle?: boolean;
+  /**
+   * "Cancel" at the bottom of the window, where a phone has the button that
+   * opened it, and a `ConfirmButton`: a double press confirms nothing.
+   */
+  cancelBelow?: boolean;
   /** What the window holds. With other contents it starts at the title again. */
   view?: string;
   /** What the button says while it works, where that is not "Loading…". */
@@ -257,6 +264,20 @@ export function ActionDialog({
     };
   }, [busy]);
 
+  const Confirm = cancelBelow ? ConfirmButton : Button;
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const cancel = (
+    <Button
+      key="cancel"
+      ref={cancelRef}
+      type="button"
+      variant="outline"
+      disabled={busy}
+      onClick={onClose}
+    >
+      {t.common.cancel}
+    </Button>
+  );
   return (
     <Dialog
       open
@@ -273,6 +294,11 @@ export function ActionDialog({
         aria-describedby={undefined}
         returnFocus={returnFocus}
         onOpenAutoFocus={(event) => {
+          if (cancelBelow) {
+            event.preventDefault();
+            cancelRef.current?.focus({ preventScroll: true });
+            return;
+          }
           if (
             !atTitle &&
             !(topOnPhone && window.matchMedia("(width < 768px)").matches)
@@ -318,19 +344,13 @@ export function ActionDialog({
           className={cn(
             "[&>button]:h-auto [&>button]:max-w-full [&>button]:whitespace-normal",
             longTitle && "static!",
+            cancelBelow && "flex-col flex-nowrap",
           )}
         >
           {onConfirm ? (
             <>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy}
-                onClick={onClose}
-              >
-                {t.common.cancel}
-              </Button>
-              <Button
+              {!cancelBelow && cancel}
+              <Confirm
                 ref={confirmRef}
                 type="submit"
                 form={formId}
@@ -338,7 +358,8 @@ export function ActionDialog({
                 variant={destructive ? "destructive" : "default"}
               >
                 {busy ? (pending ?? t.common.loading) : confirm}
-              </Button>
+              </Confirm>
+              {cancelBelow && cancel}
             </>
           ) : (
             <Button

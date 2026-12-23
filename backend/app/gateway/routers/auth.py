@@ -1209,12 +1209,16 @@ async def oauth_login(
     provider: str,
     next: str | None = None,  # noqa: A002 (shadowing built-in is intentional — this is the query param name)
     remember_me: bool = True,
+    prompt: str | None = None,
 ):
     """Initiate OIDC login flow.
 
     Redirects to the OIDC provider's authorization URL with state, nonce,
     and PKCE parameters. The ``next`` query parameter specifies where to
     redirect after successful login (default: /workspace).
+    ``prompt=select_account`` asks the provider to let the person choose an
+    account; the sign-in page sends it after refusing one, and no other value
+    is passed on.
     """
     oidc_config = await _oidc_config()
 
@@ -1262,6 +1266,7 @@ async def oauth_login(
         state=state_value,
         nonce=nonce_value,
         code_challenge=code_challenge,
+        prompt=prompt if prompt == "select_account" else None,
     )
 
     # Set signed state cookie

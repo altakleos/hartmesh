@@ -26,7 +26,7 @@ from app.connections.probes import check
 from app.connections.sign_in_service import SignInServiceSettings
 from app.connections.store import ConnectionRefusal
 from deerflow.agent_instances.connection_tools import _GUIDANCE, InstanceConnectionTool
-from deerflow.mcp import service_catalog, service_credentials
+from deerflow.mcp import service_credentials
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ServiceSignInRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 
@@ -40,6 +40,7 @@ ANSWERS = {
     "the app is not known": (refusal(401, "invalid_client"), ("client-replaced", True), None),
     "the app is not known, as 400": (refusal(400, "invalid_client"), ("client-replaced", True), None),
     "another 400": (refusal(400, "invalid_request"), ("renewal-refused", False), None),
+    "the word of who declined": (refusal(400, "access_denied"), ("renewal-refused", False), None),
     "a 400 without a word": (Reply(400), ("renewal-refused", False), None),
     "a 401 without a word": (Reply(401), ("renewal-refused", False), None),
     "403 with the word of a refusal": (refusal(403, "invalid_grant"), (None, False), None),
@@ -369,11 +370,9 @@ async def test_a_sign_in_that_takes_too_long_ends_at_a_plain_page(company):
     assert await here.connect("ana") == "connected"
 
 
-@pytest.mark.parametrize("opened", [True, False])
-async def test_a_running_gateway_forgets_an_accounts_name_nobody_reads(company, monkeypatch, caplog, opened):
+async def test_a_running_gateway_forgets_an_accounts_name_nobody_reads(company, monkeypatch, caplog):
     here = company()
     await here.come_back("ana", {"state": (await here.browse(await here.begin("ana")))["state"], "error": "access_denied"})
-    monkeypatch.setattr(service_catalog, "PROVIDER_APPS_READY", opened)
     monkeypatch.setattr(lifetime, "FORGET_SECONDS", 0.05)
     monkeypatch.setattr(lifetime, "build_service", lambda config: here.service)
     forget, faults = ServiceConnectionRepository.forget_accounts, []
@@ -410,11 +409,11 @@ async def test_a_running_gateway_forgets_an_accounts_name_nobody_reads(company, 
         here.service.startup()
         assert await name(0) is None, "What was left when a Gateway stopped goes when the next one starts."
         leave_a_name()
-        assert await name(10 if opened else 0.5) == (None if opened else "ana@example.test")
-        # One failure is not the end of it.
-        faults.append(RuntimeError("the database is away"))
+        assert await name(10) is None
+        # Failures are not the end of it, and are said once, not every minute.
+        faults += [RuntimeError("the database is away"), RuntimeError("the database is away")]
         leave_a_name()
-        assert await name(10 if opened else 0.5) == (None if opened else "ana@example.test")
-        assert len(warnings()) == (1 if opened else 0)
+        assert await name(10) is None
+        assert [record.levelname for record in warnings()] in (["WARNING"], ["WARNING", "INFO"])
     leave_a_name()
     assert await name(0.5), "Nothing goes on after the Gateway has stopped."

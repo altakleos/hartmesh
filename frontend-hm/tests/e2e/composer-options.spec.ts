@@ -57,7 +57,7 @@ for (const width of [360, 1280]) {
           await page.goto("/workspace/chats/new");
           await expect(page.locator("html")).toHaveClass(new RegExp(theme));
           const trigger = page.getByRole("button", {
-            name: /^Options for this message\. Answering:/,
+            name: /^Options for this message\. Thinking:/,
           });
           await press(trigger, touch);
           const dialog = page.getByRole("dialog", {
@@ -65,10 +65,10 @@ for (const width of [360, 1280]) {
           });
           const choices = dialog.getByRole("radio");
           const quick = dialog.getByRole("radio", { name: /^Quick/ });
-          const careful = dialog.getByRole("radio", { name: /^Careful/ });
+          const normal = dialog.getByRole("radio", { name: /^Normal/ });
           await expect(choices).toHaveCount(3);
           await expect(quick).toBeFocused();
-          await expect(careful).toBeChecked();
+          await expect(normal).toBeChecked();
           for (const choice of await choices.all()) {
             await expect(choice).toHaveCSS("outline-style", "none");
           }
@@ -76,9 +76,9 @@ for (const width of [360, 1280]) {
           await press(quick, touch);
           await expect(quick).toBeChecked();
           await expect(quick).toHaveCSS("outline-style", "none");
-          await press(dialog.getByText("Careful", { exact: true }), touch);
-          await expect(careful).toBeChecked();
-          await expect(careful).toHaveCSS("outline-style", "none");
+          await press(dialog.getByText("Normal", { exact: true }), touch);
+          await expect(normal).toBeChecked();
+          await expect(normal).toHaveCSS("outline-style", "none");
         },
       );
     }
@@ -90,7 +90,7 @@ for (const width of [360, 1280]) {
         mockLangGraphAPI(page, { models: [thinking] });
         await page.goto("/workspace/chats/new");
         const trigger = page.getByRole("button", {
-          name: /^Options for this message\. Answering:/,
+          name: /^Options for this message\. Thinking:/,
         });
         await trigger.focus();
         await page.keyboard.press("Enter");
@@ -98,21 +98,21 @@ for (const width of [360, 1280]) {
           name: "Options for this message",
         });
         const quick = dialog.getByRole("radio", { name: /^Quick/ });
-        const careful = dialog.getByRole("radio", { name: /^Careful/ });
+        const normal = dialog.getByRole("radio", { name: /^Normal/ });
         const thorough = dialog.getByRole("radio", { name: /^Thorough/ });
         await expectKeyboardOutline(quick);
         await dialog.getByRole("button", { name: "Close" }).focus();
         await page.keyboard.press("Tab");
         await expectKeyboardOutline(quick);
         await page.keyboard.press("ArrowRight");
-        await expect(careful).toBeChecked();
-        await expectKeyboardOutline(careful);
+        await expect(normal).toBeChecked();
+        await expectKeyboardOutline(normal);
         await page.keyboard.press("ArrowDown");
         await expect(thorough).toBeChecked();
         await expectKeyboardOutline(thorough);
         await page.keyboard.press("ArrowLeft");
-        await expect(careful).toBeChecked();
-        await expectKeyboardOutline(careful);
+        await expect(normal).toBeChecked();
+        await expectKeyboardOutline(normal);
       },
     );
 
@@ -126,7 +126,7 @@ for (const width of [360, 1280]) {
           name: "Options for this message",
           exact: true,
         });
-        await expect(trigger).toHaveText("Options");
+        await expect(trigger).toHaveText("");
         await press(trigger, touch);
         const dialog = page.getByRole("dialog", {
           name: "Options for this message",
@@ -135,7 +135,7 @@ for (const width of [360, 1280]) {
         const choices = dialog.getByRole("radio");
         await expect(choices).toHaveCount(0);
         await expect(model).toHaveAccessibleDescription(
-          "Example model answers one way. For a careful or thorough answer, choose another model.",
+          "With Example model you can't choose how long it thinks. To choose, take another model.",
         );
         await model.focus();
         await model.selectOption(thinking.name);
@@ -148,7 +148,7 @@ for (const width of [360, 1280]) {
         await expect(dialog).toBeVisible();
         await expect(model).toBeFocused();
         await expect(model).toHaveAccessibleDescription(
-          /Example model answers one way/,
+          /With Example model you can't choose/,
         );
       },
     );

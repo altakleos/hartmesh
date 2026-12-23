@@ -302,6 +302,8 @@ The frontend handles the post-SSO flow at `/auth/callback`:
 
 The login page shows the localized message for a known `error` code. Any other value, including an inherited object key such as `__proto__` or `constructor`, shows the generic "Authentication failed." message.
 
+A sign-in refused for its email domain or by the admission claim carries `error=sso_wrong_account`. The page then adds `prompt=select_account` to the next `GET /api/v1/auth/oauth/{provider}`, which the Gateway passes to the provider; it passes no other `prompt` value.
+
 ## Security Notes
 
 - **State cookies** are HttpOnly, SameSite=Lax, Max-Age=300 seconds, and signed with the JWT secret

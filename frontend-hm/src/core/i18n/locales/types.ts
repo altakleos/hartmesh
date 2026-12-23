@@ -2032,13 +2032,12 @@ export interface Translations {
     device: string;
     speak: string;
     options: string;
-    optionsShort: string;
     modelAnswersOneWay: (model: string) => string;
     care: string;
     quick: string;
     quickHelp: string;
-    careful: string;
-    carefulHelp: string;
+    normal: string;
+    normalHelp: string;
     thorough: string;
     thoroughHelp: string;
     advanced: string;
@@ -2800,6 +2799,7 @@ export interface Translations {
     failed: [string, string];
     accessOff: [string, string];
     noAccess: [string, string];
+    wrongAccount: [string, string];
     noSeats: [string, string];
     emailUnusable: [string, string];
     emailTaken: [string, string];

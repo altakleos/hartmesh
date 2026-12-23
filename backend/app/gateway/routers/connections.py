@@ -13,7 +13,6 @@ from app.gateway.deps import get_current_user_from_request, is_admin_user
 from app.gateway.persistent_writes import run_drained_write
 from deerflow.agent_instances.company import NotAdministrator
 from deerflow.agent_instances.contract import Refusal
-from deerflow.mcp import service_catalog
 
 
 class ConnectionRoute(APIRoute):
@@ -90,8 +89,6 @@ async def set_client(client_key: str, body: ClientRequest, request: Request):
 @router.delete("/clients/{client_key}", status_code=204)
 async def clear_client(client_key: str, request: Request, kept: bool = False):
     """``kept``: remove the company's own app only as an old one, and not if it came back into use meanwhile."""
-    if kept and not service_catalog.PROVIDER_APPS_READY:
-        raise HTTPException(404, "Not Found")
     service, _ = await _administrator(request)
     await run_drained_write("clear connection client", service.clear_client, (Refusal,), client_key, **({"kept": True} if kept else {}))
     return Response(status_code=204)
@@ -101,16 +98,12 @@ async def clear_client(client_key: str, request: Request, kept: bool = False):
 async def choose_app(client_key: str, body: AppRequest, request: Request):
     from app.connections.app_choice import use_app
 
-    if not service_catalog.PROVIDER_APPS_READY:
-        raise HTTPException(404, "Not Found")
     service, actor = await _administrator(request, needs_host=True)
     return await use_app(service, client_key, body.use, actor)
 
 
 @router.put("/clients/{client_key}/private-accounts")
 async def set_private_accounts(client_key: str, body: PrivateAccountsRequest, request: Request):
-    if not service_catalog.PROVIDER_APPS_READY:
-        raise HTTPException(404, "Not Found")
     service, actor = await _administrator(request)
     return await run_drained_write("set private accounts switch", service.set_private_accounts, (Refusal,), client_key, body.allowed, actor)
 

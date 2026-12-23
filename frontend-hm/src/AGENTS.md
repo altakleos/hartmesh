@@ -89,6 +89,8 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
    Back leaves both; questions stand over it. Removing the own app is offered
    only while the provider's is `open`. Without `app` the row stays as it was.
    Offer a sign-in only by `signInOpen`, `canReconnect` and `signInAgain`.
+   `stopsSoon` has the mark of a broken connection. A refusal at a connection that
+   still works takes its words from `againRefusals`.
    Agent connection queries are account-, permission- and generation-scoped.
    Viewer rows have a name and no host. Confirm a grant against the current
    manager row and chat-member count, then refetch after either write outcome.

@@ -22,7 +22,7 @@ from deerflow.agent_instances.connections import catalogue_binding
 from deerflow.mcp.service_connections import ServiceConnectionUnavailable
 from deerflow.mcp.service_host_binding import connection_hosts
 from deerflow.persistence.postgres_schema import dsn_with_search_path
-from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
 
 NOW = datetime.now(UTC)
 SECRET = "x" * 40
@@ -46,7 +46,7 @@ def installation(request, tmp_path):
         finally:
             admin.dispose()
         engine = sa.create_engine(make_url(dsn_with_search_path(uri, schema)).set(drivername="postgresql+psycopg"))
-    for model in (ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow):
+    for model in (ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow):
         model.__table__.create(engine)
     sessions = sessionmaker(engine, expire_on_commit=False)
     raw = {"mcpServers": {}}

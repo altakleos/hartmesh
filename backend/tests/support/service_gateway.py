@@ -163,14 +163,14 @@ def main():
     from sqlalchemy.orm import sessionmaker
 
     from app.connections.cipher import connections_cipher
-    from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
+    from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
     from support.service_suggestion_chat import saved_suggestion_chats
 
     with TemporaryDirectory() as temporary, pytest.MonkeyPatch.context() as patches:
         root = Path(temporary)
         engine = create_engine(f"sqlite:///{root / 'browser.db'}")
         try:
-            for model in (ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow):
+            for model in (ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow):
                 model.__table__.create(engine)
             sessions = sessionmaker(engine)
             cipher = connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": "a" * 40})

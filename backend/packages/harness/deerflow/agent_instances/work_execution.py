@@ -446,6 +446,11 @@ class WorkExecution:
         row.revision += 1
         row.updated_at = datetime.now(UTC)
 
+    async def _told(self, session, execution, parent, snapshot):
+        """The Work as the synth reads it; an empty finish line is not mentioned."""
+        shown = await self.work._project(session, execution.requester, parent, snapshot)
+        return {key: value for key, value in shown.items() if key != "success_criteria" or value}
+
     async def context(self, execution, scope, *, response_offset=0):
         if type(response_offset) is not int or not 0 <= response_offset <= 200:
             raise ValueError("Invalid response offset")
@@ -462,7 +467,7 @@ class WorkExecution:
             )
             # Bound each model projection; assessment still requires the full exact set.
             return {
-                "work": await self.work._project(session, execution.requester, parent, self.work._snapshot(row)),
+                "work": await self._told(session, execution, parent, self.work._snapshot(row)),
                 "candidate": attempt.candidate,
                 "changes_requested": {"note": (last.request or {}).get("note"), "actor_id": last.actor_id, "at": _date(last.created_at)} if last is not None and last.action == "changes_requested" else None,
                 "request": {"id": request.id, "revision": request.revision, "request_revision": request.request_revision, "purpose": request.purpose} if request else None,
@@ -482,7 +487,7 @@ class WorkExecution:
                 if event:
                     if event.actor_kind != "nonhuman" or event.actor_id != parent.principal_id or event.work_id != row.id or event.request != {**body, "attempt_id": attempt.id}:
                         raise AgentConflict("Report operation belongs to another intent")
-                    return await self.work._project(session, execution.requester, parent, event.result)
+                    return await self._told(session, execution, parent, event.result)
                 if row.revision != request.expected_revision:
                     raise AgentConflict("Work changed; read the current context before reporting")
                 if request.action == "progress":
@@ -513,7 +518,7 @@ class WorkExecution:
                     await self._followup(session, execution, parent, row, attempt, request)
                 self._advance(row)
                 await self._event(session, parent, row, request.operation_id, request.action, {**body, "attempt_id": attempt.id})
-                return await self.work._project(session, execution.requester, parent, self.work._snapshot(row))
+                return await self._told(session, execution, parent, self.work._snapshot(row))
 
         return await await_drained(perform())
 

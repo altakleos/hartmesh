@@ -63,6 +63,10 @@ import type {
   Connections,
   ServiceView,
 } from "@/core/connections/types";
+import {
+  connectionRefusalsEn,
+  connectionRefusalsZh,
+} from "@/core/i18n/locales/connection-refusals";
 
 import {
   adminService,
@@ -97,6 +101,8 @@ const replaced = {
   state: "needs-reconnect",
   state_reason: "client-replaced",
 } as const;
+/** Its own app is gone: it stops within the hour. */
+const removed = { other_app: true, app_removed: true } as const;
 
 const service = (admin: boolean, changes: Partial<ServiceView>) =>
   admin
@@ -138,6 +144,11 @@ for (const zh of [false, true])
     const newSignIn = say(
       "Sample Mail has a new sign-in. Yours still works. Sign in again when it suits you; nothing else changes.",
       "Sample Mail 有了新的登录方式。你的连接仍可使用。方便时请重新登录，其他都不变。",
+    );
+    const stops = say("Stops soon. Sign in again", "即将停止。请重新登录");
+    const stopsOwn = say(
+      "The sign-in of Sample Mail was changed. This connection stops within about an hour. Sign in again; nothing else changes.",
+      "Sample Mail 的登录方式已更改。此连接会在约一小时内停止。请重新登录，其他都不变。",
     );
     const ended = admin
       ? say(
@@ -189,6 +200,30 @@ for (const zh of [false, true])
           works,
           newSignIn,
           [again, check],
+        ],
+        [
+          "of the own app that was removed",
+          "open",
+          removed,
+          stops,
+          stopsOwn,
+          [again, check],
+        ],
+        [
+          "of the own app that was removed, new sign-ins stopped",
+          "stopped",
+          removed,
+          stops,
+          stopsOwn + cannotSignIn,
+          [check],
+        ],
+        [
+          "of the own app that was removed, the provider's ended",
+          "ended",
+          removed,
+          stops,
+          stopsOwn + cannotSignIn,
+          [check],
         ],
         [
           "of the own app, new sign-ins stopped",
@@ -292,11 +327,12 @@ for (const zh of [false, true])
           entry.getAttribute("aria-describedby")!,
         )!;
         expect(said.textContent).toBe(line);
-        expect(said.classList.contains("text-warn")).toBe(
-          changes.state === "needs-reconnect",
-        );
+        const marked =
+          changes.state === "needs-reconnect" || !!changes.app_removed;
+        expect(said.classList.contains("text-warn")).toBe(marked);
         fireEvent.click(entry);
         const window = await screen.findByRole("dialog");
+        expect(!!window.querySelector(".bg-warn-bg > svg")).toBe(marked);
         const repairs = acts.includes(reconnect);
         expect(offers(window)).toEqual([
           ...acts.filter((name) => name !== reconnect),
@@ -336,6 +372,83 @@ for (const zh of [false, true])
     });
 
     const company = say("Company connections", "公司连接");
+    it.each<[string, Partial<Connections>, Partial<ServiceView>, string]>([
+      [
+        "without an address to come back to",
+        { reason: "no-public-host" },
+        {},
+        admin
+          ? say(
+              "Connecting services is not available on this installation. Ask Example to fix this.",
+              "当前系统无法连接服务。请联系 Example 修复此问题。",
+            )
+          : say(
+              "Connecting services is not available right now. Ask an administrator.",
+              "目前无法连接服务。请联系管理员。",
+            ),
+      ],
+      [
+        "without any app",
+        {},
+        { status: "being-set-up" },
+        admin
+          ? say(
+              "Sample Mail is not set up right now. Press Set up or Change setup beside it under Services.",
+              "Sample Mail 目前未完成设置。请在「服务」中点击它旁边的“设置”或“更改设置”。",
+            )
+          : say(
+              "Sample Mail is not set up for your company right now. Ask an administrator to set it up, then sign in again.",
+              "公司目前未完成 Sample Mail 的设置。请联系管理员完成设置，然后重新登录。",
+            ),
+      ],
+    ])(
+      `a connection that stops says whom to ask ${"%s"}, ${role}, Chinese ${zh}`,
+      async (_, answered, changes, ask) => {
+        mock.role = role;
+        serve(
+          service(admin, {
+            personal: held(removed),
+            ...(admin && { company: held(removed) }),
+            ...changes,
+          }),
+          answered,
+        );
+        await mount(<ConnectionsSettingsPage title={pageTitle} />, zh);
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Sample Mail" }),
+        );
+        const window = await screen.findByRole("dialog");
+        expect(window.textContent).toContain(stopsOwn + ask);
+        expect(offers(window)).toEqual([check, disconnect, done]);
+        if (!admin) return;
+        fireEvent.click(button(window, done));
+        const list = await openList(company);
+        expect(readRow(list, "Sample Mail").under).toEqual([ask]);
+        fireEvent.click(
+          button(list, say("Details: Sample Mail", "详情：Sample Mail")),
+        );
+        expect((await screen.findByRole("dialog")).textContent).toContain(ask);
+      },
+    );
+
+    it(`an answer that belongs to nobody any more says what is true of every connection, ${role}, Chinese ${zh}`, async () => {
+      mock.role = role;
+      window.history.replaceState(
+        null,
+        "",
+        "/workspace?connection_return=invalid",
+      );
+      await mount(<WorkspaceConnectionReturn />, zh);
+      await waitFor(() =>
+        expect(mock.toast).toHaveBeenCalledWith(
+          say(
+            "This sign-in could not be completed here, so nothing was changed. Try again.",
+            "此次登录无法在此完成，未做任何更改。请重试。",
+          ),
+        ),
+      );
+    });
+
     if (admin)
       describe(`the company's connection, Chinese ${zh}`, () => {
         const newCompanySignIn = say(
@@ -343,6 +456,10 @@ for (const zh of [false, true])
           "Sample Mail 有了新的登录方式。此连接仍可使用。方便时请用公司账号重新登录，其他都不变。",
         );
         const details = say("Details", "详情");
+        const stopsCompany = say(
+          "The sign-in of Sample Mail was changed. This connection stops within about an hour. Sign in again with the company's account; nothing else changes.",
+          "Sample Mail 的登录方式已更改。此连接会在约一小时内停止。请用公司账号重新登录，其他都不变。",
+        );
         it.each<
           [
             string,
@@ -351,6 +468,7 @@ for (const zh of [false, true])
             string,
             string[],
             string | null,
+            string?,
           ]
         >([
           [
@@ -370,6 +488,24 @@ for (const zh of [false, true])
             null,
           ],
           ["moved, ended", "ended", { other_app: true }, KIM, [details], null],
+          [
+            "removed",
+            "open",
+            removed,
+            stops,
+            [again, details],
+            stopsCompany,
+            stopsCompany,
+          ],
+          [
+            "removed, stopped",
+            "stopped",
+            removed,
+            stops,
+            [details],
+            stopsCompany + cannotSignIn,
+            cannotSignIn,
+          ],
           [
             "moved, the own app in use",
             undefined,
@@ -414,7 +550,7 @@ for (const zh of [false, true])
           ],
           ["none, stopped", "stopped", null, notNow, [], null],
           ["none, ended", "ended", null, notNow, [], null],
-        ])("reads: %s", async (_, state, changes, line, links, help) => {
+        ])("reads: %s", async (_, state, changes, line, links, help, under) => {
           mock.role = role;
           serve(
             service(true, {
@@ -423,16 +559,23 @@ for (const zh of [false, true])
             }),
           );
           await mount(<ConnectionsSettingsPage title={pageTitle} />, zh);
+          const entry = await screen.findByRole("button", { name: company });
+          const summary = document.getElementById(
+            entry.getAttribute("aria-describedby")!,
+          )!;
+          expect(summary.classList.contains("text-warn")).toBe(!!under);
+          if (under) expect(summary.textContent).toBe(stops);
           const list = await openList(company);
           const read = readRow(list, "Sample Mail");
           expect(read.state).toBe(line);
           expect(read.links.map(([label]) => label)).toEqual(links);
-          expect(read.under).toEqual([]);
+          expect(read.under).toEqual(under ? [under] : []);
           if (!changes) return;
           fireEvent.click(
             button(list, details + say(": ", "：") + "Sample Mail"),
           );
           const window = await screen.findByRole("dialog");
+          expect(!!window.querySelector(".bg-warn-bg > svg")).toBe(!!under);
           expect(offers(window)).toEqual([
             ...links.filter((label) => label !== details),
             ...(changes.state ? [] : [check]),
@@ -517,19 +660,67 @@ for (const zh of [false, true])
             "Signing in to Sample Mail does not work right now, so nothing was changed. Try again in a few minutes.",
             "目前无法登录 Sample Mail，因此未做任何更改。请几分钟后重试。",
           );
+      const cancelled = say(
+        "You did not allow Workbench to use Sample Mail, so nothing was connected. Press Connect again if you want to.",
+        "你没有允许 Workbench 使用 Sample Mail，因此未建立连接。如需连接，请重新点击“连接”。",
+      );
+      const still = say(
+        "Nothing was changed. Sample Mail is still connected.",
+        "没有任何更改。Sample Mail 仍保持连接。",
+      );
+      const chooseAgain = (account: string) =>
+        `${still} ${choose(account).replace(say("Sample Mail was not connected. ", "未连接 Sample Mail。"), "")}`;
+      const laterAgain = admin
+        ? say(
+            "Signing in to Sample Mail does not work right now. Try again in a few minutes. If it goes on, tell Example.",
+            "目前无法登录 Sample Mail。请几分钟后重试。如果问题持续，请告知 Example。",
+          )
+        : say(
+            "Signing in to Sample Mail does not work right now. Try again in a few minutes.",
+            "目前无法登录 Sample Mail。请几分钟后重试。",
+          );
+      /** What is said for the first time, or where the connection is broken; then where it still works. */
       const outcomes = [
-        ["private-account", "home@example.test", choose("home@example.test")],
-        ["private-account", undefined, choose(say("This", "此账号"))],
-        ["sign-in-stopped", undefined, `${notConnected} ${cannotSignIn}`],
-        ["sign-in-unreachable", undefined, `${notConnected} ${later}`],
+        [
+          "private-account",
+          "home@example.test",
+          choose("home@example.test"),
+          chooseAgain("home@example.test"),
+        ],
+        [
+          "private-account",
+          undefined,
+          choose(say("This", "此账号")),
+          chooseAgain(say("This", "此账号")),
+        ],
+        [
+          "sign-in-stopped",
+          undefined,
+          `${notConnected} ${cannotSignIn}`,
+          `${still} ${cannotSignIn}`,
+        ],
+        [
+          "sign-in-unreachable",
+          undefined,
+          `${notConnected} ${later}`,
+          `${still} ${laterAgain}`,
+        ],
+        ["declined", undefined, `${notConnected} ${cancelled}`, still],
       ] as const;
-      for (const before of [null, held({ other_app: true })])
+      for (const before of [
+        null,
+        held({ other_app: true }),
+        held(removed),
+        held(replaced),
+      ])
         for (const scope of admin
           ? (["personal", "company"] as const)
           : (["personal"] as const))
           it.each(outcomes)(
-            `tells of %s, account %s, ${scope}, ${before ? "again" : "for the first time"}`,
-            async (outcome, account, notice) => {
+            `tells of %s, account %s, ${scope}, ${before ? `again: ${before.state}, ${!!before.app_removed}` : "for the first time"}`,
+            async (outcome, account, first, again_) => {
+              const works = before?.state === "connected";
+              const notice = works ? again_ : first;
               mock.role = role;
               const row = service(admin, {
                 [scope]: before,
@@ -568,11 +759,16 @@ for (const zh of [false, true])
                 scope === "personal"
                   ? "Sample Mail"
                   : before
-                    ? again + say(": ", "：") + "Sample Mail"
+                    ? (works ? again : reconnect) +
+                      say(": ", "：") +
+                      "Sample Mail"
                     : say(
                         "Connect for the company: Sample Mail",
                         "为公司连接：Sample Mail",
                       );
+              // A first sign-in that was cancelled leaves the page where it was.
+              if (outcome === "declined" && !works && scope === "personal")
+                return;
               await waitFor(() =>
                 expect(document.activeElement).toBe(
                   screen.getByRole("button", { name }),
@@ -580,6 +776,42 @@ for (const zh of [false, true])
               );
             },
           );
+
+      const sentences = zh ? connectionRefusalsZh : connectionRefusalsEn;
+      it.each(
+        Object.keys(sentences).filter((code) => !code.endsWith("ForAdmin")),
+      )(
+        "never says of a connection that works that it is not there: %s",
+        async (outcome) => {
+          mock.role = role;
+          const at = "/workspace/chats/c-1?connection_return=1";
+          window.history.replaceState(null, "", at);
+          mock.load.mockResolvedValue(
+            answer([service(admin, { personal: held({ other_app: true }) })], {
+              administrator: admin,
+              returned: {
+                service_id: "sample-mail",
+                scope: "personal",
+                outcome,
+                detail: "slow down",
+              },
+            }),
+          );
+          await mount(<WorkspaceConnectionReturn />, zh);
+          await waitFor(() => expect(mock.toast).toHaveBeenCalledTimes(1));
+          const said = String(mock.toast.mock.calls[0]![0]);
+          expect(said.startsWith(still)).toBe(true);
+          const after = said.slice(still.length);
+          if (outcome === "declined") expect(after).toBe("");
+          else {
+            expect(after.length).toBeGreaterThan(5);
+            expect(after.includes("slow down")).toBe(admin);
+          }
+          expect(after).not.toMatch(
+            /not connected|nothing was|Press Connect|connect it again|\{|未连接|未建立|未做任何|“连接”|重新连接/,
+          );
+        },
+      );
     });
 
     describe(`in a chat, ${role}, Chinese ${zh}`, () => {
@@ -745,6 +977,24 @@ describe("signing in again", () => {
     expect(within(window).getByRole("alert").textContent).toBe(
       "Signing in to Sample Mail isn't available right now. Ask an administrator.",
     );
+    expect(document.activeElement).toBe(button(window, "Done"));
+  });
+
+  it("says once whom to ask where sign-ins were stopped meanwhile at a connection that stops", async () => {
+    const window = await open(held(removed));
+    mock.start.mockImplementationOnce(async () => {
+      serve(reads({ personal: held(removed), sign_in_state: "stopped" }));
+      throw new InstanceApiError(409, "", "sign-in-stopped");
+    });
+    const press = button(window, again);
+    press.focus();
+    fireEvent.click(press);
+    await waitFor(() => expect(press.isConnected).toBe(false));
+    const ask =
+      "Signing in to Sample Mail isn't available right now. Ask an administrator.";
+    expect(within(window).getByRole("alert").textContent).toBe(ask);
+    expect(window.textContent.split(ask)).toHaveLength(2);
+    expect(window.textContent).toContain("stops within about an hour");
     expect(document.activeElement).toBe(button(window, "Done"));
   });
 

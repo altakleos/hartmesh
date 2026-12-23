@@ -1,7 +1,11 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 
 import { account, companyApps } from "./utils/company-apps";
-import { expectPressableTarget, pressControl } from "./utils/pressable-target";
+import {
+  expectPressableTarget,
+  pressConfirm,
+  pressControl,
+} from "./utils/pressable-target";
 
 const LIST = "/workspace/chats/new?settings=channels&chat_app=company";
 const settings = (page: Page) => page.getByRole("dialog").first();
@@ -213,7 +217,7 @@ test("@workspace-smoke nothing moves under a pressed switch", async ({
     await held;
     return false;
   };
-  await pressControl(
+  await pressConfirm(
     page,
     question.getByRole("button", { name: "Switch off" }),
   );
@@ -340,7 +344,7 @@ test("@workspace-smoke an installation with Telegram alone has the list as well"
   await link.scrollIntoViewIfNeeded();
   await pressControl(page, link);
   await pressControl(page, flip(page, "Telegram"));
-  await pressControl(
+  await pressConfirm(
     page,
     page
       .getByRole("dialog", { name: "Switch Telegram off?" })

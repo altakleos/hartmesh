@@ -362,9 +362,11 @@ def get_available_tools(
                 mcp_tools = [*mcp_tools, *stored_tools]
                 extensions_config = extensions_config.model_copy(update={"mcp_servers": {**extensions_config.mcp_servers, **stored.mcp_servers}})
             if mcp_plugins is not None:
-                from deerflow.capabilities.runtime import filter_mcp_plugins
+                from deerflow.capabilities.runtime import filter_mcp_plugins, selected_servers
+                from deerflow.mcp.service_tools import keep_unreached
 
                 mcp_tools = filter_mcp_plugins(mcp_tools, mcp_plugins, extensions_config)
+                keep_unreached(selected_servers(mcp_plugins, extensions_config))
         except ImportError:
             if mcp_plugins is not None:
                 mcp_tools = []

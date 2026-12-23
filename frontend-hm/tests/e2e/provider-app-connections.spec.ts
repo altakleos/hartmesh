@@ -21,6 +21,8 @@ import {
 
 import { connections, CONNECTIONS, listPage } from "./utils/connections";
 import {
+  atEverySize,
+  expectClearFrame,
   expectLowRow,
   lowRow,
   settled,
@@ -47,6 +49,7 @@ const LOST = "That did not work, and nothing was changed. Try again.";
 const held = (changes: Partial<Connection> = {}) =>
   connection({ account_label: ACCOUNT, ...changes });
 const moved = () => held({ other_app: true });
+const stopping = () => held({ other_app: true, app_removed: true });
 const ended = () =>
   held({ state: "app-unavailable", state_reason: "app-unavailable" });
 const refused = () =>
@@ -116,6 +119,16 @@ for (const [width, height] of [...SIZES, [640, 400]] as const)
           "sample-notes",
           { personal: refused(), sign_in_state: "open" },
           say("Private accounts are not allowed", "不允许使用私人账号"),
+        ],
+        [
+          "sample-board",
+          { personal: stopping(), sign_in_state: "open" },
+          say("Stops soon. Sign in again", "即将停止。请重新登录"),
+        ],
+        [
+          "sample-desk",
+          { personal: stopping(), sign_in_state: "stopped" },
+          say("Stops soon. Sign in again", "即将停止。请重新登录"),
         ],
         [
           "sample-crm",
@@ -244,11 +257,131 @@ for (const [name, personal] of [
     await page.getByRole("link", { name: "Finish" }).click();
     await expect(
       page.getByRole("status").filter({
-        hasText:
-          "Sample Mail was not connected. home@example.test is a private Sample Suite account. Choose your work account, or ask an administrator to allow private ones.",
+        hasText: `${
+          personal.state === "connected"
+            ? "Nothing was changed. Sample Mail is still connected."
+            : "Sample Mail was not connected."
+        } home@example.test is a private Sample Suite account. Choose your work account, or ask an administrator to allow private ones.`,
       }),
     ).toBeVisible();
     await expect(button(page, "Sample Mail")).toBeFocused();
+  });
+
+for (const zh of [false, true])
+  test(`whoever comes back is told, with and without Settings, at every size, Chinese ${zh}`, async ({
+    page,
+    baseURL,
+  }) => {
+    test.slow();
+    const say = (en: string, cn: string) => (zh ? cn : en);
+    // The first page that loads is in this language already.
+    await page
+      .context()
+      .addCookies([
+        { name: "locale", value: say("en-US", "zh-CN"), url: baseURL! },
+      ]);
+    await page.clock.install();
+    const state = await connections(page, [], { zh });
+    /** Comes back from the service, to the address that the server gives. */
+    const comeBack = async (
+      at: string,
+      outcome?: string,
+      changes: Partial<ServiceView> = { personal: moved() },
+      scope: "personal" | "company" = "personal",
+    ) => {
+      state.view = answer(
+        [adminService("sample-mail", 1, { ...changes, sign_in_state: "open" })],
+        {
+          returned: outcome
+            ? {
+                service_id: "sample-mail",
+                scope,
+                outcome,
+                detail: null,
+                account: "home@example.test",
+              }
+            : null,
+        },
+      );
+      await page.goto(at + (outcome ? "1" : "invalid"));
+    };
+    const still = say(
+      "Nothing was changed. Sample Mail is still connected.",
+      "没有任何更改。Sample Mail 仍保持连接。",
+    );
+    const choose = say(
+      "home@example.test is a private Sample Suite account. Choose a work account. Or allow private accounts: open Details at Sample Mail under Services.",
+      "home@example.test 是私人 Sample Suite 账号。请选择工作账号，或允许私人账号：在“服务”中打开 Sample Mail 的“详情”。",
+    );
+    const toast = page.locator("[data-sonner-toast]");
+    for (const [outcome, said] of [
+      [
+        undefined,
+        say(
+          "This sign-in could not be completed here, so nothing was changed. Try again.",
+          "此次登录无法在此完成，未做任何更改。请重试。",
+        ),
+      ],
+      [
+        "connected",
+        say(
+          `Sample Mail is connected as ${ACCOUNT}.`,
+          `Sample Mail 已以 ${ACCOUNT} 连接。`,
+        ),
+      ],
+      ["declined", still],
+      ["private-account", `${still} ${choose}`],
+    ] as const) {
+      await comeBack("/workspace?connection_return=", outcome);
+      await expect(toast).toHaveText(said);
+      await expect(page).toHaveURL(/\/workspace\/chats\/new$/);
+      // The longest stands for the others.
+      if (outcome !== "private-account") continue;
+      // It would go after 6 seconds.
+      await page.clock.pauseAt(
+        await page.evaluate(() => new Date(Date.now() + 1000).toISOString()),
+      );
+      await atEverySize(page, async (touch) => {
+        await settled(toast);
+        await expect(toast.getByText(said, { exact: true })).toBeInViewport({
+          ratio: 1,
+        });
+        expect(await sideways(toast)).toBeLessThanOrEqual(0);
+        const close = await toast.getByRole("button").boundingBox();
+        expect(
+          Math.round(Math.min(close!.width, close!.height)),
+        ).toBeGreaterThanOrEqual(touch ? 44 : 36);
+      });
+      await page.clock.resume();
+    }
+
+    await comeBack(CONNECTIONS + "&connection_return=", "private-account");
+    const notice = page.getByRole("status").filter({ hasText: choose });
+    await expect(notice).toHaveText(`${still} ${choose}`);
+    await expect(button(page, "Sample Mail")).toBeFocused();
+    const fits = async () => {
+      await notice.scrollIntoViewIfNeeded();
+      await expect(notice).toBeInViewport();
+      expect(await sideways(notice)).toBeLessThanOrEqual(0);
+    };
+    await atEverySize(page, fits);
+
+    await comeBack(
+      CONNECTIONS + "&connection_return=",
+      "private-account",
+      { company: moved() },
+      "company",
+    );
+    const again = button(
+      listPage(page),
+      say("Sign in again: Sample Mail", "重新登录：Sample Mail"),
+    );
+    await expect(again).toBeFocused();
+    await atEverySize(page, async () => {
+      await fits();
+      await expectClearFrame(again);
+      expect(await sideways(listPage(page))).toBeLessThanOrEqual(1);
+    });
   });
 
 test("@workspace-smoke signing in again goes from the window when it is stopped meanwhile, by keyboard", async ({
