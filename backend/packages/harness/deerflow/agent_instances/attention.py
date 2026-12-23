@@ -156,10 +156,14 @@ class Attention:
         piece = ScheduledTaskPieceRow
         tasks = dict((await session.execute(select(piece.work_id, piece.task_id).where(piece.work_id.in_([row.work_id for row, *_beside in found])))).tuples().all())
         entries = []
-        for (row, *_beside), value in zip(found, await self.requests.without_sources(session, actor, found, can_write=can_write), strict=True):
+        for (row, _synth, work), value in zip(found, await self.requests.without_sources(session, actor, found, can_write=can_write), strict=True):
             at = _utc(row.updated_at)
             entry = _Entry(_REQUEST, row.id, at, {"kind": "request", "key": row.id, "at": _date(at), "task_id": tasks.get(row.work_id), "request": HumanInput.public(value)})
-            entries.append((entry, HumanInput._bucket(value, row)))
+            bucket = HumanInput._bucket(value, row)
+            if bucket is None and row.state == "answered" and value["can_recover_response"] and HumanInput._source_current(row, work):
+                # The task ran again before anybody resumed this. The answer was given, so its owner still finds it.
+                bucket = "answered"
+            entries.append((entry, bucket))
         return entries
 
     async def _everything(self, session, actor, limit: int, position: _Position | None, can_write: bool) -> list[_Entry]:

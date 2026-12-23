@@ -1,7 +1,7 @@
 """Asking for changes to what a task at set times reported, although nobody has to review it."""
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
@@ -12,7 +12,7 @@ from test_synth_worker import company as company
 from test_timed_piece_ends import QUESTION
 from test_timed_piece_ends import works as works
 from test_timed_piece_skips import answer, question_of, resume
-from test_timed_task_acts import STRANGER, TASKS, said
+from test_timed_task_acts import STRANGER, TASKS, ahead, said, when
 from test_timed_task_acts import act as act
 from test_timed_task_acts import ask as ask
 from test_timed_task_attention import next_time, reports
@@ -350,6 +350,32 @@ async def test_the_next_result_of_a_task_for_one_time_takes_the_changes(company,
     assert (await wish(works[1])).status_code == 200
     await resume(works[1])
     assert works[2].scope.work_id == works[1].scope.work_id
+
+
+@pytest.mark.parametrize("first", ["the answer", "the new date"])
+async def test_an_answer_nobody_can_use_any_more_can_still_be_found(company, works, act, read, waits, first):
+    await company.once()
+    await company.poll()
+    await _asked(works[0])
+    await company.poll()
+
+    async def new_date():
+        assert (await act("change", "once", **when(ahead(days=2)))).status_code == 200
+
+    for step in (lambda: answer(works[0]), new_date) if first == "the answer" else (new_date, lambda: answer(works[0])):
+        await step()
+    before = await read("/api/attention?view=answered")
+    past = datetime.now(UTC) - timedelta(minutes=1)
+    await company.write(ScheduledTaskRow, ScheduledTaskRow.id == "once", next_run_at=past, schedule_spec={"run_at": past.isoformat()})
+    await company.poll(2)
+    assert len(works) == 2
+
+    after = await read("/api/attention?view=answered")
+    assert [page["counts"] for page in (before, after)] == [{"pending": 0, "answered": 1}] * 2
+    (entry,) = after["entries"]
+    assert (entry["key"], entry["request"]["state"], entry["request"]["can_answer"]) == (before["entries"][0]["key"], "answered", False)
+    assert await waits(by=BOB) == []
+    assert (await read("/api/attention?view=answered", by=BOB))["entries"] == []
 
 
 @pytest.mark.parametrize("case", ["a task for one time", "an assignment without a time", "closed"])
