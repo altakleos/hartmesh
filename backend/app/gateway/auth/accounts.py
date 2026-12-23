@@ -1851,15 +1851,17 @@ class AccountsCommand:
             "verdict": "lifted" if lifted else "no_limit",
             "changed": lifted,
             "accounts": [_account_document(account) for account in accounts],
-            "note": (
-                "the stored role stays where the limit held it until a sign-in reads the role again: the next sign-in, where roles follow the claim; "
-                "where they come from the administrators' list, only a sign-in that changes the account's address"
-                if lifted
-                else "no role limit was held for this identity"
-            ),
+            "note": self._lift_note() if lifted else "no role limit was held for this identity",
             "returncode": 0,
             **clock.document(),
         }
+
+    @staticmethod
+    def _lift_note() -> str:
+        stays = "the stored role stays where the limit held it until a sign-in reads the role again: the next sign-in, "
+        if people_page.ADMINISTRATORS_READY:
+            return stays + "from the claim or from the administrators' list; whom an administrator here had made one has to be made one again"
+        return stays + "where roles follow the claim; where they come from the administrators' list, only a sign-in that changes the account's address"
 
     @staticmethod
     def _run_note(document: dict[str, Any], *, done: str, undone: str) -> str:

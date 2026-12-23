@@ -76,7 +76,8 @@ async def change(session: AsyncSession, account_id: str, *, make: bool, actor: a
     ways, refusals = await run_file_io(account_rules.sign_in_ways), await account_rules.Refusals.read(session)
     is_one = refusals.role(row) == "admin"
     refused = "claim_decides" if ways.claim_decides(row) else None
-    if make and not is_one:
+    # Whoever has the role and no way in administers nothing, and the page offers them as nobody's administrator.
+    if make and not (is_one and ways.open_to(row)):
         refused = why_not_make(row, ways, refusals)
     elif is_one and not make:
         recorded = await session.scalars(select(AdministratorSourceRow.source).where(AdministratorSourceRow.account_id == account_id))

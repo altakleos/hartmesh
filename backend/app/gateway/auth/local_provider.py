@@ -1,7 +1,7 @@
 """Local email/password authentication provider."""
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from datetime import UTC, datetime
 from typing import Any
 
@@ -135,6 +135,10 @@ class LocalAuthProvider(AuthProvider):
         """Whether nobody else could administer without this account."""
         return await self._repo.is_last_administrator(str(user.id))
 
+    async def list_ends_role(self, user: User, *, listed: Collection[str], email: str) -> bool:
+        """Whether the administrators' list, read for this address, would end the role of this administrator."""
+        return await self._repo.list_ends_role(str(user.id), listed=listed, email=email)
+
     async def let_in_unrecorded(self, user: User, cause: Exception) -> User | None:
         """The account as it is stored, when its sign-in could not be written and it may be let in all the same.
 
@@ -188,21 +192,23 @@ class LocalAuthProvider(AuthProvider):
         """Get user by email."""
         return await self._repo.get_user_by_email(email)
 
-    async def record_sign_in(self, user: User, *, email: str | None = None, role_of_email: bool = False) -> bool:
+    async def record_sign_in(self, user: User, *, says: str | None = None, email: str | None = None, role_of_email: bool = False, listed: Collection[str] | None = None) -> bool:
         """Write what a provider sign-in changed on an existing account (role, issuer, the stamp, and the address when it follows).
 
         Returns whether the address followed; ``False`` also when another
         account took it between the caller's check and this write. A
-        ``role_of_email`` is then not stored either.
+        ``role_of_email`` is then not stored either. With ``listed`` the role
+        is read from that list, for the address the account has in the end.
         """
         return await self._repo.record_sign_in(
             str(user.id),
-            system_role=user.system_role,
+            system_role=says,
             oauth_issuer=user.oauth_issuer,
             last_sign_in_at=user.last_sign_in_at,
             email=email,
             display_name=user.display_name,
             role_of_email=role_of_email,
+            listed=listed,
         )
 
     async def release_email(self, user_id: str, *, replacement: str) -> str | None:

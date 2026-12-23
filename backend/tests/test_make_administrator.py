@@ -215,6 +215,25 @@ async def test_who_cannot_be_made_one(page, casey, somebody, code):
     assert await _everything(page) == before
 
 
+@pytest.mark.parametrize("closed", ["company", "passwords"])
+async def test_an_administrator_with_no_way_in_is_refused_as_the_page_says(page, casey, closed):
+    """They have the role, and still nobody is told that it was done."""
+    if closed == "company":
+        account, browser = await page.company("bo", system_role="admin"), casey
+        page.config = _config(providers=())
+    else:
+        account, browser = await _signed_in(page, role="admin"), page.browser()
+        await page.session_of(browser, await page.company("ana", system_role="admin"))
+        page.config = _config(passwords=False)
+    person, before = await page.person(browser, account), await _everything(page)
+    assert (person["administrator"], person["why_not"]["make_administrator"]) == (None, "cannot_sign_in")
+    for what in (MAKE, TAKE):
+        assert _code(await _change(browser, account, what)) == (409, "cannot_sign_in")
+    assert await _everything(page) == before
+    if browser is not casey:
+        await browser.aclose()
+
+
 async def test_where_the_sign_in_s_claim_decides_nobody_takes_the_role_either(page, casey):
     bo = await _claimed(page)
     await page.installation.users.record_sign_in(bo, system_role="admin", oauth_issuer=ISSUER, last_sign_in_at=datetime.now(UTC))

@@ -165,12 +165,33 @@ def role_sources(row: UserRow, recorded: Iterable[str]) -> set[str]:
     return set(recorded) or {_origin(row)}
 
 
-async def settle_role(session: AsyncSession, account_id: str, *, says: str | None = None, made_by: Actor | None = None, taken_back: bool = False) -> str:
+def on_list(listed: Collection[str], email: str) -> bool:
+    lowered = email.lower()
+    return any(candidate.lower() == lowered for candidate in listed)
+
+
+def role_on_list(listed: Collection[str], email: str) -> str | None:
+    """The role that the administrators' list gives an address; None without any entry, and then the caller changes nothing."""
+    if not listed:
+        return None
+    return "admin" if on_list(listed, email) else "user"
+
+
+async def loses_role(session: AsyncSession, row: UserRow, *, by_claim: bool) -> bool:
+    """Whether this administrator is none any more once their sign-in says so: a claim ends it alone, a list only what it gave."""
+    if row.system_role != "admin" or by_claim:
+        return row.system_role == "admin"
+    recorded = await session.scalars(select(AdministratorSourceRow.source).where(AdministratorSourceRow.account_id == row.id))
+    return role_sources(row, recorded) <= {_origin(row)}
+
+
+async def settle_role(session: AsyncSession, account_id: str, *, says: str | None = None, by_claim: bool = False, made_by: Actor | None = None, taken_back: bool = False) -> str:
     """Store the role of an account as its sources and its limit make it, and return it.
 
     The only writer of ``users.system_role`` and of ``administrator_sources``.
     ``says`` is the role that the account's own origin gives it now: the
-    company's sign-in, or the first set-up. ``made_by`` decided here that the
+    company's sign-in, or the first set-up; None when it says nothing.
+    ``by_claim`` says that nothing else counts beside it. ``made_by`` decided here that the
     account is an administrator; ``taken_back`` ends that, and what it was since
     the start. An administrator is whoever has any source, and a limit ends
     them all: lifting it gives nothing back. The caller holds the
@@ -184,7 +205,7 @@ async def settle_role(session: AsyncSession, account_id: str, *, says: str | Non
     if says == "admin":
         sources.add(origin)
     elif says is not None:
-        sources.discard(origin)
+        sources = set() if by_claim else sources - {origin}
     if taken_back:
         sources -= {HERE, START}
     if made_by is not None:

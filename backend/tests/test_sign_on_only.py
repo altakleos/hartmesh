@@ -396,7 +396,7 @@ class _Users:
         self.updated.append(user)
         return user
 
-    async def record_sign_in(self, user, *, email: str | None = None, role_of_email: bool = False) -> bool:
+    async def record_sign_in(self, user, *, says=None, email: str | None = None, role_of_email: bool = False, listed=None) -> bool:
         if email is not None:
             user.email = email
         self.updated.append(user)

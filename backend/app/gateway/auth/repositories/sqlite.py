@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -24,7 +24,7 @@ from sqlalchemy import case, delete, func, or_, select, text, tuple_, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
 
-from app.gateway.auth import account_acts, account_holds, account_rules, account_work
+from app.gateway.auth import account_acts, account_holds, account_rules, account_work, people_page
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.base import UserNotFoundError, UserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
@@ -762,7 +762,18 @@ class SQLiteUserRepository(UserRepository):
             await session.commit()
             return bool(result.rowcount)
 
-    async def record_sign_in(self, user_id: str, *, system_role: str, oauth_issuer: str | None, last_sign_in_at: datetime, email: str | None = None, display_name: str | None = None, role_of_email: bool = False) -> bool:
+    async def record_sign_in(
+        self,
+        user_id: str,
+        *,
+        system_role: str | None,
+        oauth_issuer: str | None,
+        last_sign_in_at: datetime,
+        email: str | None = None,
+        display_name: str | None = None,
+        role_of_email: bool = False,
+        listed: Collection[str] | None = None,
+    ) -> bool:
         """What a provider sign-in writes to an existing account, and nothing else.
 
         Returns whether the address followed: ``False`` when none was offered,
@@ -791,7 +802,9 @@ class SQLiteUserRepository(UserRepository):
 
         ``role_of_email`` says that ``system_role`` belongs to ``email``: it is
         stored together with that address or not at all, and the account keeps
-        the role it has.
+        the role it has. ``listed`` is the administrators' list where every
+        sign-in reads it: then the address the account holds in the end is
+        looked up in it here, and ``system_role`` counts for nothing.
 
         A sign-in that says less never takes the last administrator's role:
         they keep it until a sign-in after somebody else has it too.
@@ -803,11 +816,16 @@ class SQLiteUserRepository(UserRepository):
             "display_name_search": normalize_display_name(display_name) if display_name is not None else None,
         }
 
+        by_claim = listed is None and not role_of_email
+
         async def hold(session: AsyncSession, *, follows: bool) -> str | None:
             """Take every lock, and answer with the role this sign-in gives; None when it says nothing of it."""
             await self.serialize_accounts(session)
-            subject, stored_role = (await session.execute(select(UserRow.oauth_id, UserRow.system_role).where(UserRow.id == user_id))).one_or_none() or (None, None)
-            role = system_role if follows or not role_of_email else None
+            subject, stored_role, held = (await session.execute(select(UserRow.oauth_id, UserRow.system_role, UserRow.email).where(UserRow.id == user_id))).one_or_none() or (None, None, "")
+            if listed is not None:
+                role = account_rules.role_on_list(listed, email if follows and email is not None else held)
+            else:
+                role = system_role if follows or not role_of_email else None
             if oauth_issuer and subject:
                 await self._hold_identity(session, oauth_issuer, subject)
             # Also when this sign-in takes the role away: they were one until now.
@@ -816,15 +834,19 @@ class SQLiteUserRepository(UserRepository):
             current = await session.get(UserRow, user_id, populate_existing=True, with_for_update=True)
             if current is not None and current.released_at is not None:
                 raise ReleasedAccount(user_id)
-            stays = stored_role == "admin" and role not in ("admin", None) and await account_rules.leaves_nobody(session, {user_id})
+            says_less = current is not None and role not in ("admin", None)
+            stays = says_less and await account_rules.loses_role(session, current, by_claim=by_claim) and await account_rules.leaves_nobody(session, {user_id})
             if stays:
                 logger.warning("The sign-in of account %s says %s; it keeps the administrator role, because it is the last administrator here", user_id, role)
             return None if stays else role
 
         async def store(session: AsyncSession, says: str | None, **address: object) -> None:
-            written = await session.execute(update(UserRow).where(UserRow.id == user_id).values(**stamp, **address))
-            if written.rowcount:
-                await account_rules.settle_role(session, user_id, says=says)
+            written = (await session.execute(update(UserRow).where(UserRow.id == user_id).values(**stamp, **address).returning(UserRow.system_role, UserRow.oauth_id))).one_or_none()
+            if written is not None:
+                before, subject = written
+                now = await account_rules.settle_role(session, user_id, says=says, by_claim=by_claim)
+                if listed is not None:
+                    self._note_role_change(session, user_id, (oauth_issuer, subject) if oauth_issuer else None, before, now)
             await session.commit()
 
         async with self._impatient_session() as session:
@@ -844,6 +866,21 @@ class SQLiteUserRepository(UserRepository):
                     says = await hold(session, follows=False)
             await store(session, says)
             return False
+
+    @staticmethod
+    def _note_role_change(session: AsyncSession, account_id: str, identity: tuple[str, str] | None, before: str, now: str) -> None:
+        """Record that the operator's list or limit made somebody an administrator, or ended that."""
+        if (before == "admin") != (now == "admin"):
+            act = account_acts.MADE_ADMINISTRATOR if now == "admin" else account_acts.NO_LONGER_ADMINISTRATOR
+            account_acts.record(session, act, actor=account_acts.OPERATOR, account_id=account_id, identity=identity)
+
+    async def list_ends_role(self, user_id: str, *, listed: Collection[str], email: str) -> bool:
+        """Whether a sign-in with this address would end the administrator role. Only read: it takes no lock."""
+        if account_rules.role_on_list(listed, email) in ("admin", None):
+            return False
+        async with self._sf() as session:
+            row = await session.get(UserRow, user_id)
+            return row is not None and await account_rules.loses_role(session, row, by_claim=False)
 
     @staticmethod
     async def stamp_sign_in(session: AsyncSession, user_id: str, *, token_version: int) -> bool:
@@ -1198,10 +1235,12 @@ class SQLiteUserRepository(UserRepository):
         """Bring every covered row's stored role down to ``role``, the limit that is recorded; returns how many were above it."""
         if any(row.system_role == "admin" for row in await self._covered_rows(session, issuer, subject)):
             await account_acts.note_administrator(session)
-        above = {row.id: limited_role(row.system_role, role) != row.system_role for row in await self._covered_rows(session, issuer, subject, lock=True)}
-        for account_id in above:
-            await account_rules.settle_role(session, account_id)
-        return sum(above.values())
+        before = {row.id: row.system_role for row in await self._covered_rows(session, issuer, subject, lock=True)}
+        for account_id, stored in before.items():
+            now = await account_rules.settle_role(session, account_id)
+            if people_page.ADMINISTRATORS_READY:
+                self._note_role_change(session, account_id, (issuer, subject), stored, now)
+        return sum(limited_role(stored, role) != stored for stored in before.values())
 
     async def role_limit_for(self, issuer: str, subject: str) -> tuple[str, datetime] | None:
         """The limit held for this identity and when it was set, or ``None``."""
