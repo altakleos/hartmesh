@@ -94,6 +94,9 @@ class MemoryUpdateQueue:
         self._config = config
         self._updater = updater
         self._items: list[ConversationContext] = []
+        # What the worker has pulled out and not begun, and the one it is writing.
+        self._taken: list[ConversationContext] = []
+        self._writing: ConversationContext | None = None
         self._lock = threading.Lock()
         self._timer: threading.Timer | None = None
         self._timer_due_at: float | None = None
@@ -308,6 +311,7 @@ class MemoryUpdateQueue:
             self._processing = True
             self._processing_thread = threading.current_thread()
             self._items = [c for c in self._items if due_only and c.due_at > now]
+            self._taken = list(contexts_to_process)
 
         logger.info("Processing %d queued memory updates", len(contexts_to_process))
 
@@ -315,6 +319,11 @@ class MemoryUpdateQueue:
         failed = 0
         try:
             for context in contexts_to_process:
+                with self._lock:
+                    if not any(waiting is context for waiting in self._taken):
+                        continue  # Its conversation was deleted meanwhile.
+                    self._taken = [waiting for waiting in self._taken if waiting is not context]
+                    self._writing = context
                 try:
                     logger.info("Updating memory for thread %s (trace_id=%s)", context.thread_id, context.trace_id)
                     success = self._updater.update_memory(
@@ -357,6 +366,7 @@ class MemoryUpdateQueue:
             with self._lock:
                 self._processing = False
                 self._processing_thread = None
+                self._taken, self._writing = [], None
                 # Reschedule inside the lock: ``_schedule_timer`` read-cancels-
                 # reassigns ``self._timer`` non-atomically, and a concurrent
                 # ``add``'s ``_rearm_timer_locked`` (also under the lock) touches the
@@ -513,6 +523,17 @@ class MemoryUpdateQueue:
                 self._timer.cancel()
                 self._timer = None
             return removed
+
+    def forget_thread(self, thread_id: str) -> bool:
+        """Drop what waits from one conversation, for everybody who was in it.
+
+        False while an update from it is being written: that one cannot be stopped, so
+        ask again.
+        """
+        with self._lock:
+            self._items = [context for context in self._items if context.thread_id != thread_id]
+            self._taken = [context for context in self._taken if context.thread_id != thread_id]
+            return self._writing is None or self._writing.thread_id != thread_id
 
     def clear(self) -> None:
         """Clear the queue without processing.

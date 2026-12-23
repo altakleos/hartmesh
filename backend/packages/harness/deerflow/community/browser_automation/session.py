@@ -1097,6 +1097,11 @@ class BrowserSessionManager:
         with contextlib.suppress(Exception):
             loop.submit(session._close())
 
+    def idle_threads(self) -> set[str]:
+        """The threads whose browser nobody uses at this moment."""
+        with self._lock:
+            return {key for key, session in self._sessions.items() if not session.active_refs}
+
     async def close_session(self, thread_id: str | None) -> bool:
         key = thread_id or "default"
         with self._lock:

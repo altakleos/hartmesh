@@ -39,6 +39,7 @@ from deerflow.runtime import MemoryStreamBridge, RunManager
 from deerflow.runtime.checkpointer.async_provider import _async_checkpointer
 from deerflow.runtime.events.store.db import DbRunEventStore
 from deerflow.runtime.store.async_provider import _async_store
+from deerflow.sandbox.local.local_sandbox_provider import LocalSandboxProvider
 
 # t-ann is an ordinary chat; t-own and t-last are conversations with a synth that only Ann is in, and Ben began t-last.
 HERS = ("t-ann", "t-own", "t-last")
@@ -189,6 +190,8 @@ async def gateway(database, home, monkeypatch):
     monkeypatch.setattr("deerflow.community.browser_automation.get_browser_session_manager", lambda: browsers)
     monkeypatch.setattr("deerflow.mcp.session_pool.get_session_pool", lambda: tools)
 
+    monkeypatch.setattr("deerflow.sandbox.sandbox_provider.get_sandbox_provider", lambda: _Sandboxes(asked))
+
     async def synth_folder(_agents, thread_id, *, reserved_by_caller):
         assert reserved_by_caller
         return await asked_for("folder", thread_id)
@@ -211,6 +214,19 @@ async def gateway(database, home, monkeypatch):
             yield Gateway(SimpleNamespace(state=state), sf, home, asked)
         finally:
             await engine.dispose()
+
+
+class _Sandboxes:
+    """The part of a sandbox provider that ends what runs for one conversation."""
+
+    def __init__(self, asked):
+        self.asked = asked
+
+    @asynccontextmanager
+    async def conversation_cleanup_scope(self, paths, thread_id, *, user_id):
+        assert paths is None
+        self.asked.append(("sandbox", thread_id, user_id))
+        yield
 
 
 def _names(key, row, chat) -> bool:
@@ -253,6 +269,7 @@ def test_a_chat_goes_completely_and_nothing_else_does(copies, tmp_path, monkeypa
             after = await made.seen()
             _all_gone(before, after, chat)
             wanted = {("browser", chat), ("tools", None, chat)} | ({("folder", chat)} if chat != "t-ann" else set())
+            wanted |= {("sandbox", chat, person) for person in (("ann", "ben") if chat == "t-last" else ("ann",))}
             assert set(made.asked) == wanted
             # Asked for once more, as after an answer that was lost.
             assert await made.delete(chat) is Outcome.GONE
@@ -282,6 +299,8 @@ PLACES = {
     "browser": lambda made: ("deerflow.community.browser_automation", "get_browser_session_manager"),
     "tool sessions": lambda made: ("deerflow.mcp.session_pool", "get_session_pool"),
     "waiting files": lambda made: ("app.gateway.run_input_files", "discard_input_files"),
+    "sandbox": lambda made: ("deerflow.sandbox.sandbox_provider", "get_sandbox_provider"),
+    "waiting memory": lambda made: ("deerflow.agents.memory.manager", "forget_waiting_updates"),
     "files": lambda made: (config_paths.Paths, "delete_thread_dir"),
     "synth's files": lambda made: (conversation_folders, "remove_for_thread"),
     "chat app files": lambda made: ("app.channels.store", "forget_thread"),
@@ -439,6 +458,61 @@ async def _all_tables(sf):
 
     async with sf.kw["bind"].begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
+
+
+# --- what is not of this process's making ------------------------------------------------
+
+
+@pytest.mark.parametrize("known", ["switched on", "filled earlier"])
+def test_where_contents_are_shared_by_hash_nothing_is_begun(copies, tmp_path, monkeypatch, known):
+    """Nothing says which conversations share one, so not all of the chat could go, and nobody would hear of it."""
+
+    async def body():
+        async with gateway(copies(), tmp_path / "home", monkeypatch) as made:
+            if known == "switched on":
+                monkeypatch.setattr("deerflow.config.app_config.peek_loaded_app_config", lambda: SimpleNamespace(blob_storage=SimpleNamespace(enabled=True, backend_config={})))
+            else:
+                (made.home / "blobs" / "tool-output" / "ab").mkdir(parents=True)
+                (made.home / "blobs" / "tool-output" / "ab" / "abcd").write_text("a long answer")
+            before = await made.seen()
+            for chat in ("t-ann", "t-own"):
+                with pytest.raises(ChatRemains) as told:
+                    await made.delete(chat)
+                assert set(told.value.failures) == {"stored contents"}
+            assert await made.delete("t-both") is Outcome.KEPT
+            assert await made.seen() == before and made.asked == []
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize("kind", ["local", "without a way to end one"])
+def test_a_sandbox_that_cannot_be_ended_is_told(copies, tmp_path, monkeypatch, kind):
+    async def body():
+        async with gateway(copies(), tmp_path / "home", monkeypatch) as made:
+            provider = LocalSandboxProvider.__new__(LocalSandboxProvider) if kind == "local" else object()
+            monkeypatch.setattr("deerflow.sandbox.sandbox_provider.get_sandbox_provider", lambda: provider)
+            if kind == "local":
+                assert await made.delete("t-ann") is Outcome.GONE
+            else:
+                with pytest.raises(ChatRemains) as told:
+                    await made.delete("t-ann")
+                assert set(told.value.failures) == {"sandbox"}
+
+    asyncio.run(body())
+
+
+def test_a_memory_that_is_being_written_from_the_chat_is_waited_for(copies, tmp_path, monkeypatch):
+    async def body():
+        async with gateway(copies(), tmp_path / "home", monkeypatch) as made:
+            asked, answers = [], [False, True]
+            manager = SimpleNamespace(forget_thread=lambda thread_id: asked.append(thread_id) or answers.pop(0))
+            monkeypatch.setattr("deerflow.agents.memory.manager._memory_manager", manager)
+            with pytest.raises(ChatRemains) as told:
+                await made.delete("t-ann")
+            assert set(told.value.failures) == {"waiting memory"}
+            assert await made.delete("t-ann") is Outcome.GONE and asked == ["t-ann", "t-ann"]
+
+    asyncio.run(body())
 
 
 # --- "gone" is only said after a look at every place ------------------------------------------
@@ -649,6 +723,7 @@ async def test_adding_a_colleague_and_deleting_at_the_same_moment_leave_all_or_n
     monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(config_paths, "_paths", None)
     monkeypatch.setattr(chats, "get_session_factory", lambda: case.sf)
+    monkeypatch.setattr("deerflow.sandbox.sandbox_provider.get_sandbox_provider", lambda: _Sandboxes([]))
     await _all_tables(case.sf)
     outcomes = set()
     for round_ in range(12):
@@ -740,6 +815,7 @@ async def test_the_folder_of_a_synth_s_conversation_goes_and_the_others_stay(sur
     monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(config_paths, "_paths", None)
     monkeypatch.setattr(chats, "get_session_factory", lambda: surface.sf)
+    monkeypatch.setattr("deerflow.sandbox.sandbox_provider.get_sandbox_provider", lambda: _Sandboxes([]))
     await _all_tables(surface.sf)
     alone, together = await surface.chat(BOB), await surface.chat(BOB, CAROL)
     gone, kept = await folder(surface, alone), await folder(surface, together)
@@ -773,7 +849,7 @@ def test_files_in_the_person_s_own_space_go_with_the_chat_or_with_the_space(copi
 
             @asynccontextmanager
             async def fence(_paths, thread_id, *, user_id):
-                held.append(thread_id)
+                held[:] = [thread_id]
                 yield
                 held.clear()
 

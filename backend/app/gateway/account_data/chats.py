@@ -13,9 +13,10 @@ its own row first, in the transaction that decides, because without that row nob
 be added any more. So the same call finishes what an earlier one could not.
 
 Not done here: what belongs to the person and only names the conversation (schedules,
-where a chat app writes to, notifications), and pictures kept by content
-(``blob_storage``, off by default), because no list says which conversations share one.
-Browsers and tool sessions are closed in this process; another one ends its own.
+where a chat app writes to, notifications). Where ``blob_storage`` was ever used (it is
+off by default) nothing is begun: its contents are shared by hash, and nothing says
+which conversations refer to one. Browsers and tool sessions are closed in this
+process; another one ends its own within a minute (``left_sessions.py``).
 """
 
 from __future__ import annotations
@@ -203,6 +204,8 @@ async def _decide(app, sf, account_id, thread_id, reservation) -> _Chat | Outcom
             unknown = False
         if not unknown and await _works(session, thread_id):
             return Outcome.LATER
+        if await run_file_io(_contents_are_shared):
+            raise ChatRemains({"stored contents": RuntimeError("Pictures and long answers are kept by content, and nothing says whose they are")})
         # A repetition no longer has the row, so whoever began it or ever was in it is asked too.
         been = await session.scalars(sa.select(AgentConversationParticipantRow.user_id).where(AgentConversationParticipantRow.thread_id == thread_id))
         owners = {account_id, *been} | {owner for owner in (row and row.user_id, bound and bound.requester_id) if owner}
@@ -295,6 +298,39 @@ async def _tool_sessions(chat: _Chat) -> None:
     from deerflow.mcp.session_pool import get_session_pool
 
     await get_session_pool().close_thread_scope(user_id=None, thread_id=chat.thread_id)
+
+
+def _contents_are_shared() -> bool:
+    from deerflow.config import app_config
+
+    config = getattr(app_config.peek_loaded_app_config(), "blob_storage", None)
+    if getattr(config, "enabled", False) is True:
+        return True
+    root = get_paths().base_dir / ((getattr(config, "backend_config", None) or {}).get("root") or "blobs")
+    return any(file.is_file() for file in root.rglob("*"))
+
+
+async def _sandbox(chat: _Chat) -> None:
+    """What still runs for it and has its folder open. Before the files."""
+    from deerflow.sandbox import sandbox_provider
+    from deerflow.sandbox.lease import run_sync_lifecycle_operation
+    from deerflow.sandbox.local.local_sandbox_provider import LocalSandboxProvider
+
+    provider = await run_sync_lifecycle_operation(lambda: sandbox_provider.get_sandbox_provider())
+    if isinstance(provider, LocalSandboxProvider):
+        return  # It runs commands on this machine and keeps nothing running.
+    if not hasattr(provider, "conversation_cleanup_scope"):
+        raise RuntimeError("This kind of sandbox has no way to end the one of a conversation")
+    for owner in sorted(chat.owners):
+        async with provider.conversation_cleanup_scope(None, chat.thread_id, user_id=owner):
+            pass
+
+
+async def _waiting_memory(chat: _Chat) -> None:
+    from deerflow.agents.memory import manager
+
+    if not await run_file_io(lambda: manager.forget_waiting_updates(chat.thread_id)):
+        raise RuntimeError("A memory from the conversation is being written")
 
 
 async def _streams(chat: _Chat) -> None:
@@ -427,6 +463,8 @@ _OUTSIDE = {
     "follow-up work": _follow_up_work,
     "browser": _browser,
     "tool sessions": _tool_sessions,
+    "sandbox": _sandbox,
+    "waiting memory": _waiting_memory,
     "streams": _streams,
     "waiting files": _waiting_files,
     "files in the Space": _space_files,

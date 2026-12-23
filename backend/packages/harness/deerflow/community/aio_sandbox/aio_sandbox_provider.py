@@ -4322,6 +4322,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         This is a host lifecycle capability, not ordinary file admission. The
         caller already holds the exact thread's durable delete reservation and
         refreshes its resource incarnation after teardown before removing files.
+        Without native storage ``paths`` is ``None`` and there is no such gate.
         """
         from deerflow.spaces.backings import BackingUnavailable
         from deerflow.spaces.chat_gate import conversation_gate
@@ -4330,7 +4331,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             raise BackingUnavailable("Conversation cleanup requires strict local Docker inventory")
         key = self._thread_key(thread_id, user_id)
         async with self._acquire_serializer.hold_async(key):
-            async with conversation_gate(paths, thread_id, user_id=user_id):
+            async with conversation_gate(paths, thread_id, user_id=user_id) if paths is not None else contextlib.nullcontext():
                 await run_sync_lifecycle_operation(self._retire_conversation_containers, key)
                 yield
 

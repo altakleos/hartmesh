@@ -58,7 +58,7 @@ from mcp import ClientSession
 from mcp.shared.exceptions import McpError
 from mcp.types import CONNECTION_CLOSED
 
-from deerflow.mcp_scope import mcp_scope_belongs_to_thread
+from deerflow.mcp_scope import mcp_scope_belongs_to_thread, mcp_scope_thread
 
 logger = logging.getLogger(__name__)
 
@@ -915,6 +915,14 @@ class MCPSessionPool:
             inflight_keys = [k for k in self._inflight if k[1] == scope_key]
             inflight = [self._inflight.pop(k) for k in inflight_keys]
         await self._close_owners(entries, inflight)
+
+    def idle_threads(self) -> set[str]:
+        """The threads that have sessions here and neither a call in one nor one that is starting."""
+        with self._lock:
+            held = {mcp_scope_thread(key[1]) for key in self._entries}
+            busy = {mcp_scope_thread(key[1]) for key, entry in self._entries.items() if self._active_calls.get(entry[2], 0)}
+            busy |= {mcp_scope_thread(key[1]) for key in self._inflight}
+        return {thread for thread in held - busy if thread is not None}
 
     async def close_thread_scope(self, *, user_id: str | None, thread_id: str) -> None:
         """Close every session scoped to one user/thread identity across ownership domains.

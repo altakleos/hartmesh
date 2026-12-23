@@ -147,7 +147,8 @@ async def test_conversation_gate_cancellation_does_not_release_another_holder(tm
 @pytest.mark.asyncio
 @pytest.mark.parametrize("held", [False, True])
 @pytest.mark.parametrize("tracked", ["active", "warm", "discovered"])
-async def test_conversation_cleanup_confirms_absence_and_preserves_held_borrowers(tmp_path, monkeypatch, held, tracked):
+@pytest.mark.parametrize("native", [True, False])
+async def test_conversation_cleanup_confirms_absence_and_preserves_held_borrowers(tmp_path, monkeypatch, held, tracked, native):
     from unittest.mock import Mock
 
     from test_aio_sandbox_provider import _make_provider
@@ -176,7 +177,7 @@ async def test_conversation_cleanup_confirms_absence_and_preserves_held_borrower
         provider.release("sandbox-id")
     elif tracked == "discovered":
         provider._remove_tracked_sandbox("sandbox-id")
-    paths = ChatStoragePaths(Paths(tmp_path / "operational"), user_id="alice")
+    paths = ChatStoragePaths(Paths(tmp_path / "operational"), user_id="alice") if native else None
     try:
         if held:
             with pytest.raises(BackingUnavailable):

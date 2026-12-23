@@ -45,6 +45,17 @@ def mcp_session_scope_key(
     )
 
 
+def mcp_scope_thread(scope_key: str) -> str | None:
+    """The thread *scope_key* was minted for, or ``None`` when it cannot be read."""
+    if not scope_key.startswith(_V2_SCOPE_PREFIX):
+        return scope_key.rpartition(":")[2] or None
+    try:
+        decoded = json.loads(scope_key[len(_V2_SCOPE_PREFIX) :])
+    except ValueError:
+        return None
+    return decoded[1] if isinstance(decoded, list) and len(decoded) == 3 and isinstance(decoded[1], str) else None
+
+
 def mcp_scope_belongs_to_thread(scope_key: str, *, user_id: str | None, thread_id: str) -> bool:
     """Return whether *scope_key* was minted for this user/thread identity; ``None`` is any user.
 

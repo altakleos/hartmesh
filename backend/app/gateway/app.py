@@ -1024,6 +1024,10 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # already-started file worker drains before the runtime is torn down.
         app.state.startup_trash_sweep_task = None if startup_config.storage_spaces.enabled else asyncio.create_task(_run_startup_trash_sweep(app, startup_config))
 
+        from app.gateway.left_sessions import keep_ending
+
+        app.state.left_sessions_task = asyncio.create_task(keep_ending(get_session_factory())) if get_session_factory() is not None else None
+
         refuse_summaries_on_storage_spaces(startup_config)
 
         # Best-effort per-document summary generation.
@@ -1271,6 +1275,10 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         set_mcp_task_config_snapshot(None)
 
         await _shutdown_subagent_batch_service(app)
+
+        if (left_sessions := getattr(app.state, "left_sessions_task", None)) is not None:
+            left_sessions.cancel()
+            await asyncio.gather(left_sessions, return_exceptions=True)
 
         # Browser sessions have their own bounded teardown. MCP sessions close
         # after the runtime drains runs, since those runs may still call tools.
