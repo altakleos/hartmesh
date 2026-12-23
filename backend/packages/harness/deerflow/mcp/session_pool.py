@@ -58,7 +58,7 @@ from mcp import ClientSession
 from mcp.shared.exceptions import McpError
 from mcp.types import CONNECTION_CLOSED
 
-from deerflow.mcp_scope import mcp_scope_belongs_to_thread
+from deerflow.mcp_scope import mcp_scope_belongs_to_thread, mcp_scope_thread
 
 logger = logging.getLogger(__name__)
 
@@ -916,7 +916,15 @@ class MCPSessionPool:
             inflight = [self._inflight.pop(k) for k in inflight_keys]
         await self._close_owners(entries, inflight)
 
-    async def close_thread_scope(self, *, user_id: str, thread_id: str) -> None:
+    def idle_threads(self) -> set[str]:
+        """The threads that have sessions here and neither a call in one nor one that is starting."""
+        with self._lock:
+            held = {mcp_scope_thread(key[1]) for key in self._entries}
+            busy = {mcp_scope_thread(key[1]) for key, entry in self._entries.items() if self._active_calls.get(entry[2], 0)}
+            busy |= {mcp_scope_thread(key[1]) for key in self._inflight}
+        return {thread for thread in held - busy if thread is not None}
+
+    async def close_thread_scope(self, *, user_id: str | None, thread_id: str) -> None:
         """Close every session scoped to one user/thread identity across ownership domains.
 
         Differs from :meth:`close_scope` in matching *all incarnations* of the
@@ -932,6 +940,7 @@ class MCPSessionPool:
         ``resolve_runtime_user_id(runtime)`` when minting the session scope.
         The Gateway delete route passes ``get_effective_user_id()`` and relies
         on both resolving to the same identity in its embedded runtime.
+        ``None`` closes them for everybody who used the thread.
 
         Sessions belonging to another user or thread are left untouched.
         """

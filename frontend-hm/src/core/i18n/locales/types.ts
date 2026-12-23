@@ -2389,6 +2389,8 @@ export interface Translations {
       customAgents: string;
       about: string;
       people: string;
+      /** Where the section lists the people, too. */
+      peopleList: string;
     };
     navigation: {
       sectionsLabel: string;

@@ -14,7 +14,7 @@ from app.channels.catalog import CHANNEL_DEFINITIONS, ChannelDefinition
 from app.channels.reply_locale import CONNECT_REPLY_TEXT, ReplyLocaleResolver, connect_reply_text, resolve_reply_locale
 from app.scheduler.notification_text import NOTIFICATION_LOCALES
 from deerflow.persistence.base import Base
-from deerflow.persistence.user.model import UserRow
+from deerflow.persistence.user.model import UserPreferenceRow, UserRow
 from deerflow.persistence.user.preferences import UserPreferencesRepository
 
 
@@ -27,7 +27,8 @@ def anyio_backend():
 async def sessions(tmp_path):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/preferences.db")
     async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+        # Only what is read here: which other tables are known depends on what was imported before.
+        await connection.run_sync(Base.metadata.create_all, tables=[UserRow.__table__, UserPreferenceRow.__table__])
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as session:
         session.add(UserRow(id="alice", email="alice@example.com"))

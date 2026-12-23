@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
-from sqlalchemy import delete, func, or_, select, text, update
+from sqlalchemy import delete, func, not_, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
@@ -93,15 +93,60 @@ def _personal_code():
     return or_(ChannelOAuthStateRow.provider != "telegram", ChannelOAuthStateRow.metadata_json["telegram_bot_link_id"].as_string().is_(None))
 
 
+def _delete_codes(*where, skip_locked: bool = False):
+    """Locks the codes by their key first: two that delete the same ones never wait for each other in a circle."""
+    chosen = select(ChannelOAuthStateRow.state_hash).where(*where).order_by(ChannelOAuthStateRow.state_hash).with_for_update(skip_locked=skip_locked)
+    return delete(ChannelOAuthStateRow).where(ChannelOAuthStateRow.state_hash.in_(chosen)).execution_options(synchronize_session=False)
+
+
 async def retire_personal_binding_attempts(session: AsyncSession, owner_user_ids: list[str]) -> None:
     """Forget remaining codes and replay receipts before withdrawing a refusal."""
     if owner_user_ids:
-        await session.execute(delete(ChannelOAuthStateRow).where(ChannelOAuthStateRow.owner_user_id.in_(owner_user_ids), _personal_code()).execution_options(synchronize_session=False))
+        await session.execute(_delete_codes(ChannelOAuthStateRow.owner_user_id.in_(owner_user_ids), _personal_code()))
+
+
+async def forget_unused_codes(session: AsyncSession, owner_user_ids: list[str], *, of_bots: bool) -> int:
+    """Forget every connect code these owners have not used yet; returns how many.
+
+    A code minted before its owner was turned off would otherwise bind,
+    or turn a held binding back on, once used in the channel. The codes of a
+    person's own bots come after the users' rows, the others before them: that
+    is how each kind is confirmed. With the users' rows locked nobody can be
+    confirming a bot's code, so whoever holds one is ending it, and is not
+    waited for: it may be about to wait for a connection.
+    """
+    if not owner_user_ids:
+        return 0
+    kind = not_(_personal_code()) if of_bots else _personal_code()
+    result = await session.execute(_delete_codes(ChannelOAuthStateRow.owner_user_id.in_(owner_user_ids), kind, ChannelOAuthStateRow.consumed_at.is_(None), skip_locked=of_bots))
+    return int(result.rowcount or 0)
+
+
+async def hold_connections(session: AsyncSession, owner_user_ids: list[str]) -> tuple[list[ChannelConnectionRow], list[ChannelConnectionRow]]:
+    """Stop routing these owners' connected bindings because their accounts are turned off.
+
+    Returns those it stopped and those somebody else held before, locked by id
+    in the caller's transaction. A row keeps its identity and credentials: its
+    owner connecting the same account again, or the restore of this hold,
+    turns it back on.
+    """
+    query = select(ChannelConnectionRow).where(ChannelConnectionRow.owner_user_id.in_(owner_user_ids), ChannelConnectionRow.status.in_(("connected", HELD_STATUS)))
+    rows = (await session.scalars(query.order_by(ChannelConnectionRow.id).with_for_update().execution_options(populate_existing=True))).all()
+    stopped = [row for row in rows if row.status == "connected"]
+    held_before = [row for row in rows if row.status == HELD_STATUS]
+    for row in stopped:
+        # A restore may route messages again, but must never complete an
+        # old browser attempt or authenticate a redelivered bind command.
+        capabilities = dict(row.capabilities_json or {})
+        capabilities.pop(_BINDING_GENERATION, None)
+        row.capabilities_json = capabilities
+        row.status = HELD_STATUS
+    return stopped, held_before
 
 
 def forget_provider_codes(session: Session, provider: str) -> None:
     """End every code nobody has used. Before any user's row, in the order of a confirmation."""
-    session.execute(delete(ChannelOAuthStateRow).where(ChannelOAuthStateRow.provider == provider, _personal_code(), ChannelOAuthStateRow.consumed_at.is_(None)).execution_options(synchronize_session=False))
+    session.execute(_delete_codes(ChannelOAuthStateRow.provider == provider, _personal_code(), ChannelOAuthStateRow.consumed_at.is_(None)))
 
 
 def active_accounts(provider: str, *, outside: str | None = None):
@@ -418,52 +463,22 @@ class ChannelConnectionRepository:
             await session.commit()
             return True
 
-    async def hold_connection(self, connection_id: str, *, owner_user_id: str) -> bool:
-        """Stop routing a connected binding because its owner was turned off; False when it was not connected.
+    async def restore_held_connection(self, connection_id: str, *, owner_user_id: str, session: AsyncSession | None = None) -> str:
+        """Route a held binding again: ``restored``, ``changed_since`` when it is no longer held, or ``gone``.
 
-        The row keeps its identity and credentials: the owner connecting the
-        same account again, or the restore of this hold, turns it back on.
+        In the caller's transaction when it lends its ``session``.
         """
-        async with self.session_factory() as session:
-            row = await session.get(ChannelConnectionRow, connection_id, with_for_update=True)
-            if row is None or row.owner_user_id != owner_user_id or row.status != "connected":
-                await session.rollback()
-                return False
-            # A restore may route messages again, but must never complete an
-            # old browser attempt or authenticate a redelivered bind command.
-            capabilities = dict(row.capabilities_json or {})
-            capabilities.pop(_BINDING_GENERATION, None)
-            row.capabilities_json = capabilities
-            row.status = HELD_STATUS
-            await session.commit()
-            return True
-
-    async def restore_held_connection(self, connection_id: str, *, owner_user_id: str) -> str:
-        """Route a held binding again: ``restored``, ``changed_since`` when it is no longer held, or ``gone``."""
-        async with self.session_factory() as session:
-            row = await session.get(ChannelConnectionRow, connection_id, with_for_update=True)
-            if row is None or row.owner_user_id != owner_user_id:
-                await session.rollback()
-                return "gone"
-            if row.status != HELD_STATUS:
-                await session.rollback()
-                return "changed_since"
-            row.status = "connected"
-            await session.commit()
-            return "restored"
-
-    async def delete_oauth_states_for_owners(self, owner_user_ids: list[str]) -> int:
-        """Forget every connect code these owners have not used yet; returns how many.
-
-        A code minted before its owner was turned off would otherwise bind,
-        or turn a held binding back on, once used in the channel.
-        """
-        if not owner_user_ids:
-            return 0
-        async with self.session_factory() as session:
-            result = await session.execute(delete(ChannelOAuthStateRow).where(ChannelOAuthStateRow.owner_user_id.in_(owner_user_ids), ChannelOAuthStateRow.consumed_at.is_(None)))
-            await session.commit()
-            return int(result.rowcount or 0)
+        if session is None:
+            async with self.session_factory() as own, own.begin():
+                return await self.restore_held_connection(connection_id, owner_user_id=owner_user_id, session=own)
+        row = await session.get(ChannelConnectionRow, connection_id, with_for_update=True)
+        if row is None or row.owner_user_id != owner_user_id:
+            return "gone"
+        if row.status != HELD_STATUS:
+            return "changed_since"
+        row.status = "connected"
+        await session.flush()
+        return "restored"
 
     async def disconnect_provider_connections(self, *, provider: str, persist_removal: Callable[[AsyncSession], Awaitable[None]] | None = None) -> int:
         """Revoke all active user connections for an instance-wide provider removal."""

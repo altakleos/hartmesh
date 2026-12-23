@@ -67,6 +67,32 @@ class ConversationCleanup:
             await chat_storage._admit_verified(self._files, self._actor, identity)
         return volume
 
+    def _ticket(self, volume):
+        """Where the directory waits below the control root while it is removed."""
+        space_id = self._identity[0][0] if self._identity is not None else volume.spec.slot_id
+        return "chat-delete-" + hashlib.sha256((space_id + "\0" + self._actor.subject_id + "\0" + self.thread_id).encode("utf-8")).hexdigest()
+
+    async def holds_files(self):
+        """Whether ``remove_files`` would find something."""
+        volume = await self.refresh()
+        if volume is None:
+            return False
+
+        def look():
+            with volume.filesystem() as filesystem:
+                try:
+                    os.stat(self._ticket(volume), dir_fd=filesystem._control_fd, follow_symlinks=False)
+                    return True
+                except FileNotFoundError:
+                    pass
+                try:
+                    os.close(filesystem._open("conversations/" + self.thread_id, os.O_PATH, follow_symlinks=False))
+                    return True
+                except FileNotFoundError:
+                    return False
+
+        return await await_drained(run_file_io(look))
+
     async def remove_files(self):
         volume = await self.refresh()  # Fresh role/root after slow container teardown.
         if volume is None:
@@ -77,8 +103,7 @@ class ConversationCleanup:
                 parent = filesystem._open("conversations", os.O_RDONLY | os.O_DIRECTORY, follow_symlinks=False)
                 expected = None
                 try:
-                    space_id = self._identity[0][0] if self._identity is not None else volume.spec.slot_id
-                    private = "chat-delete-" + hashlib.sha256((space_id + "\0" + self._actor.subject_id + "\0" + self.thread_id).encode("utf-8")).hexdigest()
+                    private = self._ticket(volume)
                     try:
                         pending = os.stat(private, dir_fd=filesystem._control_fd, follow_symlinks=False)
                     except FileNotFoundError:
@@ -122,7 +147,11 @@ async def prepare_conversation_cleanup(request, thread_id):
     from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 
     current = await get_current_user_from_request(request)
-    owner = get_trusted_internal_owner_user_id(request) or str(current.id)
+    return await conversation_cleanup_of(app, get_trusted_internal_owner_user_id(request) or str(current.id), thread_id)
+
+
+async def conversation_cleanup_of(app, owner, thread_id):
+    """The same without a request, for a caller who has decided that this owner's conversation goes."""
     _validate_user_id(owner)
     _validate_thread_id(thread_id)
     actor = PrincipalRef("human", owner)

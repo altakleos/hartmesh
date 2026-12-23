@@ -174,19 +174,19 @@ async def test_disable_holds_every_covered_accounts_active_schedules_and_binding
 
 
 @pytest.mark.anyio
-async def test_disable_retires_pending_codes_before_looking_for_active_bindings(stores, monkeypatch):
+async def test_disable_retires_pending_codes_with_the_refusal(stores, monkeypatch):
     account = await stores.users.create_user(_account())
     owner = str(account.id)
     repo = stores.connections
     await repo.create_oauth_state(owner_user_id=owner, provider="slack", state="pending", expires_at=datetime.now(UTC) + timedelta(minutes=10))
-    record = stores.users.record_holds
+    look_again = stores.users.hold_again
     confirmations = []
 
-    async def confirm_after_enumeration(*args, **kwargs):
+    async def confirm_after_the_refusal(*args, **kwargs):
         confirmations.append(await repo.confirm_binding(provider="slack", state="pending", external_account_id="account", workspace_id="workspace"))
-        return await record(*args, **kwargs)
+        return await look_again(*args, **kwargs)
 
-    monkeypatch.setattr(stores.users, "record_holds", confirm_after_enumeration)
+    monkeypatch.setattr(stores.users, "hold_again", confirm_after_the_refusal)
     document = await _command(stores).run("disable", email="pat@example.com")
     assert document["returncode"] == 0
     assert confirmations and all(result is None for result in confirmations)
@@ -348,18 +348,18 @@ async def test_a_restore_with_no_record_says_so(stores) -> None:
 
 
 @pytest.mark.anyio
-async def test_a_schedule_its_owner_paused_while_the_command_looked_is_not_recorded_as_held(stores, monkeypatch) -> None:
-    """Active when listed, paused by its owner before the hold reached it: a restore must not resume it."""
+async def test_a_schedule_its_owner_paused_just_before_the_refusal_is_not_recorded_as_held(stores, monkeypatch) -> None:
+    """Active when the command began, paused by its owner before the refusal: a restore must not resume it."""
     account = await stores.users.create_user(_account())
     user_id = str(account.id)
     weekly = await _schedule(stores, user_id)
-    hold = stores.schedules.hold
+    refuse = stores.users.disable_identity
 
-    async def _owner_paused_first(task_id: str, **kwargs):
-        await stores.schedules.update(task_id, user_id=user_id, updates={"status": "paused"})
-        return await hold(task_id, **kwargs)
+    async def _owner_paused_first(*args, **kwargs):
+        await stores.schedules.update(weekly, user_id=user_id, updates={"status": "paused"})
+        return await refuse(*args, **kwargs)
 
-    monkeypatch.setattr(stores.schedules, "hold", _owner_paused_first)
+    monkeypatch.setattr(stores.users, "disable_identity", _owner_paused_first)
     document = await _command(stores).run("disable", email="pat@example.com")
 
     assert document["held"]["schedules"] == []
@@ -368,7 +368,7 @@ async def test_a_schedule_its_owner_paused_while_the_command_looked_is_not_recor
 
 
 @pytest.mark.anyio
-async def test_a_look_that_cannot_record_what_to_hold_still_cancels_the_runs_and_is_unconfirmed(stores, monkeypatch) -> None:
+async def test_a_second_look_that_fails_still_cancels_the_runs_and_is_unconfirmed(stores, monkeypatch) -> None:
     account = await stores.users.create_user(_account())
     run_id = str(uuid4())
     await stores.runs.put(run_id, thread_id="thread-running", user_id=str(account.id), status="running")
@@ -376,7 +376,7 @@ async def test_a_look_that_cannot_record_what_to_hold_still_cancels_the_runs_and
     async def _locked(*args, **kwargs):
         raise ConnectionError("database is locked")
 
-    monkeypatch.setattr(stores.users, "record_holds", _locked)
+    monkeypatch.setattr(stores.users, "hold_again", _locked)
     document = await _command(stores, wait_seconds=1).run("disable", email="pat@example.com")
 
     assert document["runs_found"] == 1, "the command went on to the runs"
@@ -385,29 +385,23 @@ async def test_a_look_that_cannot_record_what_to_hold_still_cancels_the_runs_and
 
 
 @pytest.mark.anyio
-async def test_what_is_held_is_recorded_before_it_is_paused_and_held_before_the_runs_unwind(stores, monkeypatch) -> None:
+async def test_what_is_held_is_recorded_with_the_refusal_and_held_before_the_runs_unwind(stores) -> None:
     account = await stores.users.create_user(_account())
     weekly = await _schedule(stores, str(account.id))
     command = _command(stores)
-    hold = stores.schedules.hold
-    recorded_when_paused: list[bool] = []
-
-    async def _check_the_record(task_id: str, **kwargs):
-        recorded_when_paused.append(any(target == task_id for _, target, _ in await stores.users.list_holds(ISSUER, "sub-pat")))
-        return await hold(task_id, **kwargs)
-
-    monkeypatch.setattr(stores.schedules, "hold", _check_the_record)
+    recorded_while_the_runs_unwind: list[bool] = []
     paused_while_the_runs_unwind: list[str] = []
     end_running_work = command._end_running_work
 
     async def _meanwhile(*args, **kwargs):
+        recorded_while_the_runs_unwind.append(any(target == weekly for _, target, _ in await stores.users.list_holds(ISSUER, "sub-pat")))
         paused_while_the_runs_unwind.append(await _status(stores, weekly))
         return await end_running_work(*args, **kwargs)
 
     command._end_running_work = _meanwhile
     await command.run("disable", email="pat@example.com")
 
-    assert recorded_when_paused and all(recorded_when_paused)
+    assert recorded_while_the_runs_unwind == [True]
     assert paused_while_the_runs_unwind == ["paused"]
 
 
@@ -447,28 +441,31 @@ async def test_a_rerun_reports_the_whole_hold_and_holds_nothing_twice(stores) ->
 
 
 @pytest.mark.anyio
-async def test_a_hold_that_fails_is_unconfirmed_and_a_rerun_holds_it(stores, monkeypatch) -> None:
+async def test_what_was_made_since_the_refusal_is_held_by_a_rerun_when_the_second_look_failed(stores, monkeypatch) -> None:
     account = await stores.users.create_user(_account())
     weekly = await _schedule(stores, str(account.id))
     command = _command(stores)
-    hold = stores.schedules.hold
+    look_again = stores.users.hold_again
+    late = []
 
     async def _unavailable(*args, **kwargs):
+        late.append(await _schedule(stores, str(account.id)))
         raise ConnectionError("the database went away")
 
-    monkeypatch.setattr(stores.schedules, "hold", _unavailable)
+    monkeypatch.setattr(stores.users, "hold_again", _unavailable)
     failed = await command.run("disable", email="pat@example.com")
 
     assert "schedules" in failed["surfaces_unconfirmed"] and failed["returncode"] == EXIT_UNCONFIRMED_RUNS
     assert failed["surfaces"]["schedules"]["not_ended"] == 1 and failed["surfaces"]["schedules"]["stopped_after_ms"] is None
-    # Recorded before it was acted on, so a re-run can finish it and a restore still knows it.
-    assert failed["held"]["schedules"] == [weekly]
-    assert await _status(stores, weekly) == "enabled"
+    # What the refusal found is held all the same.
+    assert failed["held"]["schedules"] == [weekly] and await _status(stores, weekly) == "paused"
+    assert await _status(stores, late[0]) == "enabled"
 
-    monkeypatch.setattr(stores.schedules, "hold", hold)
+    monkeypatch.setattr(stores.users, "hold_again", look_again)
     again = await command.run("disable", email="pat@example.com")
 
-    assert again["returncode"] == 0 and await _status(stores, weekly) == "paused"
+    assert again["returncode"] == 0 and await _status(stores, late[0]) == "paused"
+    assert again["held"]["schedules"] == sorted([weekly, late[0]])
 
 
 @pytest.mark.anyio

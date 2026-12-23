@@ -173,7 +173,7 @@ With backend test dependencies installed, `pnpm exec playwright test -c` runs:
   provider's app with a company per test). Signed bundle dispatch repeats Sample
   Mail and Sample Pay on the candidate. Saved chats read the suggestion
   checkpoint and recheck tool eligibility after sign-in.
-- `playwright.slack-app.config.ts`: its Slack app.
+- `playwright.slack-app.config.ts`: the provider's Slack app.
 
 `playwright.docker-acceptance.config.ts` exercises production images and real
 application services with synthetic inference. Run it from the repository root
@@ -443,7 +443,7 @@ Pop the active dialog on successful navigation. Settings keeps URL
 and export histories apart; leave via `leaveSettingsThen`. Connections shares plain service tiles across
 catalogue rows. Legacy providerKeys links open settings/ai-models for admins.
 Use settings/low-row.tsx for switches with inline errors and grouped links.
-Text: core/i18n/locales/ai-models-{en,zh}.ts. Scroll forms between fixed dialog headers and footers.
+Text: core/i18n/locales/{ai-models,people}-{en,zh}.ts. Scroll forms between fixed headers and footers.
 Key actions use the displayed version. Match model choices by company source
 and model ID. Keep replacements in component state until the stream ends or
 the administrator leaves. Never cache drafts in query data or history.

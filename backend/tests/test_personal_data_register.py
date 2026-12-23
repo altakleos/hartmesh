@@ -31,7 +31,7 @@ from support.postgres import asyncpg_test_url
 
 import deerflow.persistence.models  # noqa: F401 -- fills Base.metadata
 from app.gateway.account_data.register import ELSEWHERE, FOLDERS, SPACE_FOLDERS, TABLES, Decision, Folder, Gone, Whose
-from app.gateway.account_data.selection import allowed, rows, statements
+from app.gateway.account_data.selection import allowed, order, rows, statements
 from deerflow.persistence import bootstrap
 from deerflow.persistence.base import Base
 
@@ -366,6 +366,10 @@ ROWS = (
     ("disabled_identities", {"issuer": "a", "subject": "ann"}, False),
     ("account_acts", {"id": "1", "account_id": "ann", "actor_id": "ben"}, False),
     ("account_acts", {"id": "2", "account_id": "ben", "actor_id": "ann"}, False),
+    ("held_connection_grants", {"instance_id": "s-team", "connection_id": "c-ann", "account_id": "ann"}, True),
+    ("held_connection_grants", {"instance_id": "s-team", "connection_id": "c-ben", "account_id": "ben"}, False),
+    ("account_returned_work", {"act_id": "1", "account_id": "ann"}, True),
+    ("account_returned_work", {"act_id": "2", "account_id": "ben"}, False),
 )
 
 
@@ -460,6 +464,12 @@ def test_a_deletion_leaves_nothing_of_the_person_and_everything_of_the_others(da
     assert added[0] == "agent_definition_revisions" and WORDS not in str(after[added])
 
 
+@pytest.mark.parametrize("names", [("synth_connection_grants", "held_connection_grants"), ("scheduled_tasks", "telegram_bot_links", "channel_connections", "identity_holds")])
+def test_what_an_account_that_is_off_waits_for_goes_in_the_order_everybody_keeps(names):
+    """``persistence/user/AGENTS.md`` gives it. In another one a deletion and whoever keeps it could wait for each other."""
+    assert [table.name for table in order() if table.name in names] == list(names)
+
+
 def test_what_others_joined_in_the_meantime_stays(database):
     def work(connection):
         company = _company(connection)
@@ -472,7 +482,7 @@ def test_what_others_joined_in_the_meantime_stays(database):
         return mine, {row[0] for row in connection.execute(allowed(Whose.CHAT, GONE))}, lost
 
     mine, _now, lost = database.try_out(work)
-    assert mine == {"t-ann", "t-own", "t-last"}
+    assert mine == {"t-ann", "t-own", "t-last", "t-old"}
     assert [key for key in lost if key[0] not in THEIR_OWN_IN_ANY_CONVERSATION] == []
 
 
@@ -585,7 +595,7 @@ def test_only_what_nobody_else_uses_is_allowed(database):
         _company(connection)
         return {whose: {row[0] for row in connection.execute(allowed(whose, GONE))} for whose in (Whose.CHAT, Whose.SYNTH, Whose.SPACE)}
 
-    assert database.try_out(work) == {Whose.CHAT: {"t-ann", "t-own", "t-last"}, Whose.SYNTH: {"s-ann"}, Whose.SPACE: {"p-ann", "u-ann"}}
+    assert database.try_out(work) == {Whose.CHAT: {"t-ann", "t-own", "t-last", "t-old"}, Whose.SYNTH: {"s-ann"}, Whose.SPACE: {"p-ann", "u-ann"}}
 
 
 @pytest.mark.parametrize(("company_account", "released", "name"), [(False, None, None), (True, "ann@example.com", "Ann")])

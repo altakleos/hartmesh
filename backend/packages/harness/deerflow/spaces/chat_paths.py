@@ -13,7 +13,7 @@ from types import MappingProxyType
 from deerflow_extension_api.storage import StorageUnavailable
 
 from deerflow.agent_instances.contract import Refusal
-from deerflow.config.paths import Paths, _join_host_path, _validate_thread_id, _validate_user_id
+from deerflow.config.paths import Paths, _join_host_path, _validate_thread_id, _validate_user_id, is_there, people_with_folders
 from deerflow.spaces.backings import VerifiedVolume
 from deerflow.spaces.contract import SpaceConflict
 from deerflow.spaces.provision import SPACE_MIN_FREE_BYTES, SPACE_MIN_FREE_INODES
@@ -279,6 +279,12 @@ class ChatStoragePaths(Paths):
         self._owner(user_id)
         _validate_thread_id(thread_id)
         return self.base_dir / "chat-runtime" / user_id / thread_id
+
+    @classmethod
+    def existing_operational_thread_dirs(cls, base, thread_id):
+        """Every ``operational_thread_dir`` of this thread that is there, whoever's. Raises when one cannot be looked for."""
+        people = people_with_folders(base.base_dir / "chat-runtime")
+        return [folder for person in people if is_there(folder := cls(base, user_id=person).operational_thread_dir(thread_id, user_id=person))]
 
     def thread_skills_view_dir(self, thread_id, *, user_id=None):
         return self.operational_thread_dir(thread_id, user_id=user_id) / "skills_view"

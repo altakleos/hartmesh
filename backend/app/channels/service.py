@@ -556,13 +556,15 @@ class ChannelService:
                 self._publish_switch(name, state)
                 channel = self._channels.get(name)
                 if isinstance(channel, Channel):
-                    if state and state.switched_on and not channel.retired and name not in self._switch_pending:
+                    if state and state.switched_on and not channel.retired:
                         # Both edges of a short pause fell between two reads here.
                         # The time a message was written decides what is answered;
                         # answers under way need the connection they came in on.
                         channel.set_switch(state)
-                        continue
-                    channel.retire_transport()
+                        if name not in self._switch_pending:
+                            continue
+                    else:
+                        channel.retire_transport()
                 self._switch_pending.add(name)
                 task = self._switch_actions.get(name)
                 if task is None or task.done():
@@ -572,13 +574,27 @@ class ChannelService:
         if wait and tasks:
             await asyncio.wait(tasks, timeout=_SWITCH_WAIT_SECONDS)
 
+    def _stays(self, name: str) -> bool:
+        """Whether the app that runs or starts here is the one to run."""
+        channel = self._channels.get(name)
+        return isinstance(channel, Channel) and not channel.retired and self._wants_transport(name)
+
     async def _apply_switch(self, name: str) -> None:
         try:
+            if self._stays(name):
+                # Nothing to stop, and a start under way is not to be interrupted.
+                self._refused_apps.discard(name)
+                self._watch_app(name)
+                self._switch_pending.discard(name)
+                return
             await self._interrupt_app(name)
             async with self._channel_lock(name):
                 self._bump_config_epoch(name)
                 channel = self._channels.get(name)
-                if channel is not None:
+                if self._stays(name):
+                    # Started while this waited for the lock: every transport of before was retired.
+                    channel.set_switch(self.manager.app_switches.get(name))
+                elif channel is not None:
                     if isinstance(channel, Channel):
                         channel.retire_transport()
                     await self._stop_and_discard_channel(name, channel)

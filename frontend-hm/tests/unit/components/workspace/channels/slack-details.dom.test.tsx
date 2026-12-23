@@ -385,6 +385,18 @@ for (const zh of [false, true]) {
     });
 
     it("says what saving keys of one's own does", async () => {
+      place.apps = [slack({}, { connected_count: 0 })];
+      open("company/slack/own");
+      await screen.findByRole("button", {
+        name: say("Save and start", "保存并启动"),
+      });
+      expect(page()).toContain(
+        say(
+          "When you save, your own app takes over. In each channel, type /invite @HartMesh once more.",
+          "保存后将由自己的应用接管。请在每个频道中再次输入 /invite @HartMesh。",
+        ),
+      );
+      cleanup();
       place.apps = [slack()];
       open();
       await press(OWN);
@@ -392,8 +404,8 @@ for (const zh of [false, true]) {
       expect(heading()).toBe(say("Set up Slack", "设置 Slack"));
       expect(page()).toContain(
         say(
-          "When you save, your own app takes over. Everyone stays connected. In each channel, type /invite @HartMesh once more.",
-          "保存后将由自己的应用接管。所有人保持连接。请在每个频道中再次输入 /invite @HartMesh。",
+          "When you save, your own app takes over. Everyone stays connected if your app is in the same workspace. In each channel, type /invite @HartMesh once more.",
+          "保存后将由自己的应用接管。如果该应用属于同一工作区，所有人保持连接。请在每个频道中再次输入 /invite @HartMesh。",
         ),
       );
       expect(

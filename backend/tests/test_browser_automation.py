@@ -949,6 +949,25 @@ class TestSessionManager:
         # Second close is a no-op because the session was dropped.
         assert await manager.close_session("thread-a") is False
 
+    async def test_a_session_whose_closing_failed_is_still_known_and_closed_again(self):
+        manager = BrowserSessionManager()
+        with patch.object(manager, "_ensure_loop", return_value=MagicMock()):
+            session = manager.get_session("thread-a")
+            session.close = AsyncMock(side_effect=[OSError("stuck"), OSError("stuck"), None])
+            with pytest.raises(OSError):
+                await manager.close_session("thread-a")
+            assert manager.idle_threads() == {"thread-a"}
+
+            async def another_one_was_opened_meanwhile():
+                manager.get_session("thread-a")
+                raise OSError("stuck")
+
+            session.close = another_one_was_opened_meanwhile
+            with pytest.raises(OSError):
+                await manager.close_session("thread-a")
+            newer = manager.get_session("thread-a")
+        assert newer is not session, "The one somebody uses now is not replaced by the broken one."
+
     async def test_idle_sessions_are_evicted_on_next_get(self):
         """A session unused past the idle timeout is dropped + scheduled to close.
 

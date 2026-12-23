@@ -556,6 +556,9 @@ class DeerMem(MemoryManager):
     # NotImplementedError) -- they are dead contract (zero callers; /memory/export
     # routes via get_memory), so DeerMem no longer repeats the raise.
 
+    def forget_thread(self, thread_id: str) -> bool:
+        return self._queue.forget_thread(thread_id)
+
     def cancel_by_agent(
         self,
         agent_name: str | None = None,

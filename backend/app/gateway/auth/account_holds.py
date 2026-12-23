@@ -1,0 +1,174 @@
+"""What stops when an account is turned off, recorded so that all of it can come back.
+
+Everything here works in the caller's transaction: the one that refuses the
+identity, turns it on or releases the seat, under the installation's and the
+identity's lock and with the accounts' rows locked. So nothing is off without a
+record, and nothing is recorded that was not turned off.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from sqlalchemy import and_, delete, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.gateway.auth import account_acts
+from deerflow.persistence.channel_connections.sql import forget_unused_codes, hold_connections
+from deerflow.persistence.user.access import AccountActRow, AccountReturnedWorkRow, HeldConnectionGrantRow, IdentityHoldRow
+
+SCHEDULE, CHANNEL_BINDING = "schedule", "channel_binding"
+
+#: What came back, by the words ``account_returned_work`` counts under.
+SYNTHS, CONNECTIONS = "synths", "connections"
+RETURNED_AS = {SCHEDULE: "schedules", CHANNEL_BINDING: "chat_apps"}
+
+
+@dataclass(frozen=True)
+class Held:
+    """What one refusal, or one later look, turned off: ``(id, account)`` of each."""
+
+    schedules: tuple[tuple[str, str], ...] = ()
+    bindings: tuple[tuple[str, str], ...] = ()
+    connect_codes: int = 0
+
+
+async def record(session: AsyncSession, issuer: str, subject: str, targets: Sequence[tuple[str, str, str]], *, at: datetime) -> None:
+    """Record ``(kind, target_id, user_id)`` as held for this identity; a target already recorded stays as it was."""
+    if not targets:
+        return
+    existing = set((await session.execute(select(IdentityHoldRow.kind, IdentityHoldRow.target_id).where(IdentityHoldRow.issuer == issuer, IdentityHoldRow.subject == subject))).tuples())
+    for kind, target_id, user_id in dict.fromkeys(targets):
+        if (kind, target_id) not in existing:
+            session.add(IdentityHoldRow(issuer=issuer, subject=subject, kind=kind, target_id=target_id, user_id=user_id, held_at=at))
+            existing.add((kind, target_id))
+    await session.flush()
+
+
+async def hold(session: AsyncSession, issuer: str, subject: str, user_ids: Sequence[str], *, now: datetime, connect_codes: int = 0) -> Held:
+    """Pause these accounts' schedules, stop their chat apps and bots, and record each.
+
+    The codes of their bots end here too; ``connect_codes`` counts the others,
+    which had to go before the accounts were locked.
+
+    Schedules come first: what a schedule reports locks the bot it is sent
+    through, and the bots' own work goes from there to the connection.
+    """
+    # Read here only: the offline account commands import this module.
+    from deerflow.persistence.scheduled_tasks.sql import hold_active_tasks
+
+    if not user_ids:
+        return Held(connect_codes=connect_codes)
+    connect_codes += await forget_unused_codes(session, list(user_ids), of_bots=True)
+    tasks = [(task.id, task.user_id) for task in await hold_active_tasks(session, user_ids, now=now)]
+    stopped, held_before = await hold_connections(session, list(user_ids))
+    bindings = [(row.id, row.owner_user_id) for row in stopped] + await _stopped_by_the_supervisor(session, held_before)
+    await record(session, issuer, subject, [(SCHEDULE, *task) for task in tasks] + [(CHANNEL_BINDING, *binding) for binding in bindings], at=now)
+    return Held(schedules=tuple(tasks), bindings=tuple(bindings), connect_codes=connect_codes)
+
+
+async def _stopped_by_the_supervisor(session: AsyncSession, held_before) -> list[tuple[str, str]]:
+    """Bots that their supervisor stopped by itself, just before this refusal, and that nothing records.
+
+    Not those that a refusal had stopped: what stayed off when its account was
+    turned on stays off after the next one too. The link is only read here,
+    never locked: whoever holds a link waits for its connection.
+    """
+    from deerflow.persistence.telegram_bots.model import TelegramBotLinkEventRow, TelegramBotLinkRow
+
+    found = []
+    for row in held_before:
+        if row.provider != "telegram":
+            continue
+        link, event = TelegramBotLinkRow, TelegramBotLinkEventRow
+        last = select(event).join(link, link.id == event.link_id).where(link.connection_id == row.id, link.state == "held", event.owner_user_id == row.owner_user_id, event.action == "hold")
+        stop = await session.scalar(last.order_by(event.created_at.desc()).limit(1))
+        # ``state`` is what the connection was when the supervisor held it.
+        if stop is None or stop.detail.get("state") != "connected":
+            continue
+        turned_on = await _last_turned_on(session, row.owner_user_id)
+        if turned_on is None or _aware(turned_on.at) < _aware(stop.created_at):
+            found.append((row.id, row.owner_user_id))
+    return found
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+async def _last_turned_on(session: AsyncSession, account_id: str) -> AccountActRow | None:
+    return await session.scalar(select(AccountActRow).where(AccountActRow.account_id == account_id, AccountActRow.act == account_acts.TURNED_ON).order_by(AccountActRow.at.desc()).limit(1))
+
+
+# -- Which synths may use the person's own connections ------------------------
+
+
+async def synths_waited_for(session: AsyncSession, user_ids: Sequence[str]) -> list[str]:
+    """The synths these accounts' connections wait for, to be locked before ``return_grants``."""
+    return list(await session.scalars(select(HeldConnectionGrantRow.instance_id).where(HeldConnectionGrantRow.account_id.in_(user_ids)).distinct()))
+
+
+async def return_grants(session: AsyncSession, user_ids: Sequence[str]) -> Counter[str]:
+    """Switch on again what still may be, with its old date, and forget the rest; returns how many by account.
+
+    The accounts are on, and the synths' rows are locked. A connection made
+    anew is another one, and access to the synth is asked as when switching on.
+    """
+    from deerflow.agent_instances import agent_access
+    from deerflow.persistence.service_connections.model import ServiceConnectionRow, SynthConnectionGrantRow
+
+    waiting = HeldConnectionGrantRow
+    held = (await session.scalars(select(waiting).where(waiting.account_id.in_(user_ids)).order_by(waiting.instance_id, waiting.connection_id))).all()
+    returned: Counter[str] = Counter()
+    own = select(ServiceConnectionRow.id, ServiceConnectionRow.owner_user_id).where(ServiceConnectionRow.id.in_({row.connection_id for row in held}), ServiceConnectionRow.scope == "personal")
+    owners = dict((await session.execute(own.order_by(ServiceConnectionRow.id).with_for_update())).tuples().all()) if held else {}
+    for row in held:
+        if owners.get(row.connection_id) == row.account_id and await agent_access.access(session, row.instance_id, row.account_id):
+            if await session.get(SynthConnectionGrantRow, (row.instance_id, row.connection_id)) is None:
+                session.add(SynthConnectionGrantRow(agent_instance_id=row.instance_id, connection_id=row.connection_id, user_id=row.account_id, granted_at=row.granted_at))
+                returned[row.account_id] += 1
+        await session.delete(row)
+    await session.flush()
+    return returned
+
+
+async def discard(session: AsyncSession, issuer: str, subject: str, user_ids: Sequence[str]) -> None:
+    """Forget what waits for this identity, and the connections waiting for its accounts that are on."""
+    held = HeldConnectionGrantRow
+    await session.execute(delete(IdentityHoldRow).where(IdentityHoldRow.issuer == issuer, IdentityHoldRow.subject == subject))
+    await session.execute(delete(held).where(or_(and_(held.issuer == issuer, held.subject == subject), held.account_id.in_(user_ids))))
+
+
+async def forget(session: AsyncSession, account_id: str) -> None:
+    """A deleted account gets nothing back and is told nothing."""
+    for row in (HeldConnectionGrantRow, AccountReturnedWorkRow):
+        await session.execute(delete(row).where(row.account_id == account_id))
+
+
+# -- What really came back ----------------------------------------------------
+
+
+async def came_back(session: AsyncSession, account_id: str, items: Mapping[str, int]) -> None:
+    """Add these numbers to what the last turning on brought back to the account."""
+    items = {word: number for word, number in items.items() if number}
+    act = await _last_turned_on(session, account_id) if items else None
+    if act is None:
+        return
+    row = await session.get(AccountReturnedWorkRow, (account_id, act.id), with_for_update=True)
+    if row is None:
+        session.add(AccountReturnedWorkRow(account_id=account_id, act_id=act.id, items=items))
+    else:
+        row.items = dict(Counter(row.items) + Counter(items))
+    await session.flush()
+
+
+async def settle(session: AsyncSession, issuer: str, subject: str, target: tuple[str, str, str], *, restored: bool) -> None:
+    """Take a target out of the record in the transaction that turned it on, or found that it stays off."""
+    kind, target_id, user_id = target
+    held = IdentityHoldRow
+    await session.execute(delete(held).where(held.issuer == issuer, held.subject == subject, held.kind == kind, held.target_id == target_id))
+    if restored:
+        await came_back(session, user_id, {RETURNED_AS[kind]: 1})

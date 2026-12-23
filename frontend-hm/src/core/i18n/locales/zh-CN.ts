@@ -2829,6 +2829,7 @@ export function createZhCN(product: string): Translations {
         customAgents: "自定义智能体",
         about: "关于",
         people: "人员和席位",
+        peopleList: "人员",
       },
       navigation: {
         sectionsLabel: "设置分类",

@@ -162,8 +162,15 @@ export interface FeaturesResponse {
   };
   /** Administrators only: something on the AI models page asks for them. */
   ai_models_attention?: unknown;
+  /** Administrators only: Settings lists the people and their accounts. */
+  people?: unknown;
   /** Whoever signs in with a password, while links for that can be made. */
   password_links?: unknown;
+}
+
+/** Without this answer Settings keeps the form that only adds a person. */
+export function selectPeoplePage(features: FeaturesResponse): boolean {
+  return features.people === true;
 }
 
 /** Null: there is no such part, and nothing about it may be asked. */

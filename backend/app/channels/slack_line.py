@@ -11,7 +11,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import selectors
 import socket
+import ssl
 import threading
 import time
 from collections.abc import Callable
@@ -146,20 +148,55 @@ async def ask_slack(token: str) -> dict[str, Any] | None:
 
 
 class _Ending:
-    """A socket whose end is an error.
+    """A TLS socket for a thread that reads and others that write, whose end is an error.
+
+    Python's own is not made for two threads: a read that a write falls into may
+    see an end where there is none. So each step has the socket alone, and
+    nobody has it while waiting.
 
     The SDK takes the end for "nothing yet" and reads again without a pause,
     until its own pings show after twenty seconds that nobody is there.
     """
 
-    def __init__(self, sock: socket.socket) -> None:
+    def __init__(self, sock: ssl.SSLSocket) -> None:
         self._sock = sock
+        self._timeout = sock.gettimeout()
+        self._alone = threading.Lock()
+        sock.settimeout(0)
 
     def recv(self, size: int) -> bytes:
-        data = self._sock.recv(size)
+        data = self._step(lambda: self._sock.recv(size), self._until())
         if not data:
             raise ConnectionResetError("the line has ended")
         return data
+
+    def send(self, data: bytes) -> int:
+        """All of it, for the SDK does not look at how much was sent."""
+        until, rest = self._until(), memoryview(data)
+        while rest:
+            rest = rest[self._step(lambda: self._sock.send(rest), until) :]
+        return len(data)
+
+    def _until(self) -> float | None:
+        return None if self._timeout is None else time.monotonic() + self._timeout
+
+    def _step(self, act: Callable[[], Any], until: float | None) -> Any:
+        while True:
+            try:
+                with self._alone:
+                    return act()
+            except ssl.SSLWantReadError:
+                awaited = selectors.EVENT_READ
+            except ssl.SSLWantWriteError:
+                awaited = selectors.EVENT_WRITE
+            left = None if until is None else until - time.monotonic()
+            with selectors.DefaultSelector() as selector:
+                try:
+                    selector.register(self._sock, awaited)
+                except ValueError:  # Closed meanwhile.
+                    raise ConnectionResetError("the line has ended") from None
+                if (left is not None and left <= 0) or not selector.select(left):
+                    raise TimeoutError
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._sock, name)
@@ -191,6 +228,17 @@ def _client_of(state: _State, **options: Any) -> Any:
         # One session, so one state from its first moment. The SDK swaps it after
         # connecting, and a reader that began before never hears of the end.
         current_session_state = property(lambda client: state if client.current_session is not None else None, lambda client, given: None)
+
+        @property
+        def current_session(self) -> Any:
+            return self._session
+
+        @current_session.setter
+        def current_session(self, session: Any) -> None:
+            # Before any thread of the SDK sees the session, and so its socket.
+            if session is not None and session.sock is not None:
+                session.sock = _Ending(session.sock)
+            self._session = session
 
     return Client(**options)
 
@@ -236,8 +284,7 @@ class SlackLine:
             if session.sock is None:
                 self.trouble = self.trouble or "the service refused it"
                 return False
-            self._sock = session.sock
-            session.sock = _Ending(self._sock)
+            self._sock = session.sock._sock
         return True
 
     def close(self) -> None:

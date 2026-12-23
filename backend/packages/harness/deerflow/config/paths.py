@@ -36,6 +36,9 @@ _SAFE_USER_ID_DIGEST_HEX_LEN = 16
 logger = logging.getLogger(__name__)
 
 
+_SKILL_SCOPE_PREFIX = "skill."
+
+
 class SkillSandboxScope(str):
     """Provider identity for a separate skill view over the same thread data."""
 
@@ -50,7 +53,7 @@ class SkillSandboxScope(str):
         # The dot reserves a namespace outside public thread IDs. Keep the
         # full digest in a form that also fits provider metadata labels.
         digest = b32encode(hashlib.sha256(payload).digest()).decode("ascii").rstrip("=").lower()
-        scope = super().__new__(cls, "skill." + digest)
+        scope = super().__new__(cls, _SKILL_SCOPE_PREFIX + digest)
         scope._data_thread_id = thread_id
         return scope
 
@@ -68,6 +71,29 @@ class SkillSandboxScope(str):
 def sandbox_data_thread_id(thread_id: str) -> str:
     """Resolve a provider scope to the thread that owns its shared data."""
     return thread_id.data_thread_id if isinstance(thread_id, SkillSandboxScope) else thread_id
+
+
+def is_skill_sandbox_scope(name: str) -> bool:
+    """Whether this is the name of a :class:`SkillSandboxScope`, also where only the text of it was kept."""
+    return name.startswith(_SKILL_SCOPE_PREFIX)
+
+
+def is_there(path: Path) -> bool:
+    """``Path.exists`` that raises when it cannot tell, and does not follow a link."""
+    try:
+        path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
+def people_with_folders(parent: Path) -> list[str]:
+    """The user ids that have a folder directly below this one. Raises when it cannot be read."""
+    try:
+        names = os.listdir(parent)
+    except FileNotFoundError:
+        return []
+    return sorted(name for name in names if _SAFE_USER_ID_RE.fullmatch(name))
 
 
 def _default_local_base_dir() -> Path:
@@ -528,6 +554,11 @@ class Paths:
                         separators or `..`) that could cause directory traversal.
         """
         return self._thread_location(thread_id, user_id)[0]
+
+    def existing_thread_dirs(self, thread_id: str) -> list[Path]:
+        """Every :meth:`thread_dir` of this thread that is there, whoever's. Raises when one cannot be looked for."""
+        people = [None, *people_with_folders(self.base_dir / "users")]
+        return [folder for person in people if is_there(folder := self.thread_dir(thread_id, user_id=person))]
 
     def sandbox_work_dir(self, thread_id: str, *, user_id: str | None = None) -> Path:
         """
