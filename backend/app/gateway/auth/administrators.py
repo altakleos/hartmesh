@@ -57,8 +57,7 @@ def why_not_take_back(row: UserRow, sources: Collection[str], ways: account_rule
 
 
 async def _hold(session: AsyncSession, account_id: str) -> tuple[UserRow, tuple[str, str] | None, account_rules.SignInWays, account_rules.Refusals]:
-    """Take the locks a change of the role needs, and read what decides about it."""
-    await SQLiteUserRepository.serialize_accounts(session)
+    """Take the locks of the account, after the caller took the installation's, and read what decides about the role."""
     row = await session.get(UserRow, account_id)
     if row is None or row.released_at is not None:
         raise AdministratorRefused("not_found")
@@ -86,6 +85,7 @@ async def make_by_operator(session: AsyncSession, account_id: str) -> MadeByOper
     second source. An unused link ends, because it was handed out for an
     ordinary account. Done twice, the second changes nothing.
     """
+    await SQLiteUserRepository.serialize_accounts(session)
     row, identity, ways, refusals = await _hold(session, account_id)
     refused = why_not_make(row, ways, refusals)
     if refused not in (None, "not_signed_in_yet"):
@@ -108,6 +108,7 @@ async def change(session: AsyncSession, account_id: str, *, make: bool, actor: a
     ``account_rules``, and never commits. No session ends here:
     requests look up the stored role.
     """
+    await SQLiteUserRepository.serialize_accounts(session)
     if actor.id == account_id:
         raise account_rules.OwnAccount()
     row, identity, ways, refusals = await _hold(session, account_id)
