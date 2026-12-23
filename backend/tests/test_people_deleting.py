@@ -174,7 +174,7 @@ async def test_somebody_deleted_is_listed_and_let_in_with_a_new_account(page, ca
     assert done.status_code == 200, done.text
     new = done.json()["person"]
     assert new["id"] != ana and {**done.json()["act"], "at": None} == {"act_id": act_id, "act": "let_in", "done": True, "at": None}
-    said = {"sign_in": "company", "not_signed_in_yet": True, "group": "waiting", "may": ["turn_off", "delete"], "delete_loses": "nothing"}
+    said = {"name": "Ana Example", "sign_in": "company", "not_signed_in_yet": True, "group": "waiting", "may": ["turn_off", "delete"], "delete_loses": "nothing"}
     _compare(new, new["id"], "ana@example.com", came={"how": "let_in", "by": YOU, "at": "a time"}, **said)
     answer = await page.ask(casey, act_id=act_id)
     assert (answer["act"], answer["deleted"], people_list.person_in(answer, new["id"])) == (done.json()["act"], [], new)
@@ -185,7 +185,7 @@ async def test_somebody_deleted_is_listed_and_let_in_with_a_new_account(page, ca
     await _refused(page, casey, ana, "let-in", 404, "not_found")
     # Deleted before they ever came: listed once, as the account they had last.
     assert (await page.act(casey, new["id"], "delete")).json()["person"] is None
-    assert [(row["id"], row["name"], row["may"]) for row in (await page.ask(casey))["deleted"]] == [(new["id"], None, ["let_in"])]
+    assert [(row["id"], row["name"], row["may"]) for row in (await page.ask(casey))["deleted"]] == [(new["id"], "Ana Example", ["let_in"])]
     late = await page.act(casey, ana, "let-in", act_id)
     assert (late.status_code, late.json()) == (200, {"act": done.json()["act"], "person": None})
 
