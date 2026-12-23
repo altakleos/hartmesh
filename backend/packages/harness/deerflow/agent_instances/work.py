@@ -10,6 +10,7 @@ from sqlalchemy.orm import aliased
 from deerflow.agent_instances import agent_access, timed_tasks, work_files
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal, WorkRefused
 from deerflow.agent_instances.conversations import AgentConversations
+from deerflow.agent_instances.task_name import task_name
 from deerflow.agent_instances.work_contract import AssignmentFields, DelegateWork, WorkBlocker, WorkCommand, WorkOutcome, WorkReview, WorkSource
 from deerflow.config.work_policy import WorkPolicy
 from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentLifecycleRow
@@ -192,6 +193,8 @@ class AgentWork:
             reason = await session.scalar(select(RunRow.stop_reason).where(RunRow.run_id == attempt.run_id, RunRow.thread_id == attempt.thread_id))
             if reason == "recursion_capped":
                 value["attempt"]["stop_reason"] = reason
+        if timed_tasks.SYNTH_TASKS_READY:
+            value["name"] = task_name(value["objective"])
         return self._execution_projection(value, execution_state)
 
     @staticmethod

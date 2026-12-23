@@ -9,7 +9,8 @@ from typing import Annotated, Any, Literal, TypedDict
 
 from pydantic import AfterValidator, ConfigDict, Field, StrictBool, model_validator
 
-from deerflow.agent_instances.work_contract import FinishLine, Key, Revision, Statement, StrictModel, WorkSource
+from deerflow.agent_instances.task_name import task_name
+from deerflow.agent_instances.work_contract import DelegateWork, FinishLine, Key, Revision, Statement, StrictModel, WorkSource
 from deerflow.persistence.user.directory import clean_display_name
 
 # Why an act on a synth's task, or going on with one of its pieces, is refused.
@@ -23,11 +24,6 @@ ScheduleType = Literal["once", "cron", "interval"]
 _NOT_TEXT = re.compile("[\x00\ud800-\udfff]")
 
 
-def named_after(words: str) -> str | None:
-    """The name a task without one of its own gets from its words, or None if nothing of it could be seen."""
-    return clean_display_name(" ".join(words.split())[:64])
-
-
 def _seen_name(value: str) -> str:
     name = clean_display_name(value)
     if name is None:
@@ -36,7 +32,7 @@ def _seen_name(value: str) -> str:
 
 
 def _words_that_name(value: str) -> str:
-    if named_after(value) is None:
+    if task_name(value) is None:
         raise ValueError("The words show nothing")
     return value
 
@@ -80,6 +76,12 @@ class OpenedTask(StrictModel):
     """``key`` is the one the answer named that was shown."""
 
     key: str = Field(min_length=1, max_length=64)
+
+
+class MakeAndStart(TaskAct, DelegateWork):
+    """An assignment that is started with the same request. Its start is known by the same ``operation_id``."""
+
+    objective: Words
 
 
 class MakeTask(TaskAct):

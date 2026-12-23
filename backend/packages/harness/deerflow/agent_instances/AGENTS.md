@@ -415,6 +415,8 @@ and only with its newest (`timed_tasks.require_newest`); of a repeating task `ch
 is also allowed on a result nobody reviews. `timed_task_views` reads their state
 from the newest Work, as `holds_back` does, in a fixed number of queries. `attention.Attention`
 merges questions with results and failed times, which wait until the owner opens their `key`.
+`task_name` alone names a task from its words. `POST …/work/start` (`make_and_start`) derives its
+start from the Work, so a repeat finds both; once the Work exists, a refusal is in the answer.
 
 `AgentConversations.assignment` finds or starts an assignment's one conversation
 (kind `assignment`, no participant); `activate_work` runs every attempt there after

@@ -16,6 +16,7 @@ from deerflow.utils.file_io import await_drained
 logger = logging.getLogger(__name__)
 
 ACTIVATION_MESSAGE = "Work on the explicitly activated assignment. Read current Work context, follow the adopted mandate, and report progress, blockers or an outcome."
+NOT_STARTED = "The work could not be started."
 
 
 async def activate_work(request, *, instance_id, work_id, body, admission=None):
@@ -48,6 +49,74 @@ async def activate_work(request, *, instance_id, work_id, body, admission=None):
     scope = await activate_work_run(request, service, execution, work_id, body, admission=admission)
     record = await work.get(actor=execution.requester, instance_id=instance_id, work_id=work_id)
     return {**record, "thread_id": thread_id, "activation_receipt": {"operation_id": body.operation_id, "attempt_id": scope.attempt_id}}
+
+
+async def make_and_start(request, *, instance_id, body):
+    """Make an assignment and start it. Both are known by the request's ``operation_id``, so a repeated request finds them.
+
+    What is refused before the assignment is there is raised, and nothing is
+    kept. After that the answer always holds the assignment, and beside it why
+    it was not started, if so.
+    """
+    from app.gateway.routers.agent_instances import _service
+    from app.gateway.routers.spaces import _actor
+    from deerflow.agent_instances.work import AgentWork
+    from deerflow.agent_instances.work_execution import WorkExecution
+    from deerflow.agent_instances.work_execution_contract import ActivateWork
+    from deerflow.agent_instances.work_files import derived
+
+    work, actor = AgentWork(await _service(request)), await _actor(request)
+
+    async def perform():
+        made = await work.delegate(actor=actor, instance_id=instance_id, request=body)
+        work_id = made["id"]
+        start = ActivateWork(operation_id=derived("make-and-start", work_id), expected_revision=made["revision"], expected_assignment_revision=made["assignment_revision"])
+        refused = None
+        for again in (False, True):
+            try:
+                await activate_work(request, instance_id=instance_id, work_id=work_id, body=start)
+                refused = None
+                break
+            except Exception as exc:
+                refused = await _told(request, exc)
+                # The same request may have started it a moment ago. Asked for once more, that start is the answer.
+                if again or not await WorkExecution(work).activation_exists(work_id, start.operation_id):
+                    break
+        record = await work.get(actor=actor, instance_id=instance_id, work_id=work_id)
+        attempt = record["attempt"]
+        if refused is None and attempt and (attempt["activation_id"], attempt["status"], attempt["run_id"]) == (start.operation_id, "failed", None):
+            # An earlier request got as far as the attempt, and nothing ever ran.
+            refused = {"status": 409, "detail": NOT_STARTED, "reason": (attempt["contained"] or {}).get("reason") or "start-failed"}
+        return {"work": record, "refused": refused}
+
+    # Whoever pressed may be gone before the answer: it is not left between the two.
+    return await await_drained(perform())
+
+
+async def _told(request, exc) -> dict:
+    """A refused start as the route that only starts would answer it."""
+    import json
+
+    from fastapi import HTTPException
+
+    from app.gateway.refusals import UNAVAILABLE, refusal_handler
+    from app.gateway.routers.spaces import _ERRORS, _http_error
+    from deerflow.agent_instances.contract import AgentConflict, Refusal
+
+    if isinstance(exc, Refusal):
+        response = await refusal_handler(request, exc)
+        return {**json.loads(response.body), "status": response.status_code}
+    if isinstance(exc, AgentConflict):
+        return {"status": 409, "detail": str(exc), "reason": exc.reason}
+    if isinstance(exc, AgentDenied):
+        return {"status": 404, **UNAVAILABLE}
+    if isinstance(exc, _ERRORS):
+        exc = _http_error(exc)
+    if isinstance(exc, HTTPException):
+        coded = exc.detail if isinstance(exc.detail, dict) else {}
+        return {"status": exc.status_code, "detail": coded.get("message") or str(exc.detail), "reason": coded.get("code")}
+    logger.exception("An assignment was made and its start failed", exc_info=exc)
+    return {"status": 500, "detail": NOT_STARTED, "reason": "start-failed"}
 
 
 class _NewActivationRequired(Exception):

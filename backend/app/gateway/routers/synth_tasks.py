@@ -17,10 +17,11 @@ from app.gateway.routers.spaces import _actor
 from app.gateway.scheduled_task_errors import scheduler_error
 from app.gateway.scheduled_task_validation import _validate_schedule, prepare_resume_updates, validate_scheduled_task_update
 from app.gateway.stored_sources import with_sources
+from app.gateway.work_execution import make_and_start
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.attention import Attention
 from deerflow.agent_instances.timed_acts import Schedules, TimedTasks
-from deerflow.agent_instances.timed_task_contract import ChangeTask, MakeTask, OpenedTask, TaskAct
+from deerflow.agent_instances.timed_task_contract import ChangeTask, MakeAndStart, MakeTask, OpenedTask, TaskAct
 from deerflow.agent_instances.timed_task_views import TimedTaskViews, of_person
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_states import InvalidPosition
@@ -125,6 +126,16 @@ async def list_tasks_of_a_synth(instance_id: str, request: Request, state: Liter
     except InvalidPosition as exc:
         raise HTTPException(422, "Invalid position") from exc
     return page | ({"tasks": await TimedTaskViews(work).of_synth(actor=actor, instance_id=instance_id)} if cursor is None else {})
+
+
+@lists.post("/api/agent-instances/{instance_id}/work/start", status_code=201)
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+@require_permission("runs", "create")
+@with_sources
+async def make_and_start_work(instance_id: str, body: MakeAndStart, request: Request):
+    """Make an assignment and start it at once. ``refused`` says why it was made and not started."""
+    return await make_and_start(request, instance_id=instance_id, body=body)
 
 
 @lists.get("/api/attention")

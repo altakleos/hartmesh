@@ -32,7 +32,8 @@ NOW = datetime(2026, 1, 2, tzinfo=UTC)
 ACTS = {"/api/synth-tasks", "/api/synth-tasks/{task_id}", *(f"/api/synth-tasks/{{task_id}}/{act}" for act in ("pause", "resume", "run", "withdraw"))}
 ATTENTION = {"/api/attention", "/api/synth-tasks/{task_id}/opened", "OpenedTask"}
 READS = {"/api/synth-tasks/{task_id}/earlier", "/api/tasks/scheduled", "/api/agent-instances/{instance_id}/tasks"}
-ADDED_NAMES = {"synth_tasks", "MakeTask", "ChangeTask", "TaskAct", "Times"} | ACTS | READS | ATTENTION
+STARTS = {"/api/agent-instances/{instance_id}/work/start", "MakeAndStart"}
+ADDED_NAMES = {"synth_tasks", "MakeTask", "ChangeTask", "TaskAct", "Times"} | ACTS | READS | ATTENTION | STARTS
 
 
 def _as_recorded(answers, name):

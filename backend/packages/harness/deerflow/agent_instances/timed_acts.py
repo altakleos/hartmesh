@@ -16,8 +16,8 @@ from sqlalchemy import select
 
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
+from deerflow.agent_instances.task_name import task_name
 from deerflow.agent_instances.timed_pieces import SourceMissing, TimedPieces
-from deerflow.agent_instances.timed_task_contract import named_after
 from deerflow.agent_instances.work import UNRESOLVED, AgentWork, _date
 from deerflow.agent_instances.work_contract import WorkCommand
 from deerflow.agent_instances.work_files import derived
@@ -182,7 +182,7 @@ class TimedTasks:
                     thread_id=None,
                     context_mode=SYNTH_CONTEXT_MODE,
                     assistant_id=None,
-                    title=body.name or named_after(body.objective),
+                    title=body.name or task_name(body.objective),
                     prompt=body.objective,
                     schedule_type=body.schedule_type,
                     schedule_spec=spec,
@@ -255,7 +255,7 @@ class TimedTasks:
     def _new_name(task, details, changes) -> bool:
         if "name" in changes:
             details.own_name = changes["name"] is not None
-        title = changes.get("name") or (task.title if details.own_name or not {"name", "objective"} & set(changes) else named_after(task.prompt) or task.title)
+        title = changes.get("name") or (task.title if details.own_name or not {"name", "objective"} & set(changes) else task_name(task.prompt) or task.title)
         if title == task.title:
             return False
         task.title = title
