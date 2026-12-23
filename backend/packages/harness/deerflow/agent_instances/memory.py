@@ -299,7 +299,7 @@ class SqlMemoryStorage(MemoryStorage):
 
         return _bridge(self.scope.owner_loop, owned())
 
-    def before_extraction(self):
+    def before_extraction(self, user_id=None):
         self._call(write=True, operation=lambda _row: None)
 
     def load(self, agent_name=None, *, user_id=None):

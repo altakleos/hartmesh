@@ -632,9 +632,43 @@ def test_a_folder_alone_is_enough_not_to_say_gone(copies, tmp_path, monkeypatch,
     async def body():
         async with gateway(copies(), tmp_path / "home", monkeypatch) as made:
             (made.home / place).mkdir(parents=True)
+            (made.home / place / "report.txt").write_text("words")
             with pytest.raises(ChatRemains) as told:
                 await made.delete("lost")
-            assert set(told.value.failures) == {"files"} and (made.home / place).is_dir()
+            assert set(told.value.failures) == {"files"} and (made.home / place / "report.txt").exists()
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize("place", ["users/ann/threads", "users/ben/threads", "threads", "chat-runtime/ben"])
+@pytest.mark.parametrize("chat", ["lost", "t-ann"])
+def test_an_empty_folder_goes_wherever_it_is_and_one_that_was_filled_meanwhile_stays(copies, tmp_path, monkeypatch, chat, place):
+    """Its name is the id of the chat, so it may not stay when the chat is called gone."""
+    remove_empty, filled = chats._remove_empty, tmp_path / "home" / place / chat / "report.txt"
+
+    def meanwhile(folder):
+        if folder == filled.parent and not filled.exists():
+            filled.write_text("words")
+        remove_empty(folder)
+
+    async def body():
+        async with gateway(copies(), tmp_path / "home", monkeypatch) as made:
+
+            def empty():
+                shutil.rmtree(filled.parent, ignore_errors=True)
+                (filled.parent / "user-data/uploads").mkdir(parents=True)
+
+            # What lies in her own folders and in the one of nobody goes with her chat, whatever it is.
+            if chat == "lost" or "ben" in place:
+                empty()
+                with monkeypatch.context() as patch:
+                    patch.setattr(chats, "_remove_empty", meanwhile)
+                    with pytest.raises(ChatRemains) as told:
+                        await made.delete(chat)
+                assert set(told.value.failures) == {"files"} and filled.exists()
+            empty()
+            assert await made.delete(chat) is Outcome.GONE
+            assert not [path for path in made.home.rglob(chat)]
 
     asyncio.run(body())
 
@@ -649,11 +683,12 @@ def test_the_folder_of_an_id_with_capital_letters_is_found_too(copies, tmp_path,
             else:
                 left = paths.thread_dir("Lost-Chat", user_id=whose)
             left.mkdir(parents=True)
+            (left / "report.txt").write_text("words")
             with pytest.raises(ChatRemains) as told:
                 await made.delete("Lost-Chat")
-            assert set(told.value.failures) == {"files"} and left.is_dir()
-            left.rmdir()
-            assert await made.delete("Lost-Chat") is Outcome.GONE
+            assert set(told.value.failures) == {"files"} and (left / "report.txt").exists()
+            (left / "report.txt").unlink()
+            assert await made.delete("Lost-Chat") is Outcome.GONE and not left.exists()
 
     asyncio.run(body())
 

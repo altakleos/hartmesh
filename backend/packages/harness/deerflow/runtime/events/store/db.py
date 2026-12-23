@@ -731,9 +731,13 @@ class DbRunEventStore(RunEventStore):
         async with self._get_write_lock(thread_id):
             async with self._sf() as session:
                 async with session.begin():
+                    owned = require_complete and resolved_user_id is not None
+                    if owned and session.get_bind().dialect.name == "postgresql":
+                        # A job's answer takes the conversation before the clock too. SQLite has one writer, and that is the next line.
+                        await session.execute(select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id == thread_id).with_for_update())
                     change_seq = await RunRepository._next_change_seq(session)
                     await self._acquire_thread_mutation_fence(session, thread_id)
-                    if require_complete and resolved_user_id is not None:
+                    if owned:
                         # A thread reservation fences replacement while the route runs.
                         # Lock and prove actual custody before removing rows attributed
                         # to collaborators, background runs or earlier unowned writes.

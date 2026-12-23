@@ -39,7 +39,8 @@ async def test_release_is_atomic_retryable_and_keeps_account_provenance(account_
     assert result["connections"] == {"deleted": 0, "cancelled": 0}
     stored = await repo.get_user_by_id(str(person.id))
     assert stored.released_at is not None and stored.email == released_email_for(str(person.id))
-    assert stored.email_released_from == "person@example.com"
+    # A password account comes back under no name, so nothing of its address or password is kept.
+    assert stored.email_released_from is None and stored.password_hash is None
     assert await repo.count_users() == 1 and await repo.count_seated_users() == 0
     async with sf() as session:
         link = await session.get(StorageFeatureLinkRow, ("hm.user-space", "human:" + str(person.id)))
@@ -135,7 +136,7 @@ async def test_stale_credential_write_cannot_reclaim_released_email(account_stor
         assert await repo.replace_password(str(person.id), "new-hash", new_email=person.email) is None
     current = await repo.get_user_by_id(str(person.id))
     assert current.email == released_email_for(str(person.id))
-    assert current.email_released_from == person.email and current.password_hash == "fixture-hash"
+    assert current.email_released_from is None and current.password_hash is None
 
 
 @pytest.mark.asyncio
@@ -259,7 +260,7 @@ async def test_release_serializes_concurrent_account_writes(account_storage, riv
     else:
         assert released["returncode"] == 0 and current.released_at is not None
         assert current.email == released_email_for(str(person.id))
-        assert current.email_released_from == "person@example.com" and current.disabled_at is not None
+        assert current.email_released_from is None and current.disabled_at is not None
         refused = await command.run("enable", account_id=str(person.id))
         assert refused["error"] == "released"
         from deerflow.spaces.contract import InvalidPrincipal, Permission, PrincipalRef
