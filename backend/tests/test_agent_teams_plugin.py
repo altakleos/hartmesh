@@ -10,6 +10,7 @@ from deerflow_extension_api import AgentRun, AgentRunError, ExtensionPrincipal
 from deerflow_extension_api.plugins import ActionContext, ToolContext
 
 from deerflow.extensions.loader import ExtensionSpec, load_extensions
+from extension_test_fixtures.agent_teams_ticks import tick_until
 
 pytestmark = pytest.mark.bundled_extension
 
@@ -1988,8 +1989,9 @@ async def test_frozen_slots_survive_disconnection_and_service_restart(plugin, mo
         await replacement.connect({"team_id": team["id"]}, context(runs))
         for run in list(runs.runs.values()):
             runs.finish(run.run_id)
-        await replacement.tick()
-        await replacement.tick()
+        # The replacement's own loop may already be working on the busy team.
+        await replacement.tick(wait=False)
+        await tick_until(replacement, healthy["id"], "running", owner="bob")
         assert len(healthy_runs.starts) == 1
     finally:
         await replacement.stop()

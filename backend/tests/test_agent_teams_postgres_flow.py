@@ -19,6 +19,7 @@ from deerflow_extension_api.plugins import ActionContext, ToolContext
 from deerflow.config.paths import get_paths
 from deerflow.extensions.loader import ExtensionSpec, load_extensions
 from extension_test_fixtures.agent_teams_gateway import PreviewRuns
+from extension_test_fixtures.agent_teams_ticks import tick_until
 
 pytestmark = pytest.mark.bundled_extension
 
@@ -62,19 +63,6 @@ async def create_team(actions, host):
 
 async def finish_graphs(host):
     await asyncio.gather(*host.tasks)
-
-
-async def tick_until(service, team_id, *statuses):
-    """Tick until every job of the team has one of these statuses.
-
-    A started service also ticks by itself. While one of its own workers holds
-    the team, a manual tick skips that team and returns without waiting, so a
-    fixed number of ticks proves nothing. The timeout only bounds hangs.
-    """
-    async with asyncio.timeout(30):
-        while any(job["status"] not in statuses for job in (await service.db("get", "alice", team_id))["jobs"]):
-            await service.tick()
-            await asyncio.sleep(0.01)
 
 
 @asynccontextmanager
