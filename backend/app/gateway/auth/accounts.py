@@ -1475,6 +1475,8 @@ class AccountsCommand:
             )
             if any(entry["reason"] == "turned_off_again" for entry in stayed_off):
                 document["note"] += "; the ones whose reason is `turned_off_again` met a new refusal and are still recorded for it"
+            if any(entry["reason"] == "account_deleted" for entry in stayed_off):
+                document["note"] += "; the ones whose reason is `account_deleted` stay off for good: their account was deleted, and they are no longer recorded"
             if failed:
                 document["note"] += "; the ones whose reason is `restore_failed` could not be turned back on and are still recorded; a running Gateway tries them again by itself, or re-run this command with --restore-held to try them now"
             if not record:

@@ -394,6 +394,7 @@ async def restore(users: Any, schedules: Any, connections: Any, identity: tuple[
     """Turn on again what is recorded as held, each in its own transaction; what became of each.
 
     ``restore_failed`` stays recorded and can be tried again; ``turned_off_again`` stays recorded for the new refusal.
+    ``account_deleted`` stays off for good and leaves the record.
     """
     outcomes = []
     now = datetime.now(UTC)
@@ -406,7 +407,10 @@ async def restore(users: Any, schedules: Any, connections: Any, identity: tuple[
                 if session is None:
                     outcomes.append((target, "turned_off_again"))
                     continue
-                if kind == account_holds.SCHEDULE:
+                account = await session.get(UserRow, user_id)
+                if account is not None and account.released_at is not None:
+                    outcome = "account_deleted"
+                elif kind == account_holds.SCHEDULE:
                     outcome = await schedules.restore_held(target_id, user_id=user_id, now=now, session=session) if schedules is not None else "not_reached"
                 else:
                     outcome = await connections.restore_held_connection(target_id, owner_user_id=user_id, session=session) if connections is not None else "not_reached"

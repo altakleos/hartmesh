@@ -68,7 +68,9 @@ async def test_enabling_sibling_of_released_account_brings_nothing_back_to_the_r
     assert result["verdict"] == "enabled" and "error" not in result
     assert (await repo.get_user_by_id(str(sibling.id))).disabled_at is None
     assert (await repo.get_user_by_id(str(released.id))).released_at is not None
-    assert await repo.list_holds(issuer, "same") == (holds if restore else []), "discarded with the rest, but never tried"
+    assert result["stayed_off"] == ([{"surface": "schedules", "id": "held-schedule", "reason": "account_deleted"}] if restore else [])
+    assert ("account was deleted" in result["note"]) is restore and "new refusal" not in result["note"]
+    assert result["returncode"] == 0 and await repo.list_holds(issuer, "same") == [], "nothing waits for a deleted account"
 
 
 @pytest.mark.asyncio

@@ -1064,12 +1064,12 @@ class SQLiteUserRepository(UserRepository):
 
     @asynccontextmanager
     async def while_on(self, issuer: str, subject: str, user_id: str) -> AsyncIterator[AsyncSession | None]:
-        """A transaction in which this account can't be turned off, to turn on again what was held; None when it is off or deleted."""
+        """A transaction in which this account can't be turned off, to turn on again what was held; None when it is off. A deleted one is neither: the caller looks."""
         async with self._sf() as session:
             await self.serialize_accounts(session)
             await self._hold_identity(session, issuer_key(issuer), subject)
             account = await session.get(UserRow, user_id, with_for_update={"read": True})
-            if account is not None and (account.released_at is not None or await disabled_at(session, account) is not None):
+            if account is not None and account.released_at is None and await disabled_at(session, account) is not None:
                 yield None
                 return
             yield session

@@ -568,6 +568,7 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   of the record, so a restore that comes later never undoes it; changing its
   title or text does not. One whose account was turned off again meanwhile
   (`turned_off_again`) stays off and in the record, for the next restore.
+  One whose account was deleted (`account_deleted`) stays off for good and leaves the record.
   `synth_connections.returned` counts the person's own connections switched
   on again for synths: only the very same connection, and only where the
   person may still use the synth. A plain `enable` discards that record too. A restore that finds no record says so in its `note`: the
