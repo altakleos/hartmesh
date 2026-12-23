@@ -107,7 +107,8 @@ def present_work_detail(record, *, owner_id, permissions, held, locale, person, 
     lines = [render("work.detail", locale, objective_full=record["objective"], status=status)]
     if record.get("progress"):
         lines.append(render("work.detail.latest", locale, progress=record["progress"]))
-    lines.append(render("work.detail.criteria", locale, success_criteria=record["success_criteria"]))
+    if record["success_criteria"]:
+        lines.append(render("work.detail.criteria", locale, success_criteria=record["success_criteria"]))
     if due is not None:
         lines.append(render("work.detail.due", locale, due=due))
     lines.append(render("work.detail.given", locale, person=person, date=date))

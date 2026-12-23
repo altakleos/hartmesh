@@ -5,6 +5,7 @@ import { adminService, appService } from "../fixtures/connection-rows";
 
 import { connections, CONNECTIONS, listPage } from "./utils/connections";
 import {
+  atEverySize,
   expectLowRow,
   lowRow,
   settled,
@@ -219,6 +220,59 @@ for (const [width, height] of SIZES)
       );
       await expectFits(window, touch);
     });
+
+for (const zh of [false, true])
+  test(`the steps of an own app and a stopped app with the old one kept fit at every size, Chinese ${zh}`, async ({
+    page,
+  }) => {
+    test.slow();
+    const say = (en: string, cn: string) => (zh ? cn : en);
+    const { list, server } = await company(page, {}, zh);
+    const window = windows(page);
+    const details = link(list, say("Details: Sample Mail", "详情："));
+    const done = button(window, say("Done", "完成"));
+    // A window decides as it opens how its title stands, so each size opens it anew.
+    await atEverySize(page, async (touch) => {
+      await details.press("Enter");
+      await button(
+        window,
+        say(
+          "Use your own Sample Suite app instead",
+          "改用自己的 Sample Suite 应用",
+        ),
+      ).press("Enter");
+      const back = button(
+        window,
+        say("Back to the simple way", "返回简单方式"),
+      );
+      await expect(back).toBeVisible();
+      await expectFits(window, touch);
+      await back.press("Enter");
+      await done.press("Enter");
+      await expect(window).toHaveCount(0);
+    });
+
+    server.become({ own_app: true, state: "stopped" });
+    await page.evaluate(() => dispatchEvent(new Event("visibilitychange")));
+    await expect(lowRow(list, page, "Sample Mail")).toContainText(
+      say("New sign-ins are stopped for now.", "目前暂停新的登录。"),
+    );
+    await atEverySize(page, async (touch) => {
+      await details.press("Enter");
+      await expect(
+        button(
+          window,
+          say(
+            "Use your old Sample Suite app again",
+            "重新使用旧的 Sample Suite 应用",
+          ),
+        ),
+      ).toBeVisible();
+      await expectFits(window, touch);
+      await done.press("Enter");
+      await expect(window).toHaveCount(0);
+    });
+  });
 
 test("@workspace-smoke switching is said where it is pressed, and then on the list", async ({
   page,

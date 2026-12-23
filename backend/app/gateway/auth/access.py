@@ -22,7 +22,9 @@ from deerflow.config.auth_config import OIDCProviderConfig
 logger = logging.getLogger(__name__)
 
 # The two things a refused person sees, and the codes the login page maps them by.
-NO_ACCESS_CODE = "sso_no_access"
+# The first also covers an address from a domain that is not allowed: both mostly
+# mean that a private account was picked, so the next sign-in asks to choose.
+WRONG_ACCOUNT_CODE = "sso_wrong_account"
 NO_ACCESS_MESSAGE = "You have no access to this workspace. Ask your administrator."
 ACCESS_OFF_CODE = "sso_access_off"
 ACCESS_OFF_MESSAGE = "Your access to this workspace has been turned off. Ask your administrator."
@@ -99,7 +101,7 @@ def admitted_values(provider_config: OIDCProviderConfig, identity: OIDCIdentity)
             return admitted
         reason = f"no admitting value in {reading.source}"
     logger.warning("OIDC sign-in refused: no access for subject %s at issuer %s (%s)", identity.subject, provider_config.issuer, reason)
-    raise AccessRefused(code=NO_ACCESS_CODE, message=NO_ACCESS_MESSAGE)
+    raise AccessRefused(code=WRONG_ACCOUNT_CODE, message=NO_ACCESS_MESSAGE)
 
 
 def role_for(provider_config: OIDCProviderConfig, admitted: frozenset[str] | None, email: str) -> str:

@@ -16,6 +16,7 @@ from test_account_work import STOPPING, SUBJECT
 from test_account_work import pat as pat
 
 from app.gateway.auth import account_acts, account_work
+from app.scheduler.service import ScheduledTaskService
 from deerflow.persistence.run import sql as run_store
 from deerflow.persistence.scheduled_task_runs import ScheduledTaskAdmissionRejected
 from deerflow.persistence.user.access import AccountIsOff
@@ -400,3 +401,47 @@ async def test_a_pause_that_lands_after_the_refusal_leaves_it_to_come_back_too(p
     await pat.off()
     assert await pat.reach.schedules.pause_with_queue_cancellation(weekly, user_id=pat.id, error="paused", now=datetime.now(UTC) + timedelta(seconds=1)) == "paused"
     assert [target for _, target, _ in await pat.users.list_holds(ISSUER, SUBJECT)] == [weekly]
+
+
+# How the scheduler finds a task whose time has come.
+FOUND = {
+    "waiting": {},
+    "taken by a process that died": {"status": "running", "lease_owner": "gone", "lease_expires_at": datetime(2020, 1, 1, tzinfo=UTC)},
+    "left running by a failed start": {"status": "running"},
+}
+
+
+@pytest.mark.parametrize("kind", ["cron", "once"])
+@pytest.mark.parametrize("found", FOUND)
+async def test_a_task_that_is_due_is_not_taken_while_the_account_is_off_and_is_not_stuck_afterwards(pat, found, kind):
+    from deerflow.persistence.scheduled_task_runs import ScheduledTaskRunRepository
+    from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
+
+    async def taken(now):
+        return [task["id"] for task in await pat.reach.schedules.claim_due_tasks(now=now, lease_owner="me", lease_seconds=60, limit=5)]
+
+    async def write(**values):
+        async with pat.reach.sf() as session, session.begin():
+            await session.execute(sa.update(ScheduledTaskRow).where(ScheduledTaskRow.id == task_id).values(**values))
+
+    task_id, now, soon = await pat.schedule(), datetime.now(UTC), datetime.now(UTC) + timedelta(days=30)
+    spec = {"schedule_type": "once", "schedule_spec": {"run_at": soon.isoformat()}} if kind == "once" else {}
+    # The thread is one no run can use, so starting it by hand fails before there is an occurrence.
+    await write(next_run_at=now - timedelta(minutes=1), thread_id="old.thread", **spec, **FOUND[found])
+    before = await pat.reach.schedules.get(task_id, user_id=pat.id)
+
+    await pat.off()
+    assert await taken(now) == []
+
+    async def never(**_):
+        raise AssertionError("started")
+
+    # Asked for by hand just before, and reported only now.
+    service = ScheduledTaskService(task_repo=pat.reach.schedules, task_run_repo=ScheduledTaskRunRepository(pat.reach.sf), launch_run=never, poll_interval_seconds=60, lease_seconds=60, max_concurrent_runs=1)
+    assert (await service.dispatch_task(before, now=now, trigger="manual"))["outcome"] == "failed"
+    assert await pat.value("scheduled_tasks", task_id) == "paused"
+    assert await taken(now + timedelta(hours=1)) == []
+
+    await pat.command.run("enable", issuer=ISSUER, subject=SUBJECT, restore_held=True)
+    assert await pat.value("scheduled_tasks", task_id) == "enabled"
+    assert await taken(soon + timedelta(days=8)) == [task_id]

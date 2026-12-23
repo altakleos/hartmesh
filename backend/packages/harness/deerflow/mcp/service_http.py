@@ -11,6 +11,10 @@ class ServiceTransportError(RuntimeError):
     """A safe boundary around HTTP errors whose messages may contain request data."""
 
 
+class ServiceNotReached(ServiceTransportError):
+    """No connection came about, so nothing was sent."""
+
+
 # Far more than an answer of the provider's sign-in service needs.
 SIGN_IN_ANSWER_BYTES = 256 * 1024
 
@@ -36,6 +40,8 @@ async def _request(method, url, *, timeout, auth=None, limit=None, **content):
                 response = await client.request(method, url, follow_redirects=False, **content)
             else:
                 response = await _limited(client, method, url, limit, follow_redirects=False, **content)
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        raise ServiceNotReached("The service could not be reached.") from None
     except (httpx.HTTPError, TimeoutError, ValueError, OSError):
         raise ServiceTransportError("The service could not be reached.") from None
     try:
@@ -53,6 +59,12 @@ async def post_service_json(url, *, form=None, document=None, auth=None, timeout
 async def get_service_json(url, *, auth, timeout, limit):
     """``auth`` is an ID and a secret, sent in the header only."""
     return await _request("GET", url, timeout=timeout, auth=auth, limit=limit)
+
+
+async def delete_service_json(url, *, document, auth, timeout, limit):
+    """The body names what else the service needs. ``auth`` goes in the header only."""
+    status, payload = await _request("DELETE", url, timeout=timeout, auth=auth, limit=limit, json=document)
+    return status, payload or {}
 
 
 def access_expiry(received_at, seconds):

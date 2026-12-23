@@ -37,6 +37,14 @@ def test_name_backfill_order_and_rollback_on_each_store(template, caplog):
     expected = {address: normalize_display_name(name) if name is not None else None for name, address in zip(names, addresses, strict=True)}
     assert dict(db.execute("SELECT email, display_name_search FROM users")) == expected
 
+    db.downgrade(PREVIOUS)
+    assert db.contents() == before
+    db.upgrade(REVISION)
+    assert dict(db.execute("SELECT email, display_name_search FROM users")) == expected
+
+    # The search of today needs the layout of today.
+    db.upgrade("head")
+
     async def search():
         engine = create_async_engine(db.url, hide_parameters=True)
         try:
@@ -48,8 +56,3 @@ def test_name_backfill_order_and_rollback_on_each_store(template, caplog):
     asyncio.run(search())
     assert "raul pera hart" not in caplog.text
     assert "raúl" not in caplog.text
-
-    db.downgrade(PREVIOUS)
-    assert db.contents() == before
-    db.upgrade(REVISION)
-    assert dict(db.execute("SELECT email, display_name_search FROM users")) == expected

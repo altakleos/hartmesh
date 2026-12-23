@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import UTC, datetime
 from enum import StrEnum
 
-from sqlalchemy import JSON, BigInteger, DateTime, Integer, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import JSON, BigInteger, DateTime, Integer, String, Text, exists, or_, select
+from sqlalchemy.orm import Mapped, aliased, mapped_column
 
 from deerflow.persistence.base import Base
+
+# The kinds of task that a run of the agent carries out. ``context_mode`` names
+# the kind; what is written for runs looks at these and leaves any other alone.
+RUN_CONTEXT_MODES: frozenset[str] = frozenset({"fresh_thread_per_run", "reuse_thread"})
 
 
 class ScheduledTaskRow(Base):
@@ -53,6 +58,18 @@ class ScheduledTaskRow(Base):
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
     )
+
+
+def occurrence_is_of(run, kinds: Collection[str]):
+    """SQL condition: ``run`` is an occurrence of a task of these kinds.
+
+    An occurrence whose task is gone has no kind left; it stays with the runs,
+    whose recovery and queue clear it away.
+    """
+    task = aliased(ScheduledTaskRow)
+    own_task = select(task.id).where(task.id == run.task_id)
+    of_kind = exists(own_task.where(task.context_mode.in_(kinds)))
+    return of_kind if RUN_CONTEXT_MODES.isdisjoint(kinds) else or_(of_kind, ~exists(own_task))
 
 
 class ScheduledTaskRunStatus(StrEnum):

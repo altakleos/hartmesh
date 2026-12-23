@@ -23,10 +23,10 @@ const STARTERS = [
 async function mockWorkspace(
   page: Page,
   {
-    profile,
+    technicalScreens,
     starters = STARTERS,
   }: {
-    profile: "business" | "developer";
+    technicalScreens: boolean;
     starters?: typeof STARTERS;
   },
 ) {
@@ -40,7 +40,7 @@ async function mockWorkspace(
         agents_api: { enabled: true },
         browser_control: { enabled: true },
         mcp_tasks: { enabled: true },
-        ui: { profile, starters },
+        ui: { technical_screens: technicalScreens, starters },
       }),
     }),
   );
@@ -48,7 +48,7 @@ async function mockWorkspace(
 
 test.describe("workspace home", () => {
   test("opens business chat directly on the composer", async ({ page }) => {
-    await mockWorkspace(page, { profile: "business" });
+    await mockWorkspace(page, { technicalScreens: false });
     await Promise.all([
       page.waitForResponse(
         (response) =>
@@ -82,10 +82,10 @@ test.describe("workspace home", () => {
     await expect(composer).toHaveValue("Help me plan the month.");
   });
 
-  test("offers the first-chat actions without suggested prompts in the developer profile", async ({
+  test("offers the first-chat actions without suggested prompts while the technical screens are on", async ({
     page,
   }) => {
-    await mockWorkspace(page, { profile: "developer", starters: [] });
+    await mockWorkspace(page, { technicalScreens: true, starters: [] });
     await page.goto("/workspace/chats/new");
 
     await expect(
@@ -98,13 +98,9 @@ test.describe("workspace home", () => {
       page.getByRole("button", { name: "Surprise", exact: true }),
     ).toHaveCount(0);
     await expect(page.getByText(/is AI and can make mistakes/)).toHaveCount(0);
+    // The switch is about technical screens; Home gets no pitch from it.
+    await expect(
+      page.getByText("Welcome to HartMesh.", { exact: false }),
+    ).toHaveCount(0);
   });
 });
-
-// The narrowed settings of someone who is not an administrator are
-// deliberately not tested here: this
-// harness runs with authentication disabled, and that mode's server-side
-// session is an administrator whatever `/api/v1/auth/me` returns, so any such
-// case would pass with the feature deleted. The wire from `ui.profile` to the
-// settings dialog is pinned by
-// `tests/unit/components/workspace/settings/settings-dialog.dom.test.tsx`.

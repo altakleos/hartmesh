@@ -16,7 +16,7 @@ from support.provider_app_company import database as database
 from support.service_endpoint_stub import route_service_stubs
 from support.sign_in_service_stub import UNAVAILABLE
 
-from deerflow.mcp import service_catalog, service_connections, service_credentials
+from deerflow.mcp import service_connections, service_credentials
 from deerflow.persistence.service_connections.model import ServiceConnectionRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 
@@ -219,7 +219,6 @@ def _process(url, pack, routes, slug, gate, result, back):
     engine = open_database(url)
     try:
         with pytest.MonkeyPatch.context() as monkeypatch:
-            monkeypatch.setattr(service_catalog, "PROVIDER_APPS_READY", True)
             route_service_stubs(monkeypatch, *(SimpleNamespace(host=host, port=port) for host, port in routes))
             sessions = sessionmaker(engine, expire_on_commit=False)
             service = build(pack, sessions, settings=SETTINGS)

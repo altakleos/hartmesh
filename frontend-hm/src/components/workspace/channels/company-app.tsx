@@ -19,6 +19,7 @@ import { CompanyRow } from "./company-row";
 import { useAppText } from "./copy";
 import { PackText } from "./guide-parts";
 import { RemoveDialog } from "./remove-link";
+import { useSlackWords } from "./slack-words";
 
 /** One app of the company: its row, its switch and the way to its pages. */
 export function CompanyApp({
@@ -46,6 +47,21 @@ export function CompanyApp({
     p.reason === "link-disabled"
       ? p.guide?.refusals["link-disabled"]
       : undefined;
+  const words = useSlackWords();
+  const app = p.shared_app;
+  const theirs = p.configured && app?.in_use === "provider";
+  // The provider's app has its own reasons, and no keys to check. A line that
+  // was lost a moment ago is not told.
+  const trouble =
+    !theirs || p.running
+      ? undefined
+      : app.state === "ended"
+        ? "ended"
+        : app.removed
+          ? "removed"
+          : p.reason === "line-down"
+            ? "down"
+            : undefined;
   async function change(next: boolean) {
     let accepted = false;
     try {
@@ -87,7 +103,13 @@ export function CompanyApp({
         count={p.connected_count ?? 0}
         configured={p.configured}
         withdrawn={p.withdrawn}
-        unverified={p.unverified}
+        // Of the app that is in use, or that the row leads to.
+        unverified={
+          theirs || (!p.configured && app?.state === "open")
+            ? !app.tested && app.state !== "ended"
+            : p.unverified
+        }
+        keyless={theirs}
         on={on}
         change={change}
         open={(button) => {
@@ -101,7 +123,10 @@ export function CompanyApp({
             : undefined
         }
         warning={
-          !on || p.running ? undefined : closed ? (
+          !on || p.running ? undefined : theirs ? (
+            trouble &&
+            words.row(trouble, p.connected_count ?? 0, app.state === "open")
+          ) : closed ? (
             <span className="[&_strong]:font-bold">
               <PackText text={closed} />
             </span>

@@ -63,19 +63,16 @@ afterEach(() => {
 
 describe("current-account agent discovery", () => {
   it.each([
-    ["business", "user", true, false],
-    ["business", "admin", true, false],
-    ["developer", "user", true, true],
-    ["developer", "admin", true, true],
-    ["developer", "admin", false, false],
+    [false, true, false],
+    [true, true, true],
+    [true, false, false],
   ] as const)(
-    "gates Spaces for profile %s, role %s and storage %s",
-    async (profile, role, enabled, visible) => {
-      auth.user.system_role = role;
+    "gates Spaces for technical screens %s and storage %s",
+    async (technical, enabled, visible) => {
       rs.mocked(fetch).mockResolvedValue(
         Response.json({
           ...ready,
-          ui: { profile },
+          ui: { technical_screens: technical },
           storage_spaces: { ...ready.storage_spaces, enabled },
         }),
       );

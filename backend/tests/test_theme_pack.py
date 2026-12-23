@@ -127,7 +127,7 @@ def test_pack_folders_and_large_integer(pack):
     assert service_pack.read_service_pack(pack, verification=True).report.digest == catalogue.report.digest
     edit(pack / "connections/services/sample-mail.json", "integer", 5000)
     result = service_pack.read_service_pack(pack, verification=True)
-    assert len(result.entries()) == 7
+    assert len(result.entries()) == 8
     assert any("sample-mail.json: not valid JSON" in line for line in result.report.problems)
 
 
@@ -152,7 +152,7 @@ def test_limits(pack, limit):
         expected.extend(f"themes/themes.json: categories.2.themes.{n}: used more than once; listed where it stands first" for n in range(2, 201))
     service = build(None, pack)
     service.startup()
-    assert len(service.catalog.entries()) == 8
+    assert len(service.catalog.entries()) == 9
     result = service.themes
     assert result.state == "ready"
     assert result.default == "sample-plain"

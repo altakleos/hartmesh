@@ -46,7 +46,7 @@ export default async function WorkspaceLayout({
     case "system_setup_required":
       redirect("/setup");
     case "unauthenticated":
-      content = <RedirectToLogin />;
+      content = <RedirectToLogin refused={result.refused} />;
       break;
     case "gateway_unavailable":
       // Keep the provider path stable so a health interruption preserves the

@@ -33,7 +33,7 @@ def test_each_browser_project_has_its_own_time_limit():
     # took 16 minutes to install the browser's system packages. A slow runner must not cut a
     # suite off before its last tests.
     assert limits == dict.fromkeys(["chromium-phone-1", "chromium-phone-2", "webkit-phone-1", "webkit-phone-2", "webkit-phone-3", "webkit-phone-4", "webkit-desktop-1", "webkit-desktop-2"], 40)
-    assert _browser_job("e2e-tests.yml", "e2e-tests")["timeout-minutes"] == 40
+    assert _browser_job("e2e-tests.yml", "e2e-tests")["timeout-minutes"] == 50
 
 
 def test_the_parts_of_each_browser_project_cover_it_once_and_report_apart():
@@ -64,17 +64,20 @@ def test_the_desktop_shards_cover_the_suite_once():
     assert shards == list(range(1, len(shards) + 1))
     shard = words.index("--shard=${{")
     assert words[shard : shard + 3] == ["--shard=${{", "matrix.shard", f"}}}}/{len(shards)}"] and "--workers=3" in words
-    # The sign-in job runs no part of the suite, so the parts stay whole.
-    assert job["strategy"]["matrix"]["include"] == [{"shard": "sign-in"}]
-    assert step["if"] == "${{ matrix.shard != 'sign-in' }}"
+    # The jobs of the sign-in suites run no part of the suite, so the parts stay whole.
+    assert job["strategy"]["matrix"]["include"] == [{"shard": "sign-in"}, {"shard": "slack-app-1"}, {"shard": "slack-app-2"}]
+    assert step["if"] == "${{ matrix.shard != 'sign-in' && !startsWith(matrix.shard, 'slack-app') }}"
 
 
-def test_the_sign_in_suites_run_in_their_own_job_and_nowhere_else():
+def test_the_sign_in_suites_run_in_jobs_of_their_own_and_nowhere_else():
     job = _browser_job("e2e-tests.yml", "e2e-tests")
     # Each takes minutes; beside a part of the suite it made that job the last to finish.
-    for config in ("playwright.auth.config.ts", "playwright.service-connections.config.ts"):
+    sign_in, slack_app = "matrix.shard == 'sign-in'", "startsWith(matrix.shard, 'slack-app')"
+    for config, where in {"playwright.auth.config.ts": sign_in, "playwright.service-connections.config.ts": sign_in, "playwright.slack-app.config.ts": slack_app}.items():
         (step,) = [step for step in job["steps"] if config in step.get("run", "")]
-        assert step["if"] == "${{ !cancelled() && matrix.shard == 'sign-in' && steps.chromium.outcome == 'success' }}"
+        assert step["if"] == f"${{{{ !cancelled() && {where} && steps.chromium.outcome == 'success' }}}}"
+    # The last one, in two halves of its tests.
+    assert '--shard="${PART#slack-app-}/2"' in step["run"] and step["env"]["PART"] == "${{ matrix.shard }}"
 
 
 @pytest.mark.parametrize(("workflow", "job"), BROWSER_JOBS)
@@ -141,6 +144,11 @@ def test_connection_gateway_changes_run_the_settings_browser_journey():
         assert {
             "backend/app/connections/**",
             "backend/tests/support/service_*.py",
+            "backend/tests/support/provider_app*.py",
+            "backend/app/channels/slack*.py",
+            "backend/app/gateway/routers/slack_app.py",
+            "backend/tests/support/slack_*.py",
+            "backend/tests/support/sign_in_service_stub.py",
             "backend/tests/support/mcp_endpoint_stubs.py",
             "backend/packages/harness/deerflow/tools/builtins/suggest_connection_tool.py",
         } <= set(trigger_paths(workflow, event))

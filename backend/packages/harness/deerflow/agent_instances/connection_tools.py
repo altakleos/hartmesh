@@ -63,6 +63,13 @@ _GUIDANCE = {
 }
 
 
+# What a new run says of a connection whose tools could not be listed for a reason that passes by itself.
+_NOT_REACHABLE = (
+    "{whose} {service} connection. {service} cannot be reached right now, so there are no tools for it in this run. It is kept and works again by itself: ask again in a few minutes. "
+    "Do not tell anybody to reconnect it or to sign in. Do not use another account in its place, such as the company's account instead of a person's own, without saying so."
+)
+
+
 class ConnectionRefused(RuntimeError):
     def __init__(self, reason, *, guidance=None, tool_artifact=None):
         self.reason = reason
@@ -398,6 +405,7 @@ async def issue_connection_tools(execution):
     if not _allowed(execution) or not await run_file_io(connections_enabled):
         return [], None
     from deerflow.mcp.cache import get_company_server_tools
+    from deerflow.mcp.service_connections import PASSING_REASONS
 
     try:
         entries = list(await run_file_io(granted_connections, execution.instance.id))
@@ -423,6 +431,9 @@ async def issue_connection_tools(execution):
             names.personal_names.append(item.name)
         if result.unavailable and (item.catalogue or {}).get("app_lost"):
             names.notes[item.name] = result.unavailable.guidance
+        elif item.catalogue and result.reason in PASSING_REASONS:
+            whose = "The person who sent this message has their own" if personal else "This is the company's"
+            names.notes[item.name] = _NOT_REACHABLE.format(whose=whose, service=item.catalogue["label"].rsplit(" (", 1)[0])
         if not ready:
             continue
         for remote in result.tools:

@@ -11,7 +11,7 @@ export const connectionRefusalsEn = {
   "registration-refusedForAdmin":
     "{service} refused to register this installation, so nobody can connect it. Ask {provider} to fix this.",
   "state-invalid":
-    "This sign-in could not be completed here, so nothing was changed. If you were connecting a service, press Connect again.",
+    "This sign-in could not be completed here, so nothing was changed. Try again.",
   "state-expired":
     "The sign-in took longer than 15 minutes, so it was stopped and nothing was connected. Press Connect again and finish within 15 minutes.",
   declined:
@@ -61,6 +61,40 @@ export const connectionRefusalsEn = {
     'A connection added by address is named "{name}". Remove it under Add by address, or add it again under another name, then try again.',
 } as const;
 
+/**
+ * In place of the above where somebody signed in again and the connection
+ * there was goes on working: nothing is missing, and no button says "Connect".
+ * After a cancelled sign-in there is no reason to give.
+ */
+export const signInAgainRefusalsEn: Record<string, string> = {
+  "registration-refused":
+    "{service} did not accept {product} right now. Ask an administrator.",
+  "registration-refusedForAdmin":
+    "{service} refused to register this installation. Ask {provider} to fix this.",
+  "state-invalid": "This sign-in could not be completed here. Sign in again.",
+  "state-expired":
+    "The sign-in took longer than 15 minutes, so it was stopped. Sign in again and finish within 15 minutes.",
+  "service-refused":
+    "{service} did not allow the sign-in, or its answer could not be trusted. Check that you used your work account and sign in again. If it happens again, ask an administrator.",
+  "service-refusedForAdmin":
+    "{service} did not allow the sign-in, or its answer named another service than {service} and could not be trusted. Check that the account belongs to your company and that the setup of {service} is complete, then sign in again. If the answer named another service, tell {provider}.",
+  "exchange-failed": "{service} did not finish the sign-in. Sign in again.",
+  "exchange-failedForAdmin":
+    "{service} did not finish the sign-in. If it happens again, check the setup of {service} under Services.",
+  unreachable:
+    "{product} could not reach {service}. Try again in a few minutes.",
+  "private-account":
+    "{account} is a private {vendor} account. Choose your work account, or ask an administrator to allow private ones.",
+  "private-accountForAdmin":
+    "{account} is a private {vendor} account. Choose a work account. Or allow private accounts: open Details at {name} under Services.",
+  "setup-needed":
+    "{service} is not set up for your company right now. Ask an administrator to set it up, then sign in again.",
+  "sign-in-unreachable":
+    "Signing in to {name} does not work right now. Try again in a few minutes.",
+  "sign-in-unreachableForAdmin":
+    "Signing in to {name} does not work right now. Try again in a few minutes. If it goes on, tell {provider}.",
+};
+
 export const connectionRefusalsZh = {
   "service-off": "{service} 已对公司关闭。请联系管理员开启。",
   "service-offForAdmin": "{service} 已关闭。请先在「服务」中开启。",
@@ -70,8 +104,7 @@ export const connectionRefusalsZh = {
     "{service} 暂未接受 {product}，因此未建立连接。请联系管理员。",
   "registration-refusedForAdmin":
     "{service} 拒绝为当前系统注册，因此任何人都无法连接它。请联系 {provider} 修复此问题。",
-  "state-invalid":
-    "此次登录无法在此完成，未做任何更改。如果你正在连接服务，请重新点击“连接”。",
+  "state-invalid": "此次登录无法在此完成，未做任何更改。请重试。",
   "state-expired":
     "登录超过了 15 分钟，已被终止，未建立连接。请重新点击“连接”，并在 15 分钟内完成。",
   declined:
@@ -117,3 +150,29 @@ export const connectionRefusalsZh = {
   "name-takenForAdmin":
     "已有一个按地址添加的连接名为“{name}”。请在「按地址添加」中移除它，或换一个名称重新添加，然后重试。",
 } as const;
+
+export const signInAgainRefusalsZh: typeof signInAgainRefusalsEn = {
+  "registration-refused": "{service} 暂未接受 {product}。请联系管理员。",
+  "registration-refusedForAdmin":
+    "{service} 拒绝为当前系统注册。请联系 {provider} 修复此问题。",
+  "state-invalid": "此次登录无法在此完成。请重新登录。",
+  "state-expired":
+    "登录超过了 15 分钟，已被终止。请重新登录，并在 15 分钟内完成。",
+  "service-refused":
+    "{service} 未允许此次登录，或其响应无法信任。请确认你使用的是工作账号并重新登录。如果再次出现，请联系管理员。",
+  "service-refusedForAdmin":
+    "{service} 未允许此次登录，或其响应标明的服务不是 {service} 而无法信任。请确认该账号属于公司，且 {service} 的设置已完成，然后重新登录。如果响应标明的是其他服务，请告知 {provider}。",
+  "exchange-failed": "{service} 未能完成登录。请重新登录。",
+  "exchange-failedForAdmin":
+    "{service} 未能完成登录。如果再次出现，请在「服务」中检查 {service} 的设置。",
+  unreachable: "{product} 无法访问 {service}。请几分钟后重试。",
+  "private-account":
+    "{account} 是私人 {vendor} 账号。请选择你的工作账号，或请管理员允许私人账号。",
+  "private-accountForAdmin":
+    "{account} 是私人 {vendor} 账号。请选择工作账号，或允许私人账号：在“服务”中打开 {name} 的“详情”。",
+  "setup-needed":
+    "公司目前未完成 {service} 的设置。请联系管理员完成设置，然后重新登录。",
+  "sign-in-unreachable": "目前无法登录 {name}。请几分钟后重试。",
+  "sign-in-unreachableForAdmin":
+    "目前无法登录 {name}。请几分钟后重试。如果问题持续，请告知 {provider}。",
+};

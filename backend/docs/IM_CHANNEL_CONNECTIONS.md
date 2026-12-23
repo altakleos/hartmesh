@@ -525,6 +525,7 @@ Slack:
 - The frontend creates a short one-time code.
 - The UI shows `Send /connect <code> to the configured Slack bot.`
 - The existing Slack Socket Mode worker receives the message and binds the Slack user/team to the current DeerFlow user.
+- With the provider's app there is no Socket Mode worker of the company's own: messages arrive over a line that the Gateway opens to the sign-in service, and the same code binds the account. Accounts belong to the workspace, not to the app, so they stay when a company changes between its own app and the provider's in one workspace. An event is confirmed once it is queued; what Slack repeats is answered once, and what it gave up on is not answered later. See [the provider's Slack app](../../deploy/compose/README.md#the-providers-slack-app).
 
 Discord:
 

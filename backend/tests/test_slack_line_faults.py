@@ -6,12 +6,14 @@ several processes share, with every fault that a database has.
 
 import asyncio
 import base64
+import json
 import logging
 import ssl
 import sys
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from slack_sdk.socket_mode.builtin.client import SocketModeClient
@@ -129,6 +131,43 @@ async def test_later_tries_wait_for_the_claim_of_the_first(company, monkeypatch)
     assert await second
     await _once(company)
     assert claims.asked == 1
+
+
+@pytest.mark.parametrize("taken", [True, False], ids=["taken in", "not taken in"])
+@pytest.mark.parametrize("change", ["replaced", "broken"])
+async def test_a_message_that_is_being_taken_in_while_the_line_changes_is_not_lost(company, monkeypatch, change, taken):  # noqa: F811
+    """The old line never confirms it. The new one does once it has its place, and not before."""
+    claims = Claims()
+    await _start(company, claims)
+    company.line.waits = WAIT
+    claims.answers.clear()
+    first = asyncio.create_task(company.line.deliver(QUESTION))
+    await wait_until(lambda: claims.asked, timeout=WAIT)
+    old = company.channel._lines[-1]
+    if change == "replaced":
+        await company.line.ask_to_dial_again()
+    else:
+        company.line.drop()
+    await wait_until(lambda: company.channel._lines and company.channel._lines[-1] is not old and old._client is None, timeout=WAIT)
+    await _up(company)
+    second = asyncio.create_task(company.line.deliver(QUESTION))
+    await asyncio.sleep(0.2)
+    assert not first.done() and not second.done() and company.taken == []
+    if taken:
+        claims.answers.set()
+        assert await second and claims.asked == 1
+    else:
+        with monkeypatch.context() as away:
+            away.setattr(company.repo, "find_connection_by_external_identity", AsyncMock(side_effect=RuntimeError))
+            claims.answers.set()
+            await wait_until(lambda: not company.service._slack_intake._works, timeout=WAIT)
+            await asyncio.sleep(0.1)
+        assert not second.done() and company.taken == []
+        assert await company.line.deliver(QUESTION)
+    assert not first.done()
+    await _once(company)
+    for trying in (first, second):
+        trying.cancel()
 
 
 async def test_a_message_that_another_process_took_in_is_confirmed(company):  # noqa: F811
@@ -438,6 +477,96 @@ async def test_a_line_that_closes_before_its_reader_begins_ends(tmp_path, monkey
         go_on.set()
         await asyncio.wait_for(closing, WAIT)
         await wait_until(lambda: not _line_threads(), timeout=WAIT)
+
+
+async def test_a_line_does_not_end_because_something_is_sent_while_it_is_read(tmp_path, monkeypatch):
+    """Python's TLS sockets are not made for two threads: now and then a read that a write falls into sees an end."""
+    recv, send, reads = ssl.SSLSocket.recv, ssl.SSLSocket.send, {}
+
+    def reading(sock, *arguments):
+        reads[sock] = False
+        try:
+            data = recv(sock, *arguments)
+            return b"" if reads[sock] else data
+        finally:
+            del reads[sock]
+
+    def sending(sock, *arguments):
+        if sock in reads:
+            reads[sock] = True
+        return send(sock, *arguments)
+
+    monkeypatch.setattr(ssl.SSLSocket, "recv", reading)
+    monkeypatch.setattr(ssl.SSLSocket, "send", sending)
+    async with LineStub({ID: SECRET}, tmp_path) as stub:
+        _route(monkeypatch, stub)
+        line = await _dialled(stub)
+        heard = []
+        line._hear = lambda _, envelope: heard.append(envelope["type"])
+        assert await line.greeted()
+        for number in range(3):
+            await asyncio.sleep(0.2)  # The reader waits for the next event.
+            began = time.monotonic()
+            await asyncio.to_thread(line.confirm, f"envelope-{number}")
+            assert time.monotonic() - began < 1, "A read waits for three seconds, and nothing that is sent waits for it."
+            await stub.line.send(json.dumps({"type": f"event-{number}"}))
+            await wait_until(lambda: f"event-{number}" in heard or line.down_since, timeout=WAIT)
+            assert line.down_since is None
+        long = "x" * 3_000_000  # More than the socket takes at once.
+        await asyncio.to_thread(line.confirm, long)
+        await stub.line.send(json.dumps({"type": "after it"}))
+        await wait_until(lambda: "after it" in heard, timeout=WAIT)
+        closing = asyncio.create_task(stub.line.close())
+        await asyncio.wait_for(line.over(), WAIT)
+        await asyncio.to_thread(line.close)
+        await closing
+        await wait_until(lambda: not _line_threads(), timeout=WAIT)
+
+
+@pytest.mark.parametrize("first", ["recv", "send"])
+async def test_a_step_on_the_socket_waits_for_the_one_under_way(tmp_path, monkeypatch, first):
+    """The first step is held in the middle, until the other has had time to fall into it."""
+    under_way, go_on, steps = threading.Event(), threading.Event(), []
+
+    def watched(name, step):
+        def one(sock, *arguments):
+            held = armed and name == first and not under_way.is_set()
+            if held:
+                under_way.set()
+                go_on.wait(WAIT)
+            if under_way.is_set():
+                steps.append(name)
+            return step(sock, *arguments)
+
+        return one
+
+    armed = False
+    for name in ("recv", "send"):
+        monkeypatch.setattr(ssl.SSLSocket, name, watched(name, getattr(ssl.SSLSocket, name)))
+    async with LineStub({ID: SECRET}, tmp_path) as stub:
+        _route(monkeypatch, stub)
+        line = await _dialled(stub)
+        heard = []
+        line._hear = lambda _, envelope: heard.append(envelope["type"])
+        assert await line.greeted()
+        await asyncio.sleep(0.2)
+        armed = True
+        event, confirming = stub.line.send(json.dumps({"type": "event"})), lambda: asyncio.create_task(asyncio.to_thread(line.confirm, "envelope"))
+        if first == "recv":
+            await event
+            await asyncio.to_thread(under_way.wait, WAIT)
+            sent = confirming()
+        else:
+            sent = confirming()
+            await asyncio.to_thread(under_way.wait, WAIT)
+            await event
+        await asyncio.sleep(0.3)
+        between = list(steps)
+        go_on.set()
+        await sent
+        await wait_until(lambda: "event" in heard, timeout=WAIT)
+        await asyncio.to_thread(line.close)
+        assert between == [] and steps[0] == first
 
 
 async def test_every_step_of_closing_is_tried(tmp_path, monkeypatch):

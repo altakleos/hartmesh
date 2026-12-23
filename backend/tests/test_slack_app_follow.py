@@ -9,7 +9,7 @@ import pytest_asyncio
 import sqlalchemy as sa
 from sqlalchemy.orm import sessionmaker
 from support.provider_app import ADDRESS, SETTINGS, build
-from support.slack_app import DAY, write_slack_pack
+from support.slack_app import DAY, ready_to_sign_in, write_slack_pack
 from support.slack_app_company import KEPT, MARK, OWN, bot
 from test_channel_connections_router import _non_admin_user, _user
 from test_channel_pause_instances import Transport, _single, _until
@@ -22,13 +22,14 @@ from test_channel_switch_routes import env as env
 from app.channels import service as service_module
 from app.channels import slack
 from app.channels import slack_app_changes as changes
+from app.channels.message_bus import OutboundMessage
 from app.channels.runtime_config_store import overlay_runtime_channel_configs
 from app.connections import service_status
 from app.gateway.refusals import refusal_handler
 from app.gateway.routers import channel_connections as routes
 from deerflow import reflection
 from deerflow.agent_instances.contract import Refusal
-from deerflow.config import app_config, channel_catalog
+from deerflow.config import app_config
 from deerflow.mcp.service_connections import set_connection_store
 from deerflow.persistence.channel_app_tokens import ChannelAppTokenRow
 from deerflow.persistence.channel_runtime_configs.switches import set_switch
@@ -63,7 +64,8 @@ class Offered:
     def __init__(self, env, tmp_path, monkeypatch, settings):
         self.env, self.tmp_path = env, tmp_path
         pack = write_slack_pack(tmp_path / "pack", shared={"verified": DAY}, address=ADDRESS)
-        env.config = env.configured(root=pack)
+        self.ready = ready_to_sign_in(monkeypatch, settings)
+        env.config = env.configured(root=pack, **self.ready)
         self.catalog = env.config.channel_connections._catalog
         self.connections = build(pack, sessionmaker(env.sync), settings=settings)
         self.store = env.store
@@ -91,6 +93,11 @@ class Offered:
 
         return SqlChannelLeaseRepository(self.env.sessions)
 
+    def withdraw(self):
+        """The pack does not have the provider's app any more."""
+        for catalog in (self.catalog, self.connections.channels):
+            catalog.shared.clear()
+
     async def own(self):
         await asyncio.to_thread(self.store.set_provider_config, "slack", dict(OWN))
         await set_switch(self.env.sessions, "slack", True, WHO, configured=True)
@@ -104,7 +111,6 @@ class Offered:
 
 @pytest_asyncio.fixture
 async def offered(env, tmp_path, monkeypatch, request):
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", True)
     monkeypatch.setattr(reflection, "resolve_class", lambda *args, **kwargs: Line)
     Line.events, Line.stuck = [], False
     here = Offered(env, tmp_path, monkeypatch, getattr(request, "param", SETTINGS))
@@ -163,6 +169,124 @@ async def test_the_first_app_of_a_company_starts(offered):
         await _until(lambda: service._transport_running("slack"))
         assert Line.events == [("start", bot().token)]
     finally:
+        await service.stop()
+
+
+@pytest.mark.parametrize("switched", ["on", "off meanwhile"])
+async def test_the_regular_look_at_the_switches_does_not_stop_an_app_that_was_just_started(offered, monkeypatch, switched):
+    """It falls between the change and the start, and gets its turn when the app runs."""
+    service = offered.single()
+    await service.start()
+    may_start, reached, go_on = service._may_start, asyncio.Event(), asyncio.Event()
+
+    async def held(name):
+        reached.set()
+        await go_on.wait()
+        return await may_start(name)
+
+    monkeypatch.setattr(service, "_may_start", held)
+    try:
+        await offered.do(changes.add, bot())
+        following = asyncio.create_task(service.follow_config("slack"))
+        await reached.wait()
+        await service.refresh_switch(wait=False)
+        look = service._switch_actions["slack"]
+        await asyncio.sleep(0.05)
+        assert not look.done(), "It waits for the start."
+        go_on.set()
+        if switched != "on":
+            await _until(lambda: service._transport_running("slack"))
+            await set_switch(offered.env.sessions, "slack", False, WHO, configured=True)
+            await service.refresh_switch("slack")
+        await asyncio.gather(following, look)
+        # A message that the app took in as soon as it ran is answered now.
+        app = Line.started[-1]
+        asked = app._make_inbound(chat_id="C1", user_id="U1", text="Which jobs?")
+        await service.bus.publish_outbound(OutboundMessage(channel_name="slack", chat_id="C1", thread_id="", text="Two jobs.", metadata=asked.metadata))
+        found = (app.answers, service._transport_running("slack"), Line.events)
+        start, stop = (("start", bot().token), ("stop", bot().token))
+        assert found == ((["Two jobs."], True, [start]) if switched == "on" else ([], False, [start, stop]))
+        assert not service._switch_pending
+    finally:
+        go_on.set()
+        await service.stop()
+
+
+@pytest.mark.parametrize("then", ["on", "off"])
+@pytest.mark.parametrize("way", ["the provider's app added", "own keys while it is switched on", "own keys for an app that is gone", "the same with leases"])
+async def test_looks_at_the_switches_leave_an_app_alone_that_takes_long_to_start(offered, monkeypatch, way, then):
+    """One look falls before the start and one into it. Only a switch that is off by then ends the app."""
+    leases, gone = "leases" in way, "added" not in way and "switched" not in way
+    if "switched" in way:
+        await offered.own()
+        await set_switch(offered.env.sessions, "slack", False, WHO, configured=True)
+    if gone:
+        await offered.do(changes.add, bot())
+        offered.withdraw()
+    service = offered.instance("A") if leases else offered.single()
+    before, starts, go_on, connected = (asyncio.Event() for _ in range(4))
+    may_start, start = service._may_start, Line.start
+
+    async def held(name):
+        before.set()
+        await go_on.wait()
+        return await may_start(name)
+
+    async def slow(line):
+        starts.set()
+        await connected.wait()
+        await start(line)
+
+    async def signed_in(config):
+        before.set()
+        await go_on.wait()
+        return "bot", None, "wss://example.invalid"
+
+    async def rounds():
+        await _round(service)  # Reads what was saved. The next one takes the lease and starts.
+        await _round(service)
+
+    async def look():
+        await service._heed_slack_word()
+        await service.refresh_switch(wait=False)
+        await asyncio.sleep(0.05)
+
+    await service.start()
+    service._switch_task.cancel()  # Nobody looks but this test.
+    try:
+        monkeypatch.setattr(Line, "start", slow)
+        if "switched" in way:
+            monkeypatch.setattr("app.channels.slack.check_sign_in", signed_in)
+            starting = asyncio.create_task(service.configure_channel("slack", dict(OWN)))
+            await before.wait()
+            await set_switch(offered.env.sessions, "slack", True, WHO, configured=True)
+        else:
+            monkeypatch.setattr(service, "_may_start", held)
+            await (asyncio.to_thread(changes.save_own, offered.store, dict(OWN), WHO) if gone else offered.do(changes.add, bot()))
+            starting = asyncio.create_task(rounds() if leases else service.follow_config("slack"))
+        await asyncio.wait_for(before.wait(), 10)
+        if not leases:  # There it puts the start off to the next round.
+            await look()
+        go_on.set()
+        await asyncio.wait_for(starts.wait(), 10)
+        app = service._channels["slack"]
+        await look()
+        if then == "off":
+            await set_switch(offered.env.sessions, "slack", False, WHO, configured=True)
+        await look()
+        connected.set()
+        await asyncio.gather(starting, *service._switch_actions.values(), return_exceptions=True)
+        await _until(lambda: service._transport_running("slack") is (then == "on"))
+        token = OWN["bot_token"] if gone or "switched" in way else bot().token
+        if then == "on":
+            assert (Line.events, service._channels.get("slack") is app, app.retired) == ([("start", token)], True, False)
+        else:
+            assert app.retired and "slack" not in service._channels
+            assert Line.events[-1] != ("start", token)
+        assert not service._switch_pending
+    finally:
+        go_on.set()
+        connected.set()
         await service.stop()
 
 
@@ -252,7 +376,7 @@ async def test_a_follow_that_is_cancelled_while_the_old_app_stops_is_not_taken_a
 async def test_the_loop_goes_on_until_the_provider_app_that_is_no_longer_offered_has_stopped(offered, monkeypatch):
     _quick(monkeypatch)
     service = await _in_use(offered)
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", False)
+    offered.withdraw()
     try:
         Line.stuck = True
         await offered.do(changes.use_own)
@@ -306,10 +430,10 @@ async def test_the_loop_follows_too_and_reads_in_a_thread(offered, monkeypatch):
     assert service._follow_task is None or service._follow_task.done()
 
 
-@pytest.mark.parametrize(("closed", "offered"), [("gate", SETTINGS), ("secret", {"HARTMESH_SIGN_IN_SERVICE_ID": "made-up"}), ("no settings", {})], indirect=["offered"])
+@pytest.mark.parametrize(("closed", "offered"), [("pack", SETTINGS), ("secret", {"HARTMESH_SIGN_IN_SERVICE_ID": "made-up"}), ("no settings", {})], indirect=["offered"])
 async def test_where_the_app_is_not_offered_the_loop_asks_nothing_more(offered, monkeypatch, closed):
-    if closed == "gate":
-        monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", False)
+    if closed == "pack":
+        offered.withdraw()
     await offered.own()
     service = offered.single()
     follow, rounds = AsyncMock(), []
@@ -366,9 +490,10 @@ def _slack_asked():
     return [(block["bot_token"], block["app_token"]) for block in asked], [(line.config["bot_token"], line.config["app_token"], line.config.get("app")) for line in Line.started]
 
 
-@pytest.fixture(params=["closed", "offered"])
-def gate(request, offered, monkeypatch):
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", request.param == "offered")
+@pytest.fixture(params=["not in the pack", "offered"])
+def either_way(request, offered):
+    if request.param != "offered":
+        offered.withdraw()
 
 
 async def _account(offered):
@@ -379,7 +504,7 @@ async def _accounts(offered):
     return [(row["external_account_id"], row["status"]) for row in await offered.env.repo.list_connections(WHO)]
 
 
-async def test_own_keys_are_the_ones_slack_is_called_with_also_after_a_restart(offered, gate):
+async def test_own_keys_are_the_ones_slack_is_called_with_also_after_a_restart(offered, either_way):
     old, new = (OWN["bot_token"], OWN["app_token"]), (NEW["values"]["bot_token"], NEW["values"]["app_token"])
     await offered.own()
     await _account(offered)
@@ -407,7 +532,7 @@ async def test_own_keys_are_the_ones_slack_is_called_with_also_after_a_restart(o
         await again.stop()
 
 
-async def test_own_keys_saved_in_one_process_are_used_by_the_one_that_is_connected(offered, gate):
+async def test_own_keys_saved_in_one_process_are_used_by_the_one_that_is_connected(offered, either_way):
     await offered.own()
     await _account(offered)
     a, b = offered.instance("A"), offered.instance("B")
@@ -542,7 +667,8 @@ async def test_removing_the_keys_never_removes_the_provider_app(offered, monkeyp
     service = offered.single()
     offered.env.serve(service)
     await _started(service)
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", still_offered)
+    if not still_offered:
+        offered.withdraw()
     interrupt = service._interrupt_app
 
     async def added_meanwhile(name):
@@ -556,18 +682,21 @@ async def test_removing_the_keys_never_removes_the_provider_app(offered, monkeyp
         assert (refused.status_code, refused.json().get("reason")) == (409, "app-changed"), refused.text
         assert MARK not in refused.text
         block = await offered.block()
-        assert (block["app"], block["bot_token"], block["kept"]) == ("provider", bot().token, KEPT)
+        assert (block["app"], block["bot_token"], block["kept"]) == ("provider", bot().token, KEPT | {"team_id": "T1"})
         assert await _accounts(offered) == [("U1", "connected")]
-        await _until(lambda: service._transport_running("slack"))
-        assert Line.events[-1] == ("start", bot().token)
+        await _until(lambda: Line.events[-1] == ("start", bot().token))
         if since == "before":
             assert len(Line.events) == 1, "Not even a restart."
-        assert await service.follow_config("slack") is True and service._transport_running("slack")
+        if still_offered:
+            assert await service.follow_config("slack") is True and service._transport_running("slack")
+        else:
+            await service.follow_config("slack")
+            await _until(lambda: Line.events[-1] == ("stop", bot().token) and not service._channels)
     finally:
         await service.stop()
 
 
-async def test_removing_the_keys_of_the_own_app_goes_on_as_before(offered, gate):
+async def test_removing_the_keys_of_the_own_app_goes_on_as_before(offered, either_way):
     await offered.own()
     await _account(offered)
     service = offered.single()
@@ -584,7 +713,7 @@ async def test_removing_the_keys_of_the_own_app_goes_on_as_before(offered, gate)
 
 async def test_a_company_without_the_provider_app_is_not_asked_for_more_when_it_saves(offered, monkeypatch):
     """Before the switch, before the start and for the answer: once each, as before this work."""
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", False)
+    offered.withdraw()
     await offered.own()
     read, reads = routes._get_channels_config, []
 
@@ -621,10 +750,10 @@ async def test_the_word_about_the_slack_app_is_asked_for_and_leaves_the_choice_a
     assert rows["slack"][0] == "stopped" and rows[changes.CHOICE][1] == "provider" and set(rows) == {"slack", changes.CHOICE}
 
 
-@pytest.mark.parametrize(("closed", "offered"), [("gate", SETTINGS), ("secret", {"HARTMESH_SIGN_IN_SERVICE_ID": "made-up"})], indirect=["offered"])
+@pytest.mark.parametrize(("closed", "offered"), [("pack", SETTINGS), ("secret", {"HARTMESH_SIGN_IN_SERVICE_ID": "made-up"})], indirect=["offered"])
 async def test_nothing_is_asked_about_an_app_that_is_not_offered(offered, monkeypatch, closed):
-    if closed == "gate":
-        monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", False)
+    if closed == "pack":
+        offered.withdraw()
     monkeypatch.setattr(service_status, "get_service_json", question := AsyncMock())
     assert offered.connections.provider_apps() == []
     assert await service_status.ask(offered.connections) is False
@@ -632,12 +761,13 @@ async def test_nothing_is_asked_about_an_app_that_is_not_offered(offered, monkey
 
 
 async def test_the_kept_keys_are_nobodys_to_read(offered):
-    """No answer of the product shows them, nor that they are there."""
+    """No answer of the product shows them. Only administrators learn that they are there."""
     service = await _in_use(offered)
     try:
         assert (await offered.block())["kept"] == KEPT
         for person in (_user, _non_admin_user):
             answer = await offered.env.client(person).get("/api/channels/providers")
-            assert answer.status_code == 200 and MARK not in answer.text and "kept" not in answer.text
+            assert answer.status_code == 200 and MARK not in answer.text
+            assert ('"kept":true' in answer.text) is (person is _user) and ("kept" in answer.text) is (person is _user)
     finally:
         await service.stop()

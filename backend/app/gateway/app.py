@@ -72,6 +72,7 @@ from app.gateway.routers import (
     shared,
     skill_mutations,
     skills,
+    slack_app,
     spaces,
     subagent_batches,
     subagents,
@@ -977,6 +978,7 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.warning("Upload staging file cleanup skipped", exc_info=True)
 
     # Initialize LangGraph runtime components (StreamBridge, RunManager, checkpointer, store)
+    from app.connections.chat_leaving import watch_leaving
     from app.connections.lifetime import connection_service_lifetime, watch_sign_in_service
     from app.gateway.chat_storage import chat_storage_lifecycle
     from app.gateway.gateway_observation import gateway_observation_lifetime
@@ -1014,6 +1016,10 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
         await initialize_storage_spaces(app, startup_config.storage_spaces, session_factory=get_session_factory())
 
+        from app.gateway.technical_screens import log_at_start
+
+        await log_at_start(startup_config)
+
         # Phase-2 trash tier (§8.3): one retention sweep at startup, beside
         # the lazy trigger on the trash listing — no daemon, no scheduler.
         # Runs after langgraph_runtime so app.state.project_document_repo is
@@ -1048,6 +1054,8 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # feature stores credentials.
         credentials_cipher = await _load_credentials_cipher(startup_config)
         app.state.credentials_cipher = credentials_cipher
+        # The tokens it leaves with are opened with this key.
+        watch_leaving(connection_service, lambda: channel_connections._get_runtime_config_store(Request({"type": "http", "app": app})))
 
         # Enqueue side of the scheduled-run notification outbox (issue #4254).
         # It only needs the durable table, so it is wired with the scheduler;
@@ -1764,6 +1772,7 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
 
     # User-facing IM channel connection API is mounted at /api/channels
     app.include_router(channel_connections.router)
+    app.include_router(slack_app.router)
 
     # Channels API is mounted at /api/channels
     app.include_router(channels.router)

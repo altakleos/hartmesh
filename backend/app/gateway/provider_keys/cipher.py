@@ -27,10 +27,8 @@ from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-WRAPPING_KEY_ENV = "HARTMESH_PROVIDER_KEYS_SECRET"
-PREVIOUS_WRAPPING_KEY_ENV = "HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS"
-# A secret short enough to type is short enough to guess; `openssl rand -base64 32` gives 44.
-WRAPPING_KEY_MIN_LENGTH = 32
+from deerflow.config.sign_in_service import PREVIOUS_WRAPPING_KEY_ENV, WRAPPING_KEY_ENV, WRAPPING_KEY_MIN_LENGTH
+
 _PREFIX = "fernet:v1:"
 
 

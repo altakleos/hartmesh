@@ -2,8 +2,8 @@
 
 ``account_work`` has one row for each account that something is left to do for.
 Turning off, turning on and deleting write it in their own transaction, so the
-answer can be given at once and the work goes on in the server: the loop here
-(``AccountWork``) in every Gateway process, one of them for each account. The
+caller is answered without waiting. A loop (``AccountWork``) in every Gateway
+process then does what is left, one process at a time for each account. The
 commands do the same work under the same row, and wait for it.
 
 Who works holds the row by a lease of the database's clock, a name made for

@@ -21,7 +21,7 @@ from deerflow.mcp.service_credentials import sign_in_service_refuses
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, destination_allowed, hosts_changed
 from deerflow.mcp.service_http import SIGN_IN_ANSWER_BYTES, ServiceTransportError, access_expiry, post_service_json
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
-from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
+from deerflow.persistence.service_connections.sql import CHAT_SIGN_IN, ServiceConnectionRepository, past_sign_ins
 from deerflow.utils.file_io import await_drained
 
 
@@ -194,7 +194,7 @@ def _start(service, service_id, scope, user, administrator, return_to, registrat
                 raise _stopped(service, entry, administrator)
         state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
         hashed = _hash(state)
-        session.execute(delete(ServiceSignInRow).where(ServiceSignInRow.user_id == user, ServiceSignInRow.expires_at < now - timedelta(days=1)))
+        session.execute(delete(ServiceSignInRow).where(ServiceSignInRow.user_id == user, past_sign_ins(now)))
         previous_rows = select(ServiceSignInRow.state_hash).where(ServiceSignInRow.user_id == user, ServiceSignInRow.consumed_at.is_(None)).order_by(ServiceSignInRow.created_at.desc(), ServiceSignInRow.state_hash.desc()).offset(9)
         session.execute(delete(ServiceSignInRow).where(ServiceSignInRow.state_hash.in_(previous_rows)))
         session.add(
@@ -257,6 +257,10 @@ class Exchange:
     origin: str
 
 
+class ChatReturn:
+    """The state is this person's, and belongs to a chat app that is being added (``chat_sign_in``)."""
+
+
 def _consume(service, hashed, user, administrator, params):
     if service.store.sessions is None:
         return _redirect("/workspace", "invalid")
@@ -265,6 +269,8 @@ def _consume(service, hashed, user, administrator, params):
         row = session.get(ServiceSignInRow, hashed, with_for_update=True)
         if row is None or row.user_id != user:
             return _redirect("/workspace", "invalid")
+        if row.service_id.startswith(CHAT_SIGN_IN):
+            return ChatReturn()
         location = _redirect(row.return_to, "1")
         if row.consumed_at is not None or row.outcome is not None:
             return location
@@ -386,13 +392,18 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
         repo.record_outcome(hashed, user, outcome=outcome, detail=detail, now=now, account=account)
 
 
-async def callback(service, *, user, administrator, parameters):
+async def callback(service, *, user, administrator, parameters, slack=None):
+    """The path to go on to. ``slack`` gives what a returning chat app needs, asked for only then."""
     if not parameters.get("state"):
         return _redirect("/workspace", "invalid")
     hashed = _hash(parameters["state"])
     result = await _write(_consume, service, hashed, user, administrator, parameters)
     if isinstance(result, str):
         return result
+    if isinstance(result, ChatReturn):
+        from app.connections import chat_sign_in
+
+        return await chat_sign_in.come_back(service, await slack(), hashed, user=user, administrator=administrator, parameters=parameters)
     entry = result.entry
     form = {"grant_type": "authorization_code", "code": parameters["code"], "redirect_uri": service.return_address, "code_verifier": result.verifier, **result.client.fields()}
     if entry.resource:

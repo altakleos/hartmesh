@@ -3133,7 +3133,7 @@ export function InputBox({
             ? "flex min-h-0 flex-col *:data-[slot='input-group']:min-h-0"
             : isWelcomeMode && "shrink-0",
           // Keep the editor, control row, padding and border inside the form.
-          newChatHeading && !earlyComposer && "min-h-32",
+          newChatHeading && !earlyComposer && "min-h-[min(8rem,128px)]",
           showNewChatNotice && "[@media(max-height:450px)]:min-h-28",
           !composerLocked && "cursor-text",
           polishingInput &&
@@ -3468,7 +3468,8 @@ export function InputBox({
         </PromptInputHeader>
         <div
           className={cn(
-            "relative min-h-16 w-full min-w-0 px-3 py-3",
+            // In pixels at most: large text must not crowd out the bar below.
+            "relative min-h-[min(4rem,64px)] w-full min-w-0 px-3 py-[min(0.75rem,12px)]",
             newChatHeading && !earlyComposer && "flex flex-col",
             showNewChatNotice &&
               "[@media(max-height:450px)]:min-h-12 [@media(max-height:450px)]:basis-16",
@@ -3548,14 +3549,19 @@ export function InputBox({
         </div>
         <PromptInputFooter
           className={cn(
-            "min-w-0 flex-nowrap gap-0.5 px-2 sm:gap-1",
-            newChatHeading && "shrink-0",
+            "@container/bar min-w-0 shrink-0 flex-wrap gap-[min(0.125rem,2px)] px-[min(0.5rem,8px)] pb-[min(0.75rem,12px)] sm:gap-1",
+            // Where a named setting leaves no room for "Attach", it goes to its
+            // icon; then the bar wraps. "Reasoning mode" is the longer name.
+            "@max-[19.5rem]/bar:[&:has([data-named])_[data-testid=add-attachments-button]]:gap-0! @max-[19.5rem]/bar:[&:has([data-named])_[data-testid=add-attachments-button]]:text-[0px]!",
+            "@max-[20.25rem]/bar:[&:has([data-named=thinking])_[data-testid=add-attachments-button]]:gap-0! @max-[20.25rem]/bar:[&:has([data-named=thinking])_[data-testid=add-attachments-button]]:text-[0px]!",
+            // Large text on a phone: 44px icons. The chosen setting keeps its word.
+            "@max-[16rem]/bar:[&_button:not([data-testid=composer-options])]:size-[44px]! @max-[16rem]/bar:[&_button:not([data-testid=composer-options])]:min-h-0! @max-[16rem]/bar:[&_button:not([data-testid=composer-options])]:min-w-0! @max-[16rem]/bar:[&_button:not([data-testid=composer-options])]:gap-0! @max-[16rem]/bar:[&_button:not([data-testid=composer-options])]:p-0! @max-[16rem]/bar:[&_button:not([data-testid=composer-options])]:text-[0px]!",
           )}
         >
           {earlyComposer ? (
             <div className="grow" />
           ) : (
-            <PromptInputTools className="flex min-w-0 flex-1 flex-nowrap gap-0.5 sm:gap-1">
+            <PromptInputTools className="flex min-w-0 grow flex-wrap gap-[min(0.125rem,2px)] sm:gap-1">
               {allowAttachments && (
                 <AddAttachmentsButton
                   triggerRef={attachButton}
@@ -3676,7 +3682,7 @@ export function InputBox({
               )}
             </PromptInputTools>
           )}
-          <PromptInputTools className="flex shrink-0 flex-nowrap justify-end gap-0.5 sm:gap-1">
+          <PromptInputTools className="ml-auto flex max-w-full flex-wrap justify-end gap-[min(0.125rem,2px)] sm:gap-1">
             {!earlyComposer && status === "streaming" && allowStop && (
               <Button
                 type="button"

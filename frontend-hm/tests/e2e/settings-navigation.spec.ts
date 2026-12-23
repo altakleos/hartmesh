@@ -290,7 +290,7 @@ test("a member sees current values and no administrator rows @phone", async ({
   await page.route("**/api/features", (route) =>
     route.fulfill({
       json: {
-        ui: { profile: "business" },
+        ui: { technical_screens: false },
         telegram: { enabled: false, bots: "unavailable", reason: "off" },
       },
     }),

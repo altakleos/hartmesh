@@ -1,4 +1,4 @@
-"""Ending somebody's work goes on in the server until it is confirmed, however often a process stops, on both databases."""
+"""The Gateways keep ending somebody's work until none of it is left, however often a process stops, on both databases."""
 
 import asyncio
 import json

@@ -138,7 +138,8 @@ test("has no mark when there is nothing to tell", () => {
 test("gates Spaces separately", () => {
   state.spaces = true;
   const view = show();
-  expect(screen.getByRole("link", { name: "Spaces" })).toBeDefined();
+  // It arrives with the server's answer: last, so that it moves no other.
+  expect(screen.getAllByRole("link").at(-1)?.textContent).toBe("Spaces");
   view.unmount();
   state.spaces = false;
   show();

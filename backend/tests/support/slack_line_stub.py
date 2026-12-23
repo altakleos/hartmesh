@@ -35,16 +35,16 @@ from support.sign_in_service_stub import _basic, refusal
 HOST = "sign-in.example.test"
 PUBLIC_IP = "8.8.8.8"  # What the name resolves to; the test routes it to loopback.
 PACE = 0.005
-TRIES = (0, 0, 60 * PACE, 300 * PACE)
+TRIES = (0, 0, 60, 300)  # Slack's seconds before each
 SERVICE_WAITS = 2.5
 
 
 @cache
-def _certificate() -> tuple[bytes, bytes]:
+def _certificate(host) -> tuple[bytes, bytes]:
     key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, HOST)])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host)])
     now = datetime.datetime.now(datetime.UTC)
-    names = x509.SubjectAlternativeName([x509.DNSName(HOST), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))])
+    names = x509.SubjectAlternativeName([x509.DNSName(host), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))])
     builder = x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(x509.random_serial_number())
     built = builder.not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=2)).add_extension(names, critical=False).sign(key, hashes.SHA256())
     pem = serialization.Encoding.PEM
@@ -52,7 +52,8 @@ def _certificate() -> tuple[bytes, bytes]:
 
 
 class LineStub:
-    def __init__(self, installations, folder):
+    def __init__(self, installations, folder, host=HOST):
+        self.host = host
         self.installations = installations  # ID -> secret
         self.folder = folder
         self.away = False  # The service is down: no address and no line.
@@ -71,8 +72,9 @@ class LineStub:
         self._lock = threading.Lock()
 
     async def __aenter__(self):
-        certificate, key = _certificate()
-        files = self.folder / "line-certificate.pem", self.folder / "line-key.pem"
+        certificate, key = _certificate(self.host)
+        files = self.folder / f"{self.host}.pem", self.folder / f"{self.host}-key.pem"
+        self.certificate = files[0]
         for path, content in zip(files, (certificate, key), strict=True):
             path.write_bytes(content)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -102,7 +104,7 @@ class LineStub:
         path = f"/line?ticket=ticket-{uuid4().hex}"
         with self._lock:
             self._good[path] = time.monotonic()
-        url = self.hands_out or f"wss://{HOST}{path}"
+        url = self.hands_out or f"wss://{self.host}{path}"
         self.given.append(url)
         return Reply(200, {"ok": True, "url": url})
 
@@ -171,10 +173,10 @@ class LineStub:
         except (TimeoutError, ConnectionClosed):
             return False
 
-    async def slack_sends(self, payload) -> int | None:
+    async def slack_sends(self, payload, pace=PACE) -> int | None:
         """The number of the try that was answered, or None if Slack gave up."""
         for number, pause in enumerate(TRIES, 1):
-            await asyncio.sleep(pause)
+            await asyncio.sleep(pause * pace)
             if await self.deliver(payload):
                 return number
         return None

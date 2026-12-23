@@ -18,11 +18,16 @@ afterEach(() => {
   rs.unstubAllGlobals();
 });
 
-test("defaults token usage to header total plus per-turn breakdown", () => {
-  expect(DEFAULT_LOCAL_SETTINGS.tokenUsage).toEqual({
-    headerTotal: true,
-    inlineMode: "per_turn",
+test.each([
+  [{}, "per_turn"],
+  [{ headerTotal: true, inlineMode: "step_debug" }, "per_turn"],
+  [{ headerTotal: true, inlineMode: "per_turn" }, "per_turn"],
+  [{ headerTotal: true, inlineMode: "off" }, "off"],
+])("reads stored token counts %j as %s", (tokenUsage, inlineMode) => {
+  rs.stubGlobal("window", {
+    localStorage: { getItem: () => JSON.stringify({ tokenUsage }) },
   });
+  expect(getLocalSettings().tokenUsage).toEqual({ inlineMode });
 });
 
 test("keeps the Telegram offer's dismissal and defaults settings saved before it", () => {

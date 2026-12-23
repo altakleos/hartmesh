@@ -1,4 +1,5 @@
 import { isOn } from "@/core/channels/provider-state";
+import type { ChannelProvider } from "@/core/channels/types";
 
 import type { Group } from "../settings/use-settings-channels";
 export function accountCount(n: number, zh: boolean) {
@@ -50,11 +51,32 @@ export function accountSummary(
     ? `保留 ${kept} 个账号`
     : `${kept} account${kept === 1 ? "" : "s"} kept`;
 }
+/** The page of the provider's app, in place of the steps for a company's own. */
+export function offersSimplerWay(p: ChannelProvider, own: boolean) {
+  return !p.configured && !!p.shared_app && !(own && p.shared_app.own_offered);
+}
+/** The page of the provider's app in use, and not the steps for one's own. */
+export function usesProviders(p: ChannelProvider, own: boolean) {
+  return (
+    p.configured &&
+    p.shared_app?.in_use === "provider" &&
+    !(own && p.shared_app.own_offered)
+  );
+}
+/** It was taken out at the chat service; while it is offered, a button adds it. */
+export function addsAgain(p: ChannelProvider, own: boolean) {
+  return (
+    usesProviders(p, own) &&
+    !!p.shared_app?.removed &&
+    p.shared_app.state !== "ended"
+  );
+}
 export function channelHeading(
   path: string,
   groups: Map<string, Group>,
   zh: boolean,
   admin: boolean,
+  product: string,
 ) {
   const [first, second] = path.split("/");
   if (first === "company") {
@@ -64,7 +86,16 @@ export function channelHeading(
     if (app) {
       const name = app.display_name;
       if (page === "ready") return name;
-      if (app.configured)
+      const own = page === "own";
+      if (
+        offersSimplerWay(app, own) ||
+        (addsAgain(app, own) && app.shared_app?.state === "open")
+      )
+        return zh
+          ? `将 ${product} 添加到 ${name}`
+          : `Add ${product} to ${name}`;
+      if (usesProviders(app, own)) return name;
+      if (app.configured && app.shared_app?.in_use !== "provider")
         return zh ? `更改 ${name} 的密钥` : `Change the ${name} keys`;
       return zh ? `设置 ${name}` : `Set up ${name}`;
     }

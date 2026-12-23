@@ -1304,7 +1304,6 @@ export function createZhCN(product: string): Translations {
 
     // Welcome
     welcome: {
-      description: `欢迎使用 ${product}。通过内置和自定义的 Skills，\n${product} 可以帮你搜索网络、分析数据，还能为你生成幻灯片、\n图片、视频、播客及网页等，几乎可以做任何事情。`,
       createYourOwnSkill: "创建你自己的 Agent SKill",
       createYourOwnSkillDescription: `创建你的 Agent Skill 来释放 ${product} 的潜力。通过自定义技能，${product}\n可以帮你搜索网络、分析数据，还能为你生成幻灯片、\n网页等作品，几乎可以做任何事情。`,
     },
@@ -2309,7 +2308,8 @@ export function createZhCN(product: string): Translations {
       gatewayUnavailableRetrying: "正在后台重试…",
       connectionUnreachable: `${product} 无法连接到服务器。你现在执行的操作可能无法保存或发送。正在重试…`,
       connectionRestored: "已重新连接。",
-      modelLoadFailed:
+      modelLoadFailed: "模型列表加载失败，模型选择可能暂时不可用。",
+      modelLoadFailedWithCounts:
         "模型列表加载失败，模型选择和 Token 用量信息可能暂时不可用。",
       modelLoadRetry: "重试",
       modelLoadRetrying: "正在重试…",
@@ -2438,14 +2438,13 @@ export function createZhCN(product: string): Translations {
       device: "选择文件或拍照",
       speak: "说出你的消息",
       options: "此消息的选项",
-      optionsShort: "选项",
       modelAnswersOneWay: (model) =>
-        `${model} 只有一种回答方式。若需要更审慎或更详尽的回答，请选择另一个模型。`,
-      care: "回答的详尽程度",
+        `使用 ${model} 时无法选择思考时间。如需选择，请换用其他模型。`,
+      care: "思考多久",
       quick: "快速",
       quickHelp: "立即回答，适合简单问题，但可能遗漏复杂问题中的细节。",
-      careful: "仔细",
-      carefulHelp: "想清楚再回答，需要更多时间。",
+      normal: "标准",
+      normalHelp: "想清楚再回答。",
       thorough: "深入",
       thoroughHelp:
         "制定可见的计划并分工处理。最耗时，适合需要多个步骤的大任务。",
@@ -2470,7 +2469,7 @@ export function createZhCN(product: string): Translations {
       longDetail: "如果要换一个话题，新对话可以更好地回答。",
       model: "模型",
       failed: "你的消息已保留在这里。请重试。",
-      answering: (setting) => `此消息的选项。回答方式：${setting}`,
+      answering: (setting) => `此消息的选项。思考时间：${setting}`,
       attachFor: (name) => `为 ${name} 添加文件`,
       limits: (count, single, total) =>
         `最多 ${count} 个文件，单个不超过 ${single}，合计不超过 ${total}`,
@@ -2782,37 +2781,12 @@ export function createZhCN(product: string): Translations {
 
     // Token Usage
     tokenUsage: {
-      title: "Token 用量",
       label: "Tokens",
       input: "输入",
       output: "输出",
       total: "总计",
-      view: "显示方式",
-      unavailable:
-        "暂无 Token 用量。只有模型成功返回且供应商提供 usage_metadata 时才会显示。",
       unavailableShort: "未返回用量",
       collecting: "统计中",
-      note: "顶部总量优先使用后端持久化的线程用量；当当前回复仍在流式返回时，还会叠加可见的进行中用量。每轮和调试用量只来自当前可见消息，可能与平台账单页不完全一致。",
-      presets: {
-        off: "关闭",
-        summary: "总览",
-        perTurn: "每轮",
-        debug: "调试",
-      },
-      presetDescriptions: {
-        off: "隐藏顶部和会话内的 token 展示。",
-        summary: "只在顶部显示当前对话累计 token。",
-        perTurn: "显示顶部累计，并为每轮 assistant 回复显示一条汇总 token。",
-        debug: "显示顶部累计，并展示按步骤归类的 token 调试信息。",
-      },
-      finalAnswer: "最终回复",
-      stepTotal: "步骤总计",
-      sharedAttribution: "该 token 由此步骤中的多个动作共同消耗",
-      subagent: (description: string) => `子任务：${description}`,
-      startTodo: (content: string) => `开始 To-do：${content}`,
-      completeTodo: (content: string) => `完成 To-do：${content}`,
-      updateTodo: (content: string) => `更新 To-do：${content}`,
-      removeTodo: (content: string) => `移除 To-do：${content}`,
     },
 
     contextUsage: {
@@ -2841,7 +2815,6 @@ export function createZhCN(product: string): Translations {
         account: "账号",
         appearance: "外观",
         channels: "渠道",
-        integrations: "集成",
         memory: "记忆",
         tools: "工具",
         subagents: "子智能体",
@@ -2876,6 +2849,9 @@ export function createZhCN(product: string): Translations {
         versionAndSupport: "版本与支持",
         advanced: "适合进阶使用",
         seats: (n: number, m: number) => `已使用 ${n} 个席位，共 ${m} 个`,
+        notSwitchedOn: (provider) =>
+          `此页面未对你的公司开启。请联系${provider ? ` ${provider}` : "你的服务提供方"}。`,
+        notAvailable: "你无法使用此页面。请联系管理员。",
       },
       customAgents: {
         body: "自定义智能体是一组保存好的指令、模型和工具，供你自己的对话使用。它没有自己的文件或记忆，只有你能使用。大多数人只需要 Synth。",
@@ -2977,8 +2953,10 @@ export function createZhCN(product: string): Translations {
         dark: "深色",
         languageTitle: "语言",
         browserHint: "浅色或深色外观和语言设置都保存在此浏览器中。",
+        tokenCounts: "在回答下方显示 Token 用量",
       },
       about: {
+        technicalScreens: "技术界面已开启。",
         askAdministrator: "如果有问题或缺少内容，请询问管理员。",
         providedBy: (provider) => `由 ${provider} 为您的公司提供。`,
         support: "服务和支持",
@@ -3285,6 +3263,10 @@ export function createZhCN(product: string): Translations {
       noAccess: [
         `你没有使用 ${product} 的权限。`,
         "请联系你所在公司的管理员。",
+      ],
+      wrongAccount: [
+        `此账号没有使用 ${product} 的权限。`,
+        "请再次点击按钮并选择你的工作账号。如果已经选择了工作账号，请联系你所在公司的管理员。",
       ],
       noSeats: [
         "你所在公司的席位已满，",

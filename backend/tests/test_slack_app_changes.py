@@ -20,7 +20,7 @@ from app.channels.slack_app import SlackApp, running_block
 from app.connections.authority import lock_company_administrator
 from deerflow.persistence.channel_app_tokens import ChannelAppTokenRow
 from deerflow.persistence.channel_connections import sql as connections_sql
-from deerflow.persistence.channel_connections.model import ChannelCredentialRow
+from deerflow.persistence.channel_connections.model import ChannelConnectionRow, ChannelCredentialRow
 from deerflow.persistence.channel_runtime_configs.model import ChannelRuntimeConfigRow
 from deerflow.persistence.channel_runtime_configs.switches import hold_app
 from deerflow.persistence.user.access import RoleLimitRow
@@ -65,7 +65,7 @@ def test_it_takes_over_from_the_companys_own_app_and_keeps_its_keys_accounts_and
     assert changes.add(company.store, bot(), "dora").outcome == "added"
     app = _app(company)
     assert (app.origin, app.team_id, app.kept, app.works) == ("provider", "T1", True, True)
-    assert (company.block["kept"], company.block["allowed_users"]) == (KEPT, ["U1"])
+    assert (company.block["kept"], company.block["allowed_users"]) == (KEPT | {"team_id": "T1"}, ["U1"])
     assert "app_token" not in company.block
     assert company.version == before + 1
     assert (company.accounts, company.switched_on) == ({"ana", "ben"}, (False, "dan"))
@@ -168,7 +168,7 @@ def test_use_changes_the_app_and_ends_the_accounts_and_codes_of_the_other_worksp
     company.code("ana", "one")
     company.code("ben", "two", provider="discord")
     changes.use_held(company.store, held, "dora")
-    assert (_app(company).team_id, company.block["bot_token"], company.block["kept"]) == ("T2", bot("T2").token, KEPT)
+    assert (_app(company).team_id, company.block["bot_token"], company.block["kept"]) == ("T2", bot("T2").token, KEPT | {"team_id": "T2"})
     assert company.accounts == {"ben", "on-discord"} and company.codes == {"ben"} and company.tokens == []
     assert company.choice == ("provider", "dora")
     with company.sessions() as session:
@@ -248,10 +248,121 @@ def test_switching_back_brings_the_old_block_and_lets_the_provider_app_leave(com
     before = company.block
     changes.add(company.store, bot(), "dora")
     changes.use_own(company.store, "dan")
-    assert company.block == before and company.accounts == {"ana"}
+    assert running_block({}, company.block) == before and company.accounts == {"ana"}
     assert company.tokens == [("leaving", "T1", bot().token)] and company.choice == ("own", "dan")
     with company.refused("app-changed"):
         changes.use_own(company.store, "dan")
+
+
+def _moved_to_t2(company):
+    held = changes.add(company.store, bot("T2"), "dora").held_id
+    changes.use_held(company.store, held, "dora")
+
+
+def _told_to_stay(company):
+    with company.sessions() as session:
+        return changes.back_keeps_accounts(session, _app(company))
+
+
+def _stay(company):
+    """What the pages are told, and whom going back really leaves connected."""
+    told = _told_to_stay(company)
+    before = company.accounts
+    changes.use_own(company.store, "dora")
+    assert told is (company.accounts == before), "What is told is what happens."
+    return company.accounts
+
+
+def test_going_back_ends_the_accounts_of_a_workspace_the_old_app_is_not_in(company):
+    _own_in_use(company, "ana")
+    changes.add(company.store, bot(), "dora")
+    _moved_to_t2(company)
+    assert company.accounts == set() and _told_to_stay(company), "There is nobody to lose."
+    company.account("ben", "T2")
+    company.account("on-discord", "guild", provider="discord")
+    company.code("ana", "one")
+    assert _stay(company) == {"on-discord"} and company.codes == set()
+    with company.sessions() as session:
+        assert {row.id for row in session.scalars(sa.select(ChannelConnectionRow))} == {"ana", "ben", "on-discord"}, "They are stored."
+
+
+def test_going_back_in_the_same_workspace_keeps_everybody_who_came_since(company):
+    _own_in_use(company, "ana")
+    changes.add(company.store, bot(), "dora")
+    company.account("ben")
+    assert _stay(company) == {"ana", "ben"}
+
+
+def test_going_back_again_and_again_keeps_everybody(company):
+    """Nobody connects anew in between, so the keys remember their workspace."""
+    _own_in_use(company, "ana")
+    for number in range(1, 4):
+        changes.add(company.store, bot(number=number), "dora")
+        assert company.block["kept"] == KEPT | {"team_id": "T1"}
+        assert _stay(company) == {"ana"}
+
+
+@pytest.mark.parametrize("back_before", [False, True])
+def test_new_keys_may_be_of_another_workspace_until_somebody_connects(company, back_before):
+    _own_in_use(company, "ana")
+    if back_before:
+        changes.add(company.store, bot(), "dora")
+        changes.use_own(company.store, "dora")
+    # As the form saves them: over everything that is stored.
+    company.store.set_provider_config("slack", company.block | {"bot_token": "xoxb-new-made-up-token", "app_token": "xapp-new-made-up-token"})
+    changes.add(company.store, bot(), "dora")
+    assert "team_id" not in company.block["kept"] and _stay(company) == set()
+    company.account("ben", "T2")
+    held = changes.add(company.store, bot(), "dora").held_id
+    changes.use_held(company.store, held, "dora")
+    assert company.block["kept"]["team_id"] == "T2"
+
+
+@pytest.mark.parametrize(("configured", "known"), [({}, {"team_id": "T1"}), ({"bot_token": "xoxb-of-the-file"}, {})])
+def test_keys_saved_once_may_have_replaced_those_of_the_file(company, configured, known):
+    company.account("ana")
+    company.store.set_provider_config("slack", dict(OWN))
+    changes.add(company.store, bot(), "dora", configured=configured)
+    assert company.block["kept"] == KEPT | known
+
+
+def test_removed_keys_are_forgotten_with_their_workspace(company):
+    _own_in_use(company, "ana")
+    changes.add(company.store, bot(), "dora")
+    changes.use_own(company.store, "dora")
+    company.store.set_provider_disconnected("slack")
+    company.store.set_provider_config("slack", dict(OWN))
+    changes.add(company.store, bot(), "dora")
+    assert company.block["kept"] == KEPT
+
+
+def test_an_old_app_nobody_had_connected_with_may_be_anywhere(company):
+    _own_in_use(company)
+    changes.add(company.store, bot(), "dora")
+    assert company.block["kept"] == KEPT
+    company.account("ana")
+    assert _stay(company) == set()
+
+
+def test_accounts_from_the_time_of_the_provider_app_say_nothing_of_the_own_one(company):
+    """Keys of an app in some other workspace were saved, and nobody connected with it."""
+    changes.add(company.store, bot(), "dora")
+    company.account("ana")
+    changes.save_own(company.store, dict(OWN), "dora")
+    changes.add(company.store, bot(), "dora")
+    assert company.block["kept"] == KEPT and company.accounts == {"ana"}
+    assert _stay(company) == set()
+
+
+def test_the_newest_account_tells_where_the_own_app_is(company):
+    """The keys may have been replaced by those of another workspace's app before."""
+    _own_in_use(company, "ana")
+    company.account("ben", "T2")
+    held = changes.add(company.store, bot("T3"), "dora").held_id
+    changes.use_held(company.store, held, "dora")
+    assert company.block["kept"] == KEPT | {"team_id": "T2"}
+    changes.add(company.store, bot("T2"), "dora")
+    assert company.block["kept"] == KEPT | {"team_id": "T2"}, "It goes on from one workspace to the next."
 
 
 def test_without_the_old_keys_there_is_no_way_back(company):
@@ -273,6 +384,37 @@ def test_saving_own_keys_takes_over_from_the_provider_app(company):
     changes.save_own(company.store, new, "dan")
     assert company.block == new and company.accounts == {"ana"}
     assert company.tokens == [("leaving", "T1", bot().token)] and company.choice == ("own", "dan")
+
+
+@pytest.mark.parametrize("before", ["own", "own, back from the provider's", "provider", "file"])
+@pytest.mark.parametrize("same", [True, False], ids=["same keys", "new keys"])
+def test_the_same_own_keys_saved_again_keep_their_workspace(company, before, same):
+    configured = OWN if before == "file" else {}
+    if before == "file":
+        company.account("ana")
+    else:
+        _own_in_use(company, "ana")
+    if before in ("own, back from the provider's", "provider"):
+        changes.add(company.store, bot(), "dora")
+    if before == "own, back from the provider's":
+        changes.use_own(company.store, "dora")
+    new = dict(OWN) if same else OWN | {"bot_token": OWN["bot_token"] + "-new"}
+    for _ in range(2):  # As the form saves them: without what is noted beside the keys.
+        changes.save_own(company.store, dict(new), "dora", configured=configured)
+    assert running_block({}, company.block) == new, "Nothing restarts for the note."
+    changes.add(company.store, bot(number=2), "dora", configured=configured)
+    assert company.block["kept"].get("team_id") == ("T1" if same else None)
+    assert _stay(company) == ({"ana"} if same else set())
+
+
+def test_accounts_of_the_provider_app_do_not_tell_where_the_kept_keys_belong(company):
+    """The kept keys were never used, so saving them again teaches nothing."""
+    _own_in_use(company)
+    changes.add(company.store, bot(), "dora")
+    company.account("ana")
+    changes.save_own(company.store, dict(OWN), "dora")
+    changes.add(company.store, bot(), "dora")
+    assert company.block["kept"] == KEPT
 
 
 @pytest.mark.parametrize("stored", [None, OWN, "disconnected"])

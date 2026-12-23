@@ -143,27 +143,27 @@ for (const width of [360, 1280]) {
         name: "Options for this message",
       });
       const quick = dialog.getByRole("radio", { name: /^Quick/ });
-      const careful = dialog.getByRole("radio", { name: /^Careful/ });
+      const normal = dialog.getByRole("radio", { name: /^Normal/ });
       const thorough = dialog.getByRole("radio", { name: /^Thorough/ });
-      await expect(careful).toBeChecked();
+      await expect(normal).toBeChecked();
       await quick.check();
       await quick.press("Tab");
       await page.keyboard.press("Shift+Tab");
       await expectKeyboardFocus(quick);
       await quick.press("ArrowRight");
-      await expect(careful).toBeChecked();
-      await expectKeyboardFocus(careful);
-      await careful.press("ArrowRight");
+      await expect(normal).toBeChecked();
+      await expectKeyboardFocus(normal);
+      await normal.press("ArrowRight");
       await expect(thorough).toBeChecked();
       await expectKeyboardFocus(thorough);
       await thorough.press("Space");
-      for (const choice of [quick, careful, thorough]) {
+      for (const choice of [quick, normal, thorough]) {
         const row = choice.locator("..");
         await pressChoiceAtCorners(
           page,
           choice,
           row,
-          choice === quick ? careful : quick,
+          choice === quick ? normal : quick,
         );
         await expectMark(choice, 20);
       }

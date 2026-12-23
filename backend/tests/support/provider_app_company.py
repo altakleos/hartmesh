@@ -1,8 +1,8 @@
 """An installation that signs in with the provider's app: a real database, and every other side on loopback.
 
-``company`` opens the provider's app, which no release does yet, and builds the
-installation: its sign-in service, the vendor with its own sign-in, and the
-service whose tools are called. People: dora administers, ana and ben do not.
+``company`` builds the installation: its sign-in service, the vendor with its
+own sign-in, and the service whose tools are called. People: dora administers,
+ana and ben do not.
 """
 
 import asyncio
@@ -22,7 +22,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.connections import accounts, sign_in
 from app.connections.cipher import connections_cipher
-from deerflow.mcp import personal_network, service_catalog, service_connections, service_credentials
+from deerflow.mcp import personal_network, service_connections, service_credentials
 from deerflow.mcp.service_host_binding import client_hosts
 from deerflow.persistence.postgres_schema import dsn_with_search_path
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
@@ -189,16 +189,15 @@ def open_database(url):
 @pytest.fixture
 def company(database, tmp_path, monkeypatch):
     """``company(slug)`` gives an installation where nobody set anything up; ``own`` adds the company's own app."""
-    monkeypatch.setattr(service_catalog, "PROVIDER_APPS_READY", True)
     monkeypatch.setattr(service_credentials, "_told", set())
     monkeypatch.setattr(service_credentials, "_refused_at", set())
     previous = service_connections.get_connection_store()
     sessions = sessionmaker(database, expire_on_commit=False)
     stubs, routes, transport = [], [], personal_network.httpx.AsyncHTTPTransport
 
-    def make(slug="fern-mail", *, own=False, settings=SETTINGS, **pack_options):
+    def make(slug="fern-mail", *, own=False, settings=SETTINGS, verification=False, **pack_options):
         pack = write_pack(tmp_path / "pack", **({"shared": SHARED, "address": ADDRESS} | pack_options))
-        service = build(pack, sessions, settings=settings)
+        service = build(pack, sessions, settings=settings, verification=verification)
         entry = service.catalog.entry(slug)
         vendor = ServiceEndpointStub(slug, entry=entry)
         vendor.origin = f"https://{entry.client_key}.example.test"

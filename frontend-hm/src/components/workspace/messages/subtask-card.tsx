@@ -20,8 +20,9 @@ import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Button } from "@/components/ui/button";
 import { ShineBorder } from "@/components/ui/shine-border";
 import { useI18n } from "@/core/i18n/hooks";
-import { hasToolCalls } from "@/core/messages/utils";
+import { hasToolCalls, withoutInlineReasoning } from "@/core/messages/utils";
 import { useModels } from "@/core/models/hooks";
+import { useTokenCounts } from "@/core/models/token-counts";
 import {
   streamdownPluginsWithoutRawHtml,
   streamdownWordAnimation,
@@ -86,13 +87,14 @@ export function SubtaskCard({
     : live && (eventRunId || isLoading)
       ? computeNextSubtask(live, stored, { stepSource: "history" }).next
       : stored;
-  const { models, tokenUsageEnabled } = useModels();
+  const { models } = useModels();
+  const showsTokens = useTokenCounts() !== "off";
   const updateSubtask = useUpdateSubtask();
   const modelLabel = resolveSubtaskModelLabel(task.modelName, models);
-  const tokenLabel = tokenUsageEnabled
+  const tokenLabel = showsTokens
     ? formatSubtaskTokenUsage(task.usage)
     : undefined;
-  const runtimeUsageLabel = tokenUsageEnabled
+  const runtimeUsageLabel = showsTokens
     ? tokenLabel
       ? `${tokenLabel} ${t.tokenUsage.label}`
       : task.status === "in_progress"
@@ -106,7 +108,9 @@ export function SubtaskCard({
   // (AI text) interleaved with the tools it ran (by name). See stepsForDisplay
   // for what is kept/dropped.
   const interrupted = task.stopReason === "model_stream_interrupted";
-  const result = interrupted ? interruptedResultText(task.result) : task.result;
+  const result = withoutInlineReasoning(
+    interrupted ? interruptedResultText(task.result) : (task.result ?? ""),
+  );
   const displaySteps = stepsForDisplay(
     task.steps,
     task.status,

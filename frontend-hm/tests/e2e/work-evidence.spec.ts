@@ -23,7 +23,7 @@ for (const surface of ["Work", "Attention"] as const) {
     await page.route("**/api/v1/auth/me", (route) =>
       route.fulfill({ json: { ...state.user, permissions: ["agents:read"] } }),
     );
-    state.feature.ui = { profile: "business" };
+    state.feature.ui = { technical_screens: false };
     // A source in the assignment's own folder, and one in Shared.
     const inHome = surface === "Work";
     const space = inHome ? HOME_ID : "f".repeat(32);

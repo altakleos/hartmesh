@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
+import time
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from sqlalchemy import create_engine, delete, event, func, inspect, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -19,14 +20,14 @@ from sqlalchemy.orm import sessionmaker
 
 from app.connections.authority import lock_company_administrator
 from app.connections.cipher import connections_cipher
-from app.connections.sign_in_service import SignInServiceSettings, sign_in_service_report
+from app.connections.sign_in_service import sign_in_service_report
 from app.connections.store import ConnectionRefusal, ConnectionStore, unavailable
 from app.gateway.provider_keys.cipher import WrappingKeyInvalid
 from deerflow.config.channel_catalog import SHARED, installed, load_channels
 from deerflow.config.extensions_config import ExtensionsConfig, read_raw_extensions_config
 from deerflow.config.model_provider_catalog import load_providers
 from deerflow.config.search_catalog import load_searches
-from deerflow.mcp import service_catalog
+from deerflow.config.sign_in_service import SignInServiceSettings, missing_for_chat_app, return_address
 from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog
 from deerflow.mcp.service_connections import app_reason, private_reason
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, hosts_changed
@@ -35,7 +36,7 @@ from deerflow.mcp.theme_pack import load_themes
 from deerflow.persistence.agents.sql import get_sync_sessionmaker
 from deerflow.persistence.json_compat import dumps_json_safe
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow
-from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
+from deerflow.persistence.service_connections.sql import REMOVED_CLIENT_SECONDS, ServiceConnectionRepository
 from deerflow.persistence.user.model import UserPreferenceRow
 from deerflow.utils.time import coerce_iso
 
@@ -45,29 +46,6 @@ _BLOCKED_SETUP = frozenset({"needed", "unreadable", "service-moved", "refused", 
 
 def _iso(value):
     return coerce_iso(value) if value is not None else None
-
-
-def _return_address(base):
-    if not isinstance(base, str):
-        return None
-    try:
-        parts = urlsplit(base)
-        host = parts.hostname or ""
-    except ValueError:
-        return None
-    if (
-        parts.scheme != "https"
-        or parts.netloc.lower() != host
-        or parts.path not in ("", "/")
-        or parts.query
-        or parts.fragment
-        or len(host) > 253
-        or "." not in host
-        or not re.search("[a-z]", host)
-        or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) for part in host.split("."))
-    ):
-        return None
-    return f"https://{host}/api/connections/callback"
 
 
 def _raw_extensions():
@@ -125,17 +103,20 @@ class ConnectionService:
         fallback_apps=frozenset(),
         model_verification=False,
         sign_in_settings=SignInServiceSettings(),
+        chat_app_missing=(),
         provider_name=None,
     ):
         self.started = False  # ``startup`` runs after the migrations.
         self.sign_in_settings = sign_in_settings
         self.tasks = []  # What runs until the Gateway ends.
+        self.chat_app_added = asyncio.Event()  # Wakes ``chat_leaving``.
         self.tenant_path = tenant_path
         self.catalog = store.catalog
         self.themes = load_themes(self.catalog.report.source)
         self.fallback_apps = fallback_apps
         self.channel_verification = channel_verification
-        self.channels = installed(str(self.catalog.report.source) if self.catalog.report.source else None, channel_verification)
+        self.chat_app_missing = chat_app_missing
+        self.channels = installed(str(self.catalog.report.source) if self.catalog.report.source else None, channel_verification, chat_app_missing)
         self.model_providers = load_providers(self.catalog.report.source, model_verification)
         self.searches = load_searches(self.catalog.report.source, model_verification)
         self.store = store
@@ -164,7 +145,7 @@ class ConnectionService:
 
     def provider_apps(self) -> list[str]:
         """Every provider's app that the sign-in service is asked about, of services and of chat apps."""
-        return sorted({name for name in self.channels.shared if self.store.offers_chat_app(self.channels, name)}.union(self.store.provider_apps()))
+        return sorted({name for name in self.channels.shared if self.channels.shared_offered(name)}.union(self.store.provider_apps()))
 
     def close(self):
         if self._owned_engine is not None:
@@ -184,9 +165,8 @@ class ConnectionService:
             clients={row.client_key: row for row in session.scalars(select(ConnectionClientRow))},
             app_states={key: self.store.provider_app_state(session, entries[0]) for key, entries in self._siblings.items()},
             private_accounts=self._private_accounts(session, counted=administrator),
+            provider_used=set(session.scalars(select(ServiceConnectionRow.service_id).where(ServiceConnectionRow.client_origin != "own").distinct())),
         )
-        if service_catalog.PROVIDER_APPS_READY:
-            result.provider_used = set(session.scalars(select(ServiceConnectionRow.service_id).where(ServiceConnectionRow.client_origin != "own").distinct()))
         for key, entries in self._siblings.items():
             own = result.clients.get(key)
             result.in_use[key] = self.store.app_for_sign_in(session, entries[0], own)
@@ -307,7 +287,25 @@ class ConnectionService:
         elif lost := self._app_reason(service, row.client_origin, snap) or private_reason(row, snap.private_accounts.get(service.client_key, {}).get("allowed")):
             # Worked out here and never stored, so that nothing needs a repair when it can be used again.
             state, reason = lost, "client-replaced" if lost == "needs-reconnect" else lost
+        elif state == "connected" and self._other_app(row, service, snap).get("app_removed") and row.access_expires_at <= time.time():
+            # The next use would store the same.
+            state, reason = "needs-reconnect", "client-replaced"
         return state, reason
+
+    @staticmethod
+    def _other_app(row, service, snap):
+        """Whether signing in again moves the connection to another app: the one in use, where the provider's is there
+        too, or whatever came after its own one, which is gone. Then it stops within the hour, except that a removal
+        by the operator, or without the provider's app, cuts nothing short."""
+        if row.method != "sign-in" or service is None or service.client != "provided":
+            return {}
+        key = service.client_key
+        client = snap.clients.get(key)
+        gone = row.client_origin == "own" and (client is None or client.client_id != row.client_id)
+        # The end was set by the process that removed the app, whose clock may be a minute ahead of this one's.
+        if gone and row.access_expires_at is not None and row.access_expires_at <= time.time() + REMOVED_CLIENT_SECONDS + 60:
+            return {"other_app": True, "app_removed": True}
+        return {"other_app": True} if snap.app_states.get(key) and row.client_origin != snap.in_use[key] else {}
 
     def _app_reason(self, service, origin, snap):
         key = service.client_key
@@ -354,10 +352,8 @@ class ConnectionService:
             return {"state": state} if state not in {"switched-off", "no-longer-offered"} else None
         entry = self._entry_of(row)
         service = self._offered.get(row.service_id)
-        # Only where the provider's app is there: signing in again moves the connection to the app in use.
-        other_app = bool(row.method == "sign-in" and service and snap.app_states.get(service.client_key) and row.client_origin != snap.in_use[service.client_key])
         return {
-            **({"other_app": True} if other_app else {}),
+            **self._other_app(row, service, snap),
             "state": state,
             "state_reason": reason,
             "state_since": _iso(row.state_since),
@@ -438,7 +434,8 @@ class ConnectionService:
             can_sign_in = self._setup_state(entry, snap) not in _BLOCKED_SETUP and self._sign_in_state(entry, snap) in (None, "open")
             for row in rows:
                 state, reason = self._state(row, snap)
-                if state == "needs-reconnect" and (administrator or (reason != "secret-unreadable" and can_sign_in)):
+                stops = state == "connected" and self._other_app(row, entry, snap).get("app_removed")
+                if (state == "needs-reconnect" or stops) and (administrator or (reason != "secret-unreadable" and can_sign_in)):
                     faulty.add(identifier)
         if administrator:
             for identifier, entry in self._offered.items():
@@ -493,7 +490,12 @@ class ConnectionService:
             with self.store.transaction() as session:
                 words = {row.app: (row.state, _iso(row.state_at)) for row in session.scalars(select(ProviderAppRow).where(ProviderAppRow.state_at.is_not(None)))}
                 in_use = {app: self.store.app_for_sign_in(session, self._siblings[app][0], session.get(ConnectionClientRow, app)) for app in apps}
-        report = sign_in_service_report(catalogue, self.sign_in_settings, words, in_use, channels=self._channels_of(catalogue))
+        slack = {}
+        if self.store.sessions is not None:
+            from app.channels.slack_app_state import operator_facts
+
+            slack = operator_facts(self.store.sessions)
+        report = sign_in_service_report(catalogue, self.sign_in_settings, words, in_use, channels=self._channels_of(catalogue), slack=slack)
         return {"sign_in_service": report} if report else {}
 
     def _status(self, snap):
@@ -669,7 +671,7 @@ class ConnectionService:
                     row.issued_hosts = hosts
             # Whoever saves the company's own app wants it used, also after a switch to the provider's.
             switched = self.store.app_for_sign_in(session, entries[0], None if created else row) == "provider"
-            if service_catalog.PROVIDER_APPS_READY and (chosen := repo.provider_app(client_key)) and chosen.in_use == "provider":
+            if (chosen := repo.provider_app(client_key)) and chosen.in_use == "provider":
                 repo.choose_app(client_key, "own", actor, now)
             if operator:
                 return {"client_key": client_key, "services": [e.id for e in entries], "client_id": client_id, "verdict": verdict, "connections": affected, **({"in_use": "own"} if switched else {})}
@@ -753,7 +755,7 @@ class ConnectionService:
 
     def _channels_of(self, catalogue):
         """The chat apps of the installed pack, or of a candidate."""
-        return self.channels if catalogue is self.catalog else load_channels(catalogue.report.source, self.channel_verification)
+        return self.channels if catalogue is self.catalog else load_channels(catalogue.report.source, self.channel_verification, self.chat_app_missing)
 
     def channel_report(self, catalogue):
         from deerflow.persistence.channel_connections import ChannelConnectionRow
@@ -947,7 +949,7 @@ def build_service(config, *, environ=None, sessions=None, catalog=None, read_ext
     return ConnectionService(
         ConnectionStore(sessions, cipher, catalog or configured_service_catalog(config, verification=verification)),
         verification=verification,
-        return_address=_return_address(getattr(settings, "public_base_url", None)),
+        return_address=return_address(getattr(settings, "public_base_url", None)),
         secret=secret,
         read_extensions=read_extensions or _raw_extensions,
         owned_engine=owned_engine,
@@ -958,4 +960,5 @@ def build_service(config, *, environ=None, sessions=None, catalog=None, read_ext
         channel_verification=getattr(getattr(config, "product_pack", None), "channel_verification", False) is True,
         model_verification=getattr(getattr(config, "product_pack", None), "model_verification", False) is True,
         sign_in_settings=SignInServiceSettings.from_environ(env),
+        chat_app_missing=missing_for_chat_app(config, env),
     )

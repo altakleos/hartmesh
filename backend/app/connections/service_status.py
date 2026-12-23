@@ -87,9 +87,12 @@ async def ask(service) -> bool:
 
 
 async def poll(service):
+    from app.connections import chat_sign_in  # It asks for the word too.
+
     while True:
         try:
             await ask(service)
+            await chat_sign_in.watch(service)
         except Exception:
             failed = True
         else:

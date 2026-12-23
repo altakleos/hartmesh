@@ -90,9 +90,9 @@ def test_compose_creates_the_directory_before_any_sandbox_binds_it() -> None:
     assert f"{tenant}:{tenant}:ro" in volumes, "a short-syntax bind of the bundle directory itself, so Docker creates it"
 
 
-def test_the_tenant_profile_is_the_business_profile(template: dict) -> None:
-    """Someone who is not an administrator is not offered the developer screens; the bundle's starters land on a Home that shows a grid."""
-    assert template["ui"]["profile"] == "business"
+def test_the_template_leaves_the_profile_to_the_operator_s_switch(template: dict) -> None:
+    """tests/test_technical_screens_switch.py has what the renderer writes."""
+    assert "profile" not in template["ui"]
 
 
 def test_report_enabled_provider_selects_the_existing_three_starters(template: dict) -> None:
@@ -195,7 +195,7 @@ def test_check_says_when_the_directory_is_root_s_and_still_renders(render_config
 def test_the_operator_docs_describe_the_bundle() -> None:
     readme = README.read_text(encoding="utf-8")
     assert "### Tenant bundle" in readme
-    for needle in (BUNDLE_HOST_PATH, "brand.json", "starters.json", "report-profiles/", "install -d -o 1000 -g 1000 -m 0750 /srv/hartmesh/operator/tenant", "--check", "readable by uid 1000", "business profile"):
+    for needle in (BUNDLE_HOST_PATH, "brand.json", "starters.json", "report-profiles/", "install -d -o 1000 -g 1000 -m 0750 /srv/hartmesh/operator/tenant", "--check", "readable by uid 1000"):
         assert needle in readme, needle
     example = EXAMPLE.read_text(encoding="utf-8")
     assert "\ntenant_bundle:\n" in example and "# path: /srv/hartmesh/operator/tenant" in example

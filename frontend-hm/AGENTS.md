@@ -7,8 +7,7 @@ are the backend boundary. [Isolation](../docs/FRONTEND_ISOLATION.md) and
 
 Management UI uses `useCustomerAdministration()` from `/api/features`, keyed by
 account ID and role, with missing flags denied. Private skill management requires
-delegation. Delegated private owners receive the Skills section in
-business profile without privileged developer sections. Skill queries and clone
+delegation. Delegated private owners receive the Skills section. Skill queries and clone
 previews are keyed/fenced by account and role. Provided/Private tabs show server
 origin; copies default to distinct names and same-name overrides require a
 separate explicit choice. Archive override consent is account-local and never
@@ -17,9 +16,8 @@ retirement fences pending upload results/findings; the server still drains
 admitted mutations. Settings includes shadowed public baselines and sends an
 explicit mutation scope. Signed-in admins may switch bundled skills for the
 deployment. Synthetic sessions show read-only status. Skill drafts can still be
-created as artifacts. Local MCP controls require effective delegation, remote
-preferences retain their existing behavior, and managed integration installation
-is provider-only. EN/ZH notices use configured provider links.
+created as artifacts. Local MCP controls require effective delegation, and remote
+preferences retain their existing behavior. EN/ZH notices use configured provider links.
 
 Use `control-target` for hit areas. Keep notices clickable in dialogs and sheets.
 Native selection outlines follow keyboard input. Previews restore file-button focus.
@@ -167,15 +165,15 @@ CSRF and logout via the same-origin proxy.
 
 Service cards retry status reads only. See `service-question-card.spec.ts`.
 
-With backend test dependencies installed:
+With backend test dependencies installed, `pnpm exec playwright test -c` runs:
 
-- `pnpm exec playwright test -c playwright.company-keys.config.ts`: local model server
-  and SQLite Gateway. Decode test results with `core/ai-models/ndjson.ts`.
-- `pnpm exec playwright test -c playwright.service-connections.config.ts`: Chromium,
-  Next.js, Gateway and local services (provided and registered clients, both company
-  key forms). Signed bundle dispatch supplies both servers and repeats Sample Mail
-  and Sample Pay on the candidate, observing MCP. Saved chats read the suggestion
-  checkpoint and recheck original tool eligibility after personal sign-in.
+- `playwright.company-keys.config.ts`: local model server and SQLite Gateway.
+  Decode test results with `core/ai-models/ndjson.ts`.
+- `playwright.service-connections.config.ts`: Gateways and local services (provided and registered clients, both key forms, and the
+  provider's app with a company per test). Signed bundle dispatch repeats Sample
+  Mail and Sample Pay on the candidate. Saved chats read the suggestion
+  checkpoint and recheck tool eligibility after sign-in.
+- `playwright.slack-app.config.ts`: the provider's Slack app.
 
 `playwright.docker-acceptance.config.ts` exercises production images and real
 application services with synthetic inference. Run it from the repository root
@@ -201,7 +199,7 @@ The frontend is a stateful chat application. Users create **threads** (conversat
   - `ui/` — Shadcn UI primitives (auto-generated, ESLint-ignored)
   - `ai-elements/` — Vercel AI SDK elements (auto-generated, ESLint-ignored)
   - `workspace/` — Chat page components (messages, artifacts, settings)
-- **`core/`** — Business logic, the heart of the app. Domains include `threads/` (creation, streaming, state), `api/` (LangGraph client singleton), `agents/` (custom agents), `subagents/` (runtime worker catalog and administrator mutations), `auth/` (authentication), `artifacts/`, `artifact-delivery/` (run-scoped undelivered-file verdicts, from the stream while the page that heard them is open and from `GET .../runs/{run_id}/delivery` afterwards, so the correction survives a reload), `files/` (the person's own files: list, open, remove, and keeping a conversation's file there), `channels/` (IM connections), `integrations/` (managed third-party integration status/install clients such as Lark CLI), `turn-progress/` (the stage a running turn reports, and the activity row's label from it; a client-made upload placeholder never counts as model output), `i18n/` (en-US, zh-CN), `settings/`, `memory/`, `skills/`, `messages/`, `mcp/`, `models/`, `input-polish/` (pre-send draft rewrite API), `voice-input/` (browser speech recognition and operator-configured recording; ordinary writable composers opt in, and account or draft changes discard pending audio), `suggestions/`, `tasks/`, `todos/`, `tools/`, `workspace-changes/` (run-scoped changed-file summaries and diff fetching), `config/`, `notification/`, `product/` (the deployment's product name), plus rendering helpers (`rehype/`, `streamdown/`) and `utils/`.
+- **`core/`** — Business logic, the heart of the app. Domains include `threads/` (creation, streaming, state), `api/` (LangGraph client singleton), `agents/` (custom agents), `subagents/` (runtime worker catalog and administrator mutations), `auth/` (authentication), `artifacts/`, `artifact-delivery/` (run-scoped undelivered-file verdicts, from the stream while the page that heard them is open and from `GET .../runs/{run_id}/delivery` afterwards, so the correction survives a reload), `files/` (the person's own files: list, open, remove, and keeping a conversation's file there), `channels/` (IM connections), `turn-progress/` (the stage a running turn reports, and the activity row's label from it; a client-made upload placeholder never counts as model output), `i18n/` (en-US, zh-CN), `settings/`, `memory/`, `skills/`, `messages/`, `mcp/`, `models/`, `input-polish/` (pre-send draft rewrite API), `voice-input/` (browser speech recognition and operator-configured recording; ordinary writable composers opt in, and account or draft changes discard pending audio), `suggestions/`, `tasks/`, `todos/`, `tools/`, `workspace-changes/` (run-scoped changed-file summaries and diff fetching), `config/`, `notification/`, `product/` (the deployment's product name), plus rendering helpers (`rehype/`, `streamdown/`) and `utils/`.
 
 A presentation — the chips and archive action under an answer — is drawn from
 `additional_kwargs.presented_files` on whichever message carries it, or from a
@@ -315,18 +313,13 @@ publication. Null explicitly identifies an operator-placed file. Only older
 Gateways omit the field; that compatibility path retains server-side locking and
 authorization but cannot fence an action against its earlier displayed identity.
 
-The frontend reads the deployment's presentation profile from
-`GET /api/features` (`core/features`): `ui.profile` decides who is offered
-the developer screens and whether Home shows the product description.
-The Gateway still exposes `ui.starters` for clients that use that field.
-Under `business`, someone who is not an administrator is offered Skills only
-when private management is effectively delegated. Tools, subagents, integrations
-and scheduled-task recipe chips remain hidden, and Home
-drops the product blurb. Channels and memory stay: the phone someone messages
-it from and what the agent remembers about them are theirs, not the
-deployment's. Hiding is presentation, not authorization — the routes are
-guarded by attributed owner/admin authority, startup delegation and applicable
-resource visibility. The API remains the authority for every operation.
+Technical screens (token counts, Subagents, Spaces, the row Custom agents) wait
+for the server's yes for this person: `useWorkspacePresentation().technicalScreens`
+from `/api/features`, `useTokenCounts()` from `/api/models`. No answer hides
+them; never read a role or `ui.profile` for it. `offeredSections` lists what
+Settings offers, late rows last. The address of a section that isn't offered
+says so: loading, then an error or the sentence. Hiding is presentation, not
+authorization; the API remains the authority for every operation.
 Runtime product identity comes from the public `/api/v1/auth/product-identity`
 (`core/product/server.ts`). Layouts pass one complete validated snapshot to
 `RuntimeProductProvider`, i18n, titles/icons and entry pages. Public identity has no provider. Pack images are optional. Paint panel and page logo variants before hydration. Keep legacy and payload validation separate. Retain admitted identity on
@@ -348,10 +341,7 @@ Files URLs carry the tab and preview. Workspace dialogs share a history stack.
 Keep the original handle for interrupted Home writes and check by GET. A clean
 retry keeps the chip and takes a new handle.
 
-While discovery is pending, developer controls remain available and Home
-waits to render the developer profile's product description. An older Gateway
-that returns no `ui` block resolves to `developer`. The skill-creation route
-displays its own instructions.
+The skill-creation route displays its own instructions.
 
 - **`hooks/`** — Shared React hooks
 - **`lib/`** — Utilities (`cn()` from clsx + tailwind-merge)

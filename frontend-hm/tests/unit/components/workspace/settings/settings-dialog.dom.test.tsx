@@ -1,22 +1,23 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 /**
- * The wire between `ui.profile` and the settings dialog.
- *
- * The pure filter and the decision hook are tested on their own; nothing else
- * checks that the dialog actually asks. Without this, replacing the call at
- * the top of `SettingsDialog` with a literal `true` leaves the suite green.
- *
- * The end-to-end suite cannot cover it: that harness runs with
- * `DEER_FLOW_AUTH_DISABLED=1`, which injects an administrator server-side, and
- * an administrator is offered every screen under either profile.
+ * What the settings dialog offers, and what the address of a page says that it
+ * doesn't offer. `tests/e2e/technical-screens.spec.ts` has the same with a
+ * server's answers that are slow, failed or missing.
  */
 const presentation = rs.hoisted(() => ({
-  developerSurfacesVisible: true,
+  administrator: false,
+  technicalScreens: false,
   isLoading: false,
+  unread: false,
+  providerName: null as string | null,
   localSkillManagement: false,
   agentsKnown: true,
+}));
+
+const features = rs.hoisted(() => ({
+  refetch: rs.fn(() => Promise.resolve()),
 }));
 
 const channels = rs.hoisted(() => ({
@@ -32,8 +33,8 @@ const channels = rs.hoisted(() => ({
 }));
 
 rs.mock("@/core/features", () => ({
-  useDeveloperSurfacesVisible: () => presentation.developerSurfacesVisible,
-  useWorkspacePresentation: () => ({ isLoading: presentation.isLoading }),
+  useBranding: () => ({ providerName: presentation.providerName }),
+  useWorkspacePresentation: () => presentation,
   useAgentInstances: () => ({
     known: presentation.agentsKnown,
     enabled: true,
@@ -43,9 +44,17 @@ rs.mock("@/core/features", () => ({
 rs.mock("@/components/workspace/settings/account-settings-page", () => ({
   AccountSettingsPage: () => <p>Account settings</p>,
 }));
+rs.mock("@/components/workspace/settings/subagent-settings-page", () => ({
+  SubagentSettingsPage: () => <p>Subagent settings</p>,
+}));
 
 rs.mock("@/core/auth/AuthProvider", () => ({
-  useAuth: () => ({ user: null }),
+  useAuth: () => ({
+    user: {
+      id: "reader",
+      system_role: presentation.administrator ? "admin" : "user",
+    },
+  }),
 }));
 rs.mock("@/core/notification/hooks", () => ({
   useNotification: () => ({}),
@@ -62,6 +71,7 @@ rs.mock("@/core/features/hooks", () => ({
   }),
   useTelegram: () => ({ known: channels.telegramKnown }),
   useFeatures: () => ({ data: undefined }),
+  useRefreshFeatures: () => features.refetch,
 }));
 
 rs.mock("@/core/telegram-bots/hooks", () => ({
@@ -83,15 +93,21 @@ rs.mock("@/core/channels/hooks", () => ({
 }));
 
 import { SettingsDialog } from "@/components/workspace/settings/settings-dialog";
+import type { SettingsSectionId } from "@/components/workspace/settings/settings-sections";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
 
 const { sections } = enUS.settings;
 
-function renderDialog(defaultSection?: "skills" | "appearance") {
+function renderDialog(defaultSection?: SettingsSectionId, t = enUS) {
   return render(
     <I18nContext.Provider
-      value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
+      value={{
+        locale: t === enUS ? "en-US" : "zh-CN",
+        setLocale: () => undefined,
+        t,
+      }}
     >
       <SettingsDialog open defaultSection={defaultSection} />
     </I18nContext.Provider>,
@@ -107,9 +123,15 @@ function tabNames() {
 
 afterEach(() => {
   cleanup();
-  presentation.developerSurfacesVisible = true;
-  presentation.isLoading = false;
-  presentation.localSkillManagement = false;
+  Object.assign(presentation, {
+    administrator: false,
+    technicalScreens: false,
+    isLoading: false,
+    unread: false,
+    providerName: null,
+    localSkillManagement: false,
+    agentsKnown: true,
+  });
   channels.telegramKnown = false;
   channels.connections = [];
   channels.accountsLoading = false;
@@ -122,18 +144,25 @@ afterEach(() => {
 });
 
 describe("SettingsDialog", () => {
-  it("offers Custom agents to everyone, after the main section list, while agents are available", () => {
-    presentation.developerSurfacesVisible = false;
+  it("offers an administrator the technical screens last, only while they are on", () => {
+    presentation.administrator = true;
     renderDialog();
-    const names = tabNames();
-    expect(names.indexOf(sections.customAgents)).toBe(
-      names.indexOf(sections.about) + 1,
-    );
+    const off = tabNames();
+    expect(off.at(-1)).toBe(sections.skills);
     cleanup();
+
+    presentation.technicalScreens = true;
+    renderDialog();
+    expect(tabNames()).toEqual([
+      ...off,
+      sections.subagents,
+      sections.customAgents,
+    ]);
+    cleanup();
+
     presentation.agentsKnown = false;
     renderDialog();
-    expect(tabNames()).not.toContain(sections.customAgents);
-    presentation.agentsKnown = true;
+    expect(tabNames()).toEqual([...off, sections.subagents]);
   });
 
   it("names the channels section Telegram when nothing else is enabled", () => {
@@ -154,33 +183,16 @@ describe("SettingsDialog", () => {
     expect(tabNames()).toContain(sections.channels);
   });
 
-  it("offers every screen where the developer surfaces are visible", () => {
-    renderDialog();
-
-    const names = tabNames();
-    for (const label of [
-      sections.skills,
-      enUS.connections.section,
-      sections.subagents,
-      sections.integrations,
-      sections.channels,
-      sections.memory,
-      sections.account,
-    ]) {
-      expect(names).toContain(label);
-    }
-  });
-
-  it("keeps the deployment's screens for administrators only", () => {
-    presentation.developerSurfacesVisible = false;
-
+  it("offers a colleague no page of the administrators", () => {
     renderDialog();
 
     const names = tabNames();
     for (const hidden of [
       sections.skills,
       sections.subagents,
-      sections.integrations,
+      sections.customAgents,
+      sections.people,
+      enUS.aiModels.section,
     ]) {
       expect(names).not.toContain(hidden);
     }
@@ -195,32 +207,103 @@ describe("SettingsDialog", () => {
     }
   });
 
-  it("offers delegated private skills in business profile without privileged screens", () => {
-    presentation.developerSurfacesVisible = false;
+  it("offers delegated private skills to a colleague, and nothing else", () => {
     presentation.localSkillManagement = true;
     renderDialog();
-    expect(tabNames()).toContain(sections.skills);
-    for (const hidden of [sections.subagents, sections.integrations]) {
-      expect(tabNames()).not.toContain(hidden);
-    }
+    expect(tabNames().at(-1)).toBe(sections.skills);
+    expect(tabNames()).not.toContain(sections.subagents);
+  });
+});
+
+const colleague = "This page is not available to you. Ask an administrator.";
+const pages = {
+  subagents: sections.subagents,
+  customAgents: sections.customAgents,
+  skills: sections.skills,
+  people: sections.people,
+  aiModels: enUS.aiModels.section,
+} as const;
+
+describe("the address of a page that isn't offered", () => {
+  it.each(Object.entries(pages))("says so to a colleague: %s", (id, title) => {
+    renderDialog(id as SettingsSectionId);
+    expect(screen.getByRole("status").textContent).toBe(colleague);
+    // Named and focused, and no section is marked as the open one.
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { name: title }),
+    );
+    expect(document.querySelector("[aria-current=page]")).toBeNull();
+    expect(screen.queryByText("Account settings")).toBeNull();
   });
 
-  it("sends a deep link to a hidden screen somewhere it can go", () => {
-    presentation.developerSurfacesVisible = false;
+  it.each(["subagents", "customAgents"] as const)(
+    "names the provider to an administrator: %s",
+    (id) => {
+      presentation.administrator = true;
+      renderDialog(id);
+      expect(screen.getByRole("status").textContent).toBe(
+        "This page is not switched on for your company. Ask your provider.",
+      );
+      cleanup();
+      presentation.providerName = "Example Hosting";
+      renderDialog(id);
+      expect(screen.getByRole("status").textContent).toBe(
+        "This page is not switched on for your company. Ask Example Hosting.",
+      );
+    },
+  );
 
-    renderDialog("skills");
-
-    expect(tabNames()).not.toContain(sections.skills);
+  it("says it in Chinese", () => {
+    renderDialog("subagents", zhCN);
+    expect(screen.getByRole("status").textContent).toBe(
+      "你无法使用此页面。请联系管理员。",
+    );
+    cleanup();
+    presentation.administrator = true;
+    renderDialog("subagents", zhCN);
+    expect(screen.getByRole("status").textContent).toBe(
+      "此页面未对你的公司开启。请联系你的服务提供方。",
+    );
+    cleanup();
+    presentation.providerName = "Example Hosting";
+    renderDialog("subagents", zhCN);
+    expect(screen.getByRole("status").textContent).toBe(
+      "此页面未对你的公司开启。请联系 Example Hosting。",
+    );
   });
 
-  it("mounts nothing until the deployment has answered", () => {
-    // The screens stay offered while the answer is unknown, so without this a
-    // deep link to a hidden one would mount it, and fire its fetches, first.
-    presentation.isLoading = true;
+  it.each(Object.entries(pages))(
+    "waits for the server's answer, and reports a missing one: %s",
+    (id, title) => {
+      presentation.isLoading = true;
+      presentation.unread = true;
+      renderDialog(id as SettingsSectionId);
+      expect(screen.getByRole("status").textContent).toBe("Loading...");
+      cleanup();
+      renderDialog(id as SettingsSectionId, zhCN);
+      expect(screen.getByRole("status").textContent).toBe(zhCN.common.loading);
+      cleanup();
+      presentation.isLoading = false;
+      renderDialog(id as SettingsSectionId);
+      expect(screen.getByRole("alert").textContent).toContain(
+        enUS.workspace.gatewayUnavailable,
+      );
+      features.refetch.mockClear();
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(features.refetch).toHaveBeenCalledTimes(1);
+      // The button goes with the error, so the title takes the focus.
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: title }),
+      );
+    },
+  );
 
-    renderDialog("skills");
-
-    expect(screen.getByRole("status")).toBeTruthy();
+  it("opens the page once it is offered", async () => {
+    presentation.administrator = true;
+    presentation.technicalScreens = true;
+    renderDialog("subagents");
+    expect(await screen.findByText("Subagent settings")).toBeTruthy();
+    expect(screen.queryByText(/not switched on/)).toBeNull();
   });
 });
 

@@ -109,11 +109,14 @@ function Paste({ paste }: { paste: NonNullable<ChannelGuideStep["paste"]> }) {
 /** "Set up {app}", or the change of its keys once it has them. */
 export function AppSetup({
   p,
+  takesOver = false,
   focusTitle,
   forget,
   removed,
 }: {
   p: ChannelProvider;
+  /** The provider's app is in use, and what is saved here takes its place. */
+  takesOver?: boolean;
   focusTitle?: () => void;
   /** The codes handed out for this app no longer work. */
   forget: () => void;
@@ -121,14 +124,16 @@ export function AppSetup({
 }) {
   const client = useQueryClient();
   const { providerName } = useBranding();
-  const { say, zh } = useAppText();
+  const { say, zh, product } = useAppText();
   const { user } = useAuth();
   const { t } = useI18n();
   const id = useId();
   const name = p.display_name;
   const guide = p.guide;
   // What the page is does not change under the person who fills it in.
-  const [changing] = useState(p.configured);
+  const [changing] = useState(p.configured && !takesOver);
+  // The entry holds the settings of the app in use, which are not of this page.
+  const stored = takesOver ? {} : p.credential_values;
   // The wait is the app's: it is here again for who comes back during it.
   const saves = useSavingApps();
   const busy = saves.isSaving(p.provider);
@@ -205,9 +210,9 @@ export function AppSetup({
   // on without this form hearing of it.
   const on = isOn(p);
   useEffect(() => {
-    if (!changing && on && !busy)
+    if (!changing && !takesOver && on && !busy)
       closeSettingsLayers(() => replaceChatApp(`company/${p.provider}/ready`));
-  }, [changing, on, busy, p.provider]);
+  }, [changing, takesOver, on, busy, p.provider]);
 
   const by = p.switched_by;
   const known = usePeople(changing && by && by !== user?.id ? [by] : []);
@@ -255,9 +260,16 @@ export function AppSetup({
           `无法连接 ${name}，密钥未保存。请重试。`,
         ),
       };
+    const support =
+      providerName ?? say("your service provider", "你的服务提供方");
+    if (error.code === "way-not-offered")
+      return {
+        text: say(
+          `The keys were not saved, because an app of your own can't be used here any more. Ask ${support}.`,
+          `密钥未保存，因为这里已不能再使用自己的应用。请咨询${support}。`,
+        ),
+      };
     if (error.status === 503) {
-      const support =
-        providerName ?? say("your service provider", "你的服务提供方");
       return {
         text: say(
           `The keys cannot be stored on this installation. Ask ${support}.`,
@@ -308,7 +320,8 @@ export function AppSetup({
       }
       // An unknown outcome needs a read.
       const now = await row();
-      if (!changing && now?.running) next(true);
+      if (!changing && now?.running && now.shared_app?.in_use !== "provider")
+        next(true);
       else
         setFailure({
           text: say(
@@ -330,7 +343,7 @@ export function AppSetup({
         (value as string).trim(),
       ]),
     );
-    const fault = checkKeys(fields, begins, values, p.credential_values);
+    const fault = checkKeys(fields, begins, values, stored);
     if (fault) setFailure(keyFailure(fault.code, fault.fields, values));
     else void save(values);
   }
@@ -365,9 +378,7 @@ export function AppSetup({
           aria-describedby={described.join(" ") || undefined}
           readOnly={busy}
           autoComplete={field.type === "password" ? "new-password" : "off"}
-          defaultValue={
-            field.type === "password" ? "" : (p.credential_values?.[key] ?? "")
-          }
+          defaultValue={field.type === "password" ? "" : (stored?.[key] ?? "")}
         />
         {wrong && failure.below && reason}
         {start && (
@@ -390,6 +401,16 @@ export function AppSetup({
   );
   return (
     <div className="flex grow flex-col gap-4 [&_strong]:font-bold">
+      {takesOver && (
+        <p>
+          <PackText
+            text={{
+              en: `When you save, your own app takes over. ${p.connected_count ? "Everyone stays connected if your app is in the same workspace. " : ""}In each channel, type **/invite @${product}** once more.`,
+              zh: `保存后将由自己的应用接管。${p.connected_count ? "如果该应用属于同一工作区，所有人保持连接。" : ""}请在每个频道中再次输入 **/invite @${product}**。`,
+            }}
+          />
+        </p>
+      )}
       {changing && (
         <p className="text-muted-foreground">
           {say(
@@ -521,7 +542,8 @@ export function AppSetup({
         >
           {busy
             ? waiting
-            : changing
+            : // Slack that is switched off stays off when its app changes.
+              changing || (takesOver && p.switched_on === false)
               ? say("Save", "保存")
               : say("Save and start", "保存并启动")}
         </Button>

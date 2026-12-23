@@ -8,7 +8,6 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from deerflow.config.model_provider_catalog import load_providers
-from deerflow.mcp import service_catalog
 from deerflow.mcp.service_catalog import ServiceEntry, load_service_pack
 from deerflow.mcp.service_pack import pack_summary
 from deerflow.mcp.theme_pack import load_themes
@@ -120,12 +119,9 @@ def main(argv: list[str] | None = None) -> int:
     if catalogue.sign_in_address or apps or channels.shared or channels.left_out:
         print(f"sign-in service: address {catalogue.sign_in_address or 'missing'}")
     for key, app in apps.items():
-        print(f"{key}: the provider's app: {f'tested {app.verified}' if app.verified else 'awaiting test'}{'' if service_catalog.PROVIDER_APPS_READY else '; this release does not offer it'}")
+        print(f"{key}: the provider's app: {f'tested {app.verified}' if app.verified else 'awaiting test'}")
     for name, app in channels.shared.items():
-        print(
-            f"chat app {name}: the provider's app: {f'tested {app.verified}' if app.verified else 'awaiting test'}"
-            f"{'' if channel_catalog.SLACK_APP_READY else '; this release does not offer it'}{'' if app.permissions else '; no usable list of permissions'}"
-        )
+        print(f"chat app {name}: the provider's app: {f'tested {app.verified}' if app.verified else 'awaiting test'}{'' if app.permissions else '; no usable list of permissions'}")
     for name in sorted(channels.left_out):
         print(left_out_line(name))
     if args.previous and args.previous.is_dir():

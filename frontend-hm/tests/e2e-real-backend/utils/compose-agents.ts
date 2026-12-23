@@ -109,7 +109,7 @@ export function features(): FeaturesResponse {
     },
     people_search: "prefix",
     browser_control: { enabled: true },
-    ui: { profile: "developer" },
+    ui: { technical_screens: true },
     branding: {
       provider: {
         display_name: "Example Provider",

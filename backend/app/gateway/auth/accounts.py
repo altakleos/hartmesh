@@ -1480,6 +1480,7 @@ class AccountsCommand:
 
         from app.connections.accounts import cancellation_for
         from deerflow.persistence.service_connections.model import ServiceConnectionRow, ServiceSignInRow
+        from deerflow.persistence.service_connections.sql import released_sign_ins
 
         owned = select(ServiceConnectionRow).where(ServiceConnectionRow.scope == "personal", ServiceConnectionRow.owner_user_id == account_id).order_by(ServiceConnectionRow.id).with_for_update()
         rows = db.scalars(owned).all()
@@ -1490,7 +1491,7 @@ class AccountsCommand:
                 if cancellation:
                     cancellations.append(cancellation)
             db.delete(row)
-        db.execute(delete(ServiceSignInRow).where(ServiceSignInRow.user_id == account_id))
+        db.execute(delete(ServiceSignInRow).where(released_sign_ins(account_id)))
         return len(rows), cancellations
 
     async def release_seat(self, identity, account):
