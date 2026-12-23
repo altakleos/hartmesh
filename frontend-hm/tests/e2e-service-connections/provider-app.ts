@@ -59,6 +59,8 @@ const onward = (route: Route, address: string) =>
 export class Company {
   /** Every address, body and answer that reached a browser. */
   readonly seen: string[] = [];
+  /** What the pages wrote on the console of their browser. */
+  private readonly console: string[] = [];
   /** The next request to this path is done, and its answer never arrives. */
   losesAnswerOf: string | null = null;
   private hosts: Record<string, number> = {};
@@ -117,6 +119,17 @@ export class Company {
     }>("secrets");
   }
 
+  /** What the browsers of these people keep, and what their consoles said. */
+  async stored() {
+    const kept = await Promise.all(
+      this.pages.map(async (page) => [
+        await page.context().storageState({ indexedDB: true }),
+        await page.evaluate(() => ({ ...sessionStorage })),
+      ]),
+    );
+    return JSON.stringify([kept, this.console]);
+  }
+
   /**
    * A page asks again on its own, also at the moment a test ends or closes it.
    * Its answer has nowhere to go then, which would fail a test that has passed.
@@ -133,6 +146,8 @@ export class Company {
   /** This person's browser. */
   async browser(page: Page, person: Person, zh = false) {
     this.pages.push(page);
+    page.on("console", (line) => this.console.push(line.text()));
+    page.on("pageerror", (error) => this.console.push(String(error)));
     mockLangGraphAPI(page, { threads: [] });
     await page.addInitScript(
       (value) => {
@@ -165,6 +180,8 @@ export class Company {
         sent ?? "",
         body,
         reply.headers().location ?? "",
+        // The browser is not given it here, so its storage cannot show it.
+        reply.headers()["set-cookie"] ?? "",
       );
       if (pathname === this.losesAnswerOf) {
         this.losesAnswerOf = null;
