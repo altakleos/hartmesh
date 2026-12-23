@@ -5,6 +5,7 @@ from functools import partial
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from starlette.routing import Match
 
 from app.gateway.authz import require_permission
@@ -34,6 +35,19 @@ class SynthTaskRoute(InstanceRoute):
 
     def matches(self, scope):
         return super().matches(scope) if timed_tasks.SYNTH_TASKS_READY else (Match.NONE, {})
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def answered(request):
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                # Without what was sent: a character or number no answer can hold would make this one a 500.
+                told = [{key: error[key] for key in ("type", "loc", "msg")} for error in exc.errors()]
+                raise RequestValidationError(told) from None
+
+        return answered
 
 
 router = APIRouter(prefix="/api/synth-tasks", tags=["synth-tasks"], route_class=SynthTaskRoute)

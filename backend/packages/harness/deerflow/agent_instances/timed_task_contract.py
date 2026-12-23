@@ -4,11 +4,13 @@ Words, files and responsibility have the bounds of an assignment, so that
 nothing is kept that a piece of the task could never take.
 """
 
-from typing import Any, Literal
+import re
+from typing import Annotated, Any, Literal, TypedDict
 
-from pydantic import Field, StrictBool, model_validator
+from pydantic import AfterValidator, ConfigDict, Field, StrictBool, model_validator
 
 from deerflow.agent_instances.work_contract import FinishLine, Key, Revision, Statement, StrictModel, WorkSource
+from deerflow.persistence.user.directory import clean_display_name
 
 # Why an act on a synth's task, or going on with one of its pieces, is refused.
 # ``contracts/synth_task_refusals_contract.json`` lists the same for the screens.
@@ -17,24 +19,75 @@ REFUSALS = frozenset({"limit-reached", "newer-piece", "not-owner", "ownerless", 
 ScheduleType = Literal["once", "cron", "interval"]
 
 
+# A NUL, which PostgreSQL cannot hold, and half a surrogate, which nobody can be sent again.
+_NOT_TEXT = re.compile("[\x00\ud800-\udfff]")
+
+
+def named_after(words: str) -> str | None:
+    """The name a task without one of its own gets from its words, or None if nothing of it could be seen."""
+    return clean_display_name(" ".join(words.split())[:64])
+
+
+def _seen_name(value: str) -> str:
+    name = clean_display_name(value)
+    if name is None:
+        raise ValueError("The name shows nothing")
+    return name
+
+
+def _words_that_name(value: str) -> str:
+    if named_after(value) is None:
+        raise ValueError("The words show nothing")
+    return value
+
+
+# A longer one is refused, for the cleaning would cut it without a word.
+Name = Annotated[str, Field(min_length=1, max_length=200), AfterValidator(_seen_name)]
+Words = Annotated[Statement, AfterValidator(_words_that_name)]
+
+
+class Times(TypedDict, total=False):
+    """The one field of each schedule a synth can have. Whatever else is sent is dropped, for every reader of the task would get it."""
+
+    __pydantic_config__ = ConfigDict(extra="ignore")
+
+    cron: Annotated[str, Field(max_length=256)]
+    run_at: Annotated[str, Field(max_length=64)]
+
+
 class TaskAct(StrictModel):
     """Pause, resume, "Run now" or withdraw."""
 
     operation_id: Key
 
+    @model_validator(mode="before")
+    @classmethod
+    def only_text(cls, sent):
+        """The one check of characters for all that is sent, names of fields included, however deep it stands."""
+        rest = [sent]
+        while rest:
+            value = rest.pop()
+            if isinstance(value, str) and _NOT_TEXT.search(value):
+                raise ValueError("The text holds a character that cannot be kept")
+            if isinstance(value, dict):
+                rest += [*value, *value.values()]
+            elif isinstance(value, list):
+                rest += value
+        return sent
+
 
 class MakeTask(TaskAct):
     instance_id: Key
-    objective: Statement
+    objective: Words
     success_criteria: FinishLine | None = None
     sources: list[WorkSource] = Field(default_factory=list, max_length=16)
     responsibility: str | None = Field(default=None, min_length=1, max_length=64)
     # Whether a person looks at the result; null is as the brief says.
     review_required: StrictBool | None = None
     # Null names the task after its words.
-    name: str | None = Field(default=None, min_length=1, max_length=255, pattern=r"^[^\x00]*\S[^\x00]*$")
+    name: Name | None = None
     schedule_type: ScheduleType
-    schedule_spec: dict[str, Any]
+    schedule_spec: Times
     timezone: str = Field(min_length=1, max_length=64)
 
 
@@ -42,14 +95,14 @@ class ChangeTask(TaskAct):
     """Only what is sent changes; null takes away what a task can be without."""
 
     revision: Revision
-    objective: Statement | None = None
+    objective: Words | None = None
     success_criteria: FinishLine | None = None
     sources: list[WorkSource] | None = Field(default=None, max_length=16)
     responsibility: str | None = Field(default=None, min_length=1, max_length=64)
     review_required: StrictBool | None = None
-    name: str | None = Field(default=None, min_length=1, max_length=255, pattern=r"^[^\x00]*\S[^\x00]*$")
+    name: Name | None = None
     schedule_type: ScheduleType | None = None
-    schedule_spec: dict[str, Any] | None = None
+    schedule_spec: Times | None = None
     timezone: str | None = Field(default=None, min_length=1, max_length=64)
 
     @model_validator(mode="after")

@@ -17,6 +17,7 @@ from sqlalchemy import select
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.timed_pieces import SourceMissing, TimedPieces
+from deerflow.agent_instances.timed_task_contract import named_after
 from deerflow.agent_instances.work import UNRESOLVED, AgentWork, _date
 from deerflow.agent_instances.work_contract import WorkCommand
 from deerflow.agent_instances.work_files import derived
@@ -31,7 +32,6 @@ from deerflow.persistence.scheduled_tasks.sql import ACTIVE_TASK_STATUSES, _deci
 from deerflow.scheduler.schedules import next_run_at, synth_schedule_allowed
 from deerflow.utils.file_io import await_drained
 
-NAME_MAX = 64
 _TIMES = ("schedule_type", "schedule_spec", "timezone")
 # With these the owner says whether the task runs, so it no longer waits to come back after their account was off.
 _DECIDES = frozenset({"pause", "resume", "withdraw"})
@@ -48,10 +48,6 @@ class Schedules:
     # (the task as it is, what changes, now) -> the columns to write
     changed: Callable[..., Awaitable[dict]]
     resumed: Callable[..., Awaitable[dict]]
-
-
-def _named_after(words: str) -> str:
-    return " ".join(words.split())[:NAME_MAX].rstrip()
 
 
 class TimedTasks:
@@ -186,7 +182,7 @@ class TimedTasks:
                     thread_id=None,
                     context_mode=SYNTH_CONTEXT_MODE,
                     assistant_id=None,
-                    title=body.name or _named_after(body.objective),
+                    title=body.name or named_after(body.objective),
                     prompt=body.objective,
                     schedule_type=body.schedule_type,
                     schedule_spec=spec,
@@ -259,7 +255,7 @@ class TimedTasks:
     def _new_name(task, details, changes) -> bool:
         if "name" in changes:
             details.own_name = changes["name"] is not None
-        title = changes.get("name") or (task.title if details.own_name or not {"name", "objective"} & set(changes) else _named_after(task.prompt))
+        title = changes.get("name") or (task.title if details.own_name or not {"name", "objective"} & set(changes) else named_after(task.prompt) or task.title)
         if title == task.title:
             return False
         task.title = title

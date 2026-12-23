@@ -84,7 +84,8 @@ async def ask(company, monkeypatch):
             return await call_next(request)
 
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-            return await client.request(method, path, json=body or None)
+            # Written here, because the client's own writer refuses what a foreign one may send.
+            return await client.request(method, path, content=json.dumps(body) if body else None, headers={"content-type": "application/json"})
 
     return send
 
@@ -176,6 +177,63 @@ async def test_what_no_piece_could_take_is_refused_on_saving(company, make, act)
     assert said(await act("change", **missing)) == (409, "source-missing")
     assert said(await act("change", responsibility="billing")) == (409, "responsibility-unknown")
     assert (await company.details.get("weekly"))["revision"] == 1
+
+
+@pytest.mark.parametrize("bad", ["\x00", "\ud800"], ids=["nul", "half a surrogate"])
+@pytest.mark.parametrize(
+    "sent",
+    [
+        lambda bad: {"objective": f"Look {bad}"},
+        lambda bad: {"success_criteria": f"Look {bad}"},
+        lambda bad: {"name": f"Look {bad}"},
+        lambda bad: {"responsibility": f"look{bad}"},
+        lambda bad: {"timezone": f"UTC{bad}"},
+        lambda bad: {"schedule_spec": {"cron": f"0 9 * * {bad}"}},
+        lambda bad: {"schedule_spec": WEEKLY | {bad: 1}},
+        lambda bad: {"sources": [source(operation(), f"library/{bad}.txt")]},
+        lambda bad: {bad: 1},
+    ],
+    ids=["words", "finish line", "name", "responsibility", "zone", "times", "unknown time", "file", "unknown field"],
+)
+async def test_text_the_database_cannot_hold_is_refused_in_every_field(company, make, act, sent, bad):
+    await company.give()
+    for answered in (await make(**sent(bad)), await act("change", **sent(bad))):
+        assert answered.status_code == 422, answered.text
+    assert [row.id for row in await company.rows(ScheduledTaskRow)] == ["weekly"]
+    assert (await company.details.get("weekly"))["revision"] == 1
+
+
+async def test_of_a_schedule_only_its_time_is_kept(company, ask, make, act):
+    more = {"note": "x" * 100_000, "cost": float("nan"), "deep": {"er": [1]}, "every_seconds": 5}
+    made = (await make(schedule_spec=WEEKLY | more)).json()["id"]
+    await company.give()
+    assert (await act("change", schedule_spec={"cron": "0 7 * * 2"} | more)).status_code == 200
+    assert [(await company.task(task)).schedule_spec for task in (made, "weekly")] == [WEEKLY, {"cron": "0 7 * * 2"}]
+    kept = [row.request["schedule_spec"] for row in await company.rows(ScheduledTaskActRow)]
+    assert sorted(kept, key=str) == sorted([WEEKLY, {"cron": "0 7 * * 2"}], key=str)
+    assert (await ask("GET", f"{TASKS}/{made}")).status_code == 200
+
+    for wrong in ({"cron": 5}, {"cron": "0" * 300 + " 9 * * 1"}, {"cron": ["0 9 * * 1"]}, {"cron": float("nan")}):
+        assert (await make(schedule_spec=wrong)).status_code == (await act("change", schedule_spec=wrong)).status_code == 422
+    for wrong in (5, None, float("nan"), "2" * 300):
+        assert (await make(schedule_type="once", schedule_spec={"run_at": wrong})).status_code == 422
+
+
+async def test_a_name_is_kept_as_it_can_be_seen(company, make, act):
+    await company.give()
+    typed = "Rates\r\n\u202eof\u2066 the\u2028week\x07 "
+    made = (await make(name=typed)).json()["id"]
+    assert (await act("change", name=typed)).status_code == 200
+    for task in (made, "weekly"):
+        assert (await company.task(task)).title == "Rates  of the week"
+    from_words = (await make(objective="\u202eLook\x07 at\nit")).json()["id"]
+    assert (await company.task(from_words)).title == "Look at it"
+
+    for unseen in ("\u200b", "\u202e\u2066", "\u3164 ", "\x07", "x" * 201):
+        assert (await make(name=unseen)).status_code == (await act("change", name=unseen)).status_code == 422
+    for unseen in ("\u200b\u200b", "\u200b" * 64 + "x"):
+        assert (await make(objective=unseen)).status_code == (await act("change", objective=unseen)).status_code == 422
+    assert (await company.details.get("weekly"))["revision"] == 2
 
 
 async def test_a_file_that_was_named_before_is_not_looked_for_again(company, act):
