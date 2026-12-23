@@ -2032,13 +2032,12 @@ export interface Translations {
     device: string;
     speak: string;
     options: string;
-    optionsShort: string;
     modelAnswersOneWay: (model: string) => string;
     care: string;
     quick: string;
     quickHelp: string;
-    careful: string;
-    carefulHelp: string;
+    normal: string;
+    normalHelp: string;
     thorough: string;
     thoroughHelp: string;
     advanced: string;
