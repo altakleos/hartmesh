@@ -14,16 +14,19 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app.gateway.storage_spaces import storage_state
 from app.gateway.work_execution import activate_work
 from app.scheduler.run_time_bound import _STOP_REQUEST_TIMEOUT_SECONDS as STOP_REQUEST_TIMEOUT_SECONDS
 from app.scheduler.run_time_bound import _STOP_RETRY_DELAYS as STOP_RETRY_DELAYS
-from app.scheduler.workers import Wait
+from app.scheduler.workers import CannotStart, Wait
 from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused, internal_request, require
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, ExecutionUnavailable, InstanceIdentity, Refusal
-from deerflow.agent_instances.timed_pieces import MAX_STARTS, TimedPieces
+from deerflow.agent_instances.timed_pieces import MAX_STARTS, SourceMissing, TimedPieces
 from deerflow.agent_instances.work import AgentWork
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.scheduled_task_details import ScheduledTaskDetailsRepository
+from deerflow.persistence.scheduled_task_details.model import Held
 from deerflow.persistence.scheduled_tasks.model import SYNTH_CONTEXT_MODE
 from deerflow.runtime.run_origin import make_origin
 from deerflow.scheduler.runtime import ScheduledLaunchClaim
@@ -31,12 +34,9 @@ from deerflow.spaces.runtime_owner import StorageRuntimeUnavailable
 
 logger = logging.getLogger(__name__)
 
-# Nothing is wrong with the task: there is no room, or the host is not ready yet.
-WAITS = frozenset({"busy", "work-limit", "run-limit", "restarting", "starting-elsewhere", "storage-busy", "execution-unavailable", "lifecycle-pending"})
-
-
-class CannotStart(Exception):
-    """This time cannot start, and waiting would not help. ``str`` is the reason's code."""
+# Nothing is wrong with the task: there is no room, or the host is not ready
+# yet. After ``held``, ``hold`` is asked again what becomes of the time.
+WAITS = frozenset({"busy", "work-limit", "run-limit", "restarting", "starting-elsewhere", "storage-busy", "execution-unavailable", "lifecycle-pending", "held"})
 
 
 class SynthWorker:
@@ -61,14 +61,26 @@ class SynthWorker:
     def _pieces(self) -> TimedPieces:
         return TimedPieces(AgentWork(self._agents()))
 
+    async def _provider_paused(self) -> bool:
+        """The provider turned the storage of all synths off. A fault of it is no pause: then a time waits."""
+        return (await storage_state(self._app)).state == "off"
+
+    async def hold(self, session, task_id: str, *, besides: str | None = None) -> Held | None:
+        if await self._provider_paused():
+            return Held("provider_paused")
+        return await timed_tasks.holds_back(session, task_id, besides=besides)
+
     async def preflight(self) -> Collection[str]:
         """The waiting times whose synth has no room now. Reads only."""
+        if await self._provider_paused():
+            return ()  # nothing waits for room: ``hold`` ends them
         agents = self._agents()
         waiting = await ScheduledTaskDetailsRepository(agents._sf).list_waiting()
         if not waiting:
             return ()
         async with agents._sf() as session:
-            rows = await session.scalars(select(AgentInstanceRow).where(AgentInstanceRow.id.in_({time["instance_id"] for time in waiting})))
+            # One that is paused needs no room: ``hold`` ends its times.
+            rows = await session.scalars(select(AgentInstanceRow).where(AgentInstanceRow.id.in_({time["instance_id"] for time in waiting}), AgentInstanceRow.status == "active"))
             synths = [InstanceIdentity.from_row(row) for row in rows]
         busy = set()
         for synth in synths:
@@ -104,17 +116,19 @@ class SynthWorker:
         except AuthorityUnavailable:
             raise Wait("authority-unavailable") from None
         except AccessOff as exc:
-            raise CannotStart("account-off") from exc
+            raise CannotStart("account-off", {"code": "account-off"}) from exc
+        except SourceMissing as exc:
+            raise CannotStart(exc.reason, {"code": exc.reason, "file": exc.file}) from exc
         except StorageRuntimeUnavailable as exc:
             await pieces.discard(claim.occurrence_id, claim=claim)
             raise Wait("execution-unavailable") from exc
         except (Refusal, AgentDenied, AgentConflict, CeilingRefused) as exc:
-            reason = getattr(exc, "reason", None)
+            reason = "held" if await pieces.paused_first(claim.occurrence_id) else getattr(exc, "reason", None)
             if reason in WAITS:
                 # The words are read again when there is room.
                 await pieces.discard(claim.occurrence_id, claim=claim)
                 raise Wait(reason) from exc
-            raise CannotStart(reason or str(exc)) from exc
+            raise CannotStart(reason or str(exc), {"code": reason} if reason else None) from exc
 
     async def _activate(self, pieces: TimedPieces, claim: ScheduledLaunchClaim, *, owner_id: str) -> dict[str, Any]:
         request = internal_request(self._app, owner_id)
@@ -124,7 +138,7 @@ class SynthWorker:
             if start.run_id is not None:
                 return {"run_id": start.run_id, "thread_id": start.thread_id}
             await activate_work(request, instance_id=start.instance_id, work_id=start.work_id, body=start.request, admission=pieces.start_admission(claim, owner_id=owner_id))
-        raise CannotStart("run-never-started")
+        raise CannotStart("run-never-started", {"code": "run-never-started"})
 
     async def stop(self, run_id: str) -> object:
         return await self._app.state.run_manager.cancel(run_id, action="interrupt")
@@ -134,8 +148,10 @@ class SynthWorker:
         return None
 
     async def recover(self, *, now: datetime, starting: bool = False) -> None:
-        if getattr(self._app.state, "agent_instances", None) is not None:
-            too_long = await self._pieces().recover(now=now, everything=not self._recovered, limit_seconds=self._limit_seconds)
+        off = await self._provider_paused()
+        if off or getattr(self._app.state, "agent_instances", None) is not None:
+            pieces = TimedPieces(None, sessions=self._app.state.scheduled_task_run_repo._sf) if off else self._pieces()
+            too_long = await pieces.recover(now=now, everything=not self._recovered, limit_seconds=self._limit_seconds)
             self._recovered = True
             self._stops = {run_id: asked for run_id, asked in self._stops.items() if run_id in too_long}
             await asyncio.gather(*(self._stop_again(run_id, now=now) for run_id in too_long))

@@ -32,7 +32,22 @@ class Wait(Exception):
         super().__init__(reason)
 
 
+class CannotStart(Exception):
+    """This time cannot start, and waiting would not help. ``str`` is the reason, ``detail`` what is kept beside it."""
+
+    def __init__(self, reason: str, detail: dict[str, str] | None = None) -> None:
+        self.detail = detail
+        super().__init__(reason)
+
+
 class Worker(Protocol):
+    """A worker can also have ``hold(session, task_id, *, besides=None)``.
+
+    It is asked in the transaction that admits a time and again in one before
+    its start, and returns the ``Held`` that keeps it from starting, or None.
+    A repeating task's time is then skipped, a one-time task's ends as failed.
+    """
+
     kinds: frozenset[str]
     # Past this the scheduler fails the time and asks for ``stop``; None is no limit.
     max_run_seconds: int | None

@@ -396,6 +396,7 @@ TIME_METHODS = {
     "claim_queued_run": None,
     "requeue_claimed_run": None,
     "fail_launching_run": None,
+    "end_if_held": None,
     "reconcile_launched_run": None,
     "update_status": None,
     "request_stop": lambda repo, name: repo.request_stop(name, task_id=name, run_id=f"run-{name}", user_id=OWNER),

@@ -596,7 +596,8 @@ class ScheduledTaskRepository:
                     ScheduledTaskRow.next_run_at.is_not(None),
                     ScheduledTaskRow.next_run_at <= now,
                     ScheduledTaskRow.context_mode.in_(kinds),
-                    ~active_run_for_task,
+                    # A synth's date that meets the time before is recorded as skipped.
+                    or_(~active_run_for_task, and_(ScheduledTaskRow.context_mode == SYNTH_CONTEXT_MODE, ScheduledTaskRow.schedule_type != "once")),
                     # A due task in "running" with no live lease and no active
                     # occurrence runs nowhere: the claiming process died before
                     # dispatch. It must stay reclaimable or the task is dead

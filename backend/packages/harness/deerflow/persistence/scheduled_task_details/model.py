@@ -98,9 +98,23 @@ class ScheduledTaskPieceRow(Base):
     # Written before the work is stopped for having taken too long.
     limit_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     limit_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # How it ended. ``paused`` is written before that, with the end of the attempt.
     outcome: Mapped[str | None] = mapped_column(String(24), nullable=True)
     # Which file is missing, or which refusal it was as its code.
     detail: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+
+
+@dataclass(frozen=True)
+class Held:
+    """Why a time does not start: the reason's code, the assignment it waits for and what in that."""
+
+    reason: str
+    by: str | None = None
+    on: str | None = None
+
+    def ends(self, *, repeats: bool) -> bool:
+        """After a task's only time nothing would follow, so just a pause of the synth keeps that from starting."""
+        return repeats or self.reason in {"synth_paused", "provider_paused"}
 
 
 @dataclass(frozen=True, kw_only=True)

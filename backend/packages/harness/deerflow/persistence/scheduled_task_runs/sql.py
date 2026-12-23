@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import operator
 import re
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -15,7 +15,7 @@ from sqlalchemy.orm import aliased
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 from deerflow.persistence.run import RunRepository
 from deerflow.persistence.run.model import RunRow
-from deerflow.persistence.scheduled_task_details.model import ScheduledTaskPieceRow
+from deerflow.persistence.scheduled_task_details.model import Held, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.finalization import FinalizationObserver, end_condition_reached, finalize_occurrence, finish_task_at_end_condition, is_host_pause_marker
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_task_runs.notices import WebNoticeObserver, observe_web_notice, record_scheduled_run_failure
@@ -43,6 +43,10 @@ logger = logging.getLogger(__name__)
 
 EXECUTING_RUN_STATUSES: tuple[str, ...] = ("launching", "running")
 _SCHEDULER_BUDGET_LOCK_KEY = 4694001
+
+# Asked in the transaction that admits or starts a time, before the task is
+# locked: ``hold(session, task_id, besides=<the time itself>)``.
+Hold = Callable[..., Awaitable[Held | None]]
 
 
 def _launch_lease_time(session: AsyncSession, *, seconds_from_now: int = 0):
@@ -319,7 +323,13 @@ class ScheduledTaskRunRepository:
         expected_task_updated_at: datetime | str | None = None,
         expected_task_lease_owner: str | None = None,
         release_task_lease_status: str | None = None,
+        hold: Hold | None = None,
     ) -> dict[str, Any]:
+        """Admit one time and return its row.
+
+        ``hold`` says whether it may start; if not, the row returned has ended:
+        skipped, perhaps counted in the skip before it, or failed.
+        """
         row = ScheduledTaskRunRow(
             id=run_record_id,
             task_id=task_id,
@@ -335,9 +345,9 @@ class ScheduledTaskRunRepository:
             # ordering, including terminal records and uncoordinated callers.
             on, sqlite = True, session.get_bind().dialect.name == "sqlite"
             if status in ACTIVE_RUN_STATUSES and not sqlite:
-                # The account comes before its schedules, as when it is turned off.
+                # The account comes before its schedules, as when it is turned off, and before the synth ``hold`` locks.
                 on = await account_stays_on(session, await session.scalar(select(ScheduledTaskRow.user_id).where(ScheduledTaskRow.id == task_id)))
-            task = await self._lock_task(session, task_id)
+            task, held = await self._lock_unless_held(session, task_id, hold)
             if status in ACTIVE_RUN_STATUSES and sqlite:
                 on = await account_stays_on(session, task.user_id if task is not None else None)
             if not on:
@@ -371,13 +381,17 @@ class ScheduledTaskRunRepository:
                     )
                     .limit(1)
                 )
-                if active_status is not None:
+                if active_status is not None and held is None:
                     await session.rollback()
                     raise ActiveScheduledRunConflict(task_id)
             if status in ACTIVE_RUN_STATUSES and await session.scalar(select(ScheduledTaskRunRow.id).where(ScheduledTaskRunRow.task_id == task_id, retirement_pending(ScheduledTaskRunRow)).limit(1)):
                 await session.rollback()
                 raise ActiveScheduledRunConflict(task_id)
-            if task is not None:
+            piece = schedule_error = None
+            if held is not None and trigger != "manual":
+                piece = await self._skip_before(session, task, held)
+                row = await session.get(ScheduledTaskRunRow, piece.occurrence_id) if piece is not None else row
+            if task is not None and piece is None:
                 row.goal_objective = task.goal_objective
                 row.occurrence_seq = await session.scalar(
                     update(ScheduledTaskRow)
@@ -390,14 +404,14 @@ class ScheduledTaskRunRepository:
                     .returning(ScheduledTaskRow.last_occurrence_seq)
                 )
             session.add(row)
-            piece = schedule_error = None
+            due_at = scheduled_for
             if task is not None and task.context_mode == SYNTH_CONTEXT_MODE:
                 manual = trigger == "manual"
                 due_at = scheduled_for if manual or task.next_run_at is None else task.next_run_at
-                piece = ScheduledTaskPieceRow(occurrence_id=run_record_id, task_id=task_id, repeats=task.schedule_type != "once", due_at=due_at, pressed_by=task.user_id if manual else None)
+                piece = piece or ScheduledTaskPieceRow(occurrence_id=run_record_id, task_id=task_id, repeats=task.schedule_type != "once", due_at=due_at, pressed_by=task.user_id if manual else None)
                 if not manual:
                     # With the time itself, so that a date is never given twice
-                    # and one that comes while this time waits is not passed over.
+                    # and one that comes while this time waits gets its own record.
                     task.next_run_at, schedule_error = stored_next_run_at(task.schedule_type, task.schedule_spec, task.timezone, now=scheduled_for)
             if coordinate_with_task and task is not None and release_task_lease_status is not None:
                 task.status = release_task_lease_status
@@ -406,6 +420,8 @@ class ScheduledTaskRunRepository:
                 task.updated_at = datetime.now(UTC)
             if schedule_error is not None:
                 pause_unschedulable(task, schedule_error)
+            if held is not None:
+                self._nothing_starts(task, row, piece, held, due_at=due_at, now=scheduled_for)
             try:
                 if piece is not None:
                     await session.flush()
@@ -421,6 +437,71 @@ class ScheduledTaskRunRepository:
                 raise
             await session.refresh(row)
             return self._row_to_dict(row)
+
+    async def _lock_unless_held(self, session: AsyncSession, task_id: str, hold: Hold | None, *, besides: str | None = None) -> tuple[ScheduledTaskRow | None, Held | None]:
+        """Lock the task, and what keeps its time from starting before it: ``hold`` locks the synth."""
+        held = None
+        if hold is not None:
+            if session.get_bind().dialect.name == "sqlite":
+                await session.execute(text("BEGIN IMMEDIATE"))
+            held = await hold(session, task_id, besides=besides)
+        task = await self._lock_task(session, task_id)
+        if held is not None and (task is None or not held.ends(repeats=task.schedule_type != "once")):
+            held = None
+        return task, held
+
+    @staticmethod
+    async def _skip_before(session: AsyncSession, task: ScheduledTaskRow, held: Held, *, besides: str = "") -> ScheduledTaskPieceRow | None:
+        """The record of the time before, when that was skipped for the very same thing: this one is counted there."""
+        piece, time = ScheduledTaskPieceRow, ScheduledTaskRunRow
+        query = select(piece, time.status).join(time, time.id == piece.occurrence_id).where(piece.task_id == task.id, time.id != besides).order_by(time.occurrence_seq.desc()).limit(1)
+        before, status = (await session.execute(query)).one_or_none() or (None, None)
+        same = status == "skipped" and before.pressed_by is None and (before.outcome, before.held_by, before.held_on) == (held.reason, held.by, held.on)
+        return before if same and task.schedule_type != "once" else None
+
+    @staticmethod
+    def _nothing_starts(task: ScheduledTaskRow, row: ScheduledTaskRunRow, piece: ScheduledTaskPieceRow, held: Held, *, due_at: datetime, now: datetime) -> None:
+        """Skip a time, or end it when it is the only one of its task."""
+        row.error, row.finished_at, row.lease_owner, row.lease_expires_at = held.reason, now, None, None
+        if task.schedule_type != "once":
+            row.status, piece.outcome = "skipped", held.reason
+            piece.held_by, piece.held_on = held.by, held.on
+            piece.skipped, piece.first_at, piece.last_at = (piece.skipped or 0) + 1, piece.first_at or due_at, due_at
+            return
+        row.status, piece.outcome = "failed", "synth_paused"
+        if row.trigger != "manual":
+            task.status, task.next_run_at, _ = after_nothing_started(task, now=now)
+            task.last_error, task.updated_at = held.reason, datetime.now(UTC)
+
+    async def end_if_held(self, run_record_id: str, *, task_id: str, lease_owner: str, attempt_count: int, now: datetime, hold: Hold) -> dict[str, Any] | None:
+        """Look again before a claimed time starts. Returns the record it ended in, or None: then it may start.
+
+        One that has its assignment already goes on with it.
+        """
+        async with self._sf() as session:
+            task, held = await self._lock_unless_held(session, task_id, hold, besides=run_record_id)
+            if held is None:
+                return None
+            row = await session.get(ScheduledTaskRunRow, run_record_id, with_for_update=True)
+            piece = await session.get(ScheduledTaskPieceRow, run_record_id, with_for_update=True)
+            if row is None or piece is None or piece.work_id is not None or (row.status, row.lease_owner, row.attempt_count) != ("launching", lease_owner, attempt_count):
+                return None
+            row = await self._end_held(session, task, row, piece, held, now=now)
+            await session.commit()
+            await session.refresh(row)
+            return self._row_to_dict(row)
+
+    async def _end_held(self, session: AsyncSession, task: ScheduledTaskRow, row: ScheduledTaskRunRow, piece: ScheduledTaskPieceRow, held: Held, *, now: datetime) -> ScheduledTaskRunRow:
+        """End a time that was in the queue. Returns its record, which can be that of the skip before it."""
+        due_at = piece.due_at
+        before = await self._skip_before(session, task, held, besides=row.id) if row.trigger != "manual" else None
+        if before is not None:
+            await session.delete(piece)
+            await session.flush()
+            await session.delete(row)
+            row, piece = await session.get(ScheduledTaskRunRow, before.occurrence_id), before
+        self._nothing_starts(task, row, piece, held, due_at=due_at, now=now)
+        return row
 
     async def request_stop(self, task_run_id: str, *, task_id: str, run_id: str, user_id: str) -> bool:
         async with self._sf() as session:
@@ -842,8 +923,12 @@ class ScheduledTaskRunRepository:
         error: str,
         now: datetime,
         kinds: Collection[str] = RUN_CONTEXT_MODES,
+        hold: Hold | None = None,
     ) -> list[dict[str, Any]]:
         """Expire waiting rows and update each parent in one transaction.
+
+        One that ``hold`` keeps from starting ends for that instead: nobody
+        asked while no place was free.
 
         The queued child keeps the task unclaimable until the parent lock is
         held.  Releasing the child slot and advancing the parent in the same
@@ -875,10 +960,17 @@ class ScheduledTaskRunRepository:
         for row_id, task_id in candidate_keys:
             try:
                 async with self._sf() as session:
-                    task = await self._lock_task(session, task_id)
+                    task, held = await self._lock_unless_held(session, task_id, hold, besides=row_id)
                     row = await session.get(ScheduledTaskRunRow, row_id, with_for_update=True)
                     if row is None or row.status != "queued":
                         await session.rollback()
+                        continue
+                    piece = await session.get(ScheduledTaskPieceRow, row_id, with_for_update=True) if held is not None else None
+                    if piece is not None and piece.work_id is None:
+                        row = await self._end_held(session, task, row, piece, held, now=now)
+                        await session.commit()
+                        await session.refresh(row)
+                        expired.append(self._row_to_dict(row))
                         continue
 
                     row.status = "failed"
@@ -938,7 +1030,7 @@ class ScheduledTaskRunRepository:
         return await session.scalar(found.where(piece.occurrence_id == row.id, attempt.status.in_(UNRESOLVED)).limit(1)) is not None
 
     @staticmethod
-    async def _end_synths_time(session: AsyncSession, task: ScheduledTaskRow | None, row: ScheduledTaskRunRow, outcome: str) -> None:
+    async def _end_synths_time(session: AsyncSession, task: ScheduledTaskRow | None, row: ScheduledTaskRunRow, outcome: str, detail: dict | None = None) -> None:
         """Write beside a synth's time why it ended without work: with an attempt, it was the work that failed."""
         if task is None or task.context_mode != SYNTH_CONTEXT_MODE:
             return
@@ -946,7 +1038,7 @@ class ScheduledTaskRunRepository:
         if piece is not None:
             attempt = select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.work_id == piece.work_id).limit(1)
             started = piece.work_id is not None and await session.scalar(attempt) is not None
-            piece.outcome = "error" if started else outcome
+            piece.outcome, piece.detail = "error" if started else outcome, detail
 
     async def fail_launching_run(
         self,
@@ -957,10 +1049,12 @@ class ScheduledTaskRunRepository:
         error: str,
         now: datetime,
         expected_attempt_count: int | None = None,
+        detail: dict[str, str] | None = None,
     ) -> bool:
         """Fail a claimed launch and update its parent without a release gap.
 
         A synth's time that may be at work goes on instead, and False is returned.
+        ``detail`` is kept beside a synth's time: the refusal's code, a missing file's name.
         """
         async with self._sf() as session:
             task = await self._lock_task(session, task_id)
@@ -985,7 +1079,7 @@ class ScheduledTaskRunRepository:
             row.finished_at = now
             row.lease_owner = None
             row.lease_expires_at = None
-            await self._end_synths_time(session, task, row, "could_not_start")
+            await self._end_synths_time(session, task, row, "could_not_start", detail)
 
             previous_notice = task.web_notice if task is not None else None
             if task is not None:

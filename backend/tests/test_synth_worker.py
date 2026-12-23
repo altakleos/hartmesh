@@ -26,6 +26,7 @@ from test_work_internal_caller import app_for
 
 from app.gateway import services
 from app.gateway import synth_worker as module
+from app.gateway.storage_spaces import ExecutionStatus
 from app.gateway.synth_worker import SynthWorker
 from app.scheduler import ScheduledTaskService
 from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused
@@ -74,6 +75,8 @@ class Company:
         self.runs, self.launched, self.gateways, self.refusals = MemoryRunStore(), [], 0, []
         self.chats = []
         self.app = app_for(execution, monkeypatch)
+        self.app.state.storage_spaces_enabled, self.app.state.agent_execution = True, ExecutionStatus()
+        self.app.state.scheduled_task_run_repo = self.times
         self.start_gateway()
 
     def start_gateway(self, **options) -> ScheduledTaskService:
@@ -913,18 +916,14 @@ async def test_nine_o_clock_stays_nine_o_clock_when_the_clocks_change(company, z
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("place", "status", "reason"), [("its own", "running", None), ("nobody's", "failed", "source-not-shared")])
-async def test_a_file_that_is_missing(company, place, status, reason):
-    """Its own library is not opened here: the work says what it did not find."""
+@pytest.mark.parametrize(("place", "reason"), [("its own", "source-missing"), ("nobody's", "source-not-shared")])
+async def test_a_file_that_is_missing(company, place, reason):
     space_id = company.instance.home_id if place == "its own" else operation()
     await company.give(details={"sources": [{"kind": "space_file", "space_id": space_id, "path": "library/gone.txt"}]})
     await company.poll(2)
     ((time, _piece),) = await company.history()
-    assert (time.status, time.error) == (status, reason)
-    if status == "failed":
-        await company.nothing_is_left()
-    else:
-        assert [source["path"] for source in (await company.made())[0].sources] == ["library/gone.txt"]
+    assert (time.status, time.error) == ("failed", reason)
+    await company.nothing_is_left()
 
 
 @pytest.mark.asyncio
@@ -951,10 +950,10 @@ async def test_a_date_that_comes_while_a_time_waits_is_not_lost(company, monkeyp
     await company.poll()
     await company.come_due()
     await company.poll()
-    assert [time.status for time, _ in await company.history()] == ["running"]
+    assert [time.status for time, _ in await company.history()] == ["running", "skipped"]
     await company.settle()
     await company.poll()
-    assert [time.status for time, _ in await company.history()] == ["success", "running"]
+    assert [time.status for time, _ in await company.history()] == ["success", "skipped"]
 
 
 @pytest.mark.asyncio

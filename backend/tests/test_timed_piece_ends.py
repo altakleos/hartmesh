@@ -28,6 +28,8 @@ from app.telegram_bots.authority import internal_request
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import ResidentBusy, ResidentFilesFull
 from deerflow.agent_instances.conversations import AgentConversations
+from deerflow.agent_instances.timed_pieces import TimedPieces
+from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork, ReportWork
 from deerflow.config.scheduler_config import SchedulerConfig
 from deerflow.mcp.service_questions import unattended_stop_reason
@@ -254,6 +256,28 @@ async def test_what_a_person_does_afterwards_does_not_change_how_it_ended(compan
     await works[0].order("reopen", note="Once more")
     await company.poll()
     assert await ended(company) == ("success", "result")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("end", [_model_error, _host_ended_the_run, _gateway_gone])
+async def test_a_synth_paused_afterwards_does_not_change_how_it_ended(company, works, end):
+    await company.give()
+    await company.poll()
+    await end(works[0])
+    await company.write(AgentInstanceRow, AgentInstanceRow.id == company.instance.id, generation=AgentInstanceRow.generation + 1, status="suspended")
+    await company.poll()
+    assert await ended(company) == ("failed", "error")
+
+
+@pytest.mark.asyncio
+async def test_a_synth_that_was_paused_and_is_back_was_paused_all_the_same(company, works):
+    await company.give()
+    await company.poll()
+    (before,) = await company.rows(AgentInstanceRow, AgentInstanceRow.id == company.instance.id)
+    await _paused(works[0])
+    await company.write(AgentInstanceRow, AgentInstanceRow.id == company.instance.id, generation=before.generation)
+    await company.poll()
+    assert await ended(company) == ("failed", "paused")
 
 
 @pytest.mark.asyncio
@@ -489,6 +513,58 @@ async def test_the_limit_and_the_end_do_not_cross(company, works):
         assert (attempt.status, piece.outcome, time.status) == ("succeeded", "result", "success")
     else:
         assert (attempt.contained_reason, piece.outcome, time.status) == ("time-limit", "time_limit", "failed")
+
+
+@pytest.mark.asyncio
+async def test_an_end_that_comes_while_the_limit_is_written_waits_for_it(company, works, monkeypatch):
+    """The limit is decided on an attempt that still works: its end must not commit in between."""
+    await company.give()
+    await company.poll()
+    limited(company)
+    await began(company, LIMIT + 1)
+    looked, go_on = asyncio.Event(), asyncio.Event()
+
+    async def still_works(_session, _attempt):
+        looked.set()
+        await go_on.wait()
+        return False
+
+    monkeypatch.setattr(TimedPieces, "_run_is_over", staticmethod(still_works))
+    poll = asyncio.create_task(company.poll())
+    await looked.wait()
+    end = asyncio.create_task(works[0].end("error"))
+    await asyncio.sleep(0.3)
+    go_on.set()
+    await asyncio.gather(poll, end)
+    await company.poll()
+    (attempt,) = await company.rows(AgentWorkAttemptRow)
+    assert (attempt.contained_reason, await ended(company)) == ("time-limit", ("failed", "time_limit"))
+
+
+@pytest.mark.asyncio
+async def test_a_limit_that_comes_while_the_end_is_written_is_too_late(company, works, monkeypatch):
+    await company.give()
+    await company.poll()
+    asked = limited(company)
+    await works[0].report(**RESULT)
+    await began(company, LIMIT + 1)
+    decided, go_on, whole = asyncio.Event(), asyncio.Event(), WorkExecution._event
+
+    async def slow(self, *args, **kwargs):
+        decided.set()
+        await go_on.wait()
+        return await whole(self, *args, **kwargs)
+
+    monkeypatch.setattr(WorkExecution, "_event", slow)
+    end = asyncio.create_task(works[0].end())
+    await decided.wait()
+    poll = asyncio.create_task(company.poll())
+    await asyncio.sleep(0.3)
+    go_on.set()
+    await asyncio.gather(poll, end)
+    await company.poll()
+    ((_time, piece),) = await company.history()
+    assert (asked, piece.limit_at, await ended(company)) == ([], None, ("success", "result"))
 
 
 @pytest.mark.asyncio
