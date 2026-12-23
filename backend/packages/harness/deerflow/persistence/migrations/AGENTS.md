@@ -1,5 +1,7 @@
 Decide each new table and column in `app/gateway/account_data/register.py`.
 
+`0085_account_work`: a row or an unchanged act blocks downgrade.
+
 `0083_held_while_off`: two tables. Any row blocks downgrade.
 
 `0082_account_acts`: a stored administrator or a limited account sets
@@ -11,10 +13,10 @@ Decide each new table and column in `app/gateway/account_data/register.py`.
 
 `0079_batch_item_backoff`: item waits and provider retries. Active ones block downgrade.
 
-`0078_channel_switches` adds an empty table; no row means on. Any row blocks downgrade.
+`0078_channel_switches`: no row means on. Any row blocks downgrade.
 Older releases reject Telegram presses saved since; restore the backup to roll back.
 
-`0076_search_keys` defaults to model keys. Search keys or history block downgrade.
+`0076_search_keys`: search keys or history block downgrade.
 
 `0067_batch_item_retry_generation`: explicit retries. Paused dependency failures
 block downgrade. For 0067 and 0079, drain old writers and drop columns natively
@@ -24,8 +26,7 @@ to keep edges.
 
 `0061_synth_connection_grants`: references cascade. Downgrade drops only them.
 
-`0060_connection_sign_in` adds four empty tables. Keep the company and personal uniqueness predicates on both
-databases. An older release needs its pre-upgrade snapshot.
+`0060_connection_sign_in`: keep the company and personal uniqueness predicates. An older release needs its pre-upgrade snapshot.
 
 `0059_synths` rewrites agent rows
 and schema in one transaction: on SQLite with foreign keys off, the writer taken

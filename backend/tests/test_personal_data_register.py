@@ -368,6 +368,8 @@ ROWS = (
     ("held_connection_grants", {"instance_id": "s-team", "connection_id": "c-ben", "account_id": "ben"}, False),
     ("account_returned_work", {"act_id": "1", "account_id": "ann"}, True),
     ("account_returned_work", {"act_id": "2", "account_id": "ben"}, False),
+    ("account_work", {"account_id": "ann"}, True),
+    ("account_work", {"account_id": "ben"}, False),
 )
 
 

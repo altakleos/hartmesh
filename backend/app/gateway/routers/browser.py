@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from app.gateway import stream_auth
 from app.gateway.authz import Permissions, require_permission
 from app.gateway.browser_capability import browser_capability
+from app.gateway.open_streams import OpenStream
 from deerflow.config.paths import get_paths
 from deerflow.runtime.user_context import get_effective_user_id, reset_current_user, set_current_user
 from deerflow.utils.file_io import await_drained
@@ -270,6 +271,8 @@ async def browser_stream(websocket: WebSocket, thread_id: ThreadId) -> None:
         reset_current_user(token)
         return
 
+    open_stream = OpenStream(user.id, lambda: websocket.close(code=4401))
+
     async def _pump_frames() -> None:
         while True:
             data = await frame_queue.get()
@@ -437,6 +440,7 @@ async def browser_stream(websocket: WebSocket, thread_id: ThreadId) -> None:
     except Exception as exc:
         logger.exception("browser stream error: thread_id=%s err=%s", thread_id, exc)
     finally:
+        open_stream.over()
         pump_task.cancel()
         if input_task is not None:
             input_task.cancel()

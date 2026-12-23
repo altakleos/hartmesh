@@ -20,12 +20,16 @@ from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
 
 from app.connections.authority import lock_company_administrator
-from app.gateway.auth import account_acts, account_holds, account_rules
+from app.gateway.auth import account_acts, account_rules, account_work
 from app.gateway.auth.accounts import AccountsCommand, CommandError
 from app.gateway.auth.models import User
 from deerflow.persistence.channel_connections import ChannelConnectionRepository, ChannelCredentialCipher
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow
+from deerflow.persistence.mcp_tasks import McpTaskRepository
+from deerflow.persistence.run import RunRepository
 from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
+from deerflow.persistence.subagent_batches import SubagentBatchRepository
+from deerflow.persistence.user.access import AccountIsOff
 
 BACKEND = Path(__file__).parents[1]
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
@@ -164,6 +168,7 @@ LOCKS = (
     ("chat apps", r"^UPDATE channel_connections|FROM channel_connections.* FOR "),
     ("what is held", r"^(DELETE FROM|INSERT INTO) (identity_holds|account_returned_work)"),
     ("work", r"^UPDATE (subagent_batch|runs|telegram_bot_links)|FROM (subagent_batch\w*|runs|telegram_bot_links).* FOR "),
+    ("what is left to do", r"^(DELETE FROM|INSERT INTO|UPDATE) account_work|FROM account_work.* FOR "),
 )
 ORDER = [name for name, _ in LOCKS]
 
@@ -220,14 +225,8 @@ async def _world(installation):
     async def bring_back():
         await users.enable_identity(ISSUER, sub, actor=account_acts.OPERATOR, restore_held=True)
         for kind, target, owner in await users.list_holds(ISSUER, sub):
-            async with users.while_on(ISSUER, sub, owner) as session:
-                if session is None:
-                    continue
-                if kind == account_holds.SCHEDULE:
-                    outcome = await schedules.restore_held(target, user_id=owner, now=datetime.now(UTC), session=session)
-                else:
-                    outcome = await chat.restore_held_connection(target, owner_user_id=owner, session=session)
-                await account_holds.settle(session, ISSUER, sub, (kind, target, owner), restored=outcome == "restored")
+            ((_, outcome),) = await account_work.restore(users, schedules, chat, (ISSUER, sub), [(kind, target, owner)])
+            assert outcome != "restore_failed"
 
     async def first_sign_in():
         name = f"new-{next(counter)}"
@@ -237,11 +236,15 @@ async def _world(installation):
         async with installation.sf() as session, session.begin():
             await session.run_sync(lock_company_administrator, str(bo.id))
 
+    sf = installation.sf
+    server = account_work.AccountWork(account_work.Reach(sf=sf, users=users, runs=RunRepository(sf), schedules=schedules, batches=SubagentBatchRepository(sf), tasks=McpTaskRepository(sf), connections=chat))
+
     return SimpleNamespace(
         ana=ana,
         bo=bo,
         chat=chat,
         paths={
+            "go on in the server": server.look,
             "turn off": lambda: users.disable_identity(ISSUER, sub, actor=account_acts.OPERATOR),
             "look again": lambda: users.hold_again(ISSUER, sub),
             "bring back": bring_back,
@@ -270,7 +273,10 @@ async def test_every_change_of_an_account_takes_the_installation_first_and_the_r
     world = await _world(installation)
     await world.paths["confirm a code"]()
     postgres, held = installation.engine.dialect.name == "postgresql", set()
-    for name, path in world.paths.items():
+    # The server has something to go on with once the account is off.
+    paths = list(world.paths.items())
+    turned_off = next(number for number, (name, _) in enumerate(paths) if name == "turn off")
+    for name, path in (paths[turned_off], *paths):
         with _Order(installation.engine) as seen:
             await path()
         if not postgres:
@@ -285,7 +291,7 @@ async def test_every_change_of_an_account_takes_the_installation_first_and_the_r
             assert "work" not in locks, "the rows of large jobs, runs and chat bots are never taken with an account"
             if name in ACCOUNT_PATHS:
                 assert locks[0] == "installation", (name, locks)
-    assert not postgres or {"schedules", "chat apps", "what is held"} <= held
+    assert not postgres or {"schedules", "chat apps", "what is held", "what is left to do"} <= held
 
 
 CROSSINGS = [
@@ -298,6 +304,10 @@ CROSSINGS = [
     ("turn off", "disconnect the chat app"),
     ("turn off", "change schedules"),
     ("turn off", "bring back"),
+    ("turn off", "go on in the server"),
+    ("turn on", "go on in the server"),
+    ("bring back", "go on in the server"),
+    ("change schedules", "go on in the server"),
     ("look again", "confirm a code"),
     ("bring back", "confirm a code"),
     ("bring back", "change schedules"),
@@ -316,7 +326,8 @@ async def test_two_paths_that_cross_never_wait_for_each_other_in_a_circle(instal
     world = await _world(installation)
     for _ in range(8):
         done = await asyncio.wait_for(asyncio.gather(*(world.paths[name]() for name in (one, other, one, other)), return_exceptions=True), 60)
-        assert [outcome for outcome in done if isinstance(outcome, Exception)] == []
+        # A schedule that somebody turns on a moment after they were turned off is refused, not waited for.
+        assert [outcome for outcome in done if isinstance(outcome, Exception) and not isinstance(outcome, AccountIsOff)] == []
 
 
 @pytest.mark.asyncio

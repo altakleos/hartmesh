@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
 
 from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunModelAnswerRow, RunRow
+from deerflow.persistence.user.access import refuse_if_off
 from deerflow.runtime.run_origin import origin_kind_of
 from deerflow.runtime.runs.store.base import (
     SETTLED_TOKEN_RUN_STATUSES,
@@ -324,6 +325,9 @@ class RunRepository(RunStore):
                 # from before answer history, including on a retried put.
                 row = RunRow(run_id=run_id, model_record=None, created_at=created, evidence_seal_state="pending", run_incarnation=uuid4().hex, producer_epoch=uuid4().hex, producer_state="open", **values)
                 session.add(row)
+                await session.flush()
+                if operation_kind == "run" and status in ("pending", "running"):
+                    await refuse_if_off(session, resolved_user_id)
             else:
                 for key, value in values.items():
                     setattr(row, key, value)
@@ -1816,6 +1820,9 @@ class RunRepository(RunStore):
             session.add(new_row)
             try:
                 await session.flush()
+                if operation_kind == "run":
+                    # Anything else that reserves the conversation executes nothing, and a deletion needs it.
+                    await refuse_if_off(session, user_id)
                 admitted = self._row_to_dict(new_row)
                 await session.commit()
             except IntegrityError as exc:

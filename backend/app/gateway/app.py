@@ -1232,10 +1232,19 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 # No export is prepared here, but one an earlier single-process run left still goes.
                 remove_left_exports(get_paths())
 
+            from app.gateway.account_ends import account_work_of
+
+            app.state.account_work = account_work_of(app)
+            if app.state.account_work is not None:
+                await app.state.account_work.start()
+
             try:
                 async with queued_upload_cleanup_lifetime(app):
                     yield
             finally:
+                # First: it reaches the stores and services that stop after it.
+                if app.state.account_work is not None:
+                    await app.state.account_work.stop()
                 # Before the database closes: a company key's tests not yet saved are not saved.
                 from app.gateway.routers import company_model_keys
 
@@ -1453,11 +1462,13 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     )
 
     # Auth: reject unauthenticated requests to non-public paths (fail-closed safety net)
-    from app.gateway.refusals import SynthUnavailable, refusal_handler, unavailable_handler
+    from app.gateway.refusals import SynthUnavailable, off_handler, refusal_handler, unavailable_handler
     from deerflow.agent_instances.contract import Refusal
+    from deerflow.persistence.user.access import AccountIsOff
 
     app.add_exception_handler(Refusal, refusal_handler)
     app.add_exception_handler(SynthUnavailable, unavailable_handler)
+    app.add_exception_handler(AccountIsOff, off_handler)
 
     @app.middleware("http")
     async def bind_customer_policy(request: Request, call_next):

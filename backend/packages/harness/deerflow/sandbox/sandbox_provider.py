@@ -178,6 +178,18 @@ class SandboxProvider(ABC):
         """
         pass
 
+    def stop_for_user(self, user_id: str) -> int | None:
+        """Stop the sandboxes of a person whose account is off, whoever started them; blocking.
+
+        Answers how many are left, and may be asked again until none is. One
+        that is in use is left to the run that uses it, which was asked to stop,
+        and counts as left. Optional: ``None`` from a provider that can't stop, or
+        name, the sandboxes of one person. Its idle time is no answer either: a
+        Gateway that starts takes a parked sandbox over, and its time begins anew.
+        """
+        del user_id
+        return None
+
     def reset(self) -> None:
         """Clear cached state that survives provider instance replacement.
 

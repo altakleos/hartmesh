@@ -20,6 +20,7 @@ from deerflow.persistence.subagent_batches.cancellation import finish_before_can
 from deerflow.persistence.subagent_batches.model import SubagentBatchDependencyRow, SubagentBatchItemRow, SubagentBatchRow
 from deerflow.persistence.subagent_batches.public import bound_followup_projection
 from deerflow.persistence.subagent_batches.scope import known_scope_candidate, ordinary_batch, startup_lock_budget
+from deerflow.persistence.user.access import refuse_if_off
 from deerflow.runtime.runs.schemas import GOAL_RUN_HARD_STOP_REASONS, MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.subagents.acceptance_checks import AcceptanceVerdict, parse_file_criterion, validate_acceptance_verdict
 from deerflow.subagents.batch_dependencies import batch_dependencies
@@ -472,6 +473,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                 for table, values in ((SubagentBatchItemRow.__table__, rows), (SubagentBatchDependencyRow.__table__, edges)):
                     for start in range(0, len(values), _ITEM_INSERT_CHUNK):
                         await session.execute(table.insert(), values[start : start + _ITEM_INSERT_CHUNK])
+                await refuse_if_off(session, user_id)
                 await session.commit()
             except IntegrityError:
                 await session.rollback()
@@ -1329,6 +1331,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             elif action == "resume" and batch.status == "paused":
                 batch.execution_spec = _without_provider_outage(batch.execution_spec)
                 await self._refresh_batch_status(session, batch, now=now, resuming=True)
+                await refuse_if_off(session, user_id)
             elif action == "cancel":
                 await _cancel_locked_batch(session, batch, reason=reason, now=now)
             batch.updated_at = now
@@ -1409,5 +1412,6 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                 batch.status = "queued"
                 batch.completed_at = None
                 batch.updated_at = now
+            await refuse_if_off(session, user_id)
             await session.commit()
             return self._item_dict(item)

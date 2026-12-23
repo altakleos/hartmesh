@@ -64,7 +64,8 @@ connect codes, person keys, Spaces by id, conversations (`threads_meta`),
 `users` by id, synths by id, a person's own connections and their grants,
 `scheduled_tasks` by id, `channel_connections` by id, hold records. Schedules
 come before the connections because a schedule's notice holds its schedule and
-then takes a bot's link, and whoever holds a link takes its connection. For the
+then takes a bot's link, and whoever holds a link takes its connection. That holds
+only as long as a conversation with a synth has no schedule of its own. For the
 same reason connecting a bot takes the owner's `users` row before the link, and
 the refusal never waits for a link or for a bot's connect code. This is the one order for everybody, also where no account changes; a
 path may leave steps out, never go back. Whoever looks at a second Space after a
@@ -96,6 +97,33 @@ connections in its own transaction; each schedule and chat app returns under
 deletes one removes the held grant too, after the live one.
 `account_returned_work` counts what really came back, by the act that turned the
 account on; nothing tells the person yet, `told_at` is for that.
+Whether a held schedule runs is the person's to say: a write that changes its
+status while the account is on calls `_decided_by_the_person`, any other edit does
+not, and a restore whose record is gone is rolled back. A chat app needs none:
+only a refusal leaves it `held`.
+
+Nothing begins for an account that is off, also not for a request that was let in
+before. Whoever stores something that runs calls `refuse_if_off` (`access.py`) in that
+transaction, after its own rows are written and before the commit; the refusal
+takes neither runs nor jobs, so the two can't wait for each other. A schedule asks
+before its quota and its row on PostgreSQL, as the order above says; on SQLite the
+write lock comes first. A task that already runs on another server is stored with
+its cancel request instead. A new kind of work needs this and a case in
+`tests/test_account_off_starts_nothing.py`.
+
+What still has to end or come back is one `account_work` row, written last in the
+transaction that turns the account off, on, or deletes it. `app/gateway/auth/account_work.py`
+does the work, in the commands and in every Gateway's loop, and is the only writer.
+A step lists first, then asks `still_mine`, then ends by id: never end by owner,
+or turning on in between loses what the person just started. No step takes an
+account's row together with a run, a job or a bot's link. A new kind of work gets a step
+there, its counts in `detail`, and `until` only where its end is certain, and a
+line in `_everything_left`: the row goes only when that one statement finds nothing.
+A provider that can't tell whether a sandbox has ended leaves the row unconfirmed. What
+only one process holds (streams, exports, tool sessions, browsers) ends in
+`app/gateway/account_ends.py`, by asking whose account is off, each in a task of
+its own: one that hangs may hold up neither the loop nor another account.
+`account_acts.changed` is false for a request that changed nothing; `last` skips it.
 
 `installation_facts.administrator_existed` closes `/initialize` for good. Every
 write that stores or takes away the administrator role calls

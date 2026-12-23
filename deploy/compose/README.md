@@ -444,14 +444,34 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   scheduler records as a failed occurrence naming the refusal, so no run
   starts. A sign-in is refused even when the claim admits, with "Your
   access to this workspace has been turned off. Ask your administrator."
-  (`sso_access_off`) and a journal line naming issuer and subject. **A
-  connection that was already open is not closed by this command**: a run's
-  stream ends because the run is cancelled (next), a download already in
-  progress completes, and a browser WebSocket stays open until its client
-  closes it or the Gateway restarts. It also
+  (`sso_access_off`) and a journal line naming issuer and subject. **What
+  was already open ends within seconds**, by the running Gateway: answers being
+  streamed, a browser WebSocket (closed with `4401`), a prepared export, and
+  the tool sessions and browsers kept for the person. Only a file whose download
+  has already begun still completes. It also
   **ends the running work of every account the refusal covers** (a subject
   with an account under each configured provider is refused on both, and both
-  have their runs ended): each run is cancelled the way the person's own
+  have their runs ended).
+  **The Gateway goes on with whatever is left.** What still has to end is one
+  row for the account (`account_work`, migration `0085_account_work`), written
+  with the refusal. The command does the work itself while it runs; if it ends early, is
+  killed, or its wait runs out, a running Gateway takes over within 30 seconds, also
+  after a restart, and ends what the command can't reach: long tool tasks and
+  the person's sandboxes. `work` in the output is what was still open:
+  `null` when nothing is, otherwise `state` (`stopping`, or `unconfirmed` once
+  two minutes have passed), `can_retry` and `repeated`. A re-run is the same act
+  with a new limit. Two things can't be hurried (`can_retry` is false): a part
+  of a large job whose worker does not answer has ended after 61 minutes
+  at the latest, and a sandbox the provider can't stop for one person, as a
+  remote one, stays `unconfirmed` until the account is on again: its idle time
+  (`sandbox.idle_timeout`) begins anew when a Gateway restarts, so nobody can
+  say when it has ended. The containers of the person's private synths are
+  stopped and counted too, with what a reply left running in them.
+  **Nothing new begins after the refusal**, not even for a request that was let
+  in just before it: a run, a large job and a schedule are refused (`401`) where
+  they are stored. A long tool task that has already begun on another server is
+  kept and asked to end.
+  Each run is cancelled the way the person's own
   cancel would be, the Gateway that owns it applies that, and the command
   waits for each run to reach a terminal status before it answers. What is
   *guaranteed* is that the run is cancelled, its stream ends, and no new run
@@ -483,7 +503,8 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   sessions are ended and the tokens are revoked either way, and nothing new
   starts. A run can be unconfirmed because it is still unwinding or because
   the Gateway is not answering, and the command cannot tell those apart from
-  the database, so it does not guess: re-run it to see whether the run has
+  the database, so it does not guess. A running Gateway goes on by itself; re-run
+  the command to see whether the run has
   since stopped, and only investigate the Gateway if it stays unconfirmed.
   `--wait-seconds` moves the bound (default 120). Ids under
   `runs_finished_first` are runs that completed on their own before the
@@ -506,8 +527,8 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   ids). It forgets the connect codes the person had not used yet
   (`channel_bindings.connect_codes_ended`), so none can bind a chat account
   or turn a held binding back on. The initial refusal ends existing sessions
-  in the same transaction. If `disable` is interrupted, run it again to finish
-  cleanup. Both forms of `enable` discard any remaining personal connection
+  in the same transaction. If `disable` is interrupted, the Gateway finishes
+  what is running; run the command again to revoke the tokens and to see the result. Both forms of `enable` discard any remaining personal connection
   codes and receipts before lifting the refusal. Use a fresh code to link
   another account. What is held is recorded for the identity (migrations
   `0027_account_access` and `0083_held_while_off`) in the same transaction
@@ -534,8 +555,11 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   the hold stays paused (`time_passed`), one the person changed or removed
   since is left as it is (`changed_since`, `gone`), and one that could not
   be turned back on (`restore_failed`) stays in the record, its surface
-  named under `surfaces_unconfirmed` with exit **2**, for a re-run to try
-  again. One whose account was turned off again meanwhile
+  named under `surfaces_unconfirmed` with exit **2**; a running Gateway tries it
+  again every 15 seconds, as it finishes a restore that was interrupted, and so does a re-run.
+  Turning a schedule on or off, once the person is back, takes it out
+  of the record, so a restore that comes later never undoes it; changing its
+  title or text does not. One whose account was turned off again meanwhile
   (`turned_off_again`) stays off and in the record, for the next restore.
   `synth_connections.returned` counts the person's own connections switched
   on again for synths: only the very same connection, and only where the
@@ -543,6 +567,14 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   `disable` held nothing, or a plain `enable` discarded it. Sessions and tokens never come back,
   with or without the flag. A plain `enable` followed by another `disable`
   and a restore turns on only what that second `disable` held.
+- **Telegram bots after an upgrade.** Before migration `0083_held_while_off` a
+  Gateway could stop a person's bot a moment before `disable` recorded it, and
+  nothing brought that bot back. For accounts that are off, the Gateway finds
+  such bots when it starts and records them, so `enable --restore-held` turns
+  them on. For accounts that were turned on before the upgrade it can't: a
+  lost bot looks the same as one left off on purpose. Ask anybody whose
+  account was off before the upgrade to look at their bots, and to connect
+  again any that is still off.
 - `end-sessions` signs one account out everywhere without turning it off and
   without touching its tokens: every open session is refused at its next
   request and the next sign-in re-reads the claim. A run already executing
@@ -635,8 +667,8 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   parked sandbox, a pooled MCP server session, a headless browser, a queued
   memory update, an account export being prepared), at a background MCP
   task, at a subagent batch, or at a channel message waiting to be
-  processed, and none of them appears under `surfaces`. A parked sandbox is
-  stopped by its idle timeout (`sandbox.idle_timeout`); a background MCP
+  processed, and none of them appears under `surfaces`. The Gateway stops a
+  parked sandbox where its provider can (`work`, above); a background MCP
   task the person started keeps running at its remote server until it
   finishes or is cancelled there.
   For an identity with no account every surface is named with a count of 0. A surface refused or limited at its next use, and

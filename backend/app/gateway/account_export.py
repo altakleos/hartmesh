@@ -781,6 +781,10 @@ class AccountExportService:
         logger.info("Account export for user %s removed (%s)", user_id, job.state)
         return True
 
+    def owners(self) -> set[str]:
+        """The people who have an export here, being prepared or ready."""
+        return set(self._jobs)
+
     def end_for_owners(self, owners: frozenset[str]) -> dict[str, int]:
         """A refused person's export is thrown away: nobody may download it now."""
         ended = {owner: 1 for owner in owners if self.discard(owner)}

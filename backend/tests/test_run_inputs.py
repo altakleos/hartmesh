@@ -20,7 +20,7 @@ from deerflow.runtime.runs.manager import RunManager
 from deerflow.runtime.runs.store.memory import MemoryRunStore
 
 USER_ID = "00000000-0000-0000-0000-000000000001"
-_RUN_TABLES = (RunRow.__table__, RunChangeClockRow.__table__, CompletedRunSnapshotRow.__table__)
+_RUN_TABLES = (RunRow.metadata.tables["users"], RunRow.__table__, RunChangeClockRow.__table__, CompletedRunSnapshotRow.__table__)
 
 
 @pytest.mark.asyncio

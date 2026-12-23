@@ -60,12 +60,15 @@ def record(
     at: datetime | None = None,
     act_id: str | None = None,
     detail: Mapping[str, int] | None = None,
+    changed: bool = True,
 ) -> str:
     """Add one act to the caller's transaction and return its id.
 
     A caller that may repeat a request passes its own ``act_id``: the second
-    write is refused with the rest of its transaction. ``detail`` holds counts
-    by a plain word, so that no name, address or credential can end up here.
+    write is refused with the rest of its transaction. ``changed`` is false for
+    a request that changed nothing and is kept only to be answered again; see
+    ``last``. ``detail`` holds counts by a plain word, so that no name, address
+    or credential can end up here.
     """
     if act not in ACTS:
         raise ValueError(f"Unknown act: {act!r}")
@@ -84,9 +87,16 @@ def record(
         subject=subject,
         at=at or datetime.now(UTC),
         detail=dict(detail) if detail else None,
+        changed=changed,
     )
     session.add(row)
     return row.id
+
+
+async def last(session: AsyncSession, account_id: str, act: str) -> AccountActRow | None:
+    """The last time this was really done to the account; None when it never was, or not since acts are recorded."""
+    done = AccountActRow
+    return await session.scalar(select(done).where(done.account_id == account_id, done.act == act, done.changed).order_by(done.at.desc()).limit(1))
 
 
 async def note_administrator(session: AsyncSession) -> bool:

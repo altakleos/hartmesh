@@ -20,6 +20,7 @@ from deerflow.persistence.scheduled_tasks import ScheduledTaskLimitsExhausted, S
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 from deerflow.persistence.scheduled_tasks.sql import ActiveScheduledTaskMutationConflict, hold_active_tasks
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.persistence.user.access import IdentityHoldRow
 
 NOW = datetime(2026, 10, 3, 8, tzinfo=UTC)
 VERDICT = {"satisfied": False, "blocker": "goal_not_met_yet", "reason": "missing evidence", "evidence_summary": "none", "relied_on_assumption": False, "stand_down_reason": "max_continuations"}
@@ -49,7 +50,11 @@ async def database(tmp_path, *, backend="sqlite"):
         async with engine.begin() as conn:
             if schema:
                 await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
-            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[ScheduledTaskRow.__table__, ScheduledTaskRunRow.__table__, RunRow.__table__, ThreadMetaRow.__table__, ScheduledTaskEventRow.__table__]))
+            await conn.run_sync(
+                lambda sync: Base.metadata.create_all(
+                    sync, tables=[Base.metadata.tables["users"], IdentityHoldRow.__table__, ScheduledTaskRow.__table__, ScheduledTaskRunRow.__table__, RunRow.__table__, ThreadMetaRow.__table__, ScheduledTaskEventRow.__table__]
+                )
+            )
         sf = async_sessionmaker(engine, expire_on_commit=False)
         yield sf, ScheduledTaskRepository(sf), ScheduledTaskRunRepository(sf)
     finally:
@@ -412,7 +417,7 @@ async def test_postgres_owner_quota_serializes_separate_sessions():
     try:
         async with engine.begin() as conn:
             await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
-            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[ScheduledTaskRow.__table__, ScheduledTaskRunRow.__table__]))
+            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Base.metadata.tables["users"], IdentityHoldRow.__table__, ScheduledTaskRow.__table__, ScheduledTaskRunRow.__table__]))
         sf = async_sessionmaker(engine, expire_on_commit=False)
         tasks_a, tasks_b = ScheduledTaskRepository(sf), ScheduledTaskRepository(sf)
         for index in range(19):

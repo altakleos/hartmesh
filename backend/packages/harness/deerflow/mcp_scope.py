@@ -71,6 +71,17 @@ def mcp_scope_belongs_to_thread(scope_key: str, *, user_id: str, thread_id: str)
     return isinstance(decoded, list) and len(decoded) == 3 and decoded[0] == user_id and decoded[1] == thread_id
 
 
+def mcp_scope_owner(scope_key: str) -> str | None:
+    """Whose session *scope_key* was minted for, in both encodings; None when it can't be read."""
+    if not scope_key.startswith(_V2_SCOPE_PREFIX):
+        return scope_key.partition(":")[0] or None
+    try:
+        decoded = json.loads(scope_key[len(_V2_SCOPE_PREFIX) :])
+    except ValueError:
+        return None
+    return decoded[0] if isinstance(decoded, list) and len(decoded) == 3 and isinstance(decoded[0], str) else None
+
+
 def runtime_thread_incarnation(runtime: Any | None) -> str | None:
     """Read the server-owned incarnation from ``ToolRuntime.context``."""
     if runtime is None:

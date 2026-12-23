@@ -157,8 +157,8 @@ the document only when the command was given the store that lets it look:
 what a Gateway process keeps for a person between requests (a parked
 sandbox, a pooled MCP session, a browser, a queued memory update), and a
 channel message waiting to be processed are not
-examined in this build and are absent from ``surfaces``. A parked sandbox
-is stopped by its idle timeout. A background MCP task the person started
+examined in this build and are absent from ``surfaces``. The Gateway
+stops a parked sandbox where its provider can. A background MCP task the person started
 keeps running at its remote server; cancel it there if that matters.
 Native subagent batches are cancelled durably. Cancelled items that were
 ever claimed remain unconfirmed (exit 2), even on repeated commands: this
@@ -228,9 +228,9 @@ import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from app.gateway.auth import account_acts, account_holds, account_rules
+from app.gateway.auth import account_acts, account_holds, account_rules, account_work
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import ReleasedAccount, SQLiteUserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
@@ -378,7 +378,7 @@ CONFIRMED_BY_BATCH_STATUS = "batch_status"
 DURABLE_PROCESS_SURFACES = ("subagent_batches",)
 
 #: What a cancelled subagent batch's items say, instead of "Cancelled by user".
-BATCH_CANCEL_REASON = "Cancelled because the account was turned off"
+BATCH_CANCEL_REASON = account_work.JOB_ENDED
 
 #: Surfaces whose state outlives the process that kept it: a sandbox's
 #: container keeps running after its Gateway is gone, so with no live process
@@ -399,8 +399,7 @@ HELD_SURFACES = {"schedules": "schedule", "channel_bindings": "channel_binding"}
 #: to be processed (dead letters included).
 QUEUED_WORK_SURFACES = ("scheduled_occurrences", "channel_receipts")
 
-#: What an ended occurrence and channel message say.
-SCHEDULED_OCCURRENCE_ENDED_ERROR = "the owner's account was turned off"
+#: What an ended channel message says.
 CHANNEL_RECEIPT_OWNER_REFUSED = "owner_refused"
 
 
@@ -458,6 +457,8 @@ class _Disabling:
     account: User | None
     clock: SurfaceClock
     recorded: bool = False
+    #: The accounts whose work this command ends itself.
+    claims: tuple[account_work.Claim, ...] = ()
     sessions_ended: frozenset[str] = frozenset()
     synths: dict[str, int] = field(default_factory=dict)
     committed: int = 0
@@ -917,7 +918,9 @@ class AccountsCommand:
         if all(state.failure is not None for state in states):
             return [state.failure for state in states]  # type: ignore[misc]
         try:
-            await self._disable_together(states)
+            # The server leaves these accounts to this command, and goes on where it ends.
+            async with account_work.tended(self._users.sessions, [claim for state in states for claim in state.claims]):
+                await self._disable_together(states)
         except Exception as exc:  # noqa: BLE001 - every refusal has committed, so each identity's entry must still say how far it got
             logger.warning("Stopped disabling %d identities: %s", len(states), exc)
             for state in states:
@@ -979,9 +982,10 @@ class AccountsCommand:
 
     async def _disable_refuse(self, state: _Disabling) -> None:
         try:
-            change = await self._users.disable_identity(*state.identity, actor=account_acts.OPERATOR, allow_no_administrator=self._allow_no_administrator)
+            change = await self._users.disable_identity(*state.identity, actor=account_acts.OPERATOR, allow_no_administrator=self._allow_no_administrator, holder=uuid4().hex)
         except account_rules.LastAdministrator:
             raise LastAdministratorStays() from None
+        state.claims = change.work
         state.recorded = change.changed
         state.sessions_ended = change.sessions_ended
         state.synths = {"ownerless": change.ownerless, "operations_abandoned": change.operations_abandoned}
@@ -1088,6 +1092,10 @@ class AccountsCommand:
             undone="sessions are refused at their next request and no new run starts, but the runs named in `runs_unconfirmed` had not reached a terminal status when the wait ran out; re-run this command to see whether they have since",
         )
         document["note"] += self._surfaces_note(clock)
+        async with self._users.sessions() as session:
+            document["work"] = (await account_work.standing(session, [str(account.id)])).get(str(account.id))
+        if document["work"] is not None:
+            document["note"] += "; what is left, such as the sandboxes, is recorded and ended by the server whenever it runs, without this command: `work` says how far that is"
         state.finished = True
 
     @staticmethod
@@ -1204,7 +1212,11 @@ class AccountsCommand:
         if surface == "scheduled_occurrences":
             if self._schedules is None:
                 return 0, 0
-            ended = await self._schedules.end_queued_occurrences(user_ids, error=SCHEDULED_OCCURRENCE_ENDED_ERROR, now=now)
+            waiting = await self._schedules.list_queued_occurrences(user_ids)
+            # Read again after the list: one that was turned on meanwhile keeps what they start.
+            if waiting and not await account_work.still_off(self._users.sessions, user_ids):
+                return 0, 0
+            ended = await account_work.end_occurrences(self._schedules, user_ids, now=now, occurrences=waiting)
             return ended, await self._schedules.count_launching_occurrences(user_ids)
         if self._receipts is None:
             return 0, 0
@@ -1257,13 +1269,16 @@ class AccountsCommand:
         ids = [str(covered.id) for covered in accounts]
         if self._batches is not None:
             for user_id in ids:
-                for row in await self._batches.list_active_by_user(user_id):
+                active = await self._batches.list_active_by_user(user_id)
+                if active and not await account_work.still_off(self._users.sessions, [user_id]):
+                    active = []
+                for row in active:
                     batch_id = str(row["id"])
                     if batch_id in work.batches and batch_id not in work.failed:
                         continue
                     work.batches[batch_id] = user_id
                     try:
-                        result = await self._batches.cancel_batch(batch_id, user_id=user_id, reason=BATCH_CANCEL_REASON, teardown=True)
+                        result = await account_work.cancel_job(self._batches, batch_id, user_id)
                     except Exception as exc:  # noqa: BLE001 - one batch that refuses must not hide the others
                         logger.warning("Failed to cancel subagent batch %s: %s", batch_id, exc)
                         work.failed.add(batch_id)
@@ -1375,7 +1390,9 @@ class AccountsCommand:
         issuer, subject = identity
         record = await self._users.list_holds(issuer, subject)
         try:
-            withdrawn = await self._users.enable_identity(issuer, subject, actor=account_acts.OPERATOR, account_id=str(account.id) if account is not None else None, discard_holds=not restore_held, restore_held=restore_held)
+            withdrawn = await self._users.enable_identity(
+                issuer, subject, actor=account_acts.OPERATOR, account_id=str(account.id) if account is not None else None, discard_holds=not restore_held, restore_held=restore_held, holder=uuid4().hex
+            )
         except ReleasedAccount as exc:
             return {"command": "enable", "error": "released", "id": exc.account_id, "returncode": 1}
         if self._sweeps is not None:
@@ -1386,24 +1403,13 @@ class AccountsCommand:
         restored: dict[str, Any] = {surface: [] for surface in HELD_SURFACES}
         stayed_off: list[dict[str, str]] = []
         if restore_held:
-            now = await self._schedules.authority_now(fallback=datetime.now(UTC)) if self._schedules is not None else datetime.now(UTC)
-            for kind, target_id, user_id in record:
+            async with account_work.tended(self._users.sessions, withdrawn.work):
+                outcomes = await account_work.restore(self._users, self._schedules, self._channel_connections, identity, record)
+                for claim in withdrawn.work:
+                    failures = sum(outcome == "restore_failed" for (_, _, user_id), outcome in outcomes if user_id == claim.account_id)
+                    await account_work.report(self._users.sessions, claim, [account_work.Open("restores", failures)])
+            for (kind, target_id, _), outcome in outcomes:
                 surface = _surface_of(kind)
-                try:
-                    async with self._users.while_on(issuer, subject, user_id) as session:
-                        if session is None:
-                            # Turned off meanwhile: it stays off, and stays recorded.
-                            stayed_off.append({"surface": surface, "id": target_id, "reason": "turned_off_again"})
-                            continue
-                        if surface == "schedules":
-                            outcome = await self._schedules.restore_held(target_id, user_id=user_id, now=now, session=session) if self._schedules is not None else "not_reached"
-                        else:
-                            outcome = await self._channel_connections.restore_held_connection(target_id, owner_user_id=user_id, session=session) if self._channel_connections is not None else "not_reached"
-                        await account_holds.settle(session, issuer, subject, (kind, target_id, user_id), restored=outcome == "restored")
-                except Exception as exc:  # noqa: BLE001 - one that cannot be restored must not hold back the others
-                    logger.warning("Failed to restore held %s %s: %s", kind, target_id, exc)
-                    stayed_off.append({"surface": surface, "id": target_id, "reason": "restore_failed"})
-                    continue
                 if outcome == "restored":
                     restored[surface].append(target_id)
                 else:
@@ -1439,7 +1445,7 @@ class AccountsCommand:
             if any(entry["reason"] == "turned_off_again" for entry in stayed_off):
                 document["note"] += "; the ones whose reason is `turned_off_again` met a new refusal and are still recorded for it"
             if failed:
-                document["note"] += "; the ones whose reason is `restore_failed` could not be turned back on and are still recorded; re-run this command with --restore-held to try them again"
+                document["note"] += "; the ones whose reason is `restore_failed` could not be turned back on and are still recorded; a running Gateway tries them again by itself, or re-run this command with --restore-held to try them now"
             if not record:
                 document["note"] += "; no hold was recorded for this identity: its disable held nothing, or an enable without --restore-held has discarded the record since (`list` shows every record still held)"
         elif any(held.values()):
@@ -1611,6 +1617,7 @@ class AccountsCommand:
             await self._purge_released_search_rows(session, account_id, gone)
             deleted_connections, cancellations = await session.run_sync(self._remove_released_connections, account_id)
             await account_holds.forget(session, account_id)
+            claims = await account_work.begin(session, [account_id], account_work.DELETING, holder=uuid4().hex)
         # Cancellation cannot interfere with the account transaction or cancel
         # a credential when an unrelated release step rolls back.
         cancelled = 0
@@ -1624,7 +1631,8 @@ class AccountsCommand:
         released = {"command": "release-seat", "released": account_id, **counts, "space": slot}
         try:
             refreshed = await self._users.get_user_by_id(account_id)
-            cleanup = await self.end_sessions(identity, refreshed, end_running_work=True)
+            async with account_work.tended(self._users.sessions, claims):
+                cleanup = await self.end_sessions(identity, refreshed, end_running_work=True)
         except Exception as exc:
             logger.warning("Account %s is released; cleanup is unconfirmed (%s)", account_id, type(exc).__name__)
             return {**released, "cleanup_pending": True, "error": "cleanup_unconfirmed", "returncode": EXIT_UNCONFIRMED_RUNS}
@@ -1893,7 +1901,7 @@ class AccountsCommand:
         listed_at: list[float] = []
         for accounts in groups:
             try:
-                found.append({str(row["run_id"]): user_id for user_id, row in await self._active_runs(accounts, above=above)})
+                found.append({str(row["run_id"]): user_id for user_id, row in await self._active_runs(accounts, above=above, of_refused=relook)})
             except Exception as exc:  # noqa: BLE001 - one identity's fault must not stop the others
                 found.append(exc)
             listed_at.append(time.monotonic())
@@ -1908,7 +1916,7 @@ class AccountsCommand:
                     arrived: dict[str, str] = {}
                     if isinstance(owners, dict):
                         try:
-                            arrived = {str(row["run_id"]): user_id for user_id, row in await self._active_runs(accounts, above=above) if str(row["run_id"]) not in owners}
+                            arrived = {str(row["run_id"]): user_id for user_id, row in await self._active_runs(accounts, above=above, of_refused=relook) if str(row["run_id"]) not in owners}
                         except Exception as exc:  # noqa: BLE001 - as above
                             found[index] = exc
                     late.append(arrived)
@@ -1937,13 +1945,8 @@ class AccountsCommand:
 
     async def _cancel_and_wait(self, owners: dict[str, str], *, until: float | None = None) -> dict[str, tuple[str, float]]:
         """Ask for each run's cancellation, then wait until ``until`` at the latest; returns the status each run that stopped reached, and when it was seen."""
-        for run_id, user_id in owners.items():
-            try:
-                # The request the run's own cancel route persists; the owning
-                # worker applies it at its next lease renewal.
-                await self._runs.request_cancel(run_id, action="interrupt")  # type: ignore[union-attr]
-            except Exception as exc:  # noqa: BLE001 - one run that refuses the request must not hide the others
-                logger.warning("Failed to request cancellation of run %s: %s", run_id, exc)
+        for run_id in owners:
+            await account_work.ask_run_to_stop(self._runs, run_id)
         return await self._wait_for_terminal(owners, until=until)
 
     async def _wait_for_terminal(self, owners: dict[str, str], *, until: float | None = None) -> dict[str, tuple[str, float]]:
@@ -1996,8 +1999,11 @@ class AccountsCommand:
             return 0
         return sum([sum(1 for record in await self._tokens.list_for_user(str(account.id)) if record.get("revoked_at") is None) for account in accounts])
 
-    async def _active_runs(self, accounts: list[User], *, above: str | None = None) -> list[tuple[str, dict[str, Any]]]:
-        """Each non-terminal run these accounts own, with its owner; with ``above``, only those sealed above that role."""
+    async def _active_runs(self, accounts: list[User], *, above: str | None = None, of_refused: bool = False) -> list[tuple[str, dict[str, Any]]]:
+        """Each non-terminal run these accounts own, with its owner; with ``above``, only those sealed above that role.
+
+        ``of_refused``: none once an account is on again, whose runs are its own business.
+        """
         if self._runs is None:
             return []
         found: list[tuple[str, dict[str, Any]]] = []
@@ -2005,6 +2011,8 @@ class AccountsCommand:
             for row in await self._runs.list_active_by_user(str(account.id)):
                 if row.get("run_id") and (above is None or _sealed_role_above(row, above)):
                     found.append((str(account.id), row))
+        if of_refused and found and not await account_work.still_off(self._users.sessions, [str(account.id) for account in accounts]):
+            return []
         return found
 
     async def _count_schedules(self, account: User) -> int:

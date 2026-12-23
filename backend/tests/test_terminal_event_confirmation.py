@@ -60,6 +60,7 @@ async def stores(request, tmp_path):
                 lambda c: RunEventRow.metadata.create_all(
                     c,
                     tables=[
+                        RunRow.metadata.tables["users"],
                         RunEventRow.__table__,
                         RunEventThreadSeqRow.__table__,
                         RunRow.__table__,

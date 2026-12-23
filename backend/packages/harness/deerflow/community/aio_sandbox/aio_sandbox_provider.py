@@ -4349,6 +4349,33 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         if any(info.owner == key for info in self._backend.list_running(strict=True)):
             raise BackingUnavailable("Conversation container absence is not confirmed")
 
+    def stop_for_user(self, user_id: str) -> int | None:
+        """Stop this person's containers on this Docker host, found by their owner label.
+
+        One that another Gateway process owns, or that a run still uses, is
+        left and counted. Remote sandboxes and Apple containers carry no
+        label that can be asked for here. The container of a synth carries no
+        person's either: ``account_work`` counts those of a private one by its files.
+        """
+        if not isinstance(self._backend, LocalContainerBackend) or self._backend.runtime != "docker":
+            return super().stop_for_user(user_id)
+
+        def running():
+            return {info.sandbox_id: info for info in self._backend.list_running(strict=True) if info.owner is not None and info.owner[0] == user_id}
+
+        observed = running()
+        with self._lock:
+            known = {sandbox_id: owner for sandbox_id, owner in (*self._active_sandbox_identity.items(), *self._warm_pool_identity.items()) if owner is not None and owner[0] == user_id}
+        for sandbox_id in sorted(known.keys() | observed.keys()):
+            actual = observed.get(sandbox_id)
+            try:
+                if actual is not None:
+                    self._assert_managed_container(actual, teardown=True)
+                self._retire_unheld_container(sandbox_id, actual, actual.owner if actual is not None else known[sandbox_id])
+            except Exception as error:  # noqa: BLE001 - one that stays must not keep the others from ending; it is counted below
+                logger.info("Sandbox %s of an account that is off is not stopped yet: %s", sandbox_id, error)
+        return len(running())
+
     def _retire_unheld_container(self, sandbox_id, actual, key, *, _expected_teardown=None):
         """One canonical holder/local/store-fenced path for inspected identity."""
         from deerflow.spaces.backings import BackingUnavailable

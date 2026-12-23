@@ -35,7 +35,9 @@ async def producer_db(request, tmp_path):
         async with engine.begin() as conn:
             if schema:
                 await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
-            await conn.run_sync(lambda c: RunRow.metadata.create_all(c, tables=[RunRow.__table__, RunChangeClockRow.__table__, RunEventRow.__table__, RunEventThreadSeqRow.__table__, CompletedRunSnapshotRow.__table__]))
+            await conn.run_sync(
+                lambda c: RunRow.metadata.create_all(c, tables=[RunRow.metadata.tables["users"], RunRow.__table__, RunChangeClockRow.__table__, RunEventRow.__table__, RunEventThreadSeqRow.__table__, CompletedRunSnapshotRow.__table__])
+            )
         sf = async_sessionmaker(engine, expire_on_commit=False)
         yield SimpleNamespace(engine=engine, sf=sf, runs=RunRepository(sf), events=DbRunEventStore(sf), backend=request.param)
     finally:

@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from support.account_installation import unasked
 
 os.environ.setdefault("AUTH_JWT_SECRET", "test-secret-key-accounts-batch-min-32-chars")
 
@@ -239,7 +240,7 @@ async def test_each_entry_is_the_document_the_single_subject_form_prints(stores)
 
 @pytest.mark.anyio
 async def test_a_run_admitted_during_the_wait_is_found_and_counted_for_its_own_identity(stores) -> None:
-    """A request that authenticated before the refusal committed can insert a run after the first look."""
+    """A Gateway of a release before, still running beside this one, can insert a run after the first look."""
     first = await stores.users.create_user(_account("sub-a"))
     second = await stores.users.create_user(_account("sub-b"))
     await _seed_run(stores, str(first.id))
@@ -251,7 +252,8 @@ async def test_a_run_admitted_during_the_wait_is_found_and_counted_for_its_own_i
     async def _meanwhile(owners: dict[str, str], **kwargs) -> dict[str, str]:
         stopped = await cancel_and_wait(owners, **kwargs)
         if not late:
-            late.append(await _seed_run(stores, str(second.id)))
+            with unasked():
+                late.append(await _seed_run(stores, str(second.id)))
         return stopped
 
     command._cancel_and_wait = _meanwhile
@@ -291,7 +293,7 @@ async def test_every_run_is_asked_to_stop_before_the_one_wait_and_each_stop_is_i
 
 @pytest.mark.anyio
 async def test_a_run_admitted_during_the_wait_is_found_for_an_identity_that_had_none_before(stores) -> None:
-    """The others' wait is this identity's too: a request that authenticated before its refusal can insert a run meanwhile."""
+    """The others' wait is this identity's too: a Gateway of a release before can insert a run meanwhile."""
     first = await stores.users.create_user(_account("sub-a"))
     second = await stores.users.create_user(_account("sub-b"))
     await _seed_run(stores, str(first.id))
@@ -302,7 +304,8 @@ async def test_a_run_admitted_during_the_wait_is_found_for_an_identity_that_had_
     async def _meanwhile(owners: dict[str, str], **kwargs) -> dict[str, str]:
         stopped = await cancel_and_wait(owners, **kwargs)
         if not late:
-            late.append(await _seed_run(stores, str(second.id)))
+            with unasked():
+                late.append(await _seed_run(stores, str(second.id)))
         return stopped
 
     command._cancel_and_wait = _meanwhile

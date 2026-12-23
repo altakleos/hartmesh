@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Index, String, select
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Double, Index, Integer, String, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -99,6 +99,33 @@ async def disabled_at(session: AsyncSession, row: UserRow) -> datetime | None:
     return await session.scalar(stmt.limit(1))
 
 
+class AccountIsOff(Exception):
+    """Nothing begins for this account: it was turned off or deleted, also a moment after the request was let in."""
+
+
+async def account_stays_on(session: AsyncSession, user_id: str | None) -> bool:
+    """Whether the account is on, which it then stays until the caller's transaction ends.
+
+    Whoever stores work that will run asks this in the transaction that stores it.
+    The refusal writes the account's row, so on PostgreSQL one waits for the other:
+    the work is refused, or it is there when the refusal looks for what to end. On
+    SQLite the caller has to be the writer already. A job, a run and a conversation
+    are locked before the account; a schedule after it, as the refusal does.
+
+    Somebody without a row, as where nobody signs in, can't be turned off.
+    """
+    if user_id is None:
+        return True
+    row = await session.get(UserRow, user_id, with_for_update={"read": True}, populate_existing=True)
+    return row is None or (row.released_at is None and await disabled_at(session, row) is None)
+
+
+async def refuse_if_off(session: AsyncSession, user_id: str | None) -> None:
+    """``account_stays_on``, or raise ``AccountIsOff``; the caller's transaction ends with it."""
+    if not await account_stays_on(session, user_id):
+        raise AccountIsOff("This account is off")
+
+
 class RoleLimitRow(Base):
     """The highest role an identity may hold here, whatever its sign-in's claim says."""
 
@@ -111,8 +138,10 @@ class RoleLimitRow(Base):
 
 
 #: What ``disable`` holds for an identity, by kind: an active schedule it
-#: paused, and a channel binding it stopped routing.
-HOLD_KINDS = ("schedule", "channel_binding")
+#: paused, and a channel binding it stopped routing. The schedules' own store
+#: takes a schedule out of the record when somebody changes it.
+SCHEDULE_HOLD = "schedule"
+HOLD_KINDS = (SCHEDULE_HOLD, "channel_binding")
 
 
 class IdentityHoldRow(Base):
@@ -189,8 +218,40 @@ class AccountActRow(Base):
     subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     detail: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    #: False for a request that found everything as it should be: kept so that the
+    #: same request can be answered again, and never the last thing that was done.
+    changed: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
 
     __table_args__ = (Index("ix_account_acts_account_at", "account_id", "at"),)
+
+
+class AccountWorkRow(Base):
+    """What still has to end, or to come back, for one account; no row means nothing has to.
+
+    Written by ``app.gateway.auth.account_work``. Times are epoch seconds of the
+    database's clock. Whoever holds the lease works; every claim raises
+    ``epoch``, and a write asks for its own holder and epoch, so a process that
+    lost the row can't write to it. ``detail`` holds numbers by plain words.
+    """
+
+    __tablename__ = "account_work"
+
+    account_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    act_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    started_at: Mapped[float] = mapped_column(Double, nullable=False)
+    #: When it was asked for last, and how often: trying again is the same act with a new limit.
+    asked_at: Mapped[float] = mapped_column(Double, nullable=False)
+    deadline_at: Mapped[float] = mapped_column(Double, nullable=False)
+    tries: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    can_retry: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    possible_until: Mapped[float | None] = mapped_column(Double, nullable=True)
+    step: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    detail: Mapped[dict] = mapped_column(JSON, nullable=False)
+    holder: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    lease_expires_at: Mapped[float] = mapped_column(Double, nullable=False)
 
 
 #: Set when an account is first stored as an administrator, and never removed.

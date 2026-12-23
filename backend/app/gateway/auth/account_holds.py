@@ -18,13 +18,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.gateway.auth import account_acts
 from deerflow.persistence.channel_connections.sql import forget_unused_codes, hold_connections
-from deerflow.persistence.user.access import AccountActRow, AccountReturnedWorkRow, HeldConnectionGrantRow, IdentityHoldRow
+from deerflow.persistence.user.access import SCHEDULE_HOLD, AccountReturnedWorkRow, DisabledIdentityRow, HeldConnectionGrantRow, IdentityHoldRow
 
-SCHEDULE, CHANNEL_BINDING = "schedule", "channel_binding"
+SCHEDULE, CHANNEL_BINDING = SCHEDULE_HOLD, "channel_binding"
 
 #: What came back, by the words ``account_returned_work`` counts under.
 SYNTHS, CONNECTIONS = "synths", "connections"
 RETURNED_AS = {SCHEDULE: "schedules", CHANNEL_BINDING: "chat_apps"}
+
+
+class ChangedSince(Exception):
+    """What was held is no longer recorded: what the person did with it since stands."""
 
 
 @dataclass(frozen=True)
@@ -65,17 +69,23 @@ async def hold(session: AsyncSession, issuer: str, subject: str, user_ids: Seque
     connect_codes += await forget_unused_codes(session, list(user_ids), of_bots=True)
     tasks = [(task.id, task.user_id) for task in await hold_active_tasks(session, user_ids, now=now)]
     stopped, held_before = await hold_connections(session, list(user_ids))
-    bindings = [(row.id, row.owner_user_id) for row in stopped] + await _stopped_by_the_supervisor(session, held_before)
+    refusal = await session.get(DisabledIdentityRow, (issuer, subject))
+    bindings = [(row.id, row.owner_user_id) for row in stopped] + await _stopped_by_the_supervisor(session, held_before, off_since=refusal.disabled_at if refusal is not None else now)
     await record(session, issuer, subject, [(SCHEDULE, *task) for task in tasks] + [(CHANNEL_BINDING, *binding) for binding in bindings], at=now)
     return Held(schedules=tuple(tasks), bindings=tuple(bindings), connect_codes=connect_codes)
 
 
-async def _stopped_by_the_supervisor(session: AsyncSession, held_before) -> list[tuple[str, str]]:
-    """Bots that their supervisor stopped by itself, just before this refusal, and that nothing records.
+async def _stopped_by_the_supervisor(session: AsyncSession, held_before, *, off_since: datetime) -> list[tuple[str, str]]:
+    """Bots that their supervisor stopped by itself, just before or since this refusal, and that nothing records.
 
     Not those that a refusal had stopped: what stayed off when its account was
     turned on stays off after the next one too. The link is only read here,
     never locked: whoever holds a link waits for its connection.
+
+    An earlier release did not note what the connection had been. There, a bot
+    that was still working when the account was turned off can only have been
+    stopped since; one stopped before that may have been left off on purpose.
+    A person's own stop never leaves a connection held.
     """
     from deerflow.persistence.telegram_bots.model import TelegramBotLinkEventRow, TelegramBotLinkRow
 
@@ -87,9 +97,15 @@ async def _stopped_by_the_supervisor(session: AsyncSession, held_before) -> list
         last = select(event).join(link, link.id == event.link_id).where(link.connection_id == row.id, link.state == "held", event.owner_user_id == row.owner_user_id, event.action == "hold")
         stop = await session.scalar(last.order_by(event.created_at.desc()).limit(1))
         # ``state`` is what the connection was when the supervisor held it.
-        if stop is None or stop.detail.get("state") != "connected":
+        if stop is None:
             continue
-        turned_on = await _last_turned_on(session, row.owner_user_id)
+        if "state" not in stop.detail:
+            if _aware(stop.created_at) >= _aware(off_since):
+                found.append((row.id, row.owner_user_id))
+            continue
+        if stop.detail["state"] != "connected":
+            continue
+        turned_on = await account_acts.last(session, row.owner_user_id, account_acts.TURNED_ON)
         if turned_on is None or _aware(turned_on.at) < _aware(stop.created_at):
             found.append((row.id, row.owner_user_id))
     return found
@@ -97,10 +113,6 @@ async def _stopped_by_the_supervisor(session: AsyncSession, held_before) -> list
 
 def _aware(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
-
-
-async def _last_turned_on(session: AsyncSession, account_id: str) -> AccountActRow | None:
-    return await session.scalar(select(AccountActRow).where(AccountActRow.account_id == account_id, AccountActRow.act == account_acts.TURNED_ON).order_by(AccountActRow.at.desc()).limit(1))
 
 
 # -- Which synths may use the person's own connections ------------------------
@@ -154,7 +166,7 @@ async def forget(session: AsyncSession, account_id: str) -> None:
 async def came_back(session: AsyncSession, account_id: str, items: Mapping[str, int]) -> None:
     """Add these numbers to what the last turning on brought back to the account."""
     items = {word: number for word, number in items.items() if number}
-    act = await _last_turned_on(session, account_id) if items else None
+    act = await account_acts.last(session, account_id, account_acts.TURNED_ON) if items else None
     if act is None:
         return
     row = await session.get(AccountReturnedWorkRow, (account_id, act.id), with_for_update=True)
@@ -166,9 +178,16 @@ async def came_back(session: AsyncSession, account_id: str, items: Mapping[str, 
 
 
 async def settle(session: AsyncSession, issuer: str, subject: str, target: tuple[str, str, str], *, restored: bool) -> None:
-    """Take a target out of the record in the transaction that turned it on, or found that it stays off."""
+    """Take a target out of the record in the transaction that turned it on, or found that it stays off.
+
+    Raises ``ChangedSince``, for the caller to take the restore back, when the
+    record is gone: the person changed the target after they came back.
+    """
     kind, target_id, user_id = target
     held = IdentityHoldRow
-    await session.execute(delete(held).where(held.issuer == issuer, held.subject == subject, held.kind == kind, held.target_id == target_id))
+    taken = await session.execute(delete(held).where(held.issuer == issuer, held.subject == subject, held.kind == kind, held.target_id == target_id))
     if restored:
+        if taken.rowcount != 1:
+            # The target is locked, so whoever took it out of the record was here first.
+            raise ChangedSince(target_id)
         await came_back(session, user_id, {RETURNED_AS[kind]: 1})

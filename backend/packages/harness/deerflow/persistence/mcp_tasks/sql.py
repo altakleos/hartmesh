@@ -15,6 +15,7 @@ from deerflow.mcp.tasks import ATTENTION_TASK_STATUSES, POLLABLE_TASK_STATUSES, 
 from deerflow.mcp.tasks.models import TaskStatus
 from deerflow.persistence.mcp_tasks.model import McpTaskRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.persistence.user.access import account_stays_on
 from deerflow.utils.time import coerce_iso
 
 _POLLABLE_STATUS_VALUES = tuple(status.value for status in POLLABLE_TASK_STATUSES)
@@ -305,6 +306,10 @@ class McpTaskRepository:
             row.thread_incarnation = expected_thread_incarnation
             session.add(row)
             try:
+                await session.flush()
+                if row.completed_at is None and not await account_stays_on(session, user_id):
+                    # It runs on another server already, so it is kept and asked to end, not forgotten.
+                    row.cancel_requested_at = row.next_cancel_at = now
                 await session.commit()
             except IntegrityError as exc:
                 await session.rollback()
@@ -593,6 +598,26 @@ class McpTaskRepository:
             result = await session.execute(stmt)
             await session.commit()
             return bool(result.rowcount)
+
+    async def list_active_by_user(self, user_id: str) -> list[str]:
+        """The ids of this person's tasks that have not ended, in any conversation, also one that is gone."""
+        async with self._sf() as session:
+            return list(await session.scalars(select(McpTaskRow.id).where(McpTaskRow.user_id == user_id, McpTaskRow.status.not_in(_TERMINAL_STATUS_VALUES)).order_by(McpTaskRow.id)))
+
+    async def request_cancel_for_owner(self, user_id: str, task_ids: list[str], *, requested_at: datetime) -> int:
+        """Ask these tasks of the person to end, as ``request_cancel`` does for one; returns how many were not asked before."""
+        asked = 0
+        for task_id in task_ids:
+            async with self._sf() as session:
+                result = await session.execute(
+                    update(McpTaskRow)
+                    .where(McpTaskRow.id == task_id, McpTaskRow.user_id == user_id, McpTaskRow.status.not_in(_TERMINAL_STATUS_VALUES), McpTaskRow.cancel_requested_at.is_(None))
+                    # The poll that may be under way loses its claim to the cancellation.
+                    .values(cancel_requested_at=requested_at, next_cancel_at=func.coalesce(McpTaskRow.next_cancel_at, requested_at), lease_owner=None, lease_expires_at=None, lease_token=None, updated_at=requested_at)
+                )
+                await session.commit()
+                asked += result.rowcount
+        return asked
 
     async def request_cancel(
         self,

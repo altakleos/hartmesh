@@ -44,7 +44,7 @@ async def repository(tmp_path, request):
     else:
         engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/runs.db")
     async with engine.begin() as connection:
-        await connection.run_sync(lambda conn: RunRow.metadata.create_all(conn, tables=[RunRow.__table__, RunChangeClockRow.__table__, CompletedRunSnapshotRow.__table__]))
+        await connection.run_sync(lambda conn: RunRow.metadata.create_all(conn, tables=[RunRow.metadata.tables["users"], RunRow.__table__, RunChangeClockRow.__table__, CompletedRunSnapshotRow.__table__]))
     try:
         yield RunRepository(async_sessionmaker(engine, expire_on_commit=False))
     finally:

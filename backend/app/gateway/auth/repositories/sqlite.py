@@ -24,7 +24,7 @@ from sqlalchemy import case, delete, func, literal, or_, select, text, tuple_, u
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
 
-from app.gateway.auth import account_acts, account_holds, account_rules
+from app.gateway.auth import account_acts, account_holds, account_rules, account_work
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.base import UserNotFoundError, UserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
@@ -191,6 +191,8 @@ class IdentityChange:
     grants_again: int = 0
     sessions_ended: frozenset[str] = frozenset()
     held: account_holds.Held = account_holds.Held()
+    #: What the caller that named itself as ``holder`` now has to work on.
+    work: tuple[account_work.Claim, ...] = ()
 
     def __bool__(self) -> bool:
         return self.changed
@@ -202,6 +204,11 @@ class SQLiteUserRepository(UserRepository):
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._sf = session_factory
         self.seats_allowed: Callable[[AsyncSession], Awaitable[int]] | None = None
+
+    @property
+    def sessions(self) -> async_sessionmaker[AsyncSession]:
+        """The database these accounts are in, for what is done to them in transactions of its own."""
+        return self._sf
 
     # ── Converters ────────────────────────────────────────────────────
 
@@ -893,12 +900,14 @@ class SQLiteUserRepository(UserRepository):
         async with self._sf() as session:
             return await session.scalar(stmt) is not None
 
-    async def disable_identity(self, issuer: str, subject: str, *, actor: account_acts.Actor, admit: Admission | None = None, allow_no_administrator: bool = False) -> IdentityChange:
+    async def disable_identity(self, issuer: str, subject: str, *, actor: account_acts.Actor, admit: Admission | None = None, allow_no_administrator: bool = False, holder: str | None = None) -> IdentityChange:
         """Refuse the identity, end its sessions, hold what runs for it and remove its shared synth ownership atomically.
 
         What has to come back is recorded here, so that nothing is lost however
         the caller ends. A repeated refusal still ends every covered account's
-        sessions, holds what it finds, and is no further act.
+        sessions, holds what it finds, and is no further act. What is running
+        is ended by the server after this (``account_work``), with a new limit
+        when the refusal is repeated; a caller that gives ``holder`` does it itself.
         ``admit`` asks under the installation's lock whether the actor still
         may. The last administrator is refused unless ``allow_no_administrator``,
         and nobody turns off the account they act with.
@@ -935,8 +944,9 @@ class SQLiteUserRepository(UserRepository):
             # A first sign-in that would add an account takes the identity's lock too.
             lost = await ownership.accounts_turned_off(session, ids, now=now, identity=(key, subject))
             held = await account_holds.hold(session, key, subject, ids, now=now, connect_codes=codes)
+            work = await account_work.begin(session, ids, account_work.STOPPING, holder=holder)
             await session.commit()
-            return IdentityChange(recorded, ownerless=lost.ownerless, operations_abandoned=lost.operations_abandoned, sessions_ended=frozenset(ids), held=held)
+            return IdentityChange(recorded, ownerless=lost.ownerless, operations_abandoned=lost.operations_abandoned, sessions_ended=frozenset(ids), held=held, work=work)
 
     async def hold_again(self, issuer: str, subject: str) -> account_holds.Held | None:
         """Hold what a request let in before the refusal still made; None, and nothing held, once the identity is on again."""
@@ -965,13 +975,14 @@ class SQLiteUserRepository(UserRepository):
             yield session
             await session.commit()
 
-    async def enable_identity(self, issuer: str, subject: str, *, actor: account_acts.Actor, account_id=None, discard_holds=False, restore_held=False, admit: Admission | None = None) -> IdentityChange:
+    async def enable_identity(self, issuer: str, subject: str, *, actor: account_acts.Actor, account_id=None, discard_holds=False, restore_held=False, admit: Admission | None = None, holder: str | None = None) -> IdentityChange:
         """Withdraw the refusal, and in the same transaction give the accounts that are on again the synths still waiting for them.
 
         With ``restore_held`` the connections they had switched on for synths
-        return here too, as far as they still may; the caller turns the rest of
-        the record on afterwards, under ``while_on``. ``discard_holds`` forgets
-        all of it. False when there was no refusal.
+        return here too, as far as they still may; the server turns the rest of
+        the record on afterwards (``account_work``), or the caller that gives
+        ``holder``. ``discard_holds`` forgets all of it. Nothing of theirs is
+        ended any more. False when there was no refusal.
         """
         from deerflow.agent_instances import ownership
 
@@ -1014,8 +1025,11 @@ class SQLiteUserRepository(UserRepository):
             grants = await account_holds.return_grants(session, on) if waited_for else {}
             for account in on:
                 await account_holds.came_back(session, account, {account_holds.SYNTHS: synths.get(account, 0), account_holds.CONNECTIONS: grants.get(account, 0)})
+            waiting = set(await session.scalars(select(IdentityHoldRow.user_id).where(IdentityHoldRow.issuer == key, IdentityHoldRow.subject == subject, IdentityHoldRow.user_id.in_(on)))) if restore_held else set()
+            await account_work.nothing_left(session, [account for account in on if account not in waiting])
+            work = await account_work.begin(session, sorted(waiting), account_work.RESTORING, holder=holder)
             await session.commit()
-            return IdentityChange(existing is not None, owner_again=sum(synths.values()), grants_again=sum(grants.values()))
+            return IdentityChange(existing is not None, owner_again=sum(synths.values()), grants_again=sum(grants.values()), work=work)
 
     async def list_refused_user_ids(self) -> set[str]:
         """Every account a recorded refusal covers, in one read.

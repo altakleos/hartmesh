@@ -74,7 +74,7 @@ def test_reply_outcomes_survive_a_new_manager_and_store(tmp_path):
 
     async def seed():
         async with before.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all, tables=[RunRow.__table__, RunChangeClockRow.__table__])
+            await connection.run_sync(Base.metadata.create_all, tables=[RunRow.metadata.tables["users"], RunRow.__table__, RunChangeClockRow.__table__])
         expected = {}
         for status, reason, outcome in [
             (RunStatus.success, None, "finished"),

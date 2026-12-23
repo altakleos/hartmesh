@@ -1107,6 +1107,11 @@ class BrowserSessionManager:
         await session.close()
         return True
 
+    def threads(self) -> list[str]:
+        """The conversations that have a browser open here."""
+        with self._lock:
+            return list(self._sessions)
+
     async def close_all_sessions(self) -> int:
         with self._lock:
             sessions = list(self._sessions.values())
