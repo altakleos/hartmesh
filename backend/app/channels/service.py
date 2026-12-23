@@ -578,7 +578,10 @@ class ChannelService:
             async with self._channel_lock(name):
                 self._bump_config_epoch(name)
                 channel = self._channels.get(name)
-                if channel is not None:
+                if isinstance(channel, Channel) and not channel.retired and self._wants_transport(name):
+                    # Started while this waited for the lock: every transport of before was retired.
+                    channel.set_switch(self.manager.app_switches.get(name))
+                elif channel is not None:
                     if isinstance(channel, Channel):
                         channel.retire_transport()
                     await self._stop_and_discard_channel(name, channel)

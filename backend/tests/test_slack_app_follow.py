@@ -22,6 +22,7 @@ from test_channel_switch_routes import env as env
 from app.channels import service as service_module
 from app.channels import slack
 from app.channels import slack_app_changes as changes
+from app.channels.message_bus import OutboundMessage
 from app.channels.runtime_config_store import overlay_runtime_channel_configs
 from app.connections import service_status
 from app.gateway.refusals import refusal_handler
@@ -168,6 +169,46 @@ async def test_the_first_app_of_a_company_starts(offered):
         await _until(lambda: service._transport_running("slack"))
         assert Line.events == [("start", bot().token)]
     finally:
+        await service.stop()
+
+
+@pytest.mark.parametrize("switched", ["on", "off meanwhile"])
+async def test_the_regular_look_at_the_switches_does_not_stop_an_app_that_was_just_started(offered, monkeypatch, switched):
+    """It falls between the change and the start, and gets its turn when the app runs."""
+    service = offered.single()
+    await service.start()
+    may_start, reached, go_on = service._may_start, asyncio.Event(), asyncio.Event()
+
+    async def held(name):
+        reached.set()
+        await go_on.wait()
+        return await may_start(name)
+
+    monkeypatch.setattr(service, "_may_start", held)
+    try:
+        await offered.do(changes.add, bot())
+        following = asyncio.create_task(service.follow_config("slack"))
+        await reached.wait()
+        await service.refresh_switch(wait=False)
+        look = service._switch_actions["slack"]
+        await asyncio.sleep(0.05)
+        assert not look.done(), "It waits for the start."
+        go_on.set()
+        if switched != "on":
+            await _until(lambda: service._transport_running("slack"))
+            await set_switch(offered.env.sessions, "slack", False, WHO, configured=True)
+            await service.refresh_switch("slack")
+        await asyncio.gather(following, look)
+        # A message that the app took in as soon as it ran is answered now.
+        app = Line.started[-1]
+        asked = app._make_inbound(chat_id="C1", user_id="U1", text="Which jobs?")
+        await service.bus.publish_outbound(OutboundMessage(channel_name="slack", chat_id="C1", thread_id="", text="Two jobs.", metadata=asked.metadata))
+        found = (app.answers, service._transport_running("slack"), Line.events)
+        start, stop = (("start", bot().token), ("stop", bot().token))
+        assert found == ((["Two jobs."], True, [start]) if switched == "on" else ([], False, [start, stop]))
+        assert not service._switch_pending
+    finally:
+        go_on.set()
         await service.stop()
 
 
