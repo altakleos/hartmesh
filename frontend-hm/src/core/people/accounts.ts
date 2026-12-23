@@ -134,6 +134,10 @@ export class AccountRefused extends Error {
 /** A plain day. Which one it is does not depend on where it is read. */
 export const DAY = /^\d{4}-\d\d-\d\d$/;
 
+/** An address in the place of a name would be read twice, and greeted. */
+const nameOf = ({ name, email }: Pick<Account, "name" | "email">) =>
+  name?.trim().toLowerCase() === email.toLowerCase() ? null : name;
+
 /** What came for one person, without what this page cannot read. */
 function readable(row: Account | null | undefined): Account | null {
   if (typeof row?.id !== "string" || typeof row.email !== "string") return null;
@@ -145,6 +149,7 @@ function readable(row: Account | null | undefined): Account | null {
   const link = row.link ?? null;
   return {
     ...row,
+    name: nameOf(row),
     link: link && {
       ...link,
       last_day: DAY.test(link.last_day ?? "") ? link.last_day : null,
@@ -175,6 +180,7 @@ function readableDeleted(row: Deleted | null | undefined): Deleted | null {
   const dated = !Number.isNaN(Date.parse(row.deleted_at ?? ""));
   return {
     ...row,
+    name: nameOf(row),
     deleted_at: dated ? row.deleted_at : null,
     may: row.may ?? [],
     why_not: row.why_not ?? {},
@@ -253,7 +259,7 @@ export const wait = (ms: number) =>
  * the first.
  */
 export async function carryOut(
-  { id, email }: Pick<Account, "id" | "email">,
+  { id }: Pick<Account, "id">,
   act: Act,
   actId: string,
   change?: { name: string | null },
@@ -272,8 +278,8 @@ export async function carryOut(
     if (!accounts?.act?.done) return null;
     return ended(
       act === "let_in"
-        ? // Deleted once more since then, they stand there with another id.
-          !accounts.deleted.some((row) => row.id === id || row.email === email)
+        ? // Others who were deleted can have had the same address.
+          !accounts.deleted.some((row) => row.id === id)
         : holds(accounts.people.find((row) => row.id === id)),
       { accounts },
     );

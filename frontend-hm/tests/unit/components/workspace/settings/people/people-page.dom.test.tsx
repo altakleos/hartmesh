@@ -1374,6 +1374,48 @@ describe("who was deleted", () => {
       expect(document.activeElement?.closest("[role=dialog]")).toBeTruthy(),
     );
   });
+  it.each(["given", "lost"])(
+    "lets in one of two with the same address, with the answer %s",
+    async (how) => {
+      show(
+        accounts([reader()], {
+          begin: COMPANY,
+          deleted: [
+            deleted({ id: "old-blake" }),
+            deleted({ id: "older-blake", name: "Blake Senior" }),
+          ],
+        }),
+      );
+      fireEvent.click(await screen.findByRole("button", { name: /^Deleted/ }));
+      fireEvent.click(button("Let Blake Rivers in again"));
+      await screen.findByRole("dialog", { name: /^Let Blake/ });
+      const back = account({ id: "new-blake", not_signed_in_yet: true });
+      answer = () => {
+        list = () =>
+          accounts([back, reader()], {
+            begin: COMPANY,
+            deleted: [deleted({ id: "older-blake", name: "Blake Senior" })],
+            act: {
+              act_id: posts[0]!.act_id,
+              act: "let_in",
+              done: true,
+              at: null,
+            },
+          });
+        return how === "lost"
+          ? lostAnswer()
+          : Promise.resolve(
+              Response.json({ act: { act_id: "x", done: true }, person: back }),
+            );
+      };
+      press("Let in again");
+      const said = await screen.findByText("Blake Rivers can sign in again.");
+      await waitFor(() => expect(document.activeElement).toBe(said));
+      expect(await row("Blake Senior")).toBeTruthy();
+      expect(button("Deleted (1)")).toBeTruthy();
+      expect(posts).toHaveLength(1);
+    },
+  );
   it("claims nothing of somebody who was deleted once more", async () => {
     await ask();
     answer = lostAnswer;
