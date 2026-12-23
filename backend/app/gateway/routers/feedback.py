@@ -9,16 +9,17 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_current_user, get_feedback_repo, get_run_store
+from app.gateway.storable_text import storable_text
 from deerflow.persistence.feedback import FeedbackAlreadyExistsError
 from deerflow.utils.thread_id import ThreadId
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/threads", tags=["feedback"])
+router = APIRouter(prefix="/api/threads", tags=["feedback"], dependencies=[Depends(storable_text)])
 
 
 # ---------------------------------------------------------------------------

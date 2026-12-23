@@ -12,6 +12,7 @@ from app.gateway.authz import require_permission
 from app.gateway.deps import get_config, get_project_repo, get_thread_store
 from app.gateway.persistent_writes import run_drained_write
 from app.gateway.project_rules import ProjectRuleSources, can_read_rule_sources, visible_rule_quotes
+from app.gateway.storable_text import storable_text
 from app.gateway.storage_features import current_feature_service, storage_feature
 from deerflow.config.app_config import AppConfig, get_app_config
 from deerflow.config.projects_config import ProjectsConfig
@@ -24,7 +25,7 @@ from deerflow.utils.thread_id import ThreadId
 from deerflow.utils.time import coerce_iso
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/projects", tags=["projects"])
+router = APIRouter(prefix="/api/projects", tags=["projects"], dependencies=[Depends(storable_text)])
 
 ProjectStatus = Literal["active", "archived"]
 

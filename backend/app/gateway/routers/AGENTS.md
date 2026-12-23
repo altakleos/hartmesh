@@ -1,5 +1,8 @@
 # Gateway routers
 
+Routes that store a person's text take `Depends(storable_text)`: a NUL or half a
+surrogate is a 422 there, not a database error.
+
 Scan admitted directories. Virtual groups need a visible file. Report truncation.
 Shared loads proof and attribution under its read lock. A selected personal
 delete compares the revision at unlink.

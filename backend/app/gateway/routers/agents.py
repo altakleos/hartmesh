@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_config
 from app.gateway.persistent_writes import run_drained_write
+from app.gateway.storable_text import storable_text
 from deerflow.agents.memory.manager import get_memory_manager
 from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.config.agents_config import (
@@ -32,7 +33,7 @@ from deerflow.persistence.agents.file import FileAgentStore
 from deerflow.runtime.user_context import get_effective_user_id
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api", tags=["agents"])
+router = APIRouter(prefix="/api", tags=["agents"], dependencies=[Depends(storable_text)])
 
 
 AGENT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9-]+$")

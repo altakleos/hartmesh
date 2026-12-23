@@ -2,11 +2,12 @@
 
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.gateway.authz import require_permission
 from app.gateway.routers.agent_instances import InstanceRoute, _service
 from app.gateway.routers.spaces import _actor
+from app.gateway.storable_text import storable_text
 from app.gateway.stored_sources import with_sources
 from deerflow.agent_instances.contract import AgentConflict
 from deerflow.agent_instances.work import AgentWork, WorkRevisionConflict
@@ -14,7 +15,7 @@ from deerflow.agent_instances.work_contract import DelegateWork, WorkCommand
 from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.utils.file_io import run_file_io
 
-router = APIRouter(prefix="/api/agent-instances", tags=["agent-work"], route_class=InstanceRoute)
+router = APIRouter(prefix="/api/agent-instances", tags=["agent-work"], route_class=InstanceRoute, dependencies=[Depends(storable_text)])
 
 
 async def _work_capacity(agents, actor):
