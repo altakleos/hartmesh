@@ -423,7 +423,7 @@ export function PersonDetails({
                 <Button
                   key={roleAct}
                   variant="outline"
-                  className="h-auto min-h-9 max-w-full px-[16px] py-1.5 whitespace-normal"
+                  className="h-auto max-w-full px-[16px] py-1.5 whitespace-normal"
                   disabled={busy}
                   onClick={(event) => {
                     asker.current = event.currentTarget;

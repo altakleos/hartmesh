@@ -150,6 +150,22 @@ test("@workspace-smoke closes the page after an act that a demoted reader sends"
   await expect(alert(page)).toHaveCount(0);
 });
 
+test("@workspace-smoke draws the act on its own as high as any other", async ({
+  page,
+}) => {
+  await people(
+    page,
+    accounts([me(), blake({ may: ["turn_off", "make_administrator"] })]),
+  );
+  await openPeople(page);
+  await pressControl(page, button(page, "Details: Blake Rivers"));
+  const details = page.getByRole("dialog", { name: "Blake Rivers" });
+  await settled(details);
+  const height = async (name: string) =>
+    (await button(details, name).boundingBox())!.height;
+  expect(await height("Make administrator")).toBe(await height("Done"));
+});
+
 for (const zh of [false, true]) {
   const say = (english: string, chinese: string) => (zh ? chinese : english);
   const email = `${"m".repeat(48)}@example.com`;
