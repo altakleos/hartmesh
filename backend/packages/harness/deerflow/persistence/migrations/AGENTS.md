@@ -1,3 +1,5 @@
+`0081_slack_shared_app`: `channel_app_tokens`. A row or Slack choice blocks downgrade.
+
 `0080_provider_apps`: rows start as `own`. Use blocks downgrade.
 
 `0079_batch_item_backoff`: item waits and provider retries. Active ones block downgrade.
@@ -11,15 +13,15 @@ Older releases reject Telegram presses saved since; restore the backup to roll b
 block downgrade. For 0067 and 0079, drain old writers and drop columns natively
 to keep edges.
 
-`0062_user_display_name` adds a nullable `users.display_name` without a
-backfill. Downgrade drops the column directly to preserve referencing rows.
+`0062_user_display_name`: nullable, no backfill. Downgrade drops the column
+directly to preserve referencing rows.
 
-`0061_synth_connection_grants` adds an empty personal grant table with cascading
-references to synths and service connections. A rollback drops only the grants.
+`0061_synth_connection_grants` adds grants with cascading references
+to synths and connections. Downgrade drops only them.
 
 `0060_connection_sign_in` adds four empty tables after
 `0059_synths`. Keep the company and personal uniqueness predicates on both
-SQLite and PostgreSQL. An older release needs its pre-upgrade snapshot.
+databases. An older release needs its pre-upgrade snapshot.
 
 `0059_synths` rewrites agent rows
 and schema in one transaction: on SQLite with foreign keys off, the writer taken
@@ -30,7 +32,7 @@ PostgreSQL takes all locks at once or none. Rebuild referenced tables this way.
 
 `0058_agent_proposals` adds one instance-owned proposal table. Before rollback disable new
 proposals and decisions, reconcile or explicitly abandon linked lifecycle
-operations, and retain an audit backup. Downgrade retains a used table after confirming its linked intents are terminal.
+operations, and retain an audit backup. Downgrade retains a used table once its linked intents are terminal.
 Historical Work and adopted definition documents keep their original bytes.
 
 Revision `0057_run_cancel_actor_kind` adds the nullable first-accepted

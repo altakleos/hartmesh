@@ -406,6 +406,11 @@ class SlackChannel(Channel):
     async def _close_socket_client(self, socket_client: Any, connect_future: asyncio.Future[None] | None) -> None:
         if connect_future is not None:
             await asyncio.shield(connect_future)
+        # The SDK's ``close()`` leaves its reader's thread behind. With both told, it ends by itself.
+        reader, session = (getattr(socket_client, name, None) for name in ("current_session_runner", "current_session_state"))
+        if reader is not None and session is not None:
+            reader.event.set()
+            session.terminated = True
         await asyncio.to_thread(socket_client.close)
         if self._socket_client is socket_client:
             self._socket_client = None

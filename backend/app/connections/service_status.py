@@ -58,7 +58,7 @@ async def ask(service) -> bool:
     moment goes with the answer, so that a late one never replaces a newer.
     """
     store = service.store
-    apps = store.provider_apps()
+    apps = service.provider_apps()
     if not apps:
         return False
     settings, asked_at = store.sign_in_settings, datetime.now(UTC)

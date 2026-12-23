@@ -19,6 +19,7 @@ from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import Session
 
 from deerflow.config.auth_config import sign_on_only
 from deerflow.config.credentials_key import CredentialsCipher
@@ -96,6 +97,25 @@ async def retire_personal_binding_attempts(session: AsyncSession, owner_user_ids
     """Forget remaining codes and replay receipts before withdrawing a refusal."""
     if owner_user_ids:
         await session.execute(delete(ChannelOAuthStateRow).where(ChannelOAuthStateRow.owner_user_id.in_(owner_user_ids), _personal_code()).execution_options(synchronize_session=False))
+
+
+def forget_provider_codes(session: Session, provider: str) -> None:
+    """End every code nobody has used. Before any user's row, in the order of a confirmation."""
+    session.execute(delete(ChannelOAuthStateRow).where(ChannelOAuthStateRow.provider == provider, _personal_code(), ChannelOAuthStateRow.consumed_at.is_(None)).execution_options(synchronize_session=False))
+
+
+def active_accounts(provider: str, *, outside: str | None = None):
+    """The accounts people connected, all or only those ``outside`` a workspace."""
+    query = select(ChannelConnectionRow.id).where(ChannelConnectionRow.provider == provider, ChannelConnectionRow.status != "revoked", _personal_channel())
+    return query if outside is None else query.where(ChannelConnectionRow.workspace_id != outside)
+
+
+def revoke_provider_connections(session: Session, provider: str, *, outside: str | None = None) -> int:
+    ids = list(session.scalars(active_accounts(provider, outside=outside).with_for_update()))
+    if ids:
+        session.execute(update(ChannelConnectionRow).where(ChannelConnectionRow.id.in_(ids)).values(status="revoked"))
+        session.execute(delete(ChannelCredentialRow).where(ChannelCredentialRow.connection_id.in_(ids)))
+    return len(ids)
 
 
 def _attempt_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
@@ -452,24 +472,12 @@ class ChannelConnectionRepository:
             await session.run_sync(lock_runtime_provider, provider)
             # Serialize against confirmation on the code before listing rows.
             # A confirmation which won the race will be included below.
-            await session.execute(delete(ChannelOAuthStateRow).where(ChannelOAuthStateRow.provider == provider, _personal_code(), ChannelOAuthStateRow.consumed_at.is_(None)).execution_options(synchronize_session=False))
-            result = await session.execute(
-                select(ChannelConnectionRow.id)
-                .where(
-                    ChannelConnectionRow.provider == provider,
-                    ChannelConnectionRow.status != "revoked",
-                    _personal_channel(),
-                )
-                .with_for_update()
-            )
-            connection_ids = [row_id for row_id in result.scalars()]
-            if connection_ids:
-                await session.execute(update(ChannelConnectionRow).where(ChannelConnectionRow.id.in_(connection_ids)).values(status="revoked"))
-                await session.execute(delete(ChannelCredentialRow).where(ChannelCredentialRow.connection_id.in_(connection_ids)))
+            await session.run_sync(forget_provider_codes, provider)
+            revoked = await session.run_sync(revoke_provider_connections, provider)
             if persist_removal is not None:
                 await persist_removal(session)
             await session.commit()
-            return len(connection_ids)
+            return revoked
 
     async def store_connection_context(
         self,

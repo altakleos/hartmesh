@@ -2,7 +2,7 @@
 
 The only place that reads what a block says about that. A block that does not
 name the provider's app is the company's own, as every block of an earlier
-release is.
+release is. ``slack_app_changes`` writes them.
 """
 
 from __future__ import annotations
@@ -10,6 +10,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
+
+from deerflow.agent_instances.contract import Refusal
+
+KEYS = ("bot_token", "app_token")
+# ``kept`` holds the two keys of the company's own app while the provider's is used.
+_APP_FIELDS = frozenset({"app", *KEYS, "team_id", "team_name", "bot_user_id", "added", "removed_at", "kept"})
 
 
 def _given(value: Any) -> bool:
@@ -23,11 +29,61 @@ class SlackApp:
     set_up: bool
     # Something of either is stored, which is worth a warning while it is switched off.
     has_credentials: bool
+    team_id: str | None = None
+    # A new value for each time the provider's app was added.
+    added: str | None = None
+    # Slack has taken the provider's app out of the workspace.
+    removed: bool = False
+    # The company can go back to the app it had before.
+    kept: bool = False
 
     @classmethod
     def of(cls, block: Mapping[str, Any]) -> SlackApp:
         if block.get("app") == "provider":
             joined = _given(block.get("team_id"))
-            return cls("provider", joined, joined)
-        keys = [block.get("bot_token"), block.get("app_token")]
+            kept = block.get("kept")
+            return cls("provider", joined, joined, block.get("team_id"), block.get("added"), _given(block.get("removed_at")), isinstance(kept, Mapping) and all(_given(kept.get(key)) for key in KEYS))
+        keys = [block.get(key) for key in KEYS]
         return cls("own", all(map(_given, keys)), any(not isinstance(key, bool) and key is not None and str(key).strip() for key in keys))
+
+    @property
+    def works(self) -> bool:
+        return self.set_up and not self.removed
+
+
+def settings_of(block: Mapping[str, Any]) -> dict[str, Any]:
+    """What a block says beside the app, such as who may write. It holds for either app."""
+    return {name: value for name, value in block.items() if name not in _APP_FIELDS}
+
+
+def running_block(configured: Mapping[str, Any], stored: Mapping[str, Any]) -> dict[str, Any]:
+    """The block the app runs on, from ``config.yaml`` and the stored one.
+
+    The provider's app takes no key from ``config.yaml``. The kept keys are left
+    out: nothing runs on them, and removing them must not restart the app.
+    """
+    if SlackApp.of(stored).origin == "own":
+        return {**configured, **stored}
+    return {**settings_of(configured), **{name: value for name, value in stored.items() if name != "kept"}}
+
+
+def app_changed() -> Refusal:
+    return Refusal("Slack was changed in the meantime, so nothing was changed now.", reason="app-changed")
+
+
+def refuse_provider_app(block: Mapping[str, Any] | None) -> None:
+    """Removing keys is for a company's own app. The provider's first has to leave the workspace."""
+    if SlackApp.of(block or {}).origin == "provider":
+        raise app_changed()
+
+
+def provider_app_in_play(catalog: Any, block: Mapping[str, Any] | None) -> bool:
+    """Whether the provider's app is offered or in use. Elsewhere a company's own app goes the way it always did."""
+    if SlackApp.of(block or {}).origin == "provider":
+        return True
+    if not catalog or not catalog.shared_offered("slack"):
+        return False
+    from deerflow.mcp.service_connections import get_connection_store
+
+    store = get_connection_store()
+    return store is not None and store.offers_chat_app(catalog, "slack")

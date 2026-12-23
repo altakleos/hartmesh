@@ -219,6 +219,8 @@ async def test_real_sdk_late_connection_is_closed_before_stop_completes(monkeypa
             await asyncio.wait_for(peer_closed.wait(), 2)
             assert not sdk.is_connected()
             assert sdk.closed is True
+            await asyncio.to_thread(sdk.current_session_runner.thread.join, 5)
+            assert not sdk.current_session_runner.is_alive()
             assert sdk.auto_reconnect_enabled is False
             assert channel._socket_client is None
             assert channel._socket_connect_future is None
@@ -227,8 +229,6 @@ async def test_real_sdk_late_connection_is_closed_before_stop_completes(monkeypa
             for future in futures:
                 await asyncio.wait_for(asyncio.shield(future), 5)
             if sdk is not None:
-                # slack-sdk 3.41.0 leaves its receiver interval runner alive
-                # after close; explicitly reap the test-owned runner as well.
                 sdk.auto_reconnect_enabled = False
                 sdk.default_auto_reconnect_enabled = False
                 if sdk.current_session is not None:

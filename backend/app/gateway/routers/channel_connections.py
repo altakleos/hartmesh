@@ -25,13 +25,14 @@ from app.channels.runtime_config_store import (
     resolve_runtime_config_store,
     runtime_channel_disconnected,
 )
-from app.channels.slack_app import SlackApp
+from app.channels.slack_app import SlackApp, provider_app_in_play, refuse_provider_app, settings_of
 from app.channels.wechat_qr_login import QRLoginError, WechatQRLogin
 from app.gateway.auth.mode import account_refusal, sign_on_only
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_INTERNAL
 from app.gateway.deps import is_admin_user, require_admin_user
 from app.gateway.persistent_writes import run_drained_write
+from deerflow.agent_instances.contract import Refusal
 from deerflow.config.channel_connections_config import BindingCodeChannelConnectionConfig, ChannelConnectionsConfig
 from deerflow.config.channel_guide import ChannelGuide
 from deerflow.config.deployment_config import multi_instance_declaration
@@ -598,6 +599,7 @@ async def _change_runtime_channel(
     *,
     removal_repo: ChannelConnectionRepository | None = None,
     new_keys: Callable[[], Awaitable[None]] | None = None,
+    save: Callable[[], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Apply the change and commit it before releasing the provider lifecycle lock."""
     from app.channels.service import get_channel_service
@@ -606,7 +608,7 @@ async def _change_runtime_channel(
 
     async def persist() -> None:
         nonlocal stored
-        await _commit_runtime_channel_config(request, provider, runtime_config, removal_repo=removal_repo, new_keys=new_keys)
+        await _commit_runtime_channel_config(request, provider, runtime_config, removal_repo=removal_repo, new_keys=new_keys, save=save)
         stored = True
 
     service = get_channel_service()
@@ -846,6 +848,9 @@ async def _disconnect_channel_provider_runtime(provider: str, request: Request) 
 
     if not provider_config.enabled and provider not in await _saved_apps(request) and not (repo and (await repo.connected_counts()).get(provider)):
         raise HTTPException(status_code=400, detail="Channel provider is not enabled")
+    if provider == "slack" and config._catalog:
+        # Decided again when it is stored; here so that the provider's app is not even stopped, offered or not.
+        refuse_provider_app((await _get_channels_config(request)).get(provider))
     live_channels_config = await _change_runtime_channel(request, provider, None, removal_repo=repo)
     result = _provider_response(config, live_channels_config, provider)
     if config._catalog:
@@ -966,15 +971,18 @@ async def _configure_channel_provider_runtime(provider: str, body: ChannelRuntim
 
     channels_config = await _get_channels_config(request)
     existing = channels_config.get(provider)
-    runtime_config = dict(existing) if isinstance(existing, dict) else {}
-    _check_pasted_keys(config, provider, body.values, runtime_config)
-    values = _required_runtime_values(provider, body.values, runtime_config)
+    runtime_config, given = dict(existing) if isinstance(existing, dict) else {}, body.values
+    if provider == "slack" and SlackApp.of(runtime_config).origin == "provider":
+        # A field left as it was shown stands for the provider's token, and is no key of the company's.
+        runtime_config, given = settings_of(runtime_config), {name: value for name, value in given.items() if value.strip() != _MASKED_CREDENTIAL_VALUE}
+    _check_pasted_keys(config, provider, given, runtime_config)
+    values = _required_runtime_values(provider, given, runtime_config)
     runtime_config["enabled"] = True
 
     # Persist the allowlisted form values, including the Telegram deep-link username.
     runtime_config.update(values)
 
-    return await _apply_runtime_channel_config(request, config, provider, runtime_config)
+    return await _apply_runtime_channel_config(request, config, provider, runtime_config, slack_in_play=provider == "slack" and provider_app_in_play(config._catalog, existing))
 
 
 async def _commit_runtime_channel_config(
@@ -984,12 +992,14 @@ async def _commit_runtime_channel_config(
     *,
     removal_repo: ChannelConnectionRepository | None = None,
     new_keys: Callable[[], Awaitable[None]] | None = None,
+    save: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
     """Persist one runtime config change, owned across cancellation.
 
     The write bumps the provider's version in a database store, which is how
     the instance holding the provider's leader lease learns about it.
     ``new_keys`` stores the credentials itself, together with the switch.
+    ``save`` does so too, in place of either write, for one of two Slack apps.
     """
 
     async def _commit() -> None:
@@ -1002,7 +1012,7 @@ async def _commit_runtime_channel_config(
                     await session.delete(state)
                 if session is not None and isinstance(store, SqlChannelRuntimeConfigStore) and await store.disconnect_in_session(provider, session):
                     return
-                await run_drained_write("Disconnect channel runtime config", store.set_provider_disconnected, (), provider)
+                await run_drained_write("Disconnect channel runtime config", store.set_provider_disconnected, (Refusal,), provider)
 
             if removal_repo is None:
                 await persist_removal()
@@ -1010,8 +1020,8 @@ async def _commit_runtime_channel_config(
                 # Revoke first, and keep issuance fenced until the store change
                 # is visible. On the shared database both writes commit together.
                 await removal_repo.disconnect_provider_connections(provider=provider, persist_removal=persist_removal)
-        elif new_keys is not None:
-            await new_keys()
+        elif write := save or new_keys:
+            await write()
         else:
             await run_drained_write("Save channel runtime config", store.set_provider_config, (), provider, runtime_config)
 
@@ -1045,7 +1055,23 @@ async def _new_keys_writer(request: Request, config: ChannelConnectionsConfig, p
     return write
 
 
-async def _apply_runtime_channel_config(request: Request, config: ChannelConnectionsConfig, provider: str, runtime_config: dict[str, Any]) -> ChannelProviderResponse:
+async def _own_slack_writer(request: Request, provider: str, runtime_config: dict[str, Any]) -> Callable[[], Awaitable[None]] | None:
+    """How to save the company's own Slack keys where the provider's app is offered or in use."""
+    store = await _get_runtime_config_store(request)
+    if not isinstance(store, SqlChannelRuntimeConfigStore):
+        return None
+    from app.channels.slack_app_changes import save_own
+
+    configured = ((await asyncio.to_thread(_get_app_config)).model_extra or {}).get("channels") or {}
+    actor = _get_user_id(request)
+
+    async def write() -> None:
+        await run_drained_write("Save channel runtime config", save_own, (Refusal,), store, runtime_config, actor, configured=configured.get(provider))
+
+    return write
+
+
+async def _apply_runtime_channel_config(request: Request, config: ChannelConnectionsConfig, provider: str, runtime_config: dict[str, Any], *, slack_in_play: bool = False) -> ChannelProviderResponse:
     # Refuse before starting anything: a transport started on credentials the
     # store then cannot persist would run on settings nobody can see.
     if not (await _get_runtime_config_store(request)).can_store_credentials:
@@ -1054,7 +1080,8 @@ async def _apply_runtime_channel_config(request: Request, config: ChannelConnect
             detail="Channel credentials cannot be stored: the credentials encryption key (DEER_FLOW_CREDENTIALS_KEY) is unavailable. Check the Gateway logs, or configure the channel in config.yaml.",
         )
     new_keys = await _new_keys_writer(request, config, provider, runtime_config)
-    live_channels_config = await _change_runtime_channel(request, provider, runtime_config, new_keys=new_keys)
+    save = await _own_slack_writer(request, provider, runtime_config) if slack_in_play else None
+    live_channels_config = await _change_runtime_channel(request, provider, runtime_config, new_keys=new_keys, save=save)
     result = _provider_response(config, live_channels_config, provider)
     if config._catalog:
         state = (await switches.current(_get_repository(request, config).session_factory)).get(provider)

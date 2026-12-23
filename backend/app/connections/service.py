@@ -162,6 +162,10 @@ class ConnectionService:
         for entry in self._valid.values():
             self._siblings[entry.client_key].append(entry)
 
+    def provider_apps(self) -> list[str]:
+        """Every provider's app that the sign-in service is asked about, of services and of chat apps."""
+        return sorted({name for name in self.channels.shared if self.store.offers_chat_app(self.channels, name)}.union(self.store.provider_apps()))
+
     def close(self):
         if self._owned_engine is not None:
             self._owned_engine.dispose()

@@ -38,11 +38,13 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from app.channels.catalog import get_channel_definition
 from app.channels.credential_staging import cleanup_stale_credential_staging, credential_staging_prefix
+from app.channels.slack_app import refuse_provider_app, running_block
 from deerflow.config.channel_connections_config import ChannelConnectionsConfig
 from deerflow.utils.file_lock import retry_until_locked
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.orm import Session
 
     from deerflow.config.credentials_key import CredentialsCipher
     from deerflow.persistence.channel_runtime_configs import SqlChannelRuntimeConfigRepository, StoredChannelRuntimeConfig
@@ -310,7 +312,16 @@ class SqlChannelRuntimeConfigStore:
         self._repo.save(provider, config_ciphertext=self._encrypt(config), disconnected=False, now=time.time())
 
     def set_provider_disconnected(self, provider: str) -> None:
-        self._repo.save(provider, config_ciphertext=None, disconnected=True, now=time.time())
+        with self._repo.begin() as session:
+            self._disconnect_in(session, provider)
+
+    def _disconnect_in(self, session: Session, provider: str) -> None:
+        from deerflow.persistence.channel_runtime_configs.sql import lock_runtime_provider
+
+        if provider == "slack":
+            lock_runtime_provider(session, provider)
+            refuse_provider_app(self.read_in(session, provider))
+        self.write_in(session, provider, None)
 
     def versions(self) -> dict[str, int]:
         return self._repo.versions()
@@ -333,8 +344,40 @@ class SqlChannelRuntimeConfigStore:
         """Write the tombstone alongside the revocation when both use the application database."""
         if not self._repo.shares_database(session.sync_session):
             return False
-        await session.run_sync(self._repo.save_in_session, provider, config_ciphertext=None, disconnected=True, now=time.time())
+        await session.run_sync(self._disconnect_in, provider)
         return True
+
+    @contextmanager
+    def changing(self, provider: str) -> Iterator[Session]:
+        """One transaction as the only writer of the provider's keys, switch and codes."""
+        from deerflow.persistence.channel_runtime_configs.switches import hold_app
+
+        with self._repo.begin() as session:
+            hold_app(session, provider)
+            yield session
+
+    def read_in(self, session: Session, provider: str) -> dict[str, Any] | None:
+        row = self._repo.get_in_session(session, provider)
+        return self._decode(row) if row is not None else None
+
+    def write_in(self, session: Session, provider: str, config: dict[str, Any] | None) -> None:
+        """Write a block, or a disconnect for ``None``."""
+        self._repo.save_in_session(session, provider, config_ciphertext=None if config is None else self._encrypt(config), disconnected=config is None, now=time.time())
+
+    def seal(self, secret: str) -> str:
+        """Encrypt a single secret with the key of the blocks."""
+        if self._cipher is None:
+            raise ChannelRuntimeConfigEncryptionUnavailable("channel credentials cannot be stored: the DEER_FLOW_CREDENTIALS_KEY credentials key is unavailable")
+        return self._cipher.encrypt_text(secret)
+
+    def unseal(self, ciphertext: str) -> str | None:
+        """The secret, or ``None`` where the key does not open it."""
+        from deerflow.config.credentials_key import CredentialsDecryptError
+
+        try:
+            return self._cipher.decrypt_text(ciphertext) if self._cipher else None
+        except CredentialsDecryptError:
+            return None
 
     def import_legacy_json(self) -> int:
         """Move ``runtime-config.json`` into the table once, then delete it; returns how many rows this call inserted.
@@ -383,9 +426,7 @@ class SqlChannelRuntimeConfigStore:
         return inserted
 
     def _encrypt(self, config: dict[str, Any]) -> str:
-        if self._cipher is None:
-            raise ChannelRuntimeConfigEncryptionUnavailable("channel credentials cannot be stored: the DEER_FLOW_CREDENTIALS_KEY credentials key is unavailable")
-        return self._cipher.encrypt_text(json.dumps(config, ensure_ascii=False))
+        return self.seal(json.dumps(config, ensure_ascii=False))
 
     def _decode(self, row: StoredChannelRuntimeConfig) -> dict[str, Any] | None:
         if row.disconnected:
@@ -509,7 +550,7 @@ def overlay_runtime_channel_configs(
     The runtime block wins key by key over the ``config.yaml`` block. A
     disconnect removes the provider, or with ``keep_disconnected`` leaves the
     tombstone in its place (a disabled block), so a single-provider reload can
-    tell "disconnected" from "absent".
+    tell "disconnected" from "absent". For Slack see :func:`running_block`.
     """
     if channel_connections_config is None or not getattr(channel_connections_config, "enabled", False):
         return
@@ -525,8 +566,7 @@ def overlay_runtime_channel_configs(
             continue
         existing = channels_config.get(provider)
         merged = dict(existing) if isinstance(existing, dict) else {}
-        merged.update(runtime_config)
-        channels_config[provider] = merged
+        channels_config[provider] = running_block(merged, runtime_config) if provider == "slack" else {**merged, **runtime_config}
 
 
 def merge_runtime_channel_configs(
