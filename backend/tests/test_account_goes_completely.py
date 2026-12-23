@@ -572,6 +572,7 @@ OWNERLESS = {
     "her messages": (False, {"run_events": ["ann"], "checkpoints": True}, GOES_TOO),
     "only her folder": (False, {"folder": ["ann"]}, GOES_TOO),
     "only her schedule": (False, {"scheduled_tasks": ["ann"]}, GOES_TOO),
+    "her replies beside empty folders": (False, {"runs": ["ann"], "empty": ["threads", "users/ben/threads"]}, GOES_TOO),
     "her upload to an old chat": (False, {"folder": ["ann"], "runs": [None], "run_events": [None], "checkpoints": True, "threads": True}, KEPT_OPEN),
     "her upload beside a file of nobody": (False, {"folder": ["ann"], "threads": True}, KEPT_OPEN),
     "her upload beside contents": (False, {"folder": ["ann"], "checkpoints": True}, KEPT_OPEN),
@@ -587,6 +588,7 @@ OWNERLESS = {
     "no owner, her long task": (True, {"mcp_tasks": ["ann"]}, KEPT_OPEN),
     "no owner, her folder": (True, {"folder": ["ann"]}, KEPT_OPEN),
     "no owner, what she read": (True, {"runs": [None], "checkpoints": True, "thread_read_markers": ["ann"]}, NOT_OURS),
+    "no owner, an empty folder of hers": (True, {"runs": [None], "empty": ["users/ann/threads"]}, NOT_OURS),
     "nobody is named": (False, {"runs": [None], "checkpoints": True, "threads": True}, NOT_OURS),
     "Ben is named": (False, {"runs": ["ben"], "checkpoints": True, "folder": ["ben"]}, NOT_OURS),
 }
@@ -597,6 +599,8 @@ async def _ownerless(made, chat, own_row, holds, number):
     if own_row:
         await _copied(made, "threads_meta", thread_id=chat, user_id=None)
     for place, whose in holds.items():
+        if place == "empty":
+            continue
         for person in whose if isinstance(whose, list) else ():
             number += 1
             if place == "folder":
@@ -610,6 +614,8 @@ async def _ownerless(made, chat, own_row, holds, number):
         await _checkpoint(made, chat)
     if "threads" in holds:
         _file(made.home / "threads" / chat)
+    for parent in holds.get("empty", ()):
+        (made.home / parent / chat / "user-data/uploads").mkdir(parents=True)
 
 
 @pytest.mark.parametrize("becomes", [GOES_TOO, KEPT_OPEN, NOT_OURS])
@@ -644,6 +650,8 @@ def test_a_chat_without_an_owner_goes_only_where_it_is_proved_to_be_hers(copies,
             hers = {key for keys in before.values() for key in keys if key[0] == "thread_read_markers"}
             wanted = {cases[chat][0]: set() if becomes == GOES_TOO else keys - hers for chat, keys in before.items()}
             assert {cases[chat][0]: await of(chat) for chat in cases} == wanted
+            if becomes == GOES_TOO:
+                assert not [path for chat in cases for path in made.home.glob(f"threads/{chat}")]
 
     asyncio.run(body())
 

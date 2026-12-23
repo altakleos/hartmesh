@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -330,7 +331,7 @@ async def whose(app, sf, account_id: str, thread_id: str, reservation: str = "")
 
 
 def _folders_by_person(account_id: str, thread_id: str) -> tuple[bool, bool, bool]:
-    """Whether the person, somebody else and nobody has a folder of this conversation."""
+    """Whether the person, somebody else and nobody has a folder of this conversation with something in it."""
     if not _has_folders(thread_id):
         return False, False, False
     paths = get_paths()
@@ -403,10 +404,28 @@ def _still_there() -> Exception:
 
 
 def _folders(thread_id: str) -> list[Path]:
+    """The folders of a conversation that hold something. An empty one is no trace of anybody."""
     if not _has_folders(thread_id):
         return []
     paths = get_paths()
-    return paths.existing_thread_dirs(thread_id) + ChatStoragePaths.existing_operational_thread_dirs(paths, thread_id)
+    return [folder for folder in paths.existing_thread_dirs(thread_id) + ChatStoragePaths.existing_operational_thread_dirs(paths, thread_id) if _holds_something(folder)]
+
+
+def _holds_something(folder: Path) -> bool:
+    """Whether there is more below it than empty folders. Raises when one cannot be looked into."""
+    if folder.is_symlink() or not folder.is_dir():
+        return True
+    with os.scandir(folder) as entries:
+        return any(not entry.is_dir(follow_symlinks=False) or _holds_something(Path(entry)) for entry in entries)
+
+
+def _remove_empty(folder: Path) -> None:
+    """Remove empty folders, the innermost first; one that came to hold something stays."""
+    for path, _folders_in_it, _files_in_it in os.walk(folder, topdown=False):
+        try:
+            os.rmdir(path)
+        except OSError:
+            pass
 
 
 # --- what is not a row, each safe to repeat -----------------------------------------------
@@ -557,8 +576,10 @@ async def _files(chat: _Chat) -> None:
 
     def remove():
         paths = get_paths()
-        if not chat.rowless:
-            # The one that names nobody first: a person's own is found again by looking among theirs.
+        # The one that names nobody first: a person's own is found again by looking among theirs.
+        if chat.rowless:
+            _remove_empty(paths.thread_dir(chat.thread_id))
+        else:
             paths.delete_thread_dir(chat.thread_id)
         for owner in sorted(chat.owners):
             paths.delete_thread_dir(chat.thread_id, user_id=owner)
