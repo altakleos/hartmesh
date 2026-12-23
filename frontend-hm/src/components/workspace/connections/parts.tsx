@@ -296,7 +296,13 @@ export function ActionDialog({
         onOpenAutoFocus={(event) => {
           if (cancelBelow) {
             event.preventDefault();
-            cancelRef.current?.focus({ preventScroll: true });
+            // A window that is there to be typed in begins in its field.
+            (
+              document
+                .getElementById(formId)
+                ?.querySelector<HTMLElement>("[data-first]") ??
+              cancelRef.current
+            )?.focus({ preventScroll: true });
             return;
           }
           if (

@@ -36,18 +36,20 @@ jobs:
     runs-on: ubuntu-26.04
     # Installing the browser's system packages takes under a minute, but on
     # 2026-12-21 one runner's Ubuntu mirror took 16 and another's 25, and the
-    # job was cut off. The sign-in suite takes up to twenty minutes. The limit
+    # job was cut off. The tests of a part take up to twelve minutes. The limit
     # leaves room for both.
     timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
-        # The sign-in suites take some twenty minutes between them. Beside a part of
-        # the suite they made that job the last to finish, so they run in a
-        # job of their own.
+        # Beside a part of the suite these made that job the last to finish, so they
+        # run in jobs of their own. The auth suite takes three minutes and the
+        # service suite thirteen, which is why that one runs in two halves.
         include:
           - shard: sign-in
+          - shard: services-1
+          - shard: services-2
           - shard: slack-app-1
           - shard: slack-app-2
 
@@ -111,7 +113,7 @@ jobs:
           NODE
 
       - name: Run E2E tests
-        if: ${{ matrix.shard != 'sign-in' && !startsWith(matrix.shard, 'slack-app') }}
+        if: ${{ matrix.shard != 'sign-in' && !startsWith(matrix.shard, 'services') && !startsWith(matrix.shard, 'slack-app') }}
         working-directory: frontend-hm
         run: >-
           pnpm exec playwright test
@@ -137,13 +139,15 @@ jobs:
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/auth
 
       - name: Exercise service sign-in and key entry through Settings
-        if: ${{ !cancelled() && matrix.shard == 'sign-in' && steps.chromium.outcome == 'success' }}
+        if: ${{ !cancelled() && startsWith(matrix.shard, 'services') && steps.chromium.outcome == 'success' }}
         working-directory: frontend-hm
         run: >-
           pnpm exec playwright test -c playwright.service-connections.config.ts
+          --shard="${PART#services-}/2"
           --reporter=github,html
           --output=test-results/service-connections
         env:
+          PART: ${{ matrix.shard }}
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/service-connections
 
       - name: Add the provider's Slack app and write to it

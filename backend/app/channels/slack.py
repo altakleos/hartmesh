@@ -528,13 +528,19 @@ class SlackChannel(Channel):
         return line if up else None
 
     async def _close_line(self, line: SlackLine) -> None:
-        await await_drained(asyncio.to_thread(line.close))
-        if line in self._lines:
-            self._lines.remove(line)
+        try:
+            await await_drained(asyncio.to_thread(line.close))
+        finally:
+            if line in self._lines:
+                self._lines.remove(line)
 
     async def _end_line(self, task: asyncio.Task[None]) -> None:
-        task.cancel()
-        await asyncio.wait({task})
+        # Once is not enough: the HTTP client ends its own attempts to connect by
+        # cancelling, and one that comes in that moment is lost. The line would
+        # come up, and nobody would end it. Closing goes on when cancelled again.
+        while not task.done():
+            task.cancel()
+            await asyncio.wait({task}, timeout=slack_line.CANCEL_AGAIN_SECONDS)
         self._line_task = None
 
     async def _store_removal(self) -> bool:

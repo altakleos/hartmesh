@@ -40,12 +40,16 @@ export function ComposerStatus({
   const copy = t.composer;
   // The composer's own place says why nothing can be sent with no model.
   if (failure === "no-model") failure = null;
+  const signedOut =
+    failure === "signed-out" ||
+    failure === "access-off" ||
+    failure === "new-link";
   if (!failure && !violations.length && !nearlyFull) return null;
 
   const failureDetails =
     failure === "busy"
       ? copy.stillWriting(product)
-      : failure === "signed-out" || failure === "access-off"
+      : signedOut
         ? copy.signedOut
         : failure === "offline"
           ? copy.offline(product)
@@ -67,14 +71,18 @@ export function ComposerStatus({
           action={
             failure !== "busy" && (
               <div className="flex flex-wrap gap-2">
-                {(failure === "signed-out" || failure === "access-off") && (
+                {signedOut && (
                   <Button variant="outline" asChild>
                     <a
                       href={buildLoginUrl(
                         returnTo,
-                        failure === "access-off"
-                          ? { code: "account_disabled", message: "" }
-                          : undefined,
+                        failure !== "signed-out" && {
+                          code:
+                            failure === "new-link"
+                              ? "new_link"
+                              : "account_disabled",
+                          message: "",
+                        },
                       )}
                     >
                       {copy.signIn}

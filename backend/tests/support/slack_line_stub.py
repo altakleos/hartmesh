@@ -29,6 +29,7 @@ from slack_sdk.errors import SlackApiError
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
+from support.local_sockets import wait_until
 from support.service_endpoint_stub import Reply
 from support.sign_in_service_stub import _basic, refusal
 
@@ -67,6 +68,7 @@ class LineStub:
         self.lines = []  # Every line that was opened, in order.
         self.line = None  # The one in use.
         self.sent = 0  # Events put on a line.
+        self.tries = 0  # Of Slack's, also those that found no line.
         self._good: dict[str, float] = {}
         self._waiting: dict[str, asyncio.Future] = {}
         self._lock = threading.Lock()
@@ -147,8 +149,9 @@ class LineStub:
     async def ask_to_dial_again(self, reason="refresh_requested"):
         await self.line.send(json.dumps({"type": "disconnect", "reason": reason}))
 
-    async def deliver(self, payload) -> bool:
+    async def deliver(self, payload, waits=None) -> bool:
         """One try of Slack's: whether it was answered 200."""
+        self.tries += 1
         line, cut = self.line, self.cut
         if line is None or self.away:
             return False
@@ -164,7 +167,7 @@ class LineStub:
             if cut == "during":
                 self.drop()
                 return False
-            async with asyncio.timeout(self.waits):
+            async with asyncio.timeout(waits or self.waits):
                 await waiting
             if cut == "after":  # Confirmed, and Slack did not hear of it.
                 self.drop()
@@ -173,10 +176,16 @@ class LineStub:
         except (TimeoutError, ConnectionClosed):
             return False
 
-    async def slack_sends(self, payload, pace=PACE) -> int | None:
-        """The number of the try that was answered, or None if Slack gave up."""
+    async def slack_sends(self, payload, pace=PACE, *, comes_back=False) -> int | None:
+        """The number of the try that was answered, or None if Slack gave up.
+
+        With ``comes_back`` the last try finds a line: five minutes are enough
+        for a new one, but the 1.5 s that they are here may not be on a busy machine.
+        """
         for number, pause in enumerate(TRIES, 1):
             await asyncio.sleep(pause * pace)
+            if comes_back and number == len(TRIES):
+                await wait_until(lambda: self.line, timeout=30)
             if await self.deliver(payload):
                 return number
         return None

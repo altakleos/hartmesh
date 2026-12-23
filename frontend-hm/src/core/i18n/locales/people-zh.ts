@@ -6,6 +6,8 @@ const spaced = (who: string) =>
 
 const all = (m: number) => (m === 1 ? "唯一的席位" : `全部 ${m} 个席位`);
 
+const staysTaken = (seats: boolean) => (seats ? "，席位仍被占用" : "");
+
 export const peopleZh: PeopleCopy = {
   seats: (n, m) => `已使用 ${n} 个席位，共 ${m} 个`,
   people: (n) => `${n} 人`,
@@ -28,6 +30,8 @@ export const peopleZh: PeopleCopy = {
   done: "完成",
   row: {
     waiting: "尚未登录",
+    linkOpen: "新链接尚未使用",
+    linkOver: "链接已过期",
     you: "你",
     silent: (date) => `上次登录：${date}`,
     off: "已停用",
@@ -38,6 +42,13 @@ export const peopleZh: PeopleCopy = {
   who: { you: "你", gone: "一位管理员" },
   facts: {
     waiting: "尚未登录。",
+    firstOpen: (date) => `尚未登录。链接有效期至 ${date}。`,
+    firstOver: (date) => `尚未登录。链接已于 ${date} 过期。`,
+    newOpen: (date) => `新链接尚未使用，有效期至 ${date}。`,
+    newOver: (date) => `新链接已于 ${date} 过期。旧密码已失效。`,
+    linkOver: "该链接已失效，请生成新链接。",
+    linkBy: (who, date) =>
+      `${spaced(who).trimStart()}于 ${date} 生成了新链接。`,
     barred: "无法登录。",
     lastSignIn: (when) => `上次登录：${when}。`,
     synths: (shared, own) =>
@@ -52,7 +63,7 @@ export const peopleZh: PeopleCopy = {
     letIn: (who, date) => `由${spaced(who)}于 ${date} 重新允许登录。`,
     turnedOff: (who, date) => `由${spaced(who)}于 ${date} 停用。`,
     turnedOn: (who, date) => `由${spaced(who)}于 ${date} 重新启用。`,
-    kept: "所有内容都会保留，席位仍被占用。",
+    kept: (seats) => `所有内容都会保留${staysTaken(seats)}。`,
     stillFull: (m) => `${all(m)}仍在使用中。`,
     byProvider: (provider) =>
       `管理员，由 ${provider} 设定。只有 ${provider} 可以更改。`,
@@ -79,7 +90,8 @@ export const peopleZh: PeopleCopy = {
     title: (full) => `停用 ${full} 的账号？`,
     signedOut: (name) =>
       `${name} 会被退出登录，且无法再登录。为 ${name} 运行的工作会停止。`,
-    kept: "所有内容都会保留，席位仍被占用。你可以随时重新启用。",
+    kept: (seats) =>
+      `所有内容都会保留${staysTaken(seats)}。你可以随时重新启用。`,
     synths: (name, n) =>
       `${name} 拥有 ${n} 个共享 Synth，之后需要为它们指定新的所有者。`,
     closeAt: (name, signIn) =>
@@ -88,9 +100,107 @@ export const peopleZh: PeopleCopy = {
     confirm: "停用",
   },
   on: "重新启用",
+  add: {
+    title: "添加人员",
+    email: "对方的邮箱地址",
+    nameHint: "选填。便于在列表中区分，之后可以更改。",
+    confirm: "添加",
+    pending: "正在添加…",
+    empty: "请输入对方的邮箱地址。",
+    noAddress: "这不是有效的邮箱地址。",
+    here: (address) => `${address} 已有账号。`,
+    off: (full) =>
+      `${full ? `${full} 的账号已停用。` : "该账号已停用。"}请直接重新启用。`,
+  },
+  name: {
+    label: "姓名",
+    change: "更改姓名",
+    add: "添加姓名",
+    hint: "这里的所有人都能看到此姓名。",
+    confirm: "保存",
+  },
+  link: {
+    button: "新链接",
+    spoken: (full) => `为 ${full} 生成新链接`,
+    title: (full) => `为 ${full} 生成新链接？`,
+    explains: (name) =>
+      `${name} 当前的密码会立即失效，${name} 也会在所有设备上退出登录。之后请将新链接发给 ${name}。`,
+    confirm: "生成新链接",
+    administrator: (name) => `${name} 是管理员，因此需要输入你自己的密码。`,
+    ownPassword: "你自己的密码",
+  },
+  delete: {
+    button: "删除账号",
+    title: (full) => `删除 ${full} 的账号？`,
+    goes: (name, seats) =>
+      `这会${seats ? "释放席位，并" : ""}删除 ${name} 的文件、对话、私有 Synth 和连接。`,
+    forGood: "此操作无法撤销。",
+    stays: (name) =>
+      `共享 Synth、仍有其他人参与的对话，以及 ${name} 与所有人共享的文件会保留。`,
+    confirm: "删除账号和文件",
+    unused: (name) => `${name} 从未登录，因此不会丢失任何内容。`,
+    linkStops: (name) => `为 ${name} 生成的链接会失效。`,
+    unusedCompany: (name) =>
+      `${name} 尚未登录，因此不会丢失任何内容。删除后，${name} 将无法登录。`,
+    done: (full, free) =>
+      `${full} 的账号和文件已删除${free ? "，席位已释放" : ""}。`,
+    doneUnused: (full) => `${full} 的账号已删除。`,
+  },
+  deleted: {
+    group: (n) => `已删除（${n}）`,
+    on: (date) => `删除于 ${date}`,
+  },
+  letIn: {
+    button: "重新允许登录",
+    spoken: (full) => `重新允许 ${full} 登录`,
+    title: (full) => `重新允许 ${full} 登录？`,
+    explains: (name, seats) =>
+      `之后 ${name} 可以使用公司账号登录，并从一个空账号开始。${seats ? "这会占用一个席位。" : ""}`,
+    done: (full) => `${full} 可以重新登录了。`,
+    taken: (address) => `${address} 现在属于另一个账号。`,
+  },
+  close: "关闭",
+  message: {
+    explains: (product) =>
+      `请自行将此消息发给新同事，例如通过聊天应用。${product} 不会发送电子邮件。`,
+    text: (product, address, button) =>
+      `${product} 是我们工作用的 AI 助手。请打开\n\n${address}\n\n然后${
+        button ? `点击“${button}”` : "使用公司账号登录"
+      }。请使用你的工作账号，不要使用私人账号。`,
+    titleFor: (name) => `发给 ${name} 的消息`,
+    explainsFor: (name, product) =>
+      `请自行将此消息发给 ${name}，例如通过聊天应用或短信。${product} 不会发送电子邮件。`,
+    withLink: (of) =>
+      `${of.name ? `${of.name}，` : ""}你好！${
+        of.kind === "first"
+          ? `${of.product} 是我们工作用的 AI 助手。请在这里设置你的密码：`
+          : `这是你的 ${of.product} 新链接。请在这里设置新密码：`
+      }\n\n${of.link}\n\n此链接仅供你本人使用，有效期至 ${of.date}。\n之后请在 ${of.address} 使用 ${of.email} 登录。`,
+    onlyNow: "此链接只在现在显示。如果丢失，请生成新链接。",
+    another: "之前发送的链接已失效。",
+    send: "发送…",
+    copy: "复制消息",
+    copied: "已复制",
+  },
+  returned: {
+    title: "你的账号已重新启用。",
+    schedules: (n) => `${n} 个定时任务`,
+    connections: (n) => `${n} 个连接`,
+    work: (things) => `以下内容已恢复：${things.join("、")}。`,
+    ok: "知道了",
+  },
   refused: {
     off: "无法停用此账号，请重试。",
     on: "无法启用此账号，请重试。",
+    delete: "无法删除此账号。没有丢失任何内容，请重试。",
+    letIn: (full) => `无法重新允许 ${full} 登录，请重试。`,
+    add: "无法添加此人员，请重试。",
+    name: "无法保存姓名，请重试。",
+    nameIsAddress: "姓名不能是邮箱地址。",
+    link: "无法生成链接，请重试。",
+    ownPassword: "这不是你的密码。",
+    date: "此设备的日期不正确。请更正后重试。",
+    unseen: "新链接已生成，但未能送达此处。请再生成一个。",
     unsaved: "未能保存。请检查网络连接后重试。",
     lastAdministrator: (full) => `${full} 是唯一的管理员，因此无法停用此账号。`,
   },

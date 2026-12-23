@@ -34,7 +34,7 @@ export function useFeatures<T>(
   select: (features: FeaturesResponse) => T,
   options: Pick<
     UseQueryOptions<FeaturesResponse, Error, T>,
-    "enabled" | "refetchInterval"
+    "enabled" | "refetchInterval" | "refetchOnMount"
   > = {},
 ) {
   const { user } = useAuth();

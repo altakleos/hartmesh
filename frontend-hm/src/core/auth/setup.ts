@@ -8,6 +8,8 @@ export type SetupStatusResponse = {
   // identity provider is the one way in, so the page shows only its sign-in.
   // Absent on older Gateways, which never close local passwords.
   sign_on_only?: boolean;
+  // Present while administrators can make links with which a password is chosen.
+  password_links?: boolean;
 };
 
 export type SetupStatusCheck = {

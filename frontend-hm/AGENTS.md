@@ -137,6 +137,8 @@ Rstest has node and happy-dom projects in `rstest.config.ts`. Pure logic uses
 `*.test.ts(x)`; React hooks/components use `*.dom.test.ts(x)`. Keep effect,
 cleanup and store-order tests under real React rather than mocking React.
 Only DOM tests pay the document environment's higher runtime cost.
+Their `findBy*` and `waitFor` return after pending passive effects have run
+(`tests/unit/helpers/effects-have-run.ts`).
 Content/state DOM suites may mock decorative `FlipDisplay` with
 `tests/unit/helpers/flip-display.tsx` (keeps children, classes and keyed
 remounts): Happy DOM 21 rejects a cancelled animation's `finished` promise.
@@ -194,7 +196,7 @@ The frontend is a stateful chat application. Users create **threads** (conversat
 
 ### Source Layout (`src/`)
 
-- **`app/`** — Next.js App Router. Routes include `/` (a redirect to the workspace, which sends someone signed out to sign-in), `/workspace/chats/[thread_id]` (authenticated chat), `/workspace/agents/[agent_name]/chats/[thread_id]` and `/workspace/agents/new` (custom agents), `/workspace/files` (the person's own files, kept across conversations), `/artifacts/view` (chrome-free window that renders one markdown artifact with the panel's own renderer), the `(auth)/{login,setup,auth/callback}` flow, `/start` (a newcomer sets their password; a script in the root layout's head takes the key out of the address first, and only `core/auth/password-link.ts` holds it), and `/api/…` route handlers (e.g. `/api/memory`).
+- **`app/`** — Next.js App Router. Routes include `/` (a redirect to the workspace, which sends someone signed out to sign-in), `/workspace/chats/[thread_id]` (authenticated chat), `/workspace/agents/[agent_name]/chats/[thread_id]` and `/workspace/agents/new` (custom agents), `/workspace/files` (the person's own files, kept across conversations), `/artifacts/view` (chrome-free window that renders one markdown artifact with the panel's own renderer), the `(auth)/{login,setup,auth/callback}` flow, `/start` (a newcomer sets their password; a script in the root layout's head takes the key out of the address first, and only `core/auth/password-link.ts` holds it; the reader's own links are in `core/auth/own-links.ts`, asked for only while `/api/features` carries `password_links`), and `/api/…` route handlers (e.g. `/api/memory`).
 - **`components/`** — React components:
   - `ui/` — Shadcn UI primitives (auto-generated, ESLint-ignored)
   - `ai-elements/` — Vercel AI SDK elements (auto-generated, ESLint-ignored)
@@ -446,7 +448,7 @@ Use settings/low-row.tsx for switches with inline errors and grouped links.
 Text: core/i18n/locales/{ai-models,people}-{en,zh}.ts. Scroll forms between fixed headers and footers.
 Key actions use the displayed version. Match model choices by company source
 and model ID. Keep replacements in component state until the stream ends or
-the administrator leaves. Never cache drafts in query data or history.
+the administrator leaves. Never cache drafts or made links in query data or history.
 AI model alerts use the admin summary. Scope dismissal to account and notice
 ID. Keep settings actions in live chat only. Load full model dictionaries
 only inside the dynamic settings section.

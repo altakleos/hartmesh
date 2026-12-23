@@ -21,7 +21,9 @@ export default defineConfig({
       reuseExistingServer: false,
     },
     {
-      command: `./node_modules/.bin/next dev --webpack --hostname 127.0.0.1 --port ${ui}`,
+      // Built, as customers get it. A page from the development server takes no
+      // input until its reload socket has sent it data.
+      command: `./node_modules/.bin/next build && ./node_modules/.bin/next start --hostname 127.0.0.1 --port ${ui}`,
       env: {
         NEXT_TELEMETRY_DISABLED: "1",
         SKIP_ENV_VALIDATION: "1",
@@ -29,7 +31,7 @@ export default defineConfig({
         DEER_FLOW_INTERNAL_GATEWAY_BASE_URL: gateway,
       },
       url: baseURL,
-      timeout: 120000,
+      timeout: 300000,
       reuseExistingServer: false,
     },
   ],

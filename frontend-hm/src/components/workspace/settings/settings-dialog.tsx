@@ -63,6 +63,7 @@ import {
   activeSettingsLayer,
   backToSettingsList,
   isSettingsLayerActive,
+  LINK_PAGE,
   pushSettingsLayer,
   selectSettingsSection,
   type ConnectionsPage,
@@ -301,6 +302,7 @@ export function SettingsDialog({
   const aiModels = active === "aiModels" && administrator;
   const aiLayer = useAIModelsLayer(aiModels);
   const [keyTitle, setKeyTitle] = useState<string>();
+  const [peopleTitle, setPeopleTitle] = useState<string>();
   const [searchStep, setSearchStep] = useState("");
   const step =
     aiLayer === "add"
@@ -320,7 +322,12 @@ export function SettingsDialog({
   ) : null;
   const attention = useAIModelsAttention();
   const innerTitle = peoplePage
-    ? t.settings.account.addPersonTitle
+    ? (peopleTitle ??
+      (peoplePage === "message"
+        ? labels.peopleMessage
+        : peoplePage === LINK_PAGE
+          ? labels.people
+          : t.settings.account.addPersonTitle))
     : list
       ? t.connections[list === "address" ? "byAddress" : list].heading
       : sub
@@ -598,7 +605,8 @@ export function SettingsDialog({
               tabIndex={active === "about" ? 0 : undefined}
               className={cn(
                 "min-h-0 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain p-4 [overflow-wrap:anywhere] md:px-6",
-                (step > 1 ||
+                (peoplePage !== undefined ||
+                  step > 1 ||
                   aiLayer === "models" ||
                   aiLayer === "replace" ||
                   aiLayer === "searchReplace" ||
@@ -681,6 +689,7 @@ export function SettingsDialog({
                           page={peoplePage}
                           title={desktop ? innerRef : titleRef}
                           focusSection={focusSection}
+                          onTitle={setPeopleTitle}
                         />
                       ) : (
                         <PeopleSettingsPage />

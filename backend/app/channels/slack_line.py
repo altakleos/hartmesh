@@ -43,6 +43,8 @@ TAKE_IN_SECONDS = 2.2
 LOOK_UP_SECONDS = 30.0
 # How long a stop lets messages under way, and replies to codes, come to an end.
 STOP_SECONDS = 1.0
+# A line's run that did not end when it was cancelled is cancelled again after this long.
+CANCEL_AGAIN_SECONDS = 0.5
 _ANSWER_SECONDS = 10
 _CHECK_SECONDS = 1.0
 # How long the SDK's threads may take to end.
