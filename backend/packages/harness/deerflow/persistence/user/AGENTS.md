@@ -161,6 +161,9 @@ A new access token outlives its session, so creating one holds the `users` row
 all, and lifting it gives none back. An earlier Gateway writes the role alone: the
 next write brings the sources into line with it.
 `tests/test_administrator_sources.py` finds a second writer.
+`app/gateway/auth/administrators.py` gives and ends the role; the page offers
+what its two `why_not_` rules allow, and the act asks them again. Behind
+`people_page.ADMINISTRATORS_READY`. Sessions go on: requests look up the stored role.
 
 `installation_facts.administrator_existed` closes `/initialize` for good. Every
 write that stores or takes away the administrator role calls

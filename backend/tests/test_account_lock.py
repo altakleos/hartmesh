@@ -22,7 +22,7 @@ from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
 
 from app.connections.authority import lock_company_administrator
-from app.gateway.auth import account_acts, account_rules, account_work, local_accounts, password_links
+from app.gateway.auth import account_acts, account_rules, account_work, administrators, local_accounts, password_links
 from app.gateway.auth.accounts import AccountsCommand, CommandError
 from app.gateway.auth.models import User
 from deerflow.persistence.channel_connections import ChannelConnectionRepository, ChannelCredentialCipher
@@ -256,6 +256,16 @@ async def _world(installation):
         async with installation.sf() as session, session.begin():
             await password_links.end(session, str(cy.id), actor=account_acts.OPERATOR)
 
+    dee = await users.create_user(User(email="dee@example.com", oauth_provider="sso", oauth_id=sub + "dee", oauth_issuer=ISSUER, last_sign_in_at=NOW))
+
+    async def change_role(make):
+        async with installation.sf() as session, session.begin():
+            await administrators.change(session, str(dee.id), make=make, actor=account_acts.OPERATOR)
+
+    async def make_and_take_back():
+        await change_role(True)
+        await change_role(False)
+
     async def add_with_link():
         await local_accounts.add_with_link(users, f"added-{next(counter)}@example.com", name=None, today=datetime.now(UTC).date(), added_by=account_acts.OPERATOR, admit=AsyncMock())
 
@@ -285,13 +295,14 @@ async def _world(installation):
             "make a link": make_link,
             "end a link": end_link,
             "add with a link": add_with_link,
+            "make an administrator": make_and_take_back,
             "correct a name": lambda: users.rename(str(cy.id), "Cy", actor=account_acts.OPERATOR, asked=account_acts.Asked(str(uuid4()), str(cy.id)), admit=AsyncMock()),
         },
     )
 
 
 ACCOUNT_PATHS = ("turn off", "look again", "turn on", "limit", "lift", "sign in", "first sign-in", "first set-up", "change the account", "change the password", "release the address", "choose with a link", "make a link", "end a link")
-ACCOUNT_PATHS += ("add with a link", "correct a name")
+ACCOUNT_PATHS += ("add with a link", "correct a name", "make an administrator")
 
 
 @pytest.mark.asyncio
@@ -342,6 +353,8 @@ CROSSINGS = [
     ("disconnect the chat app", "disconnect the chat app"),
     ("disconnect the chat app", "confirm a code"),
     ("first set-up", "first sign-in"),
+    ("make an administrator", "limit"),
+    ("make an administrator", "sign in"),
     ("change the password", "limit"),
 ]
 

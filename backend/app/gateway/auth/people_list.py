@@ -20,12 +20,13 @@ from typing import Any
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.gateway.auth import account_acts, account_rules, account_work, password_links
+from app.gateway.auth import account_acts, account_rules, account_work, administrators, password_links, people_page
 from app.gateway.auth.mode import is_provider_account
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.readers import reader_session
 from deerflow.persistence.user.access import AccountActRow, issuer_key, local_account
+from deerflow.persistence.user.administrator_source import HERE, PROVIDER, START, AdministratorSourceRow
 from deerflow.persistence.user.directory import shown_name
 from deerflow.persistence.user.model import UserRow
 from deerflow.utils.file_io import run_file_io
@@ -103,6 +104,14 @@ async def _last_acts(session: AsyncSession) -> dict[tuple[str, str], AccountActR
     return {(row.account_id, row.act): row for row in rows}
 
 
+async def _sources(session: AsyncSession) -> dict[str, dict[str, AdministratorSourceRow]]:
+    """What is recorded of where each administrator's role comes from."""
+    found: dict[str, dict[str, AdministratorSourceRow]] = defaultdict(dict)
+    for row in await session.scalars(select(AdministratorSourceRow)):
+        found[row.account_id][row.source] = row
+    return found
+
+
 @dataclass
 class _Reading:
     caller: str
@@ -114,6 +123,8 @@ class _Reading:
     work: dict[str, dict[str, Any]]
     synths: _Synths | None
     links: dict[str, password_links.Standing]
+    #: None until ``people_page.ADMINISTRATORS_READY``.
+    sources: dict[str, dict[str, AdministratorSourceRow]] | None
 
     def __post_init__(self) -> None:
         found = account_rules.administrators(self.by_id.values(), self.ways, self.refusals)
@@ -151,6 +162,30 @@ class _Reading:
         if not local_account(row) or cannot_sign_in(row, self.ways) or row.id == self.caller:
             return []
         return ["new_link", "change_name"] if state == ON else ["change_name"]
+
+    def _add_role(self, person: dict[str, Any], row: UserRow) -> None:
+        """Where the role comes from, also of somebody who is off, and what this caller may do about it."""
+        recorded = self.sources.get(row.id, {})
+        sources = account_rules.role_sources(row, recorded)
+        if is_one := self.refusals.role(row) == "admin" and self.ways.open_to(row):
+            first = next(source for source in (PROVIDER, HERE, START) if source in sources)
+            kept = recorded.get(first)
+            person["administrator"] = {
+                "set_by": "claim" if self.ways.claim_decides(row) else first,
+                "by": self._who(kept.by_kind, kept.by_id) if kept is not None and kept.by_kind else None,
+                "at": _iso(kept.at) if kept is not None else None,
+            }
+        if row.id != self.caller:
+            what = "no_longer_administrator" if is_one else "make_administrator"
+            refused = administrators.why_not_take_back(row, sources, self.ways) if is_one else administrators.why_not_make(row, self.ways, self.refusals)
+            if refused is None and is_one and self._last and self._last <= {row.id}:
+                refused = "last_administrator"
+            if refused is None:
+                person["may"].append(what)
+            else:
+                person["why_not"][what] = refused
+        asking = self.by_id[self.caller]
+        person["own_password_for_role"] = row.id != self.caller and account_rules.has_own_password(asking, self.ways)
 
     def _link(self, row: UserRow) -> dict[str, Any] | None:
         found = self.links.get(row.id)
@@ -197,7 +232,7 @@ class _Reading:
         if work is not None and cannot_sign_in(row, self.ways):
             # Trying again is turning off again, and that is refused for them.
             work = {**work, "can_retry": False}
-        return {
+        person = {
             "id": row.id,
             "name": _name(row),
             "email": row.email,
@@ -220,6 +255,9 @@ class _Reading:
             "why_not": why_not,
             "delete_loses": None,
         }
+        if self.sources is not None:
+            self._add_role(person, row)
+        return person
 
 
 def _name(row: UserRow) -> str | None:
@@ -257,6 +295,7 @@ async def read(repository: SQLiteUserRepository, *, caller: str, synths: bool, a
             work=await account_work.standing(session, [row.id for row in seated if refusals.is_off(row)]),
             synths=await _Synths.read(session) if synths else None,
             links=await password_links.standing(session),
+            sources=await _sources(session) if people_page.ADMINISTRATORS_READY else None,
         )
         act = await account_acts.of_caller(session, act_id, caller) if act_id is not None else None
         allowed = await repository.seats_allowed(session) if repository.seats_allowed is not None else None
