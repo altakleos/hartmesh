@@ -3,19 +3,17 @@
 import json
 import os
 import shutil
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 import yaml
+from support.slack_app import EXAMPLE, copy_example_channels
 from test_compose_tenant_bundle import CATALOG, TEMPLATE, _environ
 from test_compose_tenant_bundle import render_config as render_config
 
 from deerflow.config.app_config import AppConfig
 from deerflow.config.channel_catalog import load_channels
-
-EXAMPLE = Path(__file__).resolve().parents[2] / "deploy/compose/examples/product/channels"
 
 
 def test_model_verification_is_scoped(render_config):
@@ -35,8 +33,7 @@ def test_model_verification_is_scoped(render_config):
 
 @pytest.fixture
 def root(tmp_path):
-    shutil.copytree(EXAMPLE, tmp_path / "channels")
-    return tmp_path
+    return copy_example_channels(tmp_path)
 
 
 @pytest.mark.parametrize("telegram", ["", "on", "off"])
@@ -56,6 +53,12 @@ def test_independent_switches(root, render_config, telegram, flag):
     assert "slack" in config.channel_connections._catalog.offered and not config.channel_connections.telegram.enabled
     with pytest.raises(render_config.RenderError, match="HARTMESH_CHANNEL_VERIFY"):
         render_config.render_text(yaml.safe_dump(source), render_config.load_catalog(CATALOG), dict(env, HARTMESH_CHANNEL_VERIFY="yes"))
+
+
+def test_the_example_pack_is_whole():
+    catalog = load_channels(EXAMPLE.parent)
+    assert catalog.problems == [] and set(catalog.guides) == set(catalog.shared) == {"slack"}
+    assert catalog.shared["slack"].permissions and not catalog.shared_offered("slack") and load_channels(EXAMPLE.parent, True).shared_offered("slack")
 
 
 def test_snapshot(root):

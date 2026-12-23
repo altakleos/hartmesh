@@ -3144,6 +3144,11 @@ bots above. The Compose bundle keeps it closed and refuses to render it.
 
 **Slack Setup**
 
+Where your service provider has a Slack app of its own, an administrator needs
+none of these steps: Settings > Channels > Apps for the company > Set up >
+**Add to Slack**. See [the provider's Slack app](deploy/compose/README.md#the-providers-slack-app).
+Otherwise:
+
 1. Create a Slack App at [api.slack.com/apps](https://api.slack.com/apps) → Create New App → From scratch.
 2. Under **OAuth & Permissions**, add Bot Token Scopes: `app_mentions:read`, `chat:write`, `im:history`, `im:read`, `im:write`, `files:write`.
 3. Enable **Socket Mode** → generate an App-Level Token (`xapp-…`) with `connections:write` scope.

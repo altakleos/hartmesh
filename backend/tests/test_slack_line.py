@@ -36,7 +36,6 @@ from app.channels.service import ChannelService
 from app.channels.slack import SlackChannel
 from app.channels.slack_line import LineService
 from app.channels.store import JsonChannelStore
-from deerflow.config import channel_catalog
 from deerflow.mcp import service_credentials
 from deerflow.persistence.base import Base
 from deerflow.persistence.channel_connections import ChannelConnectionRepository
@@ -173,7 +172,6 @@ def fast(monkeypatch):
 
 @pytest_asyncio.fixture
 async def company(tmp_path, monkeypatch, fast):
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", True)
     monkeypatch.setattr(service_credentials, "_told", set())
     monkeypatch.setattr(service_credentials, "_refused_at", set())
     monkeypatch.setattr(slack_line, "_trouble", None, raising=False)
@@ -717,16 +715,10 @@ async def test_the_app_is_removed_in_slack(company, monkeypatch):
     assert "slack" in company.service._refused_apps
 
 
-@pytest.mark.parametrize("closed", ["by this release", "without the service's settings"])
-async def test_nothing_is_dialled_while_the_providers_app_is_closed(company, monkeypatch, closed):
-    options = {}
-    if closed == "by this release":
-        monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", False)
-    else:
-        options["line_service"] = None
+async def test_nothing_is_dialled_without_the_services_settings(company):
     # Keys of the company's own that a file brings in do not make it start either.
     company.block["app_token"] = "xapp-made-up"
-    await company.start(wait=False, **options)
+    await company.start(wait=False, line_service=None)
     await asyncio.sleep(0.2)
     assert not company.service.get_status()["channels"]["slack"]["running"]
     assert company.slack.asked == 0 and company.line.given == [] and company.guard.routed == []

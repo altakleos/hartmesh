@@ -22,7 +22,6 @@ from app.channels.runtime_config_store import SqlChannelRuntimeConfigStore
 from app.connections import chat_sign_in
 from app.connections.store import ConnectionRefusal
 from deerflow.agent_instances.contract import Refusal
-from deerflow.config import channel_catalog
 from deerflow.mcp.service_connections import whom_to_ask
 from deerflow.mcp.service_credentials import installation_refused, tell_operator
 from deerflow.mcp.service_http import SIGN_IN_ANSWER_BYTES, ServiceNotReached, ServiceTransportError, delete_service_json
@@ -130,10 +129,15 @@ async def leave_once(service, store):
 
 
 async def keep_leaving(service, open_store):
-    """Look every few seconds, so that an app that is not used any more leaves soon, whichever process changed it."""
+    """Look every few seconds, so that an app that is not used any more leaves soon, whichever process changed it.
+
+    Once is enough where the app is not offered and never was used.
+    """
     while True:
         try:
             store = await open_store()
+            if not service.channels.shared_offered(APP) and isinstance(store, SqlChannelRuntimeConfigStore) and await asyncio.to_thread(changes.untouched, store):
+                return
             if isinstance(store, SqlChannelRuntimeConfigStore) and await asyncio.to_thread(changes.waits, store):
                 await leave_once(service, store)
         except Exception:
@@ -151,6 +155,6 @@ async def keep_leaving(service, open_store):
 
 
 def watch_leaving(service, open_store):
-    """Begin once the tables are there; the service's lifetime ends it."""
-    if channel_catalog.SLACK_APP_READY and service.store.sessions is not None:
+    """Begin once the tables are there; the service's lifetime ends it. Without a service to ask, nothing can leave."""
+    if service.store.sessions is not None and _can_ask(service):
         service.tasks.append(asyncio.create_task(keep_leaving(service, open_store)))

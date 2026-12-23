@@ -11,6 +11,7 @@ from support.service_examples import EXAMPLE_PACK
 
 from app.connections import pack_report
 from app.connections.sign_in_service import SignInServiceSettings, sign_in_service_report
+from deerflow.config.channel_catalog import load_channels
 from deerflow.mcp.service_catalog import load_service_pack
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
 
@@ -27,8 +28,8 @@ def _edit(pack, name, **changes):
     path.write_text(json.dumps(json.loads(path.read_text(encoding="utf-8")) | changes), encoding="utf-8")
 
 
-def _states(catalogue, environ=SETTINGS):
-    return sign_in_service_report(catalogue, SignInServiceSettings.from_environ(environ))
+def _states(catalogue, environ=SETTINGS, **facts):
+    return sign_in_service_report(catalogue, SignInServiceSettings.from_environ(environ), **facts)
 
 
 def test_the_address_and_each_app_are_read(pack):
@@ -178,7 +179,7 @@ def test_the_day_the_address_and_both_settings_decide(tmp_path, missing, verifie
 def test_the_example_pack_has_an_app_and_its_readme_quotes_the_lines(environ, verification):
     catalogue = load_service_pack(EXAMPLE_PACK, verification=verification)
     assert list(catalogue.shared_apps()) == ["sample-works"]
-    report = _states(catalogue, environ)
+    report = _states(catalogue, environ, channels=load_channels(EXAMPLE_PACK))
     assert report["apps"][0]["offered"] is verification
     assert "```\n" + "\n".join(report["lines"]) + "\n```" in (EXAMPLE_PACK / "README.md").read_text(encoding="utf-8")
 

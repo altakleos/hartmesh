@@ -11,9 +11,10 @@ from support.slack_adding import adding as adding
 from support.slack_app import DAY
 from support.slack_app_company import OWN
 from support.slack_app_company import company as company
+from test_channel_runtime_config_db_store import _cipher
 
 from app.channels import slack_app_changes as changes
-from deerflow.config import channel_catalog, credentials_key
+from deerflow.config import credentials_key
 from deerflow.persistence.channel_app_tokens import ChannelAppTokenRow
 from deerflow.persistence.service_connections.model import ProviderAppRow
 
@@ -95,6 +96,19 @@ async def test_without_the_key_the_rest_is_still_told(adding, monkeypatch):
     assert _slack(adding) == (SAID | {"in_use": None}, OFFERED + SAID_LINE + "; whose app the company uses cannot be read here")
 
 
+@pytest.mark.parametrize("pack", [{}, {"shared": "absent", "address": None}], ids=["offered", "a pack without it"])
+async def test_a_company_that_never_chose_the_providers_app_gets_no_new_error(adding, monkeypatch, caplog, pack):
+    """Its keys are not opened to tell whose app it is, so a key that cannot open them is not reported once more."""
+    adding.company.store.set_provider_config("slack", dict(OWN))
+    monkeypatch.setattr(credentials_key, "get_credentials_cipher", _cipher)
+    adding.install(**pack)
+    caplog.clear()
+    adding.service.startup()
+    assert not [record for record in caplog.records if record.levelname == "ERROR"]
+    if not pack:
+        assert _slack(adding) == ({"in_use": "own"}, OFFERED + "; the company uses its own app")
+
+
 async def test_an_own_app_after_the_providers_is_the_own_app(adding):
     """The last choice still names the provider's where that was not offered any more when the keys were saved."""
     await _add(adding)
@@ -119,10 +133,3 @@ async def test_it_is_among_the_lines_of_a_start(adding, caplog):
     adding.install(address=ADDRESS)
     adding.service.startup()
     assert f"connections: {_slack(adding)[1]}" in [record.getMessage() for record in caplog.records]
-
-
-async def test_while_it_is_closed_nothing_of_it_is_read(adding, monkeypatch):
-    await _add(adding)
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", False)
-    [row] = adding.service.status()["sign_in_service"]["chat_apps"]
-    assert row == {"app": "slack", "verified": DAY, "offered": False}

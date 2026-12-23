@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import sessionmaker
 from support.local_sockets import wait_until
 from support.provider_app import SETTINGS, build
-from support.slack_app import DAY, write_slack_pack
+from support.slack_app import DAY, ready_to_sign_in, write_slack_pack
 from support.slack_app_company import MARK, OWN
 from support.slack_line_stub import HOST, message
 from test_channel_runtime_config_db_store import TOMBSTONE, _cipher, _store
@@ -116,7 +116,7 @@ async def changing(company, tmp_path, monkeypatch):  # noqa: F811
     with sessions.begin() as session:
         session.add(UserRow(id="dora", email="dora@example.test", system_role="admin"))
     pack = write_slack_pack(tmp_path / "pack", shared={"verified": DAY}, address=f"https://{HOST}")
-    config = AppConfig.model_validate({"sandbox": {"use": "test"}, "product_pack": {"path": str(pack)}})
+    config = AppConfig.model_validate({"sandbox": {"use": "test"}, "product_pack": {"path": str(pack)}, **ready_to_sign_in(monkeypatch)})
     monkeypatch.setattr(app_config, "get_app_config", lambda: config)
     here = Changing(company, _store(sessions, cipher=_cipher()), config)
     monkeypatch.setattr("slack_sdk.WebClient", company.slack.web)

@@ -2,7 +2,7 @@
 
 This example pack uses nine fictional services on `example.com`. Copy the directory to your installation's operator directory to try the pack format.
 
-See [Offering chat apps](../../README.md#offering-chat-apps) for the separate chat catalogue. Slack has a test date and one image. Discord needs verification mode.
+See [Offering chat apps](../../README.md#offering-chat-apps) for the separate chat catalogue. Slack has a test date, one image and a short guide. Discord needs verification mode.
 
 ## What it must print
 
@@ -42,6 +42,7 @@ installation's ID and secret:
 ```
 sign-in service: address https://sign-in.example.com, ID missing, secret missing
 sample-works: the provider's app (not tested yet) is not offered: ID missing, secret missing
+chat app slack: the provider's app (not tested yet) is not offered: ID missing, secret missing
 ```
 
 With both, and `HARTMESH_CONNECTION_VERIFY=on`:
@@ -49,7 +50,11 @@ With both, and `HARTMESH_CONNECTION_VERIFY=on`:
 ```
 sign-in service: address https://sign-in.example.com, ID set, secret set
 sample-works: the provider's app is offered (not tested yet)
+chat app slack: the provider's app is not offered until tested
 ```
+
+Chat apps have a verification mode of their own: `HARTMESH_CHANNEL_VERIFY=on`
+offers the Slack app too.
 
 ## Theme examples
 

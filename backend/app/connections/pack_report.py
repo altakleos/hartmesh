@@ -121,10 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     for key, app in apps.items():
         print(f"{key}: the provider's app: {f'tested {app.verified}' if app.verified else 'awaiting test'}")
     for name, app in channels.shared.items():
-        print(
-            f"chat app {name}: the provider's app: {f'tested {app.verified}' if app.verified else 'awaiting test'}"
-            f"{'' if channel_catalog.SLACK_APP_READY else '; this release does not offer it'}{'' if app.permissions else '; no usable list of permissions'}"
-        )
+        print(f"chat app {name}: the provider's app: {f'tested {app.verified}' if app.verified else 'awaiting test'}{'' if app.permissions else '; no usable list of permissions'}")
     for name in sorted(channels.left_out):
         print(left_out_line(name))
     if args.previous and args.previous.is_dir():

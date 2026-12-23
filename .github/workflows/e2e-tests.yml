@@ -12,6 +12,9 @@ on:
       - 'backend/packages/harness/deerflow/tools/builtins/suggest_connection_tool.py'
       - 'backend/tests/support/service_*.py'
       - 'backend/tests/support/provider_app*.py'
+      - 'backend/app/channels/slack*.py'
+      - 'backend/app/gateway/routers/slack_app.py'
+      - 'backend/tests/support/slack_*.py'
       - 'backend/tests/support/sign_in_service_stub.py'
       - 'backend/tests/support/mcp_endpoint_stubs.py'
       - '.github/upstream-frontend.json'
@@ -45,6 +48,8 @@ jobs:
         # job of their own.
         include:
           - shard: sign-in
+          - shard: slack-app-1
+          - shard: slack-app-2
 
     steps:
       - name: Checkout
@@ -106,7 +111,7 @@ jobs:
           NODE
 
       - name: Run E2E tests
-        if: ${{ matrix.shard != 'sign-in' }}
+        if: ${{ matrix.shard != 'sign-in' && !startsWith(matrix.shard, 'slack-app') }}
         working-directory: frontend-hm
         run: >-
           pnpm exec playwright test
@@ -140,6 +145,18 @@ jobs:
           --output=test-results/service-connections
         env:
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/service-connections
+
+      - name: Add the provider's Slack app and write to it
+        if: ${{ !cancelled() && startsWith(matrix.shard, 'slack-app') && steps.chromium.outcome == 'success' }}
+        working-directory: frontend-hm
+        run: >-
+          pnpm exec playwright test -c playwright.slack-app.config.ts
+          --shard="${PART#slack-app-}/2"
+          --reporter=github,html
+          --output=test-results/slack-app
+        env:
+          PART: ${{ matrix.shard }}
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/slack-app
 
       - name: Upload Playwright report
         uses: actions/upload-artifact@v4

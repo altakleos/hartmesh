@@ -652,10 +652,10 @@ async def test_a_question_of_somebody_else_is_not_mine(adding, monkeypatch, capl
     assert _lost(adding, caplog) == 0, "The app there has a token, which goes by the answer."
 
 
-async def test_while_it_is_closed_the_round_looks_at_nothing(adding, monkeypatch, caplog):
+async def test_while_the_pack_does_not_give_it_the_round_looks_at_nothing(adding, monkeypatch, caplog):
     await _crash(adding, monkeypatch)
     _later(adding, minutes=2)
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", False)
+    adding.service.channels.shared.clear()
     await _round(adding, monkeypatch)
     assert _lost(adding, caplog) == 0
 
@@ -901,16 +901,6 @@ async def test_in_verification_mode_an_untested_app_is_added(adding):
     assert await adding.add() == ("added", None)
 
 
-async def test_the_closed_addresses_are_not_in_the_schema(adding, monkeypatch):
-    def paths():
-        adding.app.openapi_schema = None
-        return {path for path in adding.app.openapi()["paths"] if path.startswith(SLACK)}
-
-    assert paths() == {SLACK, SLACK + "/sign-in", SLACK + "/return", SLACK + "/kept", SLACK + "/held/{held_id}"}
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", False)
-    assert paths() == set()
-
-
 async def test_a_code_goes_only_where_the_person_was_sent(adding):
     back = await adding.allow(await adding.start())
     adding.install(address="https://moved.example.test")
@@ -921,20 +911,3 @@ async def test_a_new_id_does_not_take_the_old_ones_code(adding):
     back = await adding.allow(await adding.start())
     adding.install(settings=SETTINGS | {"HARTMESH_SIGN_IN_SERVICE_ID": "a-new-id"})
     assert await _outcome(adding, back) == "state-invalid" and adding.exchanges == []
-
-
-async def test_while_it_is_closed_no_address_is_there(adding, monkeypatch):
-    """The same answer as for an address that never was, to everybody and whatever is sent."""
-    question = await _asked(adding)
-    back = await adding.allow(await adding.start())
-    calls, before = adding.signer.calls(), adding.company.contents()
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", False)
-    for person in ("dora", "ana", None):
-        for method, path in (("POST", "/sign-in"), ("GET", "/return"), ("PUT", ""), ("DELETE", "/held/" + question["id"]), ("GET", "/sign-in"), ("GET", "")):
-            answer = await adding.ask(method, SLACK + path, person, content=b"{")
-            never = await adding.ask(method, SLACK + "/never" + path, person, content=b"{")
-            assert (answer.status_code, answer.content) == (never.status_code, never.content) == (404, b'{"detail":"Not Found"}')
-    # Whoever was on the way when it was closed adds nothing.
-    assert await adding.come_back(back) == SETUP
-    assert adding.signer.calls() == calls and adding.company.contents() == before
-    assert adding.sign_ins()[-1].outcome == "way-not-offered"

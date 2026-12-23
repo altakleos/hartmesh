@@ -17,7 +17,6 @@ from test_channel_runtime_config_db_store import TOMBSTONE
 from app.channels import slack_app_changes as changes
 from app.channels.slack_app import running_block
 from app.connections import chat_leaving
-from deerflow.config import channel_catalog
 from deerflow.mcp.service_http import ServiceNotReached
 from deerflow.persistence.service_connections.model import ServiceSignInRow
 
@@ -325,14 +324,12 @@ ROUTES = [("PUT", SLACK, {"use": "own"}), ("DELETE", SLACK + "/kept", None), ("D
 
 
 @pytest.mark.parametrize(("method", "path", "body"), ROUTES)
-async def test_only_administrators_and_only_once_it_is_open(adding, monkeypatch, method, path, body):
+async def test_only_administrators(adding, method, path, body):
     await _in_use(adding, "ana")
     before = adding.company.contents()
     options = {"json": body} if body else {}
     assert (await adding.ask(method, path, None, **options)).status_code == 403
     _refused(await adding.ask(method, path, "ana", **options), 403, "not-administrator")
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", False)
-    assert (await adding.ask(method, path, **options)).status_code in (404, 405)
     assert adding.company.contents() == before and _asked_to_leave(adding) == []
 
 

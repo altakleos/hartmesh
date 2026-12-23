@@ -109,8 +109,8 @@ def write_pack(root, *, shared=None, address=None, cancels=False):
     return root
 
 
-def build(pack, sessions, *, settings=None, verification=False, backend="sqlite"):
-    config = SimpleNamespace(database=SimpleNamespace(backend=backend), connection_sign_in=SimpleNamespace(public_base_url="https://app.example.test", verification=verification))
+def build(pack, sessions, *, settings=None, verification=False, backend="sqlite", public=True):
+    config = SimpleNamespace(database=SimpleNamespace(backend=backend), connection_sign_in=SimpleNamespace(public_base_url="https://app.example.test" if public else None, verification=verification))
     return build_service(config, environ={**WRAPPING, **(settings or {})}, sessions=sessions, read_extensions=lambda: {"mcpServers": {}}, catalog=load_service_pack(pack, verification=verification))
 
 

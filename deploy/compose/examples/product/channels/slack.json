@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "steps": [
+    {
+      "title": {
+        "en": "Make an app",
+        "zh": "创建应用"
+      },
+      "text": {
+        "en": "Make an app for {product} at Slack and copy its two keys into the form below.",
+        "zh": "在 Slack 为 {product} 创建应用，并将其两个密钥复制到下方的表单中。"
+      },
+      "link": {
+        "label": {
+          "en": "Open Slack",
+          "zh": "打开 Slack"
+        },
+        "url": "https://chat.example.com/new?settings={settings}"
+      }
+    }
+  ],
+  "settings": {
+    "display_information": {
+      "name": "{product}"
+    },
+    "oauth_config": {
+      "scopes": {
+        "bot": ["app_mentions:read", "chat:write", "im:history"]
+      }
+    }
+  }
+}
