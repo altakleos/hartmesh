@@ -1,8 +1,8 @@
 """What the workspace shows before anyone has asked for anything.
 
 The deployment owns the product name, the About content, the starters Home
-offers, and whether the developer screens are offered to people who are not
-administrators. `profile` hides those screens and changes no route. The
+offers, and whether administrators are shown the technical screens; nobody else
+is. `profile` hides those screens and changes no route. The
 endpoints behind them allow exactly what they allowed before: `authorization`
 has no permission covering these APIs, so it is not the lever that closes them.
 What limits a person there is their `system_role`, which the API already checks.
@@ -150,8 +150,8 @@ class UiConfig(BaseModel):
     profile: Literal["business", "developer"] = Field(
         default="developer",
         description=(
-            "'developer' offers every screen to everyone, which is what a deployment that says nothing gets. "
-            "'business' keeps the skills, tools, subagents and integrations screens, and the scheduled-task recipe chips, for administrators. "
+            "'developer' shows administrators the technical screens (token counts, Subagents, Spaces), which is what a deployment that says nothing gets. "
+            "'business' shows them to nobody. "
             "Presentation only: it hides screens and changes no route; `system_role` is what limits a person."
         ),
     )
@@ -161,6 +161,11 @@ class UiConfig(BaseModel):
         description="What Home offers before anyone types. Unset takes the profile's default; an empty list shows no grid.",
     )
     roles: list[RoleConfig] | None = Field(default=None, max_length=MAX_ROLES)
+
+    @property
+    def technical_screens(self) -> bool:
+        """Whether administrators are shown the technical screens."""
+        return self.profile == "developer"
 
     @model_validator(mode="after")
     def _resolve_roles(self) -> "UiConfig":

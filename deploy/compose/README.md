@@ -55,6 +55,7 @@ other. Documentation values are in `.env.example`, which renders under
 | `HARTMESH_CHANNEL_VERIFY` | Set to `on` to include undated chat apps. Otherwise leave unset. |
 | `HARTMESH_MODEL_VERIFY` | Test systems only. Set `on` to try model providers lacking a verification date. Omit elsewhere. No other value is valid. |
 | `HARTMESH_CONNECTION_VERIFY` | On a dedicated verification installation, `on` includes undated catalogue entries and logs a notice at Gateway startup. Leave this unset on customer installations. |
+| `HARTMESH_TECHNICAL_SCREENS` | `on` shows administrators the technical screens. Leave it out at a customer. Any other value, an empty one too, refuses to render and the Gateway does not start (§ "Technical screens"). |
 | `HARTMESH_TRUSTED_PROXIES` | nginx `set_real_ip_from`, one per comma-separated address or CIDR. The front-door proxies whose `X-Forwarded-For` is trusted as the client address. |
 | `HARTMESH_LISTEN` | nginx's published port, `<bind address>:<port>`; the only published port in the stack. |
 | `HARTMESH_DATA_DIR` | Every bind mount, `DEER_FLOW_HOME`, `DEER_FLOW_HOST_BASE_DIR`, the rendered `config.yaml`, and the service-level `env_file` (`${HARTMESH_DATA_DIR}/.env`). Fixed at `/srv/hartmesh` by `config.yaml`, see below. |
@@ -1073,17 +1074,53 @@ name and a logo are set, and how many starters there are -- and still renders.
 Report profiles remain owned by the skill, which loads and validates them itself;
 generic Gateway diagnostics do not enumerate that directory.
 
-The profile runs the business profile (`ui.profile: business` in
-`config.yaml`) and explicitly enables the installed `hartmesh-legacy-report`
+The profile explicitly enables the installed `hartmesh-legacy-report`
 compatibility plugin through `plugins:`. Historical cards, projection and filing
 use that package; disabling its entry and restarting leaves ordinary file access.
 The template supplies `ui.starters` for client compatibility. Tenant
 `starters.json` takes precedence, including an intentionally empty list.
 
-With the business profile, the screens for building the deployment -- skills, tools,
-subagents, integrations, and the scheduled-task recipes -- are offered to
-administrators only. It is presentation, not authorization; `system_role` is
-what limits a person.
+### Technical screens
+
+Some screens help whoever runs an installation, not the people who work in it:
+token counts, Subagents, Spaces and the row "Custom agents" in Settings. They
+are off unless `.env` says `HARTMESH_TECHNICAL_SCREENS=on`, and then only
+administrators see them. The Gateway reads the setting when it starts. The
+renderer writes it as `ui.profile`. A `config.yaml` you kept from an earlier
+release may still carry that key; it is ignored, and the start says so.
+
+**After the upgrade nobody sees them, administrators included,** until the
+variable is set. Nothing that was set up there changes: tokens are counted and
+limited as before, and subagents and custom agents go on working. Skills stay
+with administrators. An earlier release ignores the variable.
+
+Hiding closes no route and undoes nothing. So the Gateway writes one line at
+every start, and `ts status` says the same as JSON:
+
+```text
+technical screens: off; subagents added here: analyst (in use), drafter (switched off); skills added here: none; skills switched off here: data-analysis; Lark's skills: none; people with custom agents: 2
+```
+
+```bash
+hm() { docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env "$@"; }
+ts() { hm exec -T --user 1000:1000 --workdir /app/backend -e PYTHONPATH=. gateway /app/backend/.venv/bin/python -m app.gateway.technical_screens "$@"; }
+```
+
+| Command | Effect |
+| --- | --- |
+| `ts status` | Changes nothing. Says whether the screens are on and names the added subagents, each with whether it is in use, the skills for everybody that were added or switched off here, and Lark's skills if they are installed. Counts the people with custom agents. A part of which even one file can't be read is null and named under `unread`, with exit 1; the Gateway's log names a subagent's or agent's file. |
+| `ts subagents-off --all`, `ts subagents-off <name> ...` | Switches off subagents that were added here; new chats stop using them within a second. Deletes nothing. `switched_off` names what it changed, `can_be_switched_on_again` every added subagent that is off now. An unknown name refuses the whole call. `still_on` names those that are in use all the same, because a second file in `home/managed-subagents` holds the same subagent: move that file away and run it again. |
+
+Both work whether the screens are on or off, print names only, and answer with
+one JSON document. Exit 0 is success, 1 a refusal or failure, 2 means that only
+some of the work was done. To switch a subagent on again, set the variable, run
+`hm up -d --wait` (`restart` doesn't read the new `.env`) and use Settings,
+Subagents. With the Gateway stopped, replace `ts` with:
+
+```bash
+hm run --rm --no-deps -T --entrypoint sh gateway /opt/hartmesh/gateway/as-user.sh \
+  /app/backend/.venv/bin/python -m app.gateway.technical_screens status
+```
 
 ### Public skills
 

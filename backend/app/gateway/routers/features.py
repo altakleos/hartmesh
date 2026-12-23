@@ -163,7 +163,8 @@ class UiStarter(BaseModel):
 class UiFeature(BaseModel):
     """What the deployment says the workspace should show."""
 
-    profile: Literal["business", "developer"] = Field(..., description="'business' keeps the developer screens for administrators; 'developer' offers them to everyone")
+    technical_screens: bool = Field(..., description="Whether this person is shown the technical screens: they are switched on and the person is an administrator")
+    profile: Literal["business", "developer"] = Field(..., description="The same answer for a web client that does not know `technical_screens`: 'developer' where it is true, else 'business'")
     starters: list[UiStarter] = Field(..., max_length=MAX_STARTERS, description="Home's starter grid, in the order it is shown")
     about_markdown: str | None = Field(
         default=None,
@@ -504,8 +505,10 @@ async def _storage_features(request, config):
 def _ui_feature(ui: UiConfig, bundle: TenantBundle, *, administrator: bool) -> UiFeature:
     """The workspace presentation: the bundle's starters where it has a usable list, else the config's."""
     starters = ui.starters if bundle.starters is None else bundle.starters
+    technical = administrator and ui.technical_screens
     return UiFeature(
-        profile=ui.profile,
+        technical_screens=technical,
+        profile="developer" if technical else "business",
         about_markdown=ui.about_markdown if administrator else None,
         starters=[UiStarter(id=starter.id, title=starter.title, prompt=starter.prompt) for starter in starters],
     )

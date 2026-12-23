@@ -112,9 +112,10 @@ logging:
 # ============================================================================
 # Token Usage
 # ============================================================================
-# Enable token usage collection and display.
-# When enabled, DeerFlow records input/output/total tokens per model call
-# and shows usage metadata in the workspace UI when providers return it.
+# Enable token usage collection.
+# When enabled, DeerFlow records input/output/total tokens per model call.
+# The workspace shows them to administrators when `ui.profile` is developer.
+# Don't use this to hide them: it also stops part of the record-keeping.
 token_usage:
   enabled: true
 
@@ -1612,24 +1613,23 @@ suggestions:
 # ============================================================================
 # Workspace Presentation
 # ============================================================================
-# What the workspace shows before anyone has asked for anything, and which
-# screens people who are not administrators are offered.
+# What the workspace shows before anyone has asked for anything, and whether
+# administrators are shown the technical screens.
 #
 # profile:
-#   developer (default) - every screen is offered to everyone, which is what a
-#                         deployment that says nothing gets.
-#   business            - the skills, tools, subagents and integrations
-#                         screens, and the scheduled-task recipe chips, are
-#                         kept for administrators. Nothing else changes:
-#                         chats, agents, scheduled tasks, channels, memory and
-#                         a person's own account and preferences stay put.
-#                         `agents_api.enabled: false` is the switch for Agents.
+#   developer (default) - administrators are shown the technical screens: token
+#                         counts, Subagents and Spaces. Other people are not.
+#                         They aren't offered Integrations either, and Skills
+#                         only where they may manage private ones.
+#   business            - nobody is shown the technical screens. For other
+#                         people it is the same as developer.
 #
 # This is presentation: it hides screens and changes no route. `authorization`
 # has no permission covering these APIs, so it is not the lever that closes
 # them - an administrator-only action is already refused by the API, and what
-# limits a person is their `system_role`. `business` tells administrators from
-# everyone else, so it has no effect when authentication is disabled.
+# limits a person is their `system_role`. Counting tokens, their limits and
+# `token_usage` don't depend on it, and what was set up on a screen goes on
+# working when the screen is hidden.
 #
 # starters are prompt data served to compatible clients. At most 6.
 # Unset takes the profile's default. An empty list clears the prompt data.

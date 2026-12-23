@@ -1024,6 +1024,10 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
         await initialize_storage_spaces(app, startup_config.storage_spaces, session_factory=get_session_factory())
 
+        from app.gateway.technical_screens import log_at_start
+
+        await log_at_start(startup_config)
+
         # Phase-2 trash tier (§8.3): one retention sweep at startup, beside
         # the lazy trigger on the trash listing — no daemon, no scheduler.
         # Runs after langgraph_runtime so app.state.project_document_repo is
