@@ -32,6 +32,8 @@ export const peopleEn = {
   done: "Done",
   row: {
     waiting: "Not signed in yet",
+    linkOpen: "New link not used yet",
+    linkOver: "Link has expired",
     you: "You",
     silent: (date: string) => `Last signed in ${date}`,
     off: "Turned off",
@@ -42,6 +44,17 @@ export const peopleEn = {
   who: { you: "you", gone: "an administrator" },
   facts: {
     waiting: "Not signed in yet.",
+    firstOpen: (date: string) =>
+      `Not signed in yet. The link works until ${date}.`,
+    firstOver: (date: string) =>
+      `Not signed in yet. The link ran out on ${date}.`,
+    newOpen: (date: string) =>
+      `The new link is not used yet. It works until ${date}.`,
+    newOver: (date: string) =>
+      `The new link ran out on ${date}. The old password no longer works.`,
+    /** It ended before its day. */
+    linkOver: "The link no longer works. Make a new one.",
+    linkBy: (who: string, date: string) => `New link made by ${who}, ${date}.`,
     barred: "Can't sign in.",
     lastSignIn: (when: string) => `Last signed in ${when}.`,
     synths: (shared: number, own: number) =>
@@ -105,6 +118,37 @@ export const peopleEn = {
     confirm: "Turn off",
   },
   on: "Turn on again",
+  add: {
+    title: "Add a person",
+    email: "Their email address",
+    nameHint:
+      "Optional. It tells people apart in the list, and you can correct it later.",
+    confirm: "Add person",
+    pending: "Adding…",
+    empty: "Type their email address.",
+    noAddress: "This is not an email address.",
+    here: (address: string) => `${address} is here already.`,
+    off: (full: string | null) =>
+      `${full ? `${full} is turned off.` : "The account is turned off."} Turn the account on again instead.`,
+  },
+  name: {
+    label: "Name",
+    change: "Change name",
+    add: "Add a name",
+    hint: "Everybody here can see this name.",
+    confirm: "Save",
+  },
+  link: {
+    button: "New link",
+    spoken: (full: string) => `New link for ${full}`,
+    title: (full: string) => `Make a new link for ${full}?`,
+    explains: (name: string) =>
+      `${name}'s present password stops working at once, and ${name} is signed out everywhere. You then send ${name} the new link.`,
+    confirm: "Make new link",
+    administrator: (name: string) =>
+      `${name} is an administrator, so this asks for your own password.`,
+    ownPassword: "Your own password",
+  },
   delete: {
     button: "Delete account",
     title: (full: string) => `Delete the account of ${full}?`,
@@ -115,6 +159,7 @@ export const peopleEn = {
       `Shared synths, conversations other people are still in, and files ${name} shared with everyone, stay.`,
     confirm: "Delete account and files",
     unused: (name: string) => `${name} never signed in, so nothing is lost.`,
+    linkStops: (name: string) => ` A link made for ${name} stops working.`,
     unusedCompany: (name: string) =>
       `${name} has not signed in yet, so nothing is lost. After that, ${name} can't sign in.`,
     done: (full: string, free: boolean) =>
@@ -143,6 +188,26 @@ export const peopleEn = {
       `${product} is our AI assistant for work. Open\n\n${address}\n\nand ${
         button ? `press “${button}”` : "sign in with your company account"
       }. Use your work account, not your private one.`,
+    titleFor: (name: string) => `Message for ${name}`,
+    explainsFor: (name: string, product: string) =>
+      `Send this to ${name} yourself, for example in a chat or by text message. ${product} sends no email.`,
+    /** It carries a link. Nobody is greeted by an address. */
+    withLink: (of: {
+      kind: "first" | "new";
+      name: string | null;
+      product: string;
+      link: string;
+      date: string;
+      address: string;
+      email: string;
+    }) =>
+      `Hi${of.name ? ` ${of.name}` : ""}, ${
+        of.kind === "first"
+          ? `${of.product} is our AI assistant for work. Choose your password here:`
+          : `here is your new link for ${of.product}. Choose a new password here:`
+      }\n\n${of.link}\n\nThis link is only for you. It works until ${of.date}.\nLater you sign in at ${of.address} with ${of.email}.`,
+    onlyNow: "The link is shown only now. If it gets lost, make a new one.",
+    another: "The link you sent before no longer works.",
     send: "Send…",
     copy: "Copy message",
     copied: "Copied",
@@ -159,6 +224,15 @@ export const peopleEn = {
     on: "The account could not be turned on. Try again.",
     delete: "The account could not be deleted. Nothing was lost. Try again.",
     letIn: (full: string) => `${full} could not be let in again. Try again.`,
+    add: "The person could not be added. Try again.",
+    name: "The name could not be saved. Try again.",
+    nameIsAddress: "A name can't be an email address.",
+    link: "The link could not be made. Try again.",
+    ownPassword: "That is not your password.",
+    date: "The date on this device is wrong. Correct it and try again.",
+    /** Its one answer was lost on the way. */
+    unseen:
+      "The new link was made, but it did not arrive here. Make another one.",
     unsaved: "It was not saved. Check your connection and try again.",
     lastAdministrator: (full: string) =>
       `${full} is the only administrator, so this account can't be turned off.`,

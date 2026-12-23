@@ -22,8 +22,10 @@ import {
   dayText,
   firstName,
   fullName,
+  lastDayText,
   momentText,
 } from "@/core/people/accounts";
+import type { MadeLink } from "@/core/people/links";
 
 import {
   closeSettingsLayers,
@@ -31,7 +33,14 @@ import {
   selectSettingsSection,
 } from "../settings-dialog-store";
 
+import { ChangeName } from "./change-name";
 import { TIGHT, usePeopleCopy } from "./copy";
+import {
+  type LinkActs,
+  needsNoQuestion,
+  NewLinkQuestion,
+  useLinkProblem,
+} from "./new-link";
 
 /** What is known about somebody, one sentence for each fact. */
 function useFacts(person: Account, seats: boolean) {
@@ -40,8 +49,16 @@ function useFacts(person: Account, seats: boolean) {
   const { facts } = copy;
   const lines: string[] = [];
   const day = (at: string) => dayText(at, locale);
+  const link = person.state === "on" ? person.link : null;
   if (person.state === "cannot_sign_in") lines.push(facts.barred);
-  if (person.not_signed_in_yet) lines.push(facts.waiting);
+  if (link?.last_day) {
+    const first = link.kind === "first" || person.not_signed_in_yet;
+    const until = lastDayText(link.last_day, locale);
+    if (link.state === "over")
+      lines.push((first ? facts.firstOver : facts.newOver)(until));
+    else lines.push((first ? facts.firstOpen : facts.newOpen)(until));
+  } else if (person.not_signed_in_yet) lines.push(facts.waiting);
+  if (link?.state === "over" && !link.last_day) lines.push(facts.linkOver);
   if (person.state === "off") {
     if (change?.act === "turned_off")
       lines.push(facts.turnedOff(who(change.by), day(change.at)));
@@ -62,6 +79,8 @@ function useFacts(person: Account, seats: boolean) {
     );
   if (person.state === "on" && change?.act === "turned_on")
     lines.push(facts.turnedOn(who(change.by), day(change.at)));
+  if (link?.kind === "new" && link.by && link.at)
+    lines.push(facts.linkBy(who(link.by), day(link.at)));
   return lines;
 }
 
@@ -124,16 +143,20 @@ export function PersonDetails({
   opener,
   close,
   focusSection,
+  onLink,
 }: {
   person: Account;
   accounts: Accounts;
   acts: Pick<
     ReturnType<typeof useAccounts>,
-    "busy" | "problem" | "forget" | "carry" | "isError" | "isFetching"
-  >;
+    "carry" | "isError" | "isFetching"
+  > &
+    LinkActs;
   opener: RefObject<HTMLElement | null>;
   close: () => void;
   focusSection: (section: "account") => void;
+  /** A link was made, and is seen on a page of its own. */
+  onLink: (link: MadeLink) => void;
 }) {
   const { copy, t, provider } = usePeopleCopy();
   const router = useRouter();
@@ -151,6 +174,7 @@ export function PersonDetails({
     /** What the question says is lost. */
     nothing: boolean;
   } | null>(null);
+  const [changing, setChanging] = useState<"new_link" | "change_name">();
   const [pressed, setPressed] = useState<ActProblem["act"] | null>(null);
   const { busy, problem } = acts;
   const name = firstName(person);
@@ -165,6 +189,7 @@ export function PersonDetails({
     (!person.may.includes(asking.act) || asking.nothing !== nothing)
   )
     setAsking(null);
+  if (changing && !person.may.includes(changing)) setChanging(undefined);
   const reason = {
     self: copy.self.others,
     self_only_administrator: copy.self.only,
@@ -191,7 +216,7 @@ export function PersonDetails({
       ? copy.refused.lastAdministrator(full)
       : refused;
   }
-  async function carry(act: ActProblem["act"]) {
+  async function carry(act: "turn_off" | "turn_on" | "delete") {
     setPressed(act);
     const done = await acts.carry(person, act);
     if (!done) return;
@@ -199,10 +224,35 @@ export function PersonDetails({
     // The button that was pressed has gone with what it did.
     title.current?.focus({ preventScroll: true });
   }
+  const linkProblem = useLinkProblem(person, acts);
+  const linkButton = useRef<HTMLButtonElement>(null);
+  async function newLink() {
+    asker.current = linkButton.current;
+    acts.forget();
+    if (!needsNoQuestion(person)) {
+      setChanging("new_link");
+      return;
+    }
+    setPressed("link");
+    const link = await acts.newLink(person);
+    if (link) onLink(link);
+  }
+  // Asked for only now, by the Gateway.
+  if (
+    !changing &&
+    person.may.includes("new_link") &&
+    problem?.act === "link" &&
+    problem.id === person.id &&
+    problem.kind === "own_password_required"
+  )
+    setChanging("new_link");
   const deleteProblem = problemWith("delete", copy.refused.delete);
   // A deletion is refused in its question, unless that had to close.
   const problemHere =
-    problemWith("turn_on", copy.refused.on) || (!asking && deleteProblem);
+    problemWith("turn_on", copy.refused.on) ||
+    (!asking && deleteProblem) ||
+    (!changing && linkProblem);
+  const mayRename = person.may.includes("change_name");
   const ask = (act: "turn_off" | "delete", button: HTMLButtonElement) => {
     asker.current = button;
     acts.forget();
@@ -241,12 +291,26 @@ export function PersonDetails({
           <DialogTitle ref={title} tabIndex={-1} className="focus:outline-none">
             {full}
           </DialogTitle>
-          {(person.name ?? person.administrator) && (
+          {(person.name ?? person.administrator ?? (mayRename || null)) && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               {person.name && (
                 <p className="text-muted-foreground min-w-0 text-sm">
                   {person.email}
                 </p>
+              )}
+              {mayRename && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="control-target text-primary text-left text-sm font-medium underline underline-offset-2"
+                  onClick={(event) => {
+                    asker.current = event.currentTarget;
+                    acts.forget();
+                    setChanging("change_name");
+                  }}
+                >
+                  {person.name ? copy.name.change : copy.name.add}
+                </button>
               )}
               {person.administrator &&
                 person.administrator.set_by !== "provider" && (
@@ -316,6 +380,17 @@ export function PersonDetails({
           )}
         </div>
         <div className="grid gap-3">
+          {person.may.includes("new_link") && (
+            <WaitingButton
+              ref={linkButton}
+              variant="outline"
+              className="justify-self-start"
+              busy={busy}
+              onPress={() => void newLink()}
+            >
+              {busy && pressed === "link" ? t.common.loading : copy.link.button}
+            </WaitingButton>
+          )}
           {problemHere && (
             <p role="alert" className="text-bad text-sm">
               {problemHere}
@@ -355,6 +430,38 @@ export function PersonDetails({
             </Button>
           )}
         </div>
+        {changing === "new_link" && (
+          <NewLinkQuestion
+            person={person}
+            acts={acts}
+            returnFocus={askedFrom}
+            onClose={() => setChanging(undefined)}
+            onMade={onLink}
+          />
+        )}
+        {changing === "change_name" && (
+          <ChangeName
+            person={person}
+            busy={busy}
+            error={problemWith(
+              "rename",
+              problem?.kind === "not_understood"
+                ? copy.refused.nameIsAddress
+                : copy.refused.name,
+            )}
+            returnFocus={askedFrom}
+            onTyped={acts.forget}
+            onClose={() => {
+              setChanging(undefined);
+              acts.forget();
+            }}
+            onSave={(name) =>
+              void acts
+                .carry(person, "rename", { name })
+                .then((done) => done && setChanging(undefined))
+            }
+          />
+        )}
         {asking?.act === "turn_off" && mayTurnOff && (
           <ActionDialog
             {...question}
@@ -391,6 +498,7 @@ export function PersonDetails({
                 {person.sign_in === "company"
                   ? copy.delete.unusedCompany(name)
                   : copy.delete.unused(name)}
+                {person.link && copy.delete.linkStops(name)}
               </p>
             ) : (
               <>

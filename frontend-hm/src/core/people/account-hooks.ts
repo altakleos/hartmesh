@@ -15,13 +15,17 @@ import {
   carryOut,
   readAccounts,
 } from "./accounts";
+import { addPerson, type LinkOutcome, type MadeLink, makeLink } from "./links";
 
 export type ActProblem = {
+  /** Empty of somebody who is not there yet. */
   id: string;
-  act: Act;
-  kind: AccountRefusal | "unsaved" | "unread";
+  act: Act | "add" | "link";
+  kind: AccountRefusal | "unsaved" | "unread" | "unseen" | "here";
   /** What the account was then. Once it changes, nothing of this holds. */
   state?: Account["state"];
+  /** When the link was made that the person had then. */
+  linkAt?: string | null;
 };
 
 /** What the list says above itself, once its row is gone. */
@@ -72,10 +76,13 @@ export function useAccounts() {
     id: string;
     act: Act;
     actId: string;
+    name?: string | null;
     before?: string;
     tells: Told | null;
     lost?: boolean;
   }>(null);
+  // Whose only link so far was lost with its answer, so nobody sent it.
+  const neverSeen = useRef(new Set<string>());
   const uncertain = problem?.kind === "unsaved" || problem?.kind === "unread";
   const query = useQuery({
     queryKey,
@@ -132,19 +139,26 @@ export function useAccounts() {
   }, [barred, refreshUser]);
 
   /** Whether it is done. What stands against it is in `problem`. */
-  async function carry(person: Account | Deleted, act: Act) {
+  async function carry(
+    person: Account | Deleted,
+    act: Act,
+    change?: { name: string | null },
+  ) {
     if (busy) return false;
     const { id } = person;
+    const name = change?.name;
     const last = open.current;
     const actId =
-      last?.id === id && last.act === act ? last.actId : crypto.randomUUID();
+      last?.id === id && last.act === act && last.name === name
+        ? last.actId
+        : crypto.randomUUID();
     const tells = toldOf(act, person);
-    const sent = { id, act, actId, before: stamp(person), tells };
+    const sent = { id, act, actId, name, before: stamp(person), tells };
     open.current = sent;
     setBusy(true);
     setProblem(null);
     setTold(null);
-    const outcome = await carryOut(person, act, actId);
+    const outcome = await carryOut(person, act, actId, change);
     open.current =
       outcome.kind === "done" || outcome.kind === "refused"
         ? null
@@ -183,6 +197,47 @@ export function useAccounts() {
     return outcome.kind === "done";
   }
 
+  /** Its answer is given to who asked, and kept nowhere here. */
+  async function forLink(
+    start: () => Promise<LinkOutcome>,
+    about: Omit<ActProblem, "kind">,
+  ): Promise<MadeLink | null> {
+    if (busy) return null;
+    setBusy(true);
+    setProblem(null);
+    setTold(null);
+    const outcome = await start();
+    const made = outcome.kind === "made" ? outcome.link : null;
+    if (outcome.kind !== "made") {
+      if (outcome.kind === "refused" && outcome.code === "not_allowed")
+        client.setQueryData(queryKey, null);
+      setProblem({
+        ...about,
+        kind: outcome.kind === "refused" ? outcome.code : outcome.kind,
+      });
+    }
+    setBusy(false);
+    void client.invalidateQueries({ queryKey });
+    void client.invalidateQueries({ queryKey: ["features"] });
+    return made;
+  }
+  const add = (email: string, name: string) =>
+    forLink(() => addPerson(email, name), { id: "", act: "add" });
+  async function newLink(person: Account, ownPassword?: string) {
+    const { id, state } = person;
+    const made = await forLink(
+      async () => {
+        const sent = await makeLink(person, crypto.randomUUID(), ownPassword);
+        if (sent.kind === "unseen" && !person.link) neverSeen.current.add(id);
+        return sent;
+      },
+      { id, act: "link", state, linkAt: person.link?.at ?? null },
+    );
+    if (!made) return null;
+    const unsent = neverSeen.current.delete(id);
+    return { ...made, another: made.another && !unsent };
+  }
+
   return {
     ...query,
     barred,
@@ -195,5 +250,7 @@ export function useAccounts() {
       setTold(null);
     },
     carry,
+    add,
+    newLink,
   };
 }

@@ -446,7 +446,7 @@ Use settings/low-row.tsx for switches with inline errors and grouped links.
 Text: core/i18n/locales/{ai-models,people}-{en,zh}.ts. Scroll forms between fixed headers and footers.
 Key actions use the displayed version. Match model choices by company source
 and model ID. Keep replacements in component state until the stream ends or
-the administrator leaves. Never cache drafts in query data or history.
+the administrator leaves. Never cache drafts or made links in query data or history.
 AI model alerts use the admin summary. Scope dismissal to account and notice
 ID. Keep settings actions in live chat only. Load full model dictionaries
 only inside the dynamic settings section.

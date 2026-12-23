@@ -1,7 +1,7 @@
 import { expect, type Page, type Route } from "@playwright/test";
 
 import type { Account, Accounts } from "../../../src/core/people/accounts";
-import { account, deleted, turnedOff } from "../../fixtures/accounts";
+import { account, deleted, linked, turnedOff } from "../../fixtures/accounts";
 
 import { settled } from "./low-rows";
 import { mockLangGraphAPI } from "./mock-api";
@@ -34,6 +34,9 @@ export async function openPeople(page: Page) {
   await settled(page.getByRole("dialog"));
   await drawn(page);
 }
+
+/** Nothing answers to it, so a picture of it shows no link that works. */
+export const KEY = "example-key-that-opens-nothing";
 
 /** One installation whose administrator looks after its people. */
 export async function people(
@@ -111,12 +114,52 @@ export async function people(
       return;
     }
     const [id, act] = url.pathname.split("/").slice(-2) as [string, string];
-    const { act_id } = request.postDataJSON() as { act_id: string };
+    const { act_id, name = null } = request.postDataJSON() as {
+      act_id: string;
+      name?: string | null;
+    };
     state.acts.push({ id, act, act_id });
     state.done.add(act_id);
     let person: Account | null = null;
     const before = state.view;
-    if (act === "delete") {
+    if (act === "new-link") {
+      state.view = {
+        ...before,
+        people: before.people.map((one) =>
+          one.id === id
+            ? linked(
+                {},
+                {
+                  id,
+                  name: one.name,
+                  email: one.email,
+                  not_signed_in_yet: one.not_signed_in_yet,
+                  administrator: one.administrator,
+                  own_password: one.own_password,
+                },
+              )
+            : one,
+        ),
+      };
+      if (await state.onAct(route)) return;
+      await route.fulfill({
+        json: {
+          key: KEY,
+          last_day: "2027-01-05",
+          instead_of_another: before.people.some(
+            (one) => one.id === id && one.link?.state === "open",
+          ),
+        },
+      });
+      return;
+    }
+    if (act === "name") {
+      person = { ...before.people.find((one) => one.id === id)!, name };
+      state.view = {
+        ...before,
+        people: before.people.map((one) => (one.id === id ? person! : one)),
+      };
+    } else if (act === "delete") {
       const row = before.people.find((one) => one.id === id)!;
       state.view = {
         ...before,
@@ -182,6 +225,35 @@ export async function people(
     if (await state.onAct(route)) return;
     await route.fulfill({
       json: { act: { act_id, act, done: true, at: null }, person },
+    });
+  });
+  await page.route(/\/api\/v1\/auth\/users$/, async (route) => {
+    const { email, name } = route.request().postDataJSON() as {
+      email: string;
+      name: string | null;
+    };
+    state.acts.push({ id: email, act: "add", act_id: "" });
+    if (await state.onAct(route)) return;
+    const person = linked(
+      { kind: "first" },
+      {
+        id: "newcomer",
+        name,
+        email,
+        not_signed_in_yet: true,
+        may: ["turn_off", "delete", "new_link", "change_name"],
+        delete_loses: "nothing",
+      },
+    );
+    state.view = { ...state.view, people: [...state.view.people, person] };
+    await route.fulfill({
+      status: 201,
+      json: {
+        id: person.id,
+        address: email,
+        key: KEY,
+        last_day: "2027-01-05",
+      },
     });
   });
   return state;

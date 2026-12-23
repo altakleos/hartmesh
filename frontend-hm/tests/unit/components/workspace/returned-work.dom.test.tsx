@@ -8,6 +8,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import type { ReactNode } from "react";
 
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "blake", system_role: "user" } }),
@@ -55,7 +56,7 @@ afterEach(() => {
   rs.restoreAllMocks();
 });
 
-const show = (zh = false) =>
+const show = (zh = false, next?: ReactNode) =>
   render(
     <I18nContext.Provider
       value={{
@@ -66,7 +67,7 @@ const show = (zh = false) =>
     >
       <QueryClientProvider client={new QueryClient()}>
         <main id="workspace-content" tabIndex={-1}>
-          <ReturnedWork />
+          <ReturnedWork>{next}</ReturnedWork>
           <p>Page</p>
         </main>
       </QueryClientProvider>
@@ -165,4 +166,37 @@ it("sends a lost OK twice more, then leaves it in silence", async () => {
   await act(() => rs.advanceTimersByTimeAsync(60_000));
   expect(sent).toHaveLength(3);
   expect(document.body.textContent).toBe("Page");
+});
+
+const next = <button type="button">Next</button>;
+const nextButton = () => screen.queryByRole("button", { name: "Next" });
+
+it("holds the next notice back until OK, and leaves it alone from then on", async () => {
+  returned = { id, schedules: 2, apps: [], connections: 0 };
+  let answer: (response: Response) => void = () => undefined;
+  after = () => new Promise((resolve) => (answer = resolve));
+  show(false, next);
+  await screen.findByRole("status");
+  expect(nextButton()).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "OK" }));
+  await waitFor(() => expect(nextButton()).not.toBeNull());
+  expect(document.activeElement?.id).toBe("workspace-content");
+  // The server's word that all is read must not take the focus from it.
+  const first = nextButton()!;
+  first.focus();
+  flag = false;
+  await act(async () => answer(Response.json({ returned: null })));
+  await pause(50);
+  expect(nextButton()).toBe(first);
+  expect(document.activeElement).toBe(first);
+});
+
+it.each([
+  ["is not flagged", false, null],
+  ["has nothing to say", true, null],
+])("lets the next notice through when it %s", async (_, value, answer) => {
+  flag = value;
+  returned = answer;
+  show(false, next);
+  await waitFor(() => expect(nextButton()).not.toBeNull());
 });
