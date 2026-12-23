@@ -1769,8 +1769,14 @@ class AccountsCommand:
             raise CommandError(f"nothing changed: {NOT_MADE[refused.code]}") from None
         except SQLAlchemyError as failed:
             raise CommandError(f"it could not be stored ({type(failed).__name__}); run this again, what is done already is not done twice") from None
-        note = "it holds at once; administrators here can end it, the administrators' list can't"
-        if made.needs_link:
+        note = "it holds at once; "
+        if made.listed:
+            note += "the administrators' list names this person too, and until it stops nobody here can end it"
+        else:
+            note += "administrators here can end it, the administrators' list can't"
+        if made.link_waits:
+            note += "; the link made for this person still works, and they get in with it"
+        elif made.needs_link:
             note += "; " + ("the link that waited for this person has ended" if made.link_ended else "this person has no password") + ": run accounts new-link for them now, nothing else lets them in"
         return {
             "command": MAKE_ADMINISTRATOR,
@@ -1791,13 +1797,16 @@ class AccountsCommand:
             for row in await session.scalars(select(AdministratorSourceRow)):
                 recorded.setdefault(row.account_id, {})[row.source] = row
 
+        def since(row: AdministratorSourceRow | None) -> str | None:
+            # SQLite gives times back without their zone.
+            return _iso(row.at.replace(tzinfo=UTC) if row.at.tzinfo is None else row.at) if row is not None and row.at is not None else None
+
         def of(user: User) -> list[dict[str, Any]]:
             rows = recorded.get(str(user.id), {})
             if user.system_role == "admin" and ways.claim_decides(user):
-                kept = rows.get(PROVIDER)
-                return [{"source": "claim", "by": None, "at": _iso(kept.at) if kept else None}]
+                return [{"source": "claim", "by": None, "at": since(rows.get(PROVIDER))}]
             found = [(source, rows.get(source)) for source in sorted(account_rules.sources_now(user, rows, ways))]
-            return [{"source": source, "by": {"kind": row.by_kind, "id": row.by_id} if row and row.by_kind else None, "at": _iso(row.at) if row else None} for source, row in found]
+            return [{"source": source, "by": {"kind": row.by_kind, "id": row.by_id} if row and row.by_kind else None, "at": since(row)} for source, row in found]
 
         return {str(user.id): of(user) for user in users}
 

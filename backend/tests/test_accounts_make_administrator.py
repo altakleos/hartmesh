@@ -1,6 +1,7 @@
 """``accounts make-administrator``, and the sources of the role in ``accounts list``."""
 
 import json
+from datetime import datetime
 
 import pytest
 import pytest_asyncio
@@ -85,7 +86,8 @@ async def test_an_unused_link_is_ended_once_and_a_later_one_works(page, run):
         assert (await _choose(browser, first)).status_code == 410
         second = (await run("new-link", account_id=toni))["path"].removeprefix("/start#")
         again = await run(account_id=toni)
-        assert (again["verdict"], again["link_ended"]) == ("already", False) and "accounts new-link" in again["note"]
+        assert (again["verdict"], again["link_ended"]) == ("already", False)
+        assert "new-link" not in again["note"] and "the link made for this person still works" in again["note"], "a further one would end it"
         assert (await _choose(browser, second)).status_code == 200, "the same command again leaves the new link alone"
         assert (await browser.get("/api/v1/auth/me")).json()["system_role"] == "admin"
 
@@ -109,8 +111,14 @@ async def test_a_sign_in_off_the_list_leaves_it_and_the_page_ends_it(page, run):
 async def test_an_administrator_by_the_list_gets_the_operator_s_word_beside_it(page, run):
     await page.company("ana", system_role="admin")
     bo = await page.company("bo", system_role="admin")
-    assert (await run(account_id=bo))["verdict"] == "made"
+    _name_in_settings(page, "ana@example.com", "bo@example.com")
+    for verdict in ("made", "already"):
+        said = await run(account_id=bo)
+        assert said["verdict"] == verdict
+        assert "administrators here can end it" not in said["note"] and "nobody here can end it" in said["note"]
     assert await _sources(page, bo) == {"provider": (None, None), "here": ("operator", None)}
+    _name_in_settings(page)
+    assert "administrators here can end it" in (await run(account_id=bo))["note"]
     assert (await _company_sign_in(page, admin_emails=["ana@example.com"])).system_role == "admin"
     assert await _sources(page, bo) == {"here": ("operator", None)}
 
@@ -268,6 +276,8 @@ async def test_the_list_names_where_each_role_comes_from(page, run, monkeypatch)
 
     async def listed():
         said = {entry["id"]: entry for entry in (await run("list"))["accounts"]}
+        times = [source["at"] for entry in said.values() for source in entry["administrator_sources"] if source["at"]]
+        assert times and all(datetime.fromisoformat(at).tzinfo is not None for at in times)
         return {account: [(source["source"], source["by"], source["at"] is not None) for source in entry["administrator_sources"]] for account, entry in said.items()}
 
     assert await listed() == {

@@ -212,6 +212,12 @@ async def standing(session: AsyncSession, *, now: datetime | None = None) -> dic
     return {row.account_id: Standing(row, row.account_id in working) for row in rows}
 
 
+async def is_open(session: AsyncSession, account_id: str) -> bool:
+    """Whether a link that still works waits for this person."""
+    waiting = _can_be_used(datetime.now(UTC), PasswordLinkRow.key_hash.is_not(None))
+    return await session.scalar(select(UserRow.id).where(UserRow.id == account_id, waiting)) is not None
+
+
 async def choose(users: SQLiteUserRepository, key: str, password: str, *, now: datetime | None = None) -> Chosen | None:
     """Store the password of the key's account and use the link up; None when the key opens nothing (any more).
 

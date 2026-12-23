@@ -73,8 +73,12 @@ async def _hold(session: AsyncSession, account_id: str) -> tuple[UserRow, tuple[
 class MadeByOperator:
     changed: bool
     link_ended: bool
-    #: A password account without a password: only a new link lets the person in.
+    #: A link made for the person still works.
+    link_waits: bool
+    #: A password account without a password or such a link: only a new link lets the person in.
     needs_link: bool
+    #: The company's list names them as well, and the page can't end that.
+    listed: bool
 
 
 async def make_by_operator(session: AsyncSession, account_id: str) -> MadeByOperator:
@@ -90,15 +94,17 @@ async def make_by_operator(session: AsyncSession, account_id: str) -> MadeByOper
     refused = why_not_make(row, ways, refusals)
     if refused not in (None, "not_signed_in_yet"):
         raise AdministratorRefused(refused)
-    recorded = await session.scalars(select(AdministratorSourceRow.source).where(AdministratorSourceRow.account_id == account_id))
+    recorded = set(await session.scalars(select(AdministratorSourceRow.source).where(AdministratorSourceRow.account_id == account_id)))
     changed, ended = HERE not in account_rules.role_sources(row, recorded), False
+    listed = PROVIDER in account_rules.sources_now(row, recorded, ways)
     if changed:
         ended = await password_links.end(session, account_id, actor=account_acts.OPERATOR)
         if await account_rules.settle_role(session, account_id, made_by=account_acts.OPERATOR) != "admin":
             raise AdministratorRefused("role_limit")
         account_acts.record(session, account_acts.MADE_ADMINISTRATOR, actor=account_acts.OPERATOR, account_id=account_id, identity=identity)
         await session.flush()
-    return MadeByOperator(changed, ended, local_account(row) and row.password_hash is None)
+    waits = await password_links.is_open(session, account_id)
+    return MadeByOperator(changed, ended, link_waits=waits, needs_link=local_account(row) and row.password_hash is None and not waits, listed=listed)
 
 
 async def change(session: AsyncSession, account_id: str, *, make: bool, actor: account_acts.Actor, act_id: str | None = None) -> bool:
