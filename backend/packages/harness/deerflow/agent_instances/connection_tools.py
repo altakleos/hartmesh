@@ -48,6 +48,9 @@ _GUIDANCE = {
     "sign-in-unreachable": "The outside service cannot be reached right now. The connection does not need reconnecting; do not tell the person to reconnect it.",
     "app-unavailable": "This service isn't available right now. The connection is kept. Ask an administrator; do not tell the person to reconnect it.",
     "private-not-allowed": "This is a private account, and your company allows only work accounts. The connection is kept. Ask an administrator.",
+    "held-back": "The person this connection belongs to has not allowed this action for you.",
+    "choice-without-lists": "This service isn't available right now. The connection is kept; do not tell the person to reconnect it.",
+    "choice-unreadable": "This service isn't available right now. The connection is kept; do not tell the person to reconnect it.",
     "refused": "The outside service refused this request.",
     "timeout": "The service took too long to list its tools. The action was not sent.",
     "address-not-public": "The company endpoint policy refuses this address. Ask an administrator to check it.",
@@ -214,7 +217,7 @@ class InstanceConnectionTool(BaseTool):
             return ConnectionRefused(
                 reason, guidance=f"{name} was not used: the company's {name} connection needs reconnecting. An administrator can reconnect it in {product} on the web, under Settings > Connections.", tool_artifact={"connection_card": card}
             )
-        if reason in {"busy", "no-longer-offered", "tool-not-offered", "removed", "switched-off", "unreachable", "sign-in-unreachable", *KEPT_REASONS}:
+        if reason in {"busy", "no-longer-offered", "tool-not-offered", "held-back", "removed", "switched-off", "unreachable", "sign-in-unreachable", *KEPT_REASONS}:
             return ConnectionRefused(reason, guidance=ServiceConnectionUnavailable(reason, service=name).guidance)
         return ConnectionRefused(reason)
 
@@ -317,9 +320,11 @@ class InstanceConnectionTool(BaseTool):
             if result.reason or result.definition != item.server:
                 raise self._refusal(result.reason or "changed", getattr(result, "unavailable", None))
             if item.catalogue:
+                from deerflow.mcp.service_connections import why_not_given
+
                 allowed = item.catalogue["allowed_tools"]
-                if allowed is not None and self.remote_name not in allowed:
-                    raise self._refusal("tool-not-offered")
+                if reason := why_not_given(self.remote_name, allowed, item.catalogue.get("offered_tools", allowed)):
+                    raise self._refusal(reason)
             matches = [tool for tool in result.tools if _original_name(tool, item) == self.remote_name]
             if len(matches) != 1:
                 raise ConnectionRefused("tool-removed" if not matches else "changed")

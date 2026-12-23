@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 import time
 from collections import OrderedDict
@@ -23,7 +24,7 @@ from deerflow.mcp.headers import apply_header_overrides, illegal_header_value_re
 from deerflow.mcp.service_catalog import ServiceCatalog
 from deerflow.mcp.service_host_binding import connection_hosts, hosts_changed
 from deerflow.mcp.stateless_http import forms
-from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
+from deerflow.persistence.service_connections.model import WITH, WITHOUT, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
 from deerflow.persistence.user.access import DisabledIdentityRow, holds_admin_role, issuer_key, local_account
 from deerflow.persistence.user.model import UserRow
 
@@ -68,6 +69,8 @@ def set_connection_store(store: ConnectionStore | None) -> ConnectionStore | Non
     return previous
 
 
+_CHOICE_BROKEN = "{service} isn't available right now, so nothing uses this connection. It is kept. Do not tell the person to reconnect it: that would not help."
+
 _GUIDANCE = {
     "switched-off": "An administrator switched this service off for the company.",
     "no-longer-offered": "This service is not available right now.",
@@ -77,6 +80,9 @@ _GUIDANCE = {
     "sign-in-unreachable": "{service} cannot be reached right now, so the action was not done. It works again by itself: try again in a few minutes. The connection does not need reconnecting; do not tell the person to reconnect it.",
     "app-unavailable": "{service} isn't available right now, so nothing uses this connection. It is kept, and works again without a new sign-in. Ask {ask}. Do not tell the person to reconnect it or to sign in again: that would not help.",
     "private-not-allowed": "{service} was not used: this connection is a private account, and your company allows only work accounts. It is kept. Ask {ask}.",
+    "held-back": "{service} was not used: the person it belongs to has not allowed this action for you. Do not look for another way to do it. They can change what you may do with it in your settings.",
+    "choice-without-lists": _CHOICE_BROKEN,
+    "choice-unreadable": _CHOICE_BROKEN,
     "not-owner": "This connection belongs to another person.",
     "account-off": "The account this connection belongs to is turned off.",
     "busy": "{service} was not used: the connection was being renewed and the wait ran out, so nothing was sent. Try again in a moment. The connection does not need reconnecting; do not tell the person to reconnect it.",
@@ -263,7 +269,40 @@ def app_unusable(store, db, row, service):
     return lost or private_reason(row, store.private_accounts_allowed(db, service))
 
 
-def _build(store, db, row, *, shared_synth=False):
+def choice_problem(choice, service):
+    """Why this choice gives a synth nothing of the service, or None. It is worked out here and never stored."""
+    if choice == WITH:
+        return None
+    if choice != WITHOUT:
+        return "choice-unreadable"
+    return None if service.actions else "choice-without-lists"
+
+
+def offered_tools(service, scope, *, shared_synth=False):
+    """The provider's own limit for this way to use the service; None is no limit."""
+    if scope == "personal" and shared_synth and service.tools.shared_synth is not None:
+        return service.tools.shared_synth
+    return getattr(service.tools, scope)
+
+
+def why_not_given(tool, allowed, offered):
+    """Why this tool is not among the ``allowed`` ones. One the provider has not sorted is held back like a critical one."""
+    if allowed is None or tool in allowed:
+        return None
+    return "held-back" if offered is None or tool in offered else "tool-not-offered"
+
+
+def given_tools(service, offered, choice):
+    """The tools a choice leaves of the offered ones; None is all."""
+    if choice == WITH:
+        return offered
+    if choice_problem(choice, service):
+        return ()
+    return tuple(name for name in service.actions.ordinary if offered is None or name in offered)
+
+
+def _build(store, db, row, *, shared_synth=False, choice=WITH):
+    """``choice`` is the one saved with a synth's switch; every other use of a connection has none."""
     from deerflow.agent_instances.connections import catalogue_binding_secret
 
     # What is said about the service itself holds for either app.
@@ -275,6 +314,8 @@ def _build(store, db, row, *, shared_synth=False):
         unusable = "no-longer-offered"
     elif not store.cipher or not (switch and switch.enabled):
         unusable = "switched-off"
+    elif reason := choice_problem(choice, service):
+        unusable = reason
     elif reason := app_unusable(store, db, row, service):
         unusable = reason
     elif row.state != "connected" or hosts_changed(row.issued_hosts, connection_hosts(entry)) or credentials_unreadable(store, db, row, entry):
@@ -282,12 +323,11 @@ def _build(store, db, row, *, shared_synth=False):
     name = service.name if service else row.service_id
     personal = row.scope == "personal"
     label = name + (" (yours)" if personal else " (company)")
-    allowed = None
-    if service:
-        allowed = getattr(service.tools, row.scope)
-        if personal and shared_synth and service.tools.shared_synth is not None:
-            allowed = service.tools.shared_synth
+    offered = service and offered_tools(service, row.scope, shared_synth=shared_synth)
+    allowed = service and given_tools(service, offered, choice)
     data = dict(connection_id=row.id, service_id=row.service_id, scope=row.scope, owner_user_id=row.owner_user_id, allowed_tools=None if allowed is None else list(allowed), label=label, unusable=unusable)
+    if choice != WITH:
+        data["offered_tools"] = None if offered is None else list(offered)
     if reason and reason != "no-longer-offered":
         data["app_lost"] = True  # A synth goes on naming it, with the reason.
     definition = StoredConnectionDefinition(
@@ -329,6 +369,7 @@ def stored_definitions(*, owner_user_id=None, company=True, shared_synth=False):
 
 def granted_personal_connections(instance_id, requester_id):
     """The sender's own explicitly granted rows, including ones that are currently unusable."""
+    from deerflow.mcp.service_credentials import tell_operator
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
     from deerflow.persistence.service_connections.model import SynthConnectionGrantRow
 
@@ -337,21 +378,30 @@ def granted_personal_connections(instance_id, requester_id):
         return {}
     with store.transaction() as db:
         stmt = (
-            select(ServiceConnectionRow, AgentInstanceRow.sharing)
+            select(ServiceConnectionRow, AgentInstanceRow.sharing, SynthConnectionGrantRow.choice)
             .join(SynthConnectionGrantRow, SynthConnectionGrantRow.connection_id == ServiceConnectionRow.id)
             .join(AgentInstanceRow, AgentInstanceRow.id == SynthConnectionGrantRow.agent_instance_id)
             .where(AgentInstanceRow.id == instance_id, AgentInstanceRow.status == "active", SynthConnectionGrantRow.user_id == requester_id, ServiceConnectionRow.scope == "personal", ServiceConnectionRow.owner_user_id == requester_id)
             .order_by(ServiceConnectionRow.service_id)
         )
         result = {}
-        for row, sharing in db.execute(stmt):
-            definition = _build(store, db, row, shared_synth=sharing == "shared")
+        for row, sharing, choice in db.execute(stmt):
+            definition = _build(store, db, row, shared_synth=sharing == "shared", choice=choice)
+            reason = definition.service_connection["unusable"]
+            tell_operator(
+                f"choice {instance_id} {row.id}",
+                choice != WITH and reason in ("choice-without-lists", "choice-unreadable"),
+                f"connections: {row.service_id} gives a synth nothing ({reason})",
+                f"connections: {row.service_id} works again for a synth whose choice could not be applied",
+                level=logging.WARNING,
+            )
             definition._synth_id = instance_id
             result[_name(definition)] = definition
         return result
 
 
 def check_synth_grant(db, row, instance_id, requester_id):
+    """How the synth is shared, and what the person chose for it."""
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
     from deerflow.persistence.service_connections.model import SynthConnectionGrantRow
 
@@ -365,7 +415,7 @@ def check_synth_grant(db, row, instance_id, requester_id):
     sharing = db.scalar(select(AgentInstanceRow.sharing).where(AgentInstanceRow.id == instance_id, AgentInstanceRow.status == "active"))
     if sharing is None:
         raise ServiceConnectionUnavailable("not-granted")
-    return sharing
+    return sharing, grant.choice
 
 
 def _current(row_id, *, shared_synth=False, synth_id=None, requester_id=None):
@@ -376,9 +426,11 @@ def _current(row_id, *, shared_synth=False, synth_id=None, requester_id=None):
         row = db.get(ServiceConnectionRow, row_id)
         if row is None:
             raise ServiceConnectionUnavailable("removed")
+        choice = WITH
         if synth_id is not None:
-            shared_synth = check_synth_grant(db, row, synth_id, requester_id) == "shared"
-        definition = _build(store, db, row, shared_synth=shared_synth)
+            sharing, choice = check_synth_grant(db, row, synth_id, requester_id)
+            shared_synth = sharing == "shared"
+        definition = _build(store, db, row, shared_synth=shared_synth, choice=choice)
         definition._synth_id = synth_id
         return definition
 

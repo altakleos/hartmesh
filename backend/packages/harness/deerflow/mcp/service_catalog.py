@@ -227,7 +227,7 @@ class ServiceEntry(_Model):
     kinds: ConnectionKinds
     key_fields: tuple[KeyField, ...] | None = None
     tools: ConnectionTools
-    # Read from a pack only once ``synth_start`` is open. Nothing limits a synth by it yet.
+    # Read from a pack only once ``synth_start`` is open.
     actions: ServiceActions | None = None
     verified: str | None = None
     omitted: ServiceOmitted | None = None

@@ -219,7 +219,7 @@ TABLES: tuple[Table, ...] = (
         "Which synths used the person's own connections when the account was turned off; nothing returns after it.",
         found={"account_id": PERSON, "instance_id": SYNTH, "connection_id": "service_connections.id"},
         people="issuer subject account_id",
-        plain="instance_id connection_id granted_at",
+        plain="instance_id connection_id granted_at choice",
         after=("synth_connection_grants",),
     ),
     Table("account_returned_work", GOES, "How much came back when the account was turned on, told to this person.", found={"account_id": PERSON}, people="account_id", plain="act_id items told_at", after=_BEFORE_HELD),
@@ -485,7 +485,7 @@ TABLES: tuple[Table, ...] = (
         "Lets a synth use a connection of this person. The company's connections have no such row.",
         found={"user_id": PERSON, "agent_instance_id": SYNTH, "connection_id": "service_connections.id"},
         people="user_id",
-        plain="agent_instance_id connection_id granted_at",
+        plain="agent_instance_id connection_id granted_at choice",
     ),
     # --- Spaces ----------------------------------------------------------------
     Table(

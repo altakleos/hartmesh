@@ -52,7 +52,7 @@ WORKSPACE_OUTCOME_UNVERIFIED = "workspace-outcome-unverified"
 
 
 # Why nothing uses a connection that is kept as it is. They are worked out when it is read: it needs no repair.
-KEPT_REASONS = frozenset({"app-unavailable", "private-not-allowed"})
+KEPT_REASONS = frozenset({"app-unavailable", "private-not-allowed", "choice-without-lists", "choice-unreadable"})
 
 
 class ExecutionUnavailable(Refusal):

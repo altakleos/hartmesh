@@ -257,7 +257,7 @@ async def keep_connection_grants(session, issuer, subject, user_ids) -> None:
     grant = SynthConnectionGrantRow
     rows = select(grant).where(grant.user_id.in_(user_ids)).order_by(grant.agent_instance_id, grant.connection_id).with_for_update().execution_options(populate_existing=True)
     for row in (await session.scalars(rows)).all():
-        await session.merge(HeldConnectionGrantRow(issuer=issuer, subject=subject, instance_id=row.agent_instance_id, connection_id=row.connection_id, account_id=row.user_id, granted_at=row.granted_at))
+        await session.merge(HeldConnectionGrantRow(issuer=issuer, subject=subject, instance_id=row.agent_instance_id, connection_id=row.connection_id, account_id=row.user_id, granted_at=row.granted_at, choice=row.choice))
     await session.flush()
 
 

@@ -22,16 +22,20 @@ from deerflow.mcp.service_connections import (
     account_active,
     app_unavailable,
     app_unusable,
+    choice_problem,
     credentials_unreadable,
+    given_tools,
     http_status_of,
     key_headers,
+    offered_tools,
     whom_to_ask,
+    why_not_given,
 )
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, destination_allowed, hosts_changed
 from deerflow.mcp.service_http import SIGN_IN_ANSWER_BYTES, ServiceTransportError, access_expiry, post_service_json
 from deerflow.mcp.service_questions import catalogue_account
 from deerflow.persistence.channel_leases.sql import db_now
-from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
+from deerflow.persistence.service_connections.model import WITH, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 from deerflow.persistence.user.access import holds_admin_role
 from deerflow.persistence.user.model import UserRow
@@ -131,11 +135,12 @@ def _read(definition, tool, user_id, *, check=False):
         row = db.get(ServiceConnectionRow, data["connection_id"], with_for_update=True)
         if row is None or (row.service_id, row.scope, row.owner_user_id) != (data["service_id"], data["scope"], data["owner_user_id"]):
             raise ServiceConnectionUnavailable("removed")
-        shared_synth = definition._shared_synth
+        shared_synth, choice = definition._shared_synth, WITH
         if definition._synth_id:
             from deerflow.mcp.service_connections import check_synth_grant
 
-            shared_synth = check_synth_grant(db, row, definition._synth_id, user_id if tool is not None else row.owner_user_id) == "shared"
+            sharing, choice = check_synth_grant(db, row, definition._synth_id, user_id if tool is not None else row.owner_user_id)
+            shared_synth = sharing == "shared"
         elif row.owner_user_id and tool is not None and user_id != row.owner_user_id:
             raise ServiceConnectionUnavailable("not-owner")
         service = store.catalog.entry(row.service_id, "own")
@@ -146,6 +151,8 @@ def _read(definition, tool, user_id, *, check=False):
             raise ServiceConnectionUnavailable("switched-off")
         if not account_active(db, row.owner_user_id):
             raise ServiceConnectionUnavailable("account-off")
+        if problem := choice_problem(choice, service):
+            raise ServiceConnectionUnavailable(problem, service=service.name)
         if reason := app_unusable(store, db, row, service):
             if reason == "needs-reconnect":
                 raise _needs(store, db, definition, row, service, "client-replaced", user_id)
@@ -156,11 +163,10 @@ def _read(definition, tool, user_id, *, check=False):
             raise app_unavailable(row, service.name, ask) if reason == "app-unavailable" else ServiceConnectionUnavailable(reason)
         entry = store.catalog.with_origin(service, row.client_origin)
         if tool is not None:
-            allowed = getattr(entry.tools, row.scope)
-            if row.scope == "personal" and shared_synth and entry.tools.shared_synth is not None:
-                allowed = entry.tools.shared_synth
-            if allowed is not None and tool not in allowed:
-                raise ServiceConnectionUnavailable("tool-not-offered")
+            # The definition may be from before the choice, so its limit is not trusted here.
+            offered = offered_tools(entry, row.scope, shared_synth=shared_synth)
+            if reason := why_not_given(tool, given_tools(entry, offered, choice), offered):
+                raise ServiceConnectionUnavailable(reason, service=entry.name)
         secrets = store.open_connection_secrets(row, session=db)
         if credentials_unreadable(store, db, row, entry, row_open=secrets is not None):
             raise _needs(store, db, definition, row, entry, "secret-unreadable", user_id)

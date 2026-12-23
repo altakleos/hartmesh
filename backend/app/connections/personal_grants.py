@@ -3,7 +3,7 @@
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
@@ -13,10 +13,11 @@ from app.connections.store import ConnectionRefusal
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.ownership import hold_people
-from deerflow.config import app_config
+from deerflow.config import app_config, synth_start
+from deerflow.mcp.service_connections import choice_problem
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.readers import reader_session
-from deerflow.persistence.service_connections.model import ConnectionServiceRow, ServiceConnectionRow, SynthConnectionGrantRow
+from deerflow.persistence.service_connections.model import WITH, WITHOUT, ConnectionServiceRow, ServiceConnectionRow, SynthConnectionGrantRow
 from deerflow.utils.file_io import await_drained, run_file_io
 
 
@@ -42,14 +43,15 @@ def _list(db, service, actor_id, synth):
     if service is None:
         return []
     snapshot = service._snapshot(actor_id, company=False, session=db)
-    grants = dict(
-        db.execute(
-            select(SynthConnectionGrantRow.connection_id, SynthConnectionGrantRow.granted_at).where(
+    grants = {
+        grant.connection_id: grant
+        for grant in db.scalars(
+            select(SynthConnectionGrantRow).where(
                 SynthConnectionGrantRow.agent_instance_id == synth.id,
                 SynthConnectionGrantRow.user_id == actor_id,
             )
-        ).all()
-    )
+        )
+    }
     result = []
     for service_id, rows in snapshot.by_service.items():
         entry = service.catalog.entry(service_id)
@@ -57,17 +59,25 @@ def _list(db, service, actor_id, synth):
             state, _ = service._state(row, snapshot)
             if entry and service.reason == "no-secret":
                 state = "switched-off"
+            grant = grants.get(row.id)
+            if entry and grant and state != "switched-off" and choice_problem(grant.choice, entry):
+                state = "no-longer-offered"
             kind = "shared_synth" if entry and synth.sharing == "shared" and entry.tools.shared_synth is not None else "personal"
             limited = entry is not None and getattr(entry.tools, kind) is not None
             note = entry.display.limit_notes.get(kind) if limited else None
+            chosen = {}
+            if synth_start.SYNTH_START_READY:
+                words = entry.display.choices if entry and entry.actions else None
+                chosen = {"choice": grant.choice if grant and grant.choice in (WITH, WITHOUT) else None, "choices": words.model_dump(by_alias=True) if words else None}
             result.append(
                 {
                     "service_id": service_id,
                     "name": entry.name if entry else service_id,
                     "account_label": row.account_label,
                     "state": state,
-                    "granted": row.id in grants,
-                    "granted_at": _iso(grants.get(row.id)),
+                    "granted": grant is not None,
+                    "granted_at": _iso(grant.granted_at if grant else None),
+                    **chosen,
                     "limited": limited,
                     "limit_note": note.model_dump() if note else None,
                     "picture": service.catalog.picture_url(service_id),
@@ -87,12 +97,16 @@ def _not_connected():
     return ConnectionRefusal("not-connected", "There is no such connection.", status=404)
 
 
-async def _change(agents, service, actor, instance_id, service_id, give):
-    owned = select(ServiceConnectionRow.id).where(
+def _owned(actor, service_id):
+    return select(ServiceConnectionRow.id).where(
         ServiceConnectionRow.service_id == service_id,
         ServiceConnectionRow.scope == "personal",
         ServiceConnectionRow.owner_user_id == actor.subject_id,
     )
+
+
+async def _change(agents, service, actor, instance_id, service_id, give, choice):
+    owned = _owned(actor, service_id)
     # If the original account was disconnected while this request was waiting,
     # it cannot confer access to a new connection with the same service name.
     async with _reader(agents) as reader:
@@ -125,9 +139,13 @@ async def _change(agents, service, actor, instance_id, service_id, give):
         if not await run_file_io(app_config.agent_connections_enabled):
             raise AgentConflict("Connections for synths are switched off for this installation.", reason="not-available")
         insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
-        statement = insert(SynthConnectionGrantRow).values(agent_instance_id=instance_id, connection_id=row_id, user_id=actor.subject_id, granted_at=datetime.now(UTC))
+        # Where the tools are not sorted, everything is what the person gives, and stays so when they are sorted later.
+        first = choice or (WITHOUT if entry.actions else WITH)
+        statement = insert(SynthConnectionGrantRow).values(agent_instance_id=instance_id, connection_id=row_id, user_id=actor.subject_id, granted_at=datetime.now(UTC), choice=first)
+        key = ["agent_instance_id", "connection_id"]
+        statement = statement.on_conflict_do_update(index_elements=key, set_={"choice": choice}) if choice else statement.on_conflict_do_nothing(index_elements=key)
         try:
-            await session.execute(statement.on_conflict_do_nothing(index_elements=["agent_instance_id", "connection_id"]))
+            await session.execute(statement)
         except IntegrityError as exc:
             cause = exc.orig
             if getattr(cause, "sqlstate", None) == "23503" or getattr(cause, "sqlite_errorname", None) == "SQLITE_CONSTRAINT_FOREIGNKEY":
@@ -135,5 +153,28 @@ async def _change(agents, service, actor, instance_id, service_id, give):
             raise
 
 
-async def change_personal_grant(agents, service, actor, instance_id, service_id, *, give):
-    await await_drained(_change(agents, service, actor, instance_id, service_id, give))
+async def change_personal_grant(agents, service, actor, instance_id, service_id, *, give, choice=None):
+    """Switch it on or off. A ``choice`` that is named replaces the saved one; without one, a switch that is on stays as it is."""
+    await await_drained(_change(agents, service, actor, instance_id, service_id, give, choice))
+
+
+async def _choose(agents, service, actor, instance_id, service_id, choice):
+    async with agents._sf() as session, session.begin():
+        await agents._reserve_writer(session)
+        await hold_people(session, [actor.subject_id])
+        await _accessible(agents, session, actor, instance_id, locked=True)
+        row_id = await session.scalar(_owned(actor, service_id).with_for_update())
+        if row_id is None:
+            raise _not_connected()
+        entry = service.catalog.entry(service_id) if service else None
+        if entry is None or not entry.actions:
+            raise ConnectionRefusal("no-choice", "There is nothing to choose for this service right now.")
+        grant = SynthConnectionGrantRow
+        changed = await session.execute(update(grant).where(grant.agent_instance_id == instance_id, grant.connection_id == row_id, grant.user_id == actor.subject_id).values(choice=choice))
+        if not changed.rowcount:
+            raise ConnectionRefusal("not-switched-on", f"{entry.name} is switched off for this synth. Switch it on first.")
+
+
+async def choose_for_personal_grant(agents, service, actor, instance_id, service_id, *, choice):
+    """Change what the synth may do with an account that is switched on; it never switches one on."""
+    await await_drained(_choose(agents, service, actor, instance_id, service_id, choice))

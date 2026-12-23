@@ -28,6 +28,7 @@ EXPECTED_ISSUED_HOSTS = {
 ADDED_FIELDS = {
     "service_connections": {"client_origin": "own", "private_account": None},
     "service_sign_ins": {"client_origin": "own", "outcome_account": None},
+    GRANTS: {"choice": "with"},
 }
 
 
@@ -231,7 +232,8 @@ def candidate_change(engine, cipher, owner, instance):
         db.execute(switches.insert().values(service_id="rehearsal-after-snapshot", enabled=False, enabled_by=owner, enabled_at=now))
         if GRANTS in tables and instance and db.scalar(sa.text("SELECT count(*) FROM service_connections WHERE id=:id"), {"id": PERSONAL_ID}):
             grants = sa.Table(GRANTS, sa.MetaData(), autoload_with=db)
-            db.execute(grants.insert().values(agent_instance_id=instance, connection_id=PERSONAL_ID, user_id=owner, granted_at=now))
+            chosen = {"choice": "with"} if "choice" in grants.c else {}
+            db.execute(grants.insert().values(agent_instance_id=instance, connection_id=PERSONAL_ID, user_id=owner, granted_at=now, **chosen))
     return True
 
 

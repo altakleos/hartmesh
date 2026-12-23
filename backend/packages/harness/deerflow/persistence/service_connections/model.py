@@ -118,6 +118,11 @@ class ServiceSignInRow(Base):
     outcome_account: Mapped[str | None] = mapped_column(String(200))
 
 
+# What a synth may do with a person's own account: everything the service offers here, or only the tools the
+# provider sorted as ordinary. Anything else, an empty value too, gives nothing.
+WITH, WITHOUT = "with", "without"
+
+
 class SynthConnectionGrantRow(Base):
     """A person enabled their own connection for a single synth."""
 
@@ -128,3 +133,4 @@ class SynthConnectionGrantRow(Base):
     connection_id: Mapped[str] = mapped_column(String(32), ForeignKey("service_connections.id", ondelete="CASCADE"), primary_key=True)
     user_id: Mapped[str] = mapped_column(String(64))
     granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    choice: Mapped[str | None] = mapped_column(String(16))

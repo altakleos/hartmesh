@@ -582,7 +582,7 @@ async def test_in_a_shared_synth_nobody_reads_whose_account_it_is(company, synth
     here_synth = synth(here)
     with here.sessions.begin() as session:
         session.execute(sa.update(AgentInstanceRow).values(sharing="shared"))
-        session.add(SynthConnectionGrantRow(agent_instance_id=here_synth.bound.instance.id, connection_id=here.row("ben").id, user_id="ben", granted_at=datetime.now(UTC)))
+        session.add(SynthConnectionGrantRow(agent_instance_id=here_synth.bound.instance.id, connection_id=here.row("ben").id, user_id="ben", granted_at=datetime.now(UTC), choice="with"))
     issue = {person: _asks(here_synth, person, monkeypatch) for person in accounts}
     tools = {person: next(tool for tool in (await issue[person]())[0] if tool.owner_user_id) for person in accounts}
     _allow(here, False)

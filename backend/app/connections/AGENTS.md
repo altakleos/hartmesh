@@ -140,5 +140,14 @@ a tool that neither list names as critical. `display.choices` words the choice:
 `without` and `with`, each a `name` (40) and a `text` (160), and an optional `note`
 (300), as `{en, zh}` with `{service}` and `{product}`; one wrong word gives both
 sides the general ones. The reader is `deerflow/mcp/service_pack.py`, only while
-`synth_start.SYNTH_START_READY`; closed, `actions` is an unknown field. Nothing
-limits a tool by it yet (`test_service_actions.py`).
+`synth_start.SYNTH_START_READY`; closed, `actions` is an unknown field
+(`test_service_actions.py`).
+
+A synth's switch for a person's own account keeps a `choice`. `with` gives what
+`tools` offers, `without` the ordinary tools among them. Anything else gives
+nothing, and so does `without` once the service sorts no tools (`choice_problem`).
+Whoever writes a grant row, a held one too, passes the choice on. `_read` works the
+limit out from the locked row before every call and after a renewed sign-in; never
+trust the definition's list there. Switching on names no choice: `without` where the
+tools are sorted, else `with`, so closed it is always `with`. Only the person reads
+their choice. A company connection has none (`test_synth_service_choice.py`).

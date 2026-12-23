@@ -9,6 +9,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import AfterValidator, AwareDatetime, Field, model_validator
+from starlette.routing import Match
 
 from app.gateway.agent_discovery import view, views
 from app.gateway.agent_sharing import stop_work_of
@@ -22,6 +23,7 @@ from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusa
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.agent_instances.sharing import change_many, change_person, people_of
 from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, _get_host_memory_manager
+from deerflow.config import synth_start
 from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.spaces.contract import PrincipalRef, SpaceConflict, SpaceDenied
 from deerflow.spaces.filesystem import FilesystemUnavailable
@@ -372,6 +374,29 @@ async def give_my_connection(instance_id: str, service_id: str, request: Request
 @require_permission("agents", "read")
 async def remove_my_connection(instance_id: str, service_id: str, request: Request):
     return await _my_connection(request, instance_id, service_id, give=False)
+
+
+class ConnectionChoice(StrictRequest):
+    choice: Literal["with", "without"]
+
+
+class _RouteOnceOpen(InstanceRoute):
+    """A route that is as unknown as any other address while ``synth_start`` is closed. The API description leaves it out."""
+
+    def matches(self, scope):
+        return super().matches(scope) if synth_start.SYNTH_START_READY else (Match.NONE, {})
+
+
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def choose_for_my_connection(instance_id: str, service_id: str, body: ConnectionChoice, request: Request):
+    from app.connections.personal_grants import choose_for_personal_grant
+
+    await choose_for_personal_grant(await _service(request), getattr(request.app.state, "connection_service", None), await _actor(request), instance_id, service_id, choice=body.choice)
+    return Response(status_code=204)
+
+
+router.add_api_route("/{instance_id}/my-connections/{service_id}/choice", choose_for_my_connection, methods=["PUT"], status_code=204, include_in_schema=False, route_class_override=_RouteOnceOpen)
 
 
 @router.get("/{instance_id}/sharing")
