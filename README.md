@@ -4842,10 +4842,12 @@ or an unavailable account check cancel the batch; a later promotion does not
 expand its saved role. Unlike ordinary runs, batches enforce this demotion
 check without `--end-running-work`. The account `disable` command cancels pending,
 paused and active native batches, and enabling the account does not revive them.
-Cancellation is cooperative. A cancelled item that was ever claimed remains
-reported as unconfirmed by the account command (`execution_stop_confirmed: false`,
-exit 2): the current database has no worker-stop acknowledgement. Repeating the
-command cannot prove execution cleanup or external side effects stopped.
+Cancellation is cooperative. A cancelled item is reported as unconfirmed by the
+account command (`execution_stop_confirmed: false`, exit 2) until its worker
+records that it has stopped, or until it can no longer be running: a worker that
+is gone, its lease plus one minute; an item cancelled by an older release, one
+hour and one minute. A worker that is still stopping keeps it unconfirmed. This
+says nothing about external side effects.
 Remote background MCP tasks are separate and must be cancelled at their server.
 
 If an item's final lease expires after exhausting the retry budget, the batch reaches a terminal state once all items are terminal: `failed` when none succeeded, or `completed` when at least one succeeded. The item remains `failed` in both cases so partial results stay visible.

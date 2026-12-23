@@ -5,6 +5,9 @@ from pydantic import BaseModel, Field, model_validator
 # The highest max_items_per_batch an operator may configure. Tool schemas that
 # bound an item count or position use it too, so they stay in step.
 MAX_ITEMS_PER_BATCH_CEILING = 100_000
+# The longest lease an operator may configure, and so the longest a worker that
+# can no longer renew may go on believing it holds one.
+MAX_LEASE_SECONDS = 3600
 
 
 class SubagentBatchesConfig(BaseModel):
@@ -15,7 +18,7 @@ class SubagentBatchesConfig(BaseModel):
     agent_max_work_seconds: int = Field(default=900, ge=1, le=900)
     agent_max_start_wait_seconds: int = Field(default=3600, ge=1, le=3600)
     poll_interval_seconds: float = Field(default=1.0, ge=0.1, le=60.0)
-    lease_seconds: int = Field(default=120, ge=10, le=3600)
+    lease_seconds: int = Field(default=120, ge=10, le=MAX_LEASE_SECONDS)
     max_items_per_batch: int = Field(default=5_000, ge=1, le=MAX_ITEMS_PER_BATCH_CEILING)
     default_max_live_items: int = Field(default=100, ge=1, le=10_000)
     max_live_items_per_batch: int = Field(default=1_000, ge=1, le=100_000)

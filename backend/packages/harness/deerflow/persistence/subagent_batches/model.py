@@ -60,6 +60,12 @@ class SubagentBatchItemRow(Base):
     lease_owner: Mapped[str | None] = mapped_column(String(128), nullable=True)
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Whether a worker may still be running this item, also after a cancel has
+    # cleared its lease: the latest claim, the time until which one may be
+    # running, and when the holder of that claim said it had ended.
+    stop_owner: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    stop_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     model_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     result: Mapped[str | None] = mapped_column(Text, nullable=True)
     result_artifact: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)

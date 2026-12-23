@@ -178,6 +178,12 @@ def _usage(records: list[dict[str, Any]] | None, model_name: str | None = None) 
     return usage
 
 
+def _execution_ended(result: Any) -> bool:
+    """A published outcome is not the end: cleanup can still be running."""
+    done = getattr(result, "execution_done_event", None)
+    return result.status.is_terminal if done is None else done.is_set()
+
+
 async def _drain_failed_execution(execution_id, result):
     """Stop a live child before taking the snapshot used to release its lease."""
 
@@ -289,6 +295,7 @@ class SubagentBatchService:
         self._cancel_continuation = cancel_continuation
         self._resolve_principal = resolve_principal
         self._continuations: dict[str, asyncio.Task] = {}
+        self._stopping_executions: set[asyncio.Task[None]] = set()
 
     async def start(self) -> None:
         if self._stopping:
@@ -363,6 +370,11 @@ class SubagentBatchService:
                 break
             await asyncio.gather(*tasks, return_exceptions=True)
             tasks = []
+        # An execution that outlives the shutdown is left to its recorded time.
+        watchers = list(getattr(self, "_stopping_executions", ()))
+        for watcher in watchers:
+            watcher.cancel()
+        await asyncio.gather(*watchers, return_exceptions=True)
         self._stop_cancelled_ids.clear()
         self._executions.clear()
         self._execution_ids.clear()
@@ -480,6 +492,8 @@ class SubagentBatchService:
                 await self._repository.requeue_item_after_admission_failure(item_id, lease_owner=owner, error=None, now=datetime.now(UTC))
             except Exception as error:
                 logger.warning("Could not release unstarted batch item %s (%s)", item_id, type(error).__name__)
+            # Never launched, also where a cancel already took the lease away.
+            await self._confirm_stopped(item_id, owner)
         while followups:
             (batch_id, owner), batch = followups.popitem()
             spec = batch.get("execution_spec")
@@ -727,15 +741,54 @@ class SubagentBatchService:
         # recover one from serialized user_role or an ambient request context.
         with bind_customer_administration_policy(DENIED_CUSTOMER_ADMINISTRATION), bind_customer_management_actor(CustomerManagementActor()), bind_customer_management_actor_role("user"):
             entered = False
+            # What was launched and may outlive this supervision, if anything.
+            launched: list[tuple[str, Any]] = []
             try:
                 async with BatchItemLease(self._repository, item_id=item["id"], owner=lease_owner, seconds=self._config.lease_seconds) as lease:
                     entered = True
                     if lease.valid:
-                        await self._execute_leased_item(item, lease)
+                        await self._execute_leased_item(item, lease, launched)
             except asyncio.CancelledError:
                 if not entered:
                     await await_drained(self._release_unstarted({(item["id"], lease_owner)}, {}))
                 raise
+            finally:
+                if entered:
+                    await await_drained(self._report_stop(item["id"], lease_owner, launched))
+
+    async def _report_stop(self, item_id: str, owner: str, launched: list[tuple[str, Any]]) -> None:
+        """Confirm the end of this claim's work, now or when its execution has ended."""
+        if not launched:
+            await self._confirm_stopped(item_id, owner)
+            return
+        execution_id, result = launched[0]
+        if result is None:
+            # Nothing to watch, so nothing can be confirmed: only the time tells.
+            logger.warning("Batch execution %s cannot be confirmed as stopped", execution_id)
+            return
+        if _execution_ended(result):
+            await self._confirm_stopped(item_id, owner)
+            return
+        watcher = asyncio.create_task(self._watch_stop(item_id, owner, result), name=f"subagent-batch-stopping-{item_id}")
+        self._stopping_executions.add(watcher)
+        watcher.add_done_callback(self._stopping_executions.discard)
+
+    async def _watch_stop(self, item_id: str, owner: str, result: Any) -> None:
+        loop = asyncio.get_running_loop()
+        lease = BatchItemLease(self._repository, item_id=item_id, owner=owner, seconds=self._config.lease_seconds)
+        hold_at = loop.time()
+        while not _execution_ended(result):
+            if loop.time() >= hold_at:
+                await lease.hold_stop()
+                hold_at = loop.time() + max(1.0, self._config.lease_seconds / 3)
+            await asyncio.sleep(self._config.poll_interval_seconds)
+        await self._confirm_stopped(item_id, owner)
+
+    async def _confirm_stopped(self, item_id: str, owner: str) -> None:
+        try:
+            await self._repository.confirm_item_stopped(item_id, stop_owner=owner, now=datetime.now(UTC))
+        except Exception:
+            logger.warning("Could not confirm that a batch item stopped (item_id=%s)", item_id, exc_info=True)
 
     def _bind_principal_resolver(self, batch: dict[str, Any]) -> Callable[[], Awaitable[Principal]] | None:
         if self._resolve_principal is None:
@@ -763,7 +816,7 @@ class SubagentBatchService:
 
         return resolve_on_owner_loop
 
-    async def _execute_leased_item(self, item: dict[str, Any], lease: BatchItemLease) -> None:
+    async def _execute_leased_item(self, item: dict[str, Any], lease: BatchItemLease, launched: list[tuple[str, Any]] | None = None) -> None:
         from deerflow.runtime.customer_administration import DENIED_CUSTOMER_ADMINISTRATION, CustomerManagementActor
 
         item_id = item["id"]
@@ -1002,6 +1055,11 @@ class SubagentBatchService:
             self._execution_ids.pop(item_id, None)
             self._item_batches.pop(item_id, None)
             if execution_id is not None:
+                launched = [] if launched is None else launched
+                try:
+                    launched.append((execution_id, get_background_task_result(execution_id)))
+                except Exception:
+                    launched.append((execution_id, None))
                 self._release_execution(execution_id)
 
     def _result_settlement(self, result, lease, effective_model, acceptance_verdict=None, *, pending_error=None):

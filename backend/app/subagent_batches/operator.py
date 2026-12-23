@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import and_, func, or_, select
@@ -14,7 +15,7 @@ from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.subagent_batches import SubagentBatchItemRow, SubagentBatchRepository, SubagentBatchRow
 from deerflow.persistence.subagent_batches.bound import admitted_run, carry, open_job
 from deerflow.persistence.subagent_batches.scope import known_scope_candidate, ordinary_batch
-from deerflow.persistence.subagent_batches.sql import BATCH_ACTIVE_STATUSES
+from deerflow.persistence.subagent_batches.sql import BATCH_ACTIVE_STATUSES, stop_unconfirmed
 from deerflow.subagents.batch_runtime import batch_continuation_key
 from deerflow.subagents.batch_scope import is_ordinary_batch_spec, known_agent_batch_scope
 
@@ -94,19 +95,15 @@ class BatchOperator:
                 run_ids = [run.run_id for run in candidates if admitted_run(batch, run)]
             else:
                 run_ids = [run.run_id for run in candidates if run.idempotency_key == batch_continuation_key(batch_id)]
-            unconfirmed = await session.scalar(
-                select(func.count())
-                .select_from(SubagentBatchItemRow)
-                .where(SubagentBatchItemRow.batch_id == batch_id, SubagentBatchItemRow.status == "cancelled", SubagentBatchItemRow.started_at.is_not(None), SubagentBatchItemRow.cancel_requested_at.is_not(None))
-            )
         for run_id in run_ids:
             await self.runs.request_cancel(run_id, action="interrupt")
         loop = asyncio.get_running_loop()
         deadline = loop.time() + wait_seconds
-        while run_ids:
+        while True:
             async with self.sessions() as session:
                 run_ids = list(await session.scalars(select(RunRow.run_id).where(RunRow.run_id.in_(run_ids), RunRow.status.in_(("pending", "running")))))
-            if not run_ids or loop.time() >= deadline:
+                unconfirmed = await session.scalar(select(func.count()).select_from(SubagentBatchItemRow).where(SubagentBatchItemRow.batch_id == batch_id, stop_unconfirmed(datetime.now(UTC))))
+            if not (run_ids or unconfirmed) or loop.time() >= deadline:
                 break
             await asyncio.sleep(min(0.25, max(0, deadline - loop.time())))
         return {"batch_id": batch_id, "cancelled": True, "run_stop": "unconfirmed" if run_ids else "confirmed", "unconfirmed_items": unconfirmed}
