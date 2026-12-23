@@ -296,7 +296,7 @@ def to_disconnect(store: SqlChannelRuntimeConfigStore, configured: Mapping[str, 
 
 
 def _asking(now: datetime):
-    return and_(ChannelAppTokenRow.provider == PROVIDER, ChannelAppTokenRow.purpose == LEAVING, ChannelAppTokenRow.tried_at > now - LEAVING_ASKED)
+    return and_(ChannelAppTokenRow.provider == PROVIDER, ChannelAppTokenRow.purpose == LEAVING, ChannelAppTokenRow.tried_at.is_not(None), ChannelAppTokenRow.tried_at > now - LEAVING_ASKED)
 
 
 def leaves_now(session: Session) -> bool:
@@ -387,6 +387,6 @@ def disconnect(store: SqlChannelRuntimeConfigStore, added: str, actor: str) -> N
             raise _changed()
         store.write_in(change.session, PROVIDER, None)
         # Another administrator's request may still be under way, and holds up whoever adds the app.
-        change.session.execute(delete(ChannelAppTokenRow).where(ChannelAppTokenRow.provider == PROVIDER, ChannelAppTokenRow.team_id == change.app.team_id, or_(ChannelAppTokenRow.tried_at.is_(None), not_(_asking(change.now)))))
+        change.session.execute(delete(ChannelAppTokenRow).where(ChannelAppTokenRow.provider == PROVIDER, ChannelAppTokenRow.team_id == change.app.team_id, not_(_asking(change.now))))
         revoke_provider_connections(change.session, PROVIDER)
         change.session.execute(delete(ChannelSwitchRow).where(ChannelSwitchRow.provider == PROVIDER))

@@ -45,11 +45,15 @@ def possible_loss():
 
 
 def _untold():
-    return or_(possible_loss(), and_(ServiceSignInRow.outcome == EXCHANGE_LOST, ServiceSignInRow.outcome_detail.startswith(STORED_SINCE)))
+    """True or false for every row, never NULL: the opposite of NULL is NULL too, and would clear nothing away."""
+    row = ServiceSignInRow
+    return or_(possible_loss(), and_(row.outcome.is_not(None), row.outcome_detail.is_not(None), row.outcome == EXCHANGE_LOST, row.outcome_detail.startswith(STORED_SINCE)))
 
 
 def under_way(now: datetime):
-    return and_(ServiceSignInRow.outcome.is_(None), ServiceSignInRow.consumed_at >= now - EXCHANGE_OVER)
+    """An exchange that may still get its answer. Never NULL, as in ``_untold``."""
+    row = ServiceSignInRow
+    return and_(row.outcome.is_(None), row.consumed_at.is_not(None), row.consumed_at >= now - EXCHANGE_OVER)
 
 
 def end_lost_exchanges(session: Session, now: datetime) -> None:
