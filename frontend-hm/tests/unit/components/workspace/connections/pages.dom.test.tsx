@@ -7,16 +7,31 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { useSyncExternalStore } from "react";
 
 /** The three lists of Connections as pages inside the real Settings window. */
-const mock = rs.hoisted(() => ({ role: "admin", load: rs.fn() }));
+const mock = rs.hoisted(() => ({
+  role: "admin",
+  load: rs.fn(),
+  /** Whether Settings draws "Loading…" in the place of its page. */
+  held: false,
+  redraw: () => undefined as void,
+}));
 
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "default", system_role: mock.role } }),
 }));
 rs.mock("@/core/features", () => ({
   useDeveloperSurfacesVisible: () => false,
-  useWorkspacePresentation: () => ({ isLoading: false }),
+  useWorkspacePresentation: () => ({
+    isLoading: useSyncExternalStore(
+      (redraw) => {
+        mock.redraw = redraw;
+        return () => undefined;
+      },
+      () => mock.held,
+    ),
+  }),
   useAgentInstances: () => ({ known: true, enabled: false }),
 }));
 rs.mock("@/core/features/hooks", () => ({
@@ -145,6 +160,7 @@ beforeEach(() => {
       }) as unknown as MediaQueryList,
   );
   mock.role = "admin";
+  mock.held = false;
   serve();
   window.addEventListener("popstate", onSettingsPopState);
 });
@@ -218,6 +234,71 @@ it.each(NAMES)(
     expect(window.location.search).toBe("?settings=connections");
   },
 );
+
+/** Back from a list whose page Settings has not drawn yet. */
+async function backBeforeThePage() {
+  mock.held = true;
+  await load("?settings=connections&connections_page=company");
+  const leave = screen.getByRole("button", { name: "Back to Settings" });
+  leave.focus();
+  // Let the window see that the button, and the focus with it, is gone.
+  await act(async () => void fireEvent.click(leave));
+}
+const drawPage = () =>
+  act(async () => {
+    mock.held = false;
+    mock.redraw();
+  });
+
+it.each(["(width >= 768px)", "(width < 768px)"])(
+  "holds the focus of a Back before the page is there, at %s",
+  async (screenSize) => {
+    rs.mocked(window.matchMedia).mockImplementation(
+      (query) =>
+        ({
+          matches: query === screenSize,
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+        }) as unknown as MediaQueryList,
+    );
+    let answered!: () => void;
+    const view = answer([mail()]);
+    mock.load.mockReturnValue(
+      new Promise((resolve) => (answered = () => resolve(view))),
+    );
+    await backBeforeThePage();
+    const heading = await title("Connections");
+    expect(document.activeElement).toBe(heading);
+    await drawPage();
+    await screen.findByText("Loading...");
+    expect(document.activeElement).toBe(heading);
+    await act(async () => answered());
+    const opener = await row("Company connections");
+    expect(document.activeElement).toBe(opener);
+  },
+);
+
+it("leaves the focus where somebody moved it before the page is there", async () => {
+  await backBeforeThePage();
+  const close = screen.getByRole("button", { name: "Close" });
+  close.focus();
+  await drawPage();
+  await row("Company connections");
+  expect(document.activeElement).toBe(close);
+});
+
+it("forgets the list once another section is open", async () => {
+  await backBeforeThePage();
+  const go = (name: string) =>
+    act(async () => void fireEvent.click(screen.getByRole("button", { name })));
+  await go("Account");
+  await go("Connections");
+  const heading = await title("Connections");
+  heading.focus();
+  await drawPage();
+  await row("Company connections");
+  expect(document.activeElement).toBe(heading);
+});
 
 it.each<[string, string, string, Partial<Connections>?]>([
   ["somebody else", "?settings=connections&connections_page=company", "user"],
