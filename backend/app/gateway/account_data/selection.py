@@ -11,7 +11,7 @@ from graphlib import TopologicalSorter
 import sqlalchemy as sa
 
 import deerflow.persistence.models  # noqa: F401 -- fills Base.metadata
-from app.gateway.account_data.register import TABLES, Decision, Gone, Table, Whose
+from app.gateway.account_data.register import ALL_OTHERS, TABLES, Decision, Gone, Table, Whose
 from deerflow.agent_instances.conversation_people import here
 from deerflow.agent_instances.ownership import person_key
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
@@ -141,7 +141,7 @@ def rows(table: Table, gone: Gone, *, of_chats: bool = False) -> sa.ColumnElemen
 def order() -> list[Table]:
     """The tables that change, each after all that is found by it or points at it."""
     acting = {name: table for name, table in _ENTRIES.items() if table.found}
-    first: dict[str, set[str]] = {name: set(table.after) for name, table in acting.items()}
+    first: dict[str, set[str]] = {name: set(acting) - {name} if table.after == ALL_OTHERS else set(table.after) for name, table in acting.items()}
     for name, table in acting.items():
         leads = {whose.partition(".")[0] for whose in table.found.values() if not isinstance(whose, Whose)}
         if Whose.CHAT in table.found.values():
