@@ -15,7 +15,7 @@ generation, touches a Home or stops a reply.
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, func, or_, select, text
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import aliased
 
 from deerflow.agent_instances import agent_access
@@ -55,6 +55,11 @@ class OwnersLost:
     operations_abandoned: int = 0
 
 
+def person_key(user_id):
+    """The statement that takes one person's key on PostgreSQL."""
+    return select(func.pg_advisory_xact_lock(func.hashtext("agent-personal:" + user_id)))
+
+
 async def hold_people(session, user_ids) -> None:
     """Take each person's key until the transaction ends: no sharing, creation or owner change of theirs commits meanwhile.
 
@@ -63,7 +68,7 @@ async def hold_people(session, user_ids) -> None:
     """
     if session.get_bind().dialect.name == "postgresql":
         for user_id in sorted(user_id for user_id in set(user_ids) if InstanceDirectory.is_person_id(user_id)):
-            await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": "agent-personal:" + user_id})
+            await session.execute(person_key(user_id))
 
 
 async def lock_synth(session, instance_id):

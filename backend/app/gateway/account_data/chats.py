@@ -1,0 +1,441 @@
+"""Deletes one conversation completely, everywhere it left something.
+
+This is for the deletion of an account, which cannot be undone. The button "Delete
+chat" does not come here: it does what it can and only logs what it could not.
+
+A conversation goes only while nobody else is in it. That is decided under the
+conversation's reservation and the locks everybody takes who adds a person, and asked
+again before each step. In doubt it stays, and nothing of it is touched.
+
+What proves that a conversation is not finished goes last: the row of an ordinary
+chat, and that the person was in a synth's conversation. A synth's conversation loses
+its own row first, in the transaction that decides, because without that row nobody can
+be added any more. So the same call finishes what an earlier one could not.
+
+Not done here: what belongs to the person and only names the conversation (schedules,
+where a chat app writes to, notifications), and pictures kept by content
+(``blob_storage``, off by default), because no list says which conversations share one.
+Browsers and tool sessions are closed in this process; another one ends its own.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from pathlib import Path
+from types import SimpleNamespace
+
+import sqlalchemy as sa
+
+from app.gateway.account_data.register import Decision, Gone, Whose
+from app.gateway.account_data.selection import _in_it, allowed, chat_statements, left_in, order
+from deerflow.config.paths import get_paths
+from deerflow.features.resources import StorageFeatureLinkRow
+from deerflow.mcp.tasks.models import TERMINAL_TASK_STATUSES, TaskStatus
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
+from deerflow.persistence.engine import get_session_factory
+from deerflow.persistence.mcp_tasks.model import McpTaskRow
+from deerflow.persistence.run.model import RunRow
+from deerflow.persistence.spaces.files import SpaceBackingRow
+from deerflow.persistence.spaces.model import SpaceRow
+from deerflow.persistence.subagent_batches.model import SubagentBatchItemRow, SubagentBatchRow
+from deerflow.persistence.subagent_batches.sql import BATCH_ACTIVE_STATUSES
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.runtime import ConflictError, ThreadOperationKind
+from deerflow.runtime.checkpointer.seed import delete_thread_checkpoints
+from deerflow.runtime.goal import goal_thread_lock
+from deerflow.utils.file_io import await_drained, run_file_io
+from deerflow.utils.thread_id import validate_thread_id
+
+logger = logging.getLogger(__name__)
+
+# In this order: a schedule that ends writes a line only while the conversation's row exists, and holds that row meanwhile.
+_LATE_LINES, _ROW, _WAS_IN_IT = "scheduled_task_events", "threads_meta", "agent_conversation_participants"
+
+# Nothing in the product hands a conversation on while it is reserved. If it ever happens, what is left stays, and that is told.
+_TAKEN = {"the decision": RuntimeError("The conversation is no longer only this person's")}
+
+
+# The most a job's ``lease_seconds`` may be, and a minute for a worker that can no longer renew it.
+_LONGEST_LEASE = timedelta(seconds=3600 + 60)
+
+
+class Outcome(StrEnum):
+    GONE = "nothing is left of it"
+    KEPT = "somebody else is in it, or it is not this person's: nothing was touched"
+    LATER = "something still works in it: nothing was touched, end that and ask again"
+
+
+class ChatRemains(Exception):
+    """Something could not be removed. ``failures`` has every step that failed; the same call tries them again."""
+
+    def __init__(self, failures: dict[str, Exception]):
+        super().__init__("Not everything of the conversation could be removed: " + ", ".join(failures))
+        self.failures = failures
+
+
+async def delete_chat(app, account_id: str, thread_id: str) -> Outcome:
+    """Delete this conversation if nobody but this account is in it. Safe to repeat, also after a failure at any step.
+
+    Raises ``ChatRemains`` when a step failed. Any other exception also means that it
+    is not gone, for example when the database cannot be asked whether it still may.
+    """
+    from app.gateway.deps import get_run_manager
+
+    runs = get_run_manager(SimpleNamespace(app=app))
+    try:
+        async with goal_thread_lock(thread_id), runs.reserve_thread_operation(thread_id, kind=ThreadOperationKind.delete, user_id=None) as reservation:
+            return await await_drained(_delete(app, account_id, thread_id, reservation.run_id))
+    except ConflictError:
+        return Outcome.LATER
+
+
+@dataclass
+class _Chat:
+    """A conversation that was decided to go."""
+
+    app: SimpleNamespace
+    sf: object
+    gone: Gone
+    thread_id: str
+    # Whose folders it can have files in: the person's, and those of whoever began it.
+    owners: set[str]
+    synth: bool
+    reservation: str
+
+    async def still_goes(self) -> bool:
+        async with self.sf() as session:
+            return (await session.execute(allowed(Whose.CHAT, self.gone))).first() is not None
+
+    async def unfinished(self) -> bool:
+        """Whether a row that goes last is still there. Its statement asks for itself and deletes nothing it may not."""
+        person = AgentConversationParticipantRow
+        async with self.sf() as session:
+            mark = await session.scalar(sa.select(person.user_id).where(person.thread_id == self.thread_id, person.user_id == self.gone.account_id, person.left_at.is_(None)))
+            return mark is not None or await session.get(ThreadMetaRow, self.thread_id) is not None
+
+
+async def _delete(app, account_id: str, thread_id: str, reservation: str) -> Outcome:
+    sf = get_session_factory()
+    if sf is None:
+        raise RuntimeError("A conversation can be deleted completely only where the database keeps it")
+    chat = await _decide(app, sf, account_id, thread_id, reservation)
+    if isinstance(chat, Outcome):
+        return chat
+    failures: dict[str, Exception] = {}
+
+    async def attempt(name, step, *args):
+        try:
+            await step(*args)
+        except Exception as error:
+            logger.warning("A conversation could not be deleted completely yet: %s (%s)", name, type(error).__name__)
+            failures[name] = error
+
+    for name, step in _OUTSIDE.items():
+        if not await chat.still_goes():
+            raise ChatRemains(failures | _TAKEN)
+        await attempt(name, step, chat)
+    async with sf() as session:
+        there = await (await session.connection()).run_sync(lambda connection: set(sa.inspect(connection).get_table_names()))
+    found_by, statements = {}, {}
+    for name, parents, statement in chat_statements(chat.gone):
+        if name in there:
+            found_by[name], statements[name] = parents, statement
+    last = {name: statements.pop(name) for name in (_ROW, _WAS_IN_IT)}
+    # The reservation is a row of the same table and ends by itself.
+    statements["runs"] = statements["runs"].where(sa.column("run_id") != reservation)
+    # What failed is found again only by these rows, so they wait with it.
+    waits = {table for step, table in _FOUND_BY.items() if step in failures}
+    for name, statement in statements.items():
+        if name not in waits:
+            await attempt(name, _execute, sf, statement)
+        if name in waits or name in failures:
+            waits |= found_by[name]
+    if not failures:
+        if not await chat.still_goes():
+            raise ChatRemains(dict(_TAKEN))
+        # What proves that it is not finished goes only after a look at every place.
+        failures |= await _left(app, sf, thread_id, reservation)
+    if not failures:
+        await attempt(_ROW, _execute, sf, sa.select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id == thread_id).with_for_update(), statements[_LATE_LINES], last[_ROW])
+    if not failures:
+        await attempt(_WAS_IN_IT, _execute, sf, last[_WAS_IN_IT])
+    if failures:
+        raise ChatRemains(failures)
+    if await chat.unfinished():
+        raise ChatRemains(dict(_TAKEN))
+    return Outcome.GONE
+
+
+async def _begin(session) -> None:
+    if session.get_bind().dialect.name == "sqlite":
+        await session.execute(sa.text("BEGIN IMMEDIATE"))
+
+
+async def _execute(sf, *statements) -> None:
+    async with sf() as session, session.begin():
+        await _begin(session)
+        for statement in statements:
+            await session.execute(statement)
+
+
+async def _decide(app, sf, account_id, thread_id, reservation) -> _Chat | Outcome:
+    """Whether it goes, under the locks that whoever adds a person takes: the conversation, then the synth."""
+    async with sf() as session, session.begin():
+        await _begin(session)
+        row = await session.get(ThreadMetaRow, thread_id, with_for_update=True)
+        bound = await session.get(AgentConversationRow, thread_id)
+        if bound is not None:
+            await session.get(AgentInstanceRow, bound.instance_id, with_for_update=True)
+        gone = Gone(account_id, thread_ids=(thread_id,), synth_ids=(bound.instance_id,) if bound is not None else ())
+        if (await session.execute(allowed(Whose.CHAT, gone))).first() is None:
+            others = _in_it(AgentConversationParticipantRow.user_id != account_id, AgentConversationParticipantRow.thread_id == thread_id)
+            if row is not None or (bound is not None and bound.kind == "assignment") or (await session.execute(others)).first() is not None:
+                return Outcome.KEPT
+            # Nothing says any more that it was this person's, so nothing is deleted, and it is called gone only if it is.
+            unknown = True
+        else:
+            unknown = False
+        if not unknown and await _works(session, thread_id):
+            return Outcome.LATER
+        # A repetition no longer has the row, so whoever began it or ever was in it is asked too.
+        been = await session.scalars(sa.select(AgentConversationParticipantRow.user_id).where(AgentConversationParticipantRow.thread_id == thread_id))
+        owners = {account_id, *been} | {owner for owner in (row and row.user_id, bound and bound.requester_id) if owner}
+        if row is not None and bound is not None:
+            await session.delete(row)
+    if unknown:
+        if left := await _left(app, sf, thread_id, reservation):
+            raise ChatRemains(left)
+        return Outcome.GONE
+    return _Chat(app, sf, gone, thread_id, owners, bound is not None, reservation)
+
+
+async def _works(session, thread_id) -> bool:
+    """A large job or a long task that has not ended. Replies are kept out by the reservation."""
+    now = datetime.now(UTC)
+    tasks = [status.value for status in TaskStatus if status not in TERMINAL_TASK_STATUSES]
+    item = sa.select(SubagentBatchItemRow.id).where(SubagentBatchItemRow.batch_id == SubagentBatchRow.id, _may_still_write(now))
+    jobs = sa.select(SubagentBatchRow.id).where(SubagentBatchRow.thread_id == thread_id, sa.or_(SubagentBatchRow.status.in_(BATCH_ACTIVE_STATUSES), item.exists()))
+    return await session.scalar(jobs.limit(1)) is not None or await session.scalar(sa.select(McpTaskRow.id).where(McpTaskRow.thread_id == thread_id, McpTaskRow.status.in_(tasks)).limit(1)) is not None
+
+
+def _may_still_write(now: datetime) -> sa.ColumnElement[bool]:
+    """Parts of a large job somebody may still work on.
+
+    Cancelling clears the lease at once and does not say when the worker has ended, so
+    such a part counts until the longest lease there can be has passed.
+    """
+    item = SubagentBatchItemRow
+    cancelled = sa.and_(item.status == "cancelled", item.started_at.is_not(None), item.cancel_requested_at > now - _LONGEST_LEASE)
+    return sa.or_(item.status.in_(("leased", "running")), cancelled)
+
+
+async def _left(app, sf, thread_id: str, reservation: str) -> dict[str, Exception]:
+    """The places that still hold something of the conversation, except the rows that go last. It deletes nothing."""
+    from app.channels import store as chat_apps
+    from deerflow.persistence.thread_meta.memory import THREADS_NS
+
+    left = set()
+    async with sf() as session:
+        there = await (await session.connection()).run_sync(lambda connection: set(sa.inspect(connection).get_table_names()))
+        for table in order():
+            looked = left_in(table, thread_id) if table.decision is Decision.GOES and table.name in there - {_ROW, _WAS_IN_IT} else None
+            if looked is not None:
+                if table.name == "runs":
+                    looked = looked.where(sa.column("run_id") != reservation)
+                if (await session.execute(looked)).first() is not None:
+                    left.add(table.name)
+    if (saver := getattr(app.state, "checkpointer", None)) is not None:
+        try:
+            async for _ in saver.alist({"configurable": {"thread_id": thread_id}}, limit=1):
+                left.add("checkpoints")
+        except Exception:
+            left.add("checkpoints")  # One that cannot be read is there too, and if nobody answers, it may be.
+    if (store := getattr(app.state, "store", None)) is not None and await store.aget(THREADS_NS, thread_id) is not None:
+        left.add("store")
+    if (events := getattr(app.state, "run_event_store", None)) is not None and await events.count_messages(thread_id):
+        left.add("history")
+
+    def on_disk():
+        base = get_paths().base_dir
+        folders = [base / "threads", *base.glob("users/*/threads"), *base.glob("chat-runtime/*")]
+        if _has_folders(thread_id) and any(os.path.lexists(folder / thread_id) for folder in folders):
+            left.add("files")
+        if _markers(thread_id):
+            left.add("waiting files")
+        if chat_apps.names_thread(thread_id, chat_apps.default_store_path()):
+            left.add("chat app files")
+
+    await run_file_io(on_disk)
+    return {name: RuntimeError("Something of the conversation is still there") for name in sorted(left)}
+
+
+# --- what is not a row, each safe to repeat -----------------------------------------------
+
+
+async def _follow_up_work(chat: _Chat) -> None:
+    if (jobs := getattr(chat.app.state, "subagent_batch_repo", None)) is not None:
+        await jobs.suppress_thread_continuations(chat.thread_id, teardown=True)
+
+
+async def _browser(chat: _Chat) -> None:
+    try:
+        from deerflow.community.browser_automation import get_browser_session_manager
+    except ImportError:
+        return  # Playwright is an optional dependency.
+    await get_browser_session_manager().close_session(chat.thread_id)
+
+
+async def _tool_sessions(chat: _Chat) -> None:
+    from deerflow.mcp.session_pool import get_session_pool
+
+    await get_session_pool().close_thread_scope(user_id=None, thread_id=chat.thread_id)
+
+
+async def _streams(chat: _Chat) -> None:
+    """Found by the runs, so before their rows."""
+    if (bridge := getattr(chat.app.state, "stream_bridge", None)) is None:
+        return
+    async with chat.sf() as session:
+        runs = (await session.scalars(sa.select(RunRow.run_id).where(RunRow.thread_id == chat.thread_id, RunRow.run_id != chat.reservation))).all()
+    for run_id in runs:
+        await bridge.cleanup(run_id)
+
+
+async def _waiting_files(chat: _Chat) -> None:
+    """Files of messages that were never sent. Some lie in the conversation's folder, so before that."""
+    from app.gateway import run_input_files
+
+    for marker, manifest in await run_file_io(_markers, chat.thread_id):
+        if (backing := manifest["backing"]) is not None:
+            async with chat.sf() as session:
+                emptied = sa.select(SpaceRow.id).where(SpaceRow.backing_handle == backing["handle"], SpaceRow.status == "deleted", SpaceRow.id.not_in(sa.select(SpaceBackingRow.space_id)))
+                if await session.scalar(emptied) is not None:
+                    # The Space was reclaimed with all that lay in it. Only the record is left.
+                    await run_file_io(marker.unlink, True)
+                    continue
+        await run_input_files.discard_input_files(chat.thread_id, manifest["user_id"], marker.stem, app=chat.app)
+
+
+def _markers(thread_id: str) -> list[tuple[Path, dict]]:
+    found = []
+    for marker in (get_paths().base_dir / "queued-inputs").glob("*.json"):
+        try:
+            text = marker.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            continue
+        # A broken record raises only if it names this conversation.
+        if thread_id in text and (manifest := json.loads(text))["thread_id"] == thread_id:
+            found.append((marker, manifest))
+    return found
+
+
+async def _space_files(chat: _Chat) -> None:
+    """An ordinary chat's files in the person's Space. A Space that is deleted is emptied as a whole, so there they go with it."""
+    if chat.synth or getattr(chat.app.state, "storage_spaces_enabled", False) is not True:
+        return
+    async with chat.sf() as session:
+        link = await session.get(StorageFeatureLinkRow, ("hm.user-space", "human:" + chat.gone.account_id))
+        space = await session.get(SpaceRow, link.space_id) if link is not None else None
+    if space is None or space.status == "deleted":
+        return
+    from app.gateway.chat_cleanup import conversation_cleanup_of
+    from deerflow.sandbox.lease import run_sync_lifecycle_operation
+    from deerflow.sandbox.sandbox_provider import get_sandbox_provider
+
+    cleanup = await conversation_cleanup_of(chat.app, chat.gone.account_id, chat.thread_id)
+    provider = await run_sync_lifecycle_operation(get_sandbox_provider)
+    async with provider.conversation_cleanup_scope(cleanup.paths, chat.thread_id, user_id=chat.gone.account_id):
+        await cleanup.remove_files()
+
+
+async def _synth_files(chat: _Chat) -> None:
+    """The conversation's folder in the synth's Home. A deleted synth's Home is emptied as a whole."""
+    if not chat.synth:
+        return
+    from deerflow.agent_instances.conversation_folders import remove_for_thread
+
+    async with chat.sf() as session:
+        synth = await session.get(AgentInstanceRow, chat.gone.synth_ids[0])
+    if synth is None or synth.status == "deleted" or synth.home_id is None:
+        return
+    agents = getattr(chat.app.state, "agent_instances", None)
+    if agents is None or not await remove_for_thread(agents, chat.thread_id, reserved_by_caller=True):
+        raise RuntimeError("The folder of a synth's conversation stays for now")
+
+
+def _has_folders(thread_id: str) -> bool:
+    try:
+        validate_thread_id(thread_id)
+    except ValueError:
+        return False
+    return True
+
+
+async def _files(chat: _Chat) -> None:
+    if not _has_folders(chat.thread_id):
+        return  # An id from before the rule for ids never had a folder.
+
+    def remove():
+        paths = get_paths()
+        for owner in sorted(chat.owners):
+            paths.delete_thread_dir(chat.thread_id, user_id=owner)
+            try:
+                shutil.rmtree(paths.base_dir / "chat-runtime" / owner / chat.thread_id)
+            except FileNotFoundError:
+                pass
+        paths.delete_thread_dir(chat.thread_id)
+
+    await run_file_io(remove)
+
+
+async def _chat_app_files(chat: _Chat) -> None:
+    from app.channels import store
+
+    await run_file_io(lambda: store.forget_thread(chat.thread_id, store.default_store_path()))
+
+
+async def _checkpoints(chat: _Chat) -> None:
+    if (saver := getattr(chat.app.state, "checkpointer", None)) is not None:
+        await delete_thread_checkpoints(saver, chat.thread_id)
+
+
+async def _store(chat: _Chat) -> None:
+    from deerflow.persistence.thread_meta.memory import THREADS_NS
+
+    if (store := getattr(chat.app.state, "store", None)) is not None:
+        await store.adelete(THREADS_NS, chat.thread_id)
+
+
+async def _history(chat: _Chat) -> None:
+    from app.gateway.routers.threads import _event_delete_owner_kwargs
+
+    if (events := getattr(chat.app.state, "run_event_store", None)) is not None:
+        await events.delete_by_thread(chat.thread_id, **_event_delete_owner_kwargs(events.delete_by_thread, None))
+
+
+async def _runs_in_memory(chat: _Chat) -> None:
+    await chat.app.state.run_manager.discard_thread_runs(chat.thread_id)
+
+
+_OUTSIDE = {
+    "follow-up work": _follow_up_work,
+    "browser": _browser,
+    "tool sessions": _tool_sessions,
+    "streams": _streams,
+    "waiting files": _waiting_files,
+    "files in the Space": _space_files,
+    "synth's files": _synth_files,
+    "files": _files,
+    "chat app files": _chat_app_files,
+    "checkpoints": _checkpoints,
+    "store": _store,
+    "history": _history,
+    "runs in memory": _runs_in_memory,
+}
+_FOUND_BY = {"streams": "runs", "follow-up work": "subagent_batches"}

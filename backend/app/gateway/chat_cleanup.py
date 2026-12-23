@@ -122,7 +122,11 @@ async def prepare_conversation_cleanup(request, thread_id):
     from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 
     current = await get_current_user_from_request(request)
-    owner = get_trusted_internal_owner_user_id(request) or str(current.id)
+    return await conversation_cleanup_of(app, get_trusted_internal_owner_user_id(request) or str(current.id), thread_id)
+
+
+async def conversation_cleanup_of(app, owner, thread_id):
+    """The same without a request, for a caller who has decided that this owner's conversation goes."""
     _validate_user_id(owner)
     _validate_thread_id(thread_id)
     actor = PrincipalRef("human", owner)

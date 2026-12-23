@@ -17,6 +17,7 @@ import pytest_asyncio
 from _storage_spaces_test_support import operation
 from fastapi import Request
 from sqlalchemy import event, select, text
+from sqlalchemy import inspect as inspect_database
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.util import await_only
 from test_account_lock import LOCKS, ORDER
@@ -26,6 +27,8 @@ from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
 
 from app.gateway import storage_spaces
+from app.gateway.account_data.register import Gone
+from app.gateway.account_data.selection import statements
 from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.models import User
@@ -35,6 +38,7 @@ from app.gateway.routers import agent_home
 from app.gateway.search_corpus import GatewaySearchCorpus
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.base import Base
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
 from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.model import SpaceRow
@@ -126,6 +130,19 @@ async def world(account_storage, monkeypatch):  # noqa: F811 (shared fixture)
         if (await repo.get_user_by_id(actor.subject_id)).disabled_at is not None:
             await repo.enable_identity(LOCAL_ACCOUNT_ISSUER, actor.subject_id, actor=OPERATOR)
 
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+        there = await connection.run_sync(lambda sync: set(inspect_database(sync).get_table_names()))
+    gone = Gone(actor.subject_id, thread_ids=tuple(chats.values()), synth_ids=(private.id, shared.id), space_ids=(private.home_id,))
+
+    async def delete_rows():
+        """What a deletion does to the account's rows; taken back, so that it can be met again."""
+        async with engine.connect() as connection:
+            for table, statement in statements(gone, "postgresql"):
+                if table in there:
+                    await connection.execute(statement)
+            await connection.rollback()
+
     event.listen(engine.sync_engine, "after_cursor_execute", _after)
     try:
         yield SimpleNamespace(
@@ -142,6 +159,7 @@ async def world(account_storage, monkeypatch):  # noqa: F811 (shared fixture)
                 "turn off": lambda: repo.disable_identity(LOCAL_ACCOUNT_ISSUER, actor.subject_id, actor=OPERATOR),
                 "turn on": lambda: repo.enable_identity(LOCAL_ACCOUNT_ISSUER, actor.subject_id, actor=OPERATOR),
                 "delete the account": lambda: command.run("release-seat", account_id=actor.subject_id),
+                "delete the account's rows": delete_rows,
             },
         )
     finally:
@@ -172,6 +190,9 @@ def _in_order(path):
         ("index a message", "rename the conversation"),
         ("admit a large job", "turn off"),
         ("admit a large job", "index a message"),
+        ("delete the account's rows", "turn off"),
+        ("delete the account's rows", "add a colleague"),
+        ("delete the account's rows", "admit a large job"),
     ],
 )
 @pytest.mark.parametrize("turned", [False, True], ids=["first", "second"])

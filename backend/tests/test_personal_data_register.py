@@ -470,7 +470,7 @@ def test_what_others_joined_in_the_meantime_stays(database):
         return mine, {row[0] for row in connection.execute(allowed(Whose.CHAT, GONE))}, lost
 
     mine, _now, lost = database.try_out(work)
-    assert mine == {"t-ann", "t-own", "t-last"}
+    assert mine == {"t-ann", "t-own", "t-last", "t-old"}
     assert [key for key in lost if key[0] not in THEIR_OWN_IN_ANY_CONVERSATION] == []
 
 
@@ -583,7 +583,7 @@ def test_only_what_nobody_else_uses_is_allowed(database):
         _company(connection)
         return {whose: {row[0] for row in connection.execute(allowed(whose, GONE))} for whose in (Whose.CHAT, Whose.SYNTH, Whose.SPACE)}
 
-    assert database.try_out(work) == {Whose.CHAT: {"t-ann", "t-own", "t-last"}, Whose.SYNTH: {"s-ann"}, Whose.SPACE: {"p-ann", "u-ann"}}
+    assert database.try_out(work) == {Whose.CHAT: {"t-ann", "t-own", "t-last", "t-old"}, Whose.SYNTH: {"s-ann"}, Whose.SPACE: {"p-ann", "u-ann"}}
 
 
 @pytest.mark.parametrize(("company_account", "released", "name"), [(False, None, None), (True, "ann@example.com", "Ann")])

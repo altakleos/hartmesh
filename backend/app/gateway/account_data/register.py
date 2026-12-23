@@ -1,7 +1,7 @@
 """Decides, for every table and every folder, what happens when an account is deleted.
 
-This is plain data. ``selection.py`` turns it into conditions and an order.
-Nothing deletes yet, and nothing calls either of them.
+This is plain data. ``selection.py`` turns it into conditions and an order, and
+``chats.py`` deletes one conversation by them. No product path calls that yet.
 
 A new table, a new column or a new folder fails
 ``tests/test_personal_data_register.py`` until it is decided here. To decide:

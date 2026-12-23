@@ -84,3 +84,8 @@ leaves the role. A route that acts for an administrator passes
 `installation_facts.administrator_existed` closes `/initialize` for good. Every
 write that stores or takes away the administrator role calls
 `note_administrator` first, before it locks any `users` row.
+
+`app/gateway/account_data/chats.py::delete_chat` removes one conversation completely
+for the deletion of an account; "Delete chat" does not use it. Something new that a
+conversation leaves outside the tables needs a step there, and a case in
+`tests/test_chat_goes_completely.py` where that step fails once.

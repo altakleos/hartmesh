@@ -916,7 +916,7 @@ class MCPSessionPool:
             inflight = [self._inflight.pop(k) for k in inflight_keys]
         await self._close_owners(entries, inflight)
 
-    async def close_thread_scope(self, *, user_id: str, thread_id: str) -> None:
+    async def close_thread_scope(self, *, user_id: str | None, thread_id: str) -> None:
         """Close every session scoped to one user/thread identity across ownership domains.
 
         Differs from :meth:`close_scope` in matching *all incarnations* of the
@@ -932,6 +932,7 @@ class MCPSessionPool:
         ``resolve_runtime_user_id(runtime)`` when minting the session scope.
         The Gateway delete route passes ``get_effective_user_id()`` and relies
         on both resolving to the same identity in its embedded runtime.
+        ``None`` closes them for everybody who used the thread.
 
         Sessions belonging to another user or thread are left untouched.
         """
