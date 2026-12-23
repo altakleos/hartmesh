@@ -3595,6 +3595,8 @@ export function createEnUS(product: string): Translations {
       title: "What administrators can do",
       cannot:
         "From their own account, administrators can't open your private synths, or chats and files you haven't shared.",
+      company:
+        "Whoever manages your company's accounts can reset yours and get in as you. That does not show here.",
       about:
         "An administrator can make you a new link, for example when you forget your password. Whoever uses it gets in as you. Links made for you in the last 90 days are listed here.",
       none: "No link was made for you in the last 90 days.",

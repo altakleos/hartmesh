@@ -243,12 +243,16 @@ describe("carrying out an act", () => {
       answers(cut, accounts([turnedOff()]));
       expect(await ends("delete")).toEqual(notDone);
     });
-    it("finds a way back in by the list, unless it was closed again", async () => {
+    it("finds a way back in by the act, whoever else has the address", async () => {
       answers({ person: account({ id: "new-blake" }) });
       expect(await ends("let_in")).toMatchObject({ kind: "done" });
       answers(cut, accounts([account({ id: "new-blake" })]));
       expect(await ends("let_in")).toMatchObject({ kind: "done" });
-      answers(cut, accounts([], { deleted: [deleted({ id: "new-blake" })] }));
+      const other = deleted({ id: "other-blake", email: BLAKE.email });
+      answers(cut, accounts([], { deleted: [other] }));
+      expect(await ends("let_in")).toMatchObject({ kind: "done" });
+      // The very one still stands there.
+      answers(cut, accounts([], { deleted: [deleted({ id: BLAKE.id })] }));
       expect(await ends("let_in")).toEqual(notDone);
     });
   });
@@ -319,5 +323,22 @@ it("refuses an answer that is no list of people", async () => {
     .spyOn(globalThis, "fetch")
     .mockImplementation(() => Promise.resolve(Response.json({ people: null })));
   await expect(readAccounts()).rejects.toThrow();
+  fetch.mockRestore();
+});
+
+it("takes somebody's own address for no name", async () => {
+  const same = { name: "Ana@Example.com", email: "ana@example.com" };
+  const fetch = rs
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(() =>
+      Promise.resolve(
+        Response.json(
+          accounts([account(same), account()], { deleted: [deleted(same)] }),
+        ),
+      ),
+    );
+  const { people, deleted: gone } = await readAccounts();
+  expect(people.map(({ name }) => name)).toEqual([null, "Blake Rivers"]);
+  expect(gone[0]!.name).toBeNull();
   fetch.mockRestore();
 });
