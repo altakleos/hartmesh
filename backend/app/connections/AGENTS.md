@@ -130,3 +130,15 @@ Report its problems under `searches` and include them in the pack verdict.
 the model states transaction. Keep the command independent of Gateway
 memory, include `web_search` even when the model merge fails and append
 search failures to `failing`. Candidate previews and model probes bypass it.
+
+## Sorted tools
+
+An entry of the service pack may sort its tools: `"actions": {"critical":
+["water_beds"], "ordinary": ["count_leaves"], "sorted": "2026-12-02"}`. All three
+are needed and no name may come twice; otherwise the service is not offered. Treat
+a tool that neither list names as critical. `display.choices` words the choice:
+`without` and `with`, each a `name` (40) and a `text` (160), and an optional `note`
+(300), as `{en, zh}` with `{service}` and `{product}`; one wrong word gives both
+sides the general ones. The reader is `deerflow/mcp/service_pack.py`, only while
+`synth_start.SYNTH_START_READY`; closed, `actions` is an unknown field. Nothing
+limits a tool by it yet (`test_service_actions.py`).
