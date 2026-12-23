@@ -67,6 +67,7 @@ _REFUSALS = {
     "not_found": (404, "There is no such account."),
     "not_allowed": (403, "This needs an administrator's own browser session."),
     "own_password_required": (403, "This account is an administrator's. Your own password is needed."),
+    "old_page": (409, "This page is from before an update. Reload it, then add the person again."),
     "not_an_address": (422, "This is not an email address."),
     "wrong_date": (422, "The date is more than a day away from the server's."),
     "not_understood": (422, "The request was not understood."),
@@ -93,6 +94,9 @@ class _OnceReady(APIRoute):
             try:
                 return await original(request)
             except RequestValidationError as wrong:
+                # The form of earlier versions sends no date, and shows the sentence it is given.
+                if self.path == ADDING and any(tuple(error["loc"]) == ("body", "today") and error["type"] == "missing" for error in wrong.errors()):
+                    raise _Refused("old_page") from None
                 # The usual answer repeats what was sent, and that can be a password.
                 address = any(tuple(error["loc"]) == ("body", "email") for error in wrong.errors())
                 raise _Refused("not_an_address" if address else "not_understood") from None

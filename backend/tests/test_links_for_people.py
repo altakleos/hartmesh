@@ -114,6 +114,10 @@ async def test_nobody_is_added_when_it_is_refused(page, casey):
         refused = await _add(casey, **body)
         assert _code(refused) == expected, refused.text
         assert refused.headers["cache-control"] == "no-store" and "Sam" not in refused.text and "at home" not in refused.text
+    # A page that was open during the update sends only the address, and shows the sentence of whatever refusal it gets.
+    old_page = await _post(casey, ADD, email="sam@example.com")
+    assert _code(old_page) == (409, "old_page") and "Reload" in old_page.json()["detail"]["message"]
+    assert await _everything(page) == before
     page.installation.users.seats_allowed = _seats(2)
     assert _code(await _add(casey)) == (409, "no_seats_left")
     page.installation.users.seats_allowed = seats
