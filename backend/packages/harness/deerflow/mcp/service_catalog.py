@@ -286,9 +286,27 @@ class ServiceCatalog:
     def catalogue_state(self) -> str:
         return self.report.state
 
-    def entry(self, service_id: str) -> ServiceEntry | None:
+    def with_origin(self, entry: ServiceEntry, origin: str) -> ServiceEntry | None:
+        """The entry as the ``own`` or the ``provider``'s app uses it, or None where that app is not there.
+
+        With the provider's app the sign-in service stands in the vendor's
+        place. It cancels nothing and knows the vendor's extra parameters.
+        """
+        if origin == "own":
+            return entry
+        app = self._clients.get(entry.client_key, ServiceClientDisplay()).shared
+        if not PROVIDER_APPS_READY or entry.client != "provided" or self.sign_in_address is None or app is None or not (app.verified or self.verification):
+            return None
+        address = f"{self.sign_in_address}/{entry.client_key}"
+        return entry.model_copy(
+            update={"authorization_endpoint": f"{address}/authorize", "token_endpoint": f"{address}/token", "issuer": self.sign_in_address, "revocation_endpoint": None, "authorize_params": {}, "resource": None},
+            deep=True,
+        )
+
+    def entry(self, service_id: str, origin: str = "own") -> ServiceEntry | None:
+        """A reader of a connection or a pending sign-in passes its ``client_origin``."""
         entry = self._offered.get(service_id)
-        return entry.model_copy(deep=True) if entry is not None else None
+        return self.with_origin(entry.model_copy(deep=True), origin) if entry is not None else None
 
     def entries(self) -> tuple[ServiceEntry, ...]:
         return tuple(entry.model_copy(deep=True) for entry in self._offered.values())

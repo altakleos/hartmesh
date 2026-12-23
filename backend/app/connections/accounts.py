@@ -13,7 +13,7 @@ from deerflow.agent_instances.connections import catalogue_binding
 from deerflow.config.extensions_config import ExtensionsConfig, atomic_write_extensions_config, extensions_config_file_lock, extensions_config_write_lock, read_raw_extensions_config, validate_raw_extensions_config
 from deerflow.mcp.service_catalog import ServiceEntry
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, destination_allowed, hosts_changed
-from deerflow.persistence.service_connections.model import ConnectionClientRow, ServiceConnectionRow
+from deerflow.persistence.service_connections.model import ServiceConnectionRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 from deerflow.utils.file_io import await_drained
 
@@ -64,22 +64,22 @@ class Cancellation:
 
 
 def cancellation_for(service, row, session):
-    entry = service.catalog.entry(row.service_id)
+    entry = service.catalog.entry(row.service_id, row.client_origin)
     if row.method != "sign-in" or service.reason == "no-secret" or not service.store.cipher or not entry or not entry.revocation_endpoint:
         return None
     if hosts_changed(row.issued_hosts, connection_hosts(entry)) or not destination_allowed(row.issued_hosts, entry.revocation_endpoint):
         return None
     client = Client(row.client_id)
     if entry.client == "provided":
-        registration = session.get(ConnectionClientRow, entry.client_key)
+        # Only read: the caller holds the connection already, and a client is locked before it.
+        registration = service.store.registration(session, entry.client_key, row.client_origin)
         if not registration or registration.client_id != client.client_id:
             return None
-        if hosts_changed(registration.issued_hosts, client_hosts(entry)) or not destination_allowed(registration.issued_hosts, entry.revocation_endpoint):
+        if hosts_changed(registration.hosts, client_hosts(entry)) or not destination_allowed(registration.hosts, entry.revocation_endpoint):
             return None
-        secret = service.store.open_client_secret(registration, session=session)
-        if secret is None:
+        if registration.secret is None:
             return None
-        client = Client(row.client_id, secret)
+        client = Client(row.client_id, registration.secret)
     tokens = service.store.open_connection_secrets(row, session=session)
     if tokens is None:
         return None

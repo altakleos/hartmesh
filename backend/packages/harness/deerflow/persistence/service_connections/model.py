@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, Double, ForeignKey, Index, String, Text, text
+from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, Double, ForeignKey, Index, String, Text, false, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from deerflow.persistence.base import Base
@@ -31,6 +31,24 @@ class ConnectionClientRow(Base):
     set_by: Mapped[str] = mapped_column(String(128))
     set_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     issued_hosts: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
+
+
+class ProviderAppRow(Base):
+    """What an administrator chose for a client the provider has an app for, and the sign-in service's last word."""
+
+    __tablename__ = "provider_apps"
+
+    app: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # ``own`` or ``provider``; empty means that nobody chose.
+    in_use: Mapped[str | None] = mapped_column(String(16))
+    in_use_by: Mapped[str | None] = mapped_column(String(128))
+    in_use_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    private_allowed: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    private_by: Mapped[str | None] = mapped_column(String(128))
+    private_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # ``open``, ``stopped`` or ``ended``, and when the service was asked; empty means that it never answered.
+    state: Mapped[str] = mapped_column(String(16), server_default="open")
+    state_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ServiceConnectionRow(Base):
@@ -67,6 +85,10 @@ class ServiceConnectionRow(Base):
     refresh_lease_owner: Mapped[str | None] = mapped_column(String(36))
     refresh_lease_until: Mapped[float | None] = mapped_column(Double)
     issued_hosts: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
+    # Whose app holds this access, also for its renewal: the company's ``own`` or the ``provider``'s.
+    client_origin: Mapped[str] = mapped_column(String(16), server_default="own")
+    # Judged at each sign-in with the provider's app; empty means never judged.
+    private_account: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class ServiceSignInRow(Base):
@@ -91,6 +113,9 @@ class ServiceSignInRow(Base):
     outcome_detail: Mapped[str | None] = mapped_column(String(200))
     outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     outcome_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    client_origin: Mapped[str] = mapped_column(String(16), server_default="own")
+    # The refused account's name, for the person who signed in; emptied when it is read.
+    outcome_account: Mapped[str | None] = mapped_column(String(200))
 
 
 class SynthConnectionGrantRow(Base):

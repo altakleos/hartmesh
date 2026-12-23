@@ -17,7 +17,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from deerflow.persistence.channel_leases.sql import db_now
-from deerflow.persistence.service_connections.model import ConnectionClientRow, ServiceConnectionRow, ServiceSignInRow
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
 
 _REFRESH_LEASE_SECONDS = 15
 
@@ -31,6 +31,49 @@ class ServiceConnectionRepository:
         if self.dialect not in ("sqlite", "postgresql"):
             raise ValueError(f"Unsupported service connection database dialect: {self.dialect}")
         self._insert = sqlite_insert if self.dialect == "sqlite" else pg_insert
+
+    def hold_client(self, client_key: str) -> None:
+        """Hold a client until the transaction ends, also one without a row.
+
+        The order is always the person, then the client, then the connection.
+        On SQLite the caller's write transaction already excludes every other.
+        """
+        if self.dialect == "postgresql":
+            self.session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": "connection-client:" + client_key})
+
+    def provider_app(self, app: str) -> ProviderAppRow | None:
+        return self.session.get(ProviderAppRow, app, populate_existing=True)
+
+    def _write_app(self, app: str, values: dict, *where) -> bool:
+        row = ProviderAppRow.__table__
+        write = self._insert(row).values(app=app, **values).on_conflict_do_update(index_elements=[row.c.app], set_=values, where=or_(*where))
+        return self.session.scalar(write.returning(row.c.app)) is not None
+
+    def choose_app(self, app: str, use: str, actor: str, now: datetime) -> bool:
+        """Record which app new sign-ins use. The same choice again keeps who made it first."""
+        self.hold_client(app)
+        row = ProviderAppRow.__table__
+        return self._write_app(app, dict(in_use=use, in_use_by=actor, in_use_at=now), row.c.in_use.is_(None), row.c.in_use != use)
+
+    def allow_private_accounts(self, app: str, allowed: bool, actor: str, now: datetime) -> bool:
+        """Record a change of the decision. Without a row nothing is allowed, so there is nothing to forbid."""
+        self.hold_client(app)
+        row = ProviderAppRow.__table__
+        values = dict(private_allowed=allowed, private_by=actor, private_at=now)
+        if allowed:
+            return self._write_app(app, values, row.c.private_allowed.is_(False))
+        forbid = update(row).where(row.c.app == app, row.c.private_allowed.is_(True)).values(**values)
+        return self.session.execute(forbid).rowcount == 1
+
+    def record_app_state(self, app: str, state: str, asked_at: datetime) -> bool:
+        """Keep the word of the sign-in service unless a later question was answered already.
+
+        A word that did not change is written too: its moment keeps the answer
+        to an earlier question from replacing it.
+        """
+        row = ProviderAppRow.__table__
+        asked_at = asked_at.astimezone(UTC)  # SQLite compares the text it stores.
+        return self._write_app(app, dict(state=state, state_at=asked_at), row.c.state_at.is_(None), row.c.state_at < asked_at)
 
     def save_connection(
         self,
@@ -47,8 +90,10 @@ class ServiceConnectionRepository:
         access_expires_at: float | None,
         wrap_for_id: Callable[[str], tuple[str, str | None]],
         issued_hosts: list[str] | None = None,
+        client_origin: str = "own",
+        private_account: bool | None = None,
     ) -> tuple[str, bool]:
-        """Save new access, returning (persistent id, reconnected).
+        """Save new access with the app it came from, returning (persistent id, reconnected).
 
         Only call wrap_for_id to seal locally held credentials. A racing first
         insert may have to call it again for the other writer's winning id.
@@ -73,6 +118,8 @@ class ServiceConnectionRepository:
             scopes_granted=scopes_granted,
             account_label=account_label,
             issued_hosts=issued_hosts,
+            client_origin=client_origin,
+            private_account=private_account,
             state="connected",
             state_reason=None,
             state_since=connected_at,
@@ -184,13 +231,16 @@ class ServiceConnectionRepository:
         consume = update(row).where(row.c.state_hash == state_hash, row.c.user_id == user_id, row.c.consumed_at.is_(None), row.c.expires_at > now).values(consumed_at=now)
         return self.session.execute(consume).rowcount == 1
 
-    def record_outcome(self, state_hash: str, user_id: str, *, outcome: str, detail: str | None, now: datetime) -> bool:
+    def record_outcome(self, state_hash: str, user_id: str, *, outcome: str, detail: str | None, now: datetime, account: str | None = None) -> bool:
         row = ServiceSignInRow.__table__
-        record = update(row).where(row.c.state_hash == state_hash, row.c.user_id == user_id, row.c.outcome.is_(None)).values(outcome=outcome, outcome_detail=detail, outcome_at=now)
+        record = update(row).where(row.c.state_hash == state_hash, row.c.user_id == user_id, row.c.outcome.is_(None)).values(outcome=outcome, outcome_detail=detail, outcome_at=now, outcome_account=account)
         return self.session.execute(record).rowcount == 1
 
     def take_outcome(self, user_id: str, now: datetime) -> dict[str, str | None] | None:
-        """Mark every unseen outcome seen atomically and return only the newest recent one."""
+        """Mark every unseen outcome seen atomically and return only the newest recent one.
+
+        An account's name is given with it once, and none is kept.
+        """
         row = ServiceSignInRow.__table__
         take = (
             update(row)
@@ -203,14 +253,20 @@ class ServiceConnectionRepository:
                 row.c.scope,
                 row.c.outcome,
                 row.c.outcome_detail,
+                row.c.outcome_account,
             )
         )
-        latest = max(self.session.execute(take), key=lambda item: (item.outcome_at, item.state_hash), default=None)
+        taken = self.session.execute(take).all()
+        latest = max(taken, key=lambda item: (item.outcome_at, item.state_hash), default=None)
         if latest is None:
             return None
+        # RETURNING gives the new values, so the names are emptied in a second write under the same row locks.
+        if named := [item.state_hash for item in taken if item.outcome_account is not None]:
+            self.session.execute(update(row).where(row.c.state_hash.in_(named)).values(outcome_account=None))
         observed = latest.outcome_at
         if observed.tzinfo is None:
             observed = observed.replace(tzinfo=UTC)
         if observed < now - timedelta(minutes=10):
             return None
-        return {"service_id": latest.service_id, "scope": latest.scope, "outcome": latest.outcome, "detail": latest.outcome_detail}
+        account = {} if latest.outcome_account is None else {"account": latest.outcome_account}
+        return {"service_id": latest.service_id, "scope": latest.scope, "outcome": latest.outcome, "detail": latest.outcome_detail, **account}

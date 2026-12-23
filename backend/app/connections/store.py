@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.connections.sign_in_service import SignInServiceSettings
 from app.gateway.provider_keys.cipher import ProviderKeyCipher, UnreadableProviderKey
 from deerflow.agent_instances.contract import Refusal
 from deerflow.mcp.service_catalog import ServiceCatalog
-from deerflow.mcp.service_host_binding import client_hosts, connection_hosts
+from deerflow.mcp.service_host_binding import address_hosts, client_hosts, connection_hosts
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 
@@ -29,6 +31,18 @@ def unavailable(cause: str) -> ConnectionRefusal:
     return ConnectionRefusal("sign-in-unavailable", "Connections cannot be made on this installation right now. Ask your provider.", operator_message=f"sign-in-unavailable: {cause}", cause=cause)
 
 
+@dataclass(frozen=True)
+class Registration:
+    """An app as this installation uses it. No secret where it has none or none can be read."""
+
+    client_id: str
+    secret: str | None = field(repr=False)
+    hosts: tuple[str, ...] | None
+    redirect_uri: str | None
+    source: str = "provided"
+    refused: bool = False
+
+
 class ConnectionStore:
     """The harness and the CLI use synchronous sessions on the application's configured database."""
 
@@ -36,6 +50,27 @@ class ConnectionStore:
         self.sessions = sessions
         self.cipher = cipher
         self.catalog = catalog
+        self.sign_in_settings = SignInServiceSettings()
+
+    def registration(self, session, client_key: str, origin: str, *, for_use: bool = False) -> Registration | None:
+        """The company's ``own`` app from its row, or the ``provider``'s from this installation's settings.
+
+        ``for_use`` locks the row and rotates its secret, so it needs a writer.
+        """
+        if origin != "own":
+            settings, hosts = self.sign_in_settings, address_hosts(self.catalog.sign_in_address)
+            if not settings.client_id or not settings.client_secret or not hosts:
+                return None
+            return Registration(settings.client_id, settings.client_secret, tuple(hosts), getattr(self, "return_address", None))
+        row = session.get(ConnectionClientRow, client_key, with_for_update=for_use)
+        if row is None:
+            return None
+        if for_use:
+            secret = self.open_client_secret(row, session=session)
+        else:
+            opened = self.inspect_client(row)
+            secret = opened.key if opened else None
+        return Registration(row.client_id, secret, tuple(row.issued_hosts) if row.issued_hosts is not None else None, row.redirect_uri, row.source, row.refused_at is not None)
 
     @contextmanager
     def transaction(self, *, write: bool = False):
@@ -119,15 +154,17 @@ class ConnectionStore:
         if self.sessions is None:
             return 0, 0
         connection_count = client_count = 0
-        provided = {}
+        entries = self.catalog.valid_entries()
+        provided = {entry.client_key: client_hosts(entry) for entry in entries if entry.client == "provided"}
         with self.transaction(write=True) as session:
-            for entry in self.catalog.valid_entries():
-                connection_count += session.execute(update(ServiceConnectionRow).where(ServiceConnectionRow.service_id == entry.id, ServiceConnectionRow.issued_hosts.is_(None)).values(issued_hosts=connection_hosts(entry))).rowcount
-                if entry.client == "provided":
-                    provided[entry.client_key] = client_hosts(entry)
+            # Clients before connections, as everywhere.
             for client_key, hosts in provided.items():
                 client_count += session.execute(
                     update(ConnectionClientRow).where(ConnectionClientRow.client_key == client_key, ConnectionClientRow.source == "provided", ConnectionClientRow.issued_hosts.is_(None)).values(issued_hosts=hosts)
+                ).rowcount
+            for entry in entries:
+                connection_count += session.execute(
+                    update(ServiceConnectionRow).where(ServiceConnectionRow.service_id == entry.id, ServiceConnectionRow.client_origin == "own", ServiceConnectionRow.issued_hosts.is_(None)).values(issued_hosts=connection_hosts(entry))
                 ).rowcount
         return connection_count, client_count
 

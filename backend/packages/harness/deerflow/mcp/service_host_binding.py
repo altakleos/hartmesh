@@ -29,6 +29,10 @@ def _hosts(*urls: str | None) -> list[str]:
     return sorted({host for url in urls if (host := _host(url)) is not None})
 
 
+def address_hosts(address: str | None) -> list[str]:
+    return _hosts(address)
+
+
 def connection_hosts(entry: ServiceEntry) -> list[str]:
     return _hosts(entry.mcp_url, entry.token_endpoint, entry.revocation_endpoint)
 

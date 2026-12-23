@@ -124,6 +124,7 @@ class ConnectionService:
         self.searches = load_searches(self.catalog.report.source, model_verification)
         self.store = store
         store.return_address = return_address
+        store.sign_in_settings = sign_in_settings
         if product_name:
             store.product_name = product_name
         self._owned_engine = owned_engine
@@ -203,10 +204,15 @@ class ConnectionService:
             return "off"
         return "being-set-up" if self._setup_state(self._valid[identifier], snap) in _BLOCKED_SETUP else "on"
 
-    def _state(self, row, snap):
+    def _entry_of(self, row):
+        """The service as the app of this connection uses it."""
         entry = self._offered.get(row.service_id)
+        return self.catalog.with_origin(entry, row.client_origin) if entry else None
+
+    def _state(self, row, snap):
+        entry = self._entry_of(row)
         unreadable = "unreadable" in snap.connection_keys.get(row.id, ())
-        if row.method == "sign-in" and entry and entry.client == "provided":
+        if row.method == "sign-in" and entry and entry.client == "provided" and row.client_origin == "own":
             client = snap.clients.get(entry.client_key)
             unreadable |= bool(client and client.client_id == row.client_id and snap.client_keys.get(entry.client_key) == "unreadable")
         reason, state = row.state_reason, row.state
@@ -259,7 +265,7 @@ class ConnectionService:
         state, reason = self._state(row, snap)
         if is_company and not administrator:
             return {"state": state} if state not in {"switched-off", "no-longer-offered"} else None
-        entry = self._offered.get(row.service_id)
+        entry = self._entry_of(row)
         return {
             "state": state,
             "state_reason": reason,
@@ -493,8 +499,16 @@ class ConnectionService:
         return entries
 
     def _affected(self, session, entries, client_id):
+        """How many connections were made with the company's own app of this ID."""
         return session.scalar(
-            select(func.count()).select_from(ServiceConnectionRow).where(ServiceConnectionRow.service_id.in_([entry.id for entry in entries]), ServiceConnectionRow.client_id == client_id, ServiceConnectionRow.method == "sign-in")
+            select(func.count())
+            .select_from(ServiceConnectionRow)
+            .where(
+                ServiceConnectionRow.service_id.in_([entry.id for entry in entries]),
+                ServiceConnectionRow.client_id == client_id,
+                ServiceConnectionRow.client_origin == "own",
+                ServiceConnectionRow.method == "sign-in",
+            )
         )
 
     def set_client(self, client_key, client_id, client_secret, actor, *, operator=False):
@@ -587,8 +601,9 @@ class ConnectionService:
     def _pack_moved(self, catalogue, snap):
         moved = []
         for entry in sorted(catalogue.valid_entries(), key=lambda item: item.id):
-            expected = connection_hosts(entry)
-            connections = sum(row.issued_hosts is not None and hosts_changed(row.issued_hosts, expected) for row in snap.by_service.get(entry.id, ()))
+            # A connection whose app this catalogue does not have is kept and has not moved.
+            made_with = {origin: connection_hosts(used) for origin in ("own", "provider") if (used := catalogue.with_origin(entry, origin)) is not None}
+            connections = sum(row.issued_hosts is not None and row.client_origin in made_with and hosts_changed(row.issued_hosts, made_with[row.client_origin]) for row in snap.by_service.get(entry.id, ()))
             saved = snap.clients.get(entry.client_key)
             client = bool(entry.client == "provided" and saved and saved.issued_hosts is not None and hosts_changed(saved.issued_hosts, client_hosts(entry)))
             if connections or client:

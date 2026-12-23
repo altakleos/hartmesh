@@ -46,6 +46,7 @@ class Access:
     live_lease: bool
     issued_hosts: tuple[str, ...]
     connected_at: datetime
+    client_origin: str
 
     def headers(self):
         if self.method == "key":
@@ -61,10 +62,8 @@ class Access:
 def _needs(store, db, definition, row, entry, reason=None):
     user = db.get(UserRow, row.owner_user_id) if row.owner_user_id else None
     administrator = holds_admin_role(db, user)
-    client = db.get(ConnectionClientRow, entry.client_key) if entry.client == "provided" and user else None
-    needs_setup = entry.client == "provided" and (
-        not client or client.refused_at is not None or store.inspect_client(client) is None or hosts_changed(client.issued_hosts, client_hosts(entry)) or getattr(store, "return_address", client.redirect_uri) != client.redirect_uri
-    )
+    client = store.registration(db, entry.client_key, row.client_origin) if entry.client == "provided" and user else None
+    needs_setup = entry.client == "provided" and (not client or client.refused or client.secret is None or hosts_changed(client.hosts, client_hosts(entry)) or getattr(store, "return_address", client.redirect_uri) != client.redirect_uri)
     return ConnectionNeedsReconnect(definition, reason or row.state_reason, administrator=administrator, setup_needed=needs_setup)
 
 
@@ -82,7 +81,7 @@ def _read(definition, tool, user_id, *, check=False):
             shared_synth = check_synth_grant(db, row, definition._synth_id, user_id if tool is not None else row.owner_user_id) == "shared"
         elif row.owner_user_id and tool is not None and user_id != row.owner_user_id:
             raise ServiceConnectionUnavailable("not-owner")
-        entry = store.catalog.entry(row.service_id)
+        entry = store.catalog.entry(row.service_id, row.client_origin)
         if entry is None or entry.mcp_url != definition.url or getattr(entry.kinds, row.scope) != row.method:
             raise ServiceConnectionUnavailable("no-longer-offered")
         switch = db.get(ConnectionServiceRow, row.service_id)
@@ -105,7 +104,7 @@ def _read(definition, tool, user_id, *, check=False):
             raise _needs(store, db, definition, row, entry)
         db.refresh(row)
         live_lease = bool(row.refresh_lease_owner and row.refresh_lease_until and row.refresh_lease_until >= db.scalar(select(db_now(db.get_bind().dialect.name))))
-        return Access(row.id, row.version, row.method, secrets[0], secrets[1], row.access_expires_at, entry, row.client_id, row.state, row.scope, live_lease, tuple(row.issued_hosts), row.connected_at)
+        return Access(row.id, row.version, row.method, secrets[0], secrets[1], row.access_expires_at, entry, row.client_id, row.state, row.scope, live_lease, tuple(row.issued_hosts), row.connected_at, row.client_origin)
 
 
 def _repository(store, operation, *args, **kwargs):
@@ -116,7 +115,11 @@ def _repository(store, operation, *args, **kwargs):
 def _reject(store, access, reason, lease=None, *, refused_client=False):
     """Reconnect/delete invalidates both the version and the token-holder's authority."""
     now = datetime.now(UTC)
+    refused_client = refused_client and access.client_origin == "own"
     with store.transaction(write=True) as db:
+        if refused_client:
+            # The client before the connection, as a finishing sign-in locks them.
+            db.get(ConnectionClientRow, access.entry.client_key, with_for_update=True)
         row = ServiceConnectionRow.__table__
         predicate = (row.c.id == access.id, row.c.version == access.version)
         if lease:
@@ -137,15 +140,19 @@ def _refresh_form(store, access):
         form["resource"] = access.entry.resource
     if access.entry.token_endpoint_auth_method == "client_secret_post":
         with store.transaction(write=True) as db:
-            client = db.get(ConnectionClientRow, access.entry.client_key, with_for_update=True)
-            if client is None or client.client_id != access.client_id:
+            client = store.registration(db, access.entry.client_key, access.client_origin, for_use=True)
+            if access.client_origin != "own":
+                # The settings hold now. Without them the connection is kept: signing in again would not help.
+                if client is None:
+                    raise ServiceConnectionUnavailable("unreachable")
+                form["client_id"] = client.client_id
+            elif client is None or client.client_id != access.client_id:
                 return None
-            if hosts_changed(client.issued_hosts, client_hosts(access.entry)) or not destination_allowed(client.issued_hosts, access.entry.token_endpoint):
+            if hosts_changed(client.hosts, client_hosts(access.entry)) or not destination_allowed(client.hosts, access.entry.token_endpoint):
                 raise ServiceConnectionUnavailable("service-moved")
-            secret = store.open_client_secret(client, session=db)
-            if secret is None:
+            if client.secret is None:
                 raise ServiceConnectionUnavailable("unreachable")
-            form["client_secret"] = secret
+            form["client_secret"] = client.secret
     return form
 
 
