@@ -3248,8 +3248,8 @@ backend working directory; it does not synchronize or install packages.
 | `accounts list` | Account identities, disablement and release facts. |
 | `accounts disable --email ADDRESS` | Turn off access while retaining the seat and files. The person's shared synths lose their owner at once; their private synths wait for them (§ "Seats, and the account of a person who has left"). |
 | `accounts enable --email ADDRESS` | Turn access on again; the person owns again each shared synth still without an owner because their account was off. |
-| `accounts release-seat --email ADDRESS` | Release an existing disabled account; preserve account/history rows and mark its User Space deleted. Delete the person's private synths, and leave their shared synths without an owner for good. |
-| `accounts release-seat --id ACCOUNT_UUID` | Retry unfinished cleanup after email release using the stable ID. |
+| `accounts release-seat --email ADDRESS` | **Delete a turned-off account for good**, with the person's conversations, files, memory, projects, scheduled tasks, connections and private synths. It asks nothing before it begins and cannot be undone. Shared synths stay, without an owner. What stays is listed in § "Seats, and the account of a person who has left". |
+| `accounts release-seat --id ACCOUNT_UUID` | The same by the stable ID, and the way to try again. **On an account that an earlier version released, it deletes what that version kept.** |
 
 Each invocation emits the account tool's own JSON document. `release-seat`
 refuses an enabled account with `error: not_disabled` and exit 1. Exit 2 with
@@ -3860,14 +3860,32 @@ Each eligible account receives its User Space and company READ/EXPORT grant
 after account commit; assignment failure preserves the account and is retried
 by maintenance.
 
-Turning an account off keeps its seat and Space. Releasing it is permanent:
-confirm the administrator's intent and retain needed files or a platform snapshot
-first. Capture the stable ID from `accounts list`, then run:
+**`accounts release-seat` deletes the account and everything that is only this
+person's, for good.** It does not ask first and does not show beforehand what it
+will delete. Earlier versions kept the person's conversations and history; this
+one does not. The same holds when you repeat it for an account that an earlier
+version released: what was kept then is deleted now. Nothing is deleted for such
+an account by the upgrade itself, only when somebody asks for it.
+
+These stay:
+
+- conversations somebody else is in, with what the person wrote there and the
+  files, also while that colleague is turned off;
+- shared synths, without an owner, and Shared publications;
+- the account's ID, how it signed in, and the record of who turned it off or
+  deleted it. An account of the company's sign-in also keeps its name and address,
+  so that a returning sign-in is refused. One with a password keeps neither;
+- company connections the person created;
+- files that do not say whose they are (`wechat`, `acp-workspace`), and backups.
+
+Turning an account off keeps its seat, its Space and everything else. Before you
+release it, confirm the administrator's intent and export or back up what the
+company needs. Capture the stable ID from `accounts list`, then run:
 
 ```bash
 accounts disable --id ACCOUNT_UUID
 accounts release-seat --id ACCOUNT_UUID
-# Retry unfinished cleanup by the same ID, never by the released email:
+# Try again by the same ID, never by the released email:
 accounts release-seat --id ACCOUNT_UUID
 ```
 
@@ -3884,6 +3902,22 @@ Once an administrator has assigned another owner, the person stays on the list
 of people the synth is shared with, and keeps their conversations with it. No
 conversation is deleted when an account is turned off.
 
+The seat is free at once, and the Gateway deletes the rest while it runs: about
+half a second for each conversation, so more than half an hour for 5,000. While
+something is left, `accounts list` shows it under `removing` with how much and why;
+the account is completely deleted only when `removing` is `null`. These reasons
+do not end by themselves:
+
+- *kept by content*: pictures and long answers in `blob_storage` say of nobody
+  whose they are. While that store holds anything, no deletion is called finished,
+  also for somebody who has nothing in it, because nothing can tell.
+- *how far it read each conversation*: the same for the files of the memory service
+  OpenViking in `openviking/`, also after you changed to another memory service.
+  Once no Gateway uses OpenViking any more, you can remove that folder.
+- *the memory service can't delete*: remove the person's memory there yourself.
+- *nobody is recorded to have begun*: a conversation from before accounts has files
+  in this person's folder. Decide whose it is.
+
 The release transaction records `released_at`, releases the address and marks
 the exact User Space deleted. It deletes the person's private synths with their
 files and memory, and a shared synth of theirs that is still being set up, and
@@ -3894,8 +3928,7 @@ Every conversation in which the person was the last one remaining is deleted
 with its files within a minute, once the Gateway runs, and the document counts
 these under `conversations.to_delete`; a conversation in which someone else
 remains stays with them. Sessions and running-work cleanup follow commit; a
-released account cannot be enabled again. Its account/history rows and Shared
-publications remain. Maintenance attempts to remove positively owned chat
+released account cannot be enabled again. Maintenance attempts to remove positively owned chat
 sandboxes before emptying the Space and freeing its binding for another account.
 Unverified or uncontained storage stays reserved. The bundle gate proves reclamation
 after two allowlist chats, rechecks both complete resource sets before disablement
@@ -3911,9 +3944,9 @@ in.
 
 #### What a complete deletion of conversations cannot see
 
-Deleting all of a person's conversations completely is what the deletion of an
-account needs. It has no command yet, and **Delete chat** does not use it. An
-upgrade can leave two things behind that it cannot settle by itself:
+`accounts release-seat` deletes a person's conversations completely; **Delete
+chat** does less and only logs what it could not remove. An upgrade can leave two
+things behind that a complete deletion cannot settle by itself:
 
 - **An earlier content store.** Pictures and long answers in `blob_storage` are
   shared between conversations, so nothing is deleted where that store is or was

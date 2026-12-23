@@ -138,7 +138,7 @@ Its transaction frees the seat and leaves an `account_work` row of the kind
 finds nothing: a step answers with what it found, never "done" from a missing row.
 In doubt something stays and `accounts list` says why. A new table or folder is
 decided in `register.py`; `tests/test_account_goes_completely.py` looks for it, and
-its `OPEN` cases are what a deletion does not reach yet.
+its `OPEN` cases say of nobody whose they are and keep the work open.
 
 Whoever had a company account that was deleted is refused at the sign-in until
 `app/gateway/account_data/let_in.py` makes them another. The deleted row then has

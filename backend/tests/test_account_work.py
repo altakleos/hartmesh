@@ -534,6 +534,37 @@ async def test_a_server_that_starts_writes_the_record_a_release_before_did_not_k
     assert (await pat.value("scheduled_tasks", late), [target for _, target, _ in await pat.users.list_holds(ISSUER, SUBJECT)]) == ("paused", [late])
 
 
+async def test_a_server_that_starts_removes_nothing_of_an_account_a_release_before_let_go(pat, installation):
+    """That one kept what the person had. Only somebody who asks for the deletion ends that."""
+    await pat.off()
+    await installation.write("DELETE FROM account_work")
+    await installation.write("DELETE FROM account_acts")
+    await installation.write("UPDATE users SET released_at = created_at WHERE id = :owner", owner=pat.id)
+    asked = []
+
+    class Removal:
+        async def look(self, mine, still):
+            asked.append(mine.account_id)
+            return []
+
+    server = account_work.AccountWork(pat.reach, removal=Removal())
+    await server.start()
+    try:
+        for _ in range(3):
+            server.wake()
+            await asyncio.sleep(0.2)
+        await server.repair()
+        await server.look()
+        assert asked == [] and await pat.row() is None
+        async with installation.sf() as session, session.begin():
+            await account_work.begin(session, [pat.id], account_work.DELETING)
+        await installation.write("UPDATE account_work SET asked_at = 1, lease_expires_at = 0")
+        await server.look()
+        assert asked == [pat.id]
+    finally:
+        await server.stop()
+
+
 async def test_the_loop_begins_by_itself_and_stops_when_the_gateway_does(pat):
     run = await pat.run()
     server = pat.server()

@@ -127,6 +127,7 @@ class Mem0Manager(MemoryManager):
 
     _config: Mem0Config = PrivateAttr()
     _client: Any = PrivateAttr(default=None)  # Mem0Client; tests inject a fake
+    _may_write: Any = PrivateAttr(default=None)  # The host's ``(user_id) -> bool``: False once the account was deleted.
 
     def model_post_init(self, __context: Any) -> None:
         self._config = Mem0Config.from_backend_config(self.backend_config)
@@ -146,6 +147,7 @@ class Mem0Manager(MemoryManager):
     ) -> Mem0Manager:
         """Build the manager; ``fail_fast`` startup policy auth-checks via ping."""
         mgr = cls(backend_config=backend_config, mode=mode)
+        mgr._may_write = host_hooks.get("may_write")
         if mgr._config.startup_policy == "fail_fast":
             mgr._client.ping()
         return mgr
@@ -202,7 +204,7 @@ class Mem0Manager(MemoryManager):
         kept = filter_messages_for_memory(messages)
         payload = [{"role": _ROLE_MAP[getattr(m, "type", "")], "content": extract_message_text(m).strip()} for m in kept if getattr(m, "type", "") in _ROLE_MAP]
         payload = [p for p in payload if p["content"]]
-        if not payload:
+        if not payload or (self._may_write is not None and not self._may_write(user_id)):
             return
         self._write_or_drop(
             lambda: self._client.add_memories(

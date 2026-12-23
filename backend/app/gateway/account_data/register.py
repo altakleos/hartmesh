@@ -69,6 +69,8 @@ class Gone:
     thread_ids: Collection[str] = ()
     synth_ids: Collection[str] = ()
     space_ids: Collection[str] = ()
+    # Of ``thread_ids``: those that have no row of their own any more, but were found by something of the person's.
+    rowless: Collection[str] = ()
     # Seconds since 1970: what runs out later than this is still in use.
     now: float = field(default_factory=time.time)
 

@@ -22,20 +22,19 @@ from pathlib import Path
 
 import sqlalchemy as sa
 
-from app.gateway.account_data.chats import ChatRemains, Outcome, _works, delete_chat
+from app.gateway.account_data.chats import ChatRemains, Outcome, _contents_are_shared, delete_chat, delete_rowless_chat
+from app.gateway.account_data.delete import _remove_connections, cancel_and_forget
 from app.gateway.account_data.register import Gone, Whose
-from app.gateway.account_data.selection import allowed, chat_statements, leads_to_chats, left, statements, with_what_hangs_on
+from app.gateway.account_data.selection import _in_it, allowed, leads_to_chats, leads_to_rowless_chats, left, names_of_chats, statements, with_what_hangs_on
 from app.gateway.auth.account_work import BECAUSE, Claim, Open
 from app.gateway.auth.credential_file import _CREDENTIAL_FILENAME
-from deerflow.agents.memory.manager import get_memory_manager
+from deerflow.agents.memory.manager import get_memory_manager, resolve_deermem_storage_path
+from deerflow.config.memory_config import get_memory_config
 from deerflow.config.paths import get_paths
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
-from deerflow.persistence.mcp_tasks.model import McpTaskRow
-from deerflow.persistence.models.run_event import RunEventRow
-from deerflow.persistence.run.model import RunRow
+from deerflow.persistence.service_connections.model import ServiceConnectionRow
 from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.model import SpaceRow
-from deerflow.persistence.subagent_batches.model import SubagentBatchRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.access import AccountWorkRow
@@ -47,6 +46,12 @@ logger = logging.getLogger(__name__)
 
 # Why a conversation that waits does so when none of its places failed.
 _STILL_WORKS = "work in it that may not have ended"
+_NOBODYS = "files of this person's in a conversation nobody is recorded to have begun"
+_BY_CONTENT = "pictures and long answers are kept by content, and nothing says whose they are"
+_PROGRESS = "a memory service keeps how far it read each conversation, and nothing says whose that was"
+# How long whoever deletes an account has for asking the services themselves.
+ASKED_FIRST_SECONDS = 30.0
+STEPS = ("connections", "chat_apps", "chats", "memory", "files", "contents", "space", "rows")
 # How many conversations one statement names.
 AT_ONCE = 500
 # A lease that still runs is work that has not stopped, so the last look waits for it.
@@ -59,15 +64,18 @@ class Removal:
         # Said to be gone in this process: not asked again unless the last look finds something.
         self._gone: dict[str, set[str]] = {}
         self._forgotten: set[str] = set()
+        # Without a row of their own and not finished at this look: what names them has to stay.
+        self._unfinished: dict[str, set[str]] = {}
 
     async def look(self, mine: Claim, still: Callable[[str], Awaitable[bool]]) -> list[Open] | None:
         """Remove what there is; what was found or could not be removed. None: the work is no longer ours."""
         account_id, found = mine.account_id, []
+        self._unfinished[account_id] = set()
         async with self._sf() as session:
             account = await session.get(UserRow, account_id)
         if account is None or account.released_at is None:
             raise RuntimeError("Only what is left of a deleted account is removed")
-        for word, step in (("chat_apps", self._chat_apps), ("chats", self._chats), ("memory", self._memory), ("files", self._files), ("space", self._space), ("rows", self._rows)):
+        for word in STEPS:
             if not await still(word):
                 return None
             try:
@@ -76,7 +84,7 @@ class Removal:
                 elif word == "rows":
                     number = await self._rows(mine, {item.word for item in found})
                 else:
-                    number = await step(mine)
+                    number = await getattr(self, f"_{word}")(mine)
             except Exception as error:  # noqa: BLE001 - one step that fails must not hold back the others
                 logger.warning("What is left of account %s is not removed yet: %s (%s)", account_id, word, type(error).__name__)
                 number = 1
@@ -89,6 +97,7 @@ class Removal:
             self._gone.pop(account_id, None)
         if not found:
             self._forgotten.discard(account_id)
+            self._unfinished.pop(account_id, None)
         return found
 
     # --- what the person has ------------------------------------------------------------
@@ -101,14 +110,14 @@ class Removal:
                 sa.select(ThreadMetaRow.thread_id).where(ThreadMetaRow.user_id == account_id),
                 sa.select(person.thread_id).where(person.user_id == account_id, person.left_at.is_(None)),
                 sa.select(bound.thread_id).where(bound.instance_id.in_(_private_synths(account_id))),
-                *(sa.select(row.thread_id).where(row.user_id == account_id).distinct() for row in (RunRow, RunEventRow, McpTaskRow, SubagentBatchRow)),
+                *(query for _name, query in names_of_chats(await self._whole(account_id))),
             ]
             named = {str(thread_id) for query in queries for thread_id in await session.scalars(query) if thread_id}
         named |= {thread_id for _path, ids in await run_file_io(_chat_folders, account_id) for thread_id in ids}
         return sorted(named)
 
     async def _theirs(self, account_id: str) -> dict[str, bool]:
-        """Those that may go, and those whose own row is missing: only looking tells what is left of one. True for one that nothing but the person's own rows still names."""
+        """Those that may go, and those whose own row is missing while nobody else is in them: only looking tells what is left of one. True for one that nothing but the person's own rows still names."""
         named, theirs = await self._named(account_id), {}
         async with self._sf() as session:
             synths = tuple(await session.scalars(_private_synths(account_id)))
@@ -116,6 +125,7 @@ class Removal:
                 some = named[start : start + AT_ONCE]
                 may_go = set(await session.scalars(allowed(Whose.CHAT, Gone(account_id, thread_ids=some, synth_ids=synths))))
                 there = set(await session.scalars(sa.select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id.in_(some))))
+                there |= set(await session.scalars(_in_it(AgentConversationParticipantRow.user_id != account_id, AgentConversationParticipantRow.thread_id.in_(some))))
                 theirs |= {thread_id: thread_id not in may_go for thread_id in some if thread_id in may_go or thread_id not in there}
         return theirs
 
@@ -127,6 +137,18 @@ class Removal:
         return Gone(account_id, thread_ids=thread_ids, synth_ids=synths, space_ids=spaces)
 
     # --- the steps ----------------------------------------------------------------------
+
+    async def _connections(self, mine: Claim) -> int:
+        """Access a service was not asked to cancel yet. Whoever deletes the account asks first; this goes on when that process ended."""
+        own = sa.and_(ServiceConnectionRow.owner_user_id == mine.account_id, ServiceConnectionRow.scope == "personal")
+        async with self._sf() as session:
+            waiting = await session.scalar(sa.select(sa.func.count()).select_from(ServiceConnectionRow).where(own))
+        if not waiting or time.time() < mine.asked_at + ASKED_FIRST_SECONDS:
+            return waiting
+        async with self._sf() as session, session.begin():
+            _removed, cancellations = await session.run_sync(_remove_connections, mine.account_id, getattr(self._app.state, "connection_service", None))
+        await cancel_and_forget(self._sf, mine.account_id, cancellations)
+        return waiting
 
     async def _chat_apps(self, mine: Claim) -> int:
         """The bots stop when their links are gone; what else a chat app has are rows."""
@@ -144,7 +166,9 @@ class Removal:
 
     async def _chats(self, mine: Claim, still) -> dict[str, int] | None:
         """How many conversations wait, and how many of them for each reason."""
-        gone, waiting, because = self._gone.setdefault(mine.account_id, set()), 0, Counter()
+        gone, unfinished = self._gone.setdefault(mine.account_id, set()), self._unfinished[mine.account_id]
+        waiting = len(await self._nobodys(mine.account_id))
+        because = Counter({_NOBODYS: waiting} if waiting else {})
         for thread_id, leftover in (await self._theirs(mine.account_id)).items():
             if thread_id in gone:
                 continue
@@ -156,33 +180,33 @@ class Removal:
                 except ChatRemains:
                     if not leftover:
                         raise
-                    # Nothing says whose it was but the person's own rows, and a deleted chat leaves some of those.
-                    outcome = await delete_chat(self._app, mine.account_id, thread_id) if await self._leftovers(mine.account_id, thread_id) else Outcome.LATER
+                    outcome = await delete_rowless_chat(self._app, mine.account_id, thread_id)
             except Exception as error:  # noqa: BLE001 - one that fails must not hold back the others
                 waiting += 1
+                if leftover and getattr(error, "theirs", True):
+                    unfinished.add(thread_id)
                 because.update(list(error.failures) if isinstance(error, ChatRemains) else [type(error).__name__])
                 continue
             if outcome is Outcome.LATER:
                 waiting += 1
                 because[_STILL_WORKS] += 1
+                if leftover:
+                    unfinished.add(thread_id)
             elif outcome is Outcome.GONE:
                 gone.add(thread_id)
         if waiting:
             logger.warning("%d conversations of the deleted account %s are not removed yet: %s", waiting, mine.account_id, ", ".join(f"{reason} ({number})" for reason, number in because.items()))
         return {"chats": waiting, **{f"chats{BECAUSE}{reason}": number for reason, number in because.items()}}
 
-    async def _leftovers(self, account_id: str, thread_id: str) -> bool:
-        """Remove the person's rows of a conversation that was deleted earlier. False while work in it may still write."""
-        async with self._sf() as session, session.begin():
-            if session.get_bind().dialect.name == "sqlite":
-                await session.execute(sa.text("BEGIN IMMEDIATE"))
-            if await _works(session, thread_id):
-                return False
-            there = await _tables(session)
-            for name, _found_by, statement in chat_statements(Gone(account_id, thread_ids=(thread_id,))):
-                if name in there:
-                    await session.execute(statement)
-        return True
+    async def _nobodys(self, account_id: str) -> set[str]:
+        """Conversations from before accounts, which nobody began, with files among this person's. Whose they are has to be decided by somebody."""
+        named = sorted({thread_id for _path, ids in await run_file_io(_chat_folders, account_id) for thread_id in ids})
+        found: set[str] = set()
+        async with self._sf() as session:
+            for start in range(0, len(named), AT_ONCE):
+                nobodys = sa.select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id.in_(named[start : start + AT_ONCE]), ThreadMetaRow.user_id.is_(None), ThreadMetaRow.thread_id.not_in(sa.select(AgentConversationRow.thread_id)))
+                found |= set(await session.scalars(nobodys))
+        return found
 
     async def _memory(self, mine: Claim) -> dict[str, int]:
         account_id = mine.account_id
@@ -197,11 +221,23 @@ class Removal:
         account_id = mine.account_id
         found = await self._waiting_files(account_id)
         folders = await run_file_io(_chat_folders, account_id)
-        kept = await self._still_used(account_id, {thread_id for _path, ids in folders for thread_id in ids})
+        kept = await self._still_used(account_id, {thread_id for _path, ids in folders for thread_id in ids}) | self._unfinished[account_id]
         address = await run_file_io(_address_of_first_password)
         async with self._sf() as session:
             nobody = address is not None and await session.scalar(sa.select(UserRow.id).where(sa.func.lower(UserRow.email) == address.lower())) is None
         return found + await await_drained(run_file_io(_remove_folders, account_id, {path for path, ids in folders if not ids & kept}, {path for path, ids in folders if ids & kept}, nobody))
+
+    async def _contents(self, _mine: Claim) -> dict[str, int]:
+        """What may hold something of the person's and says of nobody whose it is, so that it can't be removed here.
+
+        It stays open while there is any: also with no conversation left, and whatever memory is in use now.
+        """
+        found = {}
+        if await run_file_io(_contents_are_shared):
+            found[_BY_CONTENT] = 1
+        if progress := await run_file_io(_progress_files):
+            found[_PROGRESS] = progress
+        return {"contents": sum(found.values()), **{f"contents{BECAUSE}{reason}": number for reason, number in found.items()}} if found else {}
 
     async def _still_used(self, account_id: str, thread_ids: set[str]) -> set[str]:
         """The conversations that still exist, or that somebody else is in: their files stay where they are."""
@@ -244,9 +280,13 @@ class Removal:
         While a conversation waits, whatever still says that the person had it stays;
         so do the links of the bots while those have not gone.
         """
-        held = (leads_to_chats() if "chats" in waiting else set()) | (with_what_hangs_on([TelegramBotLinkRow.__tablename__]) if "chat_apps" in waiting else set())
         account_id = mine.account_id
-        whole, theirs = await self._whole(account_id), list(await self._theirs(account_id)) if "chats" not in waiting else []
+        whole, named = await self._whole(account_id), await self._theirs(account_id)
+        # One that came up since the conversations were asked about waits for the next look.
+        rowless = self._unfinished[account_id] | {thread_id for thread_id, leftover in named.items() if leftover} - self._gone.get(account_id, set())
+        held = (leads_to_chats() if "chats" in waiting else set()) | (leads_to_rowless_chats() if rowless else set()) | (with_what_hangs_on([TelegramBotLinkRow.__tablename__]) if "chat_apps" in waiting else set())
+        held |= with_what_hangs_on([ServiceConnectionRow.__tablename__]) if "connections" in waiting else set()
+        theirs = list(named) if "chats" not in waiting else []
         found: set[str] = set()
         async with self._sf() as session:
             dialect = session.get_bind().dialect.name
@@ -316,6 +356,13 @@ def _forget_memory(account_id: str) -> bool:
         logger.warning("The memory service keeps what it holds of account %s: it can't delete it", account_id)
         return False
     return True
+
+
+def _progress_files() -> int:
+    """Files of the memory service OpenViking, also one that is no longer in use."""
+    roots = {get_paths().base_dir, Path(resolve_deermem_storage_path(get_memory_config().backend_config or {}))}
+    folders = [root / "openviking" for root in roots]
+    return sum(1 for folder in folders if folder.exists() for path in folder.rglob("*") if path.is_symlink() or not path.is_dir())
 
 
 def _address_of_first_password() -> str | None:

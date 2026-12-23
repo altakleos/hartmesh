@@ -12,6 +12,10 @@ chat, and that the person was in a synth's conversation. A synth's conversation 
 its own row first, in the transaction that decides, because without that row nobody can
 be added any more. So the same call finishes what an earlier one could not.
 
+A conversation may have lost its row before, when "Delete chat" failed halfway. Then
+only the person's other rows, or a folder, still name it, and ``delete_rowless_chat``
+takes those away last of all: without them nobody would find the rest again.
+
 Not done here: what belongs to the person and only names the conversation (schedules,
 where a chat app writes to, notifications). Where ``blob_storage`` was ever used (it is
 off by default) nothing is begun: its contents are shared by hash, and nothing says
@@ -24,7 +28,7 @@ from __future__ import annotations
 import json
 import logging
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -33,7 +37,7 @@ from types import SimpleNamespace
 import sqlalchemy as sa
 
 from app.gateway.account_data.register import Decision, Gone, Whose
-from app.gateway.account_data.selection import _in_it, allowed, chat_statements, left_in, order
+from app.gateway.account_data.selection import _in_it, allowed, chat_statements, leads_to_rowless_chats, left_in, names_of_chats, order
 from deerflow.config.paths import get_paths, is_there
 from deerflow.features.resources import StorageFeatureLinkRow
 from deerflow.mcp.tasks.models import TERMINAL_TASK_STATUSES, TaskStatus
@@ -49,6 +53,7 @@ from deerflow.persistence.subagent_batches.stops import stop_unconfirmed
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.runtime import ConflictError, ThreadOperationKind
 from deerflow.runtime.checkpointer.seed import delete_thread_checkpoints
+from deerflow.runtime.events.store.db import DbRunEventStore
 from deerflow.runtime.goal import goal_thread_lock
 from deerflow.spaces.chat_paths import ChatStoragePaths
 from deerflow.utils.file_io import await_drained, run_file_io
@@ -70,11 +75,14 @@ class Outcome(StrEnum):
 
 
 class ChatRemains(Exception):
-    """Something could not be removed. ``failures`` has every step that failed; the same call tries them again."""
+    """Something could not be removed. ``failures`` has every step that failed; the same call tries them again.
 
-    def __init__(self, failures: dict[str, Exception]):
+    ``theirs`` is false where nothing says that what is left is this person's.
+    """
+
+    def __init__(self, failures: dict[str, Exception], *, theirs: bool = True):
         super().__init__("Not everything of the conversation could be removed: " + ", ".join(failures))
-        self.failures = failures
+        self.failures, self.theirs = failures, theirs
 
 
 async def delete_chat(app, account_id: str, thread_id: str) -> Outcome:
@@ -83,12 +91,26 @@ async def delete_chat(app, account_id: str, thread_id: str) -> Outcome:
     Raises ``ChatRemains`` when a step failed. Any other exception also means that it
     is not gone, for example when the database cannot be asked whether it still may.
     """
+    return await _reserved(app, account_id, thread_id, rowless=False)
+
+
+async def delete_rowless_chat(app, account_id: str, thread_id: str) -> Outcome:
+    """The same for a conversation whose own row is missing and that something of this person's still names.
+
+    It goes only while there is no trace of anybody else. Otherwise only the person's
+    own rows of it go, and ``ChatRemains`` says that the rest is not known to be theirs.
+    """
+    return await _reserved(app, account_id, thread_id, rowless=True)
+
+
+async def _reserved(app, account_id: str, thread_id: str, *, rowless: bool) -> Outcome:
     from app.gateway.deps import get_run_manager
 
     runs = get_run_manager(SimpleNamespace(app=app))
     try:
-        async with goal_thread_lock(thread_id), runs.reserve_thread_operation(thread_id, kind=ThreadOperationKind.delete, user_id=None) as reservation:
-            return await await_drained(_delete(app, account_id, thread_id, reservation.run_id))
+        # In the person's name: where the process ends before the reservation does, its row is found with what else is theirs.
+        async with goal_thread_lock(thread_id), runs.reserve_thread_operation(thread_id, kind=ThreadOperationKind.delete, user_id=account_id) as reservation:
+            return await await_drained(_delete(app, account_id, thread_id, reservation.run_id, rowless))
     except ConflictError:
         return Outcome.LATER
 
@@ -105,6 +127,7 @@ class _Chat:
     owners: set[str]
     synth: bool
     reservation: str
+    rowless: bool = False
 
     async def still_goes(self) -> bool:
         async with self.sf() as session:
@@ -118,11 +141,11 @@ class _Chat:
             return mark is not None or await session.get(ThreadMetaRow, self.thread_id) is not None
 
 
-async def _delete(app, account_id: str, thread_id: str, reservation: str) -> Outcome:
+async def _delete(app, account_id: str, thread_id: str, reservation: str, rowless: bool) -> Outcome:
     sf = get_session_factory()
     if sf is None:
         raise RuntimeError("A conversation can be deleted completely only where the database keeps it")
-    chat = await _decide(app, sf, account_id, thread_id, reservation)
+    chat = await _decide(app, sf, account_id, thread_id, reservation, rowless)
     if isinstance(chat, Outcome):
         return chat
     failures: dict[str, Exception] = {}
@@ -134,7 +157,10 @@ async def _delete(app, account_id: str, thread_id: str, reservation: str) -> Out
             logger.warning("A conversation could not be deleted completely yet: %s (%s)", name, type(error).__name__)
             failures[name] = error
 
+    names_it = {"files", "history"} if chat.rowless else set()
     for name, step in _OUTSIDE.items():
+        if name in names_it:
+            continue
         if not await chat.still_goes():
             raise ChatRemains(failures | _TAKEN)
         await attempt(name, step, chat)
@@ -144,9 +170,9 @@ async def _delete(app, account_id: str, thread_id: str, reservation: str) -> Out
     for name, parents, statement in chat_statements(chat.gone):
         if name in there:
             found_by[name], statements[name] = parents, statement
-    last = {name: statements.pop(name) for name in (_ROW, _WAS_IN_IT)}
     # The reservation is a row of the same table and ends by itself.
     statements["runs"] = statements["runs"].where(sa.column("run_id") != reservation)
+    last = {name: statements.pop(name) for name in list(statements) if name in (leads_to_rowless_chats() if chat.rowless else (_ROW, _WAS_IN_IT))}
     # What failed is found again only by these rows, so they wait with it.
     waits = {table for step, table in _FOUND_BY.items() if step in failures}
     for name, statement in statements.items():
@@ -158,7 +184,9 @@ async def _delete(app, account_id: str, thread_id: str, reservation: str) -> Out
         if not await chat.still_goes():
             raise ChatRemains(dict(_TAKEN))
         # What proves that it is not finished goes only after a look at every place.
-        failures |= await _left(app, sf, thread_id, reservation)
+        failures |= {name: error for name, error in (await _left(app, sf, thread_id, reservation)).items() if not chat.rowless or name not in names_it | set(last)}
+    if chat.rowless:
+        return await _names_go(chat, failures, attempt, last)
     if not failures:
         await attempt(_ROW, _execute, sf, sa.select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id == thread_id).with_for_update(), statements[_LATE_LINES], last[_ROW])
     if not failures:
@@ -167,6 +195,23 @@ async def _delete(app, account_id: str, thread_id: str, reservation: str) -> Out
         raise ChatRemains(failures)
     if await chat.unfinished():
         raise ChatRemains(dict(_TAKEN))
+    return Outcome.GONE
+
+
+async def _names_go(chat: _Chat, failures: dict[str, Exception], attempt, last: dict[str, sa.Delete]) -> Outcome:
+    """What names a conversation without a row, once nothing else is left: the folders, what is not in the database, and the rows all at once."""
+    if not failures:
+        await attempt("files", _files, chat)
+    if not failures and await run_file_io(_folders, chat.thread_id):
+        failures["files"] = _still_there()
+    if not failures and not await chat.still_goes():
+        failures |= _TAKEN
+    if not failures and not isinstance(getattr(chat.app.state, "run_event_store", None), DbRunEventStore):
+        await attempt("history", _history, chat)
+    if not failures:
+        await attempt("rows", _execute, chat.sf, *last.values())
+    if failures := failures or await _left(chat.app, chat.sf, chat.thread_id, chat.reservation):
+        raise ChatRemains(failures)
     return Outcome.GONE
 
 
@@ -182,7 +227,7 @@ async def _execute(sf, *statements) -> None:
             await session.execute(statement)
 
 
-async def _decide(app, sf, account_id, thread_id, reservation) -> _Chat | Outcome:
+async def _decide(app, sf, account_id, thread_id, reservation, rowless) -> _Chat | Outcome:
     """Whether it goes, under the locks that whoever adds a person takes: the conversation, then the synth."""
     async with sf() as session, session.begin():
         await _begin(session)
@@ -195,14 +240,26 @@ async def _decide(app, sf, account_id, thread_id, reservation) -> _Chat | Outcom
             others = _in_it(AgentConversationParticipantRow.user_id != account_id, AgentConversationParticipantRow.thread_id == thread_id)
             if row is not None or (bound is not None and bound.kind == "assignment") or (await session.execute(others)).first() is not None:
                 return Outcome.KEPT
-            # Nothing says any more that it was this person's, so nothing is deleted, and it is called gone only if it is.
+            # Its own row does not say that it was this person's, so nothing is deleted, and it is called gone only if it is.
             unknown = True
+            if rowless:
+                if await _works(session, thread_id):
+                    return Outcome.LATER
+                asked = replace(gone, rowless=(thread_id,))
+                if await _names(session, asked) and (await session.execute(allowed(Whose.CHAT, asked))).first() is not None:
+                    unknown, gone = False, asked
+                else:
+                    there = await (await session.connection()).run_sync(lambda connection: set(sa.inspect(connection).get_table_names()))
+                    for name, _found_by, statement in chat_statements(gone):
+                        if name in there:
+                            await session.execute(statement)
         else:
             unknown = False
         if not unknown and await _works(session, thread_id):
             return Outcome.LATER
         try:
-            shared = await run_file_io(_contents_are_shared)
+            # Of one that nothing says was theirs nothing is deleted, so nothing has to be known of its contents either.
+            shared = not unknown and await run_file_io(_contents_are_shared)
         except OSError as error:
             raise ChatRemains({"stored contents": error}) from error
         if shared:
@@ -221,9 +278,31 @@ async def _decide(app, sf, account_id, thread_id, reservation) -> _Chat | Outcom
             except Exception as error:
                 left["files in the Space"] = error
         if left:
-            raise ChatRemains(left)
+            raise ChatRemains(left, theirs=False)
         return Outcome.GONE
-    return _Chat(app, sf, gone, thread_id, owners, bound is not None, reservation)
+    return _Chat(app, sf, gone, thread_id, owners, bound is not None, reservation, rowless=bool(gone.rowless))
+
+
+async def _names(session, gone: Gone) -> bool:
+    """Whether something of the person's names this conversation, and no folder of anybody else's does."""
+    [thread_id] = gone.rowless
+
+    def folders() -> tuple[set[Path], set[Path]]:
+        if not _has_folders(thread_id):
+            return set(), set()
+        paths = get_paths()
+        own = {paths.thread_dir(thread_id, user_id=gone.account_id), ChatStoragePaths(paths, user_id=gone.account_id).operational_thread_dir(thread_id, user_id=gone.account_id)}
+        there = set(_folders(thread_id))
+        return there & own, there - own - {paths.thread_dir(thread_id)}
+
+    own, others = await run_file_io(folders)
+    if others or own:
+        return not others
+    for _name, names in names_of_chats(gone):
+        named = names.subquery()
+        if await session.scalar(sa.select(sa.literal(1)).select_from(named).where(named.c[0] == thread_id).limit(1)) is not None:
+            return True
+    return False
 
 
 async def _works(session, thread_id) -> bool:
@@ -443,13 +522,14 @@ async def _files(chat: _Chat) -> None:
 
     def remove():
         paths = get_paths()
+        # The one that names nobody first: a person's own is found again by looking among theirs.
+        paths.delete_thread_dir(chat.thread_id)
         for owner in sorted(chat.owners):
             paths.delete_thread_dir(chat.thread_id, user_id=owner)
             try:
                 shutil.rmtree(ChatStoragePaths(paths, user_id=owner).operational_thread_dir(chat.thread_id, user_id=owner))
             except FileNotFoundError:
                 pass
-        paths.delete_thread_dir(chat.thread_id)
 
     await run_file_io(remove)
 

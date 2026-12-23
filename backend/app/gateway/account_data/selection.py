@@ -63,7 +63,8 @@ def allowed(whose: Whose, gone: Gone) -> sa.Select:
         bound = AgentConversationRow
         ended = _ids(bound.thread_id, *nobody_else(bound.thread_id), sa.or_(bound.requester_id == gone.account_id, bound.thread_id.in_(theirs)), bound.thread_id.not_in(_ids(ThreadMetaRow.thread_id)))
         there = _ids(ThreadMetaRow.thread_id, *nobody_else(ThreadMetaRow.thread_id), sa.or_(ThreadMetaRow.user_id == gone.account_id, ThreadMetaRow.thread_id.in_(theirs)))
-        return sa.select(sa.union_all(there, ended).subquery().c.thread_id)
+        rowless = [sa.select(sa.cast(sa.literal(thread_id), sa.String).label("thread_id")).where(*_only_theirs(thread_id, gone)) for thread_id in gone.rowless]
+        return sa.select(sa.union_all(there, ended, *rowless).subquery().c.thread_id)
     if whose is Whose.SYNTH:
         return _ids(
             AgentInstanceRow.id,
@@ -95,6 +96,36 @@ def allowed(whose: Whose, gone: Gone) -> sa.Select:
     raise ValueError(f"{whose} is not found by ids")
 
 
+def _only_theirs(thread_id: str, gone: Gone) -> Iterator[sa.ColumnElement[bool]]:
+    """That a conversation without a row of its own has no trace of anybody else. A row that names nobody is no trace."""
+    for row in (ThreadMetaRow, AgentConversationRow):
+        yield ~_ids(row.thread_id, row.thread_id == thread_id).exists()
+    yield ~_in_it(AgentConversationParticipantRow.user_id != gone.account_id, AgentConversationParticipantRow.thread_id == thread_id).exists()
+    for table, columns in _that_name_chats():
+        for person in (column for column, whose in table.found.items() if whose in (Whose.PERSON, Whose.LEFTOVER)):
+            named = sa.or_(*(sa.column(column) == thread_id for column in columns))
+            yield ~sa.select(sa.literal(1)).select_from(sa.table(table.name)).where(named, sa.column(person) != gone.account_id).exists()
+
+
+def _that_name_chats() -> list[tuple[Table, list[str]]]:
+    """The tables with rows of a person's that also name a conversation, and the columns that do."""
+    named = ((table, [column for column in _CHAT_COLUMNS if column in Base.metadata.tables[table.name].columns]) for table in TABLES if table.decision is Decision.GOES and table.name in Base.metadata.tables)
+    # That somebody was in a conversation is asked for by its own rule.
+    return [(table, columns) for table, columns in named if columns and table.name not in (ThreadMetaRow.__tablename__, AgentConversationParticipantRow.__tablename__)]
+
+
+def names_of_chats(gone: Gone) -> Iterator[tuple[str, sa.Select]]:
+    """The conversations every row of the person's names, with the table: the only trace of one whose own row is missing."""
+    for table, columns in _that_name_chats():
+        for column in columns:
+            yield table.name, sa.select(sa.column(column)).select_from(sa.table(table.name)).where(rows(table, gone), sa.column(column).is_not(None)).distinct()
+
+
+def leads_to_rowless_chats() -> set[str]:
+    """The tables that have to stay while a conversation without a row of its own is not finished: only they still name it."""
+    return with_what_hangs_on([AgentConversationParticipantRow.__tablename__, *(table.name for table, _columns in _that_name_chats())])
+
+
 def _unused_definition(_gone: Gone) -> sa.ColumnElement[bool]:
     asked = AgentLifecycleRow.request["definition_revision"].as_string()
     used = [_ids(row.definition_revision) for row in (AgentInstanceRow, AgentWorkRow, AgentWorkAttemptRow)]
@@ -102,6 +133,7 @@ def _unused_definition(_gone: Gone) -> sa.ColumnElement[bool]:
     return sa.and_(*(sa.column("revision").not_in(one) for one in used))
 
 
+_CHAT_COLUMNS = ("thread_id", "origin_thread_id", "last_thread_id", "source_thread_id")
 # What ``found`` alone cannot say. The reason in the register says why.
 _ONLY: dict[str, Callable[[Gone], sa.ColumnElement[bool]]] = {
     "agent_definition_revisions": _unused_definition,
@@ -132,7 +164,8 @@ def rows(table: Table, gone: Gone, *, of_chats: bool = False) -> sa.ColumnElemen
             matches.append(here == gone.account_id)
         elif whose is Whose.LEFTOVER:
             thread = sa.column("thread_id")
-            matches.append(sa.and_(here == gone.account_id, thread.not_in(_ids(ThreadMetaRow.thread_id)), thread.in_(list(gone.thread_ids)) if of_chats else sa.true()))
+            others = _in_it(AgentConversationParticipantRow.user_id != gone.account_id)
+            matches.append(sa.and_(here == gone.account_id, thread.not_in(_ids(ThreadMetaRow.thread_id)), thread.not_in(others), thread.in_(list(gone.thread_ids)) if of_chats else sa.true()))
         elif isinstance(whose, Whose):
             matches.append(here.in_(allowed(whose, gone)))
         else:

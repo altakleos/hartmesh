@@ -12,6 +12,7 @@ import asyncio
 import json
 import shutil
 import sqlite3
+import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -19,6 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
+from langchain_core.messages import AIMessage, HumanMessage
 from support.account_data import NOW, WORDS
 from test_chat_goes_completely import copies as copies
 from test_chat_goes_completely import gateway
@@ -27,17 +29,23 @@ from test_chat_goes_completely import lived_in_sqlite as lived_in_sqlite
 from test_personal_data_register import ENTRIES, NOT_FILLED
 
 from app.gateway import left_sessions
-from app.gateway.account_data import removal
+from app.gateway.account_data import chats, removal
 from app.gateway.account_data.chats import ChatRemains
 from app.gateway.account_data.delete import delete_account
-from app.gateway.account_data.register import CHAT, FOLDERS, GOES, STAYS
+from app.gateway.account_data.register import CHAT, FOLDERS, GOES, PERSON, STAYS
 from app.gateway.auth import account_work
 from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
+from deerflow.agents.memory import manager
+from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
+from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryOwnerGone
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
+from deerflow.persistence import engine
 from deerflow.persistence.channel_connections import ChannelConnectionRepository
 from deerflow.persistence.mcp_tasks import McpTaskRepository
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
+from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 from deerflow.persistence.subagent_batches import SubagentBatchItemRow, SubagentBatchRow
 from deerflow.persistence.user.access import DisabledIdentityRow
 
@@ -69,7 +77,7 @@ def _own_folders() -> dict[str, str]:
 
 def _plant(home, *, contents):
     for folder, path in _own_folders().items():
-        if folder == CONTENTS and not contents:
+        if folder in OPEN and not contents:
             continue
         for person, words in (("ann", OWN), ("ben", "words of Ben")):
             theirs = home / (path if person == "ann" else path.replace("t-ann", "t-ben").replace("ann", "ben"))
@@ -181,7 +189,7 @@ def test_nothing_of_the_person_is_left_and_nothing_of_the_others_is_touched(copi
     async def body():
         async with company(copies(), tmp_path / "home", monkeypatch) as made:
             rows, files = await made.made.seen()
-            assert _holds(files, OWN) >= {path for folder, path in _own_folders().items() if folder not in ("admin_initial_credentials.txt", CONTENTS)}
+            assert _holds(files, OWN) >= {path for folder, path in _own_folders().items() if folder not in ("admin_initial_credentials.txt", *OPEN)}
             await _delete(made)
             # The files of a Space go only when it is reclaimed; until then the work says so and goes on.
             for _ in range(3):
@@ -221,7 +229,7 @@ def _check(home, rows, files, rows_after, files_after):
 
     # The index is read by its rows below: SQLite overwrites the pages of a deleted row only when it needs them.
     of_hers = _holds(files_after, OWN) - {MEMORY}
-    assert of_hers == {_own_folders()[folder] for folder in OPEN if folder != CONTENTS}, f"Left in the data folder: {of_hers}"
+    assert of_hers == set(), f"Left in the data folder: {of_hers}"
     assert not (home / "users" / "ann" / "files").exists() and not (home / "admin_initial_credentials.txt").exists()
     # Ben had left t-last before her, so nobody is in it; and a message that Ann never sent is hers.
     others = {path for path in files if ("ben" in path or "t-both" in path) and "t-last" not in path and not path.startswith("users/ann/threads/t-both/.queued-uploads")}
@@ -271,7 +279,7 @@ class _Died(BaseException):
     """The process ends here: nothing below this may catch it."""
 
 
-@pytest.mark.parametrize("place", ["chat_apps", "chats", "memory", "files", "space", "rows", "one chat", "one folder"])
+@pytest.mark.parametrize("place", ["connections", "chat_apps", "chats", "memory", "files", "space", "rows", "one chat", "one folder"])
 def test_a_process_that_ends_in_the_middle_is_followed_by_another_one(copies, tmp_path, monkeypatch, place):
     """Whatever was done when it ended, the next process comes to the same end."""
     died = []
@@ -410,7 +418,7 @@ def test_what_can_not_be_removed_here_is_said_and_asked_less_and_less_often(copi
     pauses, said = asyncio.run(body())
     assert [round(pause, -1) for pause in pauses] == sorted(round(pause, -1) for pause in pauses) and pauses[0] < pauses[-1] / 5
     assert said["left"]["chats"] == 4, said
-    assert set(said["because"]) == {{"contents": "stored contents", "sandbox": "sandbox"}[why]}, said
+    assert set(said["because"]) == {"contents": {"stored contents", removal._BY_CONTENT, removal._PROGRESS}, "sandbox": {"sandbox"}}[why], said
     assert "not removed yet" in caplog.text
     assert ADDRESS not in caplog.text and NAME not in caplog.text and WORDS not in caplog.text
 
@@ -492,6 +500,148 @@ def test_one_chat_that_can_not_go_holds_back_only_what_leads_to_it(copies, tmp_p
     asyncio.run(body())
 
 
+CONTENTS_LEFT = "SELECT count(*) FROM checkpoints WHERE thread_id = 't-half'"
+
+
+async def _copied(made, row, **other):
+    """One of Ann's rows once more, with something else in it."""
+    table = row.__table__
+    async with made.sf() as session, session.begin():
+        hers = dict((await session.execute(sa.select(table).where(table.c.user_id == "ann").limit(1))).mappings().one())
+        await session.execute(sa.insert(table).values(hers | other))
+
+
+async def _half_deleted(made, named_by):
+    """What "Delete chat" left when it failed after the chat's own row; only ``named_by`` still names it."""
+    columns = "checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata"
+    await made.write(f"INSERT INTO checkpoints (thread_id, {columns}) SELECT 't-half', {columns} FROM checkpoints WHERE thread_id = 't-ann'")
+    (made.home / "threads/t-half").mkdir(parents=True)
+    (made.home / "threads/t-half/report.txt").write_text(OWN)
+    async with made.sf() as session:
+        assert await session.scalar(sa.text(CONTENTS_LEFT))
+    if named_by == "folder":
+        (made.home / "users/ann/threads/t-half").mkdir(parents=True)
+    elif named_by == "schedule":
+        await made.write("UPDATE scheduled_tasks SET last_thread_id = 't-half' WHERE user_id = 'ann'")
+    else:
+        await _copied(made, RunRow, run_id="r-half", thread_id="t-half", status="success")
+
+
+@pytest.mark.parametrize("fails", [None, "checkpoints", "files", "store"])
+@pytest.mark.parametrize("named_by", ["runs", "schedule", "folder"])
+def test_what_an_earlier_deletion_left_of_a_chat_goes_before_what_names_it(copies, tmp_path, monkeypatch, named_by, fails):
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            await _half_deleted(made.made, named_by)
+            await _delete(made)
+            await made.space_is_reclaimed()
+            if fails:
+                with monkeypatch.context() as patch:
+
+                    async def broken(chat):
+                        raise OSError("not now")
+
+                    original = getattr(chats, f"_{fails}")
+                    patch.setitem(chats._OUTSIDE, fails, broken)
+                    patch.setattr(chats, f"_{fails}", broken)
+                    for _ in range(3):
+                        await made.look()
+                        made.restart()
+                    assert (await made.standing())["chats"], "Called done while something of the chat is left."
+                    assert (made.home / "threads/t-half").exists() or fails != "files"
+                    assert original is not broken
+            await made.finish()
+            async with made.sf() as session:
+                assert await session.scalar(sa.text(CONTENTS_LEFT)) == 0
+            assert not (made.home / "threads/t-half").exists() and not (made.home / "users/ann").joinpath("threads/t-half").exists()
+
+    asyncio.run(body())
+
+
+def test_a_reservation_that_outlived_its_process_goes_too(copies, tmp_path, monkeypatch):
+    """The chat was gone already, and only the row that kept others out of it was not taken back."""
+
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            outlived = []
+
+            async def never(run_id, **_options):
+                outlived.append(run_id)
+
+            monkeypatch.setattr(made.made.app.state.run_store, "delete_thread_operation", never)
+            await _delete(made)
+            await made.space_is_reclaimed()
+            await made.finish()
+            assert outlived
+            async with made.sf() as session:
+                assert await session.scalar(sa.text("SELECT count(*) FROM runs WHERE operation_kind = 'delete'")) == 0
+
+    asyncio.run(body())
+
+
+def test_what_is_left_of_a_chat_somebody_else_wrote_in_too_stays(copies, tmp_path, monkeypatch):
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            await _half_deleted(made.made, "runs")
+            await _copied(made.made, ScheduledTaskRow, id="of-ben", user_id="ben", last_thread_id="t-half")
+            await _delete(made)
+            await made.space_is_reclaimed()
+            await made.finish()
+            async with made.sf() as session:
+                assert await session.scalar(sa.text(CONTENTS_LEFT))
+                assert await session.scalar(sa.text("SELECT count(*) FROM runs WHERE thread_id = 't-half' AND user_id = 'ann'")) == 0
+            assert (made.home / "threads/t-half/report.txt").exists()
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize("off", [False, True], ids=["on", "off"])
+@pytest.mark.parametrize("row", [True, False], ids=["whole", "without its row"])
+def test_a_chat_a_colleague_is_in_stays_whole_also_while_the_colleague_is_off(copies, tmp_path, monkeypatch, row, off):
+    """Turned off is not gone. And a chat whose own row was lost is still theirs together."""
+
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            if not row:
+                await made.made.write("DELETE FROM threads_meta WHERE thread_id = 't-both'")
+            if off:
+                async with made.sf.begin() as session:
+                    session.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject="ben", disabled_at=NOW))
+            rows, files = await made.made.seen()
+            await _delete(made)
+            await made.space_is_reclaimed()
+            await made.finish()
+            rows_after, files_after = await made.made.seen()
+            # What is only Ann's own goes: what she read, rated, was asked or scheduled there.
+            own = {name for name, entry in ENTRIES.items() if PERSON in entry.found.values()}
+            shared = {key for key, content in rows.items() if content.get("thread_id") == '"t-both"' and key[0] not in own}
+            assert {key[0] for key in shared} >= {"runs", "run_events", "agent_conversation_participants", "checkpoints"}
+            assert {key for key in shared if rows_after.get(key) != rows[key]} == set()
+            theirs = {path for path in files if "t-both" in path and ".queued-uploads" not in path}
+            assert theirs and {path for path in theirs if files_after.get(path) != files[path]} == set()
+
+    asyncio.run(body())
+
+
+def test_files_in_a_chat_that_nobody_began_keep_the_work_open(copies, tmp_path, monkeypatch):
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            await made.made.write("UPDATE threads_meta SET user_id = NULL WHERE thread_id = 't-ann'")
+            await _delete(made)
+            await made.space_is_reclaimed()
+            for _ in range(3):
+                await made.look()
+            async with made.sf() as session:
+                said = (await account_work.removing(session))["ann"]
+            assert said["left"] == {"chats": 1} and list(said["because"]) == [removal._NOBODYS]
+            assert (made.home / "users/ann/threads/t-ann").exists()
+            await made.made.write("UPDATE threads_meta SET user_id = 'ann' WHERE thread_id = 't-ann'")
+            await made.finish()
+            assert not (made.home / "users/ann").exists() or not (made.home / "users/ann/threads/t-ann").exists()
+
+    asyncio.run(body())
+
+
 @pytest.mark.parametrize("place", ["users/ann/threads", "chat-runtime/ann"])
 def test_what_a_colleague_adds_to_a_shared_chat_while_her_files_go_stays(copies, tmp_path, monkeypatch, place):
     """The folder of a chat she began lies among hers, and the others in it go on writing there."""
@@ -538,16 +688,29 @@ def test_a_memory_service_that_can_not_delete_is_not_called_done(copies, tmp_pat
 # --- not reached yet: each of these fails on purpose ------------------------------------------
 
 
-@pytest.mark.parametrize("folder", [pytest.param(name, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=why)) for name, why in OPEN.items()])
-def test_open_what_is_stored_by_its_content_goes(copies, tmp_path, monkeypatch, folder):
-    async def body():
-        async with company(copies(), tmp_path / "home", monkeypatch, contents=folder == CONTENTS) as made:
-            await _delete(made)
-            await made.space_is_reclaimed()
-            await made.finish()
-            return (made.home / _own_folders()[folder]).exists()
+@pytest.mark.parametrize("folder", list(OPEN))
+def test_open_what_says_of_nobody_whose_it_is_keeps_the_work_open(copies, tmp_path, monkeypatch, folder):
+    """Nothing removes it yet, so nobody is told that the person is gone, also when no chat of theirs is left."""
 
-    assert not asyncio.run(body()), f"{folder} still holds something of the person"
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            await _delete(made)
+            for _ in range(3):
+                await made.look()
+            assert await made.standing() == {"space": 1}
+            await made.space_is_reclaimed()
+            planted = made.home / _own_folders()[folder]
+            planted.parent.mkdir(parents=True, exist_ok=True)
+            planted.write_text(OWN)
+            for _ in range(4):
+                await made.look()
+            async with made.sf() as session:
+                said = (await account_work.removing(session))["ann"]
+            assert said["left"] == {"contents": 1} and len(said["because"]) == 1 and planted.exists()
+            planted.unlink()
+            await made.finish()
+
+    asyncio.run(body())
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason="without the native storage nothing says that a sandbox has stopped, so the work never ends")
@@ -563,17 +726,149 @@ def test_open_sandboxes_without_the_native_storage_are_ended(copies, tmp_path, m
     asyncio.run(body())
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="a memory update that waits in another Gateway's queue asks nobody before it writes")
-def test_open_a_memory_update_that_waited_writes_nothing_afterwards(copies, tmp_path, monkeypatch):
-    from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
+# --- memory that is written late ---------------------------------------------------------------
 
+
+SAID = json.dumps({"user": {}, "history": {}, "newFacts": [{"content": "Likes tea.", "category": "preference", "confidence": 0.95, "scope": "user", "durability": "durable", "authority": "descriptive"}], "factsToRemove": []})
+
+
+class _Model:
+    """What makes facts of a conversation; ``meanwhile`` happens while it thinks."""
+
+    def __init__(self, meanwhile=None):
+        self.asked, self.meanwhile = 0, meanwhile
+
+    def invoke(self, *_args, **_options):
+        self.asked += 1
+        if self.meanwhile:
+            self.meanwhile()
+        return SimpleNamespace(content=SAID, text=SAID, usage_metadata=None, response_metadata={})
+
+
+def _another_gateway(made, monkeypatch, meanwhile=None):
+    """The memory of a process that nobody tells about the deletion, with its own queue."""
+    monkeypatch.setattr(engine, "_session_factory", made.sf)
+    monkeypatch.setattr(engine, "_engine_loop", asyncio.get_running_loop())
+    model = _Model(meanwhile)
+    hooks = {"may_write": manager._collect_host_hooks()["may_write"], "host_llm_factory": lambda: model}
+    return DeerMem.from_config({"storage_path": str(made.home), "debounce_seconds": 300}, **hooks), model
+
+
+def _folder(made) -> set[str]:
+    """What is in the person's folder; the files of a chat with somebody else stay there."""
+    return {str(path.relative_to(made.home)) for path in (made.home / "users/ann").rglob("*")}
+
+
+def _queued(memory, user_id="ann"):
+    memory.add("t-new", [HumanMessage("I like tea."), AIMessage("Good to know.")], user_id=user_id)
+    assert memory._queue.pending_count == 1
+
+
+def test_a_memory_update_that_waited_elsewhere_writes_nothing_afterwards(copies, tmp_path, monkeypatch):
     async def body():
         async with company(copies(), tmp_path / "home", monkeypatch) as made:
-            waiting = DeerMem.from_config({"storage_path": str(made.home)})
+            memory, model = _another_gateway(made, monkeypatch)
+            _queued(memory)
             await _delete(made)
             await made.space_is_reclaimed()
             await made.finish()
-            await asyncio.to_thread(waiting.create_fact, "Likes tea.", user_id="ann")
-            return (made.home / "users" / "ann").exists()
+            left = _folder(made)
+            assert await asyncio.to_thread(memory._queue.flush_sync, 20)
+            assert model.asked == 0 and _folder(made) == left
+            # For everybody else it goes on.
+            shutil.rmtree(made.home / "users/ben")
+            _queued(memory, "ben")
+            assert await asyncio.to_thread(memory._queue.flush_sync, 20)
+            assert model.asked == 1 and [fact["content"] for fact in (await asyncio.to_thread(memory.get_memory, user_id="ben"))["facts"]] == ["Likes tea."]
 
-    assert not asyncio.run(body()), "The person's folder is back"
+    asyncio.run(body())
+
+
+def test_a_memory_update_that_was_being_made_writes_nothing_afterwards(copies, tmp_path, monkeypatch):
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            thinks, goes_on = threading.Event(), threading.Event()
+            memory, model = _another_gateway(made, monkeypatch, lambda: thinks.set() or goes_on.wait(100))
+            _queued(memory)
+            update = asyncio.create_task(asyncio.to_thread(memory._queue.flush))
+            assert await asyncio.to_thread(thinks.wait, 20)
+            await _delete(made)
+            await made.space_is_reclaimed()
+            await made.finish()
+            left = _folder(made)
+            goes_on.set()
+            await update
+            assert model.asked == 1 and _folder(made) == left
+
+    asyncio.run(body())
+
+
+WRITERS = {
+    "a fact by hand": lambda memory: memory.create_fact("Likes tea.", user_id="ann"),
+    "an import": lambda memory: memory.import_memory({"facts": [{"id": "f", "content": "Likes tea."}]}, user_id="ann"),
+    "a change of a fact": lambda memory: memory.update_fact("f", "Likes tea.", user_id="ann"),
+    "that a fact was used": lambda memory: memory._storage.record_fact_accesses(["f"], agent_name="helper", user_id="ann"),
+    "how far it read": lambda memory: memory._storage.set_extraction_watermark("t-ann", ["x"], agent_name="helper", user_id="ann"),
+}
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+def test_no_writer_of_memory_makes_the_folder_again(copies, tmp_path, monkeypatch, writer):
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            memory, _model = _another_gateway(made, monkeypatch)
+            await _delete(made)
+            await made.space_is_reclaimed()
+            await made.finish()
+            left = _folder(made)
+            with pytest.raises(MemoryOwnerGone):
+                await asyncio.to_thread(WRITERS[writer], memory)
+            assert _folder(made) == left
+
+    asyncio.run(body())
+
+
+def test_the_removal_waits_for_a_write_that_was_let_in_before(copies, tmp_path, monkeypatch):
+    """The write has its answer and the lock; the removal clears only after it, so nothing comes later."""
+
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            memory, _model = _another_gateway(made, monkeypatch)
+            ours, _ = _another_gateway(made, monkeypatch)
+            shutil.rmtree(made.home / "users/ann")
+            made.memory = ours
+            writes, goes_on, commit = threading.Event(), threading.Event(), memory._storage._commit_changes_locked
+
+            def slowly(*args, **options):
+                writes.set()
+                goes_on.wait(100)
+                return commit(*args, **options)
+
+            monkeypatch.setattr(memory._storage, "_commit_changes_locked", slowly)
+            late = asyncio.create_task(asyncio.to_thread(memory.create_fact, "Likes tea.", user_id="ann"))
+            assert await asyncio.to_thread(writes.wait, 20)
+            await _delete(made)
+            await made.space_is_reclaimed()
+            removal_ = asyncio.create_task(made.look())
+            await asyncio.sleep(3)
+            assert not (removal_.done() or late.done())
+            goes_on.set()
+            await asyncio.gather(late, removal_)
+            await made.finish()
+            assert not (made.home / "users/ann").exists()
+
+    asyncio.run(body())
+
+
+def test_a_folder_of_a_chat_nobody_names_goes_from_where_it_ran_too(copies, tmp_path, monkeypatch):
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            for name in ("lost", "loose.txt"):
+                (made.home / "chat-runtime/ann" / name).mkdir(parents=True)
+            await _delete(made)
+            await made.space_is_reclaimed()
+            await made.finish()
+            assert {path.name for path in (made.home / "chat-runtime/ann").iterdir()} == {"t-both"}
+            assert (made.home / "chat-runtime/ben").exists()
+
+    asyncio.run(body())

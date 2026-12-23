@@ -42,6 +42,10 @@ _BACKENDS_DIR = Path(__file__).parent / "backends"
 # Sentinel attribute each backend's __init__ exposes (a MemoryManager subclass).
 _MANAGER_CLASS_ATTR = "MANAGER_CLASS"
 
+# How long a write waits for the answer whether its person may still get memory.
+# Without one it is not written; the next turn feeds the conversation again.
+_MAY_WRITE_SECONDS = 5.0
+
 # Singleton instance + backend-registry cache (reset together by reset_memory_manager).
 # _manager_lock guards get_memory_manager()'s double-checked init (multi-threaded).
 _memory_manager: MemoryManager | None = None
@@ -1047,6 +1051,29 @@ def _host_default_extraction_callback(payload: Any) -> None:
         logger.info("Memory pre-screen skip vetoed by a model signal (thread=%s)", thread_id)
 
 
+def _host_may_write(user_id: str | None) -> bool:
+    """False once this account was deleted, also in a process that was never told.
+
+    A deleted account never comes back: whoever signs in that way again has another
+    id, so what was taken for the old one can't be written for the new one. Somebody
+    without a row, as where nobody signs in, can't be deleted.
+    """
+    from sqlalchemy import select
+
+    from deerflow.persistence.engine import get_session_factory, run_on_engine_loop
+    from deerflow.persistence.user.model import UserRow
+
+    sf = get_session_factory()
+    if user_id is None or sf is None:
+        return True
+
+    async def ask() -> bool:
+        async with sf() as session:
+            return await session.scalar(select(UserRow.released_at).where(UserRow.id == user_id)) is None
+
+    return run_on_engine_loop(ask, timeout=_MAY_WRITE_SECONDS)
+
+
 def _collect_host_hooks() -> dict[str, Any]:
     """Provide host hook callables for backends to consume in ``from_config``.
 
@@ -1077,6 +1104,7 @@ def _collect_host_hooks() -> dict[str, Any]:
     return {
         "project_memory": scoped_project_extraction,
         "merge_queue_messages": merge_project_captures,
+        "may_write": _host_may_write,
         "callbacks": LangfuseMemoryCallbacks(),
         "should_keep_hidden_message": _host_default_should_keep_hidden_message,
         "trace_context_manager": ensure_trace_context,

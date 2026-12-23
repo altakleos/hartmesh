@@ -86,11 +86,13 @@ people it is shared with; a private synth stays with its owner and waits. No
 synth that loses its owner keeps a pending lifecycle operation, and those the
 person began on other synths are given up too (``synths``: ``ownerless``,
 ``operations_abandoned``). ``enable`` gives back those that still have no owner
-(``owner_again``). ``release-seat`` is final: it deletes the person's private
+(``owner_again``). ``release-seat`` deletes the account for good, with everything
+that is only this person's, and asks nothing first; repeated for an account that
+an earlier release let go, it deletes what was kept then. It deletes the person's private
 synths and those still being created, takes the owner of the shared ones, and
-removes their access to every other. It deletes no conversation of a synth it
-leaves; it counts those nobody remains in, which the Gateway deletes within a
-minute (``conversations``: ``to_delete``).
+removes their access to every other. A conversation somebody else is in stays; it
+counts those nobody remains in (``conversations``: ``to_delete``), which the
+Gateway deletes with the rest.
 
 ``end-sessions`` does the same only when asked, with
 ``--end-running-work``: demoting an administrator is not removing them, and
@@ -2038,7 +2040,14 @@ def _command_word(argv: list[str]) -> str | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = _ArgumentParser(prog="python -m app.gateway.auth.accounts", description="Turn one account off or on, end its sessions, limit its role, release its address, or list every account. Not a network route.")
+    parser = _ArgumentParser(
+        prog="python -m app.gateway.auth.accounts",
+        description=(
+            "Turn one account off or on, end its sessions, limit its role, release its address, delete it, or list every account. "
+            "release-seat deletes a turned-off account for good, with the person's own conversations, files and memory; it does not ask first, "
+            "and for an account that an earlier version released it deletes what was kept then. Not a network route."
+        ),
+    )
     parser.add_argument("command", choices=_commands())
     parser.add_argument("--issuer", help="the identity provider's issuer URL, as configured")
     parser.add_argument("--subject", help="the person's subject at that issuer")

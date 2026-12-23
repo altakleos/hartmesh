@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -82,17 +82,26 @@ class Deletion:
     acted: bool = True
     counts: dict[str, Any] = field(default_factory=dict)
     slot: str | None = None
-    cancellations: Sequence[Any] = ()
+    # Connections a service can be asked to cancel, by their id. Their rows wait for that, so that ``removal`` goes on with them.
+    cancellations: Mapping[str, Any] = field(default_factory=dict, repr=False)
+    sessions: Any = field(default=None, repr=False)
     work: tuple[account_work.Claim, ...] = ()
 
     async def cancel_connections(self) -> int:
-        """Ask the services to cancel the access that was deleted here; how many said they did."""
-        if not self.cancellations:
-            return 0
-        from app.connections.accounts import cancel_access
+        """Ask the services once to cancel the access, and forget it whatever they say; how many said they did."""
+        return await cancel_and_forget(self.sessions, self.account_id, self.cancellations)
 
-        results = await asyncio.gather(*(cancel_access(item) for item in self.cancellations), return_exceptions=True)
-        return sum(result is True for result in results)
+
+async def cancel_and_forget(sessions, account_id: str, cancellations: Mapping[str, Any]) -> int:
+    """The rows go after the services were asked: a process that ends in between leaves them for ``removal``."""
+    if not cancellations:
+        return 0
+    from app.connections.accounts import cancel_access
+
+    results = await asyncio.gather(*(cancel_access(item) for item in cancellations.values()), return_exceptions=True)
+    async with sessions() as session, session.begin():
+        await session.execute(delete(ServiceConnectionRow).where(ServiceConnectionRow.id.in_(list(cancellations)), ServiceConnectionRow.owner_user_id == account_id))
+    return sum(result is True for result in results)
 
 
 def login_throttle_store():
@@ -285,7 +294,7 @@ async def delete_account(
         work = await account_work.begin(session, [account_id], account_work.DELETING, holder=holder)
         # What can't be stored fails here, where it is still certain that nothing changed.
         await session.flush()
-        done = Deletion(account_id, identity, current.released_at, counts=counts, slot=slot, cancellations=cancellations, work=work)
+        done = Deletion(account_id, identity, current.released_at, counts=counts, slot=slot, cancellations=cancellations, sessions=users.sessions, work=work)
     if address is not None:
         await _forget_tries(users, account_id, address)
     return done
@@ -360,15 +369,16 @@ async def _purge_search_rows(session, account_id, synth_ids) -> None:
 
 
 def _remove_connections(db, account_id, service):
-    """Borrow the account writer. Only cancellable plaintext leaves this transaction."""
+    """Borrow the account writer. Only cancellable plaintext leaves this transaction; what can't be cancelled is deleted in it."""
     from app.connections.accounts import cancellation_for
 
     owned = select(ServiceConnectionRow).where(ServiceConnectionRow.scope == "personal", ServiceConnectionRow.owner_user_id == account_id).order_by(ServiceConnectionRow.id).with_for_update()
     rows = db.scalars(owned).all()
-    cancellations = []
+    cancellations = {}
     for row in rows:
         if service is not None and (cancellation := cancellation_for(service, row, db)):
-            cancellations.append(cancellation)
-        db.delete(row)
+            cancellations[row.id] = cancellation
+        else:
+            db.delete(row)
     db.execute(delete(ServiceSignInRow).where(released_sign_ins(account_id)))
     return len(rows), cancellations
