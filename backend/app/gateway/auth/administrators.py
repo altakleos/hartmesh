@@ -48,7 +48,7 @@ def why_not_make(row: UserRow, ways: account_rules.SignInWays, refusals: account
 
 
 def why_not_take_back(row: UserRow, sources: Collection[str], ways: account_rules.SignInWays) -> str | None:
-    """Why nobody here ends the role of this administrator; None when somebody can. That one has to stay is asked besides."""
+    """Why nobody here ends the role of this administrator, by its ``sources_now``; None when somebody can. That one has to stay is asked besides."""
     if ways.claim_decides(row):
         return "claim_decides"
     if not ways.open_to(row):
@@ -119,7 +119,7 @@ async def change(session: AsyncSession, account_id: str, *, make: bool, actor: a
         refused = why_not_make(row, ways, refusals)
     elif is_one and not make:
         recorded = await session.scalars(select(AdministratorSourceRow.source).where(AdministratorSourceRow.account_id == account_id))
-        refused = why_not_take_back(row, account_rules.role_sources(row, recorded), ways)
+        refused = why_not_take_back(row, account_rules.sources_now(row, recorded, ways), ways)
     if refused is not None:
         raise AdministratorRefused(refused)
     changed = is_one != make

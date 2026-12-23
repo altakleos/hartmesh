@@ -1796,7 +1796,7 @@ class AccountsCommand:
             if user.system_role == "admin" and ways.claim_decides(user):
                 kept = rows.get(PROVIDER)
                 return [{"source": "claim", "by": None, "at": _iso(kept.at) if kept else None}]
-            found = [(source, rows.get(source)) for source in sorted(account_rules.role_sources(user, rows))]
+            found = [(source, rows.get(source)) for source in sorted(account_rules.sources_now(user, rows, ways))]
             return [{"source": source, "by": {"kind": row.by_kind, "id": row.by_id} if row and row.by_kind else None, "at": _iso(row.at) if row else None} for source, row in found]
 
         return {str(user.id): of(user) for user in users}

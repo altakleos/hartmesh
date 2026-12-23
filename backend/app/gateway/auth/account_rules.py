@@ -50,12 +50,14 @@ class OwnAccount(Exception):
 class SignInWays:
     """How people sign in here. ``providers`` maps each name to its issuer; None when no configuration says.
 
-    ``claims`` names those whose claim carries the role.
+    ``claims`` names those whose claim carries the role, and
+    ``unlisted`` those for which the settings name nobody now.
     """
 
     passwords: bool = True
     providers: Mapping[str, str] | None = None
     claims: frozenset[str] = frozenset()
+    unlisted: frozenset[str] = frozenset()
 
     def claim_decides(self, row: UserRow) -> bool:
         return not local_account(row) and row.oauth_provider in self.claims
@@ -82,6 +84,7 @@ def sign_in_ways() -> SignInWays:
         passwords=auth.local.enabled is not False,
         providers={name: provider.issuer for name, provider in offered.items()},
         claims=frozenset(name for name, provider in offered.items() if provider.access_roles),
+        unlisted=frozenset(name for name, provider in offered.items() if not provider.access_roles and not provider.admin_emails),
     )
 
 
@@ -165,6 +168,19 @@ def role_sources(row: UserRow, recorded: Iterable[str]) -> set[str]:
     return set(recorded) or {_origin(row)}
 
 
+def sources_now(row: UserRow, recorded: Iterable[str], ways: SignInWays) -> set[str]:
+    """``role_sources`` as the settings are now, for whoever reads them or takes the role back.
+
+    Without entries in the settings, ``provider`` is answered as ``start``;
+    otherwise nobody could end it. The answer depends on the settings alone and
+    is never written to the table.
+    """
+    sources = role_sources(row, recorded)
+    if PROVIDER in sources and not local_account(row) and row.oauth_provider in ways.unlisted:
+        return sources - {PROVIDER} | {START}
+    return sources
+
+
 def on_list(listed: Collection[str], email: str) -> bool:
     lowered = email.lower()
     return any(candidate.lower() == lowered for candidate in listed)
@@ -192,8 +208,8 @@ async def settle_role(session: AsyncSession, account_id: str, *, says: str | Non
     ``says`` is the role that the account's own origin gives it now: the
     company's sign-in, or the first set-up; None when it says nothing.
     ``by_claim`` says that nothing else counts beside it. ``made_by`` decided here that the
-    account is an administrator; ``taken_back`` ends that, and what it was since
-    the start. An administrator is whoever has any source, and a limit ends
+    account is an administrator; ``taken_back`` ends every source, after
+    ``administrators.why_not_take_back`` allowed it. An administrator is whoever has any source, and a limit ends
     them all: lifting it gives nothing back. The caller holds the
     installation's lock, on PostgreSQL also the identity's and the row.
     """
@@ -207,7 +223,7 @@ async def settle_role(session: AsyncSession, account_id: str, *, says: str | Non
     elif says is not None:
         sources = set() if by_claim else sources - {origin}
     if taken_back:
-        sources -= {HERE, START}
+        sources.clear()
     if made_by is not None:
         sources.add(HERE)
     lower = says or row.system_role

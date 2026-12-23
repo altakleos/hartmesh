@@ -166,7 +166,7 @@ class _Reading:
     def _add_role(self, person: dict[str, Any], row: UserRow) -> None:
         """Where the role comes from, also of somebody who is off, and what this caller may do about it."""
         recorded = self.sources.get(row.id, {})
-        sources = account_rules.role_sources(row, recorded)
+        sources = account_rules.sources_now(row, recorded, self.ways)
         if is_one := self.refusals.role(row) == "admin" and self.ways.open_to(row):
             first = next(source for source in (PROVIDER, HERE, START) if source in sources)
             kept = recorded.get(first)

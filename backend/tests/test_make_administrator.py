@@ -129,6 +129,7 @@ async def test_who_made_it_last_is_named_after_an_earlier_release_took_it_away(p
 async def test_company_accounts_need_no_password_and_the_list_s_own_stay(page):
     ana, bo = await page.company("ana", system_role="admin"), await page.company("bo")
     page.config = _config(passwords=False)
+    page.config.auth.oidc.providers["sso"].admin_emails = ["ana@example.com"]
     async with page.browser() as browser:
         await page.session_of(browser, ana)
         assert (await page.person(browser, bo))["own_password_for_role"] is False

@@ -14,6 +14,7 @@ from test_people_routes import page as page
 
 from app.gateway.auth import accounts, administrators, people_page
 from app.gateway.auth.account_acts import OPERATOR, administrator
+from app.gateway.auth.account_rules import LastAdministrator
 from app.gateway.auth.accounts import AccountsCommand, CommandError
 from app.gateway.auth.oidc import OIDCIdentity
 from app.gateway.auth.user_provisioning import get_or_provision_oidc_user
@@ -114,6 +115,82 @@ async def test_an_administrator_by_the_list_gets_the_operator_s_word_beside_it(p
     assert await _sources(page, bo) == {"here": ("operator", None)}
 
 
+def _name_in_settings(page, *addresses):
+    page.config = _config()
+    page.config.auth.oidc.providers["sso"].admin_emails = list(addresses)
+
+
+async def _said(browser, page, run, account):
+    """What the page and the operator's list say of an administrator, and whether somebody may take it back."""
+    person = await page.person(browser, account)
+    (entry,) = [entry for entry in (await run("list"))["accounts"] if entry["id"] == account]
+    if person["administrator"] is None:
+        assert entry["administrator_sources"] == []
+        return None
+    return person["administrator"]["set_by"], [source["source"] for source in entry["administrator_sources"]], person["why_not"].get("no_longer_administrator", "may" if "no_longer_administrator" in person["may"] else None)
+
+
+BY_THE_LIST = ("provider", ["provider"], "set_by_provider")
+
+
+async def test_clearing_the_setting_and_filling_it_again_stores_nothing(page, run):
+    ana = await _signed_in(page, "ana", "admin")
+    bo, kim = await page.company("bo", system_role="admin"), await page.company("kim", system_role="admin")
+    async with page.browser() as browser:
+        await page.session_of(browser, ana)
+        _name_in_settings(page, "ana@example.com", "bo@example.com")
+        assert [await _said(browser, page, run, account) for account in (bo, kim)] == [BY_THE_LIST] * 2
+        before = await _contents(page)
+        _name_in_settings(page)
+        assert [await _said(browser, page, run, account) for account in (bo, kim)] == [("start", ["start"], "may")] * 2
+        person = await page.person(browser, bo)
+        assert (person["administrator"]["by"], person["administrator"]["at"]) == (None, None), "no day beside words that say since the start"
+        assert await _contents(page) == before, "looking changes nothing"
+        assert (await _company_sign_in(page)).system_role == "admin"
+        assert set(await _sources(page, bo)) == {"provider"}
+        _name_in_settings(page, "ana@example.com")
+        assert [await _said(browser, page, run, account) for account in (bo, kim)] == [BY_THE_LIST] * 2
+        refused = await page.act(browser, kim, "no-longer-administrator")
+        assert (refused.status_code, await _sources(page, kim)) == (409, {"provider": (None, None)})
+        assert (await _company_sign_in(page)).system_role == "user"
+        assert await _said(browser, page, run, bo) is None
+
+
+async def test_a_role_ended_without_a_list_needs_a_new_entry_and_a_sign_in(page, run):
+    ana, bo = await page.company("ana", system_role="admin"), await page.company("bo", system_role="admin")
+    await run(account_id=bo)
+    _name_in_settings(page)
+    async with page.browser() as browser:
+        await page.session_of(browser, ana)
+        assert await _said(browser, page, run, bo) == ("here", ["here", "start"], "may")
+        assert (await page.act(browser, bo, "no-longer-administrator")).status_code == 200
+        assert (await _said(browser, page, run, bo), await _sources(page, bo)) == (None, {})
+        assert (await _company_sign_in(page)).system_role == "user"
+        _name_in_settings(page, "ana@example.com")
+        assert (await _company_sign_in(page)).system_role == "user"
+        _name_in_settings(page, "ana@example.com", "bo@example.com")
+        assert await _said(browser, page, run, bo) is None, "the entry alone changes no account"
+        assert (await _company_sign_in(page)).system_role == "admin"
+        assert await _said(browser, page, run, bo) == BY_THE_LIST
+
+
+async def test_without_a_list_the_last_administrator_is_protected_as_well(page, run):
+    ana, bo = await page.company("ana", system_role="admin"), await page.company("bo", system_role="admin")
+
+    async def take(account, by):
+        async with page.installation.sf() as session, session.begin():
+            return await administrators.change(session, account, make=False, actor=administrator(by))
+
+    _name_in_settings(page, "ana@example.com")
+    with pytest.raises(administrators.AdministratorRefused, match="set_by_provider"):
+        await take(bo, ana)
+    _name_in_settings(page)
+    assert await take(bo, ana) is True
+    with pytest.raises(LastAdministrator):
+        await take(ana, bo)
+    assert set(await _sources(page, ana)) == {"provider"}
+
+
 async def test_whoever_an_administrator_made_is_one_already(page, run):
     ana, toni = await _signed_in(page, "ana", "admin"), await _signed_in(page)
     async with page.installation.sf() as session, session.begin():
@@ -181,6 +258,7 @@ async def test_nobody_and_a_database_that_refuses(page, run):
 
 
 async def test_the_list_names_where_each_role_comes_from(page, run, monkeypatch):
+    _name_in_settings(page, "kim@example.com")
     ana = await _signed_in(page, "ana", "admin")
     toni, lou = await _signed_in(page), await _signed_in(page, "lou")
     kim, bo = await page.company("kim", system_role="admin"), await page.company("bo", system_role="admin")

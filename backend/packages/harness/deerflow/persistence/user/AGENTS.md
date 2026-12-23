@@ -172,7 +172,9 @@ next write brings the sources into line with it.
 what its two `why_not_` rules allow, and the act asks them again. Behind
 `people_page.ADMINISTRATORS_READY`. Sessions go on: requests look up the stored role.
 Behind it `record_sign_in` also reads `admin_emails` each time, under its locks and for
-the address the account then holds; an empty list says nothing. A claim (`access_roles`)
+the address the account then holds; an empty list says nothing. `account_rules.sources_now`
+then answers `start` in place of `provider`, for the page and its acts, and
+stores nothing. A claim (`access_roles`)
 leaves the other sources without effect. Never pass the stored role as what a sign-in says.
 `accounts make-administrator` writes `here` with the operator as its maker, also before a
 first sign-in, and ends an unused link; `accounts list` has them as `administrator_sources`.
