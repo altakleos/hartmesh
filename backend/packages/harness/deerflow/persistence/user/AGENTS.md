@@ -63,7 +63,8 @@ ending sessions do not. Order: Space allocation, installation, first
 administrator, Space roles, identity, `disabled_identities` and `role_limits`,
 connect codes, person keys, Spaces by id, conversations (`threads_meta`),
 `users` by id, synths by id, a person's own connections and their grants,
-`scheduled_tasks` by id, `channel_connections` by id, hold records. Schedules
+`scheduled_tasks` by id, `channel_connections` by id, hold records, access
+tokens, `password_links`. Schedules
 come before the connections because a schedule's notice holds its schedule and
 then takes a bot's link, and whoever holds a link takes its connection. That holds
 only as long as a conversation with a synth has no schedule of its own. For the
@@ -83,8 +84,8 @@ in another, and PostgreSQL sees no circle there. Delete files outside the lock.
 forces who meets whom, `tests/test_account_before_work_forced.py` for stored work.
 
 `app/gateway/auth/account_rules.py` decides under that lock. An able
-administrator has the role after the limit, is on, not released, past set-up and
-has a way to sign in that is configured here. While none is, those who only have
+administrator has the role after the limit, is on, not released, past set-up, has
+a password unless the account is a company one (`able`) and has a way to sign in that is configured here. While none is, those who only have
 to finish their set-up count instead. Turning off, limiting and releasing
 refuse to take the last one; a sign-in whose claim would, stores the rest and
 leaves the role. A route that acts for an administrator passes
@@ -129,6 +130,18 @@ its own: one that hangs may hold up neither the loop nor another account. A
 browser or a tool session that never closes is only asked again and logged; the final
 statement can't see it, so the row may go while one is still open in its process.
 `account_acts.changed` is false for a request that changed nothing; `last` skips it.
+
+`password_links` holds the links with which people choose a password; only
+`app/gateway/auth/password_links.py` writes it. An open link means its account has
+no password hash and no pending set-up. Only the key's hash is stored, and emptied
+when the link is used or ended. One conditional write on `users`, under the lock,
+decides whether a key still opens; put anything new that ends a link in `_opens`.
+Never log a key, and never hash a password while the lock is held. Turning an
+account off and any password set without the link end it for good. Nothing makes
+links yet.
+
+A new access token outlives its session, so creating one holds the `users` row
+(`hold_account`) and resolves the session again before it stores anything.
 
 `installation_facts.administrator_existed` closes `/initialize` for good. Every
 write that stores or takes away the administrator role calls

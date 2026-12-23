@@ -55,6 +55,7 @@ from app.gateway.routers import (
     mcp_tasks,
     memory,
     models,
+    password_links,
     personal_mcp,
     plugins,
     product,
@@ -1792,6 +1793,7 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
 
     # Auth API is mounted at /api/v1/auth
     app.include_router(auth.router)
+    app.include_router(password_links.router)
     app.include_router(user_preferences.router)
     app.include_router(telegram_bots_router)
     app.include_router(im_notification_preferences.router)

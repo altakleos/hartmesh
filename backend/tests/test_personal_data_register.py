@@ -372,6 +372,8 @@ ROWS = (
     ("account_returned_work", {"act_id": "2", "account_id": "ben"}, False),
     ("account_work", {"account_id": "ann"}, True),
     ("account_work", {"account_id": "ben"}, False),
+    ("password_links", {"id": "1", "account_id": "ann", "made_by_id": "ben"}, True),
+    ("password_links", {"id": "2", "account_id": "ben", "made_by_id": "ann"}, False),
 )
 
 

@@ -204,6 +204,7 @@ async def test_departure_or_disabled_sender_stops_cached_tool(instances, install
     from deerflow.persistence.channel_connections.model import ChannelConnectionRow, ChannelOAuthStateRow
     from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
     from deerflow.persistence.user.access import AccountActRow, AccountWorkRow, HeldConnectionGrantRow, IdentityHoldRow, RoleLimitRow
+    from deerflow.persistence.user.password_link import PasswordLinkRow
 
     env = installation("sample-mail")
     sender = PrincipalRef("human", str(uuid4()))
@@ -225,7 +226,7 @@ async def test_departure_or_disabled_sender_stops_cached_tool(instances, install
     try:
         with store.sessions.begin() as db:
             held = (IdentityHoldRow, AccountWorkRow, HeldConnectionGrantRow, ScheduledTaskRow, ChannelConnectionRow, ChannelOAuthStateRow)
-            for model in (*held, AccountActRow, RoleLimitRow, DisabledIdentityRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, SynthConnectionGrantRow):
+            for model in (*held, PasswordLinkRow, AccountActRow, RoleLimitRow, DisabledIdentityRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, SynthConnectionGrantRow):
                 model.__table__.create(db.connection(), checkfirst=True)
             now = datetime.now(UTC)
             db.add(ConnectionServiceRow(service_id="sample-mail", enabled=True, enabled_by="admin", enabled_at=now))

@@ -1,10 +1,10 @@
-Decide each new table and column in `app/gateway/account_data/register.py`.
+Decide new tables and columns in `app/gateway/account_data/register.py`.
+
+`0086_password_links`, `0083_held_while_off`: any row blocks downgrade.
 
 `0085_account_work`: a row or an unchanged act blocks downgrade.
 
 `0084_batch_item_stop`: stop record.
-
-`0083_held_while_off`: two tables. Any row blocks downgrade.
 
 `0082_account_acts`: a stored administrator or a limited account sets
 `administrator_existed`. An act, a kept name or a fact no account shows blocks downgrade.
@@ -13,7 +13,7 @@ Decide each new table and column in `app/gateway/account_data/register.py`.
 
 `0080_provider_apps`: rows start as `own`. Use blocks downgrade.
 
-`0079_batch_item_backoff`: item waits and provider retries. Active ones block downgrade.
+`0079_batch_item_backoff`: active item waits and provider retries block downgrade.
 
 `0078_channel_switches`: no row means on. Any row blocks downgrade.
 Older releases reject Telegram presses saved since; restore the backup to roll back.

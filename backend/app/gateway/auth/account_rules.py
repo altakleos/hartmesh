@@ -7,7 +7,7 @@ changes at the same moment the second one sees what the first one left.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -81,13 +81,18 @@ async def _held_at(session: AsyncSession, row: UserRow) -> str:
     return role
 
 
+def able(found: Iterable[UserRow]) -> list[UserRow]:
+    """Of these administrators, those with nothing left to do first: no set-up, and no password still to be chosen with a link."""
+    return [row for row in found if not row.needs_setup and (row.password_hash is not None or not local_account(row))]
+
+
 async def able_administrators(session: AsyncSession) -> list[UserRow]:
     """Who can administer now: the role after its limit, on, past their set-up, and with a way to sign in here."""
-    return [row for row in await _administrators(session) if not row.needs_setup]
+    return able(await _administrators(session))
 
 
 async def _administrators(session: AsyncSession) -> list[UserRow]:
-    """The able ones, and those who are once they finish the set-up that waits for them."""
+    """The able ones, and those who are once they finish the set-up or choose the password that waits for them."""
     ways = await run_file_io(sign_in_ways)
     rows = await session.scalars(select(UserRow).where(UserRow.system_role == "admin", UserRow.released_at.is_(None)).order_by(UserRow.id).execution_options(populate_existing=True))
     return [row for row in rows.all() if ways.open_to(row) and await _held_at(session, row) == "admin" and await disabled_at(session, row) is None]
@@ -100,7 +105,7 @@ async def leaves_nobody(session: AsyncSession, leaving: Collection[str]) -> bool
     last one in the same way: after ``reset_admin`` nobody else is left.
     """
     found = await _administrators(session)
-    last = {row.id for row in found if not row.needs_setup} or {row.id for row in found}
+    last = {row.id for row in able(found) or found}
     return bool(last) and last <= set(leaving)
 
 

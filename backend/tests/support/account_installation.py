@@ -121,13 +121,13 @@ async def installation(database_options, monkeypatch):
 
     @contextmanager
     def failing(*parts):
-        """The database refuses every statement that holds all of these words."""
+        """The database refuses every statement that holds all of these words. As in life, the error says what was to be stored."""
         met = []
 
-        def refuse(_connection, _cursor, statement, *_rest):
+        def refuse(_connection, _cursor, statement, parameters, *_rest):
             if all(part in statement for part in parts):
                 met.append(statement)
-                raise OperationalError(statement, {}, Exception("the disk is full"))
+                raise OperationalError(statement, parameters, Exception("the disk is full"))
 
         event.listen(get_engine().sync_engine, "before_cursor_execute", refuse)
         try:

@@ -275,6 +275,11 @@ Unauthenticated auth routes (`/register`, `/setup-status`, `/providers`,
 `get_app_config()` through `asyncio.to_thread`: each read stats and hashes the
 config files. Coverage: `tests/blocking_io/test_auth_router_config_reads.py`.
 
+`password_links.py`: `POST /api/v1/auth/links/{check,choose}`, public and
+origin-checked, 404 until `PEOPLE_PAGE_READY`. Every dead key gets the same 410
+from the same path and counts against the source under one label. Refusals never
+repeat the body and renew no `csrf_token`; only a new session does.
+
 `product.py` exposes public product data at `/api/v1/auth/product-identity`
 with `provider: null`. Legacy `/product` retains `{name}`.
 Only explicitly public sanitized payload fields/assets are projected. Protected

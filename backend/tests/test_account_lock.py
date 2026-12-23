@@ -20,7 +20,7 @@ from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
 
 from app.connections.authority import lock_company_administrator
-from app.gateway.auth import account_acts, account_rules, account_work
+from app.gateway.auth import account_acts, account_rules, account_work, password_links
 from app.gateway.auth.accounts import AccountsCommand, CommandError
 from app.gateway.auth.models import User
 from deerflow.persistence.channel_connections import ChannelConnectionRepository, ChannelCredentialCipher
@@ -167,6 +167,8 @@ LOCKS = (
     ("schedules", r"^UPDATE scheduled_tasks |FROM scheduled_tasks.* FOR "),
     ("chat apps", r"^UPDATE channel_connections|FROM channel_connections.* FOR "),
     ("what is held", r"^(DELETE FROM|INSERT INTO) (identity_holds|account_returned_work)"),
+    ("access tokens", r"^UPDATE personal_access_tokens"),
+    ("password links", r"^(UPDATE|INSERT INTO) password_links|FROM password_links.* FOR "),
     ("work", r"^UPDATE (subagent_batch|runs|telegram_bot_links)|FROM (subagent_batch\w*|runs|telegram_bot_links).* FOR "),
     ("what is left to do", r"^(DELETE FROM|INSERT INTO|UPDATE) account_work|FROM account_work.* FOR "),
 )
@@ -238,6 +240,18 @@ async def _world(installation):
 
     sf = installation.sf
     server = account_work.AccountWork(account_work.Reach(sf=sf, users=users, runs=RunRepository(sf), schedules=schedules, batches=SubagentBatchRepository(sf), tasks=McpTaskRepository(sf), connections=chat))
+    cy = await users.create_user(User(email="cy@example.com", password_hash="x"))
+
+    async def make_link():
+        async with installation.sf() as session, session.begin():
+            return (await password_links.make(session, str(cy.id), kind=password_links.NEW, actor=account_acts.OPERATOR, today=datetime.now(UTC).date())).key
+
+    async def use_link():
+        assert await password_links.choose(users, await make_link(), PASSWORD)
+
+    async def end_link():
+        async with installation.sf() as session, session.begin():
+            await password_links.end(session, str(cy.id), actor=account_acts.OPERATOR)
 
     return SimpleNamespace(
         ana=ana,
@@ -261,11 +275,14 @@ async def _world(installation):
             "confirm a code": confirm,
             "disconnect the chat app": lambda: chat.disconnect_provider_connections(provider="slack"),
             "connect a service": connect_service,
+            "choose with a link": use_link,
+            "make a link": make_link,
+            "end a link": end_link,
         },
     )
 
 
-ACCOUNT_PATHS = ("turn off", "look again", "turn on", "limit", "lift", "sign in", "first sign-in", "first set-up", "change the account", "change the password", "release the address")
+ACCOUNT_PATHS = ("turn off", "look again", "turn on", "limit", "lift", "sign in", "first sign-in", "first set-up", "change the account", "change the password", "release the address", "choose with a link", "make a link", "end a link")
 
 
 @pytest.mark.asyncio

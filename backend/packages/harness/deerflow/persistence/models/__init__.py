@@ -90,6 +90,7 @@ from deerflow.persistence.tool_approvals.model import ToolApprovalRow
 from deerflow.persistence.user.access import AccountActRow, AccountReturnedWorkRow, AccountWorkRow, DisabledIdentityRow, HeldConnectionGrantRow, IdentityHoldRow, InstallationFactRow, RoleLimitRow
 from deerflow.persistence.user.im_notifications import ImNotificationPreferenceRow
 from deerflow.persistence.user.model import UserPreferenceRow, UserRow
+from deerflow.persistence.user.password_link import PasswordLinkRow
 from deerflow.persistence.webhook_delivery.model import WebhookDeliveryRow
 
 __all__ = [
@@ -200,6 +201,7 @@ __all__ = [
     "HeldConnectionGrantRow",
     "IdentityHoldRow",
     "InstallationFactRow",
+    "PasswordLinkRow",
     "RoleLimitRow",
     "ImNotificationPreferenceRow",
     "UserRow",

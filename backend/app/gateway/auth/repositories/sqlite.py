@@ -474,6 +474,15 @@ class SQLiteUserRepository(UserRepository):
         """Read current account access and hold the account through the caller's write."""
         return await self._load(session, await session.get(UserRow, user_id, populate_existing=True, with_for_update=True))
 
+    async def hold_account(self, session: AsyncSession, user_id: str) -> User | None:
+        """Keep one account as it is until the caller's transaction ends, for a write that depends on it.
+
+        Where only one can write at a time, that right is taken before the account is read.
+        """
+        if session.get_bind().dialect.name == "sqlite":
+            await self.serialize_accounts(session)
+        return await self.get_user_for_update(session, user_id)
+
     async def get_user_by_id(self, user_id: str, *, session: AsyncSession | None = None) -> User | None:
         if session is not None:
             if not session.in_transaction() or not session.is_active:
@@ -596,11 +605,16 @@ class SQLiteUserRepository(UserRepository):
             values["email_released_from"] = case((changed, None), else_=UserRow.email_released_from)
         if needs_setup is not None:
             values["needs_setup"] = needs_setup
+        from app.gateway.auth import password_links
+
         async with self._sf() as session:
             await self.serialize_accounts(session)
             try:
                 row = (await session.execute(stmt.values(**values).returning(UserRow))).scalar_one_or_none()
                 result = await self._load(session, row)
+                if row is not None:
+                    # An open link means that there is no password. Only an operator's reset can meet one.
+                    await password_links.end(session, user_id, actor=account_acts.OPERATOR)
                 await session.commit()
             except IntegrityError as exc:
                 await session.rollback()
@@ -928,6 +942,7 @@ class SQLiteUserRepository(UserRepository):
         and nobody turns off the account they act with.
         """
         # Read here only: the offline account commands import this module and need no synth until now.
+        from app.gateway.auth import password_links
         from deerflow.agent_instances import ownership
 
         key = issuer_key(issuer)
@@ -959,6 +974,9 @@ class SQLiteUserRepository(UserRepository):
             # A first sign-in that would add an account takes the identity's lock too.
             lost = await ownership.accounts_turned_off(session, ids, now=now, identity=(key, subject))
             held = await account_holds.hold(session, key, subject, ids, now=now, connect_codes=codes)
+            for account_id in ids:
+                # For good: somebody who is on again gets a new one.
+                await password_links.end(session, account_id, actor=actor, now=now)
             work = await account_work.begin(session, ids, account_work.STOPPING, holder=holder)
             await session.commit()
             return IdentityChange(recorded, ownerless=lost.ownerless, operations_abandoned=lost.operations_abandoned, sessions_ended=frozenset(ids), held=held, work=work)

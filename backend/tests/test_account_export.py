@@ -1438,6 +1438,7 @@ def test_a_prepared_export_rechecks_synth_access_before_disclosing_it(tmp_path, 
         monkeypatch.setattr("deerflow.persistence.engine.get_session_factory", lambda: session)
         monkeypatch.setattr(account_export, "preferences_export_document", AsyncMock(return_value=None))
         monkeypatch.setattr(account_export, "service_questions_export_document", AsyncMock(return_value=None))
+        monkeypatch.setattr(account_export, "password_links_export_document", AsyncMock(return_value=None))
         monkeypatch.setattr("app.gateway.storage_spaces.human_lookup", lambda _store: AsyncMock(return_value=object()))
         monkeypatch.setattr(account_export, "_telegram_synths", AsyncMock(side_effect=lambda _session, _user_id, refs: set() if revoked else set(refs)))
 
@@ -1806,11 +1807,30 @@ async def test_account_export_carries_the_questions_services_asked_the_person(tm
 
 
 @pytest.mark.anyio
+async def test_the_archive_says_when_the_person_got_a_link_to_choose_their_password(tmp_path, monkeypatch) -> None:
+    deployment = _Deployment(tmp_path, monkeypatch)
+    rows = [{"id": "l", "account_id": A_ID, "kind": "first", "last_day": "2026-12-17"}]
+    links = AsyncMock(return_value=rows)
+    monkeypatch.setattr(account_export, "password_links_export_document", links)
+    entries = _archive(await deployment.export(PERSON_A))
+    links.assert_awaited_once_with(A_ID)
+    assert json.loads(entries["password-links.json"]) == rows
+    assert b"`password-links.json`" in entries["README.md"]
+
+
+@pytest.mark.anyio
 async def test_the_archive_has_no_telegram_entry_for_a_person_who_never_used_it(tmp_path, monkeypatch) -> None:
     deployment = _Deployment(tmp_path, monkeypatch)
     entries = _archive(await deployment.export(PERSON_A))
     assert "telegram.json" not in entries
     assert b"There is no `telegram.json`" in entries["README.md"]
+
+
+@pytest.mark.anyio
+async def test_the_archive_says_nothing_of_links_to_a_person_who_never_got_one(tmp_path, monkeypatch) -> None:
+    deployment = _Deployment(tmp_path, monkeypatch)
+    entries = _archive(await deployment.export(PERSON_A))
+    assert "password-links.json" not in entries and b"password-links" not in entries["README.md"]
 
 
 @pytest.mark.anyio

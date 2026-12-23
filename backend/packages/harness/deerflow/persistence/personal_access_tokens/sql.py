@@ -1,6 +1,6 @@
 """SQLAlchemy-backed personal access token storage.
 
-Each method acquires its own short-lived session. The raw ``dfp_…`` token is
+Each method acquires its own short-lived session; ``revoke_all`` borrows one. The raw ``dfp_…`` token is
 generated and returned by the caller (the app layer) exactly once; this
 repository only ever persists the SHA-256 digest passed to :meth:`create`.
 """
@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -20,6 +21,11 @@ from deerflow.persistence.personal_access_tokens.model import PersonalAccessToke
 from deerflow.utils.time import coerce_iso
 
 logger = logging.getLogger(__name__)
+
+
+async def revoke_all(session: AsyncSession, user_id: str, *, now: datetime) -> None:
+    """Revoke every token of an account in the caller's transaction."""
+    await session.execute(update(PersonalAccessTokenRow).where(PersonalAccessTokenRow.user_id == user_id, PersonalAccessTokenRow.revoked_at.is_(None)).values(revoked_at=now))
 
 
 class PersonalAccessTokenRepository:
@@ -46,7 +52,9 @@ class PersonalAccessTokenRepository:
         scopes: list[str],
         token_digest: str,
         expires_at: datetime | None = None,
+        admit: Callable[[AsyncSession], Awaitable[object]] | None = None,
     ) -> dict[str, Any]:
+        """Store a token. ``admit`` asks in the same transaction whether it still may be, and raises when not."""
         row = PersonalAccessTokenRow(
             id=str(uuid.uuid4()),
             user_id=user_id,
@@ -57,6 +65,8 @@ class PersonalAccessTokenRepository:
             created_at=datetime.now(UTC),
         )
         async with self._sf() as session:
+            if admit is not None:
+                await admit(session)
             session.add(row)
             await session.commit()
             await session.refresh(row)

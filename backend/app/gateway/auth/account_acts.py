@@ -23,14 +23,17 @@ ADDED = "added"
 TURNED_OFF = "turned_off"
 TURNED_ON = "turned_on"
 DELETED = "deleted"
-ACTS = frozenset({ADDED, TURNED_OFF, TURNED_ON, DELETED})
+LINK_MADE = "link_made"
+LINK_USED = "link_used"
+LINK_ENDED = "link_ended"
+ACTS = frozenset({ADDED, TURNED_OFF, TURNED_ON, DELETED, LINK_MADE, LINK_USED, LINK_ENDED})
 
 _DETAIL_KEY = re.compile(r"[a-z][a-z_]{0,31}")
 
 
 @dataclass(frozen=True)
 class Actor:
-    """Who did it: the operator, or the administrator whose account ``id`` names."""
+    """Who did it: the operator, the administrator whose account ``id`` names, or the person themselves."""
 
     kind: str
     id: str | None = None
@@ -43,6 +46,11 @@ def administrator(account_id: object) -> Actor:
     if not account_id:
         raise ValueError("An administrator's act names the administrator")
     return Actor("administrator", str(account_id))
+
+
+def person(account_id: object) -> Actor:
+    """Whoever holds the account, acting on it themselves."""
+    return Actor("person", str(account_id))
 
 
 def local_identity(account_id: object) -> tuple[str, str]:
