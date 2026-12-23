@@ -16,6 +16,10 @@ alone has the same two pages, but keeps its Telegram section as the first page.
 - A set-up's steps, links and texts come from the pack's `guide`, never from code.
   `key-checks.ts` repeats the server's check of pasted keys; change both together.
   A key stays in its uncontrolled field: never in the address, history or storage.
+- `add-slack.tsx` stands before Slack's set-up. Without `shared_app` in the entry every page
+  is as before (`slack-as-before.dom.test.tsx`); with it, `company/slack/own` has the steps
+  for a company's own app. The server tells an outcome once: `slack-return.tsx` reads it into
+  the query cache, the page takes it from there. Its question stays open on the server.
 - `send-message.tsx` copies and opens within one press: await nothing in between, or a
   browser blocks the new window.
 - `FootBar` keeps content clear of itself; a page scrolls only after a refused save, and

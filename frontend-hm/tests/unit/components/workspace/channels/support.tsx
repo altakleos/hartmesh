@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render } from "@testing-library/react";
 
 import { channelHeading } from "@/components/workspace/channels/labels";
+import { SlackReturn } from "@/components/workspace/channels/slack-return";
 import { ChannelsSettingsPage } from "@/components/workspace/settings/channels-settings-page";
 import {
   onSettingsPopState,
@@ -208,7 +209,7 @@ function Page({ zh, admin }: { zh: boolean; admin: boolean }) {
   const { app: path } = useSettingsDialog();
   const channels = useSettingsChannels(true, path);
   const heading = path
-    ? channelHeading(path, channels.groups, zh, admin)
+    ? channelHeading(path, channels.groups, zh, admin, "HartMesh")
     : undefined;
   return (
     <section>
@@ -224,11 +225,14 @@ function Page({ zh, admin }: { zh: boolean; admin: boolean }) {
   );
 }
 
-export function openChannels(path: string, { zh = false, admin = true } = {}) {
+export function openChannels(
+  path: string,
+  { zh = false, admin = true, returning = false } = {},
+) {
   window.history.replaceState(
     null,
     "",
-    `/workspace?settings=channels${path ? `&chat_app=${path}` : ""}`,
+    `/workspace?settings=channels${path ? `&chat_app=${path}` : ""}${returning ? "&channel_return=1" : ""}`,
   );
   syncSettingsLocation();
   window.addEventListener("popstate", onSettingsPopState);
@@ -246,6 +250,7 @@ export function openChannels(path: string, { zh = false, admin = true } = {}) {
       >
         <FileActionLifetimeProvider>
           <Page zh={zh} admin={admin} />
+          {returning && <SlackReturn />}
         </FileActionLifetimeProvider>
       </I18nContext.Provider>
     </QueryClientProvider>,

@@ -28,6 +28,7 @@ import { telegramPaused } from "@/core/telegram-bots/rows";
 import { openChatApp, replaceChatApp } from "../settings/settings-dialog-store";
 import type { useSettingsChannels } from "../settings/use-settings-channels";
 
+import { SlackSetup } from "./add-slack";
 import { AppReady } from "./app-ready";
 import { AppSetup } from "./app-setup";
 import { PictureContext } from "./channel-provider-icon";
@@ -118,12 +119,13 @@ function Apps({
     return true;
   };
   const companyPage = () => {
-    if (third !== "setup" && third !== "ready") return null;
+    const setup = third === "setup" || third === "own";
+    if (!setup && third !== "ready") return null;
     const target = groups.get(second ?? "");
     const p = target?.provider;
     const shown =
       p && second !== "telegram" && p.connected_count !== undefined
-        ? third === "setup"
+        ? setup
           ? !p.withdrawn
           : isOn(p)
         : false;
@@ -140,14 +142,18 @@ function Apps({
       ) : (
         <ToList />
       );
-    return third === "setup" ? (
-      <AppSetup
-        key={p!.provider}
-        p={p!}
-        focusTitle={focusTitle}
-        forget={() => change(p!.provider)}
-        removed={() => setRemoved({ id: p!.provider, name: p!.display_name })}
-      />
+    const pages = {
+      p: p!,
+      focusTitle,
+      forget: () => change(p!.provider),
+      removed: () => setRemoved({ id: p!.provider, name: p!.display_name }),
+    };
+    return setup ? (
+      second === "slack" ? (
+        <SlackSetup {...pages} own={third === "own"} />
+      ) : (
+        <AppSetup key={p!.provider} {...pages} />
+      )
     ) : (
       <AppReady
         p={p!}

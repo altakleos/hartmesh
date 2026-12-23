@@ -138,10 +138,11 @@ export function syncSettingsLocation() {
     section === "channels"
       ? (search
           .get("chat_app")
-          // Of one app the company has a set-up and what follows it. Every
-          // other address of the kind leads to the list of all of them.
+          // Of one app the company has a set-up and what follows it, and of
+          // Slack a second way to set it up. Every other address of the kind
+          // leads to the list of all of them.
           ?.replace(
-            /^company\/(?!telegram$|[^/]+\/(?:setup|ready)$).*$/,
+            /^company\/(?!telegram$|slack\/own$|[^/]+\/(?:setup|ready)$).*$/,
             "company",
           ) ??
         (search.has("telegram") || search.has("telegram_setup")
@@ -357,33 +358,41 @@ export function returnToSettingsLayer(layer: string) {
 }
 
 /**
- * Somebody comes back from another site to an address of Connections. Put the
- * product's page under Settings again, as if Settings had been opened there,
- * and the Connections page under a page of it. All at once: the router would
- * write the address later, without these entries.
+ * Somebody comes back from another site to an address of Connections, or of one
+ * of the company's chat apps. Put the product's page under Settings again, as
+ * if Settings had been opened there, and the section under a page of it. All at
+ * once: the router would write the address later, without these entries.
  */
-export function rebuildConnectionsHistory(address: string) {
+export function rebuildSettingsHistory(address: string) {
   const target = () => new URL(address, window.location.href);
   if (window.location.href === target().href) return;
   const marker = settingsHistory();
+  const search = target().searchParams;
+  const section =
+    search.get("settings") === "channels" ? "channels" : "connections";
   if (marker) {
-    write("replaceState", "connections", marker, undefined, target());
+    write("replaceState", section, marker, undefined, target());
     return;
   }
   const phone = window.matchMedia(PHONE).matches;
   const at = (depth: number) => ({ depth, fromLink: false });
-  const page = target().searchParams.get("connections_page") ?? "";
+  const page =
+    search.get(section === "channels" ? "chat_app" : "connections_page") ?? "";
+  // The page of one app stands under the list of them.
+  const pages = page.startsWith("company/") ? ["company", page] : [page];
   write("replaceState", undefined, undefined, "", target());
   if (phone) write("pushState", "list", at(1), "", target());
   const root = phone ? 2 : 1;
-  write("pushState", "connections", at(root), "", target());
+  write("pushState", section, at(root), "", target());
   if (page)
-    write(
-      "pushState",
-      "connections",
-      { ...at(root + 1), appDepth: 1 },
-      page,
-      target(),
+    pages.forEach((name, place) =>
+      write(
+        "pushState",
+        section,
+        { ...at(root + place + 1), appDepth: place + 1 },
+        name,
+        target(),
+      ),
     );
 }
 

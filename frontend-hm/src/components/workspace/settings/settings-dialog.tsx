@@ -347,7 +347,13 @@ export function SettingsDialog({
   const innerTitle = list
     ? t.connections[list === "address" ? "byAddress" : list].heading
     : sub
-      ? channelHeading(sub, channels.groups, locale === "zh-CN", administrator)
+      ? channelHeading(
+          sub,
+          channels.groups,
+          locale === "zh-CN",
+          administrator,
+          t.pages.appName,
+        )
       : aiLayer
         ? isSearchLayer(aiLayer)
           ? (keyTitle ?? t.aiModels.lead.search)
@@ -523,10 +529,10 @@ export function SettingsDialog({
         }}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
-          // A list opened by its address is there at once: its title has the
-          // focus, not the section at the left.
+          // A list or an app's page opened by its address can be there at once:
+          // its title has the focus, not the section at the left.
           const focus = desktop
-            ? list
+            ? sub
               ? innerRef.current
               : rowRefs.current.get(active)
             : titleRef.current;

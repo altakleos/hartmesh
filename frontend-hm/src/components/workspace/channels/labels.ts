@@ -1,4 +1,5 @@
 import { isOn } from "@/core/channels/provider-state";
+import type { ChannelProvider } from "@/core/channels/types";
 
 import type { Group } from "../settings/use-settings-channels";
 export function accountCount(n: number, zh: boolean) {
@@ -50,11 +51,16 @@ export function accountSummary(
     ? `保留 ${kept} 个账号`
     : `${kept} account${kept === 1 ? "" : "s"} kept`;
 }
+/** The page of the provider's app, in place of the steps for a company's own. */
+export function offersSimplerWay(p: ChannelProvider, own: boolean) {
+  return !p.configured && !!p.shared_app && !(own && p.shared_app.own_offered);
+}
 export function channelHeading(
   path: string,
   groups: Map<string, Group>,
   zh: boolean,
   admin: boolean,
+  product: string,
 ) {
   const [first, second] = path.split("/");
   if (first === "company") {
@@ -64,6 +70,10 @@ export function channelHeading(
     if (app) {
       const name = app.display_name;
       if (page === "ready") return name;
+      if (offersSimplerWay(app, page === "own"))
+        return zh
+          ? `将 ${product} 添加到 ${name}`
+          : `Add ${product} to ${name}`;
       if (app.configured)
         return zh ? `更改 ${name} 的密钥` : `Change the ${name} keys`;
       return zh ? `设置 ${name}` : `Set up ${name}`;

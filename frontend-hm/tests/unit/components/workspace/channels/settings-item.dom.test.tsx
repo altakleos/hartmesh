@@ -60,11 +60,13 @@ test("legacy company links resolve to the app list", () => {
       },
     ],
   ]);
-  expect(channelHeading("company/slack", groups, false, true)).toBe(
+  expect(channelHeading("company/slack", groups, false, true, "Harbor")).toBe(
     "Apps for the company",
   );
-  expect(channelHeading("company/telegram", groups, true, true)).toBe(
+  expect(channelHeading("company/telegram", groups, true, true, "Harbor")).toBe(
     "公司的 Telegram",
   );
-  expect(channelHeading("company/slack", groups, false, false)).toBeUndefined();
+  expect(
+    channelHeading("company/slack", groups, false, false, "Harbor"),
+  ).toBeUndefined();
 });

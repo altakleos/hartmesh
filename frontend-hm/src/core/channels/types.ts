@@ -1,3 +1,5 @@
+import type { SignInState } from "@/core/connections/types";
+
 export type ChannelProviderId = "telegram" | "slack" | "discord" | string;
 
 export interface ChannelCredentialField {
@@ -53,6 +55,20 @@ export type ChannelSetupReason =
   | "app-token-scope"
   | "no-connection";
 
+/** The provider's own app of a chat service, beside one of the company's. */
+export interface SharedChatApp {
+  /** Whose app runs; null while none is set up. */
+  in_use: "own" | "provider" | null;
+  /** Where the provider's app stands, by the name a question about it has. */
+  workspace: string | null;
+  /** The provider's word: open to all, only to who has it, or to nobody. */
+  state: SignInState;
+  /** Whether the provider has tried it; `unverified` speaks of the own app. */
+  tested: boolean;
+  /** Whether a company can still set up an app of its own. */
+  own_offered: boolean;
+}
+
 export interface ChannelProvider {
   provider: ChannelProviderId;
   display_name: string;
@@ -86,6 +102,12 @@ export interface ChannelProvider {
   /** Opens the bot. Absent while something it needs is not known. */
   open?: string | null;
   find?: ChannelText | null;
+  /**
+   * Administrators only. Absent unless the provider's app is offered or in use,
+   * or is stopped for a company that had chosen it and disconnected. Without it
+   * every page is the one for a company's own app.
+   */
+  shared_app?: SharedChatApp | null;
 }
 
 export interface ChannelProvidersResponse {
