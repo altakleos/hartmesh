@@ -42,6 +42,16 @@ an `id_token` without the pack's `work_account_claim` is a private account.
 refused account's name goes only to the person who signed in, a connected one's
 only to its owner and administrators, and never into a conversation that others
 may read (`synth_reader`).
+`chat_sign_in.py` adds the provider's Slack app by the same callback. Its pending
+sign-ins have the service ID `chat:slack`: `_consume` hands them over, and
+`take_outcome` leaves them to `GET /api/channels/slack/app/return`. Ask whatever
+can refuse before the code is exchanged, since from then on the app is in the
+workspace. After that never drop a token: use it, or keep it as `leaving`, and
+commit the outcome with it. A used-up state that led to no token is a possible
+loss (`possible_loss`) until any token is stored; only `_settle` reads it, also
+at each round of `service_status.poll`. Delete sign-ins through `past_sign_ins`,
+which spares it. Administrators only, read anew in each transaction. While
+`SLACK_APP_READY` is false its routes match nothing.
 Tell operators through `tell_operator`: one line when a fault begins, one when
 it is over. Tests use `company` and `says` from
 `tests/support/provider_app_company.py`, with a sign-in service on loopback;

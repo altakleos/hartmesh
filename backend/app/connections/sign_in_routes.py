@@ -1,6 +1,7 @@
 """Browser routes for connecting one signed-in person's or the company's account."""
 
 import asyncio
+from functools import partial
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -34,6 +35,12 @@ async def _caller(request):
     return str(user.id), await is_admin_user(request)
 
 
+async def _slack_side(request):
+    from app.gateway.routers.slack_app import slack_side
+
+    return await slack_side(request)
+
+
 @router.get("/callback")
 async def return_from_service(request: Request):
     user = None if request.headers.get("authorization") is not None else await get_optional_user_from_request(request)
@@ -45,7 +52,7 @@ async def return_from_service(request: Request):
     else:
         parameters = {key: request.query_params[key] for key in ("code", "state", "error", "error_description", "iss") if key in request.query_params}
         try:
-            location = await callback(service, user=str(user.id), administrator=await is_admin_user(request), parameters=parameters)
+            location = await callback(service, user=str(user.id), administrator=await is_admin_user(request), parameters=parameters, slack=partial(_slack_side, request))
         except ConnectionRefusal as exc:
             # The state cannot be trusted or marked seen if its database went offline.
             if exc.reason != "sign-in-unavailable":
