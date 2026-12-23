@@ -22,6 +22,7 @@ from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
 
 from app.connections.authority import lock_company_administrator
+from app.gateway.account_data.let_in import let_in_again
 from app.gateway.auth import account_acts, account_rules, account_work, local_accounts, password_links
 from app.gateway.auth.accounts import AccountsCommand, CommandError
 from app.gateway.auth.models import User
@@ -31,7 +32,8 @@ from deerflow.persistence.mcp_tasks import McpTaskRepository
 from deerflow.persistence.run import RunRepository
 from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
 from deerflow.persistence.subagent_batches import SubagentBatchRepository
-from deerflow.persistence.user.access import AccountIsOff
+from deerflow.persistence.user.access import AccountIsOff, DisabledIdentityRow
+from deerflow.persistence.user.model import UserRow
 
 BACKEND = Path(__file__).parents[1]
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
@@ -241,6 +243,14 @@ async def _world(installation):
             await session.run_sync(lock_company_administrator, str(bo.id))
 
     sf = installation.sf
+    # Deleted people, one for each time somebody is let in again.
+    async with sf.begin() as session:
+        for number in range(40):
+            gone = {"oauth_provider": "sso", "oauth_id": f"gone-{number}", "oauth_issuer": ISSUER, "released_at": NOW, "email_released_from": f"gone-{number}@example.com"}
+            session.add(UserRow(id=f"gone-{number}", email=f"released-gone-{number}@example.com", **gone))
+            session.add(DisabledIdentityRow(issuer=ISSUER, subject=f"gone-{number}", disabled_at=NOW))
+    gone_people = iter(range(40))
+
     server = account_work.AccountWork(account_work.Reach(sf=sf, users=users, runs=RunRepository(sf), schedules=schedules, batches=SubagentBatchRepository(sf), tasks=McpTaskRepository(sf), connections=chat))
     cy = await users.create_user(User(email="cy@example.com", password_hash="x"))
 
@@ -273,6 +283,7 @@ async def _world(installation):
             "lift": lambda: users.lift_role_limit(ISSUER, sub),
             "sign in": lambda: users.record_sign_in(str(bo.id), system_role="admin", oauth_issuer=ISSUER, last_sign_in_at=NOW),
             "first sign-in": first_sign_in,
+            "let in again": lambda: let_in_again(users, f"gone-{next(gone_people)}", actor=account_acts.OPERATOR),
             "first set-up": lambda: users.create_first_admin(User(email="late@example.com", system_role="admin")),
             "change the account": lambda: users.update_user(bo),
             "change the password": lambda: users.replace_password(str(bo.id), "x"),
@@ -289,8 +300,8 @@ async def _world(installation):
     )
 
 
-ACCOUNT_PATHS = ("turn off", "look again", "turn on", "limit", "lift", "sign in", "first sign-in", "first set-up", "change the account", "change the password", "release the address", "choose with a link", "make a link", "end a link")
-ACCOUNT_PATHS += ("add with a link", "correct a name")
+ACCOUNT_PATHS = ("turn off", "look again", "turn on", "limit", "lift", "sign in", "first sign-in", "let in again", "first set-up", "change the account", "change the password", "release the address")
+ACCOUNT_PATHS += ("choose with a link", "make a link", "end a link", "add with a link", "correct a name")
 
 
 @pytest.mark.asyncio
@@ -341,6 +352,9 @@ CROSSINGS = [
     ("disconnect the chat app", "disconnect the chat app"),
     ("disconnect the chat app", "confirm a code"),
     ("first set-up", "first sign-in"),
+    ("let in again", "turn off"),
+    ("let in again", "confirm a code"),
+    ("let in again", "look for what is left"),
     ("change the password", "limit"),
 ]
 
@@ -411,8 +425,6 @@ BORROWED = {"_lower_to", "_user_to_row", "_row_to_user"}
 
 
 def test_every_writer_of_a_role_a_refusal_or_a_limit_takes_the_lock():
-    from deerflow.persistence.user.model import UserRow
-
     assert {"system_role", "released_at"} <= set(UserRow.__table__.c.keys())
     writers, missing = set(), []
     for path in [*(BACKEND / "app").rglob("*.py"), *(BACKEND / "packages/harness/deerflow").rglob("*.py")]:

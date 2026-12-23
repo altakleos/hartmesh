@@ -40,6 +40,7 @@ import sqlalchemy as sa
 
 from app.gateway.auth.accounts import released_email_for
 from deerflow.agent_instances.contract import DefinitionSnapshot
+from deerflow.persistence.user.access import given_up_subject
 
 
 class Decision(StrEnum):
@@ -158,6 +159,12 @@ _OWN = "The person's own."
 _BEFORE_HELD = ("service_connections", "scheduled_tasks", "channel_connections")
 _TELEGRAM = "Belongs to the person's own Telegram connection."
 
+
+def _listed_as_deleted(gone: Gone) -> sa.ColumnElement[bool]:
+    """A company account, unless the person was let in again: then it is another account that has the address."""
+    return sa.and_(sa.column("oauth_provider").is_not(None), sa.column("oauth_id") != given_up_subject(gone.account_id))
+
+
 TABLES: tuple[Table, ...] = (
     # --- The account ---------------------------------------------------------
     Table(
@@ -168,11 +175,9 @@ TABLES: tuple[Table, ...] = (
         people="id oauth_provider oauth_id oauth_issuer released_at",
         removed={
             "email": lambda gone: released_email_for(gone.account_id),
-            # ``accounts.py`` reads from this column that an account is released. Once a
-            # deletion empties it, that has to be read from ``released_at``.
-            "email_released_from": lambda _gone: sa.case((sa.column("oauth_provider").is_not(None), sa.func.coalesce(sa.column("email_released_from"), sa.column("email"))), else_=sa.null()),
+            "email_released_from": lambda gone: sa.case((_listed_as_deleted(gone), sa.func.coalesce(sa.column("email_released_from"), sa.column("email"))), else_=sa.null()),
             # Kept with that address, so that the list of deleted accounts can name them.
-            "released_name": lambda _gone: sa.case((sa.column("oauth_provider").is_not(None), sa.func.coalesce(sa.column("released_name"), sa.column("display_name"))), else_=sa.null()),
+            "released_name": lambda gone: sa.case((_listed_as_deleted(gone), sa.func.coalesce(sa.column("released_name"), sa.column("display_name"))), else_=sa.null()),
             "display_name": None,
             "display_name_search": None,
             "password_hash": None,
