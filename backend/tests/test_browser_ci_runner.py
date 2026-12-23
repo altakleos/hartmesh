@@ -1,6 +1,7 @@
 """Host browser CI installs the locked runtime and verifies it before tests."""
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -203,3 +204,11 @@ exports.chromium = { async launch() {
     assert (result.returncode == 0) is (failure is None)
     if failure:
         assert f"{failure} refused" in result.stderr
+
+
+@pytest.mark.parametrize("config", sorted((ROOT / "frontend-hm").glob("playwright*.config.ts")), ids=lambda path: path.name)
+def test_browser_suites_run_against_a_built_frontend(config):
+    # The development server's pages take no input until its reload socket has sent
+    # them data, so a socket that is blocked or cut leaves them dead for good.
+    source = config.read_text(encoding="utf-8")
+    assert not re.search(r"\bnext(\.js)? dev\b|\bpnpm (run )?dev\b", source)
