@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import threading
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -14,7 +16,17 @@ from uuid import uuid4
 from sqlalchemy import select, update
 
 from deerflow.mcp.headers import illegal_header_value_reason
-from deerflow.mcp.service_connections import ConnectionNeedsReconnect, ServiceConnectionUnavailable, account_active, app_unavailable, app_unusable, credentials_unreadable, http_status_of, key_headers, whom_to_ask
+from deerflow.mcp.service_connections import (
+    ConnectionNeedsReconnect,
+    ServiceConnectionUnavailable,
+    account_active,
+    app_unavailable,
+    app_unusable,
+    credentials_unreadable,
+    http_status_of,
+    key_headers,
+    whom_to_ask,
+)
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, destination_allowed, hosts_changed
 from deerflow.mcp.service_http import SIGN_IN_ANSWER_BYTES, ServiceTransportError, access_expiry, post_service_json
 from deerflow.mcp.service_questions import catalogue_account
@@ -61,21 +73,55 @@ class Access:
         return {"Authorization": "Bearer " + self.access}
 
 
-def _needs(store, db, definition, row, entry, reason=None, user_id=None):
-    """``user_id``: who asks, for a connection of the company."""
-    person = row.owner_user_id or user_id
-    administrator = holds_admin_role(db, db.get(UserRow, person) if person else None)
+# In a synth: who wrote to it, or "" where it works alone. What is said there may be read by others too.
+synth_reader: ContextVar[str | None] = ContextVar("connection_synth_reader", default=None)
+
+
+def _administrator(db, row, user_id):
+    """Whether who reads the answer is one. ``user_id``: who asks, for a connection of the company."""
+    reader = synth_reader.get()
+    person = row.owner_user_id or (user_id if reader is None else reader)
+    return holds_admin_role(db, db.get(UserRow, person) if person else None)
+
+
+def _next_sign_in(store, db, row, entry):
+    """What keeps a new sign-in from working now: whether the provider's app is not open, and whether the company has to set up its own first."""
     client = None
-    ask = None
+    stopped = False
     if entry.client == "provided":
         # Signing in again uses the app in use now, whichever this connection was made with.
         origin = store.app_for_sign_in(db, store.catalog.entry(row.service_id, "own"), db.get(ConnectionClientRow, entry.client_key))
         entry = store.catalog.entry(row.service_id, origin)
         client = store.registration(db, entry.client_key, origin)
-        if origin != "own" and store.provider_app_state(db, entry) != "open":
-            ask = whom_to_ask(store, administrator)
+        stopped = origin != "own" and store.provider_app_state(db, entry) != "open"
     needs_setup = entry.client == "provided" and (not client or client.refused or client.secret is None or hosts_changed(client.hosts, client_hosts(entry)) or getattr(store, "return_address", client.redirect_uri) != client.redirect_uri)
+    return stopped, needs_setup
+
+
+def _needs(store, db, definition, row, entry, reason=None, user_id=None):
+    administrator = _administrator(db, row, user_id)
+    stopped, needs_setup = _next_sign_in(store, db, row, entry)
+    ask = whom_to_ask(store, administrator) if stopped else None
     return ConnectionNeedsReconnect(definition, reason or row.state_reason, administrator=administrator, setup_needed=needs_setup, ask=ask)
+
+
+def _private(store, db, row, service, user_id, *, shared_synth=False):
+    """Why nothing uses this private account, and what the person can do now.
+
+    Its name goes to its owner, and the company's to administrators, but not
+    where others read it. It comes from outside and stands in a prompt.
+    """
+    mine, administrator = row.scope == "personal", _administrator(db, row, user_id)
+    named = not shared_synth if mine else administrator and synth_reader.get() is None
+    account = html.escape(row.account_label, quote=False) if named and row.account_label else "This"
+    vendor = store.catalog.client_display(service.client_key).vendor or service.name
+    if not mine and not administrator:
+        remedy = " Ask an administrator."
+    elif any(_next_sign_in(store, db, row, service)):
+        remedy = ""
+    else:
+        remedy = f" {'You can connect your' if mine else 'Connect a'} work account in Settings > Connections."
+    return f"{account} is a private {vendor} account, and your company allows only work accounts.{remedy}"
 
 
 def _read(definition, tool, user_id, *, check=False):
@@ -103,8 +149,10 @@ def _read(definition, tool, user_id, *, check=False):
         if reason := app_unusable(store, db, row, service):
             if reason == "needs-reconnect":
                 raise _needs(store, db, definition, row, service, "client-replaced", user_id)
-            person = db.get(UserRow, user_id or row.owner_user_id) if user_id or row.owner_user_id else None
-            ask = whom_to_ask(store, holds_admin_role(db, person))
+            if reason == "private-not-allowed":
+                why = _private(store, db, row, service, user_id, shared_synth=shared_synth)
+                raise ServiceConnectionUnavailable(reason, guidance=f"{service.name} was not used: {why} The connection is kept, and works again when an administrator allows private accounts.")
+            ask = whom_to_ask(store, _administrator(db, row, user_id))
             raise app_unavailable(row, service.name, ask) if reason == "app-unavailable" else ServiceConnectionUnavailable(reason)
         entry = store.catalog.with_origin(service, row.client_origin)
         if tool is not None:

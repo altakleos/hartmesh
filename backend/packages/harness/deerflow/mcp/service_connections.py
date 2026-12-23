@@ -16,6 +16,7 @@ from pydantic import PrivateAttr
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from deerflow.agent_instances.contract import KEPT_REASONS
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
 from deerflow.mcp import service_catalog
@@ -43,6 +44,8 @@ class ConnectionStore(Protocol):
     def registration(self, session, client_key: str, origin: str, *, for_use: bool = False): ...
 
     def provider_app_state(self, session, entry) -> str | None: ...
+
+    def private_accounts_allowed(self, session, entry) -> bool | None: ...
 
 
 _store: ConnectionStore | None = None
@@ -74,6 +77,7 @@ _GUIDANCE = {
     "unreachable": "The service could not be reached. Check whether the action completed before repeating it.",
     "sign-in-unreachable": "{service} cannot be reached right now, so the action was not done. It works again by itself: try again in a few minutes. The connection does not need reconnecting; do not tell the person to reconnect it.",
     "app-unavailable": "{service} isn't available right now, so nothing uses this connection. It is kept, and works again without a new sign-in. Ask {ask}. Do not tell the person to reconnect it or to sign in again: that would not help.",
+    "private-not-allowed": "{service} was not used: this connection is a private account, and your company allows only work accounts. It is kept. Ask {ask}.",
     "not-owner": "This connection belongs to another person.",
     "account-off": "The account this connection belongs to is turned off.",
     "busy": "{service} was not used: the connection was being renewed and the wait ran out, so nothing was sent. Try again in a moment. The connection does not need reconnecting; do not tell the person to reconnect it.",
@@ -219,12 +223,18 @@ def app_reason(origin, state, *, own_in_use):
     return "needs-reconnect" if own_in_use else "app-unavailable"
 
 
+def private_reason(row, allowed):
+    """The same for a private account. ``allowed`` is None where nobody tells them apart; the company's own app never does."""
+    return "private-not-allowed" if row.client_origin != "own" and row.private_account and allowed is False else None
+
+
 def app_unusable(store, db, row, service):
     if row.client_origin == "own":
         return None
     own = db.get(ConnectionClientRow, service.client_key)
     own_in_use = own is not None and store.app_for_sign_in(db, service, own) == "own"
-    return app_reason(row.client_origin, store.provider_app_state(db, service), own_in_use=own_in_use)
+    lost = app_reason(row.client_origin, store.provider_app_state(db, service), own_in_use=own_in_use)
+    return lost or private_reason(row, store.private_accounts_allowed(db, service))
 
 
 def _build(store, db, row, *, shared_synth=False):
@@ -479,7 +489,7 @@ async def discover_service_connection(name, *, expected_definition, fresh=False)
             if name != _name(definition) or definition != expected_definition:
                 return CompanyServerTools(reason="changed")
             if not definition.enabled:
-                if data["unusable"] in ("needs-reconnect", "app-unavailable"):
+                if data["unusable"] in ("needs-reconnect", *KEPT_REASONS):
                     from deerflow.mcp.service_credentials import _read
 
                     await asyncio.to_thread(_read, definition, None, None)
@@ -570,7 +580,7 @@ async def probe_connection(row_id, *, verification=False):
     except ServiceConnectionUnavailable as exc:
         if exc.reason == "busy":
             problem = "timeout"
-        elif exc.reason in ("changed", "app-unavailable"):
+        elif exc.reason in ("changed", *KEPT_REASONS):
             pass  # Return the current generation’s state, discarding the stale listing.
         elif exc.reason == "sign-in-unreachable":
             problem = exc.reason
@@ -586,7 +596,7 @@ async def probe_connection(row_id, *, verification=False):
             problem = reason if reason in ("timeout", "not-mcp") else "unreachable"
     latest = await asyncio.to_thread(_current, row_id)
     current = latest.service_connection["unusable"]
-    if current not in (None, "needs-reconnect", "app-unavailable"):
+    if current not in (None, "needs-reconnect", *KEPT_REASONS):
         raise ServiceConnectionUnavailable(current)
     result = dict(state=current or "connected", tool_count=len(names) if names is not None else None, problem=problem)
     if verification:
@@ -595,18 +605,21 @@ async def probe_connection(row_id, *, verification=False):
 
 
 def _not_working(store, db, owner_user_id):
-    """The unusable connections of enabled services this person can have: name, scope, whether a new sign-in is needed, and what is said where one is of use."""
-    from deerflow.mcp.service_credentials import _needs
+    """The unusable connections of enabled services this person can have: name, scope, whether a new sign-in is needed, and what is said where the person can do something."""
+    from deerflow.mcp.service_credentials import _needs, _private
 
     rows = db.scalars(select(ServiceConnectionRow).where(or_(ServiceConnectionRow.scope == "company", ServiceConnectionRow.owner_user_id == owner_user_id)))
     for row in rows:
         definition = _build(store, db, row)
         data = definition.service_connection
-        if data["unusable"] not in ("needs-reconnect", "app-unavailable") or not account_active(db, row.owner_user_id):
+        if data["unusable"] not in ("needs-reconnect", *KEPT_REASONS) or not account_active(db, row.owner_user_id):
             continue
         service = store.catalog.entry(row.service_id, "own")
         if data["unusable"] == "app-unavailable":
             yield service.name, row.scope, row.state != "connected", None
+            continue
+        if data["unusable"] == "private-not-allowed":
+            yield service.name, row.scope, False, ServiceConnectionUnavailable("private-not-allowed", guidance=_private(store, db, row, service, owner_user_id))
             continue
         entry = store.catalog.with_origin(service, row.client_origin)
         reason = row.state_reason
@@ -625,14 +638,20 @@ def needing_reconnect(owner_user_id):
     if store is None or store.cipher is None:
         return []
     with store.transaction() as db:
-        return sorted((name, scope, detail.ask_admin) for name, scope, _, detail in _not_working(store, db, owner_user_id) if detail and detail.ask is None)
+        return sorted((name, scope, detail.ask_admin) for name, scope, _, detail in _not_working(store, db, owner_user_id) if detail and detail.reason == "needs-reconnect" and detail.ask is None)
 
 
 def connections_not_available(owner_user_id):
-    """The ones only the provider can help with now, whether each needs a new sign-in afterwards, and whom this person asks."""
+    """The ones only the provider can help with now, whether each needs a new sign-in afterwards; the private accounts
+    that are not allowed, with what this person reads about each; and whom this person asks about the first."""
     store = get_connection_store()
     if store is None or store.cipher is None or not service_catalog.PROVIDER_APPS_READY:
-        return [], None
+        return [], [], None
     with store.transaction() as db:
-        found = sorted((name, scope, sign_in) for name, scope, sign_in, detail in _not_working(store, db, owner_user_id) if detail is None or detail.ask is not None)
-        return found, whom_to_ask(store, holds_admin_role(db, db.get(UserRow, owner_user_id)))
+        unavailable, private = [], []
+        for name, scope, sign_in, detail in _not_working(store, db, owner_user_id):
+            if detail and detail.reason == "private-not-allowed":
+                private.append((name, scope, detail.guidance))
+            elif detail is None or detail.ask is not None:
+                unavailable.append((name, scope, sign_in))
+        return sorted(unavailable), sorted(private), whom_to_ask(store, holds_admin_role(db, db.get(UserRow, owner_user_id)))

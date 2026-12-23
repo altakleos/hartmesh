@@ -17,6 +17,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import sessionmaker
 
+from app.connections.authority import lock_company_administrator
 from app.connections.cipher import connections_cipher
 from app.connections.sign_in_service import SignInServiceSettings, sign_in_service_report
 from app.connections.store import ConnectionRefusal, ConnectionStore, unavailable
@@ -27,7 +28,7 @@ from deerflow.config.model_provider_catalog import load_providers
 from deerflow.config.search_catalog import load_searches
 from deerflow.mcp import service_catalog
 from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog
-from deerflow.mcp.service_connections import app_reason
+from deerflow.mcp.service_connections import app_reason, private_reason
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, hosts_changed
 from deerflow.mcp.service_pack import pack_summary
 from deerflow.mcp.theme_pack import load_themes
@@ -98,6 +99,8 @@ class _Snapshot:
     # Whose app a new sign-in uses, by client key, and how many connections use the company's own beside the provider's.
     in_use: dict = field(default_factory=dict)
     own_connections: dict = field(default_factory=dict)
+    # Where its private accounts are told apart: the decision, by whom and when, and how many are connected.
+    private_accounts: dict = field(default_factory=dict)
 
 
 def _key_state(value):
@@ -176,6 +179,7 @@ class ConnectionService:
             switches={row.service_id: row for row in session.scalars(select(ConnectionServiceRow))},
             clients={row.client_key: row for row in session.scalars(select(ConnectionClientRow))},
             app_states={key: self.store.provider_app_state(session, entries[0]) for key, entries in self._siblings.items()},
+            private_accounts=self._private_accounts(session, counted=administrator),
         )
         if service_catalog.PROVIDER_APPS_READY:
             result.provider_used = set(session.scalars(select(ServiceConnectionRow.service_id).where(ServiceConnectionRow.client_origin != "own").distinct()))
@@ -197,6 +201,22 @@ class ConnectionService:
         for client in result.clients.values():
             if client.client_secret_enc is not None and self.store.cipher:
                 result.client_keys[client.client_key] = _key_state(self.store.inspect_client(client))
+        return result
+
+    def _private_accounts(self, session, *, counted):
+        """The decision for each client whose private accounts are told apart. ``counted``: with how many are connected."""
+        apart = {key: entries for key, entries in self._siblings.items() if self.store.work_account_claim(entries[0]) is not None}
+        if not apart:
+            return {}
+        app, row = ProviderAppRow, ServiceConnectionRow
+        decided = {key: (allowed, by, at) for key, allowed, by, at in session.execute(select(app.app, app.private_allowed, app.private_by, app.private_at))}
+        numbers = {}
+        if counted:
+            numbers = dict(session.execute(select(row.service_id, func.count()).where(row.client_origin != "own", row.private_account.is_(True)).group_by(row.service_id)).tuples().all())
+        result = {}
+        for key, entries in apart.items():
+            allowed, by, at = decided.get(key, (False, None, None))
+            result[key] = {"allowed": allowed, "number": sum(numbers.get(entry.id, 0) for entry in entries), "by": by, "at": _iso(at)}
         return result
 
     def _setup_state(self, entry, snap):
@@ -245,6 +265,7 @@ class ConnectionService:
             "trouble": _localized_dict(shared.trouble),
             "own_app": entry.client_key in snap.clients,
             "own_connections": snap.own_connections.get(entry.client_key, 0),
+            **({"private_accounts": private} if (private := snap.private_accounts.get(entry.client_key)) else {}),
         }
 
     def _service_status(self, identifier, snap):
@@ -279,8 +300,8 @@ class ConnectionService:
             state = "no-longer-offered"
         elif not switch or not switch.enabled:
             state = "switched-off"
-        elif lost := self._app_reason(service, row.client_origin, snap):
-            # Worked out here and never stored, so that an app that is open again needs no repair.
+        elif lost := self._app_reason(service, row.client_origin, snap) or private_reason(row, snap.private_accounts.get(service.client_key, {}).get("allowed")):
+            # Worked out here and never stored, so that nothing needs a repair when it can be used again.
             state, reason = lost, "client-replaced" if lost == "needs-reconnect" else lost
         return state, reason
 
@@ -486,7 +507,7 @@ class ConnectionService:
             for row in rows:
                 state, reason = self._state(row, snap)
                 connections[row.scope] += 1
-                # ``app_unavailable`` is there only where it counts something.
+                # ``app_unavailable`` and ``private_not_allowed`` are there only where they count something.
                 by_state[state.replace("-", "_")] = by_state.get(state.replace("-", "_"), 0) + 1
                 if state != "connected":
                     service_state = self._service_status(identifier, snap)
@@ -669,6 +690,19 @@ class ConnectionService:
         if operator:
             return {"client_key": client_key, "services": [e.id for e in entries], "verdict": "cleared" if row else "already_clear", "connections": affected}
         return None
+
+    def set_private_accounts(self, client_key, allowed, actor):
+        """Whether private accounts may use the provider's app. Holds at once, for every service of the client."""
+        if self.reason in {"no-secret", "no-database"}:
+            raise unavailable(self.reason)
+        entries = self._client_services(client_key, False)
+        if self.store.work_account_claim(entries[0]) is None:
+            raise ConnectionRefusal("app-not-offered", f"{entries[0].name} does not tell private accounts apart on this installation.")
+        with self.store.transaction(write=True) as session:
+            if not lock_company_administrator(session, actor):
+                raise ConnectionRefusal("not-administrator", "Only an administrator can do this.", status=403)
+            ServiceConnectionRepository(session).allow_private_accounts(client_key, allowed, actor, datetime.now(UTC))
+            return {"client_key": client_key, "private_accounts": self._private_accounts(session, counted=True)[client_key]}
 
     @staticmethod
     def _pack_identity(catalogue):

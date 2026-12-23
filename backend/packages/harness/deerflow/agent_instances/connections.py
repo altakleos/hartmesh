@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
-from deerflow.agent_instances.contract import AgentConflict, Refusal
+from deerflow.agent_instances.contract import KEPT_REASONS, AgentConflict, Refusal
 from deerflow.capabilities.runtime import installation_id
 from deerflow.config.extensions_config import (
     ExtensionsConfig,
@@ -26,7 +26,7 @@ from deerflow.config.extensions_config import (
 
 BINDING_SECRET = "instance_binding_secret"
 # A connection that does not work now may be switched on for a synth: it can work again.
-_CAN_GIVE = {None, "switched-off", "needs-reconnect", "app-unavailable"}
+_CAN_GIVE = {None, "switched-off", "needs-reconnect", *KEPT_REASONS}
 
 
 def _conflict(reason):
@@ -208,8 +208,8 @@ def _current():
 def granted_connections(instance):
     """Read the current file strictly. Only a valid, enabled, uniquely bound grant is usable.
 
-    One that lost its app is listed too, with its reason: the synth says so, and
-    it gives no tools.
+    One that lost its app, or whose private account is not allowed, is listed
+    too, with its reason: the synth says so, and it gives no tools.
     """
     raw = _current()
     entries = _grants(raw, instance)
@@ -354,6 +354,10 @@ def current_grant(instance, binding):
     item = matches[0]
     if not _known_grant(_grants(raw, instance).get(binding)):
         raise _conflict("not-given")
+    if item.reason in KEPT_REASONS and item.catalogue:
+        from deerflow.mcp.service_credentials import _read
+
+        _read(item.server, None, None)  # It refuses, and says what the person who asks can do.
     if item.reason is not None:
         raise _conflict(item.reason)
     return item

@@ -31,7 +31,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 SERVICE, KEY = "moss-crm", "moss"
 CONNECTION = f"{SERVICE}-ana"
 VENDOR = "moss.example.test"
-TOKENS = {"access_token": "fresh-access", "token_type": "Bearer", "refresh_token": "fresh-renewal", "expires_in": 3600}
+TOKENS = {"access_token": "fresh-access", "token_type": "Bearer", "refresh_token": "fresh-renewal", "expires_in": 3600, "id_token": "e30.eyJvcmciOiAiZXhhbXBsZS50ZXN0In0."}  # {"org": "example.test"}
 
 
 @pytest.fixture
@@ -297,7 +297,7 @@ def test_a_sign_in_ends_with_the_app_it_began_with(company, origin):
     [(url, form)] = here.sent
     assert (url, form["client_id"], form["client_secret"]) == ((f"{ADDRESS}/{KEY}/token", SERVICE_ID, SERVICE_SECRET) if origin == "provider" else (f"https://{VENDOR}/token", "moss-app", "moss-app-secret"))
     assert ("resource" in form) == (origin == "own")
-    assert (row.client_origin, row.client_id, row.private_account) == (origin, form["client_id"], None)
+    assert (row.client_origin, row.client_id, row.private_account) == (origin, form["client_id"], False if origin == "provider" else None)
     assert row.issued_hosts == (["moss-crm.example.test", "sign-in.example.test"] if origin == "provider" else ["moss-crm.example.test", VENDOR])
 
 

@@ -937,18 +937,24 @@ def _reconnect_prompt(user_id: str) -> str:
 
     try:
         connections = needing_reconnect(user_id)
-        kept, ask = connections_not_available(user_id)
+        kept, private, ask = connections_not_available(user_id)
     except Refusal:
         # A temporarily unavailable connection store cannot supply instructions.
         return ""
     prompt = ""
+    whose = {"company": "the company's", "personal": "the person's own"}
     if kept:
-        whose = {"company": "the company's", "personal": "the person's own"}
         named = "\n".join(f"- {name} ({whose[scope]}{'; needs a new sign-in once it is available again' if sign_in else ''})" for name, scope, sign_in in kept)
         prompt = (
             f"\n\n<connections_not_available>\nThese services aren't available right now. Their connections are kept and give you no tools in this run:\n{named}\n"
             f"If the person asks for something one of them would give, say that it isn't available right now and that they can ask {ask}. "
             "Do not tell them to reconnect it or to sign in now. Unless a new sign-in is named above, it works again by itself.\n</connections_not_available>"
+        )
+    if private:
+        named = "\n".join(f"- {name} ({whose[scope]}): {why}" for name, scope, why in private)
+        prompt += (
+            f"\n\n<private_accounts_not_allowed>\nNothing uses these connections. They are kept and give you no tools in this run:\n{named}\n"
+            "If the person asks for something one of them would give, tell them what stands beside it.\n</private_accounts_not_allowed>"
         )
     if not connections:
         return prompt

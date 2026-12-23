@@ -51,6 +51,11 @@ class AppRequest(BaseModel):
     use: Literal["provider", "own"]
 
 
+class PrivateAccountsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    allowed: StrictBool
+
+
 async def connection_caller(request: Request):
     if getattr(request.state, "auth_source", AUTH_SOURCE_SESSION) != AUTH_SOURCE_SESSION:
         raise HTTPException(401, "Sign in to manage connections.")
@@ -100,6 +105,14 @@ async def choose_app(client_key: str, body: AppRequest, request: Request):
         raise HTTPException(404, "Not Found")
     service, actor = await _administrator(request, needs_host=True)
     return await use_app(service, client_key, body.use, actor)
+
+
+@router.put("/clients/{client_key}/private-accounts")
+async def set_private_accounts(client_key: str, body: PrivateAccountsRequest, request: Request):
+    if not service_catalog.PROVIDER_APPS_READY:
+        raise HTTPException(404, "Not Found")
+    service, actor = await _administrator(request)
+    return await run_drained_write("set private accounts switch", service.set_private_accounts, (Refusal,), client_key, body.allowed, actor)
 
 
 @router.put("/{service_id}/key")
