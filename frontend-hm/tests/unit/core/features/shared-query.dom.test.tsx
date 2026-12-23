@@ -15,7 +15,6 @@ import {
   useBranding,
   useCustomerAdministration,
   useBrowserControlEnabled,
-  useDeveloperSurfacesVisible,
   useMcpTasksEnabled,
   useSubagentBatchesCapability,
   useWorkspacePresentation,
@@ -42,7 +41,7 @@ const response = {
     },
   },
   ui: {
-    profile: "business",
+    technical_screens: true,
     starters: [{ id: "review", title: "Monthly review", prompt: "Review it." }],
   },
 };
@@ -54,7 +53,6 @@ function FeatureConsumers() {
   const batches = useSubagentBatchesCapability();
   const presentation = useWorkspacePresentation();
   const agents = useAgentsApiEnabled();
-  const developer = useDeveloperSurfacesVisible();
   return (
     <output data-testid="features">
       {JSON.stringify({
@@ -64,7 +62,6 @@ function FeatureConsumers() {
         batches,
         presentation,
         agents,
-        developer,
       })}
     </output>
   );
@@ -78,7 +75,6 @@ function state() {
     batches: ReturnType<typeof useSubagentBatchesCapability>;
     presentation: ReturnType<typeof useWorkspacePresentation>;
     agents: ReturnType<typeof useAgentsApiEnabled>;
-    developer: boolean;
   };
 }
 
@@ -127,8 +123,7 @@ describe("shared feature discovery", () => {
     expect(state().browser).toEqual({ enabled: false, isLoading: true });
     expect(state().tasks).toEqual({ enabled: false, isLoading: true });
     expect(state().batches.repositoryAvailable).toBe(false);
-    expect(state().presentation.profile).toBeUndefined();
-    expect(state().developer).toBe(true);
+    expect(state().presentation.technicalScreens).toBe(false);
     expect(mockedFetch).toHaveBeenCalledTimes(1);
     expect(mockedFetch).toHaveBeenCalledWith("/api/features");
 
@@ -152,17 +147,17 @@ describe("shared feature discovery", () => {
         isLoading: false,
       },
       presentation: {
-        profile: "business",
+        technicalScreens: true,
         starters: response.ui.starters,
         isLoading: false,
+        unread: false,
       },
       agents: { enabled: false, isLoading: false },
-      developer: false,
     });
     expect(mockedFetch).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps missing optional capabilities closed and legacy presentation open", async () => {
+  it("keeps missing optional capabilities and technical screens closed", async () => {
     mockedFetch.mockImplementation(async () =>
       Response.json({ agents_api: { enabled: true } }),
     );
@@ -185,11 +180,11 @@ describe("shared feature discovery", () => {
       isLoading: false,
     });
     expect(state().presentation).toEqual({
-      profile: "developer",
+      technicalScreens: false,
       starters: [],
       isLoading: false,
+      unread: false,
     });
-    expect(state().developer).toBe(true);
   });
 
   it("shares bounded retries, keeps failure defaults, and recovers on the next mount", async () => {
@@ -202,16 +197,15 @@ describe("shared feature discovery", () => {
     expect(state().browser).toEqual({ enabled: false, isLoading: false });
     expect(state().tasks).toEqual({ enabled: false, isLoading: false });
     expect(state().batches.repositoryAvailable).toBe(false);
-    expect(state().presentation.profile).toBeUndefined();
+    expect(state().presentation.technicalScreens).toBe(false);
     expect(state().agents).toEqual({ enabled: true, isLoading: false });
-    expect(state().developer).toBe(true);
 
     app.rerender(<App client={client} show={false} />);
     mockedFetch.mockImplementation(async () => Response.json(response));
     app.rerender(<App client={client} />);
     await waitFor(() => expect(state().branding.isLoading).toBe(false));
     expect(mockedFetch).toHaveBeenCalledTimes(4);
-    expect(state().developer).toBe(false);
+    expect(state().presentation.technicalScreens).toBe(true);
   });
 
   it("retains an accepted answer during refetch failure and the agents fallback on a cold mount", async () => {
@@ -226,7 +220,7 @@ describe("shared feature discovery", () => {
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(state().branding.isLoading).toBe(false);
     expect(state().browser.enabled).toBe(true);
-    expect(state().developer).toBe(false);
+    expect(state().presentation.technicalScreens).toBe(true);
 
     app.unmount();
     mockedFetch.mockClear();
@@ -235,7 +229,7 @@ describe("shared feature discovery", () => {
     expect(state().branding.providerName).toBeNull();
     expect(state().branding.isLoading).toBe(true);
     expect(state().agents).toEqual({ enabled: false, isLoading: false });
-    expect(state().developer).toBe(true);
+    expect(state().presentation.technicalScreens).toBe(false);
   });
 });
 

@@ -439,6 +439,7 @@ test("keeps an interrupted subtask and its unmet goal readable after reload @pho
   page,
 }) => {
   mockLangGraphAPI(page, {
+    features: { technicalScreens: true },
     threads: [
       {
         thread_id: MOCK_THREAD_ID,
@@ -704,6 +705,7 @@ test("one run that reuses a call id keeps each subtask to its own result @phone"
     ];
   }
   mockLangGraphAPI(page, {
+    features: { technicalScreens: true },
     threads: [
       {
         thread_id: MOCK_THREAD_ID,

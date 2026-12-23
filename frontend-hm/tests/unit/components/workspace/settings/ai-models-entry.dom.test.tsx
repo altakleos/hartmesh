@@ -48,8 +48,8 @@ rs.mock("@/core/telegram-bots/hooks", () => ({
   useTelegramBots: () => ({}),
 }));
 rs.mock("@/core/features", () => ({
-  useDeveloperSurfacesVisible: () => true,
-  useWorkspacePresentation: () => ({ isLoading: false, profile: "business" }),
+  useBranding: () => ({ providerName: null }),
+  useWorkspacePresentation: () => ({ isLoading: false }),
   useAgentInstances: () => ({ known: false, enabled: false }),
 }));
 rs.mock("@/core/notification/hooks", () => ({ useNotification: () => ({}) }));

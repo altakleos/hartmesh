@@ -60,8 +60,9 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
    browser, MCP tasks, subagent batches, workspace presentation and Agents API
    hooks select from its raw response and share two retries; mount/focus still
    refresh stale data. Keep their own unknown/error defaults: branding waits,
-   optional capabilities stay disabled, developer screens stay available, and
-   Agents API keeps its last-known fallback. Do not split the transport cache
+   optional capabilities stay disabled, technical screens stay hidden, and
+   Agents API keeps its last-known fallback. Token counts need the technical
+   screens too: the list of models is not read again. Do not split the transport cache
    by selected field or introduce a module-global feature cache.
    Provider support can use the authenticated response's `branding.provider`.
    Workspace text uses the product identity. The document title suffix uses the
@@ -127,10 +128,6 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
    fixed page size and an explicit load-more control; full results remain available
    only through JSONL export. The panel must not infer batch mode from prompt text
    or inject the complete result set into chat state.
-   Settings > Integrations uses a local generation only to suppress stale React
-   callbacks; server-issued Lark flow generations must be passed through every
-   config/auth completion and across switch-or-register to authorization chains
-   so backend cross-tab ordering remains authoritative.
    Settings > Subagents reads one catalog for built-in, config, and managed
    definitions. Only administrators see managed-definition mutation controls;
    Custom Agent settings consume the same query and preserve stale selected names

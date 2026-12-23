@@ -1109,7 +1109,6 @@ test.describe("Telegram bots", () => {
         json: {
           agents_api: { enabled: true },
           telegram: READY,
-          ui: { profile: "business" },
           // Without it the page draws a files notice a Compose tenant never sees.
           storage_spaces: { enabled: true, state: "ready", own: "ready" },
         },

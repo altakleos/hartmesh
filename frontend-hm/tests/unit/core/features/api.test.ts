@@ -61,12 +61,12 @@ describe("subagent batch feature capability", () => {
 });
 
 describe("workspace presentation", () => {
-  it("reads the profile and the starters the deployment configured", async () => {
+  it("reads the technical screens and the starters of the server's answer", async () => {
     mockedFetch.mockResolvedValueOnce(
       jsonResponse({
         agents_api: { enabled: true },
         ui: {
-          profile: "business",
+          technical_screens: true,
           starters: [
             { id: "review", title: "Monthly review", prompt: "Build it." },
           ],
@@ -75,22 +75,20 @@ describe("workspace presentation", () => {
     );
 
     await expect(fetchWorkspacePresentation()).resolves.toEqual({
-      profile: "business",
+      technicalScreens: true,
       starters: [
         { id: "review", title: "Monthly review", prompt: "Build it." },
       ],
     });
   });
 
-  it("offers every screen when the Gateway predates the setting", async () => {
-    // A rolling upgrade must not take screens away from the people who had
-    // them, so an absent block reads as the profile that shows everything.
+  it("shows no technical screen when the Gateway doesn't know of them", async () => {
     mockedFetch.mockResolvedValueOnce(
       jsonResponse({ agents_api: { enabled: true } }),
     );
 
     await expect(fetchWorkspacePresentation()).resolves.toEqual({
-      profile: "developer",
+      technicalScreens: false,
       starters: [],
     });
   });
@@ -100,7 +98,6 @@ describe("workspace presentation", () => {
       jsonResponse({
         agents_api: { enabled: true },
         ui: {
-          profile: "kiosk",
           starters: [
             { id: "ok", title: "Fine", prompt: "Do it." },
             { id: "blank", title: "   ", prompt: "Do it." },
@@ -112,8 +109,7 @@ describe("workspace presentation", () => {
     );
 
     await expect(fetchWorkspacePresentation()).resolves.toEqual({
-      // An unknown profile is not a third mode; it is the safe one.
-      profile: "developer",
+      technicalScreens: false,
       starters: [{ id: "ok", title: "Fine", prompt: "Do it." }],
     });
   });

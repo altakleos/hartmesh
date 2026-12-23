@@ -80,9 +80,9 @@ import {
 } from "@/core/messages/human-input";
 import { readerTextOfMessage } from "@/core/messages/model-failure";
 import { isHiddenFromUIMessage } from "@/core/messages/utils";
-import { useModels } from "@/core/models/hooks";
+import { useTokenCounts } from "@/core/models/token-counts";
 import { useNotification } from "@/core/notification/hooks";
-import { useLocalSettings, useThreadSettings } from "@/core/settings";
+import { useThreadSettings } from "@/core/settings";
 import { subagentBatchesKey } from "@/core/subagent-batches";
 import type { AgentTarget } from "@/core/telegram-bots/web-pages";
 import { useFirstReply } from "@/core/threads/first-reply";
@@ -183,11 +183,10 @@ export default function ChatPage() {
     isWelcomeMode,
   );
   const [settings, setSettings] = useThreadSettings(threadId);
-  const [localSettings] = useLocalSettings();
   const { enabled: browserControlEnabled } = useBrowserControlEnabled();
   const storage = useStorage();
   const branding = useBranding();
-  const { tokenUsageEnabled } = useModels();
+  const tokenUsageInlineMode = useTokenCounts();
   const threadMetadata = useThreadMetadata(threadId, {
     enabled: !isNewThread && !isMock,
     isMock,
@@ -586,9 +585,6 @@ export default function ChatPage() {
     [people.people],
   );
 
-  const tokenUsageInlineMode = tokenUsageEnabled
-    ? localSettings.tokenUsage.inlineMode
-    : "off";
   const hasTodos = (thread.values.todos?.length ?? 0) > 0;
   const browserEnabled =
     !isNewThread && !isMock && browserControlEnabled && legacyCapabilities;

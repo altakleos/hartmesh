@@ -1103,7 +1103,6 @@ export interface Translations {
 
   // Welcome
   welcome: {
-    description: string;
     createYourOwnSkill: string;
     createYourOwnSkillDescription: string;
   };
@@ -1918,6 +1917,8 @@ export interface Translations {
     connectionUnreachable: string;
     connectionRestored: string;
     modelLoadFailed: string;
+    /** For those who see token counts. */
+    modelLoadFailedWithCounts: string;
     modelLoadRetry: string;
     modelLoadRetrying: string;
   };
@@ -2401,7 +2402,6 @@ export interface Translations {
       account: string;
       appearance: string;
       channels: string;
-      integrations: string;
       memory: string;
       tools: string;
       subagents: string;
@@ -2436,6 +2436,8 @@ export interface Translations {
       versionAndSupport: string;
       advanced: string;
       seats: (used: number, allowed: number) => string;
+      notSwitchedOn: (provider: string | null) => string;
+      notAvailable: string;
     };
     customAgents: { body: string; open: string };
     memory: {
@@ -2528,9 +2530,11 @@ export interface Translations {
       dark: string;
       languageTitle: string;
       browserHint: string;
+      tokenCounts: string;
     };
     about: {
       askAdministrator: string;
+      technicalScreens: string;
       providedBy: (provider: string) => string;
       support: string;
       opensSupport: (provider: string) => string;
