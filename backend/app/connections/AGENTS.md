@@ -11,9 +11,10 @@ values and expired sign-ins after migrations. Compute attention for the caller:
 each faulty service once, by name, and only what that person can repair.
 New company address definitions reserve catalogue IDs and the `my_` prefix.
 
-The provider's app (`shared`, `sign_in_service.py`) stays closed by
-`PROVIDER_APPS_READY`. `tests/test_provider_app_as_before.py` compares whole
-recorded answers: only the operator may read more.
+The provider's app (`shared`, `sign_in_service.py`) is offered once the pack has
+its test day and the service's address, and the settings its ID and secret.
+`tests/test_provider_app_as_before.py` compares whole recorded answers: while one
+is missing, only the operator may read more.
 A connection and a pending sign-in remember their app in `client_origin`. Ask
 `catalog.entry(service_id, origin)` for addresses and `store.registration` for
 ID and secret; `connection_clients` holds the company's own apps only. Lock the
@@ -44,7 +45,8 @@ may read (`synth_reader`).
 Tell operators through `tell_operator`: one line when a fault begins, one when
 it is over. Tests use `company` and `says` from
 `tests/support/provider_app_company.py`, with a sign-in service on loopback;
-say there what happened, not which answer to give.
+say there what happened, not which answer to give. The browser tests get the same
+company from `support/provider_app_gateway.py`.
 
 The public GET callback resolves the session cookie and redirects with a return
 marker. The signed-in person reads the recorded outcome through the private

@@ -19,7 +19,6 @@ from sqlalchemy.orm import Session
 from deerflow.agent_instances.contract import KEPT_REASONS
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
-from deerflow.mcp import service_catalog
 from deerflow.mcp.headers import apply_header_overrides, illegal_header_value_reason
 from deerflow.mcp.service_catalog import ServiceCatalog
 from deerflow.mcp.service_host_binding import connection_hosts, hosts_changed
@@ -218,8 +217,6 @@ def app_reason(origin, state, *, own_in_use):
     """
     if origin == "own" or state in ("open", "stopped"):
         return None
-    if not service_catalog.PROVIDER_APPS_READY:
-        return "no-longer-offered"
     return "needs-reconnect" if own_in_use else "app-unavailable"
 
 
@@ -645,7 +642,7 @@ def connections_not_available(owner_user_id):
     """The ones only the provider can help with now, whether each needs a new sign-in afterwards; the private accounts
     that are not allowed, with what this person reads about each; and whom this person asks about the first."""
     store = get_connection_store()
-    if store is None or store.cipher is None or not service_catalog.PROVIDER_APPS_READY:
+    if store is None or store.cipher is None:
         return [], [], None
     with store.transaction() as db:
         unavailable, private = [], []

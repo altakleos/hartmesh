@@ -78,7 +78,7 @@ class ConnectionStore:
         return self.catalog.with_origin(entry, "provider") is not None and self.registration(None, entry.client_key, "provider") is not None
 
     def provider_apps(self) -> list[str]:
-        """The client keys whose provider's app this installation can use; none while they are closed."""
+        """The client keys whose provider's app this installation can use."""
         return sorted({entry.client_key for entry in self.catalog.entries() if self._provider_app(entry)})
 
     def provider_app_state(self, session, entry) -> str | None:

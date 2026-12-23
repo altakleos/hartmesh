@@ -20,14 +20,14 @@ from app.gateway.routers import connections, mcp
 from deerflow.mcp.service_catalog import reset_configured_service_catalog
 from deerflow.mcp.service_host_binding import connection_hosts
 from deerflow.mcp.service_pack import pack_summary
-from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 
 
 @pytest.fixture
 def sessions(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'accounts.db'}")
-    for model in (ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow):
+    for model in (ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow):
         model.__table__.create(engine)
     try:
         yield sessionmaker(engine, expire_on_commit=False)
@@ -92,7 +92,7 @@ def test_startup_list_and_operator_share_one_pack(pack, sessions, browser, capsy
     answer = response.json()
     assert answer["catalogue"] == "ready"
     assert answer["categories"] == [row.model_dump() for row in service.catalog.categories]
-    assert len(answer["services"]) == 8
+    assert len(answer["services"]) == 9
     services = {row["service_id"]: row for row in answer["services"]}
     mail = services["sample-mail"]
     assert set(mail) == {

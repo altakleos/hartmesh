@@ -6,8 +6,13 @@ on:
     paths:
       - 'frontend-hm/**'
       - 'backend/app/connections/**'
+      - 'backend/app/gateway/routers/connections.py'
+      - 'backend/packages/harness/deerflow/mcp/service_*.py'
+      - 'backend/packages/harness/deerflow/persistence/service_connections/**'
       - 'backend/packages/harness/deerflow/tools/builtins/suggest_connection_tool.py'
       - 'backend/tests/support/service_*.py'
+      - 'backend/tests/support/provider_app*.py'
+      - 'backend/tests/support/sign_in_service_stub.py'
       - 'backend/tests/support/mcp_endpoint_stubs.py'
       - '.github/upstream-frontend.json'
       - 'scripts/pnpm.py'
@@ -28,13 +33,14 @@ jobs:
     runs-on: ubuntu-26.04
     # Installing the browser's system packages takes under a minute, but on
     # 2026-12-21 one runner's Ubuntu mirror took 16 and another's 25, and the
-    # job was cut off. The limit leaves room for that and the tests.
-    timeout-minutes: 40
+    # job was cut off. The sign-in suite takes up to twenty minutes. The limit
+    # leaves room for both.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
-        # The sign-in suites take five minutes between them. Beside a part of
+        # The sign-in suites take some twenty minutes between them. Beside a part of
         # the suite they made that job the last to finish, so they run in a
         # job of their own.
         include:
