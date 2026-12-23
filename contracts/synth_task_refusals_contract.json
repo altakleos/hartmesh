@@ -8,6 +8,7 @@
     "ownerless",
     "piece-waits",
     "piece-working",
+    "review-required",
     "source-missing",
     "task-changed",
     "task-finished",

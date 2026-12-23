@@ -12,7 +12,7 @@ from deerflow.agent_instances.work_contract import FinishLine, Key, Revision, St
 
 # Why an act on a synth's task, or going on with one of its pieces, is refused.
 # ``contracts/synth_task_refusals_contract.json`` lists the same for the screens.
-REFUSALS = frozenset({"limit-reached", "newer-piece", "not-owner", "ownerless", "piece-waits", "piece-working", "source-missing", "task-changed", "task-finished", "task-withdrawn", "too-often"})
+REFUSALS = frozenset({"limit-reached", "newer-piece", "not-owner", "ownerless", "piece-waits", "piece-working", "review-required", "source-missing", "task-changed", "task-finished", "task-withdrawn", "too-often"})
 
 ScheduleType = Literal["once", "cron", "interval"]
 
