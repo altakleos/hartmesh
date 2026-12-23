@@ -882,7 +882,7 @@ export interface Translations {
       owned: string;
       perPersonNote: string;
       accountOff: string;
-      accountOffNote: string;
+      accountOffNote: (provider: string | null) => string;
       ownerless: string;
       ownerlessNote: string;
       sharedWithNobody: string;
