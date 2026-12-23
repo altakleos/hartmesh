@@ -302,7 +302,7 @@ TABLES: tuple[Table, ...] = (
         found={"batch_id": "subagent_batches.id"},
         people="item_key prompt acceptance_criteria acceptance_verdict result result_artifact result_preview error",
         plain="""id batch_id status lease_owner model_name stop_reason token_usage position attempt not_before provider_retries retry_generation lease_expires_at cancel_requested_at result_truncated
-        stop_owner stop_due_at stopped_at started_at completed_at created_at updated_at""",
+        stop_owner stop_started_at stop_due_at stopped_at stop_others_due_at started_at completed_at created_at updated_at""",
     ),
     Table("subagent_batch_dependencies", GOES, _THREAD, found={"item_id": "subagent_batch_items.id"}, plain="item_id prerequisite_id"),
     Table("checkpoints", GOES, _THREAD, found={"thread_id": CHAT}, people="thread_id checkpoint metadata", plain="checkpoint_ns checkpoint_id parent_checkpoint_id type"),

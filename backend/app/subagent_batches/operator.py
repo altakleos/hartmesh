@@ -15,7 +15,8 @@ from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.subagent_batches import SubagentBatchItemRow, SubagentBatchRepository, SubagentBatchRow
 from deerflow.persistence.subagent_batches.bound import admitted_run, carry, open_job
 from deerflow.persistence.subagent_batches.scope import known_scope_candidate, ordinary_batch
-from deerflow.persistence.subagent_batches.sql import BATCH_ACTIVE_STATUSES, stop_unconfirmed
+from deerflow.persistence.subagent_batches.sql import BATCH_ACTIVE_STATUSES
+from deerflow.persistence.subagent_batches.stops import stop_unconfirmed
 from deerflow.subagents.batch_runtime import batch_continuation_key
 from deerflow.subagents.batch_scope import is_ordinary_batch_spec, known_agent_batch_scope
 
@@ -99,13 +100,15 @@ class BatchOperator:
             await self.runs.request_cancel(run_id, action="interrupt")
         loop = asyncio.get_running_loop()
         deadline = loop.time() + wait_seconds
-        while True:
+        while run_ids:
             async with self.sessions() as session:
                 run_ids = list(await session.scalars(select(RunRow.run_id).where(RunRow.run_id.in_(run_ids), RunRow.status.in_(("pending", "running")))))
-                unconfirmed = await session.scalar(select(func.count()).select_from(SubagentBatchItemRow).where(SubagentBatchItemRow.batch_id == batch_id, stop_unconfirmed(datetime.now(UTC))))
-            if not (run_ids or unconfirmed) or loop.time() >= deadline:
+            if not run_ids or loop.time() >= deadline:
                 break
             await asyncio.sleep(min(0.25, max(0, deadline - loop.time())))
+        # Read once: the command waits for runs, not for items.
+        async with self.sessions() as session:
+            unconfirmed = await session.scalar(select(func.count()).select_from(SubagentBatchItemRow).where(SubagentBatchItemRow.batch_id == batch_id, stop_unconfirmed(datetime.now(UTC))))
         return {"batch_id": batch_id, "cancelled": True, "run_stop": "unconfirmed" if run_ids else "confirmed", "unconfirmed_items": unconfirmed}
 
 

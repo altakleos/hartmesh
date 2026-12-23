@@ -5,13 +5,12 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import case, func, inspect, literal, or_, select, text, update
+from sqlalchemy import case, func, inspect, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased, defer
 from sqlalchemy.sql.expression import ColumnElement
 
-from deerflow.config.subagent_batches_config import MAX_LEASE_SECONDS
 from deerflow.mcp_scope import THREAD_INCARNATION_CONTEXT_KEY
 from deerflow.persistence.extension_leases.model import ExtensionExecutionLeaseRow
 from deerflow.persistence.run.model import RunRow
@@ -21,6 +20,7 @@ from deerflow.persistence.subagent_batches.cancellation import finish_before_can
 from deerflow.persistence.subagent_batches.model import SubagentBatchDependencyRow, SubagentBatchItemRow, SubagentBatchRow
 from deerflow.persistence.subagent_batches.public import bound_followup_projection
 from deerflow.persistence.subagent_batches.scope import known_scope_candidate, ordinary_batch, startup_lock_budget
+from deerflow.persistence.subagent_batches.stops import ended_before_cancel, grace_after, later, stop_unconfirmed, superseded_due
 from deerflow.runtime.runs.schemas import GOAL_RUN_HARD_STOP_REASONS, MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.subagents.acceptance_checks import AcceptanceVerdict, parse_file_criterion, validate_acceptance_verdict
 from deerflow.subagents.batch_dependencies import batch_dependencies
@@ -79,34 +79,6 @@ _PROVIDER_BACKOFF_BASE_SECONDS = 30
 _PROVIDER_BACKOFF_MAX_SECONDS = 1800
 MAX_ITEM_PROVIDER_RETRIES = 12
 ProviderFailure = Literal["outage", "rate_limit"]
-# Past its lease, the time a worker that can no longer renew gets to stop.
-STOP_GRACE = timedelta(seconds=60)
-
-
-def _stop_due(lease_expires_at: datetime) -> ColumnElement[datetime]:
-    """This lease's end plus the grace, unless an earlier worker may run later still."""
-    column = SubagentBatchItemRow.stop_due_at
-    due = literal(lease_expires_at + STOP_GRACE, column.type)
-    return case((column > due, column), else_=due)
-
-
-def stop_unconfirmed(now: datetime) -> ColumnElement[bool]:
-    """Cancelled items whose worker may still be running.
-
-    A worker is over once it has said so, or once the recorded time has passed.
-    A row without that time was cancelled with no lease left to count from, by
-    an older release for one: it waits out the longest lease there can be.
-    """
-    item = SubagentBatchItemRow
-    return (
-        (item.status == "cancelled")
-        & item.cancel_requested_at.is_not(None)
-        & item.stopped_at.is_(None)
-        & or_(
-            item.stop_due_at > now,
-            item.stop_due_at.is_(None) & item.started_at.is_not(None) & (item.cancel_requested_at > now - timedelta(seconds=MAX_LEASE_SECONDS) - STOP_GRACE),
-        )
-    )
 
 
 def provider_backoff_delay(retries: int) -> timedelta:
@@ -277,12 +249,6 @@ async def _cancel_locked_batch(session: AsyncSession, batch: SubagentBatchRow, *
     if batch.status not in BATCH_TERMINAL_STATUSES:
         batch.status = "cancelled"
         batch.completed_at = now
-        # The leases are cleared below; ``stop_due_at`` keeps how long their
-        # holders may run. One that did not record its claim there, as an older
-        # release does not, leaves only the longest lease to wait out.
-        item = SubagentBatchItemRow
-        held = item.lease_owner.is_not(None)
-        recorded = func.coalesce(item.stop_owner == item.lease_owner, False)
         await session.execute(
             update(SubagentBatchItemRow)
             .where(
@@ -299,9 +265,7 @@ async def _cancel_locked_batch(session: AsyncSession, batch: SubagentBatchRow, *
                 updated_at=now,
                 lease_owner=None,
                 lease_expires_at=None,
-                stop_due_at=case((held & ~recorded, None), else_=item.stop_due_at),
-                # A held item is not confirmed, whatever an earlier claim left.
-                stopped_at=case((held, None), else_=item.stopped_at),
+                **ended_before_cancel(now),
             )
             .execution_options(synchronize_session=False)
         )
@@ -609,7 +573,9 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                         updated_at=now,
                         lease_owner=None,
                         lease_expires_at=None,
+                        **ended_before_cancel(now),
                     )
+                    .execution_options(synchronize_session=False)
                 )
                 await session.execute(
                     update(ExtensionExecutionLeaseRow)
@@ -637,12 +603,22 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             await session.commit()
 
     @finish_before_cancelling
-    async def hold_item_stop(self, item_id: str, *, lease_seconds: int, now: datetime) -> None:
-        """A worker that lost its lease is still running: push the time out and take back a confirmation."""
+    async def hold_item_stop(self, item_id: str, *, stop_owner: str, lease_seconds: int, now: datetime) -> None:
+        """A worker that lost its lease is still running: push its time out and take back its confirmation."""
         async with self._sf() as session:
             item = SubagentBatchItemRow
-            due = _stop_due(now + timedelta(seconds=lease_seconds))
-            await session.execute(update(item).where(item.id == item_id).values(stop_due_at=due, stopped_at=None).execution_options(synchronize_session=False))
+            latest = item.stop_owner == stop_owner
+            due = grace_after(now + timedelta(seconds=lease_seconds))
+            await session.execute(
+                update(item)
+                .where(item.id == item_id)
+                .values(
+                    stop_due_at=case((latest, later(item.stop_due_at, due)), else_=item.stop_due_at),
+                    stopped_at=case((latest, None), else_=item.stopped_at),
+                    stop_others_due_at=case((latest, item.stop_others_due_at), else_=later(item.stop_others_due_at, due)),
+                )
+                .execution_options(synchronize_session=False)
+            )
             await session.commit()
 
     async def list_by_thread(self, thread_id: str, *, user_id: str, limit: int = 20) -> list[dict[str, Any]]:
@@ -1127,8 +1103,10 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                             error=None,
                             not_before=None,
                             stop_owner=lease_owner,
-                            stop_due_at=_stop_due(expires_at),
+                            stop_started_at=now,
+                            stop_due_at=grace_after(expires_at),
                             stopped_at=None,
+                            stop_others_due_at=superseded_due(now),
                         )
                         .execution_options(synchronize_session=False)
                     )
@@ -1201,7 +1179,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             if item.cancel_requested_at is not None or batch.status == "cancelled":
                 return {"valid": False, "cancel_requested": True}
             expires_at = now + timedelta(seconds=lease_seconds)
-            valid = await self._write_owned_item(session, item_id, lease_owner, {"lease_expires_at": expires_at, "stop_due_at": _stop_due(expires_at), "updated_at": now})
+            valid = await self._write_owned_item(session, item_id, lease_owner, {"lease_expires_at": expires_at, "stop_due_at": later(SubagentBatchItemRow.stop_due_at, grace_after(expires_at)), "updated_at": now})
             cancel_requested = False
             if not valid:
                 await session.refresh(item)
@@ -1215,7 +1193,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             item, _batch = await self._owned_item_for_update(session, item_id, lease_owner, statuses=("leased",))
             if item is None or item.cancel_requested_at is not None:
                 return False
-            valid = await self._write_owned_item(session, item_id, lease_owner, {"status": "running", "started_at": now, "updated_at": now}, statuses=("leased",))
+            valid = await self._write_owned_item(session, item_id, lease_owner, {"status": "running", "started_at": now, "stop_started_at": now, "updated_at": now}, statuses=("leased",))
             await session.commit()
             return valid
 

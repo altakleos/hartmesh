@@ -9,6 +9,8 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select, update
 from support.subagent_batches import batch_repository, create_batch, item_state  # noqa: F401
+from test_batch_dependencies import repo as bound_repo  # noqa: F401
+from test_bound_batch_lifecycle import items, mark, start
 
 from app.subagent_batches.operator import BatchOperator
 from deerflow.config.subagent_batches_config import SubagentBatchesConfig
@@ -129,14 +131,20 @@ async def test_cancelled_by_the_operator_is_reported_until_the_worker_confirms(b
 
     assert (await operator.cancel("batch-1", wait_seconds=0))["unconfirmed_items"] == 1
 
-    async def stop_when_asked():
-        await until(lambda: asyncio.sleep(0, execution.cancel_event.is_set()))
-        execution.status = Status.CANCELLED
-        execution.execution_done_event.set()
+    # The command waits for runs, not for items: it answers at once.
+    began = asyncio.get_running_loop().time()
+    assert (await operator.cancel("batch-1", wait_seconds=30))["unconfirmed_items"] == 1
+    assert asyncio.get_running_loop().time() - began < 5
 
-    stopping = asyncio.create_task(stop_when_asked())
-    assert (await operator.cancel("batch-1", wait_seconds=15))["unconfirmed_items"] == 0
-    await asyncio.wait_for(asyncio.gather(task, stopping), 15)
+    await until(lambda: asyncio.sleep(0, execution.cancel_event.is_set()))
+    execution.status = Status.CANCELLED
+    execution.execution_done_event.set()
+    await asyncio.wait_for(task, 15)
+
+    async def confirmed():
+        return (await operator.cancel("batch-1", wait_seconds=0))["unconfirmed_items"] == 0
+
+    await until(confirmed)
 
 
 async def test_a_killed_worker_is_over_when_its_lease_and_the_grace_have_passed(batch_repository):  # noqa: F811
@@ -167,8 +175,8 @@ async def test_rows_cancelled_by_an_older_release_wait_out_the_longest_lease(bat
     await create_batch(repo)
     item_id = await claim(repo)
     await cancel(repo)
-    # What the older release leaves: no time and no confirmation.
-    await change(repo, item_id, stop_owner=None, stop_due_at=None, stopped_at=None)
+    # What the older release leaves: nothing recorded.
+    await change(repo, item_id, stop_owner=None, stop_started_at=None, stop_due_at=None, stopped_at=None)
 
     assert await running(repo, after=LONGEST_LEASE + GRACE - 10) == {item_id}
     assert await running(repo, after=LONGEST_LEASE + GRACE + 10) == set()
@@ -179,7 +187,7 @@ async def test_a_claim_by_an_older_worker_does_not_inherit_what_an_earlier_one_r
     await create_batch(repo)
     item_id = await claim(repo)
     # An older release takes the lease and writes none of the stop columns.
-    await change(repo, item_id, stop_owner="an-earlier-worker", stopped_at=datetime.now(UTC), stop_due_at=datetime.now(UTC) - timedelta(days=1))
+    await change(repo, item_id, stop_owner="an-earlier-worker", started_at=datetime.now(UTC) + timedelta(seconds=1), stopped_at=datetime.now(UTC), stop_due_at=datetime.now(UTC) - timedelta(days=1))
     await cancel(repo)
 
     assert await running(repo, after=LONGEST_LEASE + GRACE - 10) == {item_id}
@@ -222,7 +230,7 @@ async def test_a_worker_that_is_still_running_takes_back_a_confirmation(batch_re
     await repo.confirm_item_stopped(item_id, stop_owner="worker", now=datetime.now(UTC))
 
     # An earlier worker of the same item reports that it is still there.
-    await repo.hold_item_stop(item_id, lease_seconds=LEASE, now=datetime.now(UTC))
+    await repo.hold_item_stop(item_id, stop_owner="an-earlier-worker", lease_seconds=LEASE, now=datetime.now(UTC))
 
     assert await running(repo, after=LEASE + GRACE - 10) == {item_id}
 
@@ -241,6 +249,93 @@ async def test_confirmation_before_the_cancel_is_kept(batch_repository):  # noqa
         assert await session.scalar(select(SubagentBatchItemRow.stopped_at).where(SubagentBatchItemRow.id == item_id)) is not None
 
 
+async def as_older_release(repo, item_id, action):
+    """Run a step as a release without the record would: it leaves those columns alone."""
+    names = ("stop_owner", "stop_started_at", "stop_due_at", "stopped_at", "stop_others_due_at")
+    before = await item_state(repo._sf, item_id)
+    await action()
+    await change(repo, item_id, **{name: before[name] for name in names if name in before})
+
+
+@pytest.mark.parametrize("claims", [2, 3])
+async def test_a_later_confirmation_says_nothing_for_an_earlier_worker(batch_repository, claims):  # noqa: F811
+    repo = batch_repository
+    await create_batch(repo, count=1, max_attempts=9)
+    # The first worker lost the database: its lease ran out 5 s ago, and it may
+    # go on until the grace after that. Each later claim confirms in turn.
+    now = datetime.now(UTC)
+    item_id = await claim(repo, owner="first", now=now - timedelta(seconds=LEASE + 5))
+    for number in range(claims - 1):
+        assert await claim(repo, owner=f"next-{number}", now=now) == item_id
+        if number < claims - 2:
+            await repo.requeue_item_after_admission_failure(item_id, lease_owner=f"next-{number}", error=None, now=now)
+            await repo.confirm_item_stopped(item_id, stop_owner=f"next-{number}", now=now)
+    await cancel(repo)
+    await repo.confirm_item_stopped(item_id, stop_owner=f"next-{claims - 2}", now=now)
+
+    assert await running(repo, after=GRACE - 15) == {item_id}
+    assert await running(repo, after=GRACE + 5) == set()
+
+
+@pytest.mark.parametrize("canceller", ["older", "newer"])
+@pytest.mark.parametrize("recovered", [False, True])
+async def test_a_confirmation_from_before_an_older_workers_start_counts_for_nothing(batch_repository, canceller, recovered):  # noqa: F811
+    repo = batch_repository
+    await create_batch(repo, count=1, max_attempts=9)
+    now = datetime.now(UTC)
+    item_id = await claim(repo, owner="newer", now=now - timedelta(seconds=200))
+    await repo.requeue_item_after_admission_failure(item_id, lease_owner="newer", error=None, now=now - timedelta(seconds=190))
+    await repo.confirm_item_stopped(item_id, stop_owner="newer", now=now - timedelta(seconds=190))
+    claimed_at = now - timedelta(seconds=LEASE + 2 if recovered else 5)
+
+    async def claim_it():
+        assert await claim(repo, owner="older", now=claimed_at) == item_id
+
+    await as_older_release(repo, item_id, claim_it)
+    if recovered:
+        await repo.pause_batch("batch-1", user_id="user-1")
+        await as_older_release(repo, item_id, lambda: repo.claim_items(now=now, lease_owner="other", lease_seconds=LEASE, limit=1))
+    if canceller == "older":
+        await as_older_release(repo, item_id, lambda: cancel(repo))
+    else:
+        await cancel(repo)
+
+    assert await running(repo) == {item_id}
+    assert await running(repo, after=LONGEST_LEASE + GRACE + 10) == set()
+
+
+async def test_a_new_claim_keeps_an_older_workers_time(batch_repository):  # noqa: F811
+    repo = batch_repository
+    await create_batch(repo, count=1, max_attempts=9)
+    now = datetime.now(UTC)
+    item_id = None
+
+    async def claim_it():
+        nonlocal item_id
+        item_id = (await repo.claim_items(now=now - timedelta(seconds=LEASE + 5), lease_owner="older", lease_seconds=LEASE, limit=1))[0]["id"]
+
+    before = (await repo.list_items("batch-1", user_id="user-1"))[0]["id"]
+    await as_older_release(repo, before, claim_it)
+    assert await claim(repo, owner="newer", now=now) == item_id
+    await cancel(repo)
+    await repo.confirm_item_stopped(item_id, stop_owner="newer", now=now)
+
+    assert await running(repo, after=GRACE - 15) == {item_id}
+    assert await running(repo, after=GRACE + 5) == set()
+
+
+async def test_an_older_workers_lease_that_ran_out_long_ago_has_ended(batch_repository):  # noqa: F811
+    repo = batch_repository
+    await create_batch(repo, count=1)
+    item_id = (await repo.list_items("batch-1", user_id="user-1"))[0]["id"]
+    died = datetime.now(UTC) - timedelta(days=3)
+    await as_older_release(repo, item_id, lambda: repo.claim_items(now=died, lease_owner="older", lease_seconds=LEASE, limit=1))
+
+    await cancel(repo)
+
+    assert await running(repo) == set()
+
+
 async def test_work_released_before_it_started_is_confirmed(batch_repository, monkeypatch):  # noqa: F811
     repo = batch_repository
     await create_batch(repo)
@@ -251,3 +346,60 @@ async def test_work_released_before_it_started_is_confirmed(batch_repository, mo
     await service._release_unstarted({(item_id, "worker")}, {})
 
     assert await running(repo) == set()
+
+
+async def of_owner(repo, *, after=0):
+    return await repo.unconfirmed_cancelled_items("owner", now=datetime.now(UTC) + timedelta(seconds=after))
+
+
+@pytest.mark.parametrize("cancel_by", ["turning the account off", "the job"])
+@pytest.mark.parametrize("outcome", ["success", "interrupted", "error"])
+async def test_a_conversation_jobs_part_has_ended_when_its_run_has(bound_repo, cancel_by, outcome):  # noqa: F811
+    repo = bound_repo
+    await start(repo)
+    assert await items(repo, "first-run")
+    await mark(repo, "first-run", outcome, "model_error" if outcome == "error" else None)
+
+    if cancel_by == "the job":
+        await repo.cancel_bound_batch("batch", user_id="owner")
+    else:
+        await repo.cancel_batch("batch", user_id="owner", teardown=True)
+
+    assert (await repo.get_batch("batch", user_id="owner"))["counts"]["cancelled"] == 2
+    assert await of_owner(repo) == set()
+
+
+async def test_a_conversation_jobs_part_counts_while_its_run_does(bound_repo):  # noqa: F811
+    repo = bound_repo
+    await start(repo)
+    ((part),) = await items(repo, "first-run")
+    await repo.cancel_bound_batch("batch", user_id="owner")
+    assert await of_owner(repo) == {part["id"]}
+
+    await mark(repo, "first-run", "interrupted")
+
+    assert await of_owner(repo) == set()
+
+
+async def test_a_lost_run_leaves_its_parts_to_the_jobs_time_limit(bound_repo):  # noqa: F811
+    repo = bound_repo
+    await start(repo)
+    ((part),) = await items(repo, "first-run")
+    await mark(repo, "first-run", "error", "orphan_recovered")
+    await repo.cancel_bound_batch("batch", user_id="owner")
+
+    assert await of_owner(repo, after=900 + GRACE - 15) == {part["id"]}
+    assert await of_owner(repo, after=900 + GRACE + 5) == set()
+
+
+async def test_the_operators_cancel_of_an_idle_conversation_job_answers_at_once(bound_repo):  # noqa: F811
+    repo = bound_repo
+    await start(repo)
+    assert await items(repo, "first-run")
+    await mark(repo, "first-run", "success")
+
+    began = asyncio.get_running_loop().time()
+    result = await BatchOperator(repo._sf).cancel("batch", wait_seconds=30)
+
+    assert asyncio.get_running_loop().time() - began < 5
+    assert result["run_stop"] == "confirmed" and result["unconfirmed_items"] == 0

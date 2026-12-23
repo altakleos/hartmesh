@@ -93,7 +93,7 @@ class BatchItemLease:
 
     async def hold_stop(self) -> None:
         try:
-            await self._repository.hold_item_stop(self.item_id, lease_seconds=self._seconds, now=datetime.now(UTC))
+            await self._repository.hold_item_stop(self.item_id, stop_owner=self.owner, lease_seconds=self._seconds, now=datetime.now(UTC))
         except Exception:
             logger.warning("Could not record that a batch item is still stopping (item_id=%s)", self.item_id, exc_info=True)
 
