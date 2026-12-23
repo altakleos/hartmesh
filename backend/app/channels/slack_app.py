@@ -98,11 +98,4 @@ def refuse_provider_app(block: Mapping[str, Any] | None) -> None:
 
 def provider_app_in_play(catalog: Any, block: Mapping[str, Any] | None) -> bool:
     """Whether the provider's app is offered or in use. Elsewhere a company's own app goes the way it always did."""
-    if SlackApp.of(block or {}).origin == "provider":
-        return True
-    if not catalog or not catalog.shared_offered("slack"):
-        return False
-    from deerflow.mcp.service_connections import get_connection_store
-
-    store = get_connection_store()
-    return store is not None and store.offers_chat_app(catalog, "slack")
+    return SlackApp.of(block or {}).origin == "provider" or bool(catalog and catalog.shared_offered("slack"))

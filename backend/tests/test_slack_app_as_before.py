@@ -4,8 +4,8 @@
 answered, and stored, when the company's Slack is read and then changed: with it
 never set up, running, switched off, refused, set up but withdrawn because it is
 untested, and with only one key stored. A pack without the provider's app must
-give exactly this, and so must one with it while this release keeps it closed.
-Only the operator reads more.
+give exactly this, and so must one with it where the test day, the ID or the
+secret is missing. Only the operator reads more.
 
 The whole answers are compared, so one added field fails. If another change
 alters an answer on purpose, record again with ``RECORD_AS_BEFORE=1``, on code
@@ -34,7 +34,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import DropSchema
 from support.postgres import asyncpg_test_url
 from support.provider_app import ADDRESS, SERVICE_ID, SERVICE_SECRET, SETTINGS, WRAPPING, _log_lines
-from support.slack_app import DAY, write_slack_pack
+from support.slack_app import DAY, ready_to_sign_in, write_slack_pack
 from test_channel_connections_router import _non_admin_user, _user
 from test_channel_key_reasons import Slack
 from test_channel_runtime_config_db_store import _cipher, _store
@@ -46,6 +46,7 @@ from app.connections.service import build_service
 from app.gateway.routers import channel_connections, channels
 from deerflow.config.app_config import AppConfig, reset_app_config
 from deerflow.mcp.service_catalog import load_service_pack
+from deerflow.mcp.service_connections import set_connection_store
 from deerflow.persistence.channel_connections import ChannelConnectionRepository
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow, ChannelOAuthStateRow
 from deerflow.persistence.channel_runtime_configs.switches import ChannelSwitchRow
@@ -62,6 +63,7 @@ NEW_KEYS = {"values": {"bot_token": "xoxb-made-up-new", "app_token": "xapp-made-
 CONFIRMED = {"X-HartMesh-Channel-Action": "disable-for-everyone"}
 SLACK = "/api/channels/slack"
 NOW = datetime(2026, 12, 3, 9, 30, tzinfo=UTC)
+CIPHER = _cipher()
 
 
 @pytest_asyncio.fixture(params=["sqlite", "postgres"])
@@ -90,6 +92,7 @@ async def company(request, tmp_path, monkeypatch, capsys):
         return engine
 
     async def close(engine):
+        set_connection_store(None)
         engine.dispose()
         if opened:
             async with get_engine().begin() as db:
@@ -115,8 +118,8 @@ async def company(request, tmp_path, monkeypatch, capsys):
 async def _answers(state, pack, engine, settings, verification, backend, monkeypatch, capsys, slack):
     sessions = get_session_factory()
     repo = ChannelConnectionRepository(sessions)
-    store = _store(sessionmaker(engine), cipher=_cipher())
-    config = AppConfig.model_validate({"sandbox": {"use": "test"}, "product_pack": {"path": str(pack), "channel_verification": verification}})
+    store = _store(sessionmaker(engine), cipher=CIPHER)
+    config = AppConfig.model_validate({"sandbox": {"use": "test"}, "product_pack": {"path": str(pack), "channel_verification": verification}, **ready_to_sign_in(monkeypatch, settings)})
     async with sessions.begin() as session:
         for user in (_user(), _non_admin_user()):
             session.add(UserRow(id=str(user.id), email=user.email, system_role=user.system_role, token_version=user.token_version))
@@ -144,6 +147,7 @@ async def _answers(state, pack, engine, settings, verification, backend, monkeyp
         read_extensions=lambda: {"mcpServers": {}},
         catalog=load_service_pack(pack),
     )
+    set_connection_store(operator.store)
     with _log_lines() as lines:
         operator.startup()
     answers = {"start lines": lines}
@@ -280,22 +284,38 @@ async def test_a_pack_without_the_providers_app_answers_as_the_release_before(co
     _as_recorded(await company(state, verification=verification), state + (", verification mode" if verification else ""))
 
 
-@pytest.mark.parametrize("settings", [SETTINGS, {}], ids=["with settings", "without settings"])
-@pytest.mark.parametrize("verified", [DAY, None], ids=["shared tested", "shared not tested"])
+NOT_OFFERED = {
+    "no test day": ({"verified": None}, SETTINGS, "is not offered until tested"),
+    "no settings": ({"verified": DAY}, {}, f"(tested {DAY}) is not offered: ID missing, secret missing"),
+}
+
+
+@pytest.mark.parametrize("missing", NOT_OFFERED)
 @pytest.mark.parametrize("state", STATES)
-async def test_a_pack_with_the_providers_app_tells_only_the_operator(company, state, verified, settings):
-    answers = await company(state, shared={"verified": verified}, address=ADDRESS, settings=settings)
+async def test_a_pack_with_the_providers_app_tells_only_the_operator(company, state, missing):
+    shared, settings, line = NOT_OFFERED[missing]
+    answers = await company(state, shared=shared, address=ADDRESS, settings=settings)
     assert SERVICE_ID not in json.dumps(answers) and SERVICE_SECRET not in json.dumps(answers)
     news = _take_operator_news(answers)
-    assert news["chat_apps"] == [{"app": "slack", "verified": verified, "offered": False}]
-    tested = f"tested {verified}" if verified else "not tested yet"
-    missing = "" if settings else "; not ready: ID missing, secret missing"
-    assert f"chat app slack: the pack has the provider's app ({tested}); this release does not offer it{missing}" in news["lines"]
+    [app] = news["chat_apps"]
+    # Whose app the company uses is told beside it.
+    assert (app["app"], app["verified"], app["offered"], app.get("in_use", "own")) == ("slack", shared["verified"], False, "own")
+    assert [text for text in news["lines"] if text.startswith(f"chat app slack: the provider's app {line}")]
     assert answers == _recorded(state)
 
 
+@pytest.mark.parametrize("missing", [{"address": ADDRESS}, {"settings": SETTINGS}], ids=["settings", "address"])
+@pytest.mark.parametrize("state", ["never set up", "off", "one key"])
+async def test_also_where_the_own_app_is_not_tested_either(company, state, missing):
+    """Neither way works then, so nothing may count as offered. "withdrawn" above is the same for a company that has its keys."""
+    without = await company(state, verified=None)
+    answers = await company(state, verified=None, shared={"verified": DAY}, **missing)
+    _take_operator_news(answers)
+    assert answers == without
+
+
 @pytest.mark.parametrize("state", STATES)
-async def test_verification_mode_does_not_open_the_providers_app(company, state):
-    answers = await company(state, verification=True, shared={"verified": None}, address=ADDRESS, settings=SETTINGS)
+async def test_verification_mode_opens_nothing_without_settings(company, state):
+    answers = await company(state, verification=True, shared={"verified": None}, address=ADDRESS)
     _take_operator_news(answers)
     assert answers == _recorded(state + ", verification mode")

@@ -9,7 +9,7 @@ import pytest_asyncio
 import sqlalchemy as sa
 from sqlalchemy.orm import sessionmaker
 from support.provider_app import ADDRESS, SETTINGS, build
-from support.slack_app import DAY, write_slack_pack
+from support.slack_app import DAY, ready_to_sign_in, write_slack_pack
 from support.slack_app_company import KEPT, MARK, OWN, bot
 from test_channel_connections_router import _non_admin_user, _user
 from test_channel_pause_instances import Transport, _single, _until
@@ -28,7 +28,7 @@ from app.gateway.refusals import refusal_handler
 from app.gateway.routers import channel_connections as routes
 from deerflow import reflection
 from deerflow.agent_instances.contract import Refusal
-from deerflow.config import app_config, channel_catalog
+from deerflow.config import app_config
 from deerflow.mcp.service_connections import set_connection_store
 from deerflow.persistence.channel_app_tokens import ChannelAppTokenRow
 from deerflow.persistence.channel_runtime_configs.switches import set_switch
@@ -63,7 +63,8 @@ class Offered:
     def __init__(self, env, tmp_path, monkeypatch, settings):
         self.env, self.tmp_path = env, tmp_path
         pack = write_slack_pack(tmp_path / "pack", shared={"verified": DAY}, address=ADDRESS)
-        env.config = env.configured(root=pack)
+        self.ready = ready_to_sign_in(monkeypatch, settings)
+        env.config = env.configured(root=pack, **self.ready)
         self.catalog = env.config.channel_connections._catalog
         self.connections = build(pack, sessionmaker(env.sync), settings=settings)
         self.store = env.store
@@ -91,6 +92,11 @@ class Offered:
 
         return SqlChannelLeaseRepository(self.env.sessions)
 
+    def withdraw(self):
+        """The pack does not have the provider's app any more."""
+        for catalog in (self.catalog, self.connections.channels):
+            catalog.shared.clear()
+
     async def own(self):
         await asyncio.to_thread(self.store.set_provider_config, "slack", dict(OWN))
         await set_switch(self.env.sessions, "slack", True, WHO, configured=True)
@@ -104,7 +110,6 @@ class Offered:
 
 @pytest_asyncio.fixture
 async def offered(env, tmp_path, monkeypatch, request):
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", True)
     monkeypatch.setattr(reflection, "resolve_class", lambda *args, **kwargs: Line)
     Line.events, Line.stuck = [], False
     here = Offered(env, tmp_path, monkeypatch, getattr(request, "param", SETTINGS))
@@ -252,7 +257,7 @@ async def test_a_follow_that_is_cancelled_while_the_old_app_stops_is_not_taken_a
 async def test_the_loop_goes_on_until_the_provider_app_that_is_no_longer_offered_has_stopped(offered, monkeypatch):
     _quick(monkeypatch)
     service = await _in_use(offered)
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", False)
+    offered.withdraw()
     try:
         Line.stuck = True
         await offered.do(changes.use_own)
@@ -306,10 +311,10 @@ async def test_the_loop_follows_too_and_reads_in_a_thread(offered, monkeypatch):
     assert service._follow_task is None or service._follow_task.done()
 
 
-@pytest.mark.parametrize(("closed", "offered"), [("gate", SETTINGS), ("secret", {"HARTMESH_SIGN_IN_SERVICE_ID": "made-up"}), ("no settings", {})], indirect=["offered"])
+@pytest.mark.parametrize(("closed", "offered"), [("pack", SETTINGS), ("secret", {"HARTMESH_SIGN_IN_SERVICE_ID": "made-up"}), ("no settings", {})], indirect=["offered"])
 async def test_where_the_app_is_not_offered_the_loop_asks_nothing_more(offered, monkeypatch, closed):
-    if closed == "gate":
-        monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", False)
+    if closed == "pack":
+        offered.withdraw()
     await offered.own()
     service = offered.single()
     follow, rounds = AsyncMock(), []
@@ -366,9 +371,10 @@ def _slack_asked():
     return [(block["bot_token"], block["app_token"]) for block in asked], [(line.config["bot_token"], line.config["app_token"], line.config.get("app")) for line in Line.started]
 
 
-@pytest.fixture(params=["closed", "offered"])
-def gate(request, offered, monkeypatch):
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", request.param == "offered")
+@pytest.fixture(params=["not in the pack", "offered"])
+def either_way(request, offered):
+    if request.param != "offered":
+        offered.withdraw()
 
 
 async def _account(offered):
@@ -379,7 +385,7 @@ async def _accounts(offered):
     return [(row["external_account_id"], row["status"]) for row in await offered.env.repo.list_connections(WHO)]
 
 
-async def test_own_keys_are_the_ones_slack_is_called_with_also_after_a_restart(offered, gate):
+async def test_own_keys_are_the_ones_slack_is_called_with_also_after_a_restart(offered, either_way):
     old, new = (OWN["bot_token"], OWN["app_token"]), (NEW["values"]["bot_token"], NEW["values"]["app_token"])
     await offered.own()
     await _account(offered)
@@ -407,7 +413,7 @@ async def test_own_keys_are_the_ones_slack_is_called_with_also_after_a_restart(o
         await again.stop()
 
 
-async def test_own_keys_saved_in_one_process_are_used_by_the_one_that_is_connected(offered, gate):
+async def test_own_keys_saved_in_one_process_are_used_by_the_one_that_is_connected(offered, either_way):
     await offered.own()
     await _account(offered)
     a, b = offered.instance("A"), offered.instance("B")
@@ -542,7 +548,8 @@ async def test_removing_the_keys_never_removes_the_provider_app(offered, monkeyp
     service = offered.single()
     offered.env.serve(service)
     await _started(service)
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", still_offered)
+    if not still_offered:
+        offered.withdraw()
     interrupt = service._interrupt_app
 
     async def added_meanwhile(name):
@@ -570,7 +577,7 @@ async def test_removing_the_keys_never_removes_the_provider_app(offered, monkeyp
         await service.stop()
 
 
-async def test_removing_the_keys_of_the_own_app_goes_on_as_before(offered, gate):
+async def test_removing_the_keys_of_the_own_app_goes_on_as_before(offered, either_way):
     await offered.own()
     await _account(offered)
     service = offered.single()
@@ -587,7 +594,7 @@ async def test_removing_the_keys_of_the_own_app_goes_on_as_before(offered, gate)
 
 async def test_a_company_without_the_provider_app_is_not_asked_for_more_when_it_saves(offered, monkeypatch):
     """Before the switch, before the start and for the answer: once each, as before this work."""
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", False)
+    offered.withdraw()
     await offered.own()
     read, reads = routes._get_channels_config, []
 
@@ -624,10 +631,10 @@ async def test_the_word_about_the_slack_app_is_asked_for_and_leaves_the_choice_a
     assert rows["slack"][0] == "stopped" and rows[changes.CHOICE][1] == "provider" and set(rows) == {"slack", changes.CHOICE}
 
 
-@pytest.mark.parametrize(("closed", "offered"), [("gate", SETTINGS), ("secret", {"HARTMESH_SIGN_IN_SERVICE_ID": "made-up"})], indirect=["offered"])
+@pytest.mark.parametrize(("closed", "offered"), [("pack", SETTINGS), ("secret", {"HARTMESH_SIGN_IN_SERVICE_ID": "made-up"})], indirect=["offered"])
 async def test_nothing_is_asked_about_an_app_that_is_not_offered(offered, monkeypatch, closed):
-    if closed == "gate":
-        monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", False)
+    if closed == "pack":
+        offered.withdraw()
     monkeypatch.setattr(service_status, "get_service_json", question := AsyncMock())
     assert offered.connections.provider_apps() == []
     assert await service_status.ask(offered.connections) is False

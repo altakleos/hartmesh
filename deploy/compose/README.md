@@ -5010,11 +5010,8 @@ company can still make a client by hand.
 - The test day in `verified`. Without one the app is offered in verification
   mode only. Test it as in § “A pack that changes the list”.
 
-The pack may also hold a Slack app of the provider's own: `shared` on Slack's
-entry in `channels/channels.json`, `{"verified": "2026-12-01"}`, or
-`{"verified": null}` until tested. The permissions it asks for are
-`settings.oauth_config.scopes.bot` of `channels/slack.json`. This release does
-not offer it; a company's own Slack app works as before.
+The pack may also hold a Slack app of the provider's own: see "The provider's
+Slack app" below.
 
 Earlier releases report the additions to the pack as unknown fields and ignore
 them.
@@ -5025,7 +5022,7 @@ Where any of these is there, the start log, and `sign_in_service.lines` in
 ```
 sign-in service: address https://sign-in.example.test, ID set, secret missing
 sample-works: the provider's app (tested 2026-12-01) is not offered: secret missing
-chat app slack: the pack has the provider's app (tested 2026-12-01); this release does not offer it; not ready: secret missing
+chat app slack: the provider's app (tested 2026-12-01) is not offered: secret missing
 ```
 
 An app that is offered has a line such as `sample-works: the provider's app is
@@ -5060,6 +5057,72 @@ has the claim can connect. An administrator allows others under **Details**.
 connected with the provider's app: nothing made at the old address is sent to the
 new one. An app, its day or a setting that goes missing keeps the connections and
 leaves them unused until it is back.
+
+#### The provider's Slack app
+
+With an app of the provider's own at Slack, an administrator adds the product
+to the company's Slack with one button and handles no keys. A company's own
+Slack app stays possible where its day in `verified` is set, and stays as it
+is where a company has one. The app is offered when all of this is there:
+
+- `sign_in_service`, `HARTMESH_SIGN_IN_SERVICE_ID` and
+  `HARTMESH_SIGN_IN_SERVICE_SECRET`, the same three as for the services above.
+  The sign-in service must know the app `slack` and hold Slack's line for it:
+  no Slack address or key is set at this installation.
+- `HARTMESH_PROVIDER_KEYS_SECRET` and a public `HARTMESH_PUBLIC_HOST`, as for
+  every sign-in. The key that encrypts channel credentials must be readable.
+- `shared` on Slack's entry in `channels/channels.json`:
+  `{"verified": "2026-12-01"}`, or `{"verified": null}` until tested. Without a
+  day it is offered with `HARTMESH_CHANNEL_VERIFY=on` only, marked "Not tested
+  yet".
+- `settings.oauth_config.scopes.bot` in `channels/slack.json`: the permissions
+  it asks for. They must be those the sign-in service allows.
+
+People come back from Slack to this installation's own address, as from a
+service. Restart the Gateway after a change. It must be able to reach the
+sign-in service on port 443, also with a WebSocket, which stays open. Slack
+itself needs no way in.
+
+The operator reads these lines in the same three places:
+
+| `chat app slack: …` | Meaning |
+| --- | --- |
+| `the provider's app (tested 2026-12-01) is not offered: secret missing` | What to set, each by its name. `no usable list of permissions`: correct `channels/slack.json`. |
+| `the provider's app is not offered until tested` | `verified` has no day, and this is no verification installation. |
+| `the provider's app is offered (tested 2026-12-01)` | Administrators see the button. |
+| `the pack has the provider's app, left out for a fault that cn pack names` | `shared` has a bad value. |
+| `the pack does not have the provider's app any more` | The company uses it, or it still has to leave a workspace. |
+
+After it may follow: `the sign-in service last said open at …`; `the company
+uses it in workspace T1`, with `but it was removed in Slack`; `still to be taken
+out of 1 workspace (T1)`, which the Gateway repeats by itself for 30 days; and
+`the sign-in service was asked and has not confirmed it for T1`.
+
+**What an administrator sees** under **Settings → Channels → Apps for the
+company**:
+
+- Without Slack: **Set up**, then **Add to Slack**. Slack asks, and its
+  **Allow** is all there is. **Use your own Slack app instead** is below, where
+  that is offered.
+- With an app of the company's own: "There is a simpler way" above its keys.
+  Until Slack has said yes, the old app answers. Its keys are kept, so
+  **Switch back** under **Details** works until **Remove its keys**.
+- With the provider's app: **Details**, with **Disconnect Slack**, which takes
+  the app out of the company's Slack first and changes nothing if that fails.
+- An app that was removed in Slack, a line that is down for a minute and a word
+  of `ended` are told on the row. Others only read that Slack does not work at
+  the moment.
+
+One installation uses one Slack workspace, and a workspace belongs to one
+installation.
+
+**Turning it off again.** To let nobody new in, have the sign-in service say
+`stopped`: a company that has the app goes on. `ended` silences the app
+everywhere and keeps every account. To take it out of one installation, let the
+administrator press **Disconnect Slack** or **Switch back** first, and then
+remove `shared` and restart. Without that step the app counts as ended there: the
+row says so, the accounts are kept, and everything works again once `shared` is
+back.
 
 #### What a service leaves out and blocks
 
@@ -5254,8 +5317,7 @@ Omit the date or use null until someone tests the integration. An optional
 `picture` names a PNG or JPEG in that directory under the same limits as
 a service picture. Telegram accepts a picture entry too. Its date has no
 effect and its own switch still applies. Slack's entry may also give a
-`shared` app of the provider, which this release reads and does not offer
-(§ "The provider's apps").
+`shared` app of the provider (§ "The provider's Slack app").
 
 #### An app's guide
 

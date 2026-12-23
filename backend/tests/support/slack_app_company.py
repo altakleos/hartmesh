@@ -19,7 +19,6 @@ from sqlalchemy.pool import NullPool
 from test_channel_runtime_config_db_store import _cipher, _store
 
 from app.channels import slack_app_changes as changes
-from deerflow.config import channel_catalog
 from deerflow.persistence.agents.sql import _build_engine
 from deerflow.persistence.channel_app_tokens import ChannelAppTokenRow
 from deerflow.persistence.channel_connections import ChannelConnectionRepository
@@ -125,7 +124,6 @@ class Company:
 
 @pytest.fixture(params=["sqlite", "postgres"])
 def company(request, tmp_path, monkeypatch, caplog):
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", True)
     caplog.set_level("DEBUG")
     uri = os.getenv("TEST_POSTGRES_URI")
     if request.param == "postgres":

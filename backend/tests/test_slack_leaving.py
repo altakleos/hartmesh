@@ -17,7 +17,6 @@ from test_channel_runtime_config_db_store import _cipher, _store
 from app.channels import slack_app_changes as changes
 from app.channels.runtime_config_store import ChannelRuntimeConfigStore
 from app.connections import chat_leaving, chat_sign_in
-from deerflow.config import channel_catalog
 from deerflow.persistence.channel_app_tokens import ChannelAppTokenRow
 from deerflow.persistence.service_connections.model import ServiceSignInRow
 from deerflow.persistence.service_connections.sql import EXCHANGE_OVER
@@ -440,14 +439,34 @@ async def test_ending_the_gateway_does_not_wait_for_the_service(adding, monkeypa
     assert len(adding.company.tokens) == 1, "Tried again later, by whoever is there."
 
 
-@pytest.mark.parametrize("closed", ["gate", "no database"])
-async def test_while_it_is_closed_nobody_looks(adding, monkeypatch, closed):
-    if closed == "gate":
-        monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", False)
-    else:
+@pytest.mark.parametrize("missing", [{"address": None}, {"settings": {}}, "database"], ids=["address", "settings", "database"])
+async def test_where_no_service_can_be_asked_nobody_looks(adding, monkeypatch, missing):
+    """Also not once more every few seconds at an installation that has never heard of the provider's app."""
+    if missing == "database":
         monkeypatch.setattr(adding.service.store, "sessions", None)
+    else:
+        adding.install(**missing)
     chat_leaving.watch_leaving(adding.service, None)
     assert adding.service.tasks == []
+
+
+async def test_a_company_without_the_app_is_looked_at_once(adding, monkeypatch):
+    """The sign-in service can be there for the services alone. What was left behind is still taken out."""
+    monkeypatch.setattr(chat_leaving, "LOOK_SECONDS", 0.01)
+
+    async def open_store():
+        return adding.company.store
+
+    adding.install(shared="absent")
+    async with asyncio.timeout(5):
+        await chat_leaving.keep_leaving(adding.service, open_store)
+    adding.install()
+    await _left_t1(adding)
+    adding.install(shared="absent")
+    task = asyncio.create_task(chat_leaving.keep_leaving(adding.service, open_store))
+    await _until(lambda: _asked(adding) == ["T1"])
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
 
 
 async def test_a_file_store_has_nothing_that_waits(adding, monkeypatch, tmp_path, caplog):

@@ -55,7 +55,10 @@ loss (`possible_loss`); only `_settle` reads it, also at each round of
 `service_status.poll`. Nobody knows its workspace, so a token stored later
 settles it only after a line that says so. Delete sign-ins through
 `past_sign_ins`, which spares what was not told. Administrators only, read anew
-in each transaction. While `SLACK_APP_READY` is false its routes match nothing.
+in each transaction. Routes that leave an app also work once it is not offered.
+`ChannelCatalog.shared_offered` alone decides that: the pack's day (or
+verification) and permissions, the service's address, and all that
+`config/sign_in_service.py` finds missing: ID, secret, keys, public host, database.
 `chat_leaving.py` takes that app out of workspaces: Disconnect at once, before
 anything is deleted, and `leaving` tokens in a loop of its own, which claims a
 row (`tried_at`), asks without a transaction and forgets the token only after

@@ -1,27 +1,23 @@
-"""The provider's own Slack app in the pack: read strictly, checked, and offered by no release yet."""
+"""The provider's own Slack app in the pack: read strictly, checked, and offered by its test day."""
 
 import json
 
 import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 from support.provider_app import ADDRESS, SETTINGS, build
-from support.slack_app import DAY, PERMISSIONS, guide, write_slack_pack
+from support.slack_app import DAY, PERMISSIONS, guide, ready_to_sign_in, write_slack_pack
 
 from app.connections import pack_report
+from app.connections.service import build_service
 from app.connections.sign_in_service import SignInServiceSettings, sign_in_service_report
-from deerflow.config import channel_catalog
+from deerflow.config.app_config import AppConfig
 from deerflow.config.channel_catalog import load_channels
 from deerflow.mcp.service_catalog import load_service_pack
 from deerflow.persistence.base import Base
 
 NOT_OFFERED = "the provider's app is not offered"
-HELD = "chat app slack: the pack has the provider's app"
-
-
-@pytest.fixture
-def opened(monkeypatch):
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", True)
 
 
 def _pack(tmp_path, **options):
@@ -30,21 +26,58 @@ def _pack(tmp_path, **options):
 
 @pytest.mark.parametrize(("verified", "verification", "offered"), [(DAY, False, True), (None, False, False), (None, True, True), ("absent", True, False)])
 @pytest.mark.parametrize("own", [DAY, None], ids=["own tested", "own not tested"])
-def test_the_day_decides_and_this_release_offers_it_to_nobody(tmp_path, monkeypatch, verified, verification, offered, own):
+def test_the_day_decides(tmp_path, verified, verification, offered, own):
     shared = "absent" if verified == "absent" else {"verified": verified}
-    pack = _pack(tmp_path, shared=shared, verified=own)
+    pack = _pack(tmp_path, shared=shared, verified=own, address=ADDRESS)
     catalog = load_channels(pack, verification)
     assert catalog.problems == []
-    assert not catalog.shared_offered("slack")
     assert catalog.own_offered("slack") is bool(own or verification)
-    assert ("slack" in catalog.offered) is bool(own or verification)
     if shared != "absent":
         assert (catalog.shared["slack"].verified, catalog.shared["slack"].permissions) == (verified, tuple(PERMISSIONS))
 
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", True)
     assert catalog.shared_offered("slack") is offered
     # Offered if either of the two ways is.
     assert ("slack" in catalog.offered) is (bool(own or verification) or offered)
+
+
+PUBLIC = "connection_sign_in"
+LACKS = [
+    ({}, {}, None),
+    ({"address": None}, {}, "address missing"),
+    ({"address": "not an address"}, {}, "address missing"),
+    ({}, {"HARTMESH_SIGN_IN_SERVICE_ID": ""}, "ID missing"),
+    ({}, {"HARTMESH_SIGN_IN_SERVICE_SECRET": "two words"}, "secret unreadable"),
+    ({}, {"HARTMESH_PROVIDER_KEYS_SECRET": ""}, "HARTMESH_PROVIDER_KEYS_SECRET missing"),
+    ({}, {"HARTMESH_PROVIDER_KEYS_SECRET": "short"}, "HARTMESH_PROVIDER_KEYS_SECRET unreadable"),
+    ({}, {"HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS": "short"}, "HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS unreadable"),
+    ({}, {"DEER_FLOW_CREDENTIALS_KEY": "short"}, "DEER_FLOW_CREDENTIALS_KEY unreadable"),
+    ({}, {PUBLIC: {"public_base_url": "https://localhost"}}, "HARTMESH_PUBLIC_HOST is not a public host name"),
+    ({}, {"database": {"backend": "memory"}}, "the database is neither PostgreSQL nor SQLite"),
+]
+
+
+@pytest.mark.parametrize(("pack", "installation", "lack"), LACKS, ids=[lack or "nothing" for *_, lack in LACKS])
+def test_so_does_everything_that_adding_it_needs(tmp_path, monkeypatch, pack, installation, lack):
+    """Without one of them the app cannot be added, so nothing counts as offered, and the operator reads which."""
+    variables = {name: value for name, value in installation.items() if isinstance(value, str)}
+    monkeypatch.setenv("DEER_FLOW_CREDENTIALS_KEY", "")
+    monkeypatch.setenv("HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS", "")
+    blocks = ready_to_sign_in(monkeypatch, SETTINGS | variables) | {name: value for name, value in installation.items() if name not in variables}
+    path = _pack(tmp_path, **{"shared": {"verified": DAY}, "verified": None, "address": ADDRESS} | pack)
+    config = AppConfig.model_validate({"sandbox": {"use": "test"}, "product_pack": {"path": str(path)}, **blocks})
+    catalog = config.channel_connections._catalog
+    offered = lack is None
+    assert catalog.offered == ["slack"] * offered and catalog.shared_offered("slack") is offered and config.channel_connections.slack.enabled is offered
+    if lack:
+        assert catalog.lines()[:2] == ["chat apps: ready, 0 offered, 0 pictures", "awaiting test: slack, with a guide"]
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    service = build_service(config, sessions=sessionmaker(engine), read_extensions=lambda: {"mcpServers": {}}, catalog=load_service_pack(path))
+    # What the configuration goes by and what the administrator's pages go by is one and the same.
+    assert service.channels.shared_offered("slack") is offered
+    [line] = [line for line in service.status()["sign_in_service"]["lines"] if line.startswith("chat app slack")]
+    engine.dispose()
+    assert line.endswith(f"is not offered: {lack}" if lack else "is offered (tested 2026-12-01)")
 
 
 @pytest.mark.parametrize(
@@ -59,7 +92,7 @@ def test_the_day_decides_and_this_release_offers_it_to_nobody(tmp_path, monkeypa
         ({"verified": True}, "shared.verified: invalid date"),
     ],
 )
-def test_a_bad_value_is_one_line_and_leaves_out_only_the_providers_app(tmp_path, opened, shared, problem):
+def test_a_bad_value_is_one_line_and_leaves_out_only_the_providers_app(tmp_path, shared, problem):
     catalog = load_channels(_pack(tmp_path, shared=shared))
     assert catalog.problems == [f"channels.json: apps[1].{problem}, {NOT_OFFERED}"]
     assert catalog.shared == {} and not catalog.shared_offered("slack")
@@ -72,7 +105,7 @@ def test_a_field_of_a_later_release_is_counted_and_ignored(tmp_path):
     assert catalog.shared["slack"].verified == DAY
 
 
-def test_only_slack_has_an_app_of_the_provider(tmp_path, opened):
+def test_only_slack_has_an_app_of_the_provider(tmp_path):
     pack = _pack(tmp_path)
     file = pack / "channels/channels.json"
     document = json.loads(file.read_text())
@@ -103,7 +136,7 @@ def _scopes(value):
     ],
     ids=["no settings", "empty settings", "a list on the way", "no bot", "none", "not a list", "a number", "an empty one", "a space", "a comma"],
 )
-def test_without_permissions_the_providers_app_is_not_offered(tmp_path, opened, slack_guide):
+def test_without_permissions_the_providers_app_is_not_offered(tmp_path, slack_guide):
     catalog = load_channels(_pack(tmp_path, shared={"verified": DAY}, slack_guide=slack_guide))
     assert catalog.problems == [f"channels/slack.json: settings.oauth_config.scopes.bot: no usable list of permissions, {NOT_OFFERED}"]
     assert catalog.shared["slack"].permissions == () and not catalog.shared_offered("slack")
@@ -122,7 +155,7 @@ def test_a_pack_without_the_providers_app_is_not_asked_for_permissions(tmp_path)
     ],
     ids=["the whole guide", "its settings"],
 )
-def test_a_dropped_guide_says_what_that_means_for_the_providers_app(tmp_path, opened, slack_guide, problem):
+def test_a_dropped_guide_says_what_that_means_for_the_providers_app(tmp_path, slack_guide, problem):
     pack = _pack(tmp_path, shared={"verified": DAY}, slack_guide=slack_guide)
     catalog = load_channels(pack)
     consequence = f"settings.oauth_config.scopes.bot: no usable list of permissions, {NOT_OFFERED}"
@@ -165,8 +198,8 @@ def test_the_offline_report_names_a_removed_app(tmp_path, capsys, now):
     assert not [line for line in capsys.readouterr().out.splitlines() if line.startswith("removed:")]
 
 
-def test_an_app_offered_only_as_the_providers_is_not_listed_as_merely_awaiting(tmp_path, opened):
-    lines = load_channels(_pack(tmp_path, shared={"verified": DAY}, verified=None)).lines()
+def test_an_app_offered_only_as_the_providers_is_not_listed_as_merely_awaiting(tmp_path):
+    lines = load_channels(_pack(tmp_path, shared={"verified": DAY}, verified=None, address=ADDRESS)).lines()
     assert lines[0] == "chat apps: ready, 1 offered, 0 pictures"
     assert "offered: slack: the provider's app only, with a guide" in lines and "awaiting test: slack, with a guide" not in lines
 
@@ -176,36 +209,22 @@ def _report(pack, settings=SETTINGS, verification=False):
 
 
 @pytest.mark.parametrize(
-    ("verified", "address", "missing", "permissions", "line"),
+    ("verified", "verification", "address", "missing", "permissions", "line", "offered"),
     [
-        (DAY, ADDRESS, None, PERMISSIONS, f"{HELD} (tested {DAY}); this release does not offer it"),
-        (None, ADDRESS, None, PERMISSIONS, f"{HELD} (not tested yet); this release does not offer it"),
-        (DAY, None, "HARTMESH_SIGN_IN_SERVICE_SECRET", [], f"{HELD} (tested {DAY}); this release does not offer it; not ready: address missing, secret missing, no usable list of permissions"),
+        (DAY, False, ADDRESS, None, PERMISSIONS, f"is offered (tested {DAY})", True),
+        (None, True, ADDRESS, None, PERMISSIONS, "is offered (not tested yet)", True),
+        (None, False, ADDRESS, None, PERMISSIONS, "is not offered until tested", False),
+        (DAY, False, ADDRESS, "HARTMESH_SIGN_IN_SERVICE_ID", PERMISSIONS, f"(tested {DAY}) is not offered: ID missing", False),
+        (DAY, False, ADDRESS, None, [], f"(tested {DAY}) is not offered: no usable list of permissions", False),
+        (DAY, False, None, "HARTMESH_SIGN_IN_SERVICE_SECRET", [], f"(tested {DAY}) is not offered: address missing, secret missing, no usable list of permissions", False),
     ],
 )
-def test_the_operator_reads_what_the_pack_has_and_what_is_missing(tmp_path, verified, address, missing, permissions, line):
+def test_the_operator_reads_whether_it_is_offered_and_what_is_missing(tmp_path, verified, verification, address, missing, permissions, line, offered):
     pack = _pack(tmp_path, shared={"verified": verified}, address=address, slack_guide=guide(permissions))
-    report = _report(pack, {name: value for name, value in SETTINGS.items() if name != missing})
-    # The pack's connections have no app of the provider here, and the report does not say that it has none at all.
-    assert report["lines"][1:] == [line]
-    assert report["apps"] == [] and report["chat_apps"] == [{"app": "slack", "verified": verified, "offered": False}]
-
-
-@pytest.mark.parametrize(
-    ("verified", "verification", "missing", "permissions", "line", "offered"),
-    [
-        (DAY, False, None, PERMISSIONS, f"is offered (tested {DAY})", True),
-        (None, True, None, PERMISSIONS, "is offered (not tested yet)", True),
-        (None, False, None, PERMISSIONS, "is not offered until tested", False),
-        (DAY, False, "HARTMESH_SIGN_IN_SERVICE_ID", PERMISSIONS, f"(tested {DAY}) is not offered: ID missing", False),
-        (DAY, False, None, [], f"(tested {DAY}) is not offered: no usable list of permissions", False),
-    ],
-)
-def test_once_it_is_open_the_report_says_whether_it_is_offered(tmp_path, opened, verified, verification, missing, permissions, line, offered):
-    pack = _pack(tmp_path, shared={"verified": verified}, address=ADDRESS, slack_guide=guide(permissions))
     report = _report(pack, {name: value for name, value in SETTINGS.items() if name != missing}, verification)
+    # The pack's connections have no app of the provider here, and the report does not say that it has none at all.
     assert report["lines"][1:] == [f"chat app slack: the provider's app {line}"]
-    assert report["chat_apps"][0]["offered"] is offered
+    assert report["apps"] == [] and report["chat_apps"] == [{"app": "slack", "verified": verified, "offered": offered}]
 
 
 def test_status_and_pack_say_it_also_of_a_candidate(tmp_path, caplog):
@@ -228,6 +247,6 @@ def test_the_offline_report_names_it(tmp_path, capsys, monkeypatch, permissions,
     pack_report.main([str(pack)])
     lines = capsys.readouterr().out.splitlines()
     assert "sign-in service: address missing" in lines
-    assert f"chat app slack: the provider's app: tested {DAY}; this release does not offer it{tail}" in lines
+    assert f"chat app slack: the provider's app: tested {DAY}{tail}" in lines
     pack_report.main([str(write_slack_pack(tmp_path / "plain"))])
     assert not [line for line in capsys.readouterr().out.splitlines() if "sign-in service" in line or "provider's app" in line]

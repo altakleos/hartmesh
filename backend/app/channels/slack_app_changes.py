@@ -32,7 +32,7 @@ from deerflow.persistence.channel_connections.model import ChannelConnectionRow
 from deerflow.persistence.channel_connections.sql import active_accounts, forget_provider_codes, revoke_provider_connections
 from deerflow.persistence.channel_runtime_configs.model import ChannelRuntimeConfigRow
 from deerflow.persistence.channel_runtime_configs.switches import ChannelSwitchRow, switch_on
-from deerflow.persistence.service_connections.model import ServiceSignInRow
+from deerflow.persistence.service_connections.model import ProviderAppRow, ServiceSignInRow
 from deerflow.persistence.service_connections.sql import CHAT_SIGN_IN, ServiceConnectionRepository, under_way
 
 PROVIDER = "slack"
@@ -332,6 +332,13 @@ def waits(store: SqlChannelRuntimeConfigStore) -> bool:
     due = or_(and_(row.purpose == ASKED, row.expires_at <= now), and_(row.purpose == LEAVING, or_(row.tried_at.is_(None), row.tried_at <= now - LEAVING_AGAIN)))
     with store.reading() as session:
         return session.scalar(select(row.id).where(row.provider == PROVIDER, due).limit(1)) is not None
+
+
+def untouched(store: SqlChannelRuntimeConfigStore) -> bool:
+    """Whether the company never chose the provider's app and none of its tokens is here."""
+    with store.reading() as session:
+        token = session.scalar(select(ChannelAppTokenRow.id).where(ChannelAppTokenRow.provider == PROVIDER).limit(1))
+        return token is None and session.get(ProviderAppRow, CHOICE) is None
 
 
 def next_to_leave(store: SqlChannelRuntimeConfigStore, *, gave_up: Callable[[str], None]) -> Leaving | None:

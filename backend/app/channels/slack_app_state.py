@@ -11,13 +11,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 
 from app.channels.brand import channel_product
 from app.channels.runtime_config_store import SqlChannelRuntimeConfigStore, runtime_channel_disconnected
 from app.channels.slack_app import SlackApp
 from app.channels.slack_app_changes import CHOICE, LEAVING_ASKED, PROVIDER, back_keeps_accounts
-from deerflow.config import channel_catalog
 from deerflow.mcp.service_connections import get_connection_store, whom_to_ask
 from deerflow.persistence.channel_app_tokens import LEAVING, ChannelAppTokenRow
 from deerflow.persistence.channel_runtime_configs import ChannelRuntimeConfigRow
@@ -28,7 +27,7 @@ Word = Literal["open", "stopped", "ended"]
 
 def _offering(catalog: Any):
     connections = get_connection_store()
-    return connections if catalog and connections is not None and connections.offers_chat_app(catalog, PROVIDER) else None
+    return connections if catalog and catalog.shared_offered(PROVIDER) else None
 
 
 def provider_word(catalog: Any) -> Word:
@@ -98,20 +97,28 @@ def operator_facts(sessions: Any) -> dict[str, Any]:
     """What the operator reads of Slack beside the pack: whose app, the service's word, and what still has to leave. Blocks.
 
     Whose app it is stands only in the block: the last choice may be an older
-    one. ``in_use`` is None where this command cannot open the block.
+    one. ``in_use`` is None where this command cannot open the block. A company
+    that never chose the provider's app has its own, so nothing is opened for it,
+    and before the migration nobody has chosen.
     """
     from deerflow.config.credentials_key import get_credentials_cipher
     from deerflow.persistence.channel_runtime_configs import SqlChannelRuntimeConfigRepository
 
     facts: dict[str, Any] = {}
     with sessions() as session:
+        schema = inspect(session.connection())
+        if not all(schema.has_table(row.__tablename__) for row in (ProviderAppRow, ChannelRuntimeConfigRow, ChannelAppTokenRow)):
+            return facts
+        chose = session.get(ProviderAppRow, CHOICE) is not None
         if (row := session.get(ProviderAppRow, PROVIDER)) and row.state_at:
             facts |= {"state": row.state, "state_at": (row.state_at if row.state_at.tzinfo else row.state_at.replace(tzinfo=UTC)).isoformat()}
         stored = session.get(ChannelRuntimeConfigRow, PROVIDER)
         waiting = select(ChannelAppTokenRow.team_id).where(ChannelAppTokenRow.provider == PROVIDER, ChannelAppTokenRow.purpose == LEAVING)
         teams = set(session.scalars(waiting))
         asked = set(session.scalars(waiting.where(ChannelAppTokenRow.tried_at <= datetime.now(UTC) - LEAVING_ASKED)))
-    if stored and not stored.disconnected:
+    if stored and not stored.disconnected and not chose:
+        facts["in_use"] = "own"
+    elif stored and not stored.disconnected:
         try:
             block = SqlChannelRuntimeConfigStore(SqlChannelRuntimeConfigRepository(sessions), cipher=get_credentials_cipher()).get_provider_config(PROVIDER)
         except (OSError, ValueError):
@@ -125,18 +132,21 @@ def operator_facts(sessions: Any) -> dict[str, Any]:
 
 
 def read_state(catalog: Any, store: Any) -> SlackState | None:
-    """None where the provider's app is neither offered nor in use, as everywhere while it is closed. Blocks."""
-    if not catalog or not channel_catalog.SLACK_APP_READY or not isinstance(store, SqlChannelRuntimeConfigStore):
+    """None where the provider's app is neither offered nor in use. Blocks."""
+    if not catalog or not isinstance(store, SqlChannelRuntimeConfigStore):
         return None
+    offered = _offering(catalog) is not None
     with store.reading() as session:
+        choice = session.scalar(select(ProviderAppRow.in_use).where(ProviderAppRow.app == CHOICE))
+        if choice is None and not offered:
+            return None
+        chosen = choice == "provider"
         block = store.read_in(session, PROVIDER) or {}
         if runtime_channel_disconnected(block):
             block = {}
-        chosen = session.scalar(select(ProviderAppRow.in_use).where(ProviderAppRow.app == CHOICE)) == "provider"
         changed_at = session.scalar(select(ChannelRuntimeConfigRow.updated_at).where(ChannelRuntimeConfigRow.provider == PROVIDER)) or 0.0
         app = SlackApp.of(block)
         stay = back_keeps_accounts(session, app)
-    offered = _offering(catalog) is not None
     if app.origin != "provider" and not offered:
         return None
     return SlackState(app, provider_word(catalog), offered, chosen, block.get("team_name"), changed_at, stay)

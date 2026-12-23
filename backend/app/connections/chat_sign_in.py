@@ -127,8 +127,8 @@ def _require_store(slack):
 
 
 def _offered(service, slack):
-    """The pack, the address, the ID and the secret, and both keys that something has to be stored with."""
-    return service.reason is None and service.store.offers_chat_app(service.channels, APP) and isinstance(slack.store, SqlChannelRuntimeConfigStore) and slack.store.can_store_credentials
+    """As every page and the operator are told. The store is there where it is offered; without it nothing may be exchanged."""
+    return service.channels.shared_offered(APP) and isinstance(slack.store, SqlChannelRuntimeConfigStore) and slack.store.can_store_credentials
 
 
 def _require_offered(service, slack):
@@ -182,7 +182,7 @@ def _tell_losses(service):
 
 async def watch(service):
     """The round that needs nobody to come back."""
-    if service.store.offers_chat_app(service.channels, APP):
+    if service.channels.shared_offered(APP):
         await _write(_tell_losses, service)
 
 

@@ -73,10 +73,8 @@ class Adding:
         """The Gateway starts, after a change of its pack or settings where some are given."""
         self.packs = getattr(self, "packs", 0) + 1
         root = write_slack_pack(self.tmp_path / f"pack{self.packs}", **({"shared": {"verified": DAY}, "address": ADDRESS} | pack))
-        self.service = build(root, self.company.sessions, settings=settings)
+        self.service = build(root, self.company.sessions, settings=settings, public=public)
         self.service.store.provider_name = "Test Provider"
-        if not public:
-            self.service.reason, self.service.return_address = "no-public-host", None
         self.app = FastAPI()
         self.app.add_exception_handler(Refusal, refusal_handler)
         self.app.include_router(connections.router)

@@ -3,17 +3,14 @@
 import copy
 import json
 import os
-import shutil
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from support.slack_app import copy_example_channels
 
 from deerflow.config.channel_catalog import load_channels
-
-EXAMPLE = Path(__file__).resolve().parents[2] / "deploy/compose/examples/product/channels"
 
 
 def both(text):
@@ -45,7 +42,7 @@ GUIDE = {
 
 
 def write_pack(root, guide=GUIDE):
-    shutil.copytree(EXAMPLE, root / "channels")
+    copy_example_channels(root)
     if guide is not None:
         (root / "channels/slack.json").write_text(guide if isinstance(guide, str) else json.dumps(guide), encoding="utf-8")
     return root

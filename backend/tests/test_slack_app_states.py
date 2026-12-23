@@ -9,7 +9,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import sessionmaker
 from support.provider_app import SETTINGS, build
-from support.slack_app import DAY, write_slack_pack
+from support.slack_app import DAY, ready_to_sign_in, write_slack_pack
 from support.slack_app_company import MARK, OWN, bot
 from test_channel_connections_router import _non_admin_user, _user
 from test_channel_pause_instances import _until
@@ -26,7 +26,6 @@ from app.channels.slack_line import DOWN_SECONDS
 from app.gateway.refusals import refusal_handler
 from app.gateway.routers import channel_connections as routes
 from deerflow.agent_instances.contract import Refusal
-from deerflow.config import channel_catalog
 from deerflow.mcp.service_connections import get_connection_store, set_connection_store
 from deerflow.persistence.channel_runtime_configs import ChannelRuntimeConfigRow
 from deerflow.persistence.channel_runtime_configs.switches import ChannelSwitchRow, set_switch
@@ -176,7 +175,7 @@ async def test_a_read_that_fails_changes_nothing(offered, monkeypatch):
 
 
 @pytest.mark.parametrize("gone", ["settings", "pack"])
-async def test_not_offered_any_more_is_like_ended_and_can_still_be_left(offered, tmp_path, gone):
+async def test_not_offered_any_more_is_like_ended_and_can_still_be_left(offered, tmp_path, monkeypatch, gone):
     """After a restart without the ID and secret, or with a pack that has no such app and no way for an own one."""
     await offered.own()
     await offered.do(changes.add, bot())
@@ -187,7 +186,7 @@ async def test_not_offered_any_more_is_like_ended_and_can_still_be_left(offered,
         pack, settings, own = tmp_path / "pack", {}, True
     else:
         pack, settings, own = write_slack_pack(tmp_path / "another", verified=None), SETTINGS, False
-    offered.env.config = offered.env.configured(root=pack)
+    offered.env.config = offered.env.configured(root=pack, **ready_to_sign_in(monkeypatch, settings))
     offered.catalog = offered.env.config.channel_connections._catalog
     set_connection_store(build(pack, sessionmaker(offered.env.sync), settings=settings).store)
     service = offered.single()
@@ -385,14 +384,14 @@ async def test_without_an_app(offered, word, before, told):
 @pytest.mark.parametrize("word", ["open", "stopped"])
 async def test_only_the_providers_app_is_offered(offered, tmp_path, word):
     """Its page says that it cannot be added right now, since there is no other way to show."""
-    offered.env.config = offered.env.configured(root=write_slack_pack(tmp_path / "another", shared={"verified": DAY}, address="https://sign-in.example.test", verified=None))
+    offered.env.config = offered.env.configured(root=write_slack_pack(tmp_path / "another", shared={"verified": DAY}, address="https://sign-in.example.test", verified=None), **offered.ready)
     _word(offered, word)
     assert (await _told(offered))["shared_app"] == NO_APP | {"state": word, "own_offered": False}
 
 
 async def test_own_keys_are_refused_where_that_way_is_not_offered(offered, tmp_path):
     service = await _in_use(offered)
-    offered.env.config = offered.env.configured(root=write_slack_pack(tmp_path / "another", shared={"verified": DAY}, address="https://sign-in.example.test", verified=None))
+    offered.env.config = offered.env.configured(root=write_slack_pack(tmp_path / "another", shared={"verified": DAY}, address="https://sign-in.example.test", verified=None), **offered.ready)
     before = await offered.block()
     client = offered.env.client()
     client._transport.app.add_exception_handler(Refusal, refusal_handler)
@@ -404,10 +403,10 @@ async def test_own_keys_are_refused_where_that_way_is_not_offered(offered, tmp_p
         await service.stop()
 
 
-@pytest.mark.parametrize(("closed", "offered"), [("gate", SETTINGS), ("settings", {}), ("a file", SETTINGS)], indirect=["offered"])
-async def test_where_it_is_neither_offered_nor_used_nothing_is_said(offered, monkeypatch, tmp_path, closed):
-    if closed == "gate":
-        monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", False)
+@pytest.mark.parametrize(("closed", "offered"), [("pack", SETTINGS), ("settings", {}), ("a file", SETTINGS)], indirect=["offered"])
+async def test_where_it_is_neither_offered_nor_used_nothing_is_said(offered, tmp_path, closed):
+    if closed == "pack":
+        offered.catalog.shared.clear()
     store = offered.store
     if closed == "a file":
         from app.channels.runtime_config_store import ChannelRuntimeConfigStore
