@@ -337,7 +337,7 @@ async def test_closed_everything_is_saved_as_with_and_no_answer_tells_of_it(worl
 
 @pytest.mark.asyncio
 async def test_a_switch_starts_without_and_keeps_what_is_chosen_until_it_is_off(world, monkeypatch, opened):
-    service, _agent, path = await switched(world, monkeypatch)
+    service, agent, path = await switched(world, monkeypatch)
     async with browser(world, monkeypatch, world.owner, service) as http:
 
         async def row():
@@ -349,6 +349,7 @@ async def test_a_switch_starts_without_and_keeps_what_is_chosen_until_it_is_off(
         assert ((await row())["choice"], (await row())["choices"]) == (None, GENERAL_CHOICES.model_dump(by_alias=True))
         off = await choice("with")
         assert (off.status_code, off.json()["reason"]) == (409, "not-switched-on")
+        assert f"Sample Mail is switched off for {agent.name}. Switch it on first." in off.text
         assert await saved(world, world.owner) is None and (await row())["granted"] is False
 
         assert (await http.put(path + "/sample-mail")).status_code == 204
@@ -375,6 +376,7 @@ async def test_a_service_without_sorted_tools_offers_no_choice(world, monkeypatc
         assert (row["choice"], row["choices"]) == ("with", None)
         refused = await http.put(path + "/sample-mail/choice", json={"choice": "without"})
         assert (refused.status_code, refused.json()["reason"]) == (409, "no-choice")
+        assert "There is nothing to choose for Sample Mail right now." in refused.text
         # What the person gave stays theirs when the provider sorts the tools later.
         offer(service.catalog)
         assert (await http.put(path + "/sample-mail")).status_code == 204

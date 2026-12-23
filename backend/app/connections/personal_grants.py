@@ -162,17 +162,17 @@ async def _choose(agents, service, actor, instance_id, service_id, choice):
     async with agents._sf() as session, session.begin():
         await agents._reserve_writer(session)
         await hold_people(session, [actor.subject_id])
-        await _accessible(agents, session, actor, instance_id, locked=True)
+        synth = await _accessible(agents, session, actor, instance_id, locked=True)
         row_id = await session.scalar(_owned(actor, service_id).with_for_update())
         if row_id is None:
             raise _not_connected()
         entry = service.catalog.entry(service_id) if service else None
         if entry is None or not entry.actions:
-            raise ConnectionRefusal("no-choice", "There is nothing to choose for this service right now.")
+            raise ConnectionRefusal("no-choice", f"There is nothing to choose for {entry.name if entry else service_id} right now.")
         grant = SynthConnectionGrantRow
         changed = await session.execute(update(grant).where(grant.agent_instance_id == instance_id, grant.connection_id == row_id, grant.user_id == actor.subject_id).values(choice=choice))
         if not changed.rowcount:
-            raise ConnectionRefusal("not-switched-on", f"{entry.name} is switched off for this synth. Switch it on first.")
+            raise ConnectionRefusal("not-switched-on", f"{entry.name} is switched off for {synth.name}. Switch it on first.")
 
 
 async def choose_for_personal_grant(agents, service, actor, instance_id, service_id, *, choice):
