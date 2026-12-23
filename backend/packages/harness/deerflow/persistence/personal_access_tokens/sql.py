@@ -23,9 +23,10 @@ from deerflow.utils.time import coerce_iso
 logger = logging.getLogger(__name__)
 
 
-async def revoke_all(session: AsyncSession, user_id: str, *, now: datetime) -> None:
-    """Revoke every token of an account in the caller's transaction."""
-    await session.execute(update(PersonalAccessTokenRow).where(PersonalAccessTokenRow.user_id == user_id, PersonalAccessTokenRow.revoked_at.is_(None)).values(revoked_at=now))
+async def revoke_all(session: AsyncSession, user_id: str, *, now: datetime) -> int:
+    """Revoke every token of an account in the caller's transaction, and say how many."""
+    ended = await session.execute(update(PersonalAccessTokenRow).where(PersonalAccessTokenRow.user_id == user_id, PersonalAccessTokenRow.revoked_at.is_(None)).values(revoked_at=now))
+    return ended.rowcount
 
 
 class PersonalAccessTokenRepository:

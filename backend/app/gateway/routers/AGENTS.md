@@ -270,6 +270,10 @@ namespace. Nonroot writes preserve the conversation title, branch-title sequence
 and activity timestamp. `tests/test_threads_router.py` checks metadata/search
 isolation and root title synchronization in full and delta modes.
 
+`people.py` (`/api/v1/people`) is closed by `PEOPLE_PAGE_READY`. Send a refusal
+code only when nothing was changed, never once a commit began; log no error's
+text: it repeats names and addresses. Synths are numbers there.
+
 Unauthenticated auth routes (`/register`, `/setup-status`, `/providers`,
 `/oauth/{provider}`, `/callback/{provider}`, the `/login/local` throttle) read
 `get_app_config()` through `asyncio.to_thread`: each read stats and hashes the

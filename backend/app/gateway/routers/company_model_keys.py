@@ -15,6 +15,7 @@ from app.gateway.deps import require_admin_user
 from app.gateway.provider_keys import company
 from app.gateway.provider_keys.discovery import MESSAGES, Destination, ProbeError, address, identifier
 from app.gateway.provider_keys.service import KEY_MAX_LENGTH
+from app.gateway.routers import people
 from app.gateway.routers.auth import require_session_source
 from deerflow.config.app_config import get_app_config
 from deerflow.config.model_provider_catalog import ProviderCatalog, canonical, load_providers, logo_of
@@ -32,7 +33,7 @@ LINES = "application/x-ndjson"
 # The tests and saves under way, each apart from the request that started it.
 _RUNNING: set[asyncio.Task] = set()
 PREFIX = "/api/company-model-keys"
-# Every route whose answers are kept out of caches: these, "Check again" (``model_states``) and the choices of models (``ai_models``).
+# Every route whose answers are kept out of caches: these, "Check again" (``model_states``) and the choices of models (``ai_models``); with the page "People" while it is open (``_private``).
 PRIVATE_PREFIXES = (PREFIX, "/api/model-states", "/api/ai-models")
 ERRORS = {
     **MESSAGES,
@@ -59,7 +60,7 @@ class PrivateResponses:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or not scope["path"].startswith(PRIVATE_PREFIXES):
+        if scope["type"] != "http" or not _private(scope["path"]):
             return await self.app(scope, receive, send)
 
         async def private(message):
@@ -68,6 +69,11 @@ class PrivateResponses:
             await send(message)
 
         await self.app(scope, receive, private)
+
+
+def _private(path):
+    # While the page "People" is closed, its paths answer exactly as one that doesn't exist.
+    return path.startswith(PRIVATE_PREFIXES) or people.PEOPLE_PAGE_READY and path.startswith(people.PREFIX)
 
 
 def refuse(code, status=422, facts=None):

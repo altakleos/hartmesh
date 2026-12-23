@@ -313,6 +313,7 @@ class FeaturesResponse(BaseModel):
 
     channel_pictures: dict[str, str] = Field(default_factory=dict)
     ai_models_attention: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    people: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     customer_administration: CustomerAdministrationFeature = Field(default_factory=CustomerAdministrationFeature)
     connection_sign_in: ConnectionSignInFeature = Field(default_factory=ConnectionSignInFeature)
     file_browser: FileBrowserFeature
@@ -358,8 +359,10 @@ async def list_features(request: Request, response: Response, config: AppConfig 
     provider = identity["provider"]
     from app.gateway.auth_disabled import AUTH_SOURCE_SESSION
     from app.gateway.provider_keys.model_notices import in_memory
+    from app.gateway.routers import people
 
-    attention = in_memory(config).asks() if administrator and getattr(request.state, "auth_source", None) == AUTH_SOURCE_SESSION else None
+    own_session = administrator and getattr(request.state, "auth_source", None) == AUTH_SOURCE_SESSION
+    attention = in_memory(config).asks() if own_session else None
     if attention is False and (search := getattr(request.app.state, "search_service", None)) is not None:
         attention = search.needs_attention()
     response.headers.update({"Cache-Control": "private, no-store", "Vary": "Cookie, Authorization", "X-Content-Type-Options": "nosniff"})
@@ -389,6 +392,8 @@ async def list_features(request: Request, response: Response, config: AppConfig 
     catalog = getattr(getattr(config, "channel_connections", None), "_catalog", None)
     return FeaturesResponse(
         ai_models_attention=attention,
+        # Its routes answer an administrator's own session only.
+        people=True if people.PEOPLE_PAGE_READY and own_session else None,
         channel_pictures=catalog.urls if catalog else {},
         voice_input=VoiceInputFeature(enabled=True, max_audio_bytes=voice.max_audio_bytes, max_duration_seconds=voice.max_duration_seconds) if voice is not None and composer_voice_allowed(request) else VoiceInputFeature(),
         shared_conversations=sharing,

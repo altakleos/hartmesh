@@ -58,6 +58,28 @@ def local_identity(account_id: object) -> tuple[str, str]:
     return LOCAL_ACCOUNT_ISSUER, str(account_id)
 
 
+@dataclass(frozen=True)
+class Asked:
+    """One press of a button, for one account.
+
+    The act on that account is recorded under ``act_id``, also when it changed
+    nothing, so that the same press sent twice acts once and is answered again.
+    """
+
+    act_id: str
+    account_id: str
+
+    def id_for(self, account_id: str | None) -> str | None:
+        """Other accounts of the same identity get ids of their own."""
+        return self.act_id if account_id == self.account_id else None
+
+
+async def of_caller(session: AsyncSession, act_id: str, caller: str) -> AccountActRow | None:
+    """The act this administrator asked for under this id."""
+    row = await session.get(AccountActRow, act_id)
+    return row if row is not None and (row.actor_kind, row.actor_id) == ("administrator", caller) else None
+
+
 def record(
     session: AsyncSession,
     act: str,

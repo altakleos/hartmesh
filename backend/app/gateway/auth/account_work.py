@@ -385,7 +385,7 @@ def _epoch(value: datetime) -> float:
     return (value if value.tzinfo is not None else value.replace(tzinfo=UTC)).timestamp()
 
 
-async def _identity(session: AsyncSession, account_id: str) -> tuple[str, str] | None:
+async def identity_of(session: AsyncSession, account_id: str) -> tuple[str, str] | None:
     """The identity that acts on this account are recorded under."""
     row = await session.get(UserRow, account_id)
     if row is None:
@@ -512,7 +512,7 @@ class AccountWork:
         if mine.kind == DELETING:
             return []
         async with self._reach.sf() as session:
-            identity = await _identity(session, mine.account_id)
+            identity = await identity_of(session, mine.account_id)
         # It asks under the identity's lock whether the account is still off.
         if identity is None or await self._reach.users.hold_again(*identity) is None:
             return None
@@ -599,7 +599,7 @@ class AccountWork:
 
     async def _bring_back(self, mine: Claim) -> list[Open] | None:
         async with self._reach.sf() as session:
-            identity = await _identity(session, mine.account_id)
+            identity = await identity_of(session, mine.account_id)
         if identity is None:
             return []
         record = [target for target in await self._reach.users.list_holds(*identity) if target[2] == mine.account_id]

@@ -62,7 +62,7 @@ async def test_a_token_asked_for_just_before_the_session_ends_is_not_stored_afte
 @pytest.mark.asyncio
 @pytest.mark.parametrize("how", ENDED)
 async def test_a_token_that_is_being_stored_is_waited_for(installation, ana, how):
-    """The other way round: the change comes second, sees the token and, for a link, ends it too."""
+    """The other way round: the change comes second, sees the token, and ends it too where a link was made or the account turned off."""
     storing, go_on = asyncio.Event(), asyncio.Event()
 
     async def held(session):
@@ -78,7 +78,7 @@ async def test_a_token_that_is_being_stored_is_waited_for(installation, ana, how
     go_on.set()
     await asyncio.wait_for(asyncio.gather(token, change), 20)
     (row,) = await installation.rows("personal_access_tokens")
-    assert (row["revoked_at"] is not None) == (how == "a link was made")
+    assert (row["revoked_at"] is not None) == (how in ("a link was made", "turned off"))
 
 
 @pytest.mark.asyncio

@@ -1,7 +1,8 @@
 """Turn one account off or on, end its sessions, limit its role, release its address, or list every account.
 
 An operator command run inside the deployment, in the manner of
-``reset_admin``; nothing reachable over HTTP does any of this. Accounts are
+``reset_admin``. The page "People" (``app.gateway.routers.people``) turns an
+account off and on with the same functions. Accounts are
 addressed by the identity provider's issuer and subject, which exist before
 an account does; an email is accepted only when it resolves to exactly one
 provider account. The schema's uniqueness is ``(provider, subject)``, so a
@@ -460,6 +461,7 @@ class _Disabling:
     #: The accounts whose work this command ends itself.
     claims: tuple[account_work.Claim, ...] = ()
     sessions_ended: frozenset[str] = frozenset()
+    tokens_revoked: int = 0
     synths: dict[str, int] = field(default_factory=dict)
     committed: int = 0
     document: dict[str, Any] = field(default_factory=dict)
@@ -988,6 +990,7 @@ class AccountsCommand:
         state.claims = change.work
         state.recorded = change.changed
         state.sessions_ended = change.sessions_ended
+        state.tokens_revoked = change.tokens_revoked
         state.synths = {"ownerless": change.ownerless, "operations_abandoned": change.operations_abandoned}
         state.committed = state.clock.now_ms()
         state.refused = change.held
@@ -1036,7 +1039,8 @@ class AccountsCommand:
         # discovered since then without rotating the other versions twice.
         ended = [str(covered.id) in state.sessions_ended or await self._users.end_sessions(str(covered.id)) for covered in accounts]
         document["sessions_ended"] = any(ended)
-        document["tokens_revoked"] = sum([await self._revoke_tokens(covered) for covered in accounts])
+        # The refusal revoked the tokens it saw; these came in between.
+        document["tokens_revoked"] = state.tokens_revoked + sum([await self._revoke_tokens(covered) for covered in accounts])
         document["schedules_held"] = sum(1 for _, owner in state.refused.schedules if owner == str(account.id))
         clock.stopped("sessions", ACTION_ENDED, len(accounts), at_ms=committed)
         clock.stopped("personal_access_tokens", ACTION_REVOKED, document["tokens_revoked"], at_ms=committed)

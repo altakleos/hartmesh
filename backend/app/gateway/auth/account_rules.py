@@ -9,13 +9,15 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from deerflow.persistence.user.access import RoleLimitRow, disabled_at, issuer_key, limited_role, local_account
+from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
+from deerflow.persistence.user.access import ROLES, DisabledIdentityRow, RoleLimitRow, issuer_key, limited_role, local_account
 from deerflow.persistence.user.model import UserRow
 from deerflow.utils.file_io import run_file_io
 
@@ -68,17 +70,49 @@ def sign_in_ways() -> SignInWays:
     return SignInWays(passwords=auth.local.enabled is not False, providers={name: provider.issuer for name, provider in auth.oidc.providers.items()} if auth.oidc.enabled else {})
 
 
-async def _held_at(session: AsyncSession, row: UserRow) -> str:
-    """The role the account has under its limit."""
-    if local_account(row):
-        return row.system_role
-    role = row.system_role
-    limits = select(RoleLimitRow.role).where(RoleLimitRow.subject == row.oauth_id)
-    if row.oauth_issuer:
-        limits = limits.where(RoleLimitRow.issuer == issuer_key(row.oauth_issuer))
-    for limit in await session.scalars(limits):
-        role = limited_role(role, limit)
-    return role
+@dataclass(frozen=True)
+class Refusals:
+    """Everybody who is turned off or limited, read at once, for a rule that looks at many accounts.
+
+    Matched as ``disabled_at`` matches one account: a provider account whose
+    issuer was never recorded is found by its subject alone.
+    """
+
+    off: frozenset[tuple[str, str]]
+    limits: tuple[tuple[str, str, str], ...]
+
+    @classmethod
+    async def read(cls, session: AsyncSession) -> Refusals:
+        off = (await session.execute(select(DisabledIdentityRow.issuer, DisabledIdentityRow.subject))).tuples()
+        limits = (await session.execute(select(RoleLimitRow.issuer, RoleLimitRow.subject, RoleLimitRow.role))).tuples()
+        return cls(frozenset(off), tuple(limits))
+
+    @cached_property
+    def _subjects_off(self) -> frozenset[str]:
+        return frozenset(subject for issuer, subject in self.off if issuer != LOCAL_ACCOUNT_ISSUER)
+
+    def is_off(self, row: UserRow) -> bool:
+        if local_account(row):
+            return (LOCAL_ACCOUNT_ISSUER, row.id) in self.off
+        if row.oauth_issuer:
+            issuer = issuer_key(row.oauth_issuer)
+            return issuer != LOCAL_ACCOUNT_ISSUER and (issuer, row.oauth_id) in self.off
+        return row.oauth_id in self._subjects_off
+
+    def role(self, row: UserRow) -> str:
+        """The role the account has under its limit."""
+        role = row.system_role
+        if role == ROLES[0] or local_account(row):
+            return role
+        for issuer, subject, limit in self.limits:
+            if subject == row.oauth_id and (not row.oauth_issuer or issuer == issuer_key(row.oauth_issuer)):
+                role = limited_role(role, limit)
+        return role
+
+
+def administrators(rows: Iterable[UserRow], ways: SignInWays, refusals: Refusals) -> list[UserRow]:
+    """Of these accounts, who can administer now, and who can once they finish the set-up that waits for them."""
+    return [row for row in rows if row.system_role == "admin" and row.released_at is None and ways.open_to(row) and refusals.role(row) == "admin" and not refusals.is_off(row)]
 
 
 def able(found: Iterable[UserRow]) -> list[UserRow]:
@@ -86,26 +120,29 @@ def able(found: Iterable[UserRow]) -> list[UserRow]:
     return [row for row in found if not row.needs_setup and (row.password_hash is not None or not local_account(row))]
 
 
+def last_ones(found: Collection[UserRow]) -> set[str]:
+    """Of the ``administrators``, those of whom one has to stay.
+
+    While none is able, somebody who only has to finish their set-up is the
+    last one in the same way: after ``reset_admin`` nobody else is left.
+    """
+    return {row.id for row in able(found) or found}
+
+
+async def _administrators(session: AsyncSession) -> list[UserRow]:
+    ways = await run_file_io(sign_in_ways)
+    rows = await session.scalars(select(UserRow).where(UserRow.system_role == "admin", UserRow.released_at.is_(None)).order_by(UserRow.id).execution_options(populate_existing=True))
+    return administrators(rows.all(), ways, await Refusals.read(session))
+
+
 async def able_administrators(session: AsyncSession) -> list[UserRow]:
     """Who can administer now: the role after its limit, on, past their set-up, and with a way to sign in here."""
     return able(await _administrators(session))
 
 
-async def _administrators(session: AsyncSession) -> list[UserRow]:
-    """The able ones, and those who are once they finish the set-up or choose the password that waits for them."""
-    ways = await run_file_io(sign_in_ways)
-    rows = await session.scalars(select(UserRow).where(UserRow.system_role == "admin", UserRow.released_at.is_(None)).order_by(UserRow.id).execution_options(populate_existing=True))
-    return [row for row in rows.all() if ways.open_to(row) and await _held_at(session, row) == "admin" and await disabled_at(session, row) is None]
-
-
 async def leaves_nobody(session: AsyncSession, leaving: Collection[str]) -> bool:
-    """Whether taking the role or the access from these accounts takes the last able administrator.
-
-    While none is able, somebody who only has to finish their set-up is the
-    last one in the same way: after ``reset_admin`` nobody else is left.
-    """
-    found = await _administrators(session)
-    last = {row.id for row in able(found) or found}
+    """Whether taking the role or the access from these accounts takes the last able administrator."""
+    last = last_ones(await _administrators(session))
     return bool(last) and last <= set(leaving)
 
 
@@ -116,7 +153,7 @@ async def refuse_last(session: AsyncSession, leaving: Collection[str]) -> None:
 
 async def refuse_last_release(session: AsyncSession, row: UserRow) -> None:
     """An account that is off administers nothing, but it could be turned on again until its seat is released."""
-    if await _held_at(session, row) == "admin" and not await able_administrators(session):
+    if (await Refusals.read(session)).role(row) == "admin" and not await able_administrators(session):
         raise LastAdministrator()
 
 

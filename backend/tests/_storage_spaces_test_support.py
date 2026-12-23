@@ -144,6 +144,7 @@ async def create_synth_tables(connection):
     from deerflow.persistence.agent_instances import model
     from deerflow.persistence.agent_instances.work import AgentWorkRow
     from deerflow.persistence.channel_connections.model import ChannelConnectionRow, ChannelOAuthStateRow
+    from deerflow.persistence.personal_access_tokens import PersonalAccessTokenRow
     from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
     from deerflow.persistence.service_connections.model import ServiceConnectionRow, SynthConnectionGrantRow
     from deerflow.persistence.thread_meta.model import ThreadMetaRow
@@ -169,6 +170,7 @@ async def create_synth_tables(connection):
         AccountWorkRow,
         ScheduledTaskRow,
         ChannelConnectionRow,
+        PersonalAccessTokenRow,
     )
     await connection.run_sync(Base.metadata.create_all, tables=[row.__table__ for row in rows])
 

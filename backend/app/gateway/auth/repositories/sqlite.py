@@ -37,6 +37,8 @@ from deerflow.utils.file_io import await_drained
 
 #: How long a write made while somebody signs in waits for a lock.
 SIGN_IN_WAIT_MS = 1000
+#: The same for an administrator who presses a button: the page asks after ten seconds what became of it.
+ASKED_WAIT_MS = 8000
 
 logger = logging.getLogger(__name__)
 
@@ -190,6 +192,7 @@ class IdentityChange:
     owner_again: int = 0
     grants_again: int = 0
     sessions_ended: frozenset[str] = frozenset()
+    tokens_revoked: int = 0
     held: account_holds.Held = account_holds.Held()
     #: What the caller that named itself as ``holder`` now has to work on.
     work: tuple[account_work.Claim, ...] = ()
@@ -929,8 +932,14 @@ class SQLiteUserRepository(UserRepository):
         async with self._sf() as session:
             return await session.scalar(stmt) is not None
 
-    async def disable_identity(self, issuer: str, subject: str, *, actor: account_acts.Actor, admit: Admission | None = None, allow_no_administrator: bool = False, holder: str | None = None) -> IdentityChange:
-        """Refuse the identity, end its sessions, hold what runs for it and remove its shared synth ownership atomically.
+    def acting_session(self, asked: account_acts.Asked | None):
+        """For an act; with less patience for a lock when somebody waits at a page."""
+        return self._impatient_session(ASKED_WAIT_MS) if asked is not None else self._sf()
+
+    async def disable_identity(
+        self, issuer: str, subject: str, *, actor: account_acts.Actor, admit: Admission | None = None, allow_no_administrator: bool = False, holder: str | None = None, asked: account_acts.Asked | None = None
+    ) -> IdentityChange:
+        """Refuse the identity, end its sessions and tokens, hold what runs for it and remove its shared synth ownership atomically.
 
         What has to come back is recorded here, so that nothing is lost however
         the caller ends. A repeated refusal still ends every covered account's
@@ -939,14 +948,17 @@ class SQLiteUserRepository(UserRepository):
         when the refusal is repeated; a caller that gives ``holder`` does it itself.
         ``admit`` asks under the installation's lock whether the actor still
         may. The last administrator is refused unless ``allow_no_administrator``,
-        and nobody turns off the account they act with.
+        and nobody turns off the account they act with. Somebody who ``asked``
+        on a page waits less for a lock, is remembered also when nothing
+        changed, and repeats a refusal only where that can help.
         """
         # Read here only: the offline account commands import this module and need no synth until now.
         from app.gateway.auth import password_links
         from deerflow.agent_instances import ownership
+        from deerflow.persistence.personal_access_tokens.sql import revoke_all
 
         key = issuer_key(issuer)
-        async with self._sf() as session:
+        async with self.acting_session(asked) as session:
             await self.serialize_accounts(session)
             if admit is not None:
                 await admit(session)
@@ -962,24 +974,32 @@ class SQLiteUserRepository(UserRepository):
                 raise account_rules.OwnAccount()
             if not allow_no_administrator:
                 await account_rules.refuse_last(session, ids)
-            for row in covered:
-                row.token_version += 1
             now = datetime.now(UTC)
             recorded = await session.get(DisabledIdentityRow, (key, subject)) is None
+            if asked is not None and not recorded:
+                account_acts.record(session, account_acts.TURNED_OFF, actor=actor, account_id=asked.account_id, identity=(key, subject), at=now, act_id=asked.act_id, changed=False)
+                work = (await account_work.standing(session, [asked.account_id])).get(asked.account_id)
+                if work is None or not work["can_retry"]:
+                    await session.commit()
+                    return IdentityChange(False)
+            for row in covered:
+                row.token_version += 1
             if recorded:
                 session.add(DisabledIdentityRow(issuer=key, subject=subject, disabled_at=now))
                 for account_id in ids or [None]:
-                    account_acts.record(session, account_acts.TURNED_OFF, actor=actor, account_id=account_id, identity=(key, subject), at=now)
+                    account_acts.record(session, account_acts.TURNED_OFF, actor=actor, account_id=account_id, identity=(key, subject), at=now, act_id=asked.id_for(account_id) if asked is not None else None)
                 await session.flush()
             # A first sign-in that would add an account takes the identity's lock too.
             lost = await ownership.accounts_turned_off(session, ids, now=now, identity=(key, subject))
             held = await account_holds.hold(session, key, subject, ids, now=now, connect_codes=codes)
+            tokens_revoked = 0
             for account_id in ids:
+                tokens_revoked += await revoke_all(session, account_id, now=now)
                 # For good: somebody who is on again gets a new one.
                 await password_links.end(session, account_id, actor=actor, now=now)
             work = await account_work.begin(session, ids, account_work.STOPPING, holder=holder)
             await session.commit()
-            return IdentityChange(recorded, ownerless=lost.ownerless, operations_abandoned=lost.operations_abandoned, sessions_ended=frozenset(ids), held=held, work=work)
+            return IdentityChange(recorded, ownerless=lost.ownerless, operations_abandoned=lost.operations_abandoned, sessions_ended=frozenset(ids), tokens_revoked=tokens_revoked, held=held, work=work)
 
     async def hold_again(self, issuer: str, subject: str) -> account_holds.Held | None:
         """Hold what a request let in before the refusal still made; None, and nothing held, once the identity is on again."""
@@ -1008,18 +1028,21 @@ class SQLiteUserRepository(UserRepository):
             yield session
             await session.commit()
 
-    async def enable_identity(self, issuer: str, subject: str, *, actor: account_acts.Actor, account_id=None, discard_holds=False, restore_held=False, admit: Admission | None = None, holder: str | None = None) -> IdentityChange:
+    async def enable_identity(
+        self, issuer: str, subject: str, *, actor: account_acts.Actor, account_id=None, discard_holds=False, restore_held=False, admit: Admission | None = None, holder: str | None = None, asked: account_acts.Asked | None = None
+    ) -> IdentityChange:
         """Withdraw the refusal, and in the same transaction give the accounts that are on again the synths still waiting for them.
 
         With ``restore_held`` the connections they had switched on for synths
         return here too, as far as they still may; the server turns the rest of
         the record on afterwards (``account_work``), or the caller that gives
         ``holder``. ``discard_holds`` forgets all of it. Nothing of theirs is
-        ended any more. False when there was no refusal.
+        ended any more. False when there was no refusal. ``asked`` as in
+        ``disable_identity``.
         """
         from deerflow.agent_instances import ownership
 
-        async with self._sf() as session:
+        async with self.acting_session(asked) as session:
             key = issuer_key(issuer)
             await self.serialize_accounts(session)
             if admit is not None:
@@ -1046,8 +1069,10 @@ class SQLiteUserRepository(UserRepository):
             if existing is not None:
                 await session.delete(existing)
                 for covered_id in [row.id for row in covered] or [None]:
-                    account_acts.record(session, account_acts.TURNED_ON, actor=actor, account_id=covered_id, identity=(key, subject))
+                    account_acts.record(session, account_acts.TURNED_ON, actor=actor, account_id=covered_id, identity=(key, subject), act_id=asked.id_for(covered_id) if asked is not None else None)
                 await session.flush()
+            elif asked is not None:
+                account_acts.record(session, account_acts.TURNED_ON, actor=actor, account_id=asked.account_id, identity=(key, subject), act_id=asked.act_id, changed=False)
             # Read under the keys: an account linked before its issuer was recorded
             # may still be off through another identity.
             on = [row.id for row in covered if await disabled_at(session, row) is None]

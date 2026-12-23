@@ -56,6 +56,7 @@ from app.gateway.routers import (
     memory,
     models,
     password_links,
+    people,
     personal_mcp,
     plugins,
     product,
@@ -1686,7 +1687,7 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     app.include_router(console.router)
 
     # Upstream's admin_users router is deliberately not mounted (decision c):
-    # HartMesh's identity-keyed account disable is not reachable over HTTP.
+    # an administrator turns accounts off and on at /api/v1/people.
 
     # MCP API is mounted at /api/mcp
     app.include_router(capabilities.router)
@@ -1793,6 +1794,7 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
 
     # Auth API is mounted at /api/v1/auth
     app.include_router(auth.router)
+    app.include_router(people.router)
     app.include_router(password_links.router)
     app.include_router(user_preferences.router)
     app.include_router(telegram_bots_router)
