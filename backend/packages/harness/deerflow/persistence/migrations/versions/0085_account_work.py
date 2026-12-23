@@ -1,6 +1,6 @@
 """Keep what still has to end, or to come back, for an account, so that any process can go on with it.
 
-`0085_account_work` follows `0083_held_while_off`. `account_work` has at most one
+`0085_account_work` follows `0084_batch_item_stop`. `account_work` has at most one
 row per account and starts empty: no row means there is nothing left to do.
 `account_acts` gets `changed`, false for a request that found everything as it
 should be; it is kept so that the same request can be answered again. Downgrade
@@ -14,7 +14,7 @@ from alembic import op
 from deerflow.persistence.migrations._helpers import safe_add_column
 
 revision = "0085_account_work"
-down_revision = "0083_held_while_off"
+down_revision = "0084_batch_item_stop"
 branch_labels = None
 depends_on = None
 

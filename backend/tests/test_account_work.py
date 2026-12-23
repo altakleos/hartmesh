@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import select
 from support.account_installation import ISSUER, unasked
 from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
@@ -28,7 +29,7 @@ from deerflow.persistence.mcp_tasks import McpTaskRepository
 from deerflow.persistence.run import RunRepository
 from deerflow.persistence.scheduled_task_runs import ScheduledTaskRunRepository
 from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
-from deerflow.persistence.subagent_batches import SubagentBatchRepository
+from deerflow.persistence.subagent_batches import SubagentBatchItemRow, SubagentBatchRepository
 
 pytestmark = pytest.mark.asyncio
 BACKEND = Path(__file__).parents[1]
@@ -294,13 +295,35 @@ async def test_a_sandbox_that_stays_can_be_tried_again(pat):
 
 async def test_a_part_of_a_large_job_is_possible_until_its_worker_has_to_have_stopped(pat, installation):
     await pat.job(running=True)
+    # As a worker of an earlier release leaves it: nothing says how long it may take.
+    await installation.write("UPDATE subagent_batch_items SET stop_owner = NULL, stop_started_at = NULL, stop_due_at = NULL")
     await pat.off()
     await pat.limit_passes()
     await pat.look()
     assert await pat.work() == {"state": "unconfirmed", "can_retry": False, "repeated": False}
-    assert 3500 < (await pat.row())["possible_until"] - time.time() <= account_work.OLD_PART_MAY_RUN_SECONDS
+    assert 3500 < (await pat.row())["possible_until"] - time.time() <= 3660
     then = datetime.now(UTC) - timedelta(hours=2)
     await installation.write("UPDATE subagent_batch_items SET cancel_requested_at = :then", then=then if installation.engine.dialect.name == "postgresql" else then.strftime("%Y-%m-%d %H:%M:%S.%f"))
+    await _long_ago(installation, "subagent_batches")
+    await pat.look()
+    assert await pat.work() is None
+
+
+async def test_a_part_that_says_when_it_ended_is_waited_for_no_longer_than_that(pat, installation):
+    await pat.job(running=True)
+    now = datetime.now(UTC)
+    async with pat.reach.sf() as session, session.begin():
+        for part in await session.scalars(select(SubagentBatchItemRow).where(SubagentBatchItemRow.status == "running")):
+            part.stop_owner, part.stop_started_at, part.stop_due_at = "worker", part.started_at, now + timedelta(seconds=180)
+    await pat.off()
+    await pat.limit_passes()
+    await pat.look()
+    assert (await pat.work())["state"] == "unconfirmed"
+    assert 100 < (await pat.row())["possible_until"] - time.time() <= 180
+    async with pat.reach.sf() as session:
+        parts = list(await session.scalars(select(SubagentBatchItemRow.id).where(SubagentBatchItemRow.stop_owner == "worker")))
+    for part in parts:
+        await pat.reach.batches.confirm_item_stopped(part, stop_owner="worker", now=datetime.now(UTC))
     await _long_ago(installation, "subagent_batches")
     await pat.look()
     assert await pat.work() is None

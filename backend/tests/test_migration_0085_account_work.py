@@ -9,7 +9,7 @@ from test_migration_0059_synths import template as template
 from deerflow.persistence import models  # noqa: F401 -- register the application schema
 from deerflow.persistence.base import Base
 
-PREVIOUS = "0083_held_while_off"
+PREVIOUS = "0084_batch_item_stop"
 REVISION = "0085_account_work"
 
 

@@ -11,7 +11,9 @@ A claim of a conversation job records the run that hosts it: that run's own end
 confirms what it hosted.
 """
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
+from typing import Any
 
 from sqlalchemy import case, func, literal, or_, select
 from sqlalchemy.sql.expression import ColumnElement
@@ -84,3 +86,16 @@ def stop_unconfirmed(now: datetime) -> ColumnElement[bool]:
             _unrecorded_start() & (Item.cancel_requested_at > now - timedelta(seconds=MAX_LEASE_SECONDS) - STOP_GRACE),
         )
     )
+
+
+def stop_times() -> tuple[ColumnElement, ...]:
+    """What ``latest_stop`` reads of an item."""
+    return Item.stopped_at, Item.stop_due_at, Item.stop_others_due_at, Item.cancel_requested_at, _unrecorded_start().label("unrecorded")
+
+
+def latest_stop(item: Mapping[str, Any]) -> datetime | None:
+    """When the last execution of an item that ``stop_unconfirmed`` found runs out of time, if none confirms before."""
+    ends = [item["stop_others_due_at"], item["stop_due_at"] if item["stopped_at"] is None else None]
+    if item["unrecorded"]:
+        ends.append(item["cancel_requested_at"] + timedelta(seconds=MAX_LEASE_SECONDS) + STOP_GRACE)
+    return max((end for end in ends if end is not None), default=None)

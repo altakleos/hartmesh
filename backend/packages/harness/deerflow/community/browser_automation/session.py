@@ -1111,7 +1111,7 @@ class BrowserSessionManager:
             return False
         try:
             await session.close()
-        except Exception:
+        except BaseException:  # also whoever no longer waits for it
             with self._lock:  # Still known, so it can be closed again, unless a newer one took its place.
                 if key not in self._sessions:
                     self._sessions[key], self._last_used[key] = session, last_used or 0.0

@@ -72,11 +72,6 @@ SANDBOX_SECONDS = 30.0
 #: How many accounts one process works on at a time.
 AT_A_TIME = 4
 
-#: A part of a large job whose worker says nothing has stopped after the longest
-#: lease it can have had, and a minute for what it was doing: a worker that
-#: can't renew its lease stops itself.
-OLD_PART_MAY_RUN_SECONDS = 3600.0 + 60.0
-
 #: What an ended occurrence and an ended job say.
 OCCURRENCE_ENDED = "the owner's account was turned off"
 JOB_ENDED = "Cancelled because the account was turned off"
@@ -343,21 +338,17 @@ async def end_occurrences(schedules: Any, user_ids: Sequence[str], *, now: datet
     return await schedules.end_queued_occurrences(list(user_ids), error=OCCURRENCE_ENDED, now=now, **({} if occurrences is None else {"occurrences": occurrences}))
 
 
-async def parts_still_running(sf: async_sessionmaker[AsyncSession], batches: Any, user_id: str) -> tuple[int, float | None]:
-    """How many parts of large jobs, asked to stop, may still be running, and until when at most.
+async def parts_still_running(sf: async_sessionmaker[AsyncSession], user_id: str) -> tuple[int, float | None]:
+    """How many parts of large jobs, asked to stop, may still be running, and until when at most."""
+    from deerflow.persistence.subagent_batches.model import SubagentBatchItemRow, SubagentBatchRow
+    from deerflow.persistence.subagent_batches.stops import latest_stop, stop_times, stop_unconfirmed
 
-    Nobody confirms that a part has stopped, so each counts until its worker has to have.
-    """
-    from deerflow.persistence.subagent_batches.model import SubagentBatchItemRow
-
-    ids, until = sorted(await batches.unconfirmed_cancelled_items(user_id)), []
     async with sf() as session:
-        now = await _now(session) if ids else 0.0
-        for start in range(0, len(ids), 500):
-            asked = await session.scalars(select(SubagentBatchItemRow.cancel_requested_at).where(SubagentBatchItemRow.id.in_(ids[start : start + 500])))
-            until += [_epoch(at) + OLD_PART_MAY_RUN_SECONDS for at in asked if at is not None]
-    until = [moment for moment in until if moment > now]
-    return len(until), max(until, default=None)
+        now = await _now(session)
+        theirs = select(*stop_times()).join(SubagentBatchRow, SubagentBatchRow.id == SubagentBatchItemRow.batch_id).where(SubagentBatchRow.user_id == user_id)
+        parts = (await session.execute(theirs.where(stop_unconfirmed(datetime.fromtimestamp(now, UTC))))).mappings().all()
+    ends = [_epoch(end) for part in parts if (end := latest_stop(part)) is not None]
+    return len(parts), max(ends, default=None)
 
 
 async def restore(users: Any, schedules: Any, connections: Any, identity: tuple[str, str], record: Sequence[tuple[str, str, str]]) -> list[tuple[tuple[str, str, str], str]]:
@@ -556,7 +547,7 @@ class AccountWork:
             except Exception as exc:  # noqa: BLE001 - one job that refuses must not hide the others
                 logger.warning("Failed to cancel subagent batch %s: %s", job, exc)
                 failed += 1
-        parts, until = await parts_still_running(self._reach.sf, self._reach.batches, mine.account_id)
+        parts, until = await parts_still_running(self._reach.sf, mine.account_id)
         return [Open("jobs", failed), Open("job_parts", parts, can_retry=False, until=until)]
 
     async def _long_tasks(self, mine: Claim) -> list[Open] | None:
