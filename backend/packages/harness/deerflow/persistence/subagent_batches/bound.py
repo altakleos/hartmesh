@@ -122,6 +122,7 @@ async def matching_account(session, batch):
     return (
         account is not None
         and not account.disabled
+        and account.released_at is None
         and account.email_released_from is None
         and not account.needs_setup
         and account.token_version == scope.token_version

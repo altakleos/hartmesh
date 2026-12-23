@@ -13,6 +13,7 @@ from test_compose_user_assignment import seated_accounts as seated_accounts
 
 from app.connections.cipher import connections_cipher
 from app.connections.service import build_service
+from app.gateway.account_data import delete
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.models import User
 from deerflow.mcp.service_catalog import ServiceCatalog
@@ -90,14 +91,14 @@ async def test_release_removes_personal_connections_and_all_pending_sign_ins_bef
             assert len((await db.scalars(select(ServiceConnectionRow))).all()) == 4
         assert not provider.bodies("/revoke")
 
-        rollback = command._remove_released_connections
+        rollback = delete._remove_connections
 
-        def interrupt(db, account_id):
-            rollback(db, account_id)
+        def interrupt(*args):
+            rollback(*args)
             raise RuntimeError("release interrupted")
 
         with monkeypatch.context() as temporary:
-            temporary.setattr(command, "_remove_released_connections", interrupt)
+            temporary.setattr(delete, "_remove_connections", interrupt)
             with pytest.raises(RuntimeError, match="release interrupted"):
                 await command.run("release-seat", account_id=owner)
         async with sf() as db:

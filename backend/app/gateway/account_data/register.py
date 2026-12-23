@@ -1,7 +1,8 @@
 """Decides, for every table and every folder, what happens when an account is deleted.
 
 This is plain data. ``selection.py`` turns it into conditions and an order, and
-``chats.py`` deletes one conversation by them. No product path calls that yet.
+``chats.py`` deletes one conversation by them, ``removal.py`` all that is left of an
+account whose deletion ``delete.py`` committed.
 
 A new table, a new column or a new folder fails
 ``tests/test_personal_data_register.py`` until it is decided here. To decide:
@@ -155,6 +156,8 @@ _NOBODY = "Holds nothing of a person."
 _THREAD = "Part of one conversation. A conversation with others in it keeps it."
 _SYNTH_PART = "Part of one synth. A synth others use keeps it."
 _OWN = "The person's own."
+# The rule of ``local_account``: a half-linked account signs in with its password.
+_COMPANY_ACCOUNT = sa.and_(sa.func.coalesce(sa.column("oauth_provider"), "") != "", sa.func.coalesce(sa.column("oauth_id"), "") != "")
 # Whoever turns an account off or on takes these first, and then writes what is held.
 _BEFORE_HELD = ("service_connections", "scheduled_tasks", "channel_connections")
 _TELEGRAM = "Belongs to the person's own Telegram connection."
@@ -162,7 +165,7 @@ _TELEGRAM = "Belongs to the person's own Telegram connection."
 
 def _listed_as_deleted(gone: Gone) -> sa.ColumnElement[bool]:
     """A company account, unless the person was let in again: then it is another account that has the address."""
-    return sa.and_(sa.column("oauth_provider").is_not(None), sa.column("oauth_id") != given_up_subject(gone.account_id))
+    return sa.and_(_COMPANY_ACCOUNT, sa.column("oauth_id") != given_up_subject(gone.account_id))
 
 
 TABLES: tuple[Table, ...] = (
@@ -347,7 +350,7 @@ TABLES: tuple[Table, ...] = (
     Table("checkpoint_blobs", GOES, _THREAD, found={"thread_id": CHAT}, people="thread_id blob", plain="checkpoint_ns channel version type", only_on="postgresql"),
     Table("checkpoint_writes", GOES, _THREAD, found={"thread_id": CHAT}, people="thread_id blob", plain="checkpoint_ns checkpoint_id task_id task_path idx channel type", only_on="postgresql"),
     Table("writes", GOES, _THREAD, found={"thread_id": CHAT}, people="thread_id value", plain="checkpoint_ns checkpoint_id task_id task_path idx channel type", only_on="sqlite"),
-    Table("store", GOES, "Conversations kept here have their id as the key.", found={"key": CHAT}, people="key value", plain="prefix created_at updated_at expires_at ttl_minutes"),
+    Table("store", GOES, "Conversations kept here have their id as the key, under whatever prefix.", found={"key": CHAT}, people="key value", plain="prefix created_at updated_at expires_at ttl_minutes"),
     Table("hm_message_search_words", GOES, "Follows the messages it was made from.", found={"thread_id": CHAT}, people="thread_id normalized", plain="seq format message_id", only_on="postgresql"),
     Table("hm_message_search_threads", GOES, "Follows the messages it was made from.", found={"thread_id": CHAT}, people="thread_id", plain="format incarnation revision last_seq target_seq generation complete", only_on="postgresql"),
     # --- Scheduled tasks, projects, own helpers and skills ----------------------
@@ -543,7 +546,7 @@ TABLES: tuple[Table, ...] = (
     Table(
         "service_sign_ins",
         GOES,
-        "A sign-in this person began.",
+        "A sign-in this person began. One that may have added the chat app without leaving a token is the company's to know of, and stays until the operator was told, a month at most.",
         found={"user_id": PERSON},
         people="user_id outcome_detail outcome_account",
         plain="state_hash service_id scope client_id code_verifier_enc return_to outcome client_origin created_at expires_at consumed_at outcome_at outcome_seen_at",
@@ -842,7 +845,7 @@ ELSEWHERE: tuple[Place, ...] = (
     Place(
         "Redis: *:auth:login-throttle:*",
         GOES,
-        "Failed sign-ins to one account hold its address. Cleared by the address (``clear_account``), so before it is replaced; those of a network address run out by themselves, as do wrong tries at an open session, which hold no name.",
+        "Failed sign-ins to one account hold its address. The deletion clears them by it (``clear_account``) while nobody else has it, and the wrong tries at an open session; those of a network address run out by themselves.",
         PERSON,
         "app/gateway/auth/login_throttle.py",
     ),

@@ -5,7 +5,7 @@ It only builds statements; it runs none of them.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from graphlib import TopologicalSorter
 
 import sqlalchemy as sa
@@ -19,9 +19,12 @@ from deerflow.persistence.agent_instances.proposals import AgentProposalRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.channel_connections.model import ChannelOAuthStateRow
+from deerflow.persistence.service_connections.model import ServiceSignInRow
+from deerflow.persistence.service_connections.sql import released_sign_ins
 from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.persistence.user.access import AccountWorkRow
 from deerflow.persistence.user.model import UserRow
 
 _ENTRIES = {table.name: table for table in TABLES}
@@ -102,6 +105,7 @@ def _unused_definition(_gone: Gone) -> sa.ColumnElement[bool]:
 # What ``found`` alone cannot say. The reason in the register says why.
 _ONLY: dict[str, Callable[[Gone], sa.ColumnElement[bool]]] = {
     "agent_definition_revisions": _unused_definition,
+    "service_sign_ins": lambda gone: sa.column("state_hash").in_(_ids(ServiceSignInRow.state_hash, released_sign_ins(gone.account_id))),
     "extension_execution_leases": lambda gone: sa.column("expires_at") <= gone.now,
     "storage_space_events": lambda _gone: sa.column("action") == "rename",
     "storage_space_file_operations": lambda _gone: sa.func.coalesce(sa.column("request", sa.JSON)["action"].as_string(), "").not_in(("release", "host-release")),
@@ -190,8 +194,44 @@ def statements(gone: Gone, dialect: str) -> Iterator[tuple[str, sa.Executable]]:
         if table.decision is Decision.GOES:
             yield table.name, sa.delete(sa.table(table.name)).where(rows(table, gone))
         else:
+            yield table.name, emptied(table.name, gone)
+
+
+def emptied(name: str, gone: Gone) -> sa.Update:
+    """What takes the person's name and words out of the rows of this table that stay."""
+    table, target = _ENTRIES[name], Base.metadata.tables[name]
+    return sa.update(target).where(rows(table, gone)).values({column: _emptied(target.c[column], value, gone) for column, value in table.removed.items()})
+
+
+def left(gone: Gone, dialect: str) -> Iterator[tuple[str, sa.Select]]:
+    """For each table a question that finds a row when ``statements`` would still change something there.
+
+    ``account_work`` is not asked about: it is the note that something is left.
+    """
+    for table in order():
+        if table.only_on not in (None, dialect) or table.name == AccountWorkRow.__tablename__:
+            continue
+        meant, target = rows(table, gone), sa.table(table.name)
+        if table.decision is not Decision.GOES:
             target = Base.metadata.tables[table.name]
-            yield table.name, sa.update(target).where(rows(table, gone)).values({column: _emptied(target.c[column], value, gone) for column, value in table.removed.items()})
+            meant = sa.and_(meant, sa.or_(*(sa.cast(target.c[column], sa.Text).is_distinct_from(sa.cast(_emptied(target.c[column], value, gone), sa.Text)) for column, value in table.removed.items())))
+        yield table.name, sa.select(sa.literal(1)).select_from(target).where(meant).limit(1)
+
+
+def with_what_hangs_on(names: Collection[str]) -> set[str]:
+    """These tables, those whose rows are found by theirs, and those that theirs point at: none of them may go before these."""
+    acting, held = {name: table for name, table in _ENTRIES.items() if table.found}, set(names)
+    while True:
+        more = {name for name, table in acting.items() if any(not isinstance(whose, Whose) and whose.partition(".")[0] in held for whose in table.found.values())}
+        more |= {key.column.table.name for name in held & set(Base.metadata.tables) for key in Base.metadata.tables[name].foreign_keys} & set(acting)
+        if more <= held:
+            return held
+        held |= more
+
+
+def leads_to_chats() -> set[str]:
+    """The tables whose rows alone still say that the person had some conversation."""
+    return with_what_hangs_on([name for name, table in _ENTRIES.items() if Whose.LEFTOVER in table.found.values()])
 
 
 def chat_statements(gone: Gone) -> list[tuple[str, set[str], sa.Delete]]:

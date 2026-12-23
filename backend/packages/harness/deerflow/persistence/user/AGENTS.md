@@ -77,7 +77,8 @@ imported from may come last: who holds one waits for no synth. Never take the
 installation's lock while holding one of the later ones. Whoever changes an account
 takes no row of large jobs, runs or Telegram links with it. Whoever stores work takes the
 account first, shared, and only after a conversation: before the run clock,
-occurrences, runs and jobs. The other way round everything stands still: the
+occurrences, runs and jobs. Whoever removes a conversation's history
+(`DbRunEventStore.delete_by_thread`) takes the conversation before the clock too. The other way round everything stands still: the
 recovery of schedules holds a schedule in one transaction and waits for the clock
 in another, and PostgreSQL sees no circle there. Delete files outside the lock.
 `tests/test_account_lock.py` records the order, `tests/test_account_lock_forced.py`
@@ -130,6 +131,14 @@ its own: one that hangs may hold up neither the loop nor another account. A
 browser or a tool session that never closes is only asked again and logged; the final
 statement can't see it, so the row may go while one is still open in its process.
 `account_acts.changed` is false for a request that changed nothing; `last` skips it.
+
+Only `app/gateway/account_data/delete.py` deletes an account; it cannot be undone.
+Its transaction frees the seat and leaves an `account_work` row of the kind
+`deleting`, which nothing may replace. `removal.py` works on that until a whole look
+finds nothing: a step answers with what it found, never "done" from a missing row.
+In doubt something stays and `accounts list` says why. A new table or folder is
+decided in `register.py`; `tests/test_account_goes_completely.py` looks for it, and
+its `OPEN` cases are what a deletion does not reach yet.
 
 Whoever had a company account that was deleted is refused at the sign-in until
 `app/gateway/account_data/let_in.py` makes them another. The deleted row then has
