@@ -450,41 +450,49 @@ async def test_an_active_lease_without_a_database_refuses_to_build(monkeypatch):
 
 
 class _SlowRepo(SqlChannelLeaseRepository):
-    """The next call of each kind in ``slow`` runs out of time; ``refused`` counts answered refusals."""
+    """The next call of each kind in ``slow`` runs out of time; ``refused`` counts answered refusals.
 
-    def __init__(self, engine) -> None:
+    With ``answer_lost`` the database has done the work and only the answer is late.
+    """
+
+    def __init__(self, engine, *, answer_lost: bool = False) -> None:
         super().__init__(async_sessionmaker(engine, expire_on_commit=False))
+        self.answer_lost = answer_lost
         self.slow: set[str] = set()
         self.refused = 0
 
-    async def _delay(self, call: str) -> None:
-        if call in self.slow:
-            self.slow.discard(call)
+    async def _timed(self, call: str, work):
+        late = call in self.slow
+        self.slow.discard(call)
+        if late and not self.answer_lost:
             raise TimeoutError
+        answer = await work()
+        if late:
+            raise TimeoutError
+        return answer
 
     async def acquire(self, *args, **kwargs):
-        await self._delay("acquire")
-        grant = await super().acquire(*args, **kwargs)
+        grant = await self._timed("acquire", lambda: super(_SlowRepo, self).acquire(*args, **kwargs))
         self.refused += grant is None
         return grant
 
     async def renew(self, *args, **kwargs):
-        await self._delay("renew")
-        return await super().renew(*args, **kwargs)
+        return await self._timed("renew", lambda: super(_SlowRepo, self).renew(*args, **kwargs))
 
 
-@pytest.mark.parametrize("slow", [False, True])
+@pytest.mark.parametrize("slow", [None, "before_commit", "after_commit"])
 async def test_a_crashed_holder_is_replaced_within_one_lease_period(engine, tmp_path, monkeypatch, slow):
     """End to end with the real supervision loop: the holder dies without releasing (kill -9).
 
     Lease time passes only when the test says so, on both sides, and the real
     limit of a lease call is out of reach, so the speed of the machine decides
     nothing. ``slow`` lets one call of each kind fail as if it had run into that
-    limit; ``test_channel_leadership.py`` covers the limit itself.
+    limit, before the database did the work or after it;
+    ``test_channel_leadership.py`` covers the limit itself.
     """
     clock = Clock()
     monkeypatch.setattr("deerflow.persistence.channel_leases.sql.db_now", lambda dialect: sa.literal(clock.now, sa.Double))
-    repos = [_SlowRepo(engine) for _ in range(2)]
+    repos = [_SlowRepo(engine, answer_lost=slow == "after_commit") for _ in range(2)]
     a, b = (_service(engine, owner, tmp_path, channels={"telegram": {"enabled": True}}, repo=repo, clock=clock, lease_seconds=3, grace_seconds=1, supervise=True) for owner, repo in zip("AB", repos))
 
     async def until(condition) -> None:

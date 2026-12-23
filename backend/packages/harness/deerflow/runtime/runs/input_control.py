@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, Tool
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
 from deerflow.agents.human_input import extract_unanswered_human_input_request
-from deerflow.utils.messages import SUBAGENT_RESULT_MESSAGE_NAME
+from deerflow.utils.messages import SUBAGENT_RESULT_MESSAGE_NAME, SUBTASK_INSTRUCTION_KEY
 
 from .inputs import RunInputs, input_sender
 from .schemas import GOAL_RUN_HARD_STOP_REASONS
@@ -56,7 +56,7 @@ class ChildInputGate:
             text = "\n".join(self._instructions)
             self._instructions.clear()
         if text:
-            return {"messages": [HumanMessage(content=text, additional_kwargs={"hide_from_ui": True, "untrusted_input": True})]}
+            return {"messages": [HumanMessage(content=text, additional_kwargs={"hide_from_ui": True, "untrusted_input": True, SUBTASK_INSTRUCTION_KEY: True})]}
         return None
 
     def release(self, instructions=""):

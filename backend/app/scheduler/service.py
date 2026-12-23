@@ -33,7 +33,7 @@ from deerflow.runtime.runs.capture_io import run_capture_io
 from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.scheduler.host_notes import RUN_ERROR_DELETED_WHILE_QUEUED, RUN_ERROR_INTERRUPTED, RUN_ERROR_LEASE_LOST, RUN_ERROR_PAUSED_WHILE_QUEUED, RUN_ERROR_QUEUE_TIMEOUT, RUN_ERROR_RESTARTED
 from deerflow.scheduler.runtime import ScheduledLaunchClaim
-from deerflow.scheduler.schedules import pauses_unschedulable, should_advance_schedule_cursor, stored_next_run_at
+from deerflow.scheduler.schedules import pauses_unschedulable, should_advance_schedule_cursor, stored_next_run_at, validate_timezone
 from deerflow.scheduler.stop_rule import launch_prompt
 from deerflow.trace_context import ensure_trace_context
 from deerflow.utils.thread_id import validate_thread_id
@@ -1004,7 +1004,8 @@ class ScheduledTaskService:
         if task.get("context_mode") == "fresh_thread_per_run":
             title = origin["task_title"][:80]
             if not _zone_is_placeholder(task):
-                title = f"{title} · {scheduled_for.astimezone(ZoneInfo(task['timezone'])):%m-%d %H:%M}"
+                zone = ZoneInfo(validate_timezone(task["timezone"]))
+                title = f"{title} · {scheduled_for.astimezone(zone):%m-%d %H:%M}"
             elif run_number is not None:
                 # No zone the reader would recognise: name the run, not a UTC time.
                 title = f"{title} · #{run_number}"

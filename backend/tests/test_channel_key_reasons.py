@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import threading
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -11,6 +12,7 @@ from fastapi import HTTPException
 from slack_sdk.errors import SlackApiError
 from test_channel_guides import GUIDE, write_pack
 
+from app.channels.catalog import CHANNEL_DEFINITIONS
 from app.channels.service import ChannelService
 from app.gateway.routers import channel_connections as router
 from deerflow.config.channel_catalog import load_channels
@@ -357,7 +359,9 @@ async def test_the_mask_is_known_with_a_line_break_after_it(route):
 
 
 async def test_an_unchanged_field_that_is_no_secret_is_not_judged(monkeypatch, route):
-    monkeypatch.setitem(router._CREDENTIAL_FIELDS, "slack", ({"name": "bot_token", "label": "Bot token", "type": "password"}, {"name": "app_token", "label": "App", "type": "text"}))
+    definition = CHANNEL_DEFINITIONS["slack"]
+    fields = tuple(replace(field, secret=field.name == "bot_token") for field in definition.credential_fields)
+    monkeypatch.setitem(CHANNEL_DEFINITIONS, "slack", replace(definition, credential_fields=fields))
     monkeypatch.setattr(router, "_get_channels_config", AsyncMock(return_value={"slack": {"enabled": True, "bot_token": BOT, "app_token": "older-shape"}}))
     assert await route({"bot_token": NEW_BOT, "app_token": "older-shape"}) == "saved"
 

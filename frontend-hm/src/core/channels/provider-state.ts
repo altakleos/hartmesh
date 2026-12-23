@@ -25,3 +25,11 @@ export function providerCanEditRuntimeConfig(
 ): boolean {
   return provider.enabled && (provider.credential_fields?.length ?? 0) > 0;
 }
+
+// Older gateways omit the mode. Only WeChat owns the pairing endpoints.
+export function providerUsesWechatQr(provider: ChannelProvider): boolean {
+  return (
+    provider.provider === "wechat" &&
+    (provider.setup_mode === undefined || provider.setup_mode === "wechat_qr")
+  );
+}

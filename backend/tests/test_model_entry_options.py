@@ -71,6 +71,28 @@ def test_sampling_is_removed_after_binding(wire, tmp_path):
     assert "temperature" not in wire(packed)
 
 
+@pytest.mark.parametrize("use", ["langchain_anthropic:ChatAnthropic", "langchain_anthropic.chat_models:ChatAnthropic"])
+def test_anthropic_catalog_cache_uses_selected_models_sampling_policy(wire, use):
+    row = entry("anthropic", "claude-sonnet-5-5", model_provider="anthropic", use=use)
+    call = {"temperature": 0.5, "extra_body": {"top_p": 0.7}}
+    body = wire(row, call=call, thinking_enabled=True)
+    assert body["model"] == "claude-sonnet-5-5"
+    assert body["messages"][0]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    assert "temperature" not in body and "top_p" not in body
+
+    row = entry(
+        "anthropic",
+        "operator-selected",
+        model_provider="messages-compatible",
+        use=use,
+        base_url="https://messages.example.invalid",
+    )
+    body = wire(row, call=call)
+    assert body["model"] == "operator-selected"
+    assert body["messages"][0]["content"] == "ping"
+    assert (body["temperature"], body["top_p"]) == (0.5, 0.7)
+
+
 def test_tool_ids_do_not_change_generation_settings(wire):
     calls = [{"id": i, "name": "lookup", "args": {"q": i}} for i in ("abc", "xyz")]
     messages = [HumanMessage("start"), AIMessage("", tool_calls=calls), ToolMessage("second", tool_call_id="xyz"), ToolMessage("first", tool_call_id="abc")]

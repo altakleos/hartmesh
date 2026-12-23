@@ -667,7 +667,22 @@ def check_llm_auth(config_path: Path) -> list[CheckResult]:
                         )
                     )
 
-            if use == "deerflow.models.claude_provider:ClaudeChatModel":
+            cli_claude = use == "deerflow.models.claude_provider:ClaudeChatModel"
+            key_only_claude = use in {"deerflow.models.claude_provider:ApiKeyClaudeChatModel", "deerflow.models.claude_provider:ApiKeyChatAnthropic"} or (
+                use in {"langchain_anthropic:ChatAnthropic", "langchain_anthropic.chat_models:ChatAnthropic"} and isinstance(model.get("model_provider"), str)
+            )
+            if cli_claude or key_only_claude:
+                key = model.get("api_key", model.get("anthropic_api_key"))
+                if isinstance(key, str) and key.startswith("$"):
+                    key = os.environ.get(key[1:])
+                key = key.strip() if isinstance(key, str) else ""
+                if key and not key.startswith("$") and not _looks_like_key_placeholder(key) and (cli_claude or "sk-ant-oat" not in key):
+                    results.append(CheckResult(f"Claude auth available (model: {model_name})", "ok", "configured key"))
+                    continue
+                if key_only_claude:
+                    results.append(CheckResult(f"Claude auth available (model: {model_name})", "fail", fix="Set this model's api_key to a standard Anthropic API key or its populated environment reference"))
+                    continue
+
                 credential_paths = [Path(os.environ["CLAUDE_CODE_CREDENTIALS_PATH"]).expanduser() for env_name in ("CLAUDE_CODE_CREDENTIALS_PATH",) if os.environ.get(env_name)]
                 credential_paths.append(Path("~/.claude/.credentials.json").expanduser())
                 has_oauth_env = any(

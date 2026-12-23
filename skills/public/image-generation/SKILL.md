@@ -159,12 +159,9 @@ Gemini image data is base64-decoded before the output directory or
 file is created. If decoding fails, an existing output image is preserved and no
 empty output file is left behind.
 
-The OpenAI-compatible path rejects an empty download or an empty data URL before
-the output directory or file is created, so an existing image is preserved too.
-
-The legacy MiniMax `/v1/image_generation` writer opens the destination before
-decoding. If decoding fails, it can leave an empty file or erase an existing
-image. Use a fresh `--output-file` path when you need to keep the previous image.
+The OpenAI-compatible and MiniMax paths reject empty image data before
+creating the output directory or opening the file. Both MiniMax models decode
+base64 in memory, so decoding failures preserve an existing output file.
 
 After generation:
 
@@ -198,7 +195,7 @@ This approach significantly improves generation quality by providing the model w
 This skill auto-selects the provider by environment variables (no CLI change):
 
 - `GEMINI_API_KEY` set → use Gemini (default, unchanged).
-- Otherwise, `MINIMAX_API_KEY` set → use MiniMax (`/v1/image_generation`, model `image-01`).
+- Otherwise, `MINIMAX_API_KEY` set → use MiniMax (default model `image-01`).
 - Otherwise, `IMAGE_GENERATION_API_KEY` set → use an OpenAI-compatible Images API.
 - Otherwise, `BYTEPLUS_AGENTPLAN_API_KEY` set → use BytePlus Agent Plan Seedream (`/api/plan/v3/images/generations`, default model `dola-seedream-5.0-pro`; also powers `ppt-generation` slide decks with the same key).
 - Force one explicitly with `IMAGE_GENERATION_PROVIDER=gemini|minimax|openai|byteplus_agentplan`.
@@ -239,19 +236,26 @@ Gemini, MiniMax, and OpenAI-compatible generation requests follow up to five
 HTTP 307 or 308 redirects on the same scheme, host, and port. These redirects
 preserve the POST body, including reference images.
 
-MiniMax optional overrides: `MINIMAX_API_HOST` (default `https://api.minimaxi.com`),
-`MINIMAX_IMAGE_MODEL` (default `image-01`). Reference images are sent as the MiniMax
-`subject_reference` character image. The CLI and `--prompt-file` / `--reference-images`
-/ `--output-file` / `--aspect-ratio` arguments are identical for both providers.
+### MiniMax
 
-**MiniMax prompt handling (provider-internal).** Authoring is provider-agnostic — write
-the same structured JSON regardless of which provider is active. MiniMax `image-01`
-consumes a single text string, so the MiniMax path itself sends only the JSON `prompt`
-field (the other fields such as `style` / `composition` / `negative_prompt` apply to the
-Gemini path) and enables `prompt_optimizer` so MiniMax expands it server-side. MiniMax
-accepts prompts up to 1500 characters. For longer prompts, the CLI reports the length
-limit on stderr and exits with status 1 before contacting MiniMax or writing the image.
-The Gemini path receives the full structured JSON.
+Set `MINIMAX_API_KEY` and optionally override `MINIMAX_API_HOST` (default
+`https://api.minimaxi.com`). Keep the same CLI arguments and prompt files for
+both models. MiniMax uses the JSON `prompt` field when present and otherwise
+sends the plain text. Gemini receives the full structured JSON.
+
+- Leave `MINIMAX_IMAGE_MODEL` unset or set it to `image-01` for the default
+  `POST /v1/image_generation` route. It enables `prompt_optimizer` and sends
+  reference images as character subjects in `subject_reference`. Prompts over
+  1500 characters fail locally before any request or output write.
+- Set `MINIMAX_IMAGE_MODEL=MiniMax-H3-Image` to opt into H3. Text prompts use
+  `POST /v1/images/generations`. With `--reference-images`, the skill sends
+  JSON data URLs in `images[].image_url` to `POST /v1/images/edits`. H3 requests
+  use `b64_json` and a 610-second request timeout. The legacy prompt limit
+  does not apply.
+
+MiniMax failures exit with status 1. Diagnostics on stderr include HTTP status
+and short numeric error codes when available. Provider error messages are
+omitted because they can contain private input.
 
 ## Notes
 

@@ -221,7 +221,8 @@ def wire(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider", [p for p in PROVIDER_IDS if p != "openai-compatible"])
-async def test_probe_and_chat_share_real_sdk_protocol_and_auth(store, wire, provider):
+async def test_probe_and_chat_share_real_sdk_protocol_and_auth(store, wire, provider, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "offline-process-bearer")
     profile = ManagedModel(provider=provider, model="unlisted-model", api_key="secret-test-key")
     result = await router.test_model(_ADMIN, router.SaveModelRequest(config=profile))
     assert result == {"ok": True, "message": "success"}
@@ -243,7 +244,11 @@ async def test_probe_and_chat_share_real_sdk_protocol_and_auth(store, wire, prov
     if provider == "anthropic":
         assert str(probe_request.url) == "https://api.anthropic.com/v1/messages"
         assert probe_request.headers["x-api-key"] == "secret-test-key"
-        assert "authorization" not in probe_request.headers
+        for request, body in ((probe_request, probe_body), (chat_request, chat_body)):
+            assert "authorization" not in request.headers
+            assert request.headers["x-api-key"] == "secret-test-key"
+            assert body["tools"][-1]["cache_control"] == {"type": "ephemeral"}
+            assert body["model"] == "unlisted-model"
         assert probe_body["tools"][0]["input_schema"] == {"type": "object", "properties": {}}
         assert probe_body["tool_choice"] == {"type": "tool", "name": "connection_check"}
         assert probe_body["max_tokens"] == 32
@@ -298,12 +303,16 @@ async def test_native_and_compatible_errors_are_redacted_and_not_retried(store, 
 
 
 @pytest.mark.asyncio
-async def test_missing_preset_key_never_contacts_provider(store, monkeypatch):
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+async def test_missing_preset_key_never_contacts_provider(store, monkeypatch, provider):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "offline-process-key")
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "offline-process-token")
+
     async def forbidden(*args, **kwargs):
         pytest.fail("Missing credentials must not make a network request")
 
     monkeypatch.setattr(httpx.AsyncClient, "send", forbidden)
-    result = await router.test_model(_ADMIN, router.SaveModelRequest(config=ManagedModel(provider="openai", model="x")))
+    result = await router.test_model(_ADMIN, router.SaveModelRequest(config=ManagedModel(provider=provider, model="x")))
     assert result == {"ok": False, "message": "missing_api_key"}
     assert not store.path.exists()
 

@@ -288,6 +288,7 @@ OVERRIDDEN = {
     "_bounded_model_call": ["request", "handler"],
     "_classify_error": ["exc"],
     "_can_fallback": ["reason"],
+    "_reason_after_trimming": ["exc", "reason"],
     "_max_attempts_for": ["exc", "reason"],
     "_build_user_fallback_message": ["exc", "reason"],
     "_build_error_fallback_message": ["content", "error_type", "reason", "detail", "response_message"],

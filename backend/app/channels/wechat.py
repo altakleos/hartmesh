@@ -311,6 +311,8 @@ class WechatChannel(Channel):
         self._main_loop: asyncio.AbstractEventLoop | None = None
         self._poll_task: asyncio.Task | None = None
         self._client: httpx.AsyncClient | None = None
+        self._client_lock = asyncio.Lock()
+        self._client_generation = 0
         self._auth_lock = asyncio.Lock()
 
         self._base_url = str(config.get("base_url") or self.DEFAULT_BASE_URL).rstrip("/")
@@ -386,9 +388,13 @@ class WechatChannel(Channel):
                 pass
             self._poll_task = None
 
-        if self._client is not None:
-            await self._client.aclose()
+        while True:
+            self._client_generation += 1
+            client = self._client
             self._client = None
+            if client is None:
+                break
+            await client.aclose()
 
         logger.info("WeChat channel stopped")
 
@@ -1082,10 +1088,24 @@ class WechatChannel(Channel):
         return data if isinstance(data, dict) else {}
 
     async def _ensure_client(self) -> httpx.AsyncClient:
-        if self._client is None:
+        if self._client is not None:
+            return self._client
+
+        generation = self._client_generation
+        async with self._client_lock:
+            if self._client_generation != generation:
+                raise ChannelUnavailable("WeChat channel was stopped while initializing HTTP client")
+            if self._client is not None:
+                return self._client
+            # Load TLS trust off the shared event loop before constructing the
+            # client so cancellation or a concurrent stop() cannot leak handles.
+            verify = await asyncio.to_thread(httpx.create_ssl_context)
+            if self._client_generation != generation:
+                raise ChannelUnavailable("WeChat channel was stopped while initializing HTTP client")
             timeout = max(self._polling_timeout + 5.0, 10.0)
-            self._client = httpx.AsyncClient(timeout=timeout)
-        return self._client
+            client = httpx.AsyncClient(timeout=timeout, verify=verify)
+            self._client = client
+            return client
 
     def _resolve_context_token(self, msg: OutboundMessage) -> str | None:
         metadata_token = msg.metadata.get("context_token")

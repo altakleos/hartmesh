@@ -77,6 +77,7 @@ export interface ChannelProvider {
   /** Administrators only: a key of `refusals` for why it is not running. */
   reason?: "link-disabled" | null;
   auth_mode: string;
+  setup_mode?: "credentials" | "wechat_qr";
   connection_status: string;
   credential_fields: ChannelCredentialField[];
   credential_values?: ChannelRuntimeConfigValues;

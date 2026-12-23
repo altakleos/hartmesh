@@ -330,6 +330,39 @@ class TestProviders:
         assert anthropic.default_model in anthropic.models
         assert "claude-opus-4-5" in anthropic.models
 
+    @pytest.mark.parametrize("model_id, thinking", [("claude-sonnet-5-5", None), ("claude-opus-4-5", {"type": "enabled", "budget_tokens": 4096})])
+    def test_anthropic_key_preset_marks_selected_model_request(self, model_id, thinking, monkeypatch):
+        import json
+
+        import httpx
+        from langchain_core.messages import HumanMessage
+
+        from deerflow.config.app_config import AppConfig
+        from deerflow.models.factory import create_chat_model
+
+        provider = next(item for item in LLM_PROVIDERS if item.name == "anthropic")
+        config = {"name": "selected", "model": model_id, "use": provider.use, **provider.extra_config_for(model_id), "api_key": "offline-wizard-key"}
+        app = AppConfig.model_validate({"sandbox": {"use": "test"}, "models": [config]})
+        monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "offline-process-bearer")
+
+        def send(client, request, **kwargs):
+            assert request.headers["x-api-key"] == "offline-wizard-key"
+            assert "authorization" not in request.headers
+            body = json.loads(request.content)
+            assert body["model"] == model_id
+            assert body.get("thinking") == thinking
+            assert body["messages"][-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+            return httpx.Response(
+                200,
+                request=request,
+                json={"type": "message", "id": "msg-test", "role": "assistant", "model": model_id, "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn", "usage": {"input_tokens": 4, "output_tokens": 1}},
+            )
+
+        monkeypatch.setattr(httpx.Client, "send", send)
+        model = create_chat_model("selected", app_config=app, thinking_enabled=True, attach_tracing=False)
+        assert model.retry_max_attempts == 1
+        assert model.invoke([HumanMessage(content="Test")]).content == "ok"
+
     def test_anthropic_sonnet_5_5_omits_rejected_thinking_templates(self):
         """Sonnet 5.5 rejects budget_tokens and thinking disabled; other Claude models keep them."""
         providers = {provider.name: provider for provider in LLM_PROVIDERS}

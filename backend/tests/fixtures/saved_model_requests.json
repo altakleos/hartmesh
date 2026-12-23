@@ -1318,7 +1318,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -1351,7 +1359,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -1386,7 +1402,7 @@
           "thinking_enabled": true
         }
       ],
-      "client": "langchain_anthropic.chat_models:ChatAnthropic",
+      "client": "deerflow.models.claude_provider:ApiKeyClaudeChatModel",
       "id": "anthropic-claude-opus-4-20250514",
       "runtime_config": {
         "aliases": [],
@@ -1430,7 +1446,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -1463,7 +1487,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -1498,7 +1530,7 @@
           "thinking_enabled": true
         }
       ],
-      "client": "langchain_anthropic.chat_models:ChatAnthropic",
+      "client": "deerflow.models.claude_provider:ApiKeyClaudeChatModel",
       "id": "anthropic-claude-sonnet-4-20250514",
       "runtime_config": {
         "aliases": [],
@@ -1542,7 +1574,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -1575,7 +1615,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -1615,7 +1663,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -1643,7 +1699,7 @@
           "thinking_enabled": true
         }
       ],
-      "client": "langchain_anthropic.chat_models:ChatAnthropic",
+      "client": "deerflow.models.claude_provider:ApiKeyClaudeChatModel",
       "id": "anthropic-claude-sonnet-4-5-20250929",
       "runtime_config": {
         "aliases": [],
@@ -5459,7 +5515,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -5498,7 +5562,7 @@
           "thinking_enabled": true
         }
       ],
-      "client": "langchain_anthropic.chat_models:ChatAnthropic",
+      "client": "deerflow.models.claude_provider:ApiKeyClaudeChatModel",
       "id": "anthropic-claude-fable-5-2",
       "runtime_config": {
         "aliases": [],
@@ -5531,7 +5595,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -5570,7 +5642,7 @@
           "thinking_enabled": true
         }
       ],
-      "client": "langchain_anthropic.chat_models:ChatAnthropic",
+      "client": "deerflow.models.claude_provider:ApiKeyClaudeChatModel",
       "id": "anthropic-claude-opus-5-5",
       "runtime_config": {
         "aliases": [],
@@ -5603,7 +5675,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -5642,7 +5722,7 @@
           "thinking_enabled": true
         }
       ],
-      "client": "langchain_anthropic.chat_models:ChatAnthropic",
+      "client": "deerflow.models.claude_provider:ApiKeyClaudeChatModel",
       "id": "anthropic-claude-sonnet-5-5",
       "runtime_config": {
         "aliases": [],
@@ -5675,7 +5755,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -5714,7 +5802,7 @@
           "thinking_enabled": true
         }
       ],
-      "client": "langchain_anthropic.chat_models:ChatAnthropic",
+      "client": "deerflow.models.claude_provider:ApiKeyClaudeChatModel",
       "id": "anthropic-claude-haiku-5-5",
       "runtime_config": {
         "aliases": [],
@@ -5810,7 +5898,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -5841,7 +5937,7 @@
           "thinking_enabled": false
         }
       ],
-      "client": "langchain_anthropic.chat_models:ChatAnthropic",
+      "client": "deerflow.models.claude_provider:ApiKeyClaudeChatModel",
       "id": "unlisted-anthropic-unlisted-model",
       "runtime_config": {
         "aliases": [],
@@ -9352,7 +9448,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -9385,7 +9489,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -9417,7 +9529,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -9449,7 +9569,7 @@
           "thinking_enabled": true
         }
       ],
-      "client": "langchain_anthropic.chat_models:ChatAnthropic",
+      "client": "deerflow.models.claude_provider:ApiKeyClaudeChatModel",
       "id": "contract-claude-sonnet-4-5-effort-path-output-config",
       "runtime_config": {
         "aliases": [],
@@ -9512,7 +9632,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -9554,7 +9682,7 @@
           "thinking_enabled": true
         }
       ],
-      "client": "langchain_anthropic.chat_models:ChatAnthropic",
+      "client": "deerflow.models.claude_provider:ApiKeyClaudeChatModel",
       "id": "contract-claude-sonnet-4-5-thinking-unsupported",
       "runtime_config": {
         "aliases": [],
@@ -10621,7 +10749,15 @@
               "max_tokens": 1500,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -10654,7 +10790,15 @@
               "max_tokens": 1500,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -10681,7 +10825,7 @@
           "thinking_enabled": false
         }
       ],
-      "client": "langchain_anthropic.chat_models:ChatAnthropic",
+      "client": "deerflow.models.claude_provider:ApiKeyClaudeChatModel",
       "id": "max-tokens-anthropic-claude-sonnet-4-5-20250929",
       "runtime_config": {
         "aliases": [],
@@ -11399,7 +11543,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -11432,7 +11584,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -11459,7 +11619,7 @@
           "thinking_enabled": false
         }
       ],
-      "client": "langchain_anthropic.chat_models:ChatAnthropic",
+      "client": "deerflow.models.claude_provider:ApiKeyClaudeChatModel",
       "id": "context-window-anthropic-claude-sonnet-4-5-20250929",
       "runtime_config": {
         "aliases": [],
@@ -11505,7 +11665,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -11538,7 +11706,15 @@
               "max_tokens": 4096,
               "messages": [
                 {
-                  "content": "Say hello.",
+                  "content": [
+                    {
+                      "cache_control": {
+                        "type": "ephemeral"
+                      },
+                      "text": "Say hello.",
+                      "type": "text"
+                    }
+                  ],
                   "role": "user"
                 }
               ],
@@ -11565,7 +11741,7 @@
           "thinking_enabled": false
         }
       ],
-      "client": "langchain_anthropic.chat_models:ChatAnthropic",
+      "client": "deerflow.models.claude_provider:ApiKeyClaudeChatModel",
       "id": "supports-vision-anthropic-claude-sonnet-4-5-20250929",
       "runtime_config": {
         "aliases": [],

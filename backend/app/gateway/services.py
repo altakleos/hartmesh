@@ -134,7 +134,18 @@ from deerflow.trace_context import DEERFLOW_TRACE_METADATA_KEY, ensure_trace_con
 from deerflow.utils.assembly_io import run_assembly
 from deerflow.utils.file_io import await_drained, run_file_io
 from deerflow.utils.goal_objective import normalize_goal_objective
-from deerflow.utils.messages import FOLLOWS_IMPORTED_HISTORY_KEY, IMPORTED_HISTORY_CHANNEL, IMPORTED_HISTORY_KEY, ORIGINAL_USER_CONTENT_KEY, SENDER_ID_KEY, SENDER_NAME_KEY, SHARED_HISTORY_KEY, UNTRUSTED_INPUT_KEY, message_to_text
+from deerflow.utils.messages import (
+    FOLLOWS_IMPORTED_HISTORY_KEY,
+    IMPORTED_HISTORY_CHANNEL,
+    IMPORTED_HISTORY_KEY,
+    ORIGINAL_USER_CONTENT_KEY,
+    SENDER_ID_KEY,
+    SENDER_NAME_KEY,
+    SHARED_HISTORY_KEY,
+    SUBTASK_INSTRUCTION_KEY,
+    UNTRUSTED_INPUT_KEY,
+    message_to_text,
+)
 from deerflow.utils.thread_id import validate_thread_id
 
 if TYPE_CHECKING:
@@ -245,6 +256,7 @@ _SERVER_OWNED_MESSAGE_METADATA_KEYS = (
             SUBAGENT_RECEIPT_VERDICT_KEY,
             SUBAGENT_ACCEPTANCE_VERDICT_KEY,
             UNTRUSTED_INPUT_KEY,
+            SUBTASK_INSTRUCTION_KEY,
             "run_input_id",
             "run_input_source",
             "origin_task_id",

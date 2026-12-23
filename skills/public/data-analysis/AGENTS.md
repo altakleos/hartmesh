@@ -48,7 +48,9 @@ uses pandas with the content-appropriate reader, including XLS/XLSM. Preserve
 literal NA/NULL strings, text identifiers and nulls; normalize incompatible mixed
 columns to text and infer compatible columns from every row. Restore DuckDB
 sampling after failures and invalidate the Excel cache key when semantics change. Never launch
-installers or download DuckDB extensions. CSV analysis does not require the Excel
+installers or download DuckDB extensions. After DuckDB rejects a readable CSV, check UTF-8 incrementally and explain how to
+convert invalid input. Keep DuckDB's diagnostic for valid UTF-8 and I/O errors.
+CSV analysis does not require the Excel
 reader to import successfully. Preserve unavailable-cache in-memory operation.
 
 Export paths resolve relative to the caller's working directory, including bare
@@ -66,8 +68,8 @@ Spill reports over 1 MiB to the writable report directory or workspace
 storage before considering the system temp directory. Sandbox temporary
 storage can consume the memory needed to finish a large export.
 
-Markdown exports use the same cell escaping for headers and values. Escape
-backslashes before pipes and normalize CRLF, CR, and LF to inline `<br>` breaks;
+Markdown exports use the same cell escaping for headers and values. Encode
+inline markup as text, escape backslashes before pipes and normalize CRLF, CR, and LF to inline `<br>` breaks;
 raw newlines must not split one query-result row across Markdown table rows.
 
 JSON exports require unique result column names under case-sensitive JSON key
@@ -78,6 +80,16 @@ List each duplicate name once in result-column order, using `repr` so embedded
 line breaks remain escaped. At the CLI action-dispatch boundary, report
 `ValueError` as a short stderr error with a nonzero exit; close the connection
 in `finally` for both successful and failed actions. Other exceptions propagate.
+
+Format JSON through the checked spool. DECIMAL values are numbers only if the
+shortest float text equals the original value, or if a double holds the integer
+exactly and it can be written as an integer. Apply date, time, binary and
+decimal conversion inside lists, structs and maps. Check both duplicate JSON
+key text and DuckDB result types that can lose MAP keys during Python conversion.
+Use type information to recognize composite MAP keys returned in parallel
+key and value lists. Date and timestamp bounds used as keys are ambiguous
+with infinity in Python. Refuse those keys while retaining ordinary dates,
+timestamps and other values. See `tests/skills/test_data_analysis_json_export.py`.
 
 Integral Excel columns fitting signed 64-bit retain nullable BIGINT; do not
 coerce fractional, mixed or out-of-range columns to that width. Real workbook

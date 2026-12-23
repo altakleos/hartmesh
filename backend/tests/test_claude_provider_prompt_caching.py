@@ -16,7 +16,7 @@ import httpx
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from deerflow.models.claude_provider import ClaudeChatModel
+from deerflow.models.claude_provider import ApiKeyClaudeChatModel, ClaudeChatModel
 
 
 def _make_model(prompt_cache_size: int = 3) -> ClaudeChatModel:
@@ -450,3 +450,15 @@ def test_thinking_tool_followup_uses_valid_cache_breakpoints(block_type, invocat
     assert assistant["content"][1]["type"] == "tool_use"
     assert payload["messages"][-1]["content"][0]["tool_use_id"] == "call-report"
     assert [message.model_dump() for message in history] == original
+
+
+@pytest.mark.parametrize("key", [None, "", "  ", "your-anthropic-api-key", "$MISSING_KEY", "sk-ant-oat-offline"])
+def test_key_only_adapter_rejects_missing_or_non_api_keys_before_cli_lookup(key, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "offline-process-key")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "offline-process-bearer")
+    fields = {"api_key": key} if key is not None else {}
+    with mock.patch("deerflow.models.credential_loader.load_claude_code_credential") as loader:
+        with pytest.raises(ValueError) as exc:
+            ApiKeyClaudeChatModel(model="selected-model", **fields)
+    loader.assert_not_called()
+    assert "offline" not in str(exc.value)

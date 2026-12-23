@@ -19,6 +19,7 @@ from .types import (
     WORKSPACE_CHANGES_EVENT_TYPE,
     WORKSPACE_CHANGES_METADATA_KEY,
     WorkspaceChangeLimits,
+    WorkspaceChangeResult,
     WorkspaceRoot,
     WorkspaceSnapshot,
 )
@@ -187,6 +188,30 @@ async def _drain_scan_and_cleanup(
             pass
 
 
+async def _drain_cancelled_comparison(comparison: asyncio.Future[WorkspaceChangeResult], *, thread_id: str) -> None:
+    """Let a cancelled diff finish reading the baseline text cache before cleanup."""
+    if not comparison.done():
+        logger.info(
+            "Waiting for cancelled workspace diff to finish before text-cache cleanup for thread %s",
+            thread_id,
+        )
+
+    while not comparison.done():
+        try:
+            await asyncio.shield(comparison)
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            break
+
+    if not comparison.cancelled() and comparison.exception() is not None:
+        logger.warning(
+            "Workspace diff failed after recording cancellation for thread %s",
+            thread_id,
+            exc_info=comparison.exception(),
+        )
+
+
 async def capture_workspace_snapshot(
     thread_id: str,
     *,
@@ -341,7 +366,15 @@ async def record_workspace_changes(
             after_metadata = await run_capture_io(lambda: asyncio.to_thread(scan_workspace_roots, roots, limits=limits, include_text=False, extra_excluded_dir_names=extra_excluded_dir_names))
             changed_paths = get_changed_paths(before, after_metadata)
             after = await run_capture_io(lambda: asyncio.to_thread(scan_workspace_roots, roots, limits=limits, include_text=True, text_paths=changed_paths, extra_excluded_dir_names=extra_excluded_dir_names))
-        result = await run_capture_io(lambda: run_file_io(compare_snapshots, before, after, limits=limits))
+        # The diff reads cached baseline texts and runs difflib over every
+        # changed file, so it runs in a worker. That worker reads the cache the
+        # finally below removes: a cancelled diff drains first.
+        comparison = asyncio.ensure_future(run_capture_io(lambda: run_file_io(compare_snapshots, before, after, limits=limits)))
+        try:
+            result = await asyncio.shield(comparison)
+        except asyncio.CancelledError:
+            await _drain_cancelled_comparison(comparison, thread_id=thread_id)
+            raise
         if not result.has_changes():
             return None
 

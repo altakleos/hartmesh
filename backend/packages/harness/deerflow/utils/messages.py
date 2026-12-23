@@ -17,6 +17,7 @@ SUMMARY_MESSAGE_NAME = "summary"
 SENDER_ID_KEY = "sender_id"
 SENDER_NAME_KEY = "sender_name"
 SUBAGENT_RESULT_MESSAGE_NAME = "subagent-result"
+SUBTASK_INSTRUCTION_KEY = "subtask_instruction"
 
 #: Server-owned mark the Gateway stamps on an untrusted caller's message when it
 #: carries a framework marker (``hide_from_ui``, a ``summary`` name) that would
@@ -368,7 +369,11 @@ def is_real_user_message(message: object) -> bool:
 
 
 def is_delivered_run_input(message: Any) -> bool:
-    """Whether a running Run received this message between two model calls: a steer or a late subtask result."""
+    """Whether a running Run or subtask received this message between two model calls.
+
+    That is a steer, a late subtask result, or an instruction to a running subtask.
+    """
     if not isinstance(message, HumanMessage):
         return False
-    return message.name == SUBAGENT_RESULT_MESSAGE_NAME or bool((message.additional_kwargs or {}).get("run_input_id"))
+    kwargs = message.additional_kwargs or {}
+    return message.name == SUBAGENT_RESULT_MESSAGE_NAME or bool(kwargs.get("run_input_id")) or kwargs.get(SUBTASK_INSTRUCTION_KEY) is True

@@ -1,4 +1,5 @@
 import base64
+import json
 import runpy
 import sys
 from pathlib import Path
@@ -125,7 +126,10 @@ def test_cli_forced_provider_requires_its_key(
     assert output.read_bytes() == b"previous slide"
 
 
-def test_minimax_builds_payload_and_writes(monkeypatch, tmp_path):
+@pytest.mark.parametrize("model", [None, "image-01", "custom-legacy"])
+def test_minimax_builds_payload_and_writes(monkeypatch, tmp_path, model):
+    if model is not None:
+        monkeypatch.setenv("MINIMAX_IMAGE_MODEL", model)
     monkeypatch.setenv("MINIMAX_API_KEY", "m")
     raw = b"PNGBYTES"
     captured = {}
@@ -150,7 +154,7 @@ def test_minimax_builds_payload_and_writes(monkeypatch, tmp_path):
     assert out.read_bytes() == raw
     assert captured["url"].endswith("/v1/image_generation")
     assert captured["headers"]["Authorization"] == "Bearer m"
-    assert captured["json"]["model"] == "image-01"
+    assert captured["json"]["model"] == (model or "image-01")
     assert captured["json"]["response_format"] == "base64"
     assert captured["json"]["aspect_ratio"] == "16:9"
     assert captured["json"]["n"] == 1
@@ -158,7 +162,10 @@ def test_minimax_builds_payload_and_writes(monkeypatch, tmp_path):
     assert "Successfully generated image" in msg
 
 
-def test_minimax_reference_image_as_data_url(monkeypatch, tmp_path):
+@pytest.mark.parametrize("model", [None, "image-01"])
+def test_minimax_reference_image_as_data_url(monkeypatch, tmp_path, model):
+    if model is not None:
+        monkeypatch.setenv("MINIMAX_IMAGE_MODEL", model)
     monkeypatch.setenv("MINIMAX_API_KEY", "m")
     captured = {}
 
@@ -185,6 +192,160 @@ def test_minimax_reference_image_as_data_url(monkeypatch, tmp_path):
 
     encoded = subj[0]["image_file"].split(",", 1)[1]
     assert _b64.b64decode(encoded) == b"\xff\xd8refbytes"
+
+
+@pytest.mark.parametrize("edit", [False, True], ids=["generate", "edit"])
+def test_minimax_h3_uses_json_images_api(monkeypatch, tmp_path, edit):
+    monkeypatch.setenv("MINIMAX_API_KEY", "m")
+    monkeypatch.setenv("MINIMAX_IMAGE_MODEL", "MiniMax-H3-Image")
+    monkeypatch.setenv("MINIMAX_API_HOST", "https://provider.invalid/")
+    prompt = tmp_path / "prompt.json"
+    text = "x" * 1501
+    prompt.write_text(
+        json.dumps({"prompt": text, "style": "ignored"}), encoding="utf-8"
+    )
+    references = []
+    expected = {
+        "model": "MiniMax-H3-Image",
+        "prompt": text,
+        "aspect_ratio": "3:2",
+        "n": 1,
+        "response_format": "b64_json",
+    }
+    if edit:
+        expected["images"] = []
+        for extension, mime in [("jpg", "image/jpeg"), ("png", "image/png")]:
+            ref = tmp_path / f"ref.{extension}"
+            ref.write_bytes(extension.encode())
+            references.append(str(ref))
+            encoded = base64.b64encode(ref.read_bytes()).decode()
+            expected["images"].append({"image_url": f"data:{mime};base64,{encoded}"})
+
+    def post(url, **kwargs):
+        route = "edits" if edit else "generations"
+        assert url == f"https://provider.invalid/v1/images/{route}"
+        assert kwargs["headers"]["Authorization"] == "Bearer m"
+        assert kwargs["headers"]["Content-Type"] == "application/json"
+        assert kwargs["allow_redirects"] is False
+        assert kwargs["timeout"] == 610
+        assert kwargs["json"] == expected
+        return FakeResp({"data": [{"b64_json": "aW1hZ2U="}]})
+
+    monkeypatch.setattr(img.requests, "post", post)
+    out = tmp_path / "nested" / "image.png"
+    result = img.generate_image(str(prompt), references, str(out), "3:2")
+    assert out.read_bytes() == b"image"
+    assert "Successfully generated image" in result
+
+
+@pytest.mark.parametrize("model", ["image-01", "MiniMax-H3-Image"])
+@pytest.mark.parametrize(
+    ("status", "payload", "expected"),
+    [
+        (200, {"base_resp": {"status_code": 1004, "status_msg": "private"}}, "1004"),
+        (200, {"base_resp": {"status_code": "private"}}, "MiniMax"),
+        (500, {"data": [{"error": {"code": "1027", "message": "private"}}]}, "1027"),
+        (500, {"error": {"code": "private", "message": "private"}}, "HTTP 500"),
+        (502, None, "HTTP 502"),
+    ],
+)
+def test_minimax_cli_errors_exclude_provider_text(
+    monkeypatch, tmp_path, capsys, model, status, payload, expected
+):
+    monkeypatch.setenv("MINIMAX_API_KEY", "private")
+    monkeypatch.setenv("MINIMAX_IMAGE_MODEL", model)
+    response = img.requests.Response()
+    response.status_code = status
+    response.reason = "private reason"
+    response.url = "https://provider.invalid/private"
+    response._content = json.dumps(payload).encode() if payload else b"private"
+    monkeypatch.setattr(img.requests, "post", lambda *a, **kw: response)
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("private", encoding="utf-8")
+    out = tmp_path / "previous.jpg"
+    out.write_bytes(b"previous image")
+    argv = [img.__file__, "--prompt-file", str(prompt), "--output-file", str(out)]
+    monkeypatch.setattr(sys, "argv", argv)
+
+    with pytest.raises(SystemExit) as error:
+        runpy.run_path(img.__file__, run_name="__main__")
+    assert error.value.code == 1
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert expected in captured.err
+    if status >= 400:
+        assert f"HTTP {status}" in captured.err
+    assert "private" not in captured.err
+    assert out.read_bytes() == b"previous image"
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"error": {"code": 1027, "message": "private"}, "b64_json": "aW1hZ2U="},
+        {"url": "data:image/png;base64,"},
+        {"url": "http://example.invalid/file"},
+        {"b64_json": "AA"},
+        {"b64_json": ""},
+    ],
+)
+def test_minimax_h3_rejects_failed_or_empty_images(monkeypatch, tmp_path, item):
+    monkeypatch.setenv("MINIMAX_API_KEY", "m")
+    monkeypatch.setenv("MINIMAX_IMAGE_MODEL", "MiniMax-H3-Image")
+    monkeypatch.setattr(
+        img.requests, "post", lambda *a, **kw: FakeResp({"data": [item]})
+    )
+    monkeypatch.setattr(
+        img.requests, "get", lambda *a, **kw: pytest.fail("unexpected GET")
+    )
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("test", encoding="utf-8")
+    out = tmp_path / "new" / "image.png"
+    with pytest.raises(ValueError) as exc:
+        img.generate_image(str(prompt), [], str(out))
+    assert "private" not in str(exc.value)
+    assert not out.parent.exists()
+
+
+@pytest.mark.parametrize("encoded", ["AA", "", "not!valid"])
+def test_minimax_legacy_decode_preserves_output(monkeypatch, tmp_path, encoded):
+    monkeypatch.setenv("MINIMAX_API_KEY", "m")
+    payload = {"data": {"image_base64": [encoded]}}
+    monkeypatch.setattr(img.requests, "post", lambda *a, **kw: FakeResp(payload))
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("test", encoding="utf-8")
+    output = tmp_path / "out.png"
+    output.write_bytes(b"previous image")
+    with pytest.raises(ValueError):
+        img.generate_image(str(prompt), [], str(output))
+    assert output.read_bytes() == b"previous image"
+
+
+@pytest.mark.parametrize("inline", [False, True])
+def test_minimax_h3_handles_url_response_without_forwarding_credentials(
+    monkeypatch, tmp_path, inline
+):
+    monkeypatch.setenv("MINIMAX_API_KEY", "m")
+    monkeypatch.setenv("MINIMAX_IMAGE_MODEL", "MiniMax-H3-Image")
+    url = "data:image/png;base64,aW1hZ2U=" if inline else "https://cdn.invalid/image"
+    downloads = []
+
+    def get(target, **kwargs):
+        downloads.append(target)
+        assert kwargs["allow_redirects"] is False
+        assert "Authorization" not in kwargs.get("headers", {})
+        return FakeResp(content=b"image")
+
+    monkeypatch.setattr(img.requests, "get", get)
+    monkeypatch.setattr(
+        img.requests, "post", lambda *a, **kw: FakeResp({"data": [{"url": url}]})
+    )
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("test", encoding="utf-8")
+    out = tmp_path / "out.jpg"
+    img.generate_image(str(prompt), [], str(out))
+    assert out.read_bytes() == b"image"
+    assert downloads == ([] if inline else [url])
 
 
 def test_minimax_raises_on_base_resp_error(monkeypatch, tmp_path):
@@ -257,7 +418,13 @@ def test_minimax_plaintext_prompt_passes_through(monkeypatch, tmp_path, prompt):
 @pytest.mark.parametrize(
     "existing", [False, True], ids=["new-output", "existing-output"]
 )
-def test_cli_minimax_rejects_overlong_prompt(monkeypatch, tmp_path, capsys, existing):
+@pytest.mark.parametrize("edit", [False, True])
+@pytest.mark.parametrize("model", [None, "image-01"])
+def test_cli_minimax_rejects_overlong_prompt(
+    monkeypatch, tmp_path, capsys, existing, edit, model
+):
+    if model is not None:
+        monkeypatch.setenv("MINIMAX_IMAGE_MODEL", model)
     monkeypatch.setenv("MINIMAX_API_KEY", "m")
 
     def fake_post(*args, **kwargs):
@@ -269,11 +436,10 @@ def test_cli_minimax_rejects_overlong_prompt(monkeypatch, tmp_path, capsys, exis
     out = tmp_path / "o.jpg"
     if existing:
         out.write_bytes(b"previous image")
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [img.__file__, "--prompt-file", str(prompt_file), "--output-file", str(out)],
-    )
+    argv = [img.__file__, "--prompt-file", str(prompt_file), "--output-file", str(out)]
+    if edit:
+        argv += ["--reference-images", str(tmp_path / "unused.png")]
+    monkeypatch.setattr(sys, "argv", argv)
 
     with pytest.raises(SystemExit) as error:
         runpy.run_path(img.__file__, run_name="__main__")
@@ -601,6 +767,7 @@ def test_openai_compatible_empty_data_url_preserves_output(
     [
         ("gemini", "GEMINI_API_KEY", False),
         ("minimax", "MINIMAX_API_KEY", False),
+        ("minimax", "MINIMAX_API_KEY", True),
         ("openai", "IMAGE_GENERATION_API_KEY", False),
         ("openai", "IMAGE_GENERATION_API_KEY", True),
     ],
@@ -610,6 +777,8 @@ def test_generation_rejects_cross_origin_post_redirect(
 ):
     monkeypatch.setenv("IMAGE_GENERATION_PROVIDER", provider)
     monkeypatch.setenv(key, "offline-key")
+    if provider == "minimax" and edit:
+        monkeypatch.setenv("MINIMAX_IMAGE_MODEL", "MiniMax-H3-Image")
     calls = []
 
     def fake_post(url, **kwargs):

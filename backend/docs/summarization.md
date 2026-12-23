@@ -422,7 +422,22 @@ and changes to the rendered data can still reduce prefix cache hits.
 
 ### Token Limit Errors
 
-**Problem**: Still hitting token limits despite summarization
+Compaction can be skipped or the summary call can fail. In either case
+`ContextBudgetMiddleware` estimates input size against the selected model's
+`context_window` or profile limit. It reserves space for the system prompt
+and completion. The model receives shorter versions of older tool results
+first. If necessary, earlier messages leave the request in order, keeping
+each tool call with its results. The question that opened the current turn,
+input that arrived during it, attached quotes, live context and active tool
+results stay intact. The checkpoint retains the full
+history and its original response IDs.
+
+A provider can reject an oversized request even when it declares no window.
+The model handler can try one smaller request on that route, scaling the
+estimate using reported token counts. When no useful limit is available it
+targets 60% of the rejected size. If the protected messages cannot fit, the
+handler returns a rejection without repeating the request. Stand-ins apply
+their own limits on the first call and later calls in the same run.
 
 **Solutions**:
 1. Lower trigger thresholds to summarize earlier

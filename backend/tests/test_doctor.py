@@ -449,6 +449,19 @@ class TestCheckLLMAuth:
         results = doctor.check_llm_auth(cfg)
         assert any(result.status == "ok" and "Claude auth available" in result.label for result in results)
 
+    @pytest.mark.parametrize("key,expected", [("offline-key", "ok"), ("$TEAM_KEY", "ok"), ("$UNSET_TEAM_KEY", "fail"), ("your-anthropic-api-key", "fail"), ("sk-ant-oat-offline", "fail"), ("", "fail")])
+    def test_key_only_claude_checks_its_configured_key(self, tmp_path, monkeypatch, key, expected):
+        monkeypatch.setenv("TEAM_KEY", "offline-team-key")
+        monkeypatch.delenv("UNSET_TEAM_KEY", raising=False)
+        monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "offline-process-bearer")
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "offline-process-key")
+        monkeypatch.setattr(doctor, "_claude_credentials_file_has_access_token", lambda path: pytest.fail("key-only model checked CLI credentials"))
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text(f"models:\n  - name: selected\n    use: deerflow.models.claude_provider:ApiKeyClaudeChatModel\n    api_key: '{key}'\n")
+        (result,) = doctor.check_llm_auth(cfg)
+        assert result.status == expected
+        assert "offline" not in str(vars(result))
+
     def test_claude_credentials_file_without_token_fails(self, tmp_path, monkeypatch):
         cfg = tmp_path / "config.yaml"
         cfg.write_text("config_version: 5\nmodels:\n  - name: claude\n    use: deerflow.models.claude_provider:ClaudeChatModel\n    model: claude-sonnet-4-6\n")

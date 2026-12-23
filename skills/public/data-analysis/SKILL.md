@@ -120,6 +120,21 @@ including values inside lists or structs, before opening the output file. Filter
 or replace them in SQL, for example `CASE WHEN isfinite(ratio) THEN ratio ELSE
 NULL END AS ratio`. Finite numbers, nulls, and text such as `'NaN'` remain valid.
 
+DECIMAL results are written as JSON numbers when the shortest float text equals
+the original value. An integer that a double holds exactly can also be written
+as a JSON integer. If the export would lose digits, cast the result to `DOUBLE`
+to accept rounding or to `VARCHAR` to keep the digits as text.
+
+Inside lists, structs and maps, dates, times and timestamps use ISO 8601 text,
+and binary data uses hex text. JSON object keys use text, so a numeric or
+temporal MAP key is written in its text form. The export rejects keys that
+would share that text or that Python can no longer distinguish after fetching,
+including UNION keys, nanosecond temporal keys and times with time zones. It
+also rejects date and timestamp boundary keys that Python uses for infinity.
+Use `map_entries` to return key-value pairs as a list. When key precision or
+the distinction between a date boundary and infinity matters, cast each key to
+`VARCHAR` in SQL before fetching the results.
+
 ### Parameters
 
 | Parameter | Required | Description |
@@ -303,3 +318,4 @@ This is especially useful when running multiple queries against the same data fi
 - Legacy `.xls` workbooks are read with xlrd and `.xlsx`/`.xlsm` workbooks with openpyxl, chosen from the file's content rather than its name; each sheet is copied into DuckDB, so a whole workbook is read into memory once. The sandbox has a fixed memory limit: for a workbook of tens of MB, convert only the sheets you need to CSV in the workspace first (see the header-row note above) or ask the user for a CSV export
 - For very large CSV files (100MB+), DuckDB streams them efficiently without loading everything into memory
 - Column names with spaces are accessible using double quotes: `"Column Name"`
+- CSV files must be UTF-8, with or without a BOM. If a CSV is not valid UTF-8, ask the user to save it as "CSV UTF-8" or convert it to UTF-8. Do not guess its encoding.

@@ -223,6 +223,18 @@ release versions, deployment defaults and merge checks.
     The tutorials, shared skill views for batch items, computer-session close
     handling, linked-issue protection and nightly images stay out with rows
     41, 46, 55, 58 and 60.
+18. **Share the channel catalog and recover from context overflow.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-channel-confirmation).
+    Based on `87d49a25599989f1c6f2c88feee8c7a668bdc784`, after [the change for rows 38 through 60](https://github.com/altakleos/hartmesh/pull/972).
+    Rows 61 through 106 advance the checkpoint to `756927684728c0de425b601f098bf686b0200569`.
+    The built-in channels share one catalog. A request that is too long for the
+    model is trimmed on the way out, without changing saved history. The
+    question that opened the turn and input that arrives during it stay. Images
+    returned by tools reach OpenAI-compatible models. JSON, CSV and Markdown
+    exports keep exact values. The code of rows 63, 69, 76, 85, 89 and 90 was
+    already present and was checked again.
+    Site approvals, the external extension proposal template, coordination
+    grant rotation, shared skill views and the send-pin spacer stay out with
+    rows 68, 83, 91, 98 and 105.
 
 ## Local MCP behavior to preserve on sync
 

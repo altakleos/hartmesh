@@ -38,6 +38,7 @@ from deerflow.agents.interaction_policy import resolve_run_interaction_policy
 from deerflow.agents.lead_agent.prompt import apply_prompt_template, has_bash_tool
 from deerflow.agents.middlewares.clarification_middleware import ClarificationMiddleware
 from deerflow.agents.middlewares.configured_extensions import load_configured_extension_middlewares
+from deerflow.agents.middlewares.context_budget_middleware import ContextBudgetMiddleware
 from deerflow.agents.middlewares.loop_detection_middleware import LOOP_CAP_STATE_KEY, LoopDetectionMiddleware
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.agents.middlewares.model_content_compatibility_middleware import ModelContentCompatibilityMiddleware
@@ -810,7 +811,9 @@ def build_middlewares(
     # after every built-in content transform so it sanitizes the near-final
     # message list, and outer of the MODEL_PHYSICAL extension anchor so
     # extensions placed there keep their final-request guarantee.
-    middlewares.append(ModelContentCompatibilityMiddleware(supports_vision=model_config.supports_vision if model_config is not None else True, fallback_models=model_fallbacks))
+    middlewares.append(ModelContentCompatibilityMiddleware(supports_vision=model_config.supports_vision if model_config is not None else None, fallback_models=model_fallbacks))
+
+    middlewares.append(ContextBudgetMiddleware.from_model_config(model_config, fallback_models=model_fallbacks))
 
     # Inject custom middlewares before ClarificationMiddleware
     if custom_middlewares:
@@ -1114,6 +1117,7 @@ def _qualify_inventory_profile(graph, *, state_schema, middlewares, tools, mode,
         AssignmentProposalMiddleware,
         ClarificationMiddleware,
         CompletedSubagentUsageMiddleware,
+        ContextBudgetMiddleware,
         ConnectionInventoryMiddleware,
         DanglingToolCallMiddleware,
         DeerFlowSummarizationMiddleware,

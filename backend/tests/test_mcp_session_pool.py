@@ -3271,6 +3271,8 @@ async def test_disconnect_cleanup_timeout_preserves_owner_tracking():
                 await asyncio.gather(cm.owner, return_exceptions=True)
             while pool._teardown_tasks:
                 await asyncio.gather(*list(pool._teardown_tasks), return_exceptions=True)
+                # Completed gathers may not yield; let reaper discard callbacks run.
+                await asyncio.sleep(0)
 
     assert not pool._teardown_tasks
 

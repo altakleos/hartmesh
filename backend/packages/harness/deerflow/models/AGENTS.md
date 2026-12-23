@@ -76,6 +76,12 @@ objects before dispatch. Never rely on the SDK repairing partial JSON. Keep
 the argument data request-local and out of terminal metadata. Preserve both header
 modes and keep concurrent calls independent. Test both APIs with bound tools.
 
+Both MiniMax wizard presets use `PatchedChatMiniMax`. Replay assistant
+`reasoning_content` with the shared payload helpers after serialization.
+Only extract a leading `<think>` block from a complete reply when MiniMax
+sent no separate reasoning. Preserve literal tags in the body. The offline
+wizard tests cover both regions through the model factory and SDK.
+
 If advancing the provider iterator fails with unfinished tool data, emit the
 same interruption marker as silent EOF. A transport, decoding or provider
 failure here can otherwise retry the model or repeat earlier batch actions.
@@ -88,12 +94,6 @@ on the interruption path. Propagate cancellation, consumer failures, errors
 without tool data or a known cap and errors after a successful finish.
 Exercise the public SDK streams and the real subagent executor with both SQL
 batch stores.
-
-Both MiniMax wizard presets use `PatchedChatMiniMax`. Replay assistant
-`reasoning_content` with the shared payload helpers after serialization.
-Only extract a leading `<think>` block from a complete reply when MiniMax
-sent no separate reasoning. Preserve literal tags in the body. The offline
-wizard tests cover both regions through the model factory and SDK.
 
 For GPT-6 sampling, check the Responses payload after LangChain resolves
 tool bindings and reasoning. Use the selected sync or async SDK client's
@@ -217,7 +217,7 @@ in `tests/test_codex_retry_after.py` includes public sync/async HTTP retries.
 
 ### Claude Code Credentials (`packages/harness/deerflow/models/credential_loader.py`)
 
-- `ClaudeChatModel.model_post_init` calls `load_claude_code_credential()` for every instance, and `create_chat_model` builds fresh instances per run (lead agent, title, summarization, subagents)
+- `ClaudeChatModel.model_post_init` calls `load_claude_code_credential()` when a CLI-backed instance lacks a usable key, and `create_chat_model` builds fresh instances per run (lead agent, title, summarization, subagents)
 - `$CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` is a one-shot handoff: a pipe returns EOF and a file keeps its advanced offset. `_read_secret_from_file_descriptor` therefore caches a non-empty secret per `(env_var, fd)` under a lock held across the read. Do not drop the cache or the lock — later instances would get no credential, and the Anthropic SDK raises `TypeError: Could not resolve authentication method` before sending. Empty reads, `OSError`, and UTF-8 decode failures are not cached; unreadable handoffs return `None` so the loader can try credential files. Warnings must not include token contents. The key is the descriptor number on purpose — a closed handoff keeps serving its token, and a secret placed on a recycled number in-process is not re-read unless the cache is cleared. The cache is per process, so a new process (e.g. a uvicorn `--reload` worker) cannot recover a drained descriptor. Pinned by `tests/test_credential_loader.py` and `tests/test_claude_fd_encoding.py`, including two-instance `ClaudeChatModel` tests
 
 ### Claude Retry Delays (`claude_provider.py`)
@@ -241,6 +241,12 @@ Unpaced models and unrelated custom rate limiters keep their wrapper retry polic
 
 ### Claude Prompt Caching (`packages/harness/deerflow/models/claude_provider.py`)
 
+- The Anthropic API-key wizard, YAML example, catalog and saved presets use
+  `ApiKeyClaudeChatModel`. Preserve their configured model, thinking templates,
+  sampling and SDK retry settings. Key-only clients require an explicit key
+  and suppress the SDK's independently loaded bearer token in sync and async
+  requests. Limit automatic cache marks to the bundled native preset at its
+  own address. Keep the Claude Code OAuth setup on `ClaudeChatModel`.
 - The request payload shares objects with the caller: langchain-anthropic forwards Claude-native blocks (an image or document with a `source`, search results) and list-form system blocks by reference, and a reused tool binding passes its own tool dicts (the lead agent re-binds per call, so its tool dicts are fresh). Writing `cache_control` in place checkpointed the markers with the thread's messages, and the stale ones pushed every later request past the 4-breakpoint limit
 - Every request goes through `_strip_cache_control`, with caching on or off, so markers stored by older checkpoints never reach the API. It copies a marked block without its marker and replaces the system, message, content and tool lists and every message dict with copies; langchain-anthropic already builds fresh message dicts and content lists, so that part is defensive
 - `_apply_prompt_caching` must call `_strip_cache_control` first: it then replaces slots in those payload-owned lists with marked copies and writes `msg["content"]` on copied message dicts, placing at most four breakpoints. Pinned by `tests/test_claude_provider_prompt_caching.py`

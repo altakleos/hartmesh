@@ -392,6 +392,11 @@ fences, including unclosed fences, in complete and streamed replies.
    and redacted-thinking history without placing cache breakpoints directly on
    those blocks. Extended-thinking tool follow-ups can keep using prompt caching.
 
+   The Anthropic setup preset, YAML example and managed Anthropic models place
+   ephemeral cache marks on eligible request blocks. They require a standard
+   API key, sent as `x-api-key`. The YAML key may reference an environment
+   variable explicitly. Claude Code OAuth has its own setup preset.
+
    CLI-backed provider examples:
 
    ```yaml

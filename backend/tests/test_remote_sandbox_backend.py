@@ -57,10 +57,13 @@ def qualified_create_transport(monkeypatch):
 
     def install(post):
         def send(url, *, json, **kwargs):
+            assert kwargs.pop("allow_redirects") is False
             response = post(url, json=json, **kwargs)
             if response.ok:
                 payload = response.json()
                 payload.setdefault("container_id", "pod-id")
+                payload.setdefault("status", "Running")
+                payload.setdefault("sandbox_id", json["sandbox_id"])
                 payload["thread_storage_root_qualified"] = True
                 payload["thread_data_directory"] = json["thread_data_directory"]
             return response
@@ -400,13 +403,13 @@ def test_destroy_failure_redacts_key_from_error(monkeypatch):
     backend = RemoteSandboxBackend("http://provisioner:8002", api_key="secret")
     refusal = requests.exceptions.InvalidHeader("Invalid leading whitespace, reserved character(s), or return character(s) in header value: 'secret\\r\\n'")
 
-    def mock_delete(url: str, timeout: int, headers=None):
+    def mock_delete(url: str, timeout: int, headers=None, **kwargs):
         raise refusal
 
     monkeypatch.setattr(requests, "delete", mock_delete)
 
     with pytest.raises(RuntimeError, match="Provisioner destroy failed") as excinfo:
-        backend.destroy(SandboxInfo(sandbox_id="abc123", sandbox_url="http://k3s:31001"))
+        backend.destroy(SandboxInfo(sandbox_id="abc123", sandbox_url="http://k3s:31001", container_id="pod-id"))
     assert "secret" not in str(excinfo.value)
     assert "[REDACTED]" in str(excinfo.value)
 
@@ -631,7 +634,7 @@ def test_thread_create_requires_a_compatible_provisioner(monkeypatch, capability
     legacy_skills = Mock(return_value=False)
     monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", legacy_skills)
     get = Mock(return_value=_StubResponse(payload={"case_safe_thread_directories": capability, "thread_storage_root_qualified": True}))
-    post = Mock(return_value=_StubResponse(payload={"sandbox_url": "http://sandbox", "container_id": "pod-id", "thread_data_directory": directory, "thread_storage_root_qualified": True}))
+    post = Mock(return_value=_StubResponse(payload={"status": "Running", "sandbox_id": "sandbox-id", "sandbox_url": "http://sandbox", "container_id": "pod-id", "thread_data_directory": directory, "thread_storage_root_qualified": True}))
     monkeypatch.setattr(requests, "get", get)
     monkeypatch.setattr(requests, "post", post)
 
@@ -670,7 +673,9 @@ def test_qualified_create_does_not_fall_back_if_post_reaches_an_old_provisioner(
 def test_cache_rechecks_the_current_pod_layout(monkeypatch, directory, generation, qualified, accepted):
     backend = RemoteSandboxBackend("http://provisioner:8002")
     cached = SandboxInfo("sandbox-id", "http://sandbox", container_id="pod-id", thread_data_directory="case", thread_storage_root_qualified=True)
-    get = Mock(return_value=_StubResponse(payload={"sandbox_url": "http://sandbox", "container_id": generation, "thread_data_directory": directory, "thread_storage_root_qualified": qualified}))
+    get = Mock(
+        return_value=_StubResponse(payload={"status": "Running", "sandbox_id": "sandbox-id", "sandbox_url": "http://sandbox", "container_id": generation, "thread_data_directory": directory, "thread_storage_root_qualified": qualified})
+    )
     monkeypatch.setattr(requests, "get", get)
     if accepted:
         backend.require_thread_data_directory("case", cached, user_id="alice", refresh=True)
@@ -686,7 +691,7 @@ def test_discovery_rejects_unqualified_pod_before_policy_replacement(monkeypatch
 
     provider = AioSandboxProvider.__new__(AioSandboxProvider)
     provider._backend = RemoteSandboxBackend("http://provisioner:8002", max_shell_sessions=12)
-    get = Mock(return_value=_StubResponse(payload={"sandbox_url": "http://sandbox", "container_id": "legacy-pod", "max_shell_sessions": 10}))
+    get = Mock(return_value=_StubResponse(payload={"status": "Running", "sandbox_id": "sandbox-id", "sandbox_url": "http://sandbox", "container_id": "legacy-pod", "max_shell_sessions": 10}))
     monkeypatch.setattr(requests, "get", get)
     with pytest.raises(RuntimeError, match="could not attest"):
         provider._discover_thread_sandbox(thread_id, "sandbox-id", user_id="alice")
@@ -712,7 +717,7 @@ async def test_retained_lowercase_tool_client_obtains_fresh_pod_evidence_off_loo
 
     def get(*_args, **_kwargs):
         assert get_ident() != loop_thread
-        return _StubResponse(payload={"sandbox_url": "http://sandbox", "container_id": "pod-id", "thread_data_directory": "case", "thread_storage_root_qualified": qualified})
+        return _StubResponse(payload={"status": "Running", "sandbox_id": "sandbox-id", "sandbox_url": "http://sandbox", "container_id": "pod-id", "thread_data_directory": "case", "thread_storage_root_qualified": qualified})
 
     monkeypatch.setattr(requests, "get", get)
     if qualified:
@@ -791,7 +796,7 @@ def test_create_request_error_without_response_keeps_cached_lark_broker_mode(mon
 
 def test_discovery_reports_actual_broker_mode_and_generation(monkeypatch):
     backend = RemoteSandboxBackend("http://provisioner:8002")
-    monkeypatch.setattr(requests, "get", lambda *_args, **_kwargs: _StubResponse(payload={"sandbox_url": "http://sandbox", "container_id": "pod-generation", "lark_cli_broker": True}))
+    monkeypatch.setattr(requests, "get", lambda *_args, **_kwargs: _StubResponse(payload={"status": "Running", "sandbox_id": "sandbox", "sandbox_url": "http://sandbox", "container_id": "pod-generation", "lark_cli_broker": True}))
     info = backend.discover("sandbox")
     assert info.lark_cli_broker is True
     assert info.container_id == "pod-generation"
@@ -980,46 +985,49 @@ def test_provisioner_create_raises_runtime_error_on_request_exception(monkeypatc
 
 def test_destroy_delegates_to_provisioner_destroy(monkeypatch):
     backend = RemoteSandboxBackend("http://provisioner:8002")
-    called: list[str] = []
+    called = []
 
-    def mock_destroy(sandbox_id: str):
-        called.append(sandbox_id)
+    def mock_destroy(sandbox_id: str, pod_uid: str):
+        called.append((sandbox_id, pod_uid))
 
     monkeypatch.setattr(backend, "_provisioner_destroy", mock_destroy)
+    monkeypatch.setattr(backend, "is_absent", lambda _id: True)
 
-    backend.destroy(SandboxInfo(sandbox_id="abc123", sandbox_url="http://k3s:31001"))
-    assert called == ["abc123"]
+    backend.destroy(SandboxInfo(sandbox_id="abc123", sandbox_url="http://k3s:31001", container_id="pod-id"))
+    assert called == [("abc123", "pod-id")]
 
 
 def test_provisioner_destroy_calls_delete(monkeypatch):
     backend = RemoteSandboxBackend("http://provisioner:8002")
 
-    def mock_delete(url: str, timeout: int, headers=None):
-        assert url == "http://provisioner:8002/api/sandboxes/abc123"
+    def mock_delete(url: str, timeout: int, headers=None, **kwargs):
+        assert url == "http://provisioner:8002/api/sandboxes/abc123/recovery"
+        assert kwargs == {"params": {"pod_uid": "pod-id"}, "allow_redirects": False}
         assert timeout == 15
         return _StubResponse(status_code=200)
 
     monkeypatch.setattr(requests, "delete", mock_delete)
 
-    backend._provisioner_destroy("abc123")
+    backend._provisioner_destroy("abc123", "pod-id")
 
 
 def test_provisioner_destroy_propagates_request_exception(monkeypatch):
     backend = RemoteSandboxBackend("http://provisioner:8002")
 
-    def mock_delete(url: str, timeout: int, headers=None):
+    def mock_delete(url: str, timeout: int, headers=None, **kwargs):
         raise requests.RequestException("network down")
 
     monkeypatch.setattr(requests, "delete", mock_delete)
 
     with pytest.raises(RuntimeError, match="destroy failed"):
-        backend._provisioner_destroy("abc123")
+        backend._provisioner_destroy("abc123", "pod-id")
 
 
 def test_is_alive_delegates_to_provisioner_is_alive(monkeypatch):
     backend = RemoteSandboxBackend("http://provisioner:8002")
 
-    def mock_is_alive(sandbox_id: str):
+    def mock_is_alive(sandbox_id: str, *, expected):
+        assert expected.sandbox_id == sandbox_id
         assert sandbox_id == "abc123"
         return True
 
@@ -1285,3 +1293,74 @@ def test_provisioner_create_omits_environment_when_unconfigured(monkeypatch, qua
 
     backend._provisioner_create("thread-1", "abc123")
     assert "environment" not in seen
+
+
+@pytest.mark.parametrize(
+    "url", [None, 42, " ", "https://", "https://token@k3s", "https://k3s:0", "http://k3s:99999", "http://foo..bar", "http://[ab", "http://1.2.3.999", "http://a b", "http://a\nb", "http://a/\ud800", "http://" + "a" * 64]
+)
+def test_invalid_endpoint_retains_only_fresh_generation_for_rollback(monkeypatch, url):
+    backend = RemoteSandboxBackend("http://provisioner")
+    monkeypatch.setattr(backend, "_require_case_safe_provisioner", lambda: None)
+    monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", lambda _uid: False)
+    payload = {"created": True, "sandbox_id": "abc123", "container_id": "pod-id", "sandbox_url": url, "thread_data_directory": "thread-1", "thread_storage_root_qualified": True}
+    monkeypatch.setattr(requests, "post", lambda *_args, **_kwargs: _StubResponse(status_code=201, payload=payload))
+    with pytest.raises(remote_backend_mod.SandboxCreationError, match="sandbox_url") as error:
+        backend.create("thread-1", "abc123")
+    assert error.value.info.container_id == "pod-id"
+    assert error.value.info.provenance == "created"
+    assert error.value.info.sandbox_url == ""
+    assert "token" not in str(error.value)
+
+
+@pytest.mark.parametrize("status", [301, 404, 409, 500])
+def test_generation_delete_never_falls_back_to_name(monkeypatch, status):
+    backend = RemoteSandboxBackend("http://provisioner", api_key="test-key")
+    delete = Mock(return_value=_StubResponse(status_code=status))
+    monkeypatch.setattr(requests, "delete", delete)
+    with pytest.raises(RuntimeError):
+        backend.destroy(SandboxInfo("example", "", container_id="pod-id"))
+    delete.assert_called_once_with("http://provisioner/api/sandboxes/example/recovery", headers={"X-API-Key": "test-key"}, params={"pod_uid": "pod-id"}, allow_redirects=False, timeout=15)
+
+
+def test_generation_delete_refuses_unattested_pod(monkeypatch):
+    delete = Mock(return_value=_StubResponse())
+    monkeypatch.setattr(requests, "delete", delete)
+    with pytest.raises(RuntimeError, match="UID"):
+        RemoteSandboxBackend("http://provisioner").destroy(SandboxInfo("abc123", ""))
+    delete.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["invalid-json", "wrong-shape", "bad-uid", "unconfirmed", "transport"])
+def test_unknown_create_evidence_never_establishes_generation(monkeypatch, kind):
+    backend = RemoteSandboxBackend("http://provisioner")
+    monkeypatch.setattr(backend, "_require_case_safe_provisioner", lambda: None)
+    monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", lambda _uid: False)
+    response = requests.Response()
+    response.status_code = 307 if kind == "unconfirmed" else 200
+    response._content = {
+        "invalid-json": b"<html>raw-secret",
+        "wrong-shape": b'["raw-secret"]',
+        "bad-uid": b'{"sandbox_id":"abc123","container_id":" ","created":true}',
+    }.get(kind, b'{"sandbox_id":"abc123","container_id":"pod","created":true}')
+    post = Mock(return_value=response, side_effect=requests.Timeout() if kind == "transport" else None)
+    monkeypatch.setattr(requests, "post", post)
+    with pytest.raises(RuntimeError) as error:
+        backend.create("thread-1", "abc123")
+    if kind in ("transport", "unconfirmed"):
+        assert not isinstance(error.value, remote_backend_mod.SandboxCreationError)
+    else:
+        assert error.value.info.provenance == "unknown"
+        assert error.value.info.container_id is None
+    assert "raw-secret" not in "".join(traceback.format_exception(error.value))
+    assert post.call_count == 1 and post.call_args.kwargs["allow_redirects"] is False
+
+
+def test_an_accepted_fenced_delete_frees_the_slot_without_waiting_for_the_pod(monkeypatch):
+    backend = RemoteSandboxBackend("http://provisioner")
+    delete = Mock(return_value=_StubResponse(status_code=202))
+    monkeypatch.setattr(requests, "delete", delete)
+    monkeypatch.setattr(requests, "get", Mock(return_value=_StubResponse(payload={"sandbox_id": "example", "exists": True, "container_id": "pod"})))
+    assert backend.destroy(SandboxInfo("example", "", container_id="pod")).confirmed_absent
+    assert delete.call_args.kwargs["params"] == {"pod_uid": "pod"}
+    # Quarantine still clears only on this separate observation.
+    assert backend.is_absent("example") is False

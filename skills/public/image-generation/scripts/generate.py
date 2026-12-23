@@ -26,6 +26,8 @@ BYTEPLUS_AGENTPLAN_ASPECT_SIZES = {
     "21:9": "3136x1344",
 }
 MAX_REDIRECTS = 5
+MINIMAX_H3_MODEL = "MiniMax-H3-Image"
+MINIMAX_H3_REQUEST_TIMEOUT = 610
 # MiniMax image-01 caps the prompt at 1500 characters and rejects longer requests
 # with a generic "invalid params" error, so validate before calling the API.
 MINIMAX_PROMPT_MAX_CHARS = 1500
@@ -150,12 +152,25 @@ def _openai_output_format(output_file: str) -> str:
     return "png"
 
 
-def _check_base_resp(payload: dict) -> None:
+def _minimax_error(payload: object) -> str | None:
+    """Report only short numeric codes. Provider messages may echo private input."""
+    if not isinstance(payload, dict):
+        return "Invalid MiniMax response"
     base = payload.get("base_resp") or {}
-    if base.get("status_code", 0) != 0:
-        raise Exception(
-            f"MiniMax error {base.get('status_code')}: {base.get('status_msg')}"
-        )
+    if not isinstance(base, dict):
+        return "Invalid MiniMax response"
+    code = base.get("status_code", 0)
+    if code in (0, "0"):
+        error = payload.get("error")
+        data = payload.get("data")
+        if isinstance(data, list) and data and isinstance(data[0], dict):
+            error = error or data[0].get("error")
+        if error is None:
+            return None
+        code = error.get("code") if isinstance(error, dict) else None
+    if isinstance(code, (int, str)) and re.fullmatch(r"[0-9]{1,8}", str(code)):
+        return f"MiniMax error {code}"
+    return "MiniMax error"
 
 
 def _guess_mime(image_path: str) -> str:
@@ -357,15 +372,7 @@ def _post_image(
 
 
 def _minimax_prompt(raw: str) -> str:
-    """Extract the single text prompt MiniMax image-01 expects.
-
-    The shared prompt file is structured JSON (a consolidated ``prompt`` plus
-    Gemini-oriented fields like ``style`` / ``composition`` / ``negative_prompt``),
-    but MiniMax consumes one string and expands it via ``prompt_optimizer``. The
-    provider adapts the input itself — the caller never needs to know MiniMax is
-    active. Use the JSON ``prompt`` field; fall back to the raw text for plain-text
-    prompt files or JSON without a ``prompt`` field.
-    """
+    """Use the prompt string from a structured prompt file or the full text."""
     text = raw.strip()
     try:
         data = json.loads(text)
@@ -385,45 +392,69 @@ def _generate_image_minimax(
     if not bearer_value:
         raise ValueError("MINIMAX_API_KEY is not set")
     prompt = _minimax_prompt(prompt)
-    if len(prompt) > MINIMAX_PROMPT_MAX_CHARS:
+    model = os.getenv("MINIMAX_IMAGE_MODEL", "").strip() or "image-01"
+    h3 = model == MINIMAX_H3_MODEL
+    if not h3 and len(prompt) > MINIMAX_PROMPT_MAX_CHARS:
         raise ValueError(
             f"Prompt is {len(prompt)} characters but MiniMax image-01 accepts at most "
             f"{MINIMAX_PROMPT_MAX_CHARS}. Shorten the prompt to stay within the limit; "
             f"reference images plus a tighter description usually recover the detail."
         )
     body = {
-        "model": os.getenv("MINIMAX_IMAGE_MODEL", "image-01"),
+        "model": model,
         "prompt": prompt,
         "aspect_ratio": aspect_ratio,
-        "response_format": "base64",
+        "response_format": "b64_json" if h3 else "base64",
         "n": 1,
-        "prompt_optimizer": True,
     }
-    if reference_images:
-        # Reference images are passed as character subjects as-is; unlike the Gemini
-        # path we do not pre-validate them — invalid files surface as a MiniMax API error.
-        body["subject_reference"] = [
-            {"type": "character", "image_file": _to_data_url(p)}
-            for p in reference_images
-        ]
-    response = _post_image(
-        f"{_minimax_host()}/v1/image_generation",
-        headers={
-            "Authorization": f"Bearer {bearer_value}",
-            "Content-Type": "application/json",
-        },
-        json=body,
-        timeout=60,
-    )
-    payload = response.json()
-    _check_base_resp(payload)
-    images = (payload.get("data") or {}).get("image_base64") or []
-    if not images:
-        raise Exception("MiniMax returned no image data")
-    _ensure_output_dir(output_file)
-    with open(output_file, "wb") as f:
-        f.write(base64.b64decode(images[0]))
-    return f"Successfully generated image to {output_file}"
+    if h3:
+        path = "/v1/images/edits" if reference_images else "/v1/images/generations"
+        if reference_images:
+            body["images"] = [{"image_url": _to_data_url(p)} for p in reference_images]
+    else:
+        # Existing model overrides use the original MiniMax wire format.
+        path = "/v1/image_generation"
+        body["prompt_optimizer"] = True
+        if reference_images:
+            body["subject_reference"] = [
+                {"type": "character", "image_file": _to_data_url(p)}
+                for p in reference_images
+            ]
+
+    try:
+        response = _post_image(
+            f"{_minimax_host()}{path}",
+            headers={
+                "Authorization": f"Bearer {bearer_value}",
+                "Content-Type": "application/json",
+            },
+            json=body,
+            timeout=MINIMAX_H3_REQUEST_TIMEOUT if h3 else 60,
+        )
+        payload = response.json()
+        if error := _minimax_error(payload):
+            raise ValueError(error)
+        if not h3:
+            data = payload.get("data")
+            images = data.get("image_base64") if isinstance(data, dict) else None
+            if not isinstance(images, list) or not images:
+                raise ValueError("MiniMax returned no image data")
+            payload = {"data": [{"b64_json": images[0]}]}
+        return _write_openai_image(payload, output_file, strict_base64=True)
+    except requests.HTTPError as exc:
+        response = exc.response
+        if response is None:
+            raise requests.HTTPError("MiniMax HTTP request failed") from None
+        try:
+            detail = _minimax_error(response.json())
+        except ValueError:
+            detail = None
+        message = f"MiniMax HTTP {response.status_code}"
+        if detail:
+            message += f" ({detail})"
+        raise requests.HTTPError(message) from None
+    except requests.RequestException:
+        raise ValueError("MiniMax image request failed") from None
 
 
 def _generate_image_gemini(
@@ -473,27 +504,30 @@ def _generate_image_gemini(
 
 
 def _write_openai_image(
-    payload: dict, output_file: str, *, convert_to_extension: bool = False, inline_only: bool = False
+    payload: dict,
+    output_file: str,
+    *,
+    convert_to_extension: bool = False,
+    inline_only: bool = False,
+    strict_base64: bool = False,
 ) -> str:
     images = payload.get("data") or []
-    if not images or not isinstance(images[0], dict):
-        raise Exception("OpenAI-compatible provider returned no image data")
+    if not isinstance(images, list) or not images or not isinstance(images[0], dict):
+        raise ValueError("Image provider returned no image data")
 
     item = images[0]
     encoded = item.get("b64_json") or item.get("image_base64") or item.get("base64")
     if encoded:
-        image_bytes = base64.b64decode(encoded)
+        image_bytes = base64.b64decode(encoded, validate=strict_base64)
     elif inline_only:
         raise ValueError("BytePlus Agent Plan returned no inline image data")
     else:
         image_url = item.get("url")
-        if not image_url:
-            raise Exception(
-                "OpenAI-compatible provider returned neither base64 data nor a URL"
-            )
+        if not isinstance(image_url, str) or not image_url:
+            raise ValueError("Image provider returned neither base64 data nor a URL")
         if image_url.startswith("data:"):
             _, encoded = image_url.split(",", 1)
-            image_bytes = base64.b64decode(encoded)
+            image_bytes = base64.b64decode(encoded, validate=strict_base64)
         else:
             image_bytes = _download_image(image_url)
 

@@ -35,7 +35,7 @@ The **Sandbox Provisioner** is a FastAPI service that dynamically manages sandbo
 
 4. **Access URL**: In NodePort mode, the provisioner returns `http://{NODE_HOST}:{NodePort}`. In ClusterIP mode, it returns a Kubernetes service DNS URL like `http://sandbox-{sandbox_id}-svc.{namespace}.svc.cluster.local:8080`.
 
-5. **Cleanup**: When the session ends, `DELETE /api/sandboxes/{sandbox_id}` removes both the Pod and Service.
+5. The Gateway requests cleanup for the exact Pod UID and confirms absence through the presence endpoint.
 
 The sandbox business endpoints are implemented as synchronous FastAPI handlers
 because the Kubernetes Python client used here is synchronous. Starlette runs
@@ -105,11 +105,16 @@ uncertain.
 {
   "sandbox_id": "abc-123",
   "sandbox_url": "http://host.docker.internal:32123",
-  "status": "Pending"
+  "status": "Pending",
+  "container_id": "pod-uid",
+  "created": true
 }
 ```
 
-**Idempotent**: Calling with the same `sandbox_id` returns the existing sandbox info.
+A repeated request can return an existing Pod with `created` set to false.
+The Gateway checks the sandbox ID, Pod UID, storage and URL before probing.
+Only a confirmed new Pod is eligible for rollback if the result is unusable.
+Timeouts and incomplete identity evidence leave recovery to reconciliation.
 
 ### `GET /api/sandboxes/{sandbox_id}`
 Get status and URL of a specific sandbox.
@@ -125,8 +130,23 @@ Get status and URL of a specific sandbox.
 
 **Status Values**: `Pending`, `Running`, `Succeeded`, `Failed`, `Unknown`, `NotFound`
 
+### `DELETE /api/sandboxes/{sandbox_id}/recovery?pod_uid={uid}`
+
+Upgrade all provisioner replicas before upgrading the Gateway. The Gateway
+uses this route under its teardown lease and confirms absence via
+`GET /api/sandboxes/{sandbox_id}/presence`. A missing route or a generation
+conflict defers cleanup. It never falls back to deleting by name.
+
+The provisioner checks each resource UID and resource version at deletion.
+It removes only the Service bound to the supplied Pod UID. A Service from
+before the UID mark goes with its verified Pod, and stays for reuse if that Pod
+is already gone. A create that finds the old Pod still terminating returns 409
+without creating a Service. If a marked Service outlives its Pod, a create
+that observes the stale binding removes that Service conditionally and returns
+409 so the next request can establish a fresh endpoint.
+
 ### `DELETE /api/sandboxes/{sandbox_id}`
-Destroy a sandbox Pod + Service.
+Legacy administrative removal by name can affect a replacement Pod.
 
 **Response**:
 ```json

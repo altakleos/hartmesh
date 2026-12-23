@@ -59,6 +59,8 @@ and leading-zero identifiers while importing cell values into DuckDB. See the
 [data-analysis setup instructions](../../skills/public/data-analysis/SKILL.md)
 for the additional dependencies. Legacy `.xls` and CSV input do not require
 DuckDB extensions and can be analyzed offline with an empty extension cache.
+CSV files must use UTF-8, with or without a BOM. For other encodings, save the
+file as "CSV UTF-8" in Excel or convert it to UTF-8 before retrying.
 Quote CSV paths such as `orders[1].csv` to select that literal file.
 The `.xlsx` reader continues to use the spatial extension. Legacy workbooks that
 cannot be opened are reported and skipped while other input files continue;
@@ -208,10 +210,15 @@ The [image-generation skill](../../skills/public/image-generation/SKILL.md#outpu
 decodes Gemini base64 image data before opening the output file,
 preserving an existing image when decoding fails. For OpenAI-compatible providers,
 the CLI rejects an empty download or empty data URL before creating the output
-directory or opening the file. If a MiniMax prompt exceeds 1500 characters, the CLI
-reports the limit on stderr and exits with status 1 before contacting the provider.
-With the legacy MiniMax `/v1/image_generation` endpoint, a decode failure can still
-erase an existing output image. Use a fresh `--output-file` path to keep the previous image.
+directory or opening the file.
+
+MiniMax defaults to `image-01` on `/v1/image_generation`. For this model the
+CLI rejects prompts over 1500 characters before making a request, including
+edits. Set `MINIMAX_IMAGE_MODEL=MiniMax-H3-Image` to use `/v1/images/generations`
+and `/v1/images/edits` without that local limit. Both paths preserve existing
+output on base64 decoding failures and reject empty data. Errors go to stderr
+with exit status 1. Diagnostics omit provider messages and retain HTTP status
+and short numeric codes when available.
 
 The [music-generation skill](../../skills/public/music-generation/SKILL.md#output-handling) preserves existing output when the provider returns malformed, empty or unrecognized audio.
 Its optional `is_instrumental` field accepts the JSON booleans `true` and `false`. For other values, the CLI prints the error to stderr and exits with status 1 before sending a request to MiniMax.
@@ -277,7 +284,9 @@ its requested issue limit; the `prs` command remains available for pull requests
 
 Users can explicitly activate an enabled skill for a single turn by starting the request with `/skill-name`, for example `/data-analysis analyze uploads/foo.csv`. DeerFlow loads that skill's `SKILL.md` as hidden current-turn context while leaving the base prompt limited to skill metadata. Slash activation respects disabled skills, custom-agent skill whitelists, and existing channel commands such as `/new` and `/help`.
 
-Data-analysis Markdown exports escape pipes and backslashes in column names and values, and render cell line breaks as `<br>` so multiline data stays within its table cell.
+Data-analysis Markdown exports escape table delimiters, inline Markdown syntax, and HTML in column names and values so the preview preserves the original text. Actual cell line breaks render as `<br>` so multiline data stays within its table cell.
+
+Data-analysis CSV and Markdown exports and the printed query table write nested LIST, STRUCT and MAP values as JSON text, with dates, times and timestamps as text and BLOBs as hex, instead of Python reprs. When two fetched MAP keys have the same display text, the cell uses a list of key/value pairs to retain both entries. These cells are display text. If a MAP must retain exact key identities, use the JSON export and follow its SQL guidance for ambiguous keys. Non-finite floats inside those values are written as the strings `"NaN"`, `"Infinity"` and `"-Infinity"`, so every nested cell is valid JSON. Top-level BLOB columns are also written as hex, matching the JSON export (`'ab'::BLOB` is `6162`, not `b'ab'`), and a top-level NaN or infinity cell keeps DuckDB's plain text (`nan`, `inf`). NULL is an empty cell in both exports and `NULL` in the printed table. In Markdown the nested JSON text gets the same escaping as any other cell (for example `[` becomes `&#91;`), so it renders as the literal text.
 
 Data-analysis JSON exports require unique result column names. For joins that
 return repeated names such as `id`, use SQL aliases (`AS left_id`, `AS right_id`)
@@ -289,6 +298,19 @@ JSON exports likewise reject non-finite numbers (`NaN` and infinities), includin
 values nested in lists or structs, before opening the destination. Filter them
 or replace them with `NULL` in SQL; the CLI reports an error and preserves any
 existing output rather than writing invalid JSON.
+
+JSON exports write DECIMAL values as numbers when the shortest float text
+matches the original value or when a double holds that integer exactly. If
+digits would be lost, cast to `DOUBLE` to accept rounding or to `VARCHAR` to
+keep every digit as text. Dates, times and timestamps use ISO 8601 text and
+binary data uses hex text, including inside lists, structs and maps.
+
+MAP keys must stay distinct as JSON text and through DuckDB's Python conversion.
+The export rejects ambiguous keys, including UNION keys, nanosecond temporal
+keys, times with time zones, and date or timestamp boundary values that Python
+also uses for infinity. Use `map_entries` to return key-value pairs as a list.
+Cast keys to `VARCHAR` in SQL before fetching when their original text or
+precision is significant.
 
 The **data-analysis** skill preserves each CSV file or Excel sheet when names collide across inputs. [Prepare its Python environment](../../skills/public/data-analysis/SKILL.md#environment-setup) explicitly with DuckDB and openpyxl; missing packages report setup instructions instead of installing themselves during analysis. Use the SQL names printed by `inspect` (such as `report`, `report_1`) for queries and summaries. Its cache follows ordered input basenames and contents, so renaming or reordering inputs rebuilds their table map instead of silently selecting a different source. Cache publication uses complete immutable generations: import writers close before their database and table map become visible together, so overlapping processes can read the same snapshot. Interrupted private builds are removed and damaged entries rebuild; legacy flat caches rebuild once. Complete generations remain available to active readers, so stop analyses before manually clearing the configured `DATA_ANALYSIS_CACHE_DIR` or the default `.cache/data-analysis/` directory. Automatic cache garbage collection is not provided. Quoted original names also resolve without rewriting query text; apostrophes in upload paths and double quotes in column names are preserved through loading, inspection, queries, and summaries. CSV, JSON, and Markdown exports accept bare filenames such as `report.csv` in the current working directory as well as nested relative and absolute paths.
 

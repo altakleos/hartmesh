@@ -435,6 +435,19 @@ def test_a_different_companys_key_rejecting_asks_the_next(rows, first):
     assert rows.stand_in.keys_asked() == ([secret("co-plain"), SIGNED_KEY] if first else [SIGNED_KEY, secret("co-plain"), secret("co-2")])
 
 
+@pytest.mark.parametrize("mode", ["sync", "async"])
+def test_a_stand_in_whose_window_is_too_small_asks_the_next(rows, mode):
+    """The next place may hold a model with a larger window, so an overflow there ends no message."""
+    _hold_a_different_companys_key_for_the_model(rows, first=True)
+    rows.stand_in.fail(secret("co-plain"), status=400, body=provider_message("This model's maximum context length is 4096 tokens", code="context_length_exceeded"))
+
+    built = graph("signed-model")
+    message, _ = ask(built) if mode == "sync" else asyncio.run(aask(built))
+
+    assert message.content == ANSWER
+    assert rows.stand_in.keys_asked() == [secret("co-plain"), SIGNED_KEY]
+
+
 def test_the_listed_providers_rejection_names_the_model_though_a_stand_in_rejected_first(rows):
     """The different company's key rejects first; then the listed provider's key rejects, which ends the call naming the model."""
     _hold_a_different_companys_key_for_the_model(rows, first=True)

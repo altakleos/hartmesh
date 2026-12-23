@@ -65,7 +65,7 @@ async def test_job_helpers_use_the_employees_home_and_fenced_inventory(instances
             try:
                 return self.local(path).read_text()
             except FileNotFoundError as exc:
-                # The remote client reports the requested mount path.
+                # The write gate needs the missing path in sandbox coordinates.
                 raise FileNotFoundError(exc.errno, exc.strerror, path) from None
 
         def write_file(self, path, content, append=False):
