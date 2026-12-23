@@ -405,8 +405,8 @@ export function AppSetup({
         <p>
           <PackText
             text={{
-              en: `When you save, your own app takes over. ${p.connected_count ? "Everyone stays connected. " : ""}In each channel, type **/invite @${product}** once more.`,
-              zh: `保存后将由自己的应用接管。${p.connected_count ? "所有人保持连接。" : ""}请在每个频道中再次输入 **/invite @${product}**。`,
+              en: `When you save, your own app takes over. ${p.connected_count ? "Everyone stays connected if your app is in the same workspace. " : ""}In each channel, type **/invite @${product}** once more.`,
+              zh: `保存后将由自己的应用接管。${p.connected_count ? "如果该应用属于同一工作区，所有人保持连接。" : ""}请在每个频道中再次输入 **/invite @${product}**。`,
             }}
           />
         </p>
