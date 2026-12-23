@@ -443,7 +443,7 @@ Pop the active dialog on successful navigation. Settings keeps URL
 and export histories apart; leave via `leaveSettingsThen`. Connections shares plain service tiles across
 catalogue rows. Legacy providerKeys links open settings/ai-models for admins.
 Use settings/low-row.tsx for switches with inline errors and grouped links.
-Text: core/i18n/locales/ai-models-{en,zh}.ts. Scroll forms between fixed dialog headers and footers.
+Text: core/i18n/locales/{ai-models,people}-{en,zh}.ts. Scroll forms between fixed headers and footers.
 Key actions use the displayed version. Match model choices by company source
 and model ID. Keep replacements in component state until the stream ends or
 the administrator leaves. Never cache drafts in query data or history.

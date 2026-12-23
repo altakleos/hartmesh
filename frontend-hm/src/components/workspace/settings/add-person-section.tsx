@@ -27,12 +27,19 @@ type Added = { email: string; oneTimePassword: string };
  * route. The one-time password lives in this component's state and nowhere
  * else, so leaving the screen is the last time anyone sees it.
  */
-export function AddPersonSection() {
+export function AddPersonSection({
+  titled = false,
+}: {
+  /** It is a page of its own: Settings shows its title, and the list the seats. */
+  titled?: boolean;
+}) {
   const { user } = useAuth();
-  return user?.system_role === "admin" ? <AddPersonControls /> : null;
+  return user?.system_role === "admin" ? (
+    <AddPersonControls titled={titled} />
+  ) : null;
 }
 
-function AddPersonControls() {
+function AddPersonControls({ titled }: { titled: boolean }) {
   const { t } = useI18n();
   const seats = useSeats();
   const copy = useStorageCopy("files");
@@ -135,13 +142,19 @@ function AddPersonControls() {
 
   return (
     <>
-      {seats && (
-        <p className="mb-2 text-sm">
-          {t.settings.account.seats(seats.inUse, seats.allowed)}
+      {titled ? (
+        <p className="text-muted-foreground mb-4 text-sm">
+          {t.settings.account.addPersonDescription}
         </p>
+      ) : (
+        seats && (
+          <p className="mb-2 text-sm">
+            {t.settings.account.seats(seats.inUse, seats.allowed)}
+          </p>
+        )
       )}
       <SettingsSection
-        title={t.settings.account.addPersonTitle}
+        title={titled ? null : t.settings.account.addPersonTitle}
         description={t.settings.account.addPersonDescription}
       >
         {added ? (
