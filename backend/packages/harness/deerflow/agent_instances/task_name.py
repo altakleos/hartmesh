@@ -10,16 +10,20 @@ NAME_MAX = 64
 # A mark that can end a sentence, with the quotes and brackets it closes. In
 # Latin text a space follows; Chinese text goes straight on.
 _MARKS = re.compile(r"""[。！？]+[”’」』）]*|(?P<latin>[.!?]+["'”’)\]]*)(?=\s|$)""")
+# What a list or a heading begins with, also one in the other: "- [ ]", "1)",
+# "##", "一、". A space follows, except where none is usual.
+_LIST_MARKS = re.compile(r"^(?:(?:[-*+–—>]|#{1,6}|\d{1,3}[.)]|\(\d{1,3}\)|\[[ xX]?\])\s+|[•·‣◦▪●○]\s*|\d{1,3}[、）]\s*|（\d{1,3}）\s*|[一二三四五六七八九十]{1,3}、(?![一二三四五六七八九十]))+")
 # "e.g", "U.S" and an initial: their point ends the word alone.
 _LETTERS = re.compile(r"(?:[^\W\d_]\.)*[^\W\d_]")
 _TITLES = frozenset({"dr", "mr", "mrs", "ms", "prof", "st", "vs"})
+_BEFORE_A_NUMBER = frozenset({"no", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec"})
 _JOINER = "\u200d"
 
 
 def task_name(words: str) -> str | None:
     """The first sentence, or as many of its words as fit; None if nothing of the words could be seen."""
     for line in _lines(words):
-        for sentence in _sentences(line):
+        for sentence in _sentences(_LIST_MARKS.sub("", line)):
             # A number, a bullet or dots before the words are no sentence.
             if any(letter.isalpha() for letter in sentence):
                 name = clean_display_name(sentence)
@@ -55,7 +59,7 @@ def _goes_on(line: str, mark) -> bool:
     """Whether the sentence goes on behind this mark."""
     following = line[mark.end() + 1 : mark.end() + 2]
     word = _last_word(line[: mark.start()])
-    return following.islower() or (mark["latin"] == "." and bool(following) and (_is_short(word) or (word.lower() == "no" and following.isdigit())))
+    return following.islower() or (mark["latin"] == "." and bool(following) and (_is_short(word) or (word.lower() in _BEFORE_A_NUMBER and following.isdigit())))
 
 
 def _last_word(text: str) -> str:
@@ -80,11 +84,11 @@ def _cut(name: str) -> str:
         begin = end
         while begin and _in_word(name[begin - 1]):
             begin -= 1
-        # One word longer than a name is cut all the same.
-        end = begin or end
+        # The first real word is cut all the same: a bullet or a number before it names nothing.
+        end = begin if any(letter.isalpha() for letter in name[:begin]) else end
     while end > 1 and (name[end - 1] == _JOINER or _belongs_to_the_one_before(name[end])):
         end -= 1
-    return name[:end].rstrip(" ,;:，、；：-–—(（")
+    return name[:end].rstrip(" ,;:，、；：-–—(（") or name[:end]
 
 
 def _in_word(letter: str) -> bool:

@@ -60,7 +60,7 @@ async def make_and_start(request, *, instance_id, body):
     """
     from app.gateway.routers.agent_instances import _service
     from app.gateway.routers.spaces import _actor
-    from deerflow.agent_instances.work import AgentWork
+    from deerflow.agent_instances.work import UNRESOLVED, AgentWork
     from deerflow.agent_instances.work_execution import WorkExecution
     from deerflow.agent_instances.work_execution_contract import ActivateWork
     from deerflow.agent_instances.work_files import derived
@@ -84,6 +84,9 @@ async def make_and_start(request, *, instance_id, body):
                     break
         record = await work.get(actor=actor, instance_id=instance_id, work_id=work_id)
         attempt = record["attempt"]
+        if refused is not None and attempt and attempt["activation_id"] != start.operation_id and (attempt["run_id"] or attempt["status"] in UNRESOLVED):
+            # Refused once, and then somebody started it where it stands.
+            refused = None
         if refused is None and attempt and (attempt["activation_id"], attempt["status"], attempt["run_id"]) == (start.operation_id, "failed", None):
             # An earlier request got as far as the attempt, and nothing ever ran.
             refused = {"status": 409, "detail": NOT_STARTED, "reason": (attempt["contained"] or {}).get("reason") or "start-failed"}

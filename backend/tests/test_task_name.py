@@ -6,6 +6,7 @@ from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.task_name import task_name
 
 LONG = "Compare the prices of our five largest suppliers with last year and list each change above two percent"
+LINK = "https://docs.example.com/teams/finance/reports/2026/quarterly/overview-of-open-invoices.html"
 
 
 @pytest.mark.parametrize(
@@ -45,6 +46,36 @@ LONG = "Compare the prices of our five largest suppliers with last year and list
         ("x" * 63 + "👩‍🔧 repairs", "x" * 63),
         ("表" * 63 + "e\u0301", "表" * 63),
         ("***", "***"),
+        # Only a bullet or a number stands before a word too long for a name: the word is cut.
+        (f"- {LINK}", LINK[:64]),
+        (f"• {LINK}\nRead this and list the gaps.", LINK[:64]),
+        (f"2026 {LINK}", f"2026 {LINK}"[:64]),
+        (f"- Read {LINK}", "Read"),
+        # The mark of a list or a heading is not part of the name.
+        ("- Read the guide\n- List the gaps", "Read the guide"),
+        ("* Read the guide.", "Read the guide"),
+        ("•Read the guide", "Read the guide"),
+        ("## Read the guide", "Read the guide"),
+        ("1) Read the guide. 2) List the gaps.", "Read the guide"),
+        ("(1) Read the guide", "Read the guide"),
+        ("- [ ] Read the guide", "Read the guide"),
+        ("> 1. Read the guide", "Read the guide"),
+        ("1、汇总销售数据。", "汇总销售数据"),
+        ("（1）汇总销售数据", "汇总销售数据"),
+        ("一、汇总销售数据", "汇总销售数据"),
+        # These are words.
+        ("1.5 litres of paint are missing. Order them.", "1.5 litres of paint are missing"),
+        ("-5 degrees is too cold. Warn me.", "-5 degrees is too cold"),
+        ("#sales gets the report", "#sales gets the report"),
+        ("3 offers are open", "3 offers are open"),
+        ("一、二线城市的报告", "一、二线城市的报告"),
+        ("- - -", "- - -"),
+        (LINK, LINK[:64]),
+        ("—" * 70 + "a", "—" * 64),
+        # The point of a short month before a number.
+        ("Send it on Dec. 5 to the bank. Then wait.", "Send it on Dec. 5 to the bank"),
+        ("Close the year on 31 Dec. 2026 at noon. Then wait.", "Close the year on 31 Dec. 2026 at noon"),
+        ("Close the year in Dec. Then wait.", "Close the year in Dec"),
     ],
 )
 def test_the_name_is_the_first_sentence(words, name):

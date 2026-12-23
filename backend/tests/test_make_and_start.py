@@ -246,6 +246,38 @@ async def test_pressed_again_after_somebody_changed_what_was_made(door, monkeypa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("its_run", ["exists", "was refused, too"])
+async def test_pressed_again_after_somebody_started_what_was_made(door, monkeypatch, its_run):
+    """The refusal was true once. Now the assignment is worked on, and nothing is refused any more."""
+    from app.gateway import work_execution
+
+    async def refuse(*_args, **_kwargs):
+        raise ResidentWorkLimit("Maya")
+
+    async def full(*_args, **_kwargs):
+        raise HTTPException(429, "Too many runs")
+
+    body = given()
+    with monkeypatch.context() as patched:
+        patched.setattr(work_execution, "activate_work_run", refuse)
+        said = (await door.press(body)).json()
+    assert said["refused"]["reason"] == "work-limit"
+    if its_run != "exists":
+        monkeypatch.setattr("app.gateway.services.start_run", full)
+    begun = await door.press({"operation_id": operation(), "expected_revision": 1, "expected_assignment_revision": 1}, path=f"/{said['work']['id']}/activate")
+    if its_run == "exists":
+        assert begun.status_code == 200, begun.text
+        await once(door, await door.press(body))
+        return
+    (attempt,) = await door.attempts()
+    async with door.sf() as session, session.begin():
+        row = await session.get(AgentWorkAttemptRow, attempt.id)
+        row.status, row.contained_reason, row.settled_at = "failed", "start-failed", datetime.now(UTC)
+    # Nothing ever ran, so it still says that it was not started.
+    assert (await door.press(body)).json()["refused"]["reason"] == "work-changed"
+
+
+@pytest.mark.asyncio
 async def test_what_is_refused_before_it_is_made_leaves_nothing(door):
     async with door.sf() as session, session.begin():
         (await session.get(AgentInstanceRow, door.instance.id)).status = "suspended"
