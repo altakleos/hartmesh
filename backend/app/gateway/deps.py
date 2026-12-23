@@ -1688,7 +1688,7 @@ async def get_current_user_from_request(request: Request):
 async def resolve_session_cookie(request: Request, *, session=None):
     """Resolve the original cookie against the current account and token version."""
     from app.gateway.auth import decode_token
-    from app.gateway.auth.errors import AuthErrorCode, AuthErrorResponse, TokenError, token_error_to_code
+    from app.gateway.auth.errors import NEW_LINK_MESSAGE, AuthErrorCode, AuthErrorResponse, TokenError, token_error_to_code
 
     access_token = request.cookies.get("access_token")
     if not access_token:
@@ -1720,6 +1720,8 @@ async def resolve_session_cookie(request: Request, *, session=None):
     # PAT paths reject at their own surfaces; OAuth provisioning rejects at
     # resolve time.
     error = await run_file_io(validate_resolved_session_user, user, payload)
+    if error is AuthErrorCode.TOKEN_INVALID and await ended_by_a_link(user, payload, session=session):
+        raise HTTPException(status_code=401, detail=AuthErrorResponse(code=AuthErrorCode.NEW_LINK, message=NEW_LINK_MESSAGE).model_dump())
     if error is not None:
         raise HTTPException(
             status_code=401,
@@ -1737,6 +1739,33 @@ async def resolve_session_cookie(request: Request, *, session=None):
     await run_file_io(require_live_account, user, completing_setup=get_request_route_path(request).rstrip("/") in SETUP_ROUTES)
 
     return user
+
+
+async def ended_by_a_link(user, payload, *, session=None) -> bool:
+    """Whether a refused session is older than a link with which its person can choose a password now.
+
+    ``payload`` is of a signed cookie that names ``user``. The session is
+    refused either way: when this can't be found out, it is only not explained.
+    """
+    # With a password there is no open link, so nearly every ended session is spared the lookup.
+    if user.token_version <= payload.ver or getattr(user, "password_hash", None) is not None:
+        return False
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.gateway.auth import password_links
+    from app.gateway.auth.mode import sign_on_only
+
+    users = get_user_repo()
+    if users is None or await run_file_io(sign_on_only):
+        return False
+    try:
+        if session is not None:
+            return await password_links.ended_session(session, payload.sub, payload.ver)
+        async with users._sf() as own:
+            return await password_links.ended_session(own, payload.sub, payload.ver)
+    except (SQLAlchemyError, OSError) as error:
+        logger.warning("Why a session ended could not be looked up (%s)", type(error).__name__)
+        return False
 
 
 def validate_resolved_session_user(user, payload) -> AuthErrorCode | None:

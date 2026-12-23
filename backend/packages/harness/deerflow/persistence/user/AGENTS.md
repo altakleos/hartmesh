@@ -141,12 +141,16 @@ transaction with a fixed number of queries; a rule over many accounts reads
 `app/gateway/auth/password_links.py` writes it. An open link means its account has
 no password hash and no pending set-up. Only the key's hash is stored, and emptied
 when the link is used or ended. One conditional write on `users`, under the lock,
-decides whether a key still opens; put anything new that ends a link in `_works`.
+decides whether a key still opens; put anything new that ends a link in
+`_can_be_used`, which also decides whether an ended session is told `new_link`.
+`notice_due` is news for the person: a password sign-in sets it for used links nobody
+was told of, but not the first one; using a link sets it on every other recent one.
 Never log a key, and never hash a password while the lock is held. Turning an
-account off and any password set without the link end it for good. The page
-"People" and `accounts new-link` make them. For an administrator's account the page
-asks for the caller's own password: whether, and that it is still the same, is
-decided under the lock.
+account off and any password set without the link end it for good. `reset_admin` adds
+a row `reset` without a key; `/setup` uses it up, and turning the account off leaves
+it, as it leaves the one-time password. The page "People" and `accounts new-link`
+make the links. For an administrator's account the page asks for the caller's own
+password: whether, and that it is still the same, is decided under the lock.
 
 A new access token outlives its session, so creating one holds the `users` row
 (`hold_account`) and resolves the session again before it stores anything.

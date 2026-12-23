@@ -91,10 +91,14 @@ def test_the_database_itself_keeps_a_second_open_link_and_a_second_equal_hash_ou
     assert {row[0] for row in before.run(lambda connection: connection.execute(sa.select(PasswordLinkRow.id)).all())} == {"over", "over-too", "open", "of-somebody-else"}
 
 
-def test_going_back_restores_everything_while_there_was_no_link(before):
+@pytest.mark.parametrize("reset", [False, True], ids=["nothing", "the operator's reset"])
+def test_going_back_restores_everything_while_there_was_no_link(before, reset):
+    """After a reset the person has a one-time password, which the release before knows too."""
     _person(before)
     earlier = before.contents()
     before.upgrade(REVISION)
+    if reset:
+        _link(before, "reset", kind="reset", key_hash=None)
     before.downgrade(PREVIOUS)
     assert before.contents() == earlier
 

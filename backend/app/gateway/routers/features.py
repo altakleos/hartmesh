@@ -23,6 +23,7 @@ from app.gateway.conversation_access import conversation_references_enabled
 from app.gateway.customer_administration import request_customer_administration_policy, resolve_customer_management_actor
 from app.gateway.deps import get_config, get_current_user_from_request
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
+from app.gateway.routers import password_links
 from app.gateway.routers.thread_activity import thread_activity_available
 from app.gateway.routers.voice_input import composer_voice_allowed
 from app.gateway.run_models import MAX_CONVERSATION_REFERENCES
@@ -309,12 +310,17 @@ class _DescribedOnceOpen:
         return handler(schema)
 
 
+class PasswordLinksFeature(BaseModel):
+    news: bool
+
+
 class FeaturesResponse(BaseModel):
     """Frontend-facing feature availability flags."""
 
     channel_pictures: dict[str, str] = Field(default_factory=dict)
     ai_models_attention: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     people: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    password_links: PasswordLinksFeature | None = Field(default=None, exclude_if=lambda value: value is None)
     customer_administration: CustomerAdministrationFeature = Field(default_factory=CustomerAdministrationFeature)
     connection_sign_in: ConnectionSignInFeature = Field(default_factory=ConnectionSignInFeature)
     file_browser: FileBrowserFeature
@@ -390,10 +396,12 @@ async def list_features(request: Request, response: Response, config: AppConfig 
         people_search = "exact"
     voice = getattr(config, "voice_input", None)
     catalog = getattr(getattr(config, "channel_connections", None), "_catalog", None)
+    news = await password_links.news_for(request)
     return FeaturesResponse(
         ai_models_attention=attention,
         # Its routes answer an administrator's own session only.
         people=True if people_page.PEOPLE_PAGE_READY and own_session else None,
+        password_links=None if news is None else PasswordLinksFeature(news=news),
         channel_pictures=catalog.urls if catalog else {},
         voice_input=VoiceInputFeature(enabled=True, max_audio_bytes=voice.max_audio_bytes, max_duration_seconds=voice.max_duration_seconds) if voice is not None and composer_voice_allowed(request) else VoiceInputFeature(),
         shared_conversations=sharing,

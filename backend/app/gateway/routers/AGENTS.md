@@ -271,7 +271,7 @@ and activity timestamp. `tests/test_threads_router.py` checks metadata/search
 isolation and root title synchronization in full and delta modes.
 
 `people.py` (`/api/v1/people`) is closed by `auth/people_page.py`. Send a
-refusal code only when nothing was changed, never once a commit began; log no
+refusal code only when nothing changed, never once a commit began; log no
 error's text: it can hold a key. It replaces `POST /auth/users`.
 
 Unauthenticated auth routes (`/register`, `/setup-status`, `/providers`,
@@ -279,10 +279,11 @@ Unauthenticated auth routes (`/register`, `/setup-status`, `/providers`,
 `get_app_config()` through `asyncio.to_thread`: each read stats and hashes the
 config files. Coverage: `tests/blocking_io/test_auth_router_config_reads.py`.
 
-`password_links.py`: `POST /api/v1/auth/links/{check,choose}`, public and
-origin-checked, 404 until `PEOPLE_PAGE_READY`. Every dead key gets the same 410
-from the same path and counts against the source under one label. Refusals never
-repeat the body and renew no `csrf_token`; only a new session does.
+`password_links.py`: `POST /api/v1/auth/links/{check,choose}`, public,
+origin-checked, closed like `people.py`. Every dead key gets one 410 from one
+path and counts against the source under one label. Refusals never repeat the
+body or renew `csrf_token`. `my_links`: own session only; `told` dismisses only
+ids sent.
 
 `product.py` exposes public product data at `/api/v1/auth/product-identity`
 with `provider: null`. Legacy `/product` retains `{name}`.

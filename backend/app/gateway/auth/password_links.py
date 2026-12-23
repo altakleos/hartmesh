@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from uuid import uuid4
@@ -27,6 +28,7 @@ from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.personal_access_tokens.sql import revoke_all
 from deerflow.persistence.user.access import DisabledIdentityRow, disabled_at, local_account
+from deerflow.persistence.user.directory import shown_name
 from deerflow.persistence.user.model import UserRow
 from deerflow.persistence.user.password_link import PasswordLinkRow
 
@@ -102,13 +104,13 @@ def _aware(value: datetime) -> datetime:
 
 def _opens(digest: str, now: datetime) -> ColumnElement[bool]:
     """That this hash opens the ``users`` row it is asked about: one condition for looking and for choosing."""
-    return _works(PasswordLinkRow.key_hash == digest, now)
+    return _can_be_used(now, PasswordLinkRow.key_hash == digest)
 
 
-def _works(which: ColumnElement[bool], now: datetime) -> ColumnElement[bool]:
-    """That such a link opens the ``users`` row it is asked about."""
+def _can_be_used(now: datetime, *link: ColumnElement[bool]) -> ColumnElement[bool]:
+    """That the ``users`` row it is asked about has such a link, and that it still works."""
     return and_(
-        exists().where(PasswordLinkRow.account_id == UserRow.id, which, PasswordLinkRow.ends_at > now),
+        exists().where(PasswordLinkRow.account_id == UserRow.id, PasswordLinkRow.ends_at > now, *link),
         UserRow.password_hash.is_(None),
         UserRow.released_at.is_(None),
         # ``local_account``, asked in SQL.
@@ -153,6 +155,7 @@ async def make(session: AsyncSession, account_id: str, *, kind: str, actor: acco
     await session.flush()
     await revoke_all(session, account_id, now=now)
     instead_of_another = await _close(session, account_id, now)
+    await _end_waiting_reset(session, account_id, now)
     key = new_key()
     last_day, ends_at = last_day_and_end(today)
     link = PasswordLinkRow(
@@ -205,7 +208,7 @@ async def standing(session: AsyncSession, *, now: datetime | None = None) -> dic
     order = func.row_number().over(partition_by=link.account_id, order_by=(link.key_hash.is_(None), link.made_at.desc(), link.id)).label("place")
     ranked = select(link.id, order).where(link.account_id.in_(waiting), link.kind != RESET).subquery()
     rows = (await session.scalars(select(link).join(ranked, ranked.c.id == link.id).where(ranked.c.place == 1))).all()
-    working = set(await session.scalars(select(UserRow.id).where(_works(link.key_hash.is_not(None), now))))
+    working = set(await session.scalars(select(UserRow.id).where(_can_be_used(now, link.key_hash.is_not(None)))))
     return {row.account_id: Standing(row, row.account_id in working) for row in rows}
 
 
@@ -237,12 +240,125 @@ async def _use(session: AsyncSession, digest: str, password_hash: str, now: date
         return None
     used = update(PasswordLinkRow).where(PasswordLinkRow.key_hash == digest).values(key_hash=None, used_at=now)
     link_id = await session.scalar(used.returning(PasswordLinkRow.id).execution_options(synchronize_session=False))
-    # If the one who has just chosen is not the person, the person learns of it at their next look, also of what they were told before.
-    recent = update(PasswordLinkRow).where(PasswordLinkRow.account_id == account.id, PasswordLinkRow.id != link_id, PasswordLinkRow.used_at >= now - RECENT)
-    await session.execute(recent.values(notice_due=True).execution_options(synchronize_session=False))
+    await _others_are_news_again(session, account.id, link_id, now)
     account_acts.record(session, account_acts.LINK_USED, actor=account_acts.person(account.id), account_id=account.id, identity=account_acts.local_identity(account.id), at=now)
     await session.flush()
     return Chosen(account_id=account.id, token_version=account.token_version)
+
+
+async def _others_are_news_again(session: AsyncSession, account_id: str, link_id: str, now: datetime) -> None:
+    """If the one who has just chosen is not the person, the person learns of it at their next look, also of what they were told before."""
+    recent = update(PasswordLinkRow).where(PasswordLinkRow.account_id == account_id, PasswordLinkRow.id != link_id, PasswordLinkRow.used_at >= now - RECENT)
+    await session.execute(recent.values(notice_due=True).execution_options(synchronize_session=False))
+
+
+def _waiting_reset(account_id: str) -> ColumnElement[bool]:
+    return and_(PasswordLinkRow.account_id == account_id, PasswordLinkRow.kind == RESET, PasswordLinkRow.used_at.is_(None), PasswordLinkRow.ended_at.is_(None))
+
+
+async def _end_waiting_reset(session: AsyncSession, account_id: str, now: datetime) -> None:
+    await session.execute(update(PasswordLinkRow).where(_waiting_reset(account_id)).values(ended_at=now).execution_options(synchronize_session=False))
+
+
+async def note_reset(session: AsyncSession, account_id: str, *, session_version: int) -> None:
+    """The operator gave the account a one-time password: keep that among its links, for the person to read.
+
+    It has no key and no last day; its two dates only fill their columns.
+    Unlike a link it outlives turning the account off, as its password does.
+    """
+    now = datetime.now(UTC)
+    await _end_waiting_reset(session, account_id, now)
+    maker = account_acts.OPERATOR
+    session.add(PasswordLinkRow(id=str(uuid4()), account_id=account_id, kind=RESET, made_by_kind=maker.kind, made_by_id=maker.id, made_at=now, last_day=now.date(), ends_at=now, session_version=session_version))
+    await session.flush()
+
+
+async def note_set_up(session: AsyncSession, account_id: str) -> None:
+    """The set-up of the account is done: with it, the reset it was waiting for, if there was one."""
+    now = datetime.now(UTC)
+    used = update(PasswordLinkRow).where(_waiting_reset(account_id)).values(used_at=now)
+    link_id = await session.scalar(used.returning(PasswordLinkRow.id).execution_options(synchronize_session=False))
+    if link_id is not None:
+        await _others_are_news_again(session, account_id, link_id, now)
+
+
+async def ended_session(session: AsyncSession, account_id: str, version: int, *, now: datetime | None = None) -> bool:
+    """Whether a link that still works was made after sessions of ``version`` began, and so ended them."""
+    waiting = _can_be_used(now or datetime.now(UTC), PasswordLinkRow.key_hash.is_not(None), PasswordLinkRow.session_version > version)
+    return await session.scalar(select(UserRow.id).where(UserRow.id == account_id, waiting)) is not None
+
+
+@dataclass(frozen=True)
+class OwnLink:
+    """One link as the person it was made for reads of it."""
+
+    id: str
+    kind: str
+    #: ``person`` with a name, ``gone`` for an administrator who was deleted, or ``provider`` for the operator.
+    made_by: dict[str, str | None]
+    made_at: datetime
+    #: ``open``, ``used``, or ``over`` without having been used.
+    state: str
+    used_at: datetime | None
+    notice: bool
+
+
+def _recent(account_id: str, now: datetime) -> ColumnElement[bool]:
+    return and_(PasswordLinkRow.account_id == account_id, func.coalesce(PasswordLinkRow.used_at, PasswordLinkRow.made_at) >= now - RECENT)
+
+
+async def has_news(session: AsyncSession, account_id: str) -> bool:
+    """Whether :func:`of_account` has a link with a notice, in one query."""
+    return bool(await session.scalar(select(exists().where(_recent(account_id, datetime.now(UTC)), PasswordLinkRow.notice_due))))
+
+
+async def of_account(session: AsyncSession, account_id: str, *, now: datetime | None = None) -> list[OwnLink]:
+    """The account's links that were used, or else made, lately; the newest first."""
+    now = now or datetime.now(UTC)
+    rows = (await session.scalars(select(PasswordLinkRow).where(_recent(account_id, now)).order_by(PasswordLinkRow.made_at.desc(), PasswordLinkRow.id))).all()
+    makers = select(UserRow.id, UserRow.display_name, UserRow.email).where(UserRow.id.in_({row.made_by_id for row in rows if row.made_by_id}), UserRow.released_at.is_(None))
+    names = {maker.id: shown_name(maker.display_name, maker.email) or maker.email for maker in await session.execute(makers)}
+
+    def works(row: PasswordLinkRow) -> bool:
+        return row.ended_at is None if row.kind == RESET else row.key_hash is not None and _aware(row.ends_at) > now
+
+    def made_by(row: PasswordLinkRow) -> dict[str, str | None]:
+        if row.made_by_kind == account_acts.OPERATOR.kind:
+            return {"kind": "provider", "name": None}
+        name = names.get(row.made_by_id or "")
+        return {"kind": "person" if name else "gone", "name": name}
+
+    return [
+        OwnLink(
+            id=row.id,
+            kind=row.kind,
+            made_by=made_by(row),
+            made_at=_aware(row.made_at),
+            state="used" if row.used_at else "open" if works(row) else "over",
+            used_at=_aware(row.used_at) if row.used_at else None,
+            notice=row.notice_due,
+        )
+        for row in rows
+    ]
+
+
+async def notice_at_sign_in(session: AsyncSession, account_id: str) -> None:
+    """Somebody signs in with the password: tell them of used links that nobody was told of.
+
+    Not of the first one of the account: that is how they chose this password.
+    An old one stays unseen, because :func:`of_account` leaves it out.
+    """
+    news = update(PasswordLinkRow).where(PasswordLinkRow.account_id == account_id, PasswordLinkRow.kind != FIRST, PasswordLinkRow.used_at.is_not(None), PasswordLinkRow.told_at.is_(None))
+    await session.execute(news.values(notice_due=True).execution_options(synchronize_session=False))
+
+
+async def told(session: AsyncSession, account_id: str, ids: Collection[str]) -> None:
+    """The person has read of these. The rest stays news, and so does what another use made news again."""
+    now = datetime.now(UTC)
+    for row in await session.scalars(select(PasswordLinkRow).where(PasswordLinkRow.account_id == account_id, PasswordLinkRow.notice_due)):
+        if row.id in ids:
+            row.told_at, row.notice_due = now, False
+    await session.flush()
 
 
 async def end(session: AsyncSession, account_id: str, *, actor: account_acts.Actor, now: datetime | None = None, act_id: str | None = None) -> bool:

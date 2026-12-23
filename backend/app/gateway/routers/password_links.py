@@ -2,20 +2,24 @@
 
 Both are public and checked by origin. A key that opens nothing gets one answer,
 whatever the reason, from both. No answer and no log line repeats what was sent.
+
+``my_links`` is for somebody who is signed in, about the links of their own account.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Literal
+from datetime import datetime
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StrictStr, field_validator
 from pydantic_core import PydanticCustomError
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.routing import Match
 
 from app.gateway.auth import create_access_token, password_links, people_page
@@ -24,8 +28,10 @@ from app.gateway.auth.login_throttle import LoginThrottleUnavailable, ThrottlePo
 from app.gateway.auth.mode import sign_on_only, sign_on_required
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from app.gateway.auth.session_cookie_state import SKIP_AUTH_CSRF_COOKIE_STATE_ATTR
+from app.gateway.auth_disabled import AUTH_SOURCE_SESSION
 from app.gateway.deps import get_user_repo, resolve_session_cookie
 from app.gateway.routers import auth
+from deerflow.persistence.user.access import local_account
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +48,7 @@ _REFUSALS = {
     "password_too_short": (422, "The password needs at least 8 characters."),
     "password_too_common": (422, "This password is too common."),
     "not_understood": (422, "The request was not understood."),
+    "not_allowed": (403, "This needs one's own browser session."),
 }
 
 
@@ -192,3 +199,92 @@ async def choose_password(request: Request, response: Response, body: ChoiceRequ
     auth._set_session_cookie(response, create_access_token(chosen.account_id, token_version=chosen.token_version), request, remember_me=body.remember_me)
     setattr(request.state, SKIP_AUTH_CSRF_COOKIE_STATE_ATTR, False)
     return auth.LoginResponse(expires_in=get_auth_config().token_expiry_days * 24 * 3600, needs_setup=False)
+
+
+# -- What a person reads of the links made for their own account ---------------
+
+my_links = APIRouter(prefix="/api/v1/auth/my-links", tags=["auth"], route_class=LinkRoute, include_in_schema=people_page.PEOPLE_PAGE_READY)
+
+
+class MadeBy(BaseModel):
+    kind: Literal["person", "provider", "gone"]
+    name: str | None
+
+
+class OwnLinkResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    kind: Literal["first", "new", "reset"]
+    made_by: MadeBy
+    made_at: datetime
+    state: Literal["open", "used", "over"]
+    used_at: datetime | None
+    notice: bool
+
+
+class OwnLinksResponse(BaseModel):
+    links: list[OwnLinkResponse]
+
+
+class ToldRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ids: list[Annotated[StrictStr, Field(max_length=64)]] = Field(min_length=1, max_length=500)
+
+
+async def _own(request: Request) -> tuple[SQLiteUserRepository, str]:
+    if getattr(request.state, "auth_source", None) != AUTH_SOURCE_SESSION:
+        raise _refused("not_allowed")
+    if await asyncio.to_thread(sign_on_only):
+        raise sign_on_required()
+    users = get_user_repo()
+    if users is None:
+        raise _refused("busy")
+    return users, str(request.state.user.id)
+
+
+def is_open() -> bool:
+    return people_page.PEOPLE_PAGE_READY
+
+
+async def news_for(request: Request) -> bool | None:
+    """Whether the caller is to be told of a link of theirs; None where ``my_links`` is not for them.
+
+    With sign-on only no account of this kind has a session, so that needs no look of its own.
+    """
+    if not is_open() or getattr(request.state, "auth_source", None) != AUTH_SOURCE_SESSION or not local_account(request.state.user):
+        return None
+    if (users := get_user_repo()) is None:
+        return None
+    try:
+        async with users._sf() as session:
+            return await password_links.has_news(session, str(request.state.user.id))
+    except (SQLAlchemyError, OSError) as error:
+        logger.error("Whether there is news of password links could not be read (%s)", type(error).__name__)
+        return False
+
+
+async def _listed(session: AsyncSession, account_id: str) -> OwnLinksResponse:
+    return OwnLinksResponse(links=[OwnLinkResponse.model_validate(link) for link in await password_links.of_account(session, account_id)])
+
+
+@my_links.get("", summary="List The Links Made For Me", response_model=OwnLinksResponse)
+async def list_my_links(request: Request) -> OwnLinksResponse:
+    """The links of the last 90 days, and which of them the person is to be told of."""
+    users, account_id = await _own(request)
+    async with users._sf() as session:
+        return await _listed(session, account_id)
+
+
+@my_links.post("/told", summary="Dismiss Notices About My Links", response_model=OwnLinksResponse)
+async def told_of_my_links(request: Request, body: ToldRequest) -> OwnLinksResponse:
+    """Dismiss exactly these; answers with the list as it is then."""
+    users, account_id = await _own(request)
+    async with users._sf() as session:
+        # A session that a newer link has ended meanwhile could be the very one its person is to be told of.
+        await users.hold_account(session, account_id)
+        await resolve_session_cookie(request, session=session)
+        await password_links.told(session, account_id, frozenset(body.ids))
+        listed = await _listed(session, account_id)
+        await session.commit()
+        return listed

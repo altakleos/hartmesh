@@ -635,6 +635,11 @@ class SQLiteUserRepository(UserRepository):
                 if row is not None:
                     # An open link means that there is no password. Only an operator's reset can meet one.
                     await password_links.end(session, user_id, actor=account_acts.OPERATOR)
+                    # Only a reset asks for a set-up, and only ``/setup`` finishes one.
+                    if needs_setup:
+                        await password_links.note_reset(session, user_id, session_version=row.token_version)
+                    elif needs_setup is False:
+                        await password_links.note_set_up(session, user_id)
                 await session.commit()
             except IntegrityError as exc:
                 await session.rollback()
@@ -850,9 +855,13 @@ class SQLiteUserRepository(UserRepository):
             return await account_rules.leaves_nobody(session, {user_id})
 
     async def record_local_sign_in(self, user_id: str, *, token_version: int) -> bool:
-        """:meth:`stamp_sign_in` in a transaction of its own."""
+        """:meth:`stamp_sign_in` in a transaction of its own, with what the person is to be told of now."""
+        from app.gateway.auth import password_links
+
         async with self._impatient_session() as session:
             recorded = await self.stamp_sign_in(session, user_id, token_version=token_version)
+            if recorded:
+                await password_links.notice_at_sign_in(session, user_id)
             await session.commit()
             return recorded
 

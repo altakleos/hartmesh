@@ -403,8 +403,8 @@ async def test_what_closes_the_account_s_door_ends_the_link_for_good(installatio
         assert await installation.users.enable_identity(*identity, actor=ADMINISTRATOR)
     assert await _find(installation, made.key) is None
     assert await password_links.choose(installation.users, made.key, OWN) is None
-    (link,) = await _links(installation, ana)
-    assert link.key_hash is None and link.ended_at is not None
+    link, *reset = await _links(installation, ana)
+    assert link.key_hash is None and link.ended_at is not None and len(reset) == (how == "password reset")
     who = ("operator", None) if how == "password reset" else ("administrator", "the-administrator")
     assert [act[1:3] for act in await _acts(installation) if act[0] == "link_ended"] == [who]
     assert (await _make(installation, ana)).instead_of_another is False

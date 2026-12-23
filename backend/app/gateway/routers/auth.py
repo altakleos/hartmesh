@@ -1038,7 +1038,11 @@ async def setup_status(request: Request):
             async def _compute_setup_status() -> dict:
                 closed = await get_local_provider().administrator_has_existed()
                 registration_enabled = await asyncio.to_thread(_local_registration_enabled)
-                return {"needs_setup": not closed, "registration_enabled": registration_enabled, "sign_on_only": False}
+                answer = {"needs_setup": not closed, "registration_enabled": registration_enabled, "sign_on_only": False}
+                # That module imports this one.
+                from app.gateway.routers import password_links
+
+                return {**answer, "password_links": True} if password_links.is_open() else answer
 
             task = asyncio.create_task(_compute_setup_status())
             _SETUP_STATUS_INFLIGHT[client_ip] = task

@@ -3,8 +3,8 @@
 `0086_password_links` starts with an empty table. No foreign key: the row goes
 with its account in the transaction that deletes it. The database itself refuses
 the same hash twice and a second open link for an account. Downgrade refuses
-while there is a row: the release before knows no way in for somebody who has no
-password yet.
+while there is a link: the release before knows no way in for somebody who has no
+password yet. An operator's reset gave a one-time password, which it knows.
 """
 
 import sqlalchemy as sa
@@ -60,6 +60,6 @@ def downgrade() -> None:
         return
     if connection.dialect.name == "postgresql":
         connection.exec_driver_sql(f"LOCK TABLE {TABLE} IN ACCESS EXCLUSIVE MODE")
-    if connection.scalar(sa.text(f"SELECT 1 FROM {TABLE} LIMIT 1")):
+    if connection.scalar(sa.text(f"SELECT 1 FROM {TABLE} WHERE kind <> 'reset' LIMIT 1")):
         raise RuntimeError("Cannot downgrade: links to choose a password were made here, and whoever still waits for theirs would have no way in. Stay on this release, or restore the copy made before the upgrade.")
     op.drop_table(TABLE)
