@@ -24,11 +24,12 @@ import { PeoplePage } from "@/components/workspace/settings/people/people-page";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { zhCN } from "@/core/i18n/locales/zh-CN";
-import type { Account, Accounts, Who } from "@/core/people/accounts";
+import type { Account, Accounts, Deleted, Who } from "@/core/people/accounts";
 
 import {
   account,
   accounts,
+  deleted,
   reader,
   turnedOff,
 } from "../../../../../fixtures/accounts";
@@ -82,7 +83,7 @@ afterEach(() => {
   rs.restoreAllMocks();
 });
 
-function show(first: Accounts | Response, zh = false) {
+function show(first: Accounts | Response, zh = false, page?: string) {
   list = () => (first instanceof Response ? first.clone() : first);
   const title = { current: null as HTMLHeadingElement | null };
   return render(
@@ -102,7 +103,7 @@ function show(first: Accounts | Response, zh = false) {
         >
           Title
         </h2>
-        <PeoplePage title={title} focusSection={() => undefined} />
+        <PeoplePage page={page} title={title} focusSection={() => undefined} />
       </QueryClientProvider>
     </I18nContext.Provider>,
   );
@@ -261,7 +262,7 @@ const STATES: [
     {
       row: "Not signed in yet",
       says: ["Not signed in yet.", "Let in again by you, October 5."],
-      acts: ["Done", "Turn off account"],
+      acts: ["Done", "Turn off account", "Delete account"],
     },
   ],
   [
@@ -276,7 +277,7 @@ const STATES: [
         "They keep working for the people they are shared with.",
       ],
       never: ["seats are still in use"],
-      acts: ["Choose", "Turn on again", "Done"],
+      acts: ["Choose", "Turn on again", "Done", "Delete account"],
     },
   ],
   [
@@ -287,7 +288,7 @@ const STATES: [
     {
       row: "Turned off",
       says: ["Turned off by Acme, October 5.", OFF_LINES[1]!],
-      acts: ["Turn on again", "Done"],
+      acts: ["Turn on again", "Done", "Delete account"],
     },
   ],
   [
@@ -296,7 +297,7 @@ const STATES: [
     {
       row: "Turned off",
       says: ["Not signed in yet.", ...OFF_LINES],
-      acts: ["Turn on again", "Done"],
+      acts: ["Turn on again", "Done", "Delete account"],
     },
   ],
   [
@@ -311,7 +312,7 @@ const STATES: [
         "Blake can't sign in any more. You can close this.",
         ...OFF_LINES,
       ],
-      acts: ["Turn on again", "Done"],
+      acts: ["Turn on again", "Done", "Delete account"],
     },
   ],
   [
@@ -326,7 +327,7 @@ const STATES: [
         "Blake can't sign in any more, but something Blake had started did not stop.",
       ],
       never: ["It did not stop. Try again in a few minutes."],
-      acts: ["Try again", "Turn on again", "Done"],
+      acts: ["Try again", "Turn on again", "Done", "Delete account"],
     },
   ],
   [
@@ -337,7 +338,7 @@ const STATES: [
     {
       row: "Turned off · some work may still be running",
       says: ["It did not stop. Try again in a few minutes."],
-      acts: ["Try again", "Turn on again", "Done"],
+      acts: ["Try again", "Turn on again", "Done", "Delete account"],
     },
   ],
   [
@@ -349,7 +350,7 @@ const STATES: [
       row: "Turned off · some work may still be running",
       says: ["Some work may still be running."],
       never: ["Try again in a few minutes"],
-      acts: ["Turn on again", "Done"],
+      acts: ["Turn on again", "Done", "Delete account"],
     },
   ],
   [
@@ -359,7 +360,11 @@ const STATES: [
       may: ["delete"],
       delete_loses: "everything",
     }),
-    { row: "Can't sign in", says: ["Can't sign in."], acts: ["Done"] },
+    {
+      row: "Can't sign in",
+      says: ["Can't sign in."],
+      acts: ["Done", "Delete account"],
+    },
   ],
   [
     "a state from a newer server",
@@ -1022,5 +1027,421 @@ describe("turning off and on", () => {
     await waitFor(() =>
       expect(document.activeElement?.textContent).toBe("Blake Rivers"),
     );
+  });
+});
+
+const COMPANY = { password: false, company: { name: "Example ID" } };
+const refusal = (code: string, status = 409) =>
+  Promise.resolve(Response.json({ detail: { code } }, { status }));
+const lostAnswer = () => Promise.reject(new TypeError("Failed to fetch"));
+const press = (name: string) => {
+  button(name).focus();
+  fireEvent.click(button(name));
+};
+const comeBack = () => act(() => void window.dispatchEvent(new Event("focus")));
+
+describe("deleting an account", () => {
+  const waiting = (changes: Partial<Account> = {}) =>
+    account({
+      group: "waiting",
+      not_signed_in_yet: true,
+      may: ["turn_off", "delete"],
+      delete_loses: "nothing",
+      ...changes,
+    });
+  async function ask(person = turnedOff(), zh = false) {
+    show(accounts([reader(), person], { begin: COMPANY }), zh);
+    await open("Blake Rivers", zh);
+    fireEvent.click(button(zh ? "删除账号" : "Delete account"));
+    return screen.findByRole("dialog", { name: /^Delete the|^删除/ });
+  }
+  const gone = (rows: Deleted[] = []) => {
+    answer = () => {
+      list = () => accounts([reader()], { begin: COMPANY, deleted: rows });
+      return Promise.resolve(
+        Response.json({ act: { act_id: "x", done: true }, person: null }),
+      );
+    };
+  };
+
+  it("says what goes and what stays before the button, and starts on Cancel", async () => {
+    const question = await ask();
+    expect(question.textContent).toBe(
+      "Delete the account of Blake Rivers?" +
+        "This frees the seat and deletes Blake's files, chats, private synths and connections. It can't be undone." +
+        "Shared synths, conversations other people are still in, and files Blake shared with everyone, stay." +
+        "Delete account and filesCancelClose",
+    );
+    expect(within(question).getByText("It can't be undone.").tagName).toBe(
+      "STRONG",
+    );
+    expect(document.activeElement).toBe(button("Cancel"));
+    fireEvent.click(button("Cancel"));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(button("Delete account")),
+    );
+    expect(posts).toEqual([]);
+  });
+
+  it.each([
+    [
+      "company",
+      "Blake has not signed in yet, so nothing is lost. After that, Blake can't sign in.",
+    ],
+    ["password", "Blake never signed in, so nothing is lost."],
+  ] as const)(
+    "says that nothing is lost where nobody signed in: %s",
+    async (sign_in, sentence) => {
+      const question = await ask(waiting({ sign_in }));
+      expect(question.textContent).toBe(
+        `Delete the account of Blake Rivers?${sentence}Delete accountCancelClose`,
+      );
+    },
+  );
+
+  it("asks in Chinese", async () => {
+    expect((await ask(turnedOff(), true)).textContent).toContain(
+      "这会释放席位，并删除 Blake 的文件、对话、私有 Synth 和连接。此操作无法撤销。" +
+        "共享 Synth、仍有其他人参与的对话，以及 Blake 与所有人共享的文件会保留。删除账号和文件",
+    );
+  });
+
+  it("shows the list without the person, says so above it, and opens Deleted", async () => {
+    await ask();
+    gone([deleted()]);
+    press("Delete account and files");
+    const said = await screen.findByText(
+      "The account and files of Blake Rivers are deleted. The seat is free.",
+    );
+    await waitFor(() => expect(document.activeElement).toBe(said));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(posts[0]!.url).toMatch(/people\/blake\.rivers\/delete$/);
+    expect(button("Deleted (1)").getAttribute("aria-expanded")).toBe("true");
+    expect(button("Let Blake Rivers in again")).toBeTruthy();
+    // It holds until something else is done.
+    await open("Iris Vale");
+    expect(screen.queryByText(/are deleted\. The seat/)).toBeNull();
+  });
+
+  it("says less where nothing was lost, and has no group with passwords", async () => {
+    await ask(waiting());
+    gone();
+    press("Delete account");
+    expect(
+      await screen.findByText("The account of Blake Rivers is deleted."),
+    ).toBeTruthy();
+    expect(screen.queryByText(/^Deleted \(/)).toBeNull();
+  });
+
+  it("speaks of a loss, or of none, only where that is known", async () => {
+    await ask();
+    answer = () => refusal("busy", 503);
+    press("Delete account and files");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The account could not be deleted. Nothing was lost. Try again.",
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(button("Delete account and files")),
+    );
+    answer = lostAnswer;
+    press("Delete account and files");
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]!.act_id).not.toBe(posts[0]!.act_id);
+    expect(
+      (await screen.findByText(/^It was not saved/, {}, { timeout: 9000 }))
+        .textContent,
+    ).toBe("It was not saved. Check your connection and try again.");
+    expect(document.body.textContent).not.toContain("Nothing was lost");
+    // Only one of the two can delete.
+    press("Delete account and files");
+    await waitFor(() => expect(posts).toHaveLength(3));
+    expect(posts[2]!.act_id).toBe(posts[1]!.act_id);
+  }, 20_000);
+
+  it("closes a question that has become the wrong one, and keeps the refusal", async () => {
+    await ask(waiting());
+    list = () =>
+      accounts([
+        reader(),
+        waiting({ not_signed_in_yet: false, delete_loses: "everything" }),
+      ]);
+    answer = () => refusal("has_data");
+    press("Delete account");
+    await waitFor(() =>
+      expect(screen.queryByText(/so nothing is lost/)).toBeNull(),
+    );
+    expect(screen.getByRole("alert").textContent).toBe(
+      "The account could not be deleted. Nothing was lost. Try again.",
+    );
+    fireEvent.click(button("Delete account"));
+    expect(
+      await screen.findByRole("button", { name: "Delete account and files" }),
+    ).toBeTruthy();
+  });
+
+  it("reports a deletion that arrived late, and sends nothing for a new account of the same address", async () => {
+    await ask();
+    answer = lostAnswer;
+    press("Delete account and files");
+    await screen.findByText(/^It was not saved/, {}, { timeout: 9000 });
+    list = () =>
+      accounts([reader(), waiting({ id: "new-blake" })], {
+        act: { act_id: posts[0]!.act_id, act: "deleted", done: true, at: null },
+        // The account that is gone keeps its id there.
+        deleted: [deleted({ id: "blake.rivers" })],
+      });
+    comeBack();
+    const said = await screen.findByText(/^The account and files of Blake/);
+    await waitFor(() => expect(document.activeElement).toBe(said));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(posts).toHaveLength(1);
+  }, 15_000);
+
+  it("claims no deletion that somebody else made", async () => {
+    await ask();
+    list = () => accounts([reader()]);
+    comeBack();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.body.textContent).not.toContain("deleted");
+  });
+});
+
+describe("who was deleted", () => {
+  const view = (row: Partial<Deleted> = {}, changes: Partial<Accounts> = {}) =>
+    accounts([reader()], {
+      begin: COMPANY,
+      deleted: [deleted(row)],
+      ...changes,
+    });
+  async function group() {
+    fireEvent.click(await screen.findByRole("button", { name: "Deleted (1)" }));
+  }
+  async function ask(row?: Partial<Deleted>, changes?: Partial<Accounts>) {
+    show(view(row, changes));
+    await group();
+    fireEvent.click(button("Let Blake Rivers in again"));
+    return screen.findByRole("dialog", { name: "Let Blake Rivers in again?" });
+  }
+
+  it("stands folded after the list, and names the day", async () => {
+    show(view());
+    await row("Iris Vale");
+    expect(screen.queryByText("Blake Rivers")).toBeNull();
+    await group();
+    expect((await row("Blake Rivers")).textContent).toContain(
+      "Deleted December 15",
+    );
+    expect(button("Deleted (1)").getAttribute("aria-expanded")).toBe("true");
+  });
+  it("is absent without anybody in it", async () => {
+    show(accounts([reader()], { begin: COMPANY }));
+    await row("Iris Vale");
+    expect(document.body.textContent).not.toContain("Deleted");
+  });
+  it("shows the address alone, no wrong day, and no button that can't work", async () => {
+    show(view({ name: null, deleted_at: "soon", may: [] }));
+    await group();
+    const item = await row("blake.rivers@example.com");
+    expect(within(item).queryByRole("button")).toBeNull();
+    expect(item.textContent).not.toContain("Deleted");
+  });
+
+  it("asks, lets in, and says so above the list", async () => {
+    const question = await ask();
+    expect(question.textContent).toContain(
+      "Blake can then sign in with the company account, and starts with an empty account. It takes one seat.",
+    );
+    expect(document.activeElement).toBe(button("Cancel"));
+    const back = account({ id: "new-blake", not_signed_in_yet: true });
+    answer = () => {
+      list = () => accounts([back, reader()], { begin: COMPANY });
+      return Promise.resolve(
+        Response.json({ act: { act_id: "x", done: true }, person: back }),
+      );
+    };
+    press("Let in again");
+    const said = await screen.findByText("Blake Rivers can sign in again.");
+    await waitFor(() => expect(document.activeElement).toBe(said));
+    expect(posts[0]!.url).toMatch(/people\/old-blake\/let-in$/);
+    expect(screen.queryByText("Deleted (1)")).toBeNull();
+    expect((await row("Blake Rivers")).textContent).toContain(
+      "Not signed in yet",
+    );
+  });
+
+  const seats = { in_use: 2, allowed: 2, state: "full" as const };
+  const FULL =
+    "All 2 seats are in use. Ask Acme for more seats, or delete the account of somebody who has left.";
+  it.each([
+    ["no_seat", FULL],
+    [
+      "address_taken",
+      "blake.rivers@example.com belongs to another account now.",
+    ],
+  ] as const)(
+    "only closes where it is known not to work: %s",
+    async (why, sentence) => {
+      const question = await ask(
+        { may: [], why_not: { let_in: why } },
+        { seats },
+      );
+      expect(question.textContent).toBe(
+        `Let Blake Rivers in again?${sentence}CloseClose`,
+      );
+      fireEvent.click(within(question).getAllByRole("button")[0]!);
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          button("Let Blake Rivers in again"),
+        ),
+      );
+    },
+  );
+  it.each([
+    ["no_seat", FULL],
+    [
+      "address_taken",
+      "blake.rivers@example.com belongs to another account now.",
+    ],
+  ])("says it, too, where only the server knew: %s", async (code, sentence) => {
+    await ask(undefined, { seats: { ...seats, state: "free" } });
+    answer = () => refusal(code);
+    press("Let in again");
+    expect(await screen.findByText(sentence)).toBeTruthy();
+    expect(screen.queryByText(/It takes one seat/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement?.closest("[role=dialog]")).toBeTruthy(),
+    );
+  });
+  it("sends a lost one again as the same act", async () => {
+    await ask();
+    answer = lostAnswer;
+    press("Let in again");
+    await screen.findByText(/^It was not saved/, {}, { timeout: 9000 });
+    press("Let in again");
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]!.act_id).toBe(posts[0]!.act_id);
+  }, 15_000);
+});
+
+describe("the message for a new person", () => {
+  const MESSAGE =
+    "HartMesh is our AI assistant for work. Open\n\n" +
+    `${window.location.origin}\n\n` +
+    "and press “Continue with Example ID”. Use your work account, not your private one.";
+  const block = async () => {
+    const found = await screen.findByText(/is our AI assistant|我们工作用的/);
+    return found.textContent;
+  };
+  const touch = (coarse: boolean) =>
+    rs.spyOn(window, "matchMedia").mockImplementation(
+      (query) =>
+        ({
+          matches: coarse && query.includes("coarse"),
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+        }) as unknown as MediaQueryList,
+    );
+  const share = rs.fn<(data: { text: string }) => Promise<void>>();
+  const copied = rs.fn<(text: string) => Promise<void>>();
+  beforeEach(() => {
+    share.mockReset().mockResolvedValue(undefined);
+    copied.mockReset().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "share", {
+      value: share,
+      configurable: true,
+    });
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: copied },
+      configurable: true,
+    });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, "share");
+    Reflect.deleteProperty(navigator, "clipboard");
+  });
+  const page = (begin: Accounts["begin"] = COMPANY, zh = false) =>
+    show(accounts([reader()], { begin }), zh, "message");
+
+  it.each([
+    ["free", COMPANY, true],
+    ["full", COMPANY, false],
+    ["free", { password: true, company: null }, false],
+  ] as const)("is offered with seats %s", async (state, begin, offered) => {
+    show(
+      accounts([reader()], { begin, seats: { in_use: 1, allowed: 5, state } }),
+    );
+    await row("Iris Vale");
+    expect(
+      screen.queryAllByRole("button", { name: "Message for a new person" }),
+    ).toHaveLength(offered ? 1 : 0);
+  });
+  it("copies and shares exactly what stands there", async () => {
+    touch(true);
+    page();
+    expect(await block()).toBe(MESSAGE);
+    expect(
+      screen.getAllByRole("button").map(({ textContent }) => textContent),
+    ).toEqual(["Send…", "Copy message", "Done"]);
+    fireEvent.click(button("Send…"));
+    await waitFor(() => expect(share).toHaveBeenCalledWith({ text: MESSAGE }));
+    fireEvent.click(button("Copy message"));
+    await screen.findByRole("button", { name: "Copied" });
+    expect(copied).toHaveBeenCalledWith(MESSAGE);
+    expect(screen.getByRole("status").textContent).toBe("Copied");
+  });
+  it("offers to send only on a device that is touched and can share", async () => {
+    touch(false);
+    page();
+    await block();
+    expect(screen.queryByRole("button", { name: "Send…" })).toBeNull();
+    cleanup();
+    touch(true);
+    Reflect.deleteProperty(navigator, "share");
+    page();
+    await block();
+    expect(screen.queryByRole("button", { name: "Send…" })).toBeNull();
+  });
+  it("takes a closed sheet for no error, and another failure for a way that is shut", async () => {
+    touch(true);
+    page();
+    await block();
+    share.mockRejectedValueOnce(new DOMException("closed", "AbortError"));
+    fireEvent.click(button("Send…"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(button("Send…")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    share.mockRejectedValueOnce(new DOMException("no", "NotAllowedError"));
+    fireEvent.click(button("Send…"));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Send…" })).toBeNull(),
+    );
+    expect(document.activeElement).toBe(button("Copy message"));
+  });
+  it("says when it could not be copied", async () => {
+    copied.mockRejectedValue(new Error("denied"));
+    page();
+    await block();
+    fireEvent.click(button("Copy message"));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      enUS.clipboard.failedToCopyToClipboard,
+    );
+  });
+  it("names the button of the sign-in page in the reader's language, or none", async () => {
+    page({ password: false, company: { name: null } });
+    expect(await block()).toBe(
+      `HartMesh is our AI assistant for work. Open\n\n${window.location.origin}\n\nand sign in with your company account. Use your work account, not your private one.`,
+    );
+    cleanup();
+    page(COMPANY, true);
+    expect(await block()).toBe(
+      `HartMesh 是我们工作用的 AI 助手。请打开\n\n${window.location.origin}\n\n然后点击“使用 Example ID 继续”。请使用你的工作账号，不要使用私人账号。`,
+    );
+  });
+  it("shows no message at its address where it is not offered", async () => {
+    page({ password: true, company: null });
+    await waitFor(() => expect(reads).toBe(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(document.body.textContent).not.toContain("AI assistant");
   });
 });

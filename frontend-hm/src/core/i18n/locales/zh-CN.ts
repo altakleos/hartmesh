@@ -2824,6 +2824,7 @@ export function createZhCN(product: string): Translations {
         about: "关于",
         people: "人员和席位",
         peopleList: "人员",
+        peopleMessage: "发给新同事的消息",
       },
       navigation: {
         sectionsLabel: "设置分类",

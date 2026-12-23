@@ -320,7 +320,9 @@ export function SettingsDialog({
   ) : null;
   const attention = useAIModelsAttention();
   const innerTitle = peoplePage
-    ? t.settings.account.addPersonTitle
+    ? peoplePage === "message"
+      ? labels.peopleMessage
+      : t.settings.account.addPersonTitle
     : list
       ? t.connections[list === "address" ? "byAddress" : list].heading
       : sub
@@ -598,7 +600,8 @@ export function SettingsDialog({
               tabIndex={active === "about" ? 0 : undefined}
               className={cn(
                 "min-h-0 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain p-4 [overflow-wrap:anywhere] md:px-6",
-                (step > 1 ||
+                (peoplePage === "message" ||
+                  step > 1 ||
                   aiLayer === "models" ||
                   aiLayer === "replace" ||
                   aiLayer === "searchReplace" ||

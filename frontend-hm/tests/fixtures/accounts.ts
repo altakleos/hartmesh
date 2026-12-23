@@ -1,4 +1,4 @@
-import type { Account, Accounts } from "@/core/people/accounts";
+import type { Account, Accounts, Deleted } from "@/core/people/accounts";
 
 /** Somebody who is on and signs in with a password. */
 export function account(changes: Partial<Account> = {}): Account {
@@ -51,6 +51,19 @@ export const turnedOff = (changes: Partial<Account> = {}) =>
     },
     ...changes,
   });
+
+/** Somebody whose company account is shut out since the deletion. */
+export function deleted(changes: Partial<Deleted> = {}): Deleted {
+  return {
+    id: "old-blake",
+    name: "Blake Rivers",
+    email: "blake.rivers@example.com",
+    deleted_at: "2026-12-15T10:00:00Z",
+    may: ["let_in"],
+    why_not: {},
+    ...changes,
+  };
+}
 
 export function accounts(
   people: Account[],

@@ -3076,6 +3076,7 @@ export function createEnUS(product: string): Translations {
         about: "About",
         people: "People and seats",
         peopleList: "People",
+        peopleMessage: "Message for a new person",
       },
       navigation: {
         sectionsLabel: "Sections of Settings",

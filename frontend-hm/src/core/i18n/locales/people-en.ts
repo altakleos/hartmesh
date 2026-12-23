@@ -100,9 +100,60 @@ export const peopleEn = {
     confirm: "Turn off",
   },
   on: "Turn on again",
+  delete: {
+    button: "Delete account",
+    title: (full: string) => `Delete the account of ${full}?`,
+    goes: (name: string) =>
+      `This frees the seat and deletes ${name}'s files, chats, private synths and connections. `,
+    forGood: "It can't be undone.",
+    stays: (name: string) =>
+      `Shared synths, conversations other people are still in, and files ${name} shared with everyone, stay.`,
+    confirm: "Delete account and files",
+    unused: (name: string) => `${name} never signed in, so nothing is lost.`,
+    unusedCompany: (name: string) =>
+      `${name} has not signed in yet, so nothing is lost. After that, ${name} can't sign in.`,
+    done: (full: string) =>
+      `The account and files of ${full} are deleted. The seat is free.`,
+    doneUnused: (full: string) => `The account of ${full} is deleted.`,
+  },
+  deleted: {
+    group: (n: number) => `Deleted (${n})`,
+    on: (date: string) => `Deleted ${date}`,
+  },
+  letIn: {
+    button: "Let in again",
+    spoken: (full: string) => `Let ${full} in again`,
+    title: (full: string) => `Let ${full} in again?`,
+    explains: (name: string) =>
+      `${name} can then sign in with the company account, and starts with an empty account. It takes one seat.`,
+    done: (full: string) => `${full} can sign in again.`,
+    taken: (address: string) => `${address} belongs to another account now.`,
+  },
+  close: "Close",
+  message: {
+    explains: (product: string) =>
+      `Send this to a new person yourself, for example in a chat. ${product} sends no email.`,
+    /** Without the button's name there is more than one way in, or none known. */
+    text: (product: string, address: string, button: string | null) =>
+      `${product} is our AI assistant for work. Open\n\n${address}\n\nand ${
+        button ? `press “${button}”` : "sign in with your company account"
+      }. Use your work account, not your private one.`,
+    send: "Send…",
+    copy: "Copy message",
+    copied: "Copied",
+  },
+  returned: {
+    title: "Your account is on again.",
+    schedules: (n: number) => `${n} schedule${s(n)}`,
+    connections: (n: number) => `${n} connection${s(n)}`,
+    work: (things: string[]) => `These work again: ${things.join(", ")}.`,
+    ok: "OK",
+  },
   refused: {
     off: "The account could not be turned off. Try again.",
     on: "The account could not be turned on. Try again.",
+    delete: "The account could not be deleted. Nothing was lost. Try again.",
+    letIn: (full: string) => `${full} could not be let in again. Try again.`,
     unsaved: "It was not saved. Check your connection and try again.",
     lastAdministrator: (full: string) =>
       `${full} is the only administrator, so this account can't be turned off.`,

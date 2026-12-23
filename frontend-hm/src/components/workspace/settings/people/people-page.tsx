@@ -18,12 +18,14 @@ import { ProviderSupportLink } from "@/components/workspace/instances/execution-
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useSeats } from "@/core/features";
 import { useAccounts } from "@/core/people/account-hooks";
-import { type Accounts, inOrder } from "@/core/people/accounts";
+import { type Accounts, fullName, inOrder } from "@/core/people/accounts";
 
 import { AddPersonSection } from "../add-person-section";
-import { openChatApp } from "../settings-dialog-store";
+import { backFromChatApp, openChatApp } from "../settings-dialog-store";
 
 import { TIGHT, usePeopleCopy } from "./copy";
+import { DeletedPeople } from "./deleted-people";
+import { MessagePage } from "./message-page";
 import { PersonDetails } from "./person-details";
 import { PersonRow } from "./person-row";
 
@@ -31,11 +33,15 @@ import { PersonRow } from "./person-row";
 const MANY = 20;
 
 type PageProps = {
-  /** "add" while Settings shows the form for a new person instead. */
+  /** "add" or "message" while Settings shows that page instead. */
   page?: string;
   title: RefObject<HTMLHeadingElement | null>;
   focusSection: (section: "account") => void;
 };
+
+/** Whether the message for a new person leads anywhere now. */
+const offersMessage = ({ begin, seats }: Accounts) =>
+  begin.company !== null && (!seats || seats.state === "free");
 
 /** The People section of Settings, one row for each account. */
 export function PeoplePage(props: PageProps) {
@@ -47,24 +53,33 @@ export function PeoplePage(props: PageProps) {
 function Page({ page, title, focusSection }: PageProps) {
   const accounts = useAccounts();
   const { data, barred } = accounts;
-  const addButton = useRef<HTMLButtonElement>(null);
+  const pageButtons = useRef<Record<string, HTMLButtonElement | null>>({});
   const shown = useRef(page);
   useEffect(() => {
     if (shown.current && !page)
-      (addButton.current ?? title.current)?.focus({ preventScroll: true });
+      (pageButtons.current[shown.current] ?? title.current)?.focus({
+        preventScroll: true,
+      });
     shown.current = page;
   }, [page, title]);
-  if (page) return <AddPersonSection titled />;
-  if (barred) return null;
+  // Its address can be opened where nobody gets in that way.
+  const astray = page === "message" && !!data && !offersMessage(data);
+  useEffect(() => {
+    if (astray) backFromChatApp();
+  }, [astray]);
+  if (page === "add") return <AddPersonSection titled />;
+  if (barred || astray) return null;
+  if (page && data?.begin.company)
+    return <MessagePage signIn={data.begin.company.name} />;
   return (
     <div className="space-y-4 text-sm">
       <Reading accounts={accounts} title={title} />
-      {data && (
+      {data && !page && (
         <List
           data={data}
           acts={accounts}
           title={title}
-          addButton={addButton}
+          pageButtons={pageButtons}
           focusSection={focusSection}
         />
       )}
@@ -117,14 +132,17 @@ function Reading({
   );
 }
 
+type PageButtons = RefObject<Record<string, HTMLButtonElement | null>>;
+
 /** How many there are, and how somebody new gets an account. */
 function Top({
-  data: { seats, begin, people },
-  addButton,
+  data,
+  pageButtons,
 }: {
   data: Accounts;
-  addButton: RefObject<HTMLButtonElement | null>;
+  pageButtons: PageButtons;
 }) {
+  const { seats, begin, people } = data;
   const { copy, t, provider, providerName, supportURL } = usePeopleCopy();
   if (seats && seats.state !== "free")
     return (
@@ -154,7 +172,9 @@ function Top({
         </p>
         {begin.password && (
           <Button
-            ref={addButton}
+            ref={(element) => {
+              pageButtons.current.add = element;
+            }}
             className="h-auto max-w-full whitespace-normal"
             onClick={() => openChatApp("add", "people")}
           >
@@ -163,6 +183,18 @@ function Top({
         )}
       </div>
       {begin.company && <p>{copy.company}</p>}
+      {offersMessage(data) && (
+        <Button
+          ref={(element) => {
+            pageButtons.current.message = element;
+          }}
+          variant="outline"
+          className="h-auto max-w-full whitespace-normal"
+          onClick={() => openChatApp("message", "people")}
+        >
+          {t.settings.sections.peopleMessage}
+        </Button>
+      )}
     </div>
   );
 }
@@ -171,12 +203,12 @@ function List({
   data,
   acts,
   title,
-  addButton,
+  pageButtons,
   focusSection,
 }: {
   data: Accounts;
   acts: ReturnType<typeof useAccounts>;
-  addButton: RefObject<HTMLButtonElement | null>;
+  pageButtons: PageButtons;
 } & Omit<PageProps, "page">) {
   const { copy, locale } = usePeopleCopy();
   const fieldId = useId();
@@ -185,9 +217,12 @@ function List({
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   // The row of whoever was looked at can be gone when the window closes.
   const lookedAt = useRef<string>("");
+  const said = useRef<HTMLParagraphElement>(null);
   const [opener] = useState(() => ({
     get current(): HTMLElement | null {
-      return buttons.current.get(lookedAt.current) ?? title.current;
+      return (
+        said.current ?? buttons.current.get(lookedAt.current) ?? title.current
+      );
     },
   }));
   const { people } = data;
@@ -202,6 +237,13 @@ function List({
   const person = people.find(({ id }) => id === openId);
   if (openId && !person) setOpenId(null);
 
+  const { told } = acts;
+  useEffect(() => {
+    if (!told) return;
+    said.current?.scrollIntoView?.({ block: "nearest" });
+    said.current?.focus({ preventScroll: true });
+  }, [told]);
+
   // The row in Settings counts by another answer, which can be older.
   const counted = useSeats()?.inUse;
   const client = useQueryClient();
@@ -214,7 +256,21 @@ function List({
 
   return (
     <>
-      <Top data={data} addButton={addButton} />
+      {told && (
+        <p
+          ref={said}
+          role="status"
+          tabIndex={-1}
+          className="scroll-mt-4 font-medium focus:outline-none"
+        >
+          {(told.act === "let_in"
+            ? copy.letIn.done
+            : told.unused
+              ? copy.delete.doneUnused
+              : copy.delete.done)(fullName(told.person))}
+        </p>
+      )}
+      <Top data={data} pageButtons={pageButtons} />
       {many && (
         <div className="grid gap-2">
           <label htmlFor={fieldId} className="font-medium">
@@ -253,6 +309,14 @@ function List({
       )}
       {people.length === 1 && people[0]!.you && (
         <p className="text-muted-foreground">{copy.alone}</p>
+      )}
+      {data.deleted.length > 0 && (
+        <DeletedPeople
+          accounts={data}
+          acts={acts}
+          unfold={told?.act === "delete" ? told : null}
+          fallback={opener}
+        />
       )}
       {person && (
         <PersonDetails
