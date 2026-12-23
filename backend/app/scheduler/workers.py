@@ -60,7 +60,9 @@ class Worker(Protocol):
     async def recover(self, *, now: datetime, starting: bool = False) -> None:
         """Settle times whose work was lost: on every poll, and once before the first (``starting``).
 
-        An error while starting keeps the scheduler from starting.
+        An error while starting keeps the scheduler from starting. Each recovery
+        of the repositories, the retries too, looks at the kinds of ``RunWorker``
+        unless it is given ``kinds``: any other worker passes its own.
         """
 
 

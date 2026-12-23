@@ -24,6 +24,7 @@ from deerflow.persistence.scheduled_task_runs.finalization import LIFECYCLE_EVEN
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_task_runs.notices import WebNoticeObserver
 from deerflow.persistence.scheduled_task_runs.sql import run_number_expression
+from deerflow.persistence.scheduled_tasks.model import SYNTH_CONTEXT_MODE
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.im_notifications import ImNotificationPreferencesRepository
 from deerflow.persistence.user.model import UserPreferenceRow
@@ -282,8 +283,10 @@ class ScheduledTaskService:
 
         Lookups never raise for bad data (see ``_record_chat_events``); only
         database errors propagate, because swallowing them would break the
-        same-transaction guarantee.
+        same-transaction guarantee. A synth's task sends none of these.
         """
+        if getattr(task, "context_mode", None) == SYNTH_CONTEXT_MODE:
+            return
         if occurrence is not None and occurrence.trigger == "manual":
             events = tuple(event for event in events if event not in RUN_EVENT_BY_STATUS.values())
         lifecycle = tuple(event for event in events if event in LIFECYCLE_EVENTS)

@@ -69,6 +69,26 @@ def _is_fixed_time_cron(cron_expr: str) -> bool:
     return False
 
 
+def synth_schedule_allowed(schedule_type: str, schedule_spec: object) -> bool:
+    """Whether a synth may have this schedule: once, or at most once on a local day.
+
+    A cron expression names one minute and one hour as plain numbers, and
+    then weekdays or a date in the month, not both. The numbers have to be plain:
+    ``next_run_at`` drops the repeated hour of autumn for those alone.
+    """
+    if schedule_type == "once":
+        return True
+    if schedule_type != "cron" or not isinstance(schedule_spec, dict):
+        return False
+    try:
+        expression = normalize_cron_expression(str(schedule_spec.get("cron", "")))
+        _fields, nth_weekday = croniter.expand(expression)
+    except (ValueError, KeyError):
+        return False
+    minute, hour, day, month, weekday = expression.split()
+    return minute.isdecimal() and hour.isdecimal() and month == "*" and not nth_weekday and (day == "*" or (day.isdecimal() and weekday == "*"))
+
+
 def _is_ambiguous_datetime(dt: datetime) -> bool:
     """Return whether a local datetime is ambiguous (e.g. during a DST fall-back)."""
     return dt.replace(fold=0).utcoffset() != dt.replace(fold=1).utcoffset()

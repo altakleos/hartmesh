@@ -1,5 +1,7 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
+`0088_tasks_of_synths`: 3 tables. Rows or synths' tasks block downgrade.
+
 `0086_password_links` (not resets), `0083_held_while_off`: a row blocks downgrade.
 
 `0085_account_work`: a row or an unchanged act blocks downgrade.

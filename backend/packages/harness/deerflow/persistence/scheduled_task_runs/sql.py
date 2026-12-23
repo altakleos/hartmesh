@@ -14,6 +14,7 @@ from sqlalchemy.orm import aliased
 
 from deerflow.persistence.run import RunRepository
 from deerflow.persistence.run.model import RunRow
+from deerflow.persistence.scheduled_task_details.model import ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.finalization import FinalizationObserver, end_condition_reached, finalize_occurrence, finish_task_at_end_condition, is_host_pause_marker
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_task_runs.notices import WebNoticeObserver, observe_web_notice, record_scheduled_run_failure
@@ -22,10 +23,13 @@ from deerflow.persistence.scheduled_task_runs.retirement import EXECUTION_RETIRE
 from deerflow.persistence.scheduled_tasks.model import (
     ACTIVE_RUN_STATUSES,
     RUN_CONTEXT_MODES,
+    SYNTH_CONTEXT_MODE,
     TERMINAL_RUN_STATUSES,
     ScheduledTaskRow,
     ScheduledTaskRunStatus,
     occurrence_is_of,
+    shown_to,
+    task_shown_to,
 )
 from deerflow.persistence.user.access import AccountIsOff, account_stays_on
 from deerflow.runtime.events.terminal import RecoveryTerminalPublisher, RecoveryTerminalTarget
@@ -200,8 +204,9 @@ class ScheduledTaskRunRepository:
         # generation observed at the scan. Nothing later in a single-instance
         # poll revisits a ``running`` occurrence whose durable run is missing,
         # so the service retries these exact identities while the generation
-        # still matches.
-        self._startup_recovery_pending: list[tuple[str, str, int]] = []
+        # still matches. By the kinds the sweep looked at, so that one worker's
+        # sweep does not drop what another has left.
+        self._startup_recovery_pending: dict[frozenset[str], list[tuple[str, str, int]]] = {}
 
     def set_finalization_observer(self, callback: FinalizationObserver | None) -> None:
         self._finalization_observer = callback
@@ -384,12 +389,20 @@ class ScheduledTaskRunRepository:
                     .returning(ScheduledTaskRow.last_occurrence_seq)
                 )
             session.add(row)
+            piece = None
+            if task is not None and task.context_mode == SYNTH_CONTEXT_MODE:
+                manual = trigger == "manual"
+                due_at = scheduled_for if manual or task.next_run_at is None else task.next_run_at
+                piece = ScheduledTaskPieceRow(occurrence_id=run_record_id, task_id=task_id, repeats=task.schedule_type != "once", due_at=due_at, pressed_by=task.user_id if manual else None)
             if coordinate_with_task and task is not None and release_task_lease_status is not None:
                 task.status = release_task_lease_status
                 task.lease_owner = None
                 task.lease_expires_at = None
                 task.updated_at = datetime.now(UTC)
             try:
+                if piece is not None:
+                    await session.flush()
+                    session.add(piece)
                 await session.commit()
             except IntegrityError:
                 await session.rollback()
@@ -406,7 +419,7 @@ class ScheduledTaskRunRepository:
         async with self._sf() as session:
             task = await self._lock_task(session, task_id)
             row = await session.get(ScheduledTaskRunRow, task_run_id, with_for_update=True)
-            if task is None or task.user_id != user_id or row is None or row.task_id != task_id or row.status not in {"launching", "running"} or row.run_id not in (None, run_id):
+            if task is None or task.user_id != user_id or not shown_to(RUN_CONTEXT_MODES, task.context_mode) or row is None or row.task_id != task_id or row.status not in {"launching", "running"} or row.run_id not in (None, run_id):
                 return False
             durable = await session.get(RunRow, run_id)
             metadata = durable.metadata_json if durable is not None else {}
@@ -504,7 +517,12 @@ class ScheduledTaskRunRepository:
 
     async def task_ids_for_thread(self, thread_id: str, *, user_id: str) -> list[str]:
         """Ids of the owner's tasks that ran an occurrence in this conversation."""
-        stmt = select(ScheduledTaskRunRow.task_id).join(ScheduledTaskRow, ScheduledTaskRow.id == ScheduledTaskRunRow.task_id).where(ScheduledTaskRunRow.thread_id == thread_id, ScheduledTaskRow.user_id == user_id).distinct()
+        stmt = (
+            select(ScheduledTaskRunRow.task_id)
+            .join(ScheduledTaskRow, ScheduledTaskRow.id == ScheduledTaskRunRow.task_id)
+            .where(ScheduledTaskRunRow.thread_id == thread_id, ScheduledTaskRow.user_id == user_id, task_shown_to(RUN_CONTEXT_MODES))
+            .distinct()
+        )
         async with self._sf() as session:
             return sorted((await session.execute(stmt)).scalars())
 
@@ -563,6 +581,7 @@ class ScheduledTaskRunRepository:
         per_user_max_concurrent_runs: int = 0,
         created_after: datetime | None = None,
         kinds: Collection[str] = RUN_CONTEXT_MODES,
+        leave_out: Collection[str] = (),
     ) -> list[dict[str, Any]]:
         """The next bounded drain batch, fair to task owners (see ``_fair_queue_statement``)."""
         stmt = self._fair_queue_statement(
@@ -570,6 +589,7 @@ class ScheduledTaskRunRepository:
             per_user_max_concurrent_runs=per_user_max_concurrent_runs,
             created_after=created_after,
             kinds=kinds,
+            leave_out=leave_out,
         )
         async with self._sf() as session:
             result = await session.execute(stmt)
@@ -582,10 +602,12 @@ class ScheduledTaskRunRepository:
         per_user_max_concurrent_runs: int = 0,
         created_after: datetime | None = None,
         kinds: Collection[str] = RUN_CONTEXT_MODES,
+        leave_out: Collection[str] = (),
     ):
         """SELECT for the next bounded drain batch, fair to task owners.
 
-        Rows of other ``kinds`` are left out before ranking and the limit, so
+        Rows of other ``kinds``, and the occurrences ``leave_out`` names because
+        they could not start now, are left out before ranking and the limit, so
         they take no place in the batch; what they execute still counts.
         Only same-thread FIFO heads are eligible. Any running or launching
         occurrence on the thread blocks all waiting rows. Queued rows
@@ -623,6 +645,8 @@ class ScheduledTaskRunRepository:
         eligible_conditions = [candidate.status == "queued", occurrence_is_of(candidate, kinds), ~older_same_thread]
         if created_after is not None:
             eligible_conditions.append(candidate.created_at > created_after)
+        if leave_out:
+            eligible_conditions.append(candidate.id.not_in(leave_out))
         eligible = (
             select(
                 candidate.id.label("id"),
@@ -1219,10 +1243,10 @@ class ScheduledTaskRunRepository:
         async with self._sf() as session:
             row_keys = list((await session.execute(stmt)).all())
         recovered, failed = await self._recover_stale_occurrences(row_keys, error=error, now=now, phase="at startup")
-        self._startup_recovery_pending = failed
+        self._startup_recovery_pending[frozenset(kinds)] = failed
         return recovered
 
-    async def retry_pending_startup_recovery(self, *, error: str, now: datetime) -> int:
+    async def retry_pending_startup_recovery(self, *, error: str, now: datetime, kinds: Collection[str] = RUN_CONTEXT_MODES) -> int:
         """Retry the startup occurrences whose repair failed, one poll at a time.
 
         Only identities that failed at startup are revisited, and each carries
@@ -1231,11 +1255,11 @@ class ScheduledTaskRunRepository:
         reclaim that started the occurrence again is never mistaken for the
         dead attempt and cannot release its slot or interrupt its live run.
         """
-        pending = list(self._startup_recovery_pending)
+        pending = self._startup_recovery_pending.get(frozenset(kinds))
         if not pending:
             return 0
         recovered, failed = await self._recover_stale_occurrences(pending, error=error, now=now, phase="on startup retry")
-        self._startup_recovery_pending = failed
+        self._startup_recovery_pending[frozenset(kinds)] = failed
         return recovered
 
     async def _recover_stale_occurrences(self, row_keys: list[tuple[str, str, int]], *, error: str, now: datetime, phase: str) -> tuple[int, list[tuple[str, str, int]]]:
