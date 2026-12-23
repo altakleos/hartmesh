@@ -20,6 +20,8 @@ from deerflow.persistence.channel_leases.sql import db_now
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
 
 _REFRESH_LEASE_SECONDS = 15
+# How long the outcome of a sign-in is told to the person who comes back.
+_OUTCOME_LIFETIME = timedelta(minutes=10)
 
 
 class ServiceConnectionRepository:
@@ -236,6 +238,12 @@ class ServiceConnectionRepository:
         record = update(row).where(row.c.state_hash == state_hash, row.c.user_id == user_id, row.c.outcome.is_(None)).values(outcome=outcome, outcome_detail=detail, outcome_at=now, outcome_account=account)
         return self.session.execute(record).rowcount == 1
 
+    def forget_accounts(self, now: datetime) -> int:
+        """Empty the accounts' names that nobody read while they could be."""
+        row = ServiceSignInRow.__table__
+        forget = update(row).where(row.c.outcome_account.is_not(None), row.c.outcome_at < now - _OUTCOME_LIFETIME).values(outcome_account=None)
+        return self.session.execute(forget).rowcount
+
     def take_outcome(self, user_id: str, now: datetime) -> dict[str, str | None] | None:
         """Mark every unseen outcome seen atomically and return only the newest recent one.
 
@@ -266,7 +274,7 @@ class ServiceConnectionRepository:
         observed = latest.outcome_at
         if observed.tzinfo is None:
             observed = observed.replace(tzinfo=UTC)
-        if observed < now - timedelta(minutes=10):
+        if observed < now - _OUTCOME_LIFETIME:
             return None
         account = {} if latest.outcome_account is None else {"account": latest.outcome_account}
         return {"service_id": latest.service_id, "scope": latest.scope, "outcome": latest.outcome, "detail": latest.outcome_detail, **account}

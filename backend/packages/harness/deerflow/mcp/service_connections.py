@@ -69,6 +69,7 @@ _GUIDANCE = {
     "removed": "This connection was disconnected.",
     "tool-not-offered": "This connection does not offer that action.",
     "unreachable": "The service could not be reached. Check whether the action completed before repeating it.",
+    "sign-in-unreachable": "{service} cannot be reached right now, so the action was not done. It works again by itself: try again in a few minutes. The connection does not need reconnecting; do not tell the person to reconnect it.",
     "not-owner": "This connection belongs to another person.",
     "account-off": "The account this connection belongs to is turned off.",
     "busy": "{service} was not used: the connection was being renewed and the wait ran out, so nothing was sent. Try again in a moment. The connection does not need reconnecting; do not tell the person to reconnect it.",
@@ -518,6 +519,8 @@ async def probe_connection(row_id, *, verification=False):
             problem = "timeout"
         elif exc.reason == "changed":
             pass  # Return the current generation’s state, discarding the stale listing.
+        elif exc.reason == "sign-in-unreachable":
+            problem = exc.reason
         elif exc.reason in ("unreachable", "bad-token-format"):
             problem = "unreachable"
         else:

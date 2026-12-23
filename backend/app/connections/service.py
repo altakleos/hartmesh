@@ -113,6 +113,7 @@ class ConnectionService:
         model_verification=False,
         sign_in_settings=SignInServiceSettings(),
     ):
+        self.started = False  # ``startup`` runs after the migrations.
         self.sign_in_settings = sign_in_settings
         self.tenant_path = tenant_path
         self.catalog = store.catalog
@@ -183,7 +184,7 @@ class ConnectionService:
         if entry.client == "registered":
             return "registered" if row else "registers"
         if not row:
-            return "needed"
+            return "ready" if self.store.app_for_sign_in(entry, row) == "provider" else "needed"
         if snap.client_keys.get(entry.client_key) not in {"current", "previous"}:
             return "unreadable"
         if hosts_changed(row.issued_hosts, client_hosts(entry)):
@@ -711,6 +712,7 @@ class ConnectionService:
             logger.warning("connections: %s", line)
         bound_connections, bound_clients = self.store.bind_legacy_credentials()
         changed = self.store.sweep()
+        self.started = True
         if bound_connections or bound_clients:
             logger.info("connections: bound %s and %s to their services' hosts", _count(bound_connections, "connection"), _count(bound_clients, "client"))
         if changed:

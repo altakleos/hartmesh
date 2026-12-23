@@ -18,6 +18,14 @@ A connection and a pending sign-in remember their app in `client_origin`. Ask
 `catalog.entry(service_id, origin)` for addresses and `store.registration` for
 ID and secret; `connection_clients` holds the company's own apps only. Lock the
 person, then `hold_client`, then the connection.
+`store.app_for_sign_in` decides whose app a new sign-in uses. From the sign-in
+service only `invalid_grant` (`sign_in_service_refuses`) means that signing in
+again helps. Every other fault is `sign-in-unreachable`: no stored state and no
+app is marked, and a wrong ID or secret is an error line for the operator. The
+company's own app keeps its older rules. Tests use `company` from
+`tests/support/provider_app_company.py`, with the sign-in service of
+`tests/support/sign_in_service_stub.py` on loopback; say there what happened,
+not which answer to give.
 
 The public GET callback resolves the session cookie and redirects with a return
 marker. The signed-in person reads the recorded outcome through the private

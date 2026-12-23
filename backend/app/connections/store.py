@@ -72,6 +72,12 @@ class ConnectionStore:
             secret = opened.key if opened else None
         return Registration(row.client_id, secret, tuple(row.issued_hosts) if row.issued_hosts is not None else None, row.redirect_uri, row.source, row.refused_at is not None)
 
+    def app_for_sign_in(self, entry, own: ConnectionClientRow | None) -> str:
+        """Whose app a new sign-in uses: the company's ``own`` if it has one, working or not, else the ``provider``'s if it is offered."""
+        if own is None and self.catalog.with_origin(entry, "provider") is not None and self.registration(None, entry.client_key, "provider") is not None:
+            return "provider"
+        return "own"
+
     @contextmanager
     def transaction(self, *, write: bool = False):
         if self.sessions is None:
@@ -174,6 +180,7 @@ class ConnectionStore:
             return 0
         with self.transaction(write=True) as session:
             session.execute(delete(ServiceSignInRow).where(ServiceSignInRow.expires_at < datetime.now(UTC) - timedelta(days=1)))
+            ServiceConnectionRepository(session).forget_accounts(datetime.now(UTC))
         if self.cipher is None:
             return 0
 

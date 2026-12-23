@@ -15,6 +15,7 @@ from sqlalchemy import delete, select
 from app.connections.authority import hold_person, lock_company_administrator
 from app.connections.store import ConnectionRefusal, unavailable
 from deerflow.mcp.service_catalog import ServiceEntry
+from deerflow.mcp.service_credentials import sign_in_service_refuses
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, destination_allowed, hosts_changed
 from deerflow.mcp.service_http import ServiceTransportError, access_expiry, post_service_json
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
@@ -100,6 +101,12 @@ def _entry(session, service, service_id, scope, user, administrator, *, returnin
     return used
 
 
+def _verifier_variable(hashed, entry, origin):
+    """What the proof key is sealed for. With the provider's app also the address, so that no other one is given the code."""
+    variable = f"service-sign-in:{hashed}:verifier"
+    return variable if origin == "own" else f"{variable}:{entry.token_endpoint}"
+
+
 def _client(service, entry, registration):
     if registration is None:
         raise _setup_needed(entry)
@@ -156,7 +163,9 @@ def _start(service, service_id, scope, user, administrator, return_to, registrat
             session.get(ConnectionClientRow, entry.client_key, populate_existing=True)
         if registration is None and entry.client == "registered" and (row is None or row.redirect_uri != service.return_address or row.refused_at is not None or _registered_connection_moved(session, entry, row, scope, user)):
             return NeedRegistration(entry, row.client_id if row else None)
-        client = _client(service, entry, service.store.registration(session, entry.client_key, "own", for_use=True))
+        origin = service.store.app_for_sign_in(entry, row)
+        entry = service.catalog.with_origin(entry, origin)
+        client = _client(service, entry, service.store.registration(session, entry.client_key, origin, for_use=True))
         state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
         hashed = _hash(state)
         session.execute(delete(ServiceSignInRow).where(ServiceSignInRow.user_id == user, ServiceSignInRow.expires_at < now - timedelta(days=1)))
@@ -169,7 +178,8 @@ def _start(service, service_id, scope, user, administrator, return_to, registrat
                 service_id=service_id,
                 scope=scope,
                 client_id=client.client_id,
-                code_verifier_enc=service.store.cipher.wrap(f"service-sign-in:{hashed}:verifier", verifier),
+                client_origin=origin,
+                code_verifier_enc=service.store.cipher.wrap(_verifier_variable(hashed, entry, origin), verifier),
                 return_to=_return_path(return_to),
                 created_at=now,
                 expires_at=now + timedelta(minutes=15),
@@ -241,9 +251,12 @@ def _consume(service, hashed, user, administrator, params):
         if not repo.consume_sign_in(hashed, user, now):
             return stop("state-invalid")
         detail = _safe_text(params.get("error_description"), redact=(params.get("code"), params.get("state")))
-        if "error" in params:
-            return stop("declined" if params["error"] == "access_denied" else "service-refused", detail)
         entry = service.catalog.entry(row.service_id, row.client_origin)
+        if "error" in params:
+            if params["error"] == "temporarily_unavailable" and row.client_origin != "own":
+                app = repo.provider_app(entry.client_key) if entry else None
+                return stop("sign-in-stopped" if app and app.state != "open" else "sign-in-unreachable")
+            return stop("declined" if params["error"] == "access_denied" else "service-refused", detail)
         if not params.get("code") or (entry and entry.issuer and "iss" in params and params["iss"] != entry.issuer):
             return stop("service-refused", detail)
         try:
@@ -254,7 +267,7 @@ def _consume(service, hashed, user, administrator, params):
             client = _client(service, entry, registered)
         except ConnectionRefusal as exc:
             return stop(exc.reason)
-        verifier = service.store.open(f"service-sign-in:{hashed}:verifier", row.code_verifier_enc)
+        verifier = service.store.open(_verifier_variable(hashed, entry, row.client_origin), row.code_verifier_enc)
         if verifier is None:
             return stop("state-invalid")
         return Exchange(entry, client, verifier.key, location, row.scope, row.client_origin)
@@ -277,10 +290,11 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
             administrator = lock_company_administrator(session, user)
         else:
             hold_person(session, user)
+        repo = ServiceConnectionRepository(session)
+        repo.hold_client(exchange.entry.client_key)
         pending = session.get(ServiceSignInRow, hashed, with_for_update=True)
         if pending is None or pending.user_id != user or pending.outcome is not None:
             return
-        repo = ServiceConnectionRepository(session)
         now = _now()
         if pending.scope == "company" and not administrator:
             repo.record_outcome(hashed, user, outcome="not-administrator", detail=None, now=now)
@@ -335,17 +349,21 @@ async def callback(service, *, user, administrator, parameters):
     if entry.resource:
         form["resource"] = entry.resource
 
+    provided = result.origin != "own"
+    # An administrator reads what the service said. This installation's ID there is for the operator only.
+    private = [parameters["state"], result.verifier, result.client.secret, form["code"], *([result.client.client_id] if provided else [])]
+
     async def exchange():
         try:
             status, body = await post_service(entry, entry.token_endpoint, form=form)
         except ConnectionRefusal as exc:
-            await _write(_finish, service, hashed, user, administrator, result, exc.reason, None, False, None)
+            await _write(_finish, service, hashed, user, administrator, result, "sign-in-unreachable" if provided else exc.reason, None, False, None)
         else:
             valid = 200 <= status < 300 and isinstance(body.get("access_token"), str) and bool(body["access_token"]) and isinstance(body.get("token_type"), str) and body["token_type"].lower() == "bearer"
-            detail = (
-                None if valid else _error_message(body, redact=[parameters["state"], result.verifier, result.client.secret, form["code"], *[v for k in ("access_token", "refresh_token", "id_token") if isinstance(v := body.get(k), str)]])
-            )
-            await _write(_finish, service, hashed, user, administrator, result, "exchange-failed", detail, not valid and body.get("error") == "invalid_client", body if valid else None)
+            outcome, detail = "exchange-failed", None if valid else _error_message(body, redact=[*private, *[v for k in ("access_token", "refresh_token", "id_token") if isinstance(v := body.get(k), str)]])
+            if provided and not valid and not sign_in_service_refuses(status, body):
+                outcome, detail = "sign-in-unreachable", None
+            await _write(_finish, service, hashed, user, administrator, result, outcome, detail, not valid and body.get("error") == "invalid_client", body if valid else None)
 
     await await_drained(exchange())
     return result.path

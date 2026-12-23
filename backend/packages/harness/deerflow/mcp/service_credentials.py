@@ -22,6 +22,7 @@ from deerflow.persistence.service_connections.model import ConnectionClientRow, 
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 from deerflow.persistence.user.access import holds_admin_role
 from deerflow.persistence.user.model import UserRow
+from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger("deerflow.mcp.service_connections")
 
@@ -62,7 +63,12 @@ class Access:
 def _needs(store, db, definition, row, entry, reason=None):
     user = db.get(UserRow, row.owner_user_id) if row.owner_user_id else None
     administrator = holds_admin_role(db, user)
-    client = store.registration(db, entry.client_key, row.client_origin) if entry.client == "provided" and user else None
+    client = None
+    if entry.client == "provided" and user:
+        # Signing in again uses the app in use now, whichever this connection was made with.
+        origin = store.app_for_sign_in(store.catalog.entry(row.service_id, "own"), db.get(ConnectionClientRow, entry.client_key))
+        entry = store.catalog.entry(row.service_id, origin)
+        client = store.registration(db, entry.client_key, origin)
     needs_setup = entry.client == "provided" and (not client or client.refused or client.secret is None or hosts_changed(client.hosts, client_hosts(entry)) or getattr(store, "return_address", client.redirect_uri) != client.redirect_uri)
     return ConnectionNeedsReconnect(definition, reason or row.state_reason, administrator=administrator, setup_needed=needs_setup)
 
@@ -132,6 +138,23 @@ def _reject(store, access, reason, lease=None, *, refused_client=False):
     return bool(changed)
 
 
+def sign_in_service_refuses(status, body):
+    """Whether the provider's sign-in service refuses this person's access or code, so that signing in again helps.
+
+    Every other fault passes by itself or is the operator's, who reads here
+    that a setting is wrong. Nobody's connection changes for it.
+    """
+    error = body.get("error")
+    if error == "invalid_client" or (status == 401 and error != "invalid_grant"):
+        logger.error("connections: the sign-in service does not accept this installation's ID and secret; check HARTMESH_SIGN_IN_SERVICE_ID and HARTMESH_SIGN_IN_SERVICE_SECRET")
+    return status in (400, 401) and error == "invalid_grant"
+
+
+def _not_renewed(access):
+    """No fault of the person's access: the connection stays as it is."""
+    return ServiceConnectionUnavailable("unreachable" if access.client_origin == "own" else "sign-in-unreachable", service=access.entry.name)
+
+
 def _refresh_form(store, access):
     if not destination_allowed(access.issued_hosts, access.entry.token_endpoint):
         raise ServiceConnectionUnavailable("service-moved")
@@ -144,7 +167,7 @@ def _refresh_form(store, access):
             if access.client_origin != "own":
                 # The settings hold now. Without them the connection is kept: signing in again would not help.
                 if client is None:
-                    raise ServiceConnectionUnavailable("unreachable")
+                    raise _not_renewed(access)
                 form["client_id"] = client.client_id
             elif client is None or client.client_id != access.client_id:
                 return None
@@ -159,10 +182,10 @@ def _refresh_form(store, access):
 def _finish(store, access, owner, body):
     value = body.get("access_token")
     if not isinstance(value, str) or not value or illegal_header_value_reason(value) or str(body.get("token_type", "")).lower() != "bearer":
-        raise ServiceConnectionUnavailable("unreachable")
+        raise _not_renewed(access)
     refresh = body.get("refresh_token", access.refresh)
     if not isinstance(refresh, str) or not refresh:
-        raise ServiceConnectionUnavailable("unreachable")
+        raise _not_renewed(access)
     expires = access_expiry(time.time(), body.get("expires_in"))
     return _repository(
         store,
@@ -196,8 +219,12 @@ async def _under_lease(store, access, owner):
         try:
             status, body = request.result()
         except ServiceTransportError:
-            raise ServiceConnectionUnavailable("unreachable") from None
+            raise _not_renewed(access) from None
         if not 200 <= status < 300:
+            if access.client_origin != "own":
+                if not sign_in_service_refuses(status, body):
+                    raise _not_renewed(access)
+                return await asyncio.to_thread(_reject, store, access, "renewal-refused", owner)
             error = body.get("error")
             if status == 403 or status >= 500:
                 raise ServiceConnectionUnavailable("unreachable")
@@ -208,7 +235,8 @@ async def _under_lease(store, access, owner):
             else:
                 raise ServiceConnectionUnavailable("unreachable")
         else:
-            await asyncio.to_thread(_finish, store, access, owner, body)
+            # The old renewal token may be spent, so a cancelled call saves the new one before the lease goes back.
+            await await_drained(asyncio.to_thread(_finish, store, access, owner, body))
     finally:
         tasks = [keeper] if request is None else [keeper, request]
         for task in tasks:
@@ -254,7 +282,15 @@ async def authorized_operation(definition, operation, *, tool=None, user_id=None
     access = await read()
     renewable = access.method == "sign-in" and access.refresh is not None
     if renewable and (check and access.state != "connected" or access.expiry is not None and access.expiry <= time.time() + 60):
-        access = await _renew(definition, access, read, deadline)
+        try:
+            access = await _renew(definition, access, read, deadline)
+        except ServiceConnectionUnavailable as exc:
+            if access.client_origin == "own" or exc.reason not in ("sign-in-unreachable", "busy"):
+                raise
+            # It is renewed a minute early, so the access there is may still count. Without an end it is a newer one.
+            access = await read()
+            if access.state != "connected" or access.expiry is not None and access.expiry <= time.time():
+                raise
     for attempt in range(2):
         try:
             # Use the very credential that supplies the headers, including
