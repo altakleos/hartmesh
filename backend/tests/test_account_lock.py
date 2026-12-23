@@ -11,6 +11,8 @@ from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import event, func, select
@@ -20,7 +22,7 @@ from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
 
 from app.connections.authority import lock_company_administrator
-from app.gateway.auth import account_acts, account_rules, account_work, password_links
+from app.gateway.auth import account_acts, account_rules, account_work, local_accounts, password_links
 from app.gateway.auth.accounts import AccountsCommand, CommandError
 from app.gateway.auth.models import User
 from deerflow.persistence.channel_connections import ChannelConnectionRepository, ChannelCredentialCipher
@@ -253,6 +255,9 @@ async def _world(installation):
         async with installation.sf() as session, session.begin():
             await password_links.end(session, str(cy.id), actor=account_acts.OPERATOR)
 
+    async def add_with_link():
+        await local_accounts.add_with_link(users, f"added-{next(counter)}@example.com", name=None, today=datetime.now(UTC).date(), added_by=account_acts.OPERATOR, admit=AsyncMock())
+
     return SimpleNamespace(
         ana=ana,
         bo=bo,
@@ -278,11 +283,14 @@ async def _world(installation):
             "choose with a link": use_link,
             "make a link": make_link,
             "end a link": end_link,
+            "add with a link": add_with_link,
+            "correct a name": lambda: users.rename(str(cy.id), "Cy", actor=account_acts.OPERATOR, asked=account_acts.Asked(str(uuid4()), str(cy.id)), admit=AsyncMock()),
         },
     )
 
 
 ACCOUNT_PATHS = ("turn off", "look again", "turn on", "limit", "lift", "sign in", "first sign-in", "first set-up", "change the account", "change the password", "release the address", "choose with a link", "make a link", "end a link")
+ACCOUNT_PATHS += ("add with a link", "correct a name")
 
 
 @pytest.mark.asyncio

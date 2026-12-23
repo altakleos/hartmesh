@@ -18,7 +18,7 @@ from pydantic_core import PydanticCustomError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.routing import Match
 
-from app.gateway.auth import create_access_token, password_links
+from app.gateway.auth import create_access_token, password_links, people_page
 from app.gateway.auth.config import get_auth_config
 from app.gateway.auth.login_throttle import LoginThrottleUnavailable, ThrottlePolicy, normalize_account
 from app.gateway.auth.mode import sign_on_only, sign_on_required
@@ -28,9 +28,6 @@ from app.gateway.deps import get_user_repo, resolve_session_cookie
 from app.gateway.routers import auth
 
 logger = logging.getLogger(__name__)
-
-#: Nobody can make a link before the page "People" is there, so until then nothing is here either.
-PEOPLE_PAGE_READY = False
 
 _NO_STORE = {"Cache-Control": "private, no-store"}
 #: All failed tries of one source count as tries at the same thing: only their number says something.
@@ -62,7 +59,7 @@ def _what_was_wrong(refused: RequestValidationError) -> str:
 class LinkRoute(APIRoute):
     def matches(self, scope):
         match, child = super().matches(scope)
-        if match is not Match.NONE and not PEOPLE_PAGE_READY:
+        if match is not Match.NONE and not people_page.PEOPLE_PAGE_READY:
             scope.setdefault("state", {})[SKIP_AUTH_CSRF_COOKIE_STATE_ATTR] = True
             return Match.NONE, {}
         return match, child
@@ -89,7 +86,7 @@ class LinkRoute(APIRoute):
         return handler
 
 
-router = APIRouter(prefix="/api/v1/auth/links", tags=["auth"], route_class=LinkRoute, include_in_schema=PEOPLE_PAGE_READY)
+router = APIRouter(prefix="/api/v1/auth/links", tags=["auth"], route_class=LinkRoute, include_in_schema=people_page.PEOPLE_PAGE_READY)
 
 
 class KeyRequest(BaseModel):

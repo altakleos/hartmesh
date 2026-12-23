@@ -316,7 +316,7 @@ class SQLiteUserRepository(UserRepository):
 
     # ── CRUD ──────────────────────────────────────────────────────────
 
-    async def create_user(self, user: User, *, added_by: account_acts.Actor | None = None, admit: Admission | None = None) -> User:
+    async def create_user(self, user: User, *, added_by: account_acts.Actor | None = None, admit: Admission | None = None, then: Admission | None = None) -> User:
         """Insert a new user. Raises ``ValueError`` on any uniqueness
         violation -- duplicate email, a duplicate (provider, oauth_id) pair
         for an OAuth-linked account, or a duplicate id -- with a message
@@ -329,16 +329,33 @@ class SQLiteUserRepository(UserRepository):
 
         ``added_by`` names who added the person; without it they came by themselves.
         ``admit`` asks under the installation's lock whether they still may.
+        ``then`` belongs to the account's making: without it there is no account.
         """
-        async with self._impatient_session() if user.last_sign_in_at is not None else self._sf() as session:
+        wait_ms = SIGN_IN_WAIT_MS if user.last_sign_in_at is not None else ASKED_WAIT_MS if then is not None else None
+        async with self._impatient_session(wait_ms) if wait_ms is not None else self._sf() as session:
             await self.serialize_accounts(session)
             if admit is not None:
                 await admit(session)
             await self._insert_user(session, user)
             if added_by is not None:
                 account_acts.record(session, account_acts.ADDED, actor=added_by, account_id=user.id, identity=account_acts.local_identity(user.id))
+            if then is not None:
+                await then(session)
             await session.commit()
         return user
+
+    async def rename(self, account_id: str, name: str | None, *, actor: account_acts.Actor, asked: account_acts.Asked, admit: Admission) -> None:
+        """Give an account a name that is clean already, or none. The act says that it was done, never the name."""
+        async with self.acting_session(asked) as session:
+            await self.serialize_accounts(session)
+            await admit(session)
+            row = await session.get(UserRow, account_id, with_for_update=True, populate_existing=True)
+            if row is None or row.released_at is not None:
+                raise UserNotFoundError(account_id)
+            changed = row.display_name != name
+            row.display_name, row.display_name_search = name, normalize_display_name(name) if name is not None else None
+            account_acts.record(session, account_acts.RENAMED, actor=actor, account_id=account_id, identity=account_acts.local_identity(account_id), act_id=asked.act_id, changed=changed)
+            await session.commit()
 
     async def _insert_user(self, session: AsyncSession, user: User, *, first_admin: bool = False) -> User:
         """Pre-check the email and flush *user*; the caller owns the transaction.

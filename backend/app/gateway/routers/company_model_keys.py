@@ -11,6 +11,7 @@ from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import MutableHeaders
 
+from app.gateway.auth import people_page
 from app.gateway.deps import require_admin_user
 from app.gateway.provider_keys import company
 from app.gateway.provider_keys.discovery import MESSAGES, Destination, ProbeError, address, identifier
@@ -73,7 +74,7 @@ class PrivateResponses:
 
 def _private(path):
     # While the page "People" is closed, its paths answer exactly as one that doesn't exist.
-    return path.startswith(PRIVATE_PREFIXES) or people.PEOPLE_PAGE_READY and path.startswith(people.PREFIX)
+    return path.startswith(PRIVATE_PREFIXES) or people_page.PEOPLE_PAGE_READY and (path.startswith(people.PREFIX) or path == people.ADDING)
 
 
 def refuse(code, status=422, facts=None):
@@ -83,7 +84,7 @@ def refuse(code, status=422, facts=None):
 async def _admin(request: Request):
     user = await require_admin_user(request, detail="Only administrators can manage model keys.")
     try:
-        yield company.Actor(str(user.id), getattr(user, "display_name", None) or getattr(user, "email", None) or str(user.id))
+        yield company.Actor.of(user)
     except company.Conflict as exc:
         refuse(str(exc), 429 if str(exc) == "busy" else 409, exc.facts)
     except ProbeError as exc:

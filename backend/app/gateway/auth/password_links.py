@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from uuid import uuid4
 
-from sqlalchemy import ColumnElement, and_, exists, or_, select, update
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.gateway.auth import account_acts
@@ -102,8 +102,13 @@ def _aware(value: datetime) -> datetime:
 
 def _opens(digest: str, now: datetime) -> ColumnElement[bool]:
     """That this hash opens the ``users`` row it is asked about: one condition for looking and for choosing."""
+    return _works(PasswordLinkRow.key_hash == digest, now)
+
+
+def _works(which: ColumnElement[bool], now: datetime) -> ColumnElement[bool]:
+    """That such a link opens the ``users`` row it is asked about."""
     return and_(
-        exists().where(PasswordLinkRow.account_id == UserRow.id, PasswordLinkRow.key_hash == digest, PasswordLinkRow.ends_at > now),
+        exists().where(PasswordLinkRow.account_id == UserRow.id, which, PasswordLinkRow.ends_at > now),
         UserRow.password_hash.is_(None),
         UserRow.released_at.is_(None),
         # ``local_account``, asked in SQL.
@@ -177,6 +182,31 @@ async def find(session: AsyncSession, key: str, *, now: datetime | None = None) 
     kind = await session.scalar(select(PasswordLinkRow.kind).where(PasswordLinkRow.key_hash == digest))
     # Between the two reads somebody else may have used it.
     return OpenLink(account_id=row.id, kind=kind, address=row.email) if kind is not None else None
+
+
+@dataclass(frozen=True)
+class Standing:
+    """The last link of an account that has no password yet."""
+
+    row: PasswordLinkRow
+    open: bool
+
+    @property
+    def last_day(self) -> date | None:
+        """Until when it works or worked; None when it was ended before."""
+        ended = self.row.ended_at
+        return None if ended is not None and _aware(ended) < _aware(self.row.ends_at) else self.row.last_day
+
+
+async def standing(session: AsyncSession, *, now: datetime | None = None) -> dict[str, Standing]:
+    """What became of the last link of everybody who still has no password, by account. Two queries, however many there are."""
+    link, now = PasswordLinkRow, now or datetime.now(UTC)
+    waiting = select(UserRow.id).where(UserRow.password_hash.is_(None), UserRow.released_at.is_(None))
+    order = func.row_number().over(partition_by=link.account_id, order_by=(link.key_hash.is_(None), link.made_at.desc(), link.id)).label("place")
+    ranked = select(link.id, order).where(link.account_id.in_(waiting), link.kind != RESET).subquery()
+    rows = (await session.scalars(select(link).join(ranked, ranked.c.id == link.id).where(ranked.c.place == 1))).all()
+    working = set(await session.scalars(select(UserRow.id).where(_works(link.key_hash.is_not(None), now))))
+    return {row.account_id: Standing(row, row.account_id in working) for row in rows}
 
 
 async def choose(users: SQLiteUserRepository, key: str, password: str, *, now: datetime | None = None) -> Chosen | None:

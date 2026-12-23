@@ -46,7 +46,7 @@ def refuse(code, status=422, facts=None):
 async def _admin(request: Request):
     user = await require_admin_user(request, detail="Only administrators can manage AI models.")
     try:
-        yield company.Actor(str(user.id), getattr(user, "display_name", None) or getattr(user, "email", None) or str(user.id))
+        yield company.Actor.of(user)
     except company.Conflict as exc:
         refuse(str(exc), 429 if str(exc) == "busy" else 409, exc.facts)
     except SQLAlchemyError:

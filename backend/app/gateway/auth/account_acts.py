@@ -26,7 +26,8 @@ DELETED = "deleted"
 LINK_MADE = "link_made"
 LINK_USED = "link_used"
 LINK_ENDED = "link_ended"
-ACTS = frozenset({ADDED, TURNED_OFF, TURNED_ON, DELETED, LINK_MADE, LINK_USED, LINK_ENDED})
+RENAMED = "renamed"
+ACTS = frozenset({ADDED, TURNED_OFF, TURNED_ON, DELETED, LINK_MADE, LINK_USED, LINK_ENDED, RENAMED})
 
 _DETAIL_KEY = re.compile(r"[a-z][a-z_]{0,31}")
 

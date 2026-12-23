@@ -34,13 +34,18 @@ from __future__ import annotations
 import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from datetime import date
+from typing import TYPE_CHECKING, Any
 
 from app.gateway.auth.account_acts import Actor
 from app.gateway.auth.errors import AuthErrorCode
 from app.gateway.auth.local_provider import LocalAuthProvider
 from app.gateway.auth.mode import sign_on_only
 from app.gateway.auth.models import User
+
+if TYPE_CHECKING:
+    from app.gateway.auth.password_links import MadeLink
+    from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 
 ADDED_ROLE = "user"
 
@@ -76,6 +81,27 @@ def refuse_unless_local_passwords() -> None:
     """Refuse in sign-on-only mode, before anything is read or written."""
     if sign_on_only():
         raise AddAccountRefused(AuthErrorCode.SIGN_ON_REQUIRED, SIGN_ON_ONLY_MESSAGE)
+
+
+async def add_with_link(users: SQLiteUserRepository, email: str, *, name: str | None, today: date, added_by: Actor, admit: Callable[[Any], Awaitable[object]]) -> tuple[User, MadeLink]:
+    """Create a ``user`` account without a password, together with the link that opens it.
+
+    The way of the page "People": nothing is left to set up, and nothing opens
+    the account before its person has chosen a password with the link.
+    """
+    from app.gateway.auth import password_links
+
+    refuse_unless_local_passwords()
+    user, made = User(email=email, display_name=name, system_role=ADDED_ROLE), []
+
+    async def with_link(session: Any) -> None:
+        made.append(await password_links.make(session, str(user.id), kind=password_links.FIRST, actor=added_by, today=today))
+
+    try:
+        await users.create_user(user, added_by=added_by, admit=admit, then=with_link)
+    except ValueError:
+        raise AddAccountRefused(AuthErrorCode.EMAIL_ALREADY_EXISTS, EMAIL_TAKEN_MESSAGE) from None
+    return user, made[0]
 
 
 async def add_local_account(provider: LocalAuthProvider, email: str, *, added_by: Actor, admit: Callable[[Any], Awaitable[object]] | None = None) -> AddedAccount:

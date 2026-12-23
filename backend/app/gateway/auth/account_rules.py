@@ -120,6 +120,14 @@ def able(found: Iterable[UserRow]) -> list[UserRow]:
     return [row for row in found if not row.needs_setup and (row.password_hash is not None or not local_account(row))]
 
 
+def needs_own_password(target: UserRow, acting: Any) -> bool:
+    """Whether *acting* proves who they are with their own password before they open *target* to somebody new.
+
+    Only for an administrator's account, and only of somebody who has a password.
+    """
+    return target.system_role == "admin" and acting.password_hash is not None
+
+
 def last_ones(found: Collection[UserRow]) -> set[str]:
     """Of the ``administrators``, those of whom one has to stay.
 

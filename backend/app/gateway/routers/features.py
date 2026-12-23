@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from pydantic_core import PydanticOmit
 from sqlalchemy import func, select
 
+from app.gateway.auth import people_page
 from app.gateway.auth.mode import local_registration_open
 from app.gateway.browser_capability import browser_capability
 from app.gateway.conversation_access import conversation_references_enabled
@@ -359,7 +360,6 @@ async def list_features(request: Request, response: Response, config: AppConfig 
     provider = identity["provider"]
     from app.gateway.auth_disabled import AUTH_SOURCE_SESSION
     from app.gateway.provider_keys.model_notices import in_memory
-    from app.gateway.routers import people
 
     own_session = administrator and getattr(request.state, "auth_source", None) == AUTH_SOURCE_SESSION
     attention = in_memory(config).asks() if own_session else None
@@ -393,7 +393,7 @@ async def list_features(request: Request, response: Response, config: AppConfig 
     return FeaturesResponse(
         ai_models_attention=attention,
         # Its routes answer an administrator's own session only.
-        people=True if people.PEOPLE_PAGE_READY and own_session else None,
+        people=True if people_page.PEOPLE_PAGE_READY and own_session else None,
         channel_pictures=catalog.urls if catalog else {},
         voice_input=VoiceInputFeature(enabled=True, max_audio_bytes=voice.max_audio_bytes, max_duration_seconds=voice.max_duration_seconds) if voice is not None and composer_voice_allowed(request) else VoiceInputFeature(),
         shared_conversations=sharing,

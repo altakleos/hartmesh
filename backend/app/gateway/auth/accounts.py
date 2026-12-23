@@ -231,7 +231,9 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
-from app.gateway.auth import account_acts, account_holds, account_rules, account_work
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.gateway.auth import account_acts, account_holds, account_rules, account_work, people_page
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import ReleasedAccount, SQLiteUserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
@@ -254,6 +256,14 @@ ANY_OWNER = "*"
 LIVE_WINDOW_SECONDS = 90.0
 
 COMMANDS = ("list", "disable", "enable", "end-sessions", "release-email", "release-seat", "limit-role", "lift-role-limit")
+
+#: The way back in for somebody who has lost their password, also for the only administrator. Not there before the page "People" is.
+NEW_LINK = "new-link"
+
+
+def _commands() -> tuple[str, ...]:
+    return (*COMMANDS, NEW_LINK) if people_page.PEOPLE_PAGE_READY else COMMANDS
+
 
 #: The forms that take many identities at one issuer in one call (``--subjects``).
 BATCH_COMMANDS = ("disable", "enable", "limit-role", "lift-role-limit")
@@ -749,6 +759,8 @@ class AccountsCommand:
             if command == "limit-role":
                 return await self.limit_role(identity, role=role, end_running_work=end_running_work, clock=clock)
             return await self.lift_role_limit(identity, clock=clock)
+        if command == NEW_LINK and people_page.PEOPLE_PAGE_READY:
+            return await self.new_link(issuer=issuer, subject=subject, email=email, account_id=account_id)
         clock = SurfaceClock()
         identity, account = await self._resolve(issuer=issuer, subject=subject, email=email, account_id=account_id, allow_local=command in ("disable", "enable", "end-sessions", "release-seat"))
         if command == "disable":
@@ -762,7 +774,7 @@ class AccountsCommand:
         elif command == "release-seat":
             document = await self.release_seat(identity, account)
         else:
-            raise CommandError(f"unknown command {command!r}; one of {', '.join(COMMANDS)}")
+            raise CommandError(f"unknown command {command!r}; one of {', '.join(_commands())}")
         if identity[0] == LOCAL_ACCOUNT_ISSUER:
             document["identity"] = {"kind": "local", "id": identity[1], "email": account.email}
         return document
@@ -1683,6 +1695,40 @@ class AccountsCommand:
         )
         return document
 
+    async def new_link(self, **selector: str | None) -> dict[str, Any]:
+        """End the password, the sessions and the access tokens of a password account, and give the link to choose another.
+
+        The same as "New link" on the page, by the operator; the only copy of
+        the key is in this document. The date is the one in UTC.
+        """
+        from app.gateway.auth import password_links
+        from app.gateway.auth.local_accounts import AddAccountRefused, refuse_unless_local_passwords
+
+        try:
+            await asyncio.to_thread(refuse_unless_local_passwords)
+            identity, account = await self._resolve(**selector, allow_local=True)
+            if account is None:
+                raise CommandError("no account has this identity")
+            async with self._users.sessions() as session:
+                made = await password_links.make(session, str(account.id), kind=password_links.NEW, actor=account_acts.OPERATOR, today=datetime.now(UTC).date())
+                await session.commit()
+        except AddAccountRefused:
+            raise CommandError("only the company account signs people in here, so nobody has a password to choose") from None
+        except password_links.LinkRefused as refused:
+            raise CommandError(f"no link was made and nothing changed: {refused}") from None
+        except SQLAlchemyError as failed:
+            # Never the error itself: it holds what was to be stored.
+            raise CommandError(f"the link could not be stored ({type(failed).__name__}); run this again, a second link ends the first") from None
+        return {
+            "command": NEW_LINK,
+            "identity": {"kind": "local", "id": identity[1], "email": account.email},
+            "path": f"/start#{made.key}",
+            "last_day": made.last_day.isoformat(),
+            "instead_of_another": made.instead_of_another,
+            "note": "put the address of the installation before the path and give it to this person only; the key is stored nowhere and shown only here. The password, the sessions and the access tokens of before have ended",
+            "returncode": 0,
+        }
+
     async def limit_role(self, identity: tuple[str, str], *, role: str, end_running_work: bool = False, clock: SurfaceClock | None = None) -> dict[str, Any]:
         """Hold the identity at ``role`` on every account it has here, now and at every later sign-in."""
         if role not in LIMIT_ROLES:
@@ -2128,14 +2174,14 @@ def _command_word(argv: list[str]) -> str | None:
             in_subjects = word == "--subjects"
             if word in _VALUED_OPTIONS:
                 next(words, None)
-        elif not in_subjects and word in COMMANDS:
+        elif not in_subjects and word in _commands():
             return word
     return None
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = _ArgumentParser(prog="python -m app.gateway.auth.accounts", description="Turn one account off or on, end its sessions, limit its role, release its address, or list every account. Not a network route.")
-    parser.add_argument("command", choices=COMMANDS)
+    parser.add_argument("command", choices=_commands())
     parser.add_argument("--issuer", help="the identity provider's issuer URL, as configured")
     parser.add_argument("--subject", help="the person's subject at that issuer")
     parser.add_argument("--email", help="the account's current email")

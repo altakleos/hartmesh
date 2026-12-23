@@ -16,12 +16,11 @@ from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
 
-from app.gateway.auth import account_acts, create_access_token, people_list
+from app.gateway.auth import account_acts, create_access_token, people_list, people_page
 from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.local_accounts import add_local_account
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories import sqlite as repository
-from app.gateway.routers import people
 from deerflow.config.app_config import AppConfig
 from deerflow.persistence.personal_access_tokens import PersonalAccessTokenRepository
 from deerflow.persistence.user.access import AccountActRow, DisabledIdentityRow
@@ -43,7 +42,9 @@ ON = {
     "last_change": None,
     "synths": None,
     "work": None,
-    "may": ["turn_off"],
+    "link": None,
+    "own_password": False,
+    "may": ["turn_off", "new_link", "change_name"],
     "why_not": {},
     "delete_loses": None,
 }
@@ -68,7 +69,7 @@ async def page(installation, monkeypatch):
     here = SimpleNamespace(config=_config())
     monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: here.config)
     installation.app.dependency_overrides[deps.get_config] = lambda: here.config
-    monkeypatch.setattr(people, "PEOPLE_PAGE_READY", True)
+    monkeypatch.setattr(people_page, "PEOPLE_PAGE_READY", True)
     installation.app.state.pat_repo = PersonalAccessTokenRepository(installation.sf)
 
     async def ask(browser, path=LIST, **query):
@@ -166,9 +167,9 @@ async def test_company_accounts_on_and_silent_for_long(page, casey):
     ana = await page.company("ana", system_role="admin")
     bo = await page.company("bo", last_sign_in_at=datetime.now(UTC) - timedelta(days=31))
     cy = await page.company("cy", last_sign_in_at=datetime.now(UTC) - timedelta(days=29))
-    _compare(await page.person(casey, ana), ana, "ana@example.com", name="Ana Example", sign_in="company", last_sign_in_at="a time", administrator={"set_by": "provider"}, came=first)
-    _compare(await page.person(casey, bo), bo, "bo@example.com", name="Bo Example", sign_in="company", last_sign_in_at="a time", long_silent=True, came=first)
-    _compare(await page.person(casey, cy), cy, "cy@example.com", name="Cy Example", sign_in="company", last_sign_in_at="a time", came=first)
+    _compare(await page.person(casey, ana), ana, "ana@example.com", name="Ana Example", sign_in="company", last_sign_in_at="a time", administrator={"set_by": "provider"}, came=first, may=["turn_off"])
+    _compare(await page.person(casey, bo), bo, "bo@example.com", name="Bo Example", sign_in="company", last_sign_in_at="a time", long_silent=True, came=first, may=["turn_off"])
+    _compare(await page.person(casey, cy), cy, "cy@example.com", name="Cy Example", sign_in="company", last_sign_in_at="a time", came=first, may=["turn_off"])
     page.config = _config(providers=())
     assert [(await page.person(casey, account))["administrator"] for account in (ana, bo)] == [None, None], "nobody administers without a way to sign in"
     assert (await page.person(casey, ana))["may"] == ["turn_off"]
@@ -181,7 +182,7 @@ async def test_the_only_administrator_as_another_sees_them(page):
     page.config = _config(providers=())
     async with page.browser() as browser:
         await page.session_of(browser, ana)
-        _compare(await page.person(browser, lou), lou, "lou@example.com", last_sign_in_at="a time", administrator={"set_by": None}, may=[], why_not={"turn_off": "last_administrator"})
+        _compare(await page.person(browser, lou), lou, "lou@example.com", last_sign_in_at="a time", administrator={"set_by": None}, may=["new_link", "change_name"], why_not={"turn_off": "last_administrator"})
         before = await page.everything()
         refused = await page.act(browser, lou, "turn-off")
         assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "last_administrator")
@@ -217,7 +218,7 @@ async def test_somebody_who_is_off(page, casey, values, work):
     for column, value in (values or {}).items():
         await page.installation.write(f"UPDATE account_work SET {column} = :value", value=value)
     change = {"act": "turned_off", "by": OPERATOR_SAID, "at": "a time"}
-    _compare(await page.person(casey, toni), toni, "toni@example.com", state="off", group="off", last_sign_in_at="a time", last_change=change, work=work, may=["turn_on"])
+    _compare(await page.person(casey, toni), toni, "toni@example.com", state="off", group="off", last_sign_in_at="a time", last_change=change, work=work, may=["turn_on", "change_name"])
 
 
 async def test_who_turned_it_off_and_what_is_not_on_record(page, casey):
@@ -398,7 +399,7 @@ async def test_turning_off_and_on_is_answered_with_the_person_and_brings_everyth
         assert _is_time(act.pop("at")) and act == {"act_id": act_id, "act": "turned_off", "done": True}
         change = {"act": "turned_off", "by": {"kind": "you", "name": None}, "at": "a time"}
         stopping = {"state": "stopping", "can_retry": False, "repeated": False}
-        _compare(off.json()["person"], toni, "toni@example.com", state="off", group="off", last_sign_in_at="a time", last_change=change, work=stopping, may=["turn_on"])
+        _compare(off.json()["person"], toni, "toni@example.com", state="off", group="off", last_sign_in_at="a time", last_change=change, work=stopping, may=["turn_on", "change_name"])
         assert off.json()["person"] == await page.person(casey, toni)
         back = await page.act(casey, toni, "turn-on")
         assert back.status_code == 200, back.text
@@ -678,7 +679,7 @@ async def test_while_the_page_is_closed_nothing_of_it_is_there(page, casey, monk
     async with page.browser() as browser:
         await page.session_of(browser, toni)
         assert "people" not in (await browser.get("/api/features")).json()
-    monkeypatch.setattr(people, "PEOPLE_PAGE_READY", False)
+    monkeypatch.setattr(people_page, "PEOPLE_PAGE_READY", False)
     closed = await casey.get("/api/features")
     assert closed.content == opened.content.replace(b'"people":true,', b"") and b'"people":' not in closed.content
     before = await page.everything()
@@ -693,7 +694,7 @@ async def test_while_the_page_is_closed_nothing_of_it_is_there(page, casey, monk
 async def test_the_page_is_not_open_yet():
     from pathlib import Path
 
-    assert "PEOPLE_PAGE_READY = False\n" in Path(people.__file__).read_text(encoding="utf-8")
+    assert "PEOPLE_PAGE_READY = False\n" in Path(people_page.__file__).read_text(encoding="utf-8")
 
 
 async def test_the_directory_answers_as_released(page, casey):

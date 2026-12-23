@@ -12,7 +12,7 @@ from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
 from test_login_throttle import _FakeRedis
 
-from app.gateway.auth import account_acts
+from app.gateway.auth import account_acts, people_page
 from app.gateway.auth import password_links as links
 from app.gateway.auth.login_throttle import MemoryLoginThrottleStore, RedisLoginThrottleStore, set_login_throttle_store
 from app.gateway.routers import password_links as routes
@@ -33,7 +33,7 @@ def store(request, monkeypatch):
 
 @pytest.fixture
 def open_door(monkeypatch):
-    monkeypatch.setattr(routes, "PEOPLE_PAGE_READY", True)
+    monkeypatch.setattr(people_page, "PEOPLE_PAGE_READY", True)
 
 
 @pytest.fixture

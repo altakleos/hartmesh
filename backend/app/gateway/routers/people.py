@@ -1,4 +1,4 @@
-"""The page "People": who has an account here, and turning one off and on again.
+"""The page "People": who has an account here, adding somebody, turning one off and on, a new link and a name.
 
 For an administrator's own browser session. The acts are those of the account
 commands, called with who asks and with the id of the press. An answer with a
@@ -6,56 +6,115 @@ code is given only when it is certain that nothing was changed, so never after
 a commit; every other failure means that nobody knows. That nothing of this is
 kept by a browser is said for every answer at once, also those given before a
 route is reached (``company_model_keys.PrivateResponses``).
+
+The key of a link stands in the one answer to who made it, and nowhere else.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import date
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, EmailStr, Field, SecretStr, field_validator
 from sqlalchemy import event
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.routing import Match
 
-from app.gateway.auth import account_acts, account_rules, account_work, people_list
+from app.gateway.auth import account_acts, account_rules, account_work, local_accounts, password_links, people_list, people_page
+from app.gateway.auth.errors import AuthErrorCode
+from app.gateway.auth.login_throttle import LoginThrottleUnavailable, normalize_account
+from app.gateway.auth.mode import sign_on_only, sign_on_required
+from app.gateway.auth.own_password import confirm_own_password
 from app.gateway.auth.repositories.base import UserNotFoundError
-from app.gateway.auth.repositories.sqlite import ReleasedAccount, SQLiteUserRepository
-from app.gateway.deps import get_user_repo, require_admin_user
-from app.gateway.routers.auth import require_session_source
-from deerflow.persistence.user.access import AccountActRow, issuer_key
+from app.gateway.auth.repositories.sqlite import NoSeatLeft, ReleasedAccount, SQLiteUserRepository
+from app.gateway.deps import get_current_user_from_request, get_user_repo, require_admin_user
+from app.gateway.routers import auth
+from app.gateway.storage_spaces import assign_created_account
+from deerflow.persistence.user.access import AccountActRow, issuer_key, local_account
+from deerflow.persistence.user.directory import clean_display_name, reads_as_address
 from deerflow.persistence.user.model import UserRow
 from deerflow.utils.file_io import run_file_io
 
 logger = logging.getLogger(__name__)
 
-#: Until the whole page is there, nothing here exists and ``/api/features`` doesn't name it.
-PEOPLE_PAGE_READY = False
+#: The page has its own words for each code; these are for a log.
+_REFUSALS = {
+    "self": (409, "Nobody does this to their own account."),
+    "last_administrator": (409, "This would leave the installation without an administrator who can sign in."),
+    "cannot_sign_in": (409, "This account can't sign in here."),
+    "turned_off": (409, "This account is turned off."),
+    "company_account": (409, "This account signs in with the company account."),
+    "act_id_used": (409, "This act_id belongs to another act."),
+    "not_found": (404, "There is no such account."),
+    "not_allowed": (403, "This needs an administrator's own browser session."),
+    "own_password_required": (403, "This account is an administrator's. Your own password is needed."),
+    "not_an_address": (422, "This is not an email address."),
+    "wrong_date": (422, "The date is more than a day away from the server's."),
+    "not_understood": (422, "The request was not understood."),
+    "busy": (503, "The accounts are being changed. Nothing was changed; try again."),
+}
+
+
+class _Refused(HTTPException):
+    """One of our own codes: nothing was changed."""
+
+    def __init__(self, code: str) -> None:
+        status, message = _REFUSALS[code]
+        super().__init__(status, detail={"code": code, "message": message})
 
 
 class _OnceReady(APIRoute):
     def matches(self, scope):
-        return super().matches(scope) if PEOPLE_PAGE_READY else (Match.NONE, {})
+        return super().matches(scope) if people_page.PEOPLE_PAGE_READY else (Match.NONE, {})
+
+    def get_route_handler(self):
+        original = super().get_route_handler()
+
+        async def handler(request: Request):
+            try:
+                return await original(request)
+            except RequestValidationError as wrong:
+                # The usual answer repeats what was sent, and that can be a password.
+                address = any(tuple(error["loc"]) == ("body", "email") for error in wrong.errors())
+                raise _Refused("not_an_address" if address else "not_understood") from None
+
+        return handler
 
 
-PREFIX = "/api/v1/people"
-router = APIRouter(prefix=PREFIX, tags=["people"], route_class=_OnceReady, include_in_schema=PEOPLE_PAGE_READY)
+PREFIX, ADDING = "/api/v1/people", "/api/v1/auth/users"
+router = APIRouter(prefix=PREFIX, tags=["people"], route_class=_OnceReady, include_in_schema=people_page.PEOPLE_PAGE_READY)
+#: Takes the place of the route that answers with a one-time password.
+adding = APIRouter(tags=["people"], route_class=_OnceReady, include_in_schema=people_page.PEOPLE_PAGE_READY)
 
-#: The page has its own words for each code; these are for a log.
-_REFUSALS = {
-    "self": (409, "Nobody turns off their own account."),
-    "last_administrator": (409, "This would leave the installation without an administrator who can sign in."),
-    "cannot_sign_in": (409, "This account can't sign in here."),
-    "act_id_used": (409, "This act_id belongs to another act."),
-    "not_found": (404, "There is no such account."),
-    "not_allowed": (403, "This needs an administrator's own browser session."),
-    "busy": (503, "The accounts are being changed. Nothing was changed; try again."),
-}
+
+def _day(value: object) -> date:
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d\d-\d\d", value, re.ASCII):
+        raise ValueError("a day is written as 2026-01-31")
+    return date.fromisoformat(value)
+
+
+def _name(value: object) -> str | None:
+    if value is not None and not isinstance(value, str):
+        raise ValueError("a name is a text")
+    name = clean_display_name(value)
+    if name is not None and reads_as_address(name):
+        raise ValueError("a name is no address")
+    return name
+
 
 ActId = Annotated[str, Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")]
+#: The date where the caller is.
+Today = Annotated[date, BeforeValidator(_day)]
+Name = Annotated[str | None, BeforeValidator(_name)]
 
 
 class Press(BaseModel):
@@ -65,30 +124,59 @@ class Press(BaseModel):
     act_id: ActId
 
 
+class NewLink(Press):
+    today: Today
+    own_password: SecretStr | None = None
+
+    @field_validator("own_password")
+    @classmethod
+    def _text(cls, value: SecretStr | None) -> SecretStr | None:
+        # JSON can carry half a letter, and nobody has a password with one.
+        if value is not None:
+            value.get_secret_value().encode()
+        return value
+
+
+class NewName(Press):
+    name: Name
+
+
+class Newcomer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: EmailStr
+    name: Name = None
+    today: Today
+
+
 class _AnsweredBefore(Exception):
     """This press was carried out already."""
 
 
-def _refused(code: str) -> HTTPException:
-    status, message = _REFUSALS[code]
-    return HTTPException(status, detail={"code": code, "message": message})
-
-
 async def _administrator(request: Request) -> str:
     try:
-        require_session_source(request)
+        auth.require_session_source(request)
         return str((await require_admin_user(request, detail="")).id)
     except HTTPException as refused:
-        raise _refused("not_allowed") if refused.status_code == 403 else refused from None
+        raise _Refused("not_allowed") if refused.status_code == 403 else refused from None
 
 
 Caller = Annotated[str, Depends(_administrator)]
 
 
+def _account(account_id: str, _caller: Caller) -> str:
+    try:
+        return str(UUID(account_id))
+    except ValueError:
+        raise _Refused("not_found") from None
+
+
+AccountId = Annotated[str, Depends(_account)]
+
+
 def _repository() -> SQLiteUserRepository:
     repository = get_user_repo()
     if repository is None:
-        raise _refused("busy")
+        raise _Refused("busy")
     return repository
 
 
@@ -106,7 +194,7 @@ async def _read(request: Request, repository: SQLiteUserRepository, caller: str,
     try:
         return await people_list.read(repository, caller=caller, synths=await run_file_io(_synths_offered, request), act_id=act_id, admitted=admitted)
     except people_list.NoAdministrator:
-        raise _refused("not_allowed") from None
+        raise _Refused("not_allowed") from None
     except (SQLAlchemyError, OSError) as error:
         # Never the error itself: it repeats what was read, names and addresses too.
         logger.warning("The accounts could not be read (%s)", type(error).__name__)
@@ -119,6 +207,67 @@ async def list_accounts(request: Request, caller: Caller, act_id: Annotated[ActI
     return await _read(request, _repository(), caller, act_id)
 
 
+class _Act:
+    """One act on an account. Until its commit begins it is certain that nothing was changed."""
+
+    began_to_commit = False
+
+    def _committing(self, _session) -> None:
+        self.began_to_commit = True
+
+    def admitted(self, session) -> None:
+        """Everything was asked; from here on only the commit counts."""
+        event.listen(session.sync_session, "before_commit", self._committing)
+
+
+@asynccontextmanager
+async def _act() -> AsyncIterator[_Act]:
+    """Say of whatever goes wrong inside what is certain about it, and never more than its kind."""
+    act = _Act()
+    try:
+        yield act
+    except _AnsweredBefore:
+        pass
+    except (account_rules.LastAdministrator, account_rules.OwnAccount, password_links.LinkRefused) as refused:
+        raise _Refused(refused.code) from None
+    except ReleasedAccount:
+        raise _Refused("not_found") from None
+    except UserNotFoundError:
+        raise _Refused("busy") from None
+    except _Refused:
+        raise
+    except HTTPException as refused:
+        raise _Refused("not_allowed") if refused.status_code == 403 else refused from None
+    except (SQLAlchemyError, OSError) as error:
+        logger.warning("An account was not changed, or nobody knows (%s)", type(error).__name__)
+        if not act.began_to_commit:
+            raise _Refused("busy") from None
+        raise HTTPException(500, detail="It is not known whether the account was changed") from None
+
+
+async def _done_before(session, press: account_acts.Asked, caller: str, act: str) -> bool:
+    """Whether this caller did just this with the same press; the id of any other act is refused."""
+    if await session.get(AccountActRow, press.act_id) is None:
+        return False
+    earlier = await account_acts.of_caller(session, press.act_id, caller)
+    if earlier is None or (earlier.act, earlier.account_id) != (act, press.account_id):
+        raise _Refused("act_id_used")
+    return True
+
+
+async def _present(session, account_id: str) -> UserRow:
+    row = await session.get(UserRow, account_id)
+    if row is None or row.released_at is not None:
+        raise _Refused("not_found")
+    return row
+
+
+async def _answer(request: Request, repository: SQLiteUserRepository, caller: str, press: account_acts.Asked) -> dict[str, Any]:
+    """What became of the press, and the person as they are now."""
+    answer = await _read(request, repository, caller, press.act_id, admitted=True)
+    return {"act": answer["act"], "person": people_list.person_in(answer, press.account_id)}
+
+
 async def _identity(session, account_id: str, ways: account_rules.SignInWays) -> tuple[str, str] | None:
     identity = await account_work.identity_of(session, account_id)
     if identity is None and (row := await session.get(UserRow, account_id)) is not None and (issuer := people_list.issuer_of(row, ways)):
@@ -127,78 +276,128 @@ async def _identity(session, account_id: str, ways: account_rules.SignInWays) ->
     return identity
 
 
-async def _carry_out(request: Request, caller: str, account_id: str, act: str, act_id: str) -> dict[str, Any]:
-    """Do one act and answer with the person as they are then; a press that was carried out before is only answered."""
-    try:
-        account_id = str(UUID(account_id))
-    except ValueError:
-        raise _refused("not_found") from None
-    repository, began_to_commit = _repository(), False
-
-    def committing(_session) -> None:
-        nonlocal began_to_commit
-        began_to_commit = True
+async def _turn(request: Request, caller: str, press: account_acts.Asked, act: str) -> dict[str, Any]:
+    """Turn an account off or on and answer with the person as they are then; a press that was carried out before is only answered."""
+    repository = _repository()
 
     async def admit(session) -> None:
         """Asked under the installation's lock, before anything is changed."""
         await account_rules.require_acting_administrator(request, session)
-        if await session.get(AccountActRow, act_id) is not None:
-            earlier = await account_acts.of_caller(session, act_id, caller)
-            if earlier is None or (earlier.act, earlier.account_id) != (act, account_id):
-                raise _refused("act_id_used")
+        if await _done_before(session, press, caller, act):
             raise _AnsweredBefore()
-        row = await session.get(UserRow, account_id)
-        if row is None or row.released_at is not None:
-            raise _refused("not_found")
-        if people_list.cannot_sign_in(row, ways):
-            raise _refused("cannot_sign_in")
-        if await _identity(session, account_id, ways) != identity:
-            raise _refused("busy")
-        event.listen(session.sync_session, "before_commit", committing)
+        if people_list.cannot_sign_in(await _present(session, press.account_id), ways):
+            raise _Refused("cannot_sign_in")
+        if await _identity(session, press.account_id, ways) != identity:
+            raise _Refused("busy")
+        this.admitted(session)
 
-    try:
+    async with _act() as this:
         ways = await run_file_io(account_rules.sign_in_ways)
         async with repository.sessions() as session:
-            identity = await _identity(session, account_id, ways)
-        press = account_acts.Asked(act_id, account_id)
+            identity = await _identity(session, press.account_id, ways)
         asked = {"actor": account_acts.administrator(caller), "admit": admit, "asked": press}
         if identity is None:
             # Nobody to act on; whether this press was carried out before is asked first all the same.
             async with repository.acting_session(press) as session:
                 await admit(session)
-            raise _refused("cannot_sign_in")
+            raise _Refused("cannot_sign_in")
         if act == account_acts.TURNED_OFF:
             await repository.disable_identity(*identity, **asked)
         else:
-            await repository.enable_identity(*identity, account_id=account_id, restore_held=True, **asked)
-    except _AnsweredBefore:
-        pass
-    except (account_rules.LastAdministrator, account_rules.OwnAccount) as refused:
-        raise _refused(refused.code) from None
-    except ReleasedAccount:
-        raise _refused("not_found") from None
-    except UserNotFoundError:
-        raise _refused("busy") from None
-    except HTTPException as refused:
-        raise _refused("not_allowed") if refused.status_code == 403 else refused from None
-    except (SQLAlchemyError, OSError) as error:
-        logger.warning("An account was not changed, or nobody knows (%s)", type(error).__name__)
-        if not began_to_commit:
-            raise _refused("busy") from None
-        raise HTTPException(500, detail="It is not known whether the account was changed") from None
+            await repository.enable_identity(*identity, account_id=press.account_id, restore_held=True, **asked)
     if (work := getattr(request.app.state, "account_work", None)) is not None:
         work.wake()
-    answer = await _read(request, repository, caller, act_id, admitted=True)
-    return {"act": answer["act"], "person": people_list.person_in(answer, account_id)}
+    return await _answer(request, repository, caller, press)
 
 
 @router.post("/{account_id}/turn-off", summary="Turn An Account Off")
-async def turn_off(account_id: str, body: Press, request: Request, caller: Caller) -> dict[str, Any]:
+async def turn_off(account_id: AccountId, body: Press, request: Request, caller: Caller) -> dict[str, Any]:
     """Answered as soon as the refusal is stored; the server goes on with ending the work."""
-    return await _carry_out(request, caller, account_id, account_acts.TURNED_OFF, body.act_id)
+    return await _turn(request, caller, account_acts.Asked(body.act_id, account_id), account_acts.TURNED_OFF)
 
 
 @router.post("/{account_id}/turn-on", summary="Turn An Account On Again")
-async def turn_on(account_id: str, body: Press, request: Request, caller: Caller) -> dict[str, Any]:
+async def turn_on(account_id: AccountId, body: Press, request: Request, caller: Caller) -> dict[str, Any]:
     """With everything that was held when it was turned off."""
-    return await _carry_out(request, caller, account_id, account_acts.TURNED_ON, body.act_id)
+    return await _turn(request, caller, account_acts.Asked(body.act_id, account_id), account_acts.TURNED_ON)
+
+
+@router.post("/{account_id}/name", summary="Correct A Name")
+async def change_name(account_id: AccountId, body: NewName, request: Request, caller: Caller) -> dict[str, Any]:
+    """Only of an account with a password: the name of a company account comes with each sign-in."""
+    repository, press = _repository(), account_acts.Asked(body.act_id, account_id)
+
+    async def admit(session) -> None:
+        await account_rules.require_acting_administrator(request, session)
+        if await _done_before(session, press, caller, account_acts.RENAMED):
+            raise _AnsweredBefore()
+        row = await _present(session, account_id)
+        if account_id == caller:
+            raise _Refused("self")
+        if not local_account(row):
+            raise _Refused("company_account")
+        if people_list.cannot_sign_in(row, ways):
+            raise _Refused("cannot_sign_in")
+        act.admitted(session)
+
+    async with _act() as act:
+        ways = await run_file_io(account_rules.sign_in_ways)
+        await repository.rename(account_id, body.name, actor=account_acts.administrator(caller), asked=press, admit=admit)
+    return await _answer(request, repository, caller, press)
+
+
+@router.post("/{account_id}/new-link", summary="Make A New Link For Somebody")
+async def make_new_link(account_id: AccountId, body: NewLink, request: Request, caller: Caller) -> dict[str, Any]:
+    """End the password, the sessions and the access tokens of the account, and open it to who has the new link.
+
+    The same press sent again makes another link: the key of the first was only
+    in the answer that got lost. The person is not in this answer, because a
+    list that can't be read would cost the key again.
+    """
+    if await asyncio.to_thread(sign_on_only):
+        raise sign_on_required()
+    if account_id == caller:
+        raise _Refused("self")
+    repository, press, proved = _repository(), account_acts.Asked(body.act_id, account_id), None
+    if body.own_password is not None:
+        # Takes long, so before the lock. What it proved is compared again under it.
+        proved = await confirm_own_password(request, await get_current_user_from_request(request), body.own_password.get_secret_value())
+    async with _act() as act, repository.acting_session(press) as session:
+        acting = await account_rules.require_acting_administrator(request, session)
+        again = await _done_before(session, press, caller, account_acts.LINK_MADE)
+        made = await password_links.make(session, account_id, kind=password_links.NEW, actor=account_acts.administrator(caller), today=body.today, act_id=None if again else body.act_id)
+        account = await _present(session, account_id)
+        # Asked of the role the account has now. Leaving here undoes the link, too.
+        if account_rules.needs_own_password(account, acting) and proved != acting.password_hash:
+            raise _Refused("own_password_required" if body.own_password is None else "busy")
+        address = account.email
+        act.admitted(session)
+        await session.commit()
+    try:
+        await (await auth._resolve_throttle(request))[1].clear_account(normalize_account(address))
+    except LoginThrottleUnavailable:
+        # Using the link clears it once more, and asks nobody.
+        logger.warning("Could not clear the login failure counter of account %s: throttle store unavailable", account_id)
+    return {"key": made.key, "last_day": made.last_day.isoformat(), "instead_of_another": made.instead_of_another}
+
+
+@adding.post(ADDING, status_code=201, summary="Add A Person With A Link")
+async def add_person(body: Newcomer, request: Request, caller: Caller) -> dict[str, Any]:
+    """Create an account without a password, and the link with which its person chooses one."""
+    repository = _repository()
+
+    async def admit(session) -> None:
+        await account_rules.require_acting_administrator(request, session)
+        act.admitted(session)
+
+    try:
+        async with _act() as act:
+            user, made = await local_accounts.add_with_link(repository, body.email, name=body.name, today=body.today, added_by=account_acts.administrator(caller), admit=admit)
+    except NoSeatLeft as full:
+        raise auth._no_seats_error(full, 409) from None
+    except local_accounts.AddAccountRefused as refused:
+        if refused.code == AuthErrorCode.SIGN_ON_REQUIRED:
+            raise sign_on_required() from None
+        raise HTTPException(400, detail={"code": refused.code, "message": refused.message}) from None
+    await assign_created_account(request.app, user)
+    return {"id": str(user.id), "address": user.email, "key": made.key, "last_day": made.last_day.isoformat()}

@@ -1793,6 +1793,8 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     app.include_router(plugins.router)
 
     # Auth API is mounted at /api/v1/auth
+    # Before the route of the same address that it takes the place of once the page "People" is there.
+    app.include_router(people.adding)
     app.include_router(auth.router)
     app.include_router(people.router)
     app.include_router(password_links.router)

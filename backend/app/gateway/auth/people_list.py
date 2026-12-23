@@ -20,12 +20,13 @@ from typing import Any
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.gateway.auth import account_acts, account_rules, account_work
+from app.gateway.auth import account_acts, account_rules, account_work, password_links
 from app.gateway.auth.mode import is_provider_account
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.readers import reader_session
 from deerflow.persistence.user.access import AccountActRow, issuer_key, local_account
+from deerflow.persistence.user.directory import shown_name
 from deerflow.persistence.user.model import UserRow
 from deerflow.utils.file_io import run_file_io
 
@@ -112,6 +113,7 @@ class _Reading:
     acts: dict[tuple[str, str], AccountActRow]
     work: dict[str, dict[str, Any]]
     synths: _Synths | None
+    links: dict[str, password_links.Standing]
 
     def __post_init__(self) -> None:
         found = account_rules.administrators(self.by_id.values(), self.ways, self.refusals)
@@ -144,10 +146,32 @@ class _Reading:
             return [], {"turn_off": "last_administrator"}
         return (["turn_off"] if local_account(row) or issuer_of(row, self.ways) else []), {}
 
-    def _who(self, act: AccountActRow) -> dict[str, str | None]:
-        if act.actor_kind == "operator":
+    def _may_with_password(self, row: UserRow, state: str) -> list[str]:
+        """What only an account with a password of its own knows, and nobody does to themselves."""
+        if not local_account(row) or cannot_sign_in(row, self.ways) or row.id == self.caller:
+            return []
+        return ["new_link", "change_name"] if state == ON else ["change_name"]
+
+    def _link(self, row: UserRow) -> dict[str, Any] | None:
+        found = self.links.get(row.id)
+        if found is None or not local_account(row) or cannot_sign_in(row, self.ways):
+            return None
+        by = self._who(found.row.made_by_kind, found.row.made_by_id)
+        return {
+            "kind": found.row.kind,
+            "state": "open" if found.open else "over",
+            "last_day": found.last_day.isoformat() if found.last_day is not None else None,
+            "by": by if by["kind"] != "gone" else None,
+            "at": _iso(found.row.made_at),
+        }
+
+    def _who_did(self, act: AccountActRow) -> dict[str, str | None]:
+        return self._who(act.actor_kind, act.actor_id)
+
+    def _who(self, kind: str, account_id: str | None) -> dict[str, str | None]:
+        if kind == "operator":
             return {"kind": "provider", "name": None}
-        row = self.by_id.get(act.actor_id or "")
+        row = self.by_id.get(account_id or "")
         if row is None or row.released_at is not None:
             return {"kind": "gone", "name": None}
         if row.id == self.caller:
@@ -157,7 +181,7 @@ class _Reading:
     def _came(self, row: UserRow, company: bool) -> dict[str, Any]:
         added = self.acts.get((row.id, account_acts.ADDED))
         if added is not None:
-            return {"how": "added", "by": self._who(added), "at": _iso(added.at)}
+            return {"how": "added", "by": self._who_did(added), "at": _iso(added.at)}
         return {"how": "first_sign_in" if company else "here", "by": None, "at": _iso(row.created_at)}
 
     def person(self, row: UserRow) -> dict[str, Any]:
@@ -167,6 +191,8 @@ class _Reading:
         silent = company and state == ON and row.last_sign_in_at is not None and self.now - _aware(row.last_sign_in_at) > LONG_SILENT
         change = self.acts.get((row.id, account_acts.TURNED_OFF if state == OFF else account_acts.TURNED_ON))
         may, why_not = self._may(row, state)
+        may += self._may_with_password(row, state)
+        link = self._link(row)
         work = self.work.get(row.id) if state == OFF else None
         if work is not None and cannot_sign_in(row, self.ways):
             # Trying again is turning off again, and that is refused for them.
@@ -179,15 +205,17 @@ class _Reading:
             "sign_in": "company" if company else "password",
             "state": state,
             "not_signed_in_yet": unseen,
-            "group": "off" if state == OFF else "waiting" if unseen and state == ON else "on",
+            "group": "off" if state == OFF else "waiting" if (unseen or link is not None) and state == ON else "on",
             "last_sign_in_at": _iso(row.last_sign_in_at),
             "long_silent": silent,
             # The role of a company account comes from the provider's list or from the sign-in.
             "administrator": {"set_by": "provider" if company else None} if row.id in self._administrators else None,
-            "last_change": {"act": change.act, "by": self._who(change), "at": _iso(change.at)} if change is not None else None,
+            "last_change": {"act": change.act, "by": self._who_did(change), "at": _iso(change.at)} if change is not None else None,
             "came": self._came(row, company),
             "synths": self.synths.of(row.id, off=state == OFF) if self.synths is not None else None,
             "work": work,
+            "link": link,
+            "own_password": "new_link" in may and account_rules.needs_own_password(row, self.by_id[self.caller]),
             "may": may,
             "why_not": why_not,
             "delete_loses": None,
@@ -195,7 +223,7 @@ class _Reading:
 
 
 def _name(row: UserRow) -> str | None:
-    return (row.display_name or "").strip() or None
+    return shown_name((row.display_name or "").strip() or None, row.email)
 
 
 def issuer_of(row: UserRow, ways: account_rules.SignInWays) -> str | None:
@@ -228,6 +256,7 @@ async def read(repository: SQLiteUserRepository, *, caller: str, synths: bool, a
             acts=await _last_acts(session),
             work=await account_work.standing(session, [row.id for row in seated if refusals.is_off(row)]),
             synths=await _Synths.read(session) if synths else None,
+            links=await password_links.standing(session),
         )
         act = await account_acts.of_caller(session, act_id, caller) if act_id is not None else None
         allowed = await repository.seats_allowed(session) if repository.seats_allowed is not None else None
