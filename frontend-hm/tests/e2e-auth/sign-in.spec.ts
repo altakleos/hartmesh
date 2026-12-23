@@ -501,7 +501,13 @@ for (const [locale, copy] of Object.entries(linkWords)) {
       for (const [name, query] of [
         ["48-sign-in", ""],
         ["42-signed-out-link", "?error=new_link"],
+        ["42-signed-out-link-dark", "?error=new_link"],
       ] as const) {
+        const dark = name.endsWith("dark");
+        await page.addInitScript(
+          (theme) => localStorage.setItem("theme", theme),
+          dark ? "dark" : "light",
+        );
         for (const [look, width, zoom] of [
           ["narrow-200", 320, 2],
           ["phone", 360, 1],
@@ -514,6 +520,9 @@ for (const [locale, copy] of Object.entries(linkWords)) {
             content: `html { font-size: ${zoom * 100}% }`,
           });
           await expect(page.getByText(copy.forgot)).toBeVisible();
+          await expect(page.locator("html")).toHaveClass(
+            dark ? /\bdark\b/ : /\blight\b/,
+          );
           const reason = page.locator("main").getByRole("alert");
           if (query) await expect(reason).toHaveText(copy.why);
           else await expect(reason).toHaveCount(0);

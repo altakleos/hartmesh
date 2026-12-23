@@ -17,7 +17,7 @@ export function createZhCN(product: string): Translations {
       ? `为你所在公司运行 ${product} 的人员`
       : kind === "person" && name
         ? ` ${name} `
-        : "管理员";
+        : "一位管理员";
   const storageWait = (provider: string | null) =>
     provider
       ? `在 ${provider} 修复前，对话可以继续，但无法使用文件。`
@@ -3302,18 +3302,22 @@ export function createZhCN(product: string): Translations {
     },
     ownLinks: {
       title: "管理员可以做什么",
+      cannot:
+        "管理员使用自己的账号时，无法打开你的私有 Synth，也无法打开你未共享的对话和文件。",
       about:
         "管理员可以为你生成新链接，例如在你忘记密码时。使用该链接的人会以你的身份登录。最近 90 天内为你生成的链接会列在这里。",
       none: "最近 90 天内没有为你生成过链接。",
-      madeBy: (by, when) => `由${linkMaker(by)}于 ${when} 生成。`,
-      usedAt: (when) => `已于 ${when} 使用。`,
+      notLoaded: "无法加载这些链接。",
+      madeBy: (by, when) =>
+        `由${linkMaker(by)}${when ? `于 ${when} ` : ""}生成。`,
+      usedAt: (when) => (when ? `已于 ${when} 使用。` : "已使用。"),
       notUsed: "尚未使用。",
       over: "未使用，已失效。",
       today: (time) => `今天 ${time}`,
       yesterday: (time) => `昨天 ${time}`,
       failed: "操作未成功，请重试。",
-      used: (day, time, by, made) =>
-        `有人于 ${day} ${time} 使用${by.kind === "provider" ? "由" : ""}${linkMaker(by)}于 ${made} 生成的链接，为你的账号设置了新密码。`,
+      used: (at, by, made) =>
+        `有人${at ? `于 ${at.day} ${at.time} ` : ""}使用${by.kind === "provider" ? "由" : ""}${linkMaker(by)}${made ? `于 ${made} ` : ""}生成的链接，为你的账号设置了新密码。`,
       notYou: "如果不是你本人操作，请告知管理员，并获取新链接。",
       ok: "知道了",
     },

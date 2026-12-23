@@ -12,7 +12,8 @@ export function LinksForMe() {
   const open = useFeatures(selectPasswordLinks, { refetchOnMount: false }).data;
   const { links, failed, offered, refetch } = useOwnLinks(!!open);
   if (!open || !offered) return null;
-  const moment = (value: string) => linkMoment(value, locale, copy);
+  const moment = (value: string | null) =>
+    value && linkMoment(value, locale, copy);
 
   return (
     <section
@@ -22,6 +23,7 @@ export function LinksForMe() {
       <h3 id="administrators-can" className="font-semibold">
         {copy.title}
       </h3>
+      <p>{copy.cannot}</p>
       <p>{copy.about}</p>
       {links ? (
         links.length ? (
@@ -30,7 +32,7 @@ export function LinksForMe() {
               <li key={link.id} className="border-t py-2.5">
                 <p>{copy.madeBy(link.made_by, moment(link.made_at))}</p>
                 <p>
-                  {link.state === "used" && link.used_at
+                  {link.state === "used"
                     ? copy.usedAt(moment(link.used_at))
                     : link.state === "open"
                       ? copy.notUsed
@@ -46,7 +48,7 @@ export function LinksForMe() {
         )
       ) : failed ? (
         <div role="alert" className="space-y-2">
-          <p className="text-bad">{copy.failed}</p>
+          <p className="text-bad">{copy.notLoaded}</p>
           <Button variant="outline" onClick={() => void refetch()}>
             {t.login.retry}
           </Button>

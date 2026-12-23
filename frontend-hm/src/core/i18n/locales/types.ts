@@ -2794,16 +2794,23 @@ export interface Translations {
   /** What the reader is told of links made for their own account. */
   ownLinks: {
     title: string;
+    cannot: string;
     about: string;
     none: string;
-    madeBy: (by: LinkMaker, when: string) => string;
-    usedAt: (when: string) => string;
+    notLoaded: string;
+    /** A time is null where it cannot be read. */
+    madeBy: (by: LinkMaker, when: string | null) => string;
+    usedAt: (when: string | null) => string;
     notUsed: string;
     over: string;
     today: (time: string) => string;
     yesterday: (time: string) => string;
     failed: string;
-    used: (day: string, time: string, by: LinkMaker, made: string) => string;
+    used: (
+      at: { day: string; time: string } | null,
+      by: LinkMaker,
+      made: string | null,
+    ) => string;
     notYou: string;
     ok: string;
   };

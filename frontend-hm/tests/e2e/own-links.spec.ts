@@ -127,6 +127,9 @@ const screens: Record<string, { address: string; links: Link[] | null }> = {
       .map((one) => ({ ...one, notice: true })),
   },
 };
+/** Where the answer to "OK" is lost. */
+const lost = "told-but-ok-failed";
+screens[lost] = screens["44-told-of-a-used-link"]!;
 const titles = {
   "en-US": { part: "What administrators can do", ok: "OK" },
   "zh-CN": { part: "管理员可以做什么", ok: "知道了" },
@@ -143,6 +146,7 @@ for (const [name, { address, links }] of Object.entries(screens)) {
           { name: "locale", value: locale, url: baseURL! },
         ]);
         await list(page, links);
+        await page.route(TOLD, (route) => route.abort("connectionreset"));
         for (const [look, width, zoom, dark] of [
           ["narrow-200", 320, 2, false],
           ["phone", 360, 1, false],
@@ -178,6 +182,10 @@ for (const [name, { address, links }] of Object.entries(screens)) {
           const last = inSettings
             ? part.locator("p").last()
             : part.getByRole("button", { name: titles[locale].ok });
+          if (name === lost) {
+            await last.click();
+            await expect(part.getByRole("alert")).toBeVisible();
+          }
           await last.scrollIntoViewIfNeeded();
           const inside = await part.evaluate((element) => {
             const { left, right } = element.getBoundingClientRect();

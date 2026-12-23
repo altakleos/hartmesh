@@ -3591,18 +3591,22 @@ export function createEnUS(product: string): Translations {
     },
     ownLinks: {
       title: "What administrators can do",
+      cannot:
+        "From their own account, administrators can't open your private synths, or chats and files you haven't shared.",
       about:
         "An administrator can make you a new link, for example when you forget your password. Whoever uses it gets in as you. Links made for you in the last 90 days are listed here.",
       none: "No link was made for you in the last 90 days.",
-      madeBy: (by, when) => `Made by ${linkMaker(by)}, ${when}.`,
-      usedAt: (when) => `Used ${when}.`,
+      notLoaded: "The links could not be loaded.",
+      madeBy: (by, when) =>
+        `Made by ${linkMaker(by)}${when ? `, ${when}` : ""}.`,
+      usedAt: (when) => (when ? `Used ${when}.` : "Used."),
       notUsed: "Not used yet.",
       over: "Not used. It no longer works.",
       today: (time) => `today at ${time}`,
       yesterday: (time) => `yesterday at ${time}`,
       failed: "That did not work. Try again.",
-      used: (day, time, by, made) =>
-        `Somebody chose a new password for your account on ${day} at ${time}, with a link ${linkMaker(by)} made on ${made}.`,
+      used: (at, by, made) =>
+        `Somebody chose a new password for your account${at ? ` on ${at.day} at ${at.time}` : ""}, with a link ${linkMaker(by)} made${made ? ` on ${made}` : ""}.`,
       notYou:
         "If that was not you, tell an administrator, and ask for a new link.",
       ok: "OK",

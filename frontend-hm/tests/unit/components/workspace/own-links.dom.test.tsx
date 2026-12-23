@@ -1,5 +1,9 @@
 import { afterEach, beforeAll, beforeEach, expect, it, rs } from "@rstest/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -57,6 +61,7 @@ const lost: Answer = () => Promise.reject(new TypeError("connection lost"));
 
 let calls: { path: string; body?: unknown }[];
 let answers: Record<string, Answer>;
+let client: QueryClient;
 const asked = (path: string) => calls.filter((call) => call.path === path);
 
 beforeAll(async () => {
@@ -82,13 +87,14 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  onlineManager.setOnline(true);
   company = false;
   rs.useRealTimers();
   rs.restoreAllMocks();
 });
 
 function show(page: React.ReactNode, zh = false) {
-  const client = new QueryClient({
+  client = new QueryClient({
     defaultOptions: { queries: { retryDelay: 1 } },
   });
   return render(
@@ -189,6 +195,9 @@ it("lists each link with its maker and what became of it", async () => {
   ]);
   screen.getByRole("heading", { name: "What administrators can do" });
   screen.getByText(
+    "From their own account, administrators can't open your private synths, or chats and files you haven't shared.",
+  );
+  screen.getByText(
     "An administrator can make you a new link, for example when you forget your password. Whoever uses it gets in as you. Links made for you in the last 90 days are listed here.",
   );
 });
@@ -211,8 +220,17 @@ it("lists them in Chinese", async () => {
   expect((await rows()).map((row) => row.textContent)).toEqual([
     "由 Ben Berg 于 今天 09:40 生成。已于 昨天 15:05 使用。",
     "由为你所在公司运行 HartMesh 的人员于 12月21日 生成。尚未使用。",
-    "由管理员于 12月21日 生成。未使用，已失效。",
+    "由一位管理员于 12月21日 生成。未使用，已失效。",
   ]);
+});
+
+it("says in Chinese what administrators cannot open, and that the list is missing", async () => {
+  answers[MINE] = json({}, 503);
+  show(<AccountSettingsPage />, true);
+  await screen.findByText("无法加载这些链接。");
+  screen.getByText(
+    "管理员使用自己的账号时，无法打开你的私有 Synth，也无法打开你未共享的对话和文件。",
+  );
 });
 
 it("says that there is none", async () => {
@@ -226,6 +244,8 @@ it("never takes a missing list for an empty one", async () => {
   answers[MINE] = json({ detail: { code: "busy", message: "INTERNAL" } }, 503);
   show(<AccountSettingsPage />);
   const again = await screen.findByRole("button", { name: "Try again" });
+  screen.getByText("The links could not be loaded.");
+  expect(screen.queryByText(/did not work/)).toBeNull();
   expect(screen.queryByText(/No link was made/)).toBeNull();
   expect(screen.queryByText(/INTERNAL/)).toBeNull();
   answers[MINE] = listed(link("a"));
@@ -270,6 +290,7 @@ it("tells of used links and confirms exactly the ones that were shown", async ()
   answers[TOLD] = listed(...both.map((one) => ({ ...one, notice: false })));
   show(<UsedLinkNotice />);
   const press = await ok();
+  press.focus();
   screen.getByText(first);
   screen.getByText(second);
   screen.getByText(
@@ -333,6 +354,105 @@ it("sends once, however often it is pressed", async () => {
   fireEvent.click(press);
   await settled();
   expect(asked(TOLD)).toHaveLength(1);
+});
+
+it("leaves the focus with somebody who writes meanwhile", async () => {
+  answers[MINE] = listed(both[0]);
+  let answer = (_: Response) => undefined as void;
+  answers[TOLD] = () => new Promise((resolve) => (answer = resolve));
+  show(
+    <>
+      <UsedLinkNotice />
+      <textarea aria-label="Message" />
+    </>,
+  );
+  const press = await ok();
+  press.focus();
+  fireEvent.click(press);
+  await waitFor(() => expect(asked(TOLD)).toHaveLength(1));
+  screen.getByRole("textbox").focus();
+  answer(await listed()());
+  await waitFor(() => expect(screen.queryByText(first)).toBeNull());
+  expect(document.activeElement).toBe(screen.getByRole("textbox"));
+});
+
+it("says at once that it did not work without a connection", async () => {
+  answers[MINE] = listed(both[0]);
+  answers[TOLD] = lost;
+  show(<UsedLinkNotice />);
+  const press = await ok();
+  act(() => onlineManager.setOnline(false));
+  fireEvent.click(press);
+  await screen.findByText("That did not work. Try again.");
+});
+
+it.each([403, 404])(
+  "goes when the server has no such list any more (%s)",
+  async (status) => {
+    answers[MINE] = listed(both[0]);
+    answers[TOLD] = json({}, status);
+    show(<UsedLinkNotice />);
+    const press = await ok();
+    answers[MINE] = json({}, status);
+    fireEvent.click(press);
+    await waitFor(() => expect(screen.queryByText(first)).toBeNull());
+  },
+);
+
+it("shows what the list has now when the server refuses the answer", async () => {
+  answers[MINE] = listed(both[0]);
+  answers[TOLD] = json({}, 403);
+  show(<UsedLinkNotice />);
+  const press = await ok();
+  answers[MINE] = listed(both[2]);
+  fireEvent.click(press);
+  await screen.findByText(second);
+  expect(screen.queryByText(first)).toBeNull();
+});
+
+it("is not brought back by a list that was asked for before", async () => {
+  answers[MINE] = listed(both[0]);
+  answers[TOLD] = listed({ ...both[0], notice: false });
+  show(<UsedLinkNotice />);
+  const press = await ok();
+  let answer = (_: Response) => undefined as void;
+  answers[MINE] = () => new Promise((resolve) => (answer = resolve));
+  void client.invalidateQueries({ queryKey: ["own-links"] });
+  await waitFor(() => expect(asked(MINE)).toHaveLength(2));
+  fireEvent.click(press);
+  await waitFor(() => expect(screen.queryByText(first)).toBeNull());
+  answer(await listed(both[0])());
+  await settled();
+  expect(screen.queryByText(first)).toBeNull();
+});
+
+it.each([
+  [
+    false,
+    "Made by Ben Berg.Used.",
+    "Somebody chose a new password for your account, with a link Ben Berg made.",
+  ],
+  [
+    true,
+    "由 Ben Berg 生成。已使用。",
+    "有人使用 Ben Berg 生成的链接，为你的账号设置了新密码。",
+  ],
+])("leaves out a time it cannot read (Chinese: %s)", async (zh, row, news) => {
+  const strange = [
+    link("a", { made_at: "soon", used_at: "", notice: true }),
+    link("b", { made_at: undefined, used_at: null, notice: true }),
+    link("c", { made_at: 7, used_at: {}, notice: true }),
+  ];
+  answers[MINE] = listed(...strange);
+  show(
+    <>
+      <UsedLinkNotice />
+      <AccountSettingsPage />
+    </>,
+    zh,
+  );
+  expect((await rows()).map((one) => one.textContent)).toEqual([row, row, row]);
+  expect(await screen.findAllByText(news)).toHaveLength(3);
 });
 
 it("asks for no list while there is nothing to tell", async () => {

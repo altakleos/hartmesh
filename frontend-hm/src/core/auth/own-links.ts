@@ -6,12 +6,18 @@ import { getBackendBaseURL } from "@/core/config";
 
 import { useAuth } from "./AuthProvider";
 
+// A time that cannot be read is left out, not the link.
+const time = z
+  .string()
+  .refine((value) => !Number.isNaN(Date.parse(value)))
+  .nullable()
+  .catch(null);
 const linkSchema = z.object({
   id: z.string(),
   made_by: z.object({ kind: z.string(), name: z.string().nullish() }),
-  made_at: z.string(),
+  made_at: time,
   state: z.string(),
-  used_at: z.string().nullish(),
+  used_at: time,
   notice: z.boolean(),
 });
 const answerSchema = z.object({ links: z.array(linkSchema) });
@@ -20,7 +26,7 @@ const answerSchema = z.object({ links: z.array(linkSchema) });
 export type OwnLink = z.infer<typeof linkSchema>;
 
 /** The server has no such list for this person. */
-class NotOffered extends Error {}
+export class NotOffered extends Error {}
 
 async function call(path: string, init: RequestInit): Promise<OwnLink[]> {
   const response = await fetch(
@@ -51,11 +57,12 @@ export function useOwnLinks(enabled = true) {
     retry: (failures, reason) =>
       failures < 2 && !(reason instanceof NotOffered),
   });
+  const offered = !(error instanceof NotOffered);
   return {
     queryKey,
-    links: data,
+    links: offered ? data : undefined,
     failed: isError,
-    offered: !(error instanceof NotOffered),
+    offered,
     refetch,
   };
 }
