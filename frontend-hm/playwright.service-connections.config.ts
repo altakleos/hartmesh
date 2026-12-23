@@ -8,6 +8,9 @@ const baseURL = `http://127.0.0.1:${frontendPort}`;
 const config = defineConfig({
   testDir: "./tests/e2e-service-connections",
   workers: 1,
+  // One after another all the same; this lets a job take half of a file. Every
+  // test starts its own company or takes its connection away again.
+  fullyParallel: true,
   timeout: 90_000,
   use: { baseURL, ...devices["Desktop Chrome"] },
   webServer: [

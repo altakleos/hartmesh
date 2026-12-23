@@ -47,6 +47,8 @@ SPECIALIZED = {
         "webkit-phone-4",
         *(f"e2e-tests ({n})" for n in range(1, 5)),
         "e2e-tests (sign-in)",
+        "e2e-tests (services-1)",
+        "e2e-tests (services-2)",
         "e2e-tests (slack-app-1)",
         "e2e-tests (slack-app-2)",
     ],

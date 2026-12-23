@@ -65,19 +65,23 @@ def test_the_desktop_shards_cover_the_suite_once():
     shard = words.index("--shard=${{")
     assert words[shard : shard + 3] == ["--shard=${{", "matrix.shard", f"}}}}/{len(shards)}"] and "--workers=3" in words
     # The jobs of the sign-in suites run no part of the suite, so the parts stay whole.
-    assert job["strategy"]["matrix"]["include"] == [{"shard": "sign-in"}, {"shard": "slack-app-1"}, {"shard": "slack-app-2"}]
-    assert step["if"] == "${{ matrix.shard != 'sign-in' && !startsWith(matrix.shard, 'slack-app') }}"
+    assert job["strategy"]["matrix"]["include"] == [{"shard": name} for name in ("sign-in", "services-1", "services-2", "slack-app-1", "slack-app-2")]
+    assert step["if"] == "${{ matrix.shard != 'sign-in' && !startsWith(matrix.shard, 'services') && !startsWith(matrix.shard, 'slack-app') }}"
 
 
 def test_the_sign_in_suites_run_in_jobs_of_their_own_and_nowhere_else():
     job = _browser_job("e2e-tests.yml", "e2e-tests")
     # Each takes minutes; beside a part of the suite it made that job the last to finish.
-    sign_in, slack_app = "matrix.shard == 'sign-in'", "startsWith(matrix.shard, 'slack-app')"
-    for config, where in {"playwright.auth.config.ts": sign_in, "playwright.service-connections.config.ts": sign_in, "playwright.slack-app.config.ts": slack_app}.items():
+    halves = {"playwright.service-connections.config.ts": "services", "playwright.slack-app.config.ts": "slack-app"}
+    for config, name in {"playwright.auth.config.ts": None, **halves}.items():
         (step,) = [step for step in job["steps"] if config in step.get("run", "")]
+        where = f"startsWith(matrix.shard, '{name}')" if name else "matrix.shard == 'sign-in'"
         assert step["if"] == f"${{{{ !cancelled() && {where} && steps.chromium.outcome == 'success' }}}}"
-    # The last one, in two halves of its tests.
-    assert '--shard="${PART#slack-app-}/2"' in step["run"] and step["env"]["PART"] == "${{ matrix.shard }}"
+        if name:
+            # In two halves of its tests, so of one file too, and still one test after another.
+            assert f'--shard="${{PART#{name}-}}/2"' in step["run"] and step["env"]["PART"] == "${{ matrix.shard }}"
+            suite = (ROOT / "frontend-hm" / config).read_text(encoding="utf-8")
+            assert "fullyParallel: true," in suite and "workers: 1," in suite
 
 
 @pytest.mark.parametrize(("workflow", "job"), BROWSER_JOBS)
@@ -156,8 +160,8 @@ def test_connection_gateway_changes_run_the_settings_browser_journey():
     checks = [step for step in job["steps"] if "playwright.service-connections.config.ts" in step.get("run", "")]
     assert len(checks) == 1
     assert checks[0]["working-directory"] == "frontend-hm"
-    assert checks[0]["if"] == "${{ !cancelled() && matrix.shard == 'sign-in' && steps.chromium.outcome == 'success' }}"
-    assert {"shard": "sign-in"} in job["strategy"]["matrix"]["include"]
+    assert checks[0]["if"] == "${{ !cancelled() && startsWith(matrix.shard, 'services') && steps.chromium.outcome == 'success' }}"
+    assert [{"shard": "services-1"}, {"shard": "services-2"}] == [entry for entry in job["strategy"]["matrix"]["include"] if entry["shard"].startswith("services")]
 
 
 @pytest.mark.parametrize(("workflow", "job"), BROWSER_JOBS)
