@@ -587,7 +587,7 @@ class AgentWork:
         if admission is not None:
             await admission(session)
         if request.action in {"edit", "reconcile_mandate", "reopen", "changes_requested"}:
-            await timed_tasks.require_newest(session, work_id)
+            await timed_tasks.require_newest(session, work_id, changes=request.action == "changes_requested")
         if row.revision != request.expected_revision or row.assignment_revision != request.expected_assignment_revision or row.revision >= 2147483647:
             raise WorkRevisionConflict("Work changed; reload before acting")
         active_attempt = await session.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == row.id, AgentWorkAttemptRow.status.in_(UNRESOLVED)))
@@ -672,7 +672,9 @@ class AgentWork:
                 row.status = "open"
         elif action in {"cancel", "reopen", "changes_requested"}:
             valid = {"cancel": {"open", "blocked", "submitted"}, "reopen": {"completed", "cancelled"}, "changes_requested": {"submitted"}}
-            if row.status not in valid[action]:
+            # What a repeating task reported is done without a review, and can still be asked to change.
+            unreviewed = action == "changes_requested" and (row.status, row.review_state) == ("completed", "reported") and await timed_tasks.goes_without_review(session, row.id)
+            if row.status not in valid[action] and not unreviewed:
                 raise AgentConflict("This transition is unavailable for the current Work state")
             row.status = "cancelled" if action == "cancel" else "open"
             row.assignment_revision += 1

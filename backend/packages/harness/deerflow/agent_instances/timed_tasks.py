@@ -70,12 +70,12 @@ async def last_made(session, task_id: str) -> str | None:
     return await session.scalar(select(piece.work_id).join(time, time.id == piece.occurrence_id).where(piece.task_id == task_id, piece.work_id.is_not(None)).order_by(time.occurrence_seq.desc()).limit(1))
 
 
-async def require_newest(session, work_id: str, *, starts: str | None = None) -> bool:
+async def require_newest(session, work_id: str, *, starts: str | None = None, changes: bool = False) -> bool:
     """Whether a task made this assignment; then nobody goes on with it once there is a later one or the task was withdrawn.
 
     Call it under the synth's row, as every start and every change of an
     assignment does. ``starts`` is the start being asked for: the task's own
-    needs nothing of this.
+    needs nothing of this. ``changes``: somebody asks for changes to its result.
     """
     if not SYNTH_TASKS_READY:
         return False
@@ -87,7 +87,8 @@ async def require_newest(session, work_id: str, *, starts: str | None = None) ->
     if status == "cancelled":
         raise task_withdrawn()
     if await last_made(session, task_id) != work_id:
-        raise Refusal("The task has gone on since, so nobody works on this earlier piece any more.", reason="newer-piece")
+        told = "A newer result has come since. Ask for changes to that one." if changes else "The task has gone on since, so nobody works on this earlier piece any more."
+        raise Refusal(told, reason="newer-piece")
     return True
 
 
