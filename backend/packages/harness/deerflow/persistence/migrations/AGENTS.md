@@ -1,6 +1,6 @@
 Decide each new table and column in `app/gateway/account_data/register.py`.
 
-`0083_held_while_off`: two tables. Any row blocks downgrade.
+`0090_agent_instance_jobs`, `0083_held_while_off`: new tables. Any row blocks downgrade.
 
 `0082_account_acts`: a stored administrator or a limited account sets
 `administrator_existed`. An act, a kept name or a fact no account shows blocks downgrade.

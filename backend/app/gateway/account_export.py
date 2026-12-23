@@ -30,6 +30,8 @@ The archive::
                                           named only while the person has access to it
     service-questions.json                questions connected services asked the person, and
                                           the answers; written only when there are any
+    synth-jobs.json                       what each synth the person owns was made for; written
+                                          only when there is one with a job
 
 It holds no credential: no token, provider key or connection secret is in any
 of these, and nothing an administrator configured for the whole company. The
@@ -177,6 +179,26 @@ async def service_questions_export_document(user_id: str) -> list[dict[str, Any]
     sessions = get_session_factory()
     rows = await ServiceQuestionRepository(sessions).for_requester(user_id) if sessions is not None else []
     return [{key: value.isoformat() if hasattr(value, "isoformat") else value for key, value in row.items()} for row in rows] or None
+
+
+async def synth_jobs_export_document(user_id: str) -> list[dict[str, Any]] | None:
+    """What stays with the synths this person owns of the jobs they were made from; ``None`` without any."""
+    from deerflow.config import synth_start
+    from deerflow.persistence.agent_instances.model import AgentInstanceJobRow, AgentInstanceRow
+    from deerflow.persistence.engine import get_session_factory
+
+    sessions = get_session_factory()
+    if sessions is None or not synth_start.SYNTH_START_READY:
+        return None
+    query = (
+        select(AgentInstanceRow.name, AgentInstanceJobRow)
+        .join(AgentInstanceJobRow, AgentInstanceJobRow.instance_id == AgentInstanceRow.id)
+        .where(AgentInstanceRow.owner_id == user_id, AgentInstanceRow.status != "deleted")
+        .order_by(AgentInstanceRow.created_at, AgentInstanceRow.id)
+    )
+    async with sessions() as session:
+        rows = (await session.execute(query)).all()
+    return [{"synth_id": job.instance_id, "synth_name": name, "title": job.title, "text": job.text, "needs": job.needs, "first": job.first} for name, job in rows] or None
 
 
 async def telegram_export_document(user_id: str) -> dict[str, Any] | None:
@@ -683,6 +705,8 @@ def _readme(manifest: dict[str, Any], *, own_files: int, own_bytes: int, has: di
     lines.append("- `telegram.json`: your Telegram settings, your bots and what you did from them. It holds no bot token." if has["telegram"] else "- There is no `telegram.json`: you have not used Telegram here.")
     if has.get("questions"):
         lines.append("- `service-questions.json`: the questions connected services asked you in conversations, and your answers.")
+    if has.get("synth_jobs"):
+        lines.append("- `synth-jobs.json`: what each of your synths was made for, what that needs, and the first message to it.")
     lines += ["", "This is a readable export, not an automatic restore format. Work changed during preparation may reflect different moments; skipped files are listed below."]
     lines += ["", "## Conversations", ""]
     if not manifest["conversations"]:
@@ -1333,6 +1357,11 @@ class AccountExportService:
             questions = await service_questions_export_document(user_id)
             if questions is not None:
                 written.append(await self._off_loop(job, parts.add_bytes, "service-questions.json", _json(questions)))
+            synth_jobs = await synth_jobs_export_document(user_id)
+            if synth_jobs is not None:
+                # Downloaded only while the person still has access to each synth it names.
+                job.telegram_synths |= {row["synth_id"] for row in synth_jobs}
+                written.append(await self._off_loop(job, parts.add_bytes, "synth-jobs.json", _json(synth_jobs)))
             memory = await self._memory(user_id, None, skipped)
             if memory is not None:
                 written.append(await self._off_loop(job, parts.add_bytes, "memory.json", _json(memory)))
@@ -1381,6 +1410,7 @@ class AccountExportService:
                     "preferences": preferences is not None,
                     "telegram": telegram is not None,
                     "questions": questions is not None,
+                    "synth_jobs": synth_jobs is not None,
                 },
             )
             written.append(await self._off_loop(job, parts.add_bytes, README_NAME, readme))

@@ -31,7 +31,7 @@ from deerflow.mcp.service_catalog import load_service_pack
 RECORDED = Path(__file__).parent / "fixtures" / "synth_start_closed.json"
 # Every route, schema and field the work adds to the Gateway's description.
 # Each part of the work adds its own here.
-ADDED_NAMES = {"synth_start"}
+ADDED_NAMES = {"synth_start", "job", "digest", "needs", "for", "service", "time", "ReadJob", "NeededFile", "NeededService", "NeededTime"}
 
 
 def _words(english):

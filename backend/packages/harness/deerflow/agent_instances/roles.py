@@ -2,6 +2,7 @@
 
 import logging
 
+from deerflow.agent_instances.contract import JobChanged
 from deerflow.config import synth_start
 from deerflow.config.app_config import get_app_config
 from deerflow.config.tenant_bundle import configured_tenant_bundle
@@ -24,7 +25,31 @@ def role_templates() -> list[dict]:
 
 
 def roles_and_jobs() -> dict[str, list[dict]]:
-    """The jobs of this installation, and the same list as the readers of roles take it: in English."""
+    """The jobs of this installation, and the same list as the readers of roles take it: in English.
+
+    Whoever creates a synth from a job sends its ``digest`` back, so that nobody gets another job than the one they read.
+    """
+    from deerflow.config.job_catalog import digest_of
+
+    _found, jobs, rows = _read_jobs()
+    shown = [job.shown() for job in jobs]
+    return {"roles": rows, "jobs": [{**job, "digest": digest_of(job)} for job in shown]}
+
+
+def listed_job(job_id: str, digest: str):
+    """The job a person read, with every need it has, and the settings it gives a synth; or ``JobChanged``."""
+    from deerflow.config.job_catalog import digest_of
+
+    found, jobs, rows = _read_jobs()
+    for job, row in zip(jobs, rows, strict=True):
+        if job.id == job_id and digest_of(job.shown()) == digest:
+            whole = next(entry for entry in found.jobs if entry.id == job_id)
+            return whole, {name: row[name] for name in ("skills", "work_policy") if row[name] is not None}
+    raise JobChanged()
+
+
+def _read_jobs():
+    """The list that counts, those of its jobs that are shown, and their rows as roles."""
     from deerflow.config.job_catalog import load_jobs
     from deerflow.mcp.service_catalog import current_service_catalog
 
@@ -33,7 +58,7 @@ def roles_and_jobs() -> dict[str, list[dict]]:
     jobs = found.listed(catalogue)
     roles = [RoleConfig(id=job.id, name=job.title["en"], description=job.text["en"], soul=job.instructions["en"], skills=list(job.skills), work_policy=job.work_policy) for job in jobs]
     source = {"customer": "tenant bundle: roles.json", "pack": "product pack: roles.json", "release": "ui.roles"}[found.source]
-    return {"roles": _with_public_skills(config, roles, source, found.problems, names=[f"job {job.id}" for job in jobs]), "jobs": [job.shown() for job in jobs]}
+    return found, jobs, _with_public_skills(config, roles, source, found.problems, names=[f"job {job.id}" for job in jobs])
 
 
 def _with_public_skills(config, roles, source: str, told: tuple[str, ...] = (), names: list[str] | None = None) -> list[dict]:

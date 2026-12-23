@@ -448,6 +448,14 @@ TABLES: tuple[Table, ...] = (
     Table("human_input_responses", GOES, _SYNTH_PART, found={"request_id": "human_input_requests.id"}, people="actor_id text choice sources", plain="id request_id disposition request_revision assignment_revision created_at"),
     Table("human_input_events", GOES, _SYNTH_PART, found={"instance_id": SYNTH}, people="actor_id request receipt", plain="id instance_id request_id actor_kind operation_id action revision created_at"),
     Table("human_input_reads", GOES, "What this person has seen; others have their own rows.", found={"actor_id": PERSON, "request_id": "human_input_requests.id"}, people="actor_id", plain="request_id revision"),
+    Table(
+        "agent_instance_jobs",
+        GOES,
+        "What a private synth was made for, in its owner's words where they wrote it. Of a synth others use, first message, time and first conversation went when the person's seat was released.",
+        found={"instance_id": SYNTH},
+        people="needs first first_thread_id given hidden_at",
+        plain="instance_id job_id title text skills work_policy",
+    ),
     Table("synth_library_entries", GOES, _SYNTH_PART, found={"instance_id": SYNTH}, people="path saved_by source_id", plain="instance_id source_kind saved_at"),
     Table(
         "synth_connection_grants",

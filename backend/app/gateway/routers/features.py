@@ -300,7 +300,7 @@ class VoiceInputFeature(BaseModel):
     max_duration_seconds: int = 0
 
 
-class _DescribedOnceOpen:
+class DescribedOnceOpen:
     """Leaves a field out of the API description while what it tells of is closed."""
 
     def __init__(self, is_open):
@@ -335,8 +335,8 @@ class FeaturesResponse(BaseModel):
     branding: BrandingFeature
     telegram: TelegramFeature | None = None
     scheduled_tasks: ScheduledTasksFeature
-    synth_tasks: Annotated[bool, _DescribedOnceOpen(lambda: timed_tasks.SYNTH_TASKS_READY)] = Field(default=False, exclude_if=lambda value: not value)
-    synth_start: Annotated[bool, _DescribedOnceOpen(lambda: synth_start.SYNTH_START_READY)] = Field(default=False, exclude_if=lambda value: not value)
+    synth_tasks: Annotated[bool, DescribedOnceOpen(lambda: timed_tasks.SYNTH_TASKS_READY)] = Field(default=False, exclude_if=lambda value: not value)
+    synth_start: Annotated[bool, DescribedOnceOpen(lambda: synth_start.SYNTH_START_READY)] = Field(default=False, exclude_if=lambda value: not value)
     thread_activity: ThreadActivityFeature
     run_inputs: bool = False
     message_search: bool = False

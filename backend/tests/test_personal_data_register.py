@@ -325,6 +325,8 @@ ROWS = (
     ("human_input_events", {"id": "1", "instance_id": "s-team", "request_id": "h-team", "actor_id": "ann"}, False),
     ("human_input_reads", {"request_id": "h-team", "actor_id": "ann"}, True),
     ("human_input_reads", {"request_id": "h-team", "actor_id": "ben"}, False),
+    ("agent_instance_jobs", {"instance_id": "s-ann"}, True),
+    ("agent_instance_jobs", {"instance_id": "s-team"}, False),
     ("synth_library_entries", {"instance_id": "s-team", "path": "a", "saved_by": "ann"}, False),
     ("service_connections", {"id": "c-ann", "owner_user_id": "ann", "connected_by": "ann"}, True),
     ("service_connections", {"id": "c-all", "owner_user_id": None, "connected_by": "ann"}, False),

@@ -16,6 +16,8 @@ when it is read: a service that is not offered is no fault.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
@@ -38,6 +40,10 @@ _NEEDED = ("title", "text", "name", "instructions")
 _FIELDS = frozenset({"id", *_LIMITS, "icon", "needs", "requires", "skills", "work_policy"})
 MAX_NEEDS = MAX_REQUIRES = 4
 _SKILLS = TypeAdapter(RoleSkills)
+
+
+def digest_of(document: object) -> str:
+    return hashlib.sha256(json.dumps(document, sort_keys=True, ensure_ascii=True).encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -87,6 +93,18 @@ class Job:
             "instructions": self.instructions,
             "needs": [need.shown() for need in self.needs],
             "first": self.first,
+        }
+
+    def kept(self) -> dict[str, Any]:
+        """What stays with a synth made from it: the columns of ``agent_instance_jobs``."""
+        return {
+            "job_id": self.id,
+            "title": self.title,
+            "text": self.text,
+            "needs": [need.shown() for need in self.needs],
+            "first": self.first,
+            "skills": list(self.skills),
+            "work_policy": self.work_policy.model_dump(mode="json") if self.work_policy else None,
         }
 
 

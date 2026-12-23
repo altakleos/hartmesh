@@ -73,7 +73,7 @@ IMPORTED_UPSTREAM_DIAMOND = {
     "0050_history_seed_authority": "0049_run_producer_fencing",
     "0051_merge_run_inputs_fencing": ("0049_run_inputs", "0050_history_seed_authority"),
 }
-HEAD = "0083_held_while_off"
+HEAD = "0090_agent_instance_jobs"
 PUBLISHED_FIXTURES = [
     "release_39_ancestry.json",
     "release_43_ancestry.json",
@@ -105,7 +105,8 @@ def test_the_step_two_import_keeps_upstreams_diamond_on_the_appended_chain():
         assert len(revision) <= 32, "alembic_version.version_num is VARCHAR(32)"
     fresh = [step.revision.revision for step in script._upgrade_revs("head", "base")]
     assert fresh[-1] == HEAD
-    assert script.get_revision(HEAD).down_revision == "0082_account_acts"
+    assert script.get_revision(HEAD).down_revision == "0083_held_while_off"
+    assert script.get_revision("0083_held_while_off").down_revision == "0082_account_acts"
     assert script.get_revision("0082_account_acts").down_revision == "0081_slack_shared_app"
     assert script.get_revision("0081_slack_shared_app").down_revision == "0080_provider_apps"
     assert script.get_revision("0080_provider_apps").down_revision == "0079_batch_item_backoff"

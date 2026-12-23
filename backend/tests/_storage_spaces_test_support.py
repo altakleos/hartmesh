@@ -157,6 +157,7 @@ async def create_synth_tables(connection):
         model.AgentDefinitionRevisionRow,
         model.AgentInstanceRow,
         model.AgentInstanceGrantRow,
+        model.AgentInstanceJobRow,
         model.AgentLifecycleRow,
         model.AgentConversationRow,
         model.AgentConversationParticipantRow,

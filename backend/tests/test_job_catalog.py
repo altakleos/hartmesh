@@ -417,7 +417,9 @@ async def test_open_the_route_gives_the_jobs_and_the_same_list_as_roles(opened, 
         path = "/api/agent-instances/roles"
         answer = (await client.get(path)).json()
         assert (await client.get(path)).json() == answer
-        assert answer["jobs"] == [{**job(), "icon": None, "needs": [FILE], "first": None}]
+        (shown,) = answer["jobs"]
+        assert len(shown.pop("digest")) == 64
+        assert shown == {**job(), "icon": None, "needs": [FILE], "first": None}
         assert answer["roles"] == [
             {"id": "orchard", "name": "Mind the orchard", "description": "Says what is ripe", "soul": "Count the trees.\nSay which are ripe.", "skills": [], "work_policy": None},
         ]
