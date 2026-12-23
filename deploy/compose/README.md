@@ -859,7 +859,10 @@ limited or deleted. No command makes somebody an administrator yet: without
 one left, `enable` or `lift-role-limit` can bring one back, a deleted one
 can't be brought back, so keep a second. `reset_admin` without `--email` takes the oldest
 administrator who is not deleted, one whose account is on first, and its reset account is confined like an added one (below) until its person
-completes setup. `/health` names the state (`"auth_mode":
+completes setup. It takes one with a password before one of the company sign-in.
+With `--email` it refuses an account of the company sign-in while that sign-in
+is on and another administrator can sign in with a password; otherwise the
+account gets one, and the command says when the company sign-in stays beside it. `/health` names the state (`"auth_mode":
 "local"`, `"registration": "open"` or `"closed"`), and so does the start line
 (`auth mode: local (local passwords on; registration closed)`).
 

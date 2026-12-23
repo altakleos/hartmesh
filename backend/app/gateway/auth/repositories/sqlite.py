@@ -638,12 +638,27 @@ class SQLiteUserRepository(UserRepository):
         async with self._sf() as session:
             return await account_acts.administrator_has_existed(session)
 
-    async def first_administrator(self) -> User | None:
-        """The oldest administrator whose account is not deleted; one that is on comes first."""
+    async def first_administrator(self, *, with_password_first: bool = False) -> User | None:
+        """The oldest administrator whose account is not deleted; one that is on comes first.
+
+        ``with_password_first`` puts a local account next, then one of the
+        provider that has a password as well.
+        """
+
+        def rank(user: User) -> tuple[bool, ...]:
+            off = user.disabled_at is not None
+            return (off, not local_account(user), user.password_hash is None) if with_password_first else (off,)
+
         stmt = select(UserRow).where(UserRow.system_role == "admin", UserRow.released_at.is_(None)).order_by(UserRow.created_at, UserRow.id)
         async with self._sf() as session:
             found = [await self._load(session, row) for row in (await session.scalars(stmt)).all()]
-        return min(found, key=lambda user: user.disabled_at is not None, default=None)  # type: ignore[union-attr]
+        return min(found, key=rank, default=None)  # type: ignore[arg-type]
+
+    async def other_password_administrator(self, user_id: str) -> str | None:
+        """The address of another administrator who can sign in with a password now, if there is one."""
+        async with self._sf() as session:
+            able = await account_rules.able_administrators(session)
+        return next((row.email for row in able if row.id != user_id and row.password_hash), None)
 
     async def get_user_by_oauth(self, provider: str, oauth_id: str) -> User | None:
         stmt = select(UserRow).where(UserRow.oauth_provider == provider, UserRow.oauth_id == oauth_id)

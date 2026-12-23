@@ -16,10 +16,12 @@ import asyncio
 import secrets
 import sys
 
+from app.gateway.auth import account_rules
 from app.gateway.auth.credential_file import write_initial_credentials
 from app.gateway.auth.password import hash_password
 from app.gateway.auth.repositories.base import UserNotFoundError
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
+from deerflow.persistence.user.access import local_account
 
 
 async def _run(email: str | None) -> int:
@@ -52,14 +54,25 @@ async def _run(email: str | None) -> int:
         if email:
             user = await repo.get_user_by_email(email)
         else:
-            # Never a deleted one, and rather one whose account is on.
-            user = await repo.first_administrator()
+            # Never a deleted one, and rather one whose account is on and has a password.
+            user = await repo.first_administrator(with_password_first=True)
 
         if user is None:
             if email:
                 print(f"Error: user '{email}' not found.", file=sys.stderr)
             else:
                 print("Error: no admin user found.", file=sys.stderr)
+            return 1
+
+        # A password on a company account is the way back in when the provider
+        # is broken, so it is refused only while somebody has another way. One
+        # left over from a provider that is no way in here is like any other.
+        of_company = not local_account(user) and (await asyncio.to_thread(account_rules.sign_in_ways)).open_to(user)
+        if email and of_company and (other := await repo.other_password_administrator(str(user.id))):
+            print(
+                f"Error: '{user.email}' signs in with the company account, so it gets no password here. Nothing was changed. The administrator '{other}' can sign in with a password; if that password is lost, use --email {other}.",
+                file=sys.stderr,
+            )
             return 1
 
         new_password = secrets.token_urlsafe(16)
@@ -71,6 +84,8 @@ async def _run(email: str | None) -> int:
         cred_path = write_initial_credentials(user.email, new_password, label="reset")
         print(f"Password reset for: {user.email}")
         print(f"Credentials written to: {cred_path} (mode 0600)")
+        if of_company:
+            print("This account now has a password of its own beside the company sign-in.")
         print("Next login will require setup (new email + password).")
         return 0
     finally:
