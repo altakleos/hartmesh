@@ -148,6 +148,18 @@ export class Company {
         .map((post) => post.app)
     );
   }
+  /** Once, by the provider's app. If not, it says which tries were taken in, and what the Gateway wrote. */
+  async answered(text: string) {
+    try {
+      await expect.poll(() => this.answers(text)).toEqual(["provider"]);
+    } catch (reason) {
+      const { tries } = await this.state();
+      const { log } = await this.secrets();
+      throw new Error(
+        `${String(reason)}\n\nSlack's tries: ${JSON.stringify(tries)}\n\nThe Gateway:\n${log.slice(-20_000)}`,
+      );
+    }
+  }
   /** Somebody asks and is answered once, by this app. */
   async talk(person: Person, text: string, app: App = "provider", team = "T1") {
     // A new app begins some moments after the page says that it is on.
