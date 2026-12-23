@@ -40,7 +40,31 @@ export interface GuideStep {
   return_address: boolean;
   link: string | null;
 }
+/** The provider's last word on its app: new sign-ins, only those there are, or nothing. */
+export type SignInState = "open" | "stopped" | "ended";
+/** Whether private accounts may use the provider's app, and how many are connected. */
+export interface PrivateAccounts {
+  allowed: boolean;
+  number: number;
+  by: string | null;
+  at: string | null;
+}
+/** What an administrator decides by, where the provider offers its app. */
+export interface ProviderApp {
+  /** Whose app a new sign-in uses. */
+  in_use: "own" | "provider";
+  state: SignInState;
+  tested: boolean;
+  trouble: Localized | null;
+  own_app: boolean;
+  /** How many connections still work with the company's own app. */
+  own_connections: number;
+  /** Absent where nobody tells private accounts apart. */
+  private_accounts?: PrivateAccounts | null;
+}
 export interface ClientSetup {
+  /** Absent where the provider offers no app. */
+  app?: ProviderApp | null;
   client_key: string;
   client: "registered" | "provided";
   state:
@@ -73,6 +97,8 @@ export interface ServiceView extends ServiceMark {
   status: "on" | "off" | "being-set-up" | "no-longer-offered";
   offered: { personal: "sign-in" | null; company: "sign-in" | "key" | null };
   limited: Record<Scope | "shared_synth", boolean>;
+  /** There only where a new sign-in uses the provider's app. */
+  sign_in_state?: SignInState;
   setup?: ClientSetup | null;
   key_fields?:
     | {

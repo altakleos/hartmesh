@@ -373,10 +373,13 @@ function Catalogue({
       (s.company?.state === "connected" ||
         s.company?.state === "needs-reconnect"),
   );
-  // What the dot at the account name counts for a set-up: a refused one.
+  // What the dot at the account name counts for a set-up: a refused one, or
+  // that the provider's app has ended.
   const toRepair = ordered
     .filter(
-      (row) => row.status === "being-set-up" && row.setup?.state === "refused",
+      (row) =>
+        (row.status === "being-set-up" && row.setup?.state === "refused") ||
+        (row.status === "on" && row.sign_in_state === "ended"),
     )
     .map((row) => row.name)
     .sort();

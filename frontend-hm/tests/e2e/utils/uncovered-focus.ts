@@ -12,8 +12,10 @@ export async function expectUncoveredFocus(window: Locator) {
       ),
     ].filter(
       (control) =>
-        // What a closed `details` holds has a box too.
-        !control.matches(":disabled") && control.checkVisibility(),
+        // What a closed `details` holds has a box too. A switch in a form has a
+        // hidden field beside it that nobody reaches.
+        !control.matches(":disabled, [aria-hidden='true']") &&
+        control.checkVisibility(),
     );
     if (!controls.length) return ["no control"];
     const found: string[] = [];

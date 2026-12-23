@@ -84,6 +84,10 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
    write puts its answer in `["mcpConfig", …]`, then invalidates it without waiting.
    The remote form edits the complete masked definition. Preserve existing header
    spelling and the exact mask. Check only a saved name and render fixed result codes.
+   Services whose set-up answer has `app` can sign in with the provider's app:
+   Details and the steps of an own app share one `ActionDialog` (`view`), so that
+   Back leaves both; questions stand over it. Removing the own app is offered
+   only while the provider's is `open`. Without `app` the row stays as it was.
    Agent connection queries are account-, permission- and generation-scoped.
    Viewer rows have a name and no host. Confirm a grant against the current
    manager row and chat-member count, then refetch after either write outcome.

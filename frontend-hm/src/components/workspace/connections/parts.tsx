@@ -21,6 +21,7 @@ import {
 import Image from "next/image";
 import {
   useCallback,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -144,14 +145,21 @@ export function ActionDialog({
   pending,
   returnFocus,
   topOnPhone = false,
+  atTitle = false,
+  view,
 }: {
   title: string;
   confirm: string;
   /** A long form: a phone opens it at the top, the focus on the title. */
   topOnPhone?: boolean;
+  /** The same on every screen. */
+  atTitle?: boolean;
+  /** What the window holds. With other contents it starts at the title again. */
+  view?: string;
   /** What the button says while it works, where that is not "Loading…". */
   pending?: string;
-  onConfirm: () => void;
+  /** Without it there is nothing to confirm: the one button closes the window. */
+  onConfirm?: () => void;
   onClose: () => void;
   busy: boolean;
   children: ReactNode;
@@ -185,6 +193,21 @@ export function ActionDialog({
     observer.observe(contents);
     return () => observer.disconnect();
   }, []);
+  const seen = useRef(view);
+  useEffect(() => {
+    if (seen.current !== view) titleRef.current?.focus();
+    seen.current = view;
+  }, [view]);
+  // A button that works cannot hold the focus. A refusal gives it back.
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!busy) return;
+    return () => {
+      if (document.activeElement === document.body)
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- the button as it is by then
+        confirmRef.current?.focus({ preventScroll: true });
+    };
+  }, [busy]);
 
   return (
     <Dialog
@@ -202,7 +225,10 @@ export function ActionDialog({
         aria-describedby={undefined}
         returnFocus={returnFocus}
         onOpenAutoFocus={(event) => {
-          if (!topOnPhone || !window.matchMedia("(width < 768px)").matches)
+          if (
+            !atTitle &&
+            !(topOnPhone && window.matchMedia("(width < 768px)").matches)
+          )
             return;
           event.preventDefault();
           titleRef.current?.focus({ preventScroll: true });
@@ -218,6 +244,7 @@ export function ActionDialog({
           </DialogTitle>
         </DialogHeader>
         <form
+          key={view}
           id={formId}
           ref={formRef}
           aria-label={title}
@@ -234,7 +261,7 @@ export function ActionDialog({
           }}
           onSubmit={(e) => {
             e.preventDefault();
-            if (!busy && !disabled) onConfirm();
+            if (!busy && !disabled) onConfirm?.();
           }}
         >
           <div className="space-y-4">{children}</div>
@@ -245,22 +272,36 @@ export function ActionDialog({
             longTitle && "static!",
           )}
         >
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy}
-            onClick={onClose}
-          >
-            {t.common.cancel}
-          </Button>
-          <Button
-            type="submit"
-            form={formId}
-            disabled={busy || disabled}
-            variant={destructive ? "destructive" : "default"}
-          >
-            {busy ? (pending ?? t.common.loading) : confirm}
-          </Button>
+          {onConfirm ? (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={onClose}
+              >
+                {t.common.cancel}
+              </Button>
+              <Button
+                ref={confirmRef}
+                type="submit"
+                form={formId}
+                disabled={busy || disabled}
+                variant={destructive ? "destructive" : "default"}
+              >
+                {busy ? (pending ?? t.common.loading) : confirm}
+              </Button>
+            </>
+          ) : (
+            <Button
+              type="button"
+              className="w-full md:w-auto"
+              disabled={busy}
+              onClick={onClose}
+            >
+              {confirm}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -44,6 +44,10 @@ export const connectionRefusalsEn = {
     "Connecting services is not available right now. Ask an administrator.",
   "sign-in-unavailableForAdmin":
     "Connecting services is not available on this installation. Ask {provider} to fix this.",
+  "sign-in-unreachable":
+    "Signing in to {name} does not work right now, so nothing was changed. Try again in a few minutes.",
+  "sign-in-unreachableForAdmin":
+    "Signing in to {name} does not work right now, so nothing was changed. Try again in a few minutes. If it goes on, tell {provider}.",
   "name-taken": "This cannot be done yet. Ask an administrator.",
   "name-takenForAdmin":
     'A connection added by address is named "{name}". Remove it under Add by address, or add it again under another name, then try again.',
@@ -90,6 +94,10 @@ export const connectionRefusalsZh = {
   "sign-in-unavailable": "目前无法连接服务。请联系管理员。",
   "sign-in-unavailableForAdmin":
     "当前系统无法连接服务。请联系 {provider} 修复此问题。",
+  "sign-in-unreachable":
+    "目前无法登录 {name}，因此未做任何更改。请几分钟后重试。",
+  "sign-in-unreachableForAdmin":
+    "目前无法登录 {name}，因此未做任何更改。请几分钟后重试。如果问题持续，请告知 {provider}。",
   "name-taken": "暂时无法执行此操作。请联系管理员。",
   "name-takenForAdmin":
     "已有一个按地址添加的连接名为“{name}”。请在「按地址添加」中移除它，或换一个名称重新添加，然后重试。",
