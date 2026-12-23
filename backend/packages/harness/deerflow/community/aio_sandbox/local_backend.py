@@ -29,6 +29,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 
+from deerflow.config.paths import is_skill_sandbox_scope, sandbox_data_thread_id
 from deerflow.spaces.backings import BackingUnavailable
 from deerflow.spaces.docker import StorageHostUnqualified
 from deerflow.spaces.native_create_evidence import _unique_object
@@ -417,6 +418,8 @@ _NETWORK_POLICY_DIGEST_LABEL = "deerflow.network_policy_digest"
 #: Whose a sandbox is, recorded when it is created (``SandboxInfo.owner``).
 _OWNER_USER_LABEL = "deerflow.owner_user_id"
 _OWNER_THREAD_LABEL = "deerflow.thread_id"
+#: Which conversation a sandbox works for whose thread label is only a digest (``SandboxInfo.conversation``).
+_DATA_THREAD_LABEL = "deerflow.data_thread_id"
 _NETWORK_GATEWAY_MODE_IPV4 = "com.docker.network.bridge.gateway_mode_ipv4"
 _NETWORK_GATEWAY_MODE_IPV6 = "com.docker.network.bridge.gateway_mode_ipv6"
 _NETWORK_ENABLE_ICC = "com.docker.network.bridge.enable_icc"
@@ -1212,6 +1215,18 @@ class LocalContainerBackend(SandboxBackend):
         user_id, thread_id = labels.get(_OWNER_USER_LABEL), labels.get(_OWNER_THREAD_LABEL)
         return (user_id, thread_id) if user_id and thread_id else None
 
+    @staticmethod
+    def _conversation_labels(thread_id: str | None) -> dict[str, str]:
+        """Apart from the owner labels: a sandbox from before this one is still its owner's."""
+        return {_DATA_THREAD_LABEL: sandbox_data_thread_id(thread_id)} if thread_id and is_skill_sandbox_scope(thread_id) else {}
+
+    @classmethod
+    def _conversation_from_labels(cls, labels: dict[str, str]) -> tuple[str, str] | None:
+        owner = cls._owner_from_labels(labels)
+        if owner is None or not is_skill_sandbox_scope(owner[1]):
+            return owner
+        return (owner[0], labels[_DATA_THREAD_LABEL]) if labels.get(_DATA_THREAD_LABEL) else None
+
     def _restricted_labels(self, sandbox_id: str, role: str) -> dict[str, str]:
         return {
             "deerflow.sandbox_id": sandbox_id,
@@ -1464,6 +1479,8 @@ class LocalContainerBackend(SandboxBackend):
         del provision_lark_cli_runtime, provision_lark_cli_broker
         container_name = f"{self._container_prefix}-{sandbox_id}"
         owner_labels = self._owner_labels(user_id, thread_id)
+        if owner_labels:
+            owner_labels.update(self._conversation_labels(thread_id))
         if storage_labels is not None:
             if not isinstance(storage_labels, dict) or any(not isinstance(key, str) or re.fullmatch(r"hartmesh\.storage\.space\.[0-9a-f]{32}", key) is None or value != "1" for key, value in storage_labels.items()):
                 raise ValueError("Chat storage labels must be exact host slot identities")
@@ -1600,6 +1617,7 @@ class LocalContainerBackend(SandboxBackend):
             request_headers={RELAY_AUTH_HEADER: relay_token} if relay_token is not None else {},
             provenance=PROVENANCE_CREATED,
             owner=self._owner_from_labels(owner_labels),
+            conversation=self._conversation_from_labels(owner_labels),
             chat_storage_enabled=storage_labels is not None,
         )
 
@@ -2886,6 +2904,7 @@ class LocalContainerBackend(SandboxBackend):
                     request_headers=request_headers,
                     requires_replacement=requires_replacement,
                     owner=self._owner_from_labels(data.labels),
+                    conversation=self._conversation_from_labels(data.labels),
                     container_id=data.container_id,
                     chat_storage_enabled=storage_mode,
                 )

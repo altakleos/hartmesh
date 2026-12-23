@@ -200,6 +200,55 @@ async def test_conversation_cleanup_confirms_absence_and_preserves_held_borrower
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("tracked", ["active", "adopted", "discovered", "of an older version"])
+async def test_the_sandboxes_of_a_conversation_s_helpers_end_with_it_when_asked_for(tmp_path, monkeypatch, tracked):
+    """A helper with its own skills runs in a container whose name does not say the conversation."""
+    from unittest.mock import Mock
+
+    from test_aio_sandbox_provider import _make_provider
+
+    from deerflow.community.aio_sandbox.backend import DestroyOutcome
+    from deerflow.community.aio_sandbox.local_backend import LocalContainerBackend
+    from deerflow.community.aio_sandbox.sandbox_info import SandboxInfo
+    from deerflow.config.paths import SkillSandboxScope
+    from deerflow.sandbox.lease import discard_sandbox_lease_manager
+    from deerflow.spaces.backings import BackingUnavailable
+
+    provider = _make_provider(tmp_path)
+    monkeypatch.setattr("deerflow.community.aio_sandbox.aio_sandbox_provider.AioSandbox", Mock(return_value=Mock(requires_container_recycle=False)))
+    scope, others = SkillSandboxScope("chat-a", {"docx"}), SkillSandboxScope("chat-b", {"docx"})
+    older = tracked == "of an older version"
+    helper = SandboxInfo("helper", "http://localhost:8080", container_id="a" * 64, owner=("alice", str(scope)), conversation=None if older else ("alice", "chat-a"))
+    other = SandboxInfo("other", "http://localhost:8081", container_id="b" * 64, owner=("alice", str(others)), conversation=("alice", "chat-b"))
+    bobs = SandboxInfo("bobs", "http://localhost:8082", container_id="c" * 64, owner=("bob", str(others)))
+    if tracked == "active":
+        provider._register_created_sandbox(scope, "helper", helper, user_id="alice")
+    elif tracked == "adopted":
+        provider._warm_pool["helper"], provider._warm_pool_identity["helper"] = (helper, 0.0), helper.owner
+    provider._backend = Mock(spec=LocalContainerBackend)
+    provider._backend._runtime = "docker"
+    provider._backend.destroy.return_value = DestroyOutcome.ABSENT
+    running = [helper, other, bobs]
+    provider._backend.list_running.side_effect = lambda **_: [info for info in running if info is not helper or not provider._backend.destroy.called]
+    try:
+        async with provider.conversation_cleanup_scope(None, "chat-a", user_id="alice"):
+            provider._backend.destroy.assert_not_called()
+        if older:
+            with pytest.raises(BackingUnavailable, match="does not say"):
+                async with provider.conversation_cleanup_scope(None, "chat-a", user_id="alice", helpers=True):
+                    pytest.fail("It may be of this conversation")
+            provider._backend.destroy.assert_not_called()
+        else:
+            async with provider.conversation_cleanup_scope(None, "chat-a", user_id="alice", helpers=True):
+                provider._backend.destroy.assert_called_once()
+                assert "helper" not in provider._sandboxes and "helper" not in provider._warm_pool
+    finally:
+        discard_sandbox_lease_manager(provider)
+        provider._acquire_serializer.close()
+        provider._acquire_worker_executor.shutdown(wait=True)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("retry", [False, True])
 @pytest.mark.parametrize("node", ["directory", "file"])
 async def test_conversation_removal_refuses_nested_mounts_even_on_the_same_device(tmp_path, monkeypatch, retry, node):
@@ -243,6 +292,28 @@ async def test_conversation_removal_refuses_nested_mounts_even_on_the_same_devic
     if node == "directory":
         remaining /= "keep.txt"
     assert remaining.read_bytes() == b"external bytes"
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_s_files_are_seen_until_the_last_of_them_is_removed(tmp_path, monkeypatch):
+    from test_compose_chat_storage import pinned_chat_volume
+
+    from app.gateway import chat_cleanup
+    from deerflow.spaces.contract import PrincipalRef
+
+    volume = pinned_chat_volume(tmp_path)
+    paths = ChatStoragePaths(Paths(tmp_path / "operational"), user_id="alice", user=volume)
+    paths.ensure_thread_dirs("Chat-A", user_id="alice")
+    cleanup = chat_cleanup.ConversationCleanup(None, PrincipalRef("human", "alice"), "Chat-A", volume, None)
+    monkeypatch.setattr(cleanup, "refresh", AsyncMock(return_value=volume))
+    assert await cleanup.holds_files()
+    with monkeypatch.context() as patched:
+        patched.setattr(chat_cleanup, "purge_private_tree", lambda *_: (_ for _ in ()).throw(OSError("Interrupted")))
+        with pytest.raises(OSError):
+            await cleanup.remove_files()
+    assert not paths.thread_dir("Chat-A", user_id="alice").exists() and await cleanup.holds_files()
+    assert await cleanup.remove_files()
+    assert not await cleanup.holds_files()
 
 
 @pytest.mark.parametrize("identity", ["partial", "old-open", "unknown-role"])

@@ -97,6 +97,10 @@ backend name == `blob_storage.backend` value:
   externalized-tool-results follow-up must stream or split payloads before
   `put_bytes`.
 
+**Whether a store was ever used** is answered by `may_hold_contents`. The factory
+leaves an empty `kept-elsewhere` in the default root for a store with another root
+or backend, because nothing else shows it once it is out of the configuration.
+
 **Garbage collection is not this module's job.** A blob row may be referenced by
 several threads once identical content dedupes, so a sweep must establish
 liveness from the durable references (the checkpoint rows that name the blob) and

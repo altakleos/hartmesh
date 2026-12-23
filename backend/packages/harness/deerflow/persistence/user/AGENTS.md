@@ -88,4 +88,5 @@ write that stores or takes away the administrator role calls
 `app/gateway/account_data/chats.py::delete_chat` removes one conversation completely
 for the deletion of an account; "Delete chat" does not use it. Something new that a
 conversation leaves outside the tables needs a step there, and a case in
-`tests/test_chat_goes_completely.py` where that step fails once.
+`tests/test_chat_goes_completely.py` where that step fails once. It runs with nobody
+signed in, so pass `user_id=None` where a store would ask who asks.

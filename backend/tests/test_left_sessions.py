@@ -54,6 +54,80 @@ async def test_one_that_does_not_end_does_not_keep_the_others(sf, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_one_that_hangs_costs_its_time_and_not_the_others(sf, monkeypatch, caplog):
+    monkeypatch.setattr(left_sessions, "CLOSE_SECONDS", 0.05)
+    closing, may_end = [], asyncio.Event()
+
+    async def close_session(thread_id):
+        closing.append(thread_id)
+        if thread_id == "a":
+            await may_end.wait()
+
+    browsers = SimpleNamespace(idle_threads=lambda: {"a", "b"}, close_session=close_session)
+    tools = SimpleNamespace(idle_threads=lambda: {"a", "c"}, close_thread_scope=AsyncMock())
+    monkeypatch.setattr(left_sessions, "_holders", lambda: (browsers, tools))
+    async with asyncio.timeout(5):
+        assert await left_sessions.end_left_sessions(sf) == 2
+        assert sorted(closing) == ["a", "b"] and tools.close_thread_scope.await_count == 2
+        assert "could not be ended" in caplog.text
+        # It still closes, so it is not closed a second time beside that.
+        assert await left_sessions.end_left_sessions(sf) == 2
+        assert sorted(closing) == ["a", "b", "b"]
+        may_end.set()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert await left_sessions.end_left_sessions(sf) == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where", ["a closing", "the pass"])
+async def test_only_the_gateway_s_own_stop_ends_the_passes(sf, monkeypatch, where):
+    """A library that cancels its own work can let that out as if the loop had been told to stop."""
+    looked, enough = [], asyncio.Event()
+
+    def idle():
+        looked.append(1)
+        if len(looked) == 3:
+            enough.set()
+        if where == "the pass":
+            raise asyncio.CancelledError
+        return {"a"}
+
+    browsers = SimpleNamespace(idle_threads=idle, close_session=AsyncMock(side_effect=asyncio.CancelledError))
+    tools = SimpleNamespace(idle_threads=lambda: {"b"}, close_thread_scope=AsyncMock())
+    monkeypatch.setattr(left_sessions, "_holders", lambda: (browsers, tools))
+    task = asyncio.create_task(left_sessions.keep_ending(sf, every=0.001))
+    await asyncio.wait({task, asyncio.create_task(enough.wait())}, timeout=5, return_when=asyncio.FIRST_COMPLETED)
+    assert not task.done()
+    assert where == "the pass" or tools.close_thread_scope.await_count >= 2
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.asyncio
+async def test_the_gateway_s_stop_does_not_wait_for_one_that_hangs(sf, monkeypatch):
+    begun, ended = asyncio.Event(), []
+
+    async def hangs(_thread_id):
+        begun.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ended.append(1)
+
+    monkeypatch.setattr(left_sessions, "_holders", lambda: (SimpleNamespace(idle_threads=lambda: {"a"}, close_session=hangs), SimpleNamespace(idle_threads=set)))
+    task = asyncio.create_task(left_sessions.keep_ending(sf, every=0.001))
+    async with asyncio.timeout(5):
+        await begun.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0)
+    assert ended == [1]
+
+
+@pytest.mark.asyncio
 async def test_the_pass_is_repeated_and_survives_a_failure(monkeypatch):
     passes, enough = [], asyncio.Event()
 

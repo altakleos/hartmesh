@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import shutil
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -35,7 +34,7 @@ import sqlalchemy as sa
 
 from app.gateway.account_data.register import Decision, Gone, Whose
 from app.gateway.account_data.selection import _in_it, allowed, chat_statements, left_in, order
-from deerflow.config.paths import get_paths
+from deerflow.config.paths import get_paths, is_there
 from deerflow.features.resources import StorageFeatureLinkRow
 from deerflow.mcp.tasks.models import TERMINAL_TASK_STATUSES, TaskStatus
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
@@ -50,6 +49,7 @@ from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.runtime import ConflictError, ThreadOperationKind
 from deerflow.runtime.checkpointer.seed import delete_thread_checkpoints
 from deerflow.runtime.goal import goal_thread_lock
+from deerflow.spaces.chat_paths import ChatStoragePaths
 from deerflow.utils.file_io import await_drained, run_file_io
 from deerflow.utils.thread_id import validate_thread_id
 
@@ -204,7 +204,11 @@ async def _decide(app, sf, account_id, thread_id, reservation) -> _Chat | Outcom
             unknown = False
         if not unknown and await _works(session, thread_id):
             return Outcome.LATER
-        if await run_file_io(_contents_are_shared):
+        try:
+            shared = await run_file_io(_contents_are_shared)
+        except OSError as error:
+            raise ChatRemains({"stored contents": error}) from error
+        if shared:
             raise ChatRemains({"stored contents": RuntimeError("Pictures and long answers are kept by content, and nothing says whose they are")})
         # A repetition no longer has the row, so whoever began it or ever was in it is asked too.
         been = await session.scalars(sa.select(AgentConversationParticipantRow.user_id).where(AgentConversationParticipantRow.thread_id == thread_id))
@@ -212,7 +216,14 @@ async def _decide(app, sf, account_id, thread_id, reservation) -> _Chat | Outcom
         if row is not None and bound is not None:
             await session.delete(row)
     if unknown:
-        if left := await _left(app, sf, thread_id, reservation):
+        left = await _left(app, sf, thread_id, reservation)
+        if bound is None:
+            try:
+                if (space := await _space_of(app, sf, account_id, thread_id)) is not None and await space.holds_files():
+                    left["files in the Space"] = _still_there()
+            except Exception as error:
+                left["files in the Space"] = error
+        if left:
             raise ChatRemains(left)
         return Outcome.GONE
     return _Chat(app, sf, gone, thread_id, owners, bound is not None, reservation)
@@ -239,11 +250,15 @@ def _may_still_write(now: datetime) -> sa.ColumnElement[bool]:
 
 
 async def _left(app, sf, thread_id: str, reservation: str) -> dict[str, Exception]:
-    """The places that still hold something of the conversation, except the rows that go last. It deletes nothing."""
+    """The places that still hold something of the conversation, except the rows that go last. It deletes nothing.
+
+    A place that cannot be looked into is among them.
+    """
     from app.channels import store as chat_apps
+    from app.gateway.routers.threads import _event_delete_owner_kwargs
     from deerflow.persistence.thread_meta.memory import THREADS_NS
 
-    left = set()
+    left: dict[str, Exception] = {}
     async with sf() as session:
         there = await (await session.connection()).run_sync(lambda connection: set(sa.inspect(connection).get_table_names()))
         for table in order():
@@ -252,30 +267,41 @@ async def _left(app, sf, thread_id: str, reservation: str) -> dict[str, Exceptio
                 if table.name == "runs":
                     looked = looked.where(sa.column("run_id") != reservation)
                 if (await session.execute(looked)).first() is not None:
-                    left.add(table.name)
+                    left[table.name] = _still_there()
     if (saver := getattr(app.state, "checkpointer", None)) is not None:
         try:
             async for _ in saver.alist({"configurable": {"thread_id": thread_id}}, limit=1):
-                left.add("checkpoints")
-        except Exception:
-            left.add("checkpoints")  # One that cannot be read is there too, and if nobody answers, it may be.
+                left["checkpoints"] = _still_there()
+        except Exception as error:
+            left["checkpoints"] = error
     if (store := getattr(app.state, "store", None)) is not None and await store.aget(THREADS_NS, thread_id) is not None:
-        left.add("store")
-    if (events := getattr(app.state, "run_event_store", None)) is not None and await events.count_messages(thread_id):
-        left.add("history")
+        left["store"] = _still_there()
+    if (events := getattr(app.state, "run_event_store", None)) is not None and await events.count_messages(thread_id, **_event_delete_owner_kwargs(events.count_messages, None)):
+        left["history"] = _still_there()
 
-    def on_disk():
-        base = get_paths().base_dir
-        folders = [base / "threads", *base.glob("users/*/threads"), *base.glob("chat-runtime/*")]
-        if _has_folders(thread_id) and any(os.path.lexists(folder / thread_id) for folder in folders):
-            left.add("files")
-        if _markers(thread_id):
-            left.add("waiting files")
-        if chat_apps.names_thread(thread_id, chat_apps.default_store_path()):
-            left.add("chat app files")
+    looks = {
+        "files": lambda: _folders(thread_id),
+        "waiting files": lambda: _markers(thread_id),
+        "chat app files": lambda: chat_apps.names_thread(thread_id, chat_apps.default_store_path()),
+    }
+    for name, look in looks.items():
+        try:
+            if await run_file_io(look):
+                left[name] = _still_there()
+        except Exception as error:
+            left[name] = error
+    return left
 
-    await run_file_io(on_disk)
-    return {name: RuntimeError("Something of the conversation is still there") for name in sorted(left)}
+
+def _still_there() -> Exception:
+    return RuntimeError("Something of the conversation is still there")
+
+
+def _folders(thread_id: str) -> list[Path]:
+    if not _has_folders(thread_id):
+        return []
+    paths = get_paths()
+    return paths.existing_thread_dirs(thread_id) + ChatStoragePaths.existing_operational_thread_dirs(paths, thread_id)
 
 
 # --- what is not a row, each safe to repeat -----------------------------------------------
@@ -302,12 +328,9 @@ async def _tool_sessions(chat: _Chat) -> None:
 
 def _contents_are_shared() -> bool:
     from deerflow.config import app_config
+    from deerflow.storage import may_hold_contents
 
-    config = getattr(app_config.peek_loaded_app_config(), "blob_storage", None)
-    if getattr(config, "enabled", False) is True:
-        return True
-    root = get_paths().base_dir / ((getattr(config, "backend_config", None) or {}).get("root") or "blobs")
-    return any(file.is_file() for file in root.rglob("*"))
+    return may_hold_contents(getattr(app_config.peek_loaded_app_config(), "blob_storage", None))
 
 
 async def _sandbox(chat: _Chat) -> None:
@@ -322,7 +345,7 @@ async def _sandbox(chat: _Chat) -> None:
     if not hasattr(provider, "conversation_cleanup_scope"):
         raise RuntimeError("This kind of sandbox has no way to end the one of a conversation")
     for owner in sorted(chat.owners):
-        async with provider.conversation_cleanup_scope(None, chat.thread_id, user_id=owner):
+        async with provider.conversation_cleanup_scope(None, chat.thread_id, user_id=owner, helpers=True):
             pass
 
 
@@ -360,7 +383,11 @@ async def _waiting_files(chat: _Chat) -> None:
 
 def _markers(thread_id: str) -> list[tuple[Path, dict]]:
     found = []
-    for marker in (get_paths().base_dir / "queued-inputs").glob("*.json"):
+    folder = get_paths().base_dir / "queued-inputs"
+    # A ``glob`` would take a folder that cannot be read for an empty one.
+    for marker in sorted(folder.iterdir()) if is_there(folder) else ():
+        if marker.suffix != ".json":
+            continue
         try:
             text = marker.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -371,20 +398,26 @@ def _markers(thread_id: str) -> list[tuple[Path, dict]]:
     return found
 
 
-async def _space_files(chat: _Chat) -> None:
-    """An ordinary chat's files in the person's Space. A Space that is deleted is emptied as a whole, so there they go with it."""
-    if chat.synth or getattr(chat.app.state, "storage_spaces_enabled", False) is not True:
-        return
-    async with chat.sf() as session:
-        link = await session.get(StorageFeatureLinkRow, ("hm.user-space", "human:" + chat.gone.account_id))
+async def _space_of(app, sf, account_id: str, thread_id: str):
+    """What can look for and remove the files of an ordinary chat in the person's Space. A deleted Space is emptied as a whole, so there they go with it."""
+    async with sf() as session:
+        link = await session.get(StorageFeatureLinkRow, ("hm.user-space", "human:" + account_id))
         space = await session.get(SpaceRow, link.space_id) if link is not None else None
-    if space is None or space.status == "deleted":
-        return
+    if space is None or space.status == "deleted" or not _has_folders(thread_id):
+        return None
+    if getattr(app.state, "storage_spaces_enabled", False) is not True:
+        raise RuntimeError("The person has a Space, and Spaces are switched off, so nothing can look into it")
     from app.gateway.chat_cleanup import conversation_cleanup_of
+
+    return await conversation_cleanup_of(app, account_id, thread_id)
+
+
+async def _space_files(chat: _Chat) -> None:
+    if chat.synth or (cleanup := await _space_of(chat.app, chat.sf, chat.gone.account_id, chat.thread_id)) is None:
+        return
     from deerflow.sandbox.lease import run_sync_lifecycle_operation
     from deerflow.sandbox.sandbox_provider import get_sandbox_provider
 
-    cleanup = await conversation_cleanup_of(chat.app, chat.gone.account_id, chat.thread_id)
     provider = await run_sync_lifecycle_operation(get_sandbox_provider)
     async with provider.conversation_cleanup_scope(cleanup.paths, chat.thread_id, user_id=chat.gone.account_id):
         await cleanup.remove_files()
@@ -422,7 +455,7 @@ async def _files(chat: _Chat) -> None:
         for owner in sorted(chat.owners):
             paths.delete_thread_dir(chat.thread_id, user_id=owner)
             try:
-                shutil.rmtree(paths.base_dir / "chat-runtime" / owner / chat.thread_id)
+                shutil.rmtree(ChatStoragePaths(paths, user_id=owner).operational_thread_dir(chat.thread_id, user_id=owner))
             except FileNotFoundError:
                 pass
         paths.delete_thread_dir(chat.thread_id)

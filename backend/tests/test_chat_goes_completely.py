@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -40,6 +41,10 @@ from deerflow.runtime.checkpointer.async_provider import _async_checkpointer
 from deerflow.runtime.events.store.db import DbRunEventStore
 from deerflow.runtime.store.async_provider import _async_store
 from deerflow.sandbox.local.local_sandbox_provider import LocalSandboxProvider
+from deerflow.spaces.chat_paths import ChatStoragePaths
+
+# An account is deleted in the background, with nobody signed in.
+pytestmark = pytest.mark.no_auto_user
 
 # t-ann is an ordinary chat; t-own and t-last are conversations with a synth that only Ann is in, and Ben began t-last.
 HERS = ("t-ann", "t-own", "t-last")
@@ -223,8 +228,8 @@ class _Sandboxes:
         self.asked = asked
 
     @asynccontextmanager
-    async def conversation_cleanup_scope(self, paths, thread_id, *, user_id):
-        assert paths is None
+    async def conversation_cleanup_scope(self, paths, thread_id, *, user_id, helpers):
+        assert paths is None and helpers
         self.asked.append(("sandbox", thread_id, user_id))
         yield
 
@@ -485,6 +490,59 @@ def test_where_contents_are_shared_by_hash_nothing_is_begun(copies, tmp_path, mo
     asyncio.run(body())
 
 
+@pytest.mark.parametrize("known", ["switched off", "taken out of the configuration"])
+def test_contents_in_a_folder_of_its_own_are_known_after_it_is_no_longer_used(copies, tmp_path, monkeypatch, known):
+    from deerflow.config.blob_storage_config import BlobStorageConfig, set_blob_storage_config
+    from deerflow.storage import get_blob_store, reset_blob_store
+
+    async def body():
+        async with gateway(copies(), tmp_path / "home", monkeypatch) as made:
+            own = {"root": str(tmp_path / "own")}
+            try:
+                set_blob_storage_config(BlobStorageConfig(enabled=True, backend_config=own))
+                get_blob_store().put_bytes(b"a long answer", kind="tool-output")
+            finally:
+                set_blob_storage_config(BlobStorageConfig())
+                reset_blob_store()
+            now = SimpleNamespace(blob_storage=BlobStorageConfig(backend_config=own if known == "switched off" else {}))
+            monkeypatch.setattr("deerflow.config.app_config.peek_loaded_app_config", lambda: now)
+            before = await made.seen()
+            with pytest.raises(ChatRemains) as told:
+                await made.delete("t-ann")
+            assert set(told.value.failures) == {"stored contents"}
+            assert await made.seen() == before and made.asked == []
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize("place", ["blobs", "blobs/tool-output", "own"])
+def test_contents_that_cannot_be_read_are_not_taken_for_none(copies, tmp_path, monkeypatch, place):
+    from deerflow.config.blob_storage_config import BlobStorageConfig
+
+    async def body():
+        async with gateway(copies(), tmp_path / "home", monkeypatch) as made:
+            folder = made.home / place
+            if place == "own":  # A share that is not mounted at the moment.
+                now = SimpleNamespace(blob_storage=BlobStorageConfig(backend_config={"root": str(folder)}))
+                monkeypatch.setattr("deerflow.config.app_config.peek_loaded_app_config", lambda: now)
+            else:
+                (folder / "ab").mkdir(parents=True)
+                folder.chmod(0)
+                if os.access(folder, os.R_OK):
+                    pytest.skip("Whoever runs this can read everything")
+            try:
+                with pytest.raises(ChatRemains) as told:
+                    await made.delete("t-ann")
+                assert set(told.value.failures) == {"stored contents"} and made.asked == []
+            finally:
+                if folder.exists():
+                    folder.chmod(0o700)
+            if place != "own":  # Folders alone are no contents.
+                assert await made.delete("t-ann") is Outcome.GONE
+
+    asyncio.run(body())
+
+
 @pytest.mark.parametrize("kind", ["local", "without a way to end one"])
 def test_a_sandbox_that_cannot_be_ended_is_told(copies, tmp_path, monkeypatch, kind):
     async def body():
@@ -581,6 +639,88 @@ def test_a_folder_alone_is_enough_not_to_say_gone(copies, tmp_path, monkeypatch,
     asyncio.run(body())
 
 
+@pytest.mark.parametrize("whose", ["ann", "ben", None, "runtime"])
+def test_the_folder_of_an_id_with_capital_letters_is_found_too(copies, tmp_path, monkeypatch, whose):
+    async def body():
+        async with gateway(copies(), tmp_path / "home", monkeypatch) as made:
+            paths = config_paths.get_paths()
+            if whose == "runtime":
+                left = ChatStoragePaths(paths, user_id="ben").operational_thread_dir("Lost-Chat", user_id="ben")
+            else:
+                left = paths.thread_dir("Lost-Chat", user_id=whose)
+            left.mkdir(parents=True)
+            with pytest.raises(ChatRemains) as told:
+                await made.delete("Lost-Chat")
+            assert set(told.value.failures) == {"files"} and left.is_dir()
+            left.rmdir()
+            assert await made.delete("Lost-Chat") is Outcome.GONE
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize("place", ["users", "users/ben/threads", "chat-runtime", "queued-inputs"])
+def test_a_folder_that_cannot_be_looked_into_is_not_taken_for_empty(copies, tmp_path, monkeypatch, place):
+    async def body():
+        async with gateway(copies(), tmp_path / "home", monkeypatch) as made:
+            (made.home / place).chmod(0)
+            if os.access(made.home / place, os.R_OK):
+                pytest.skip("Whoever runs this can read everything")
+            try:
+                with pytest.raises(ChatRemains) as told:
+                    await made.delete("lost")
+                assert set(told.value.failures) == {"waiting files" if place == "queued-inputs" else "files"}
+            finally:
+                (made.home / place).chmod(0o700)
+            assert await made.delete("lost") is Outcome.GONE
+
+    asyncio.run(body())
+
+
+HER_SPACE = "UPDATE hm_storage_feature_links SET namespace = 'hm.user-space', key = 'human:ann' WHERE space_id = 'u-ann'"
+
+
+@pytest.mark.parametrize("chat", ["t-ann", "lost"])
+def test_a_space_that_is_there_while_spaces_are_switched_off_is_told(copies, tmp_path, monkeypatch, chat):
+    """Nothing can look into it then, and the chat's files may lie in it."""
+
+    async def body():
+        async with gateway(copies(), tmp_path / "home", monkeypatch) as made:
+            await made.write(HER_SPACE)
+            await made.write("UPDATE storage_spaces SET status = 'active' WHERE id = 'u-ann'")
+            with pytest.raises(ChatRemains) as told:
+                await made.delete(chat)
+            assert set(told.value.failures) == {"files in the Space"}
+            await made.write("UPDATE storage_spaces SET status = 'deleted' WHERE id = 'u-ann'")
+            assert await made.delete(chat) is Outcome.GONE
+
+    asyncio.run(body())
+
+
+def test_a_chat_without_its_row_is_looked_for_in_the_person_s_space(copies, tmp_path, monkeypatch):
+    async def body():
+        async with gateway(copies(), tmp_path / "home", monkeypatch) as made:
+            made.app.state.storage_spaces_enabled = True
+            await made.write(HER_SPACE)
+            await made.write("UPDATE storage_spaces SET status = 'active' WHERE id = 'u-ann'")
+            answers = [True, False]
+
+            async def of_owner(_app, owner, thread_id):
+                assert (owner, thread_id) == ("ann", "lost")
+
+                async def holds_files():
+                    return answers.pop(0)
+
+                return SimpleNamespace(holds_files=holds_files)
+
+            monkeypatch.setattr("app.gateway.chat_cleanup.conversation_cleanup_of", of_owner)
+            with pytest.raises(ChatRemains) as told:
+                await made.delete("lost")
+            assert set(told.value.failures) == {"files in the Space"}
+            assert await made.delete("lost") is Outcome.GONE and answers == []
+
+    asyncio.run(body())
+
+
 def test_a_step_that_says_nothing_and_does_nothing_is_noticed(copies, tmp_path, monkeypatch):
     async def body():
         async with gateway(copies(), tmp_path / "home", monkeypatch) as made:
@@ -659,6 +799,30 @@ def test_a_chat_that_becomes_somebody_else_s_on_the_way_keeps_the_rest_and_is_no
             assert {key[0] for key in taken[0][0] if key not in rows} == {"runs"}, "Only the reservation itself ends."
 
     asyncio.run(body())
+
+
+@pytest.mark.parametrize("chat", ["t-ann", "t-own"])
+def test_a_repetition_asks_again_who_else_is_in_it(copies, tmp_path, monkeypatch, chat):
+    async def body():
+        async with gateway(copies(), tmp_path / "home", monkeypatch) as made:
+            _fails_once(monkeypatch, *PLACES["browser"](made))
+            _fails_once(monkeypatch, *PLACES["files"](made))
+            for name in ("checkpoints", "history", "waiting files"):
+                monkeypatch.setitem(chats._OUTSIDE, name, _nothing)
+            with pytest.raises(ChatRemains):
+                await made.delete(chat)
+            await made.write(JOIN if chat == "t-own" else "UPDATE threads_meta SET user_id = 'ben' WHERE thread_id = 't-ann'")
+            made.asked.clear()
+            before = await made.seen()
+            assert [path for path in before[1] if f"/{chat}/" in path]
+            assert await made.delete(chat) is Outcome.KEPT
+            assert await made.seen() == before and made.asked == []
+
+    asyncio.run(body())
+
+
+async def _nothing(_chat):
+    pass
 
 
 JOIN = "INSERT INTO agent_conversation_participants (thread_id, user_id, added_by, added_at, pinned, archived) VALUES ('t-own', 'ben', 'ann', '2030-01-01 00:00:00+00', false, false)"
@@ -769,8 +933,10 @@ def test_a_large_job_that_was_cancelled_is_waited_for_until_its_workers_have_end
             before = await made.seen()
             assert await made.delete(chat) is Outcome.LATER
             assert await made.seen() == before and made.asked == []
-            # Longer ago than any worker can hold a part.
-            await made.write(f"UPDATE subagent_batch_items SET cancel_requested_at = :then WHERE {in_chat}", then=_stored(made, now - timedelta(hours=2)), chat=chat)
+            # A part can be held for an hour, and its worker gets a minute to notice.
+            await made.write(f"UPDATE subagent_batch_items SET cancel_requested_at = :then WHERE {in_chat}", then=_stored(made, now - timedelta(minutes=60)), chat=chat)
+            assert await made.delete(chat) is Outcome.LATER
+            await made.write(f"UPDATE subagent_batch_items SET cancel_requested_at = :then WHERE {in_chat}", then=_stored(made, now - timedelta(minutes=62)), chat=chat)
             assert await made.delete(chat) is Outcome.GONE
 
     asyncio.run(body())
@@ -848,7 +1014,7 @@ def test_files_in_the_person_s_own_space_go_with_the_chat_or_with_the_space(copi
                 return SimpleNamespace(paths=None, remove_files=remove)
 
             @asynccontextmanager
-            async def fence(_paths, thread_id, *, user_id):
+            async def fence(_paths, thread_id, *, user_id, helpers=False):
                 held[:] = [thread_id]
                 yield
                 held.clear()
