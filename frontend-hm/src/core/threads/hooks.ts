@@ -63,6 +63,7 @@ import {
   type TurnOutcome,
 } from "../messages/run-duration";
 import { canonicalSentIndex, type SentTurn } from "../messages/sent-turn";
+import { getToolCalls } from "../messages/tool-calls";
 import {
   hasContent,
   hasFinalAgentAnswer,
@@ -302,7 +303,7 @@ export function hasToolResult(messages: Message[], toolName: string): boolean {
     if (message.type !== "ai") {
       continue;
     }
-    for (const toolCall of message.tool_calls ?? []) {
+    for (const toolCall of getToolCalls(message)) {
       if (toolCall.name === toolName && toolCall.id) {
         matchingToolCallIds.add(toolCall.id);
       }

@@ -15,7 +15,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
 
 from deerflow.agent_instances.runtime import check_network_decision, current_environment, network_card_allowed, network_denial_artifact
-from deerflow.agents.human_input import read_human_input_response
+from deerflow.agents.human_input import extract_unanswered_human_input_request, read_human_input_response
 from deerflow.agents.interaction_policy import resolve_run_interaction_policy
 from deerflow.agents.middlewares.tool_result_meta import TOOL_META_KEY, append_notice_for_model
 from deerflow.agents.thread_state import SandboxStateField, ThreadDataStateField
@@ -76,6 +76,11 @@ def _own_result(messages: list, tool_call_id: str) -> ToolMessage | None:
     if matching:
         return matching[0]
     return results[0] if len(results) == 1 else None
+
+
+def _asks_the_person(result: ToolMessage | Command) -> bool:
+    """Whether the call's messages already hold a question that ends the turn."""
+    return any(extract_unanswered_human_input_request([message]) is not None for message in _result_messages(result))
 
 
 def _returned_error(result: ToolMessage | None) -> bool:
@@ -563,7 +568,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         if provider.sandbox_network_mode() != "allowlist":
             return
         if not provider.decide_network_policy_request(sandbox_id, response["request_id"], decision):
-            raise SandboxRuntimeError("The sandbox network approval is stale or does not belong to this sandbox")
+            raise SandboxRuntimeError("The sandbox network decision could not be confirmed. It is stale or does not belong to this sandbox, it may already have taken effect, or the sandbox proxy is unavailable")
         applied.add(marker)
 
     @override
@@ -845,6 +850,9 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
                 if not await provider.deny_pending_network_policy_events_async(sandbox_id):
                     logger.warning("Failed to drain sandbox network policy events for non-interactive sandbox %s", sandbox_id)
                 return result
+            if _asks_the_person(result):
+                # One card at a time: the refusal stays queued in the proxy.
+                return result
             events = await provider.consume_network_policy_events_async(sandbox_id)
             return self._network_approval_result(request, result, sandbox_id, events)
 
@@ -867,6 +875,9 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
                 return network_denial_artifact(provider, sandbox_id, result)
             if not provider.deny_pending_network_policy_events(sandbox_id):
                 logger.warning("Failed to drain sandbox network policy events for non-interactive sandbox %s", sandbox_id)
+            return result
+        if _asks_the_person(result):
+            # One card at a time: the refusal stays queued in the proxy.
             return result
         events = provider.consume_network_policy_events(sandbox_id)
         return self._network_approval_result(request, result, sandbox_id, events)

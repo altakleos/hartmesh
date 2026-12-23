@@ -82,7 +82,12 @@ def client(mock_app_config, tmp_path):
 
 
 @pytest.fixture
-def allow_skill_security_scan():
+def allow_skill_security_scan(tmp_path, monkeypatch):
+    # Successful installs publish a reset beside the extensions config.
+    extensions = tmp_path / "extensions_config.json"
+    extensions.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(extensions))
+
     async def _scan(*args, **kwargs):
         from deerflow.skills.security_scanner import ScanResult
 
@@ -1521,8 +1526,6 @@ class TestClientMcpSelection:
             patch("deerflow.client.apply_prompt_template", return_value="prompt"),
             patch("deerflow.client.get_enabled_skills_for_config", return_value=[]),
             patch("deerflow.client.load_agent_config") as load_config,
-            patch("deerflow.tools.tools.get_app_config", return_value=app_config),
-            patch("deerflow.config.acp_config.get_acp_agents", return_value={}),
             patch.object(ExtensionsConfig, "from_file", return_value=extensions),
             patch("deerflow.mcp.cache.get_cached_mcp_tools", return_value=cached_tools),
             patch("deerflow.runtime.checkpointer.get_checkpointer", return_value=None),
@@ -3274,6 +3277,122 @@ class TestSkillsManagement:
             assert result["skill_name"] == "my-skill"
             assert local_storage.get_custom_skill_dir("my-skill").exists()
             assert not (skills_root / "custom" / "my-skill").exists()
+
+    @pytest.mark.parametrize("override", [False, True], ids=["ordinary", "baseline-override"])
+    @pytest.mark.parametrize("deferred", [False, True])
+    def test_installed_skill_is_discovered_on_the_next_turn(self, tmp_path, monkeypatch, deferred, override):
+        """The next turn on the same thread discovers a newly installed skill."""
+        import httpx
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        from deerflow.config.app_config import AppConfig
+        from deerflow.runtime.user_context import get_effective_user_id
+
+        paths = Paths(tmp_path)
+        monkeypatch.setattr("deerflow.config.paths._paths", paths)
+        extensions = tmp_path / "extensions_config.json"
+        extensions.write_text("{}", encoding="utf-8", newline="\n")
+        monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(extensions))
+        archive_path = tmp_path / "fresh-skill.skill"
+        with zipfile.ZipFile(archive_path, "w") as zf:
+            zf.writestr("fresh-skill/SKILL.md", "---\nname: fresh-skill\ndescription: Inspect fresh produce\n---\nContent")
+
+        requests = []
+
+        def offers_describe_skill(payload):
+            return any(tool["function"]["name"] == "describe_skill" for tool in payload.get("tools", []))
+
+        def respond(request):
+            payload = json.loads(request.content)
+            requests.append(payload)
+            delta = {"content": "Ready" if len(requests) == 1 else "Done"}
+            if len(requests) == 2 and offers_describe_skill(payload):
+                function = {"name": "describe_skill", "arguments": json.dumps({"name": "select:fresh-skill"})}
+                delta = {"tool_calls": [{"index": 0, "id": "call-skill", "type": "function", "function": function}]}
+            choice = {"index": 0, "delta": delta, "finish_reason": "tool_calls" if "tool_calls" in delta else "stop"}
+            chunk = {"id": f"chatcmpl-{len(requests)}", "choices": [choice]}
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
+
+        with httpx.Client(transport=httpx.MockTransport(respond)) as transport:
+            config = AppConfig(
+                models=[
+                    {"name": "offline", "use": "langchain_openai:ChatOpenAI", "model": "offline", "api_key": "test", "http_client": transport, "use_responses_api": False},
+                    {"name": "scanner", "use": "langchain_core.language_models.fake_chat_models:FakeListChatModel", "model": "scanner", "responses": ['{"decision":"allow","reason":"ok"}']},
+                ],
+                sandbox={"use": "deerflow.sandbox.local:LocalSandboxProvider"},
+                skills={"path": str(tmp_path / "skills"), "deferred_discovery": deferred},
+                skill_evolution={"moderation_model_name": "scanner"},
+                memory={"enabled": False},
+                title={"enabled": False},
+                customer_administration={"local_skill_management": True},
+            )
+            monkeypatch.setattr("deerflow.config.app_config._app_config", config)
+            monkeypatch.setattr("deerflow.config.app_config._app_config_is_custom", True)
+            client = DeerFlowClient(checkpointer=InMemorySaver(), thinking_enabled=False)
+            assert client.chat("Hello", thread_id="t1") == "Ready"
+            assert "fresh-skill" not in requests[0]["messages"][0]["content"]
+            assert not offers_describe_skill(requests[0])
+
+            result = client.install_skill(archive_path, allow_baseline_override=override)
+            assert result["success"] is True
+            assert result["skill_name"] == "fresh-skill"
+            assert (paths.user_custom_skills_dir(get_effective_user_id()) / "fresh-skill" / "SKILL.md").is_file()
+            assert client.chat("What skills are available?", thread_id="t1") == "Done"
+
+        messages = requests[1]["messages"]
+        assert any(m["role"] == "assistant" and m["content"] == "Ready" for m in messages)
+        assert messages[0]["role"] == "system"
+        prompt = messages[0]["content"]
+        assert "fresh-skill" in prompt
+        assert offers_describe_skill(requests[1]) is deferred
+        if deferred:
+            assert "Inspect fresh produce" not in prompt
+            assert len(requests) == 3
+            assert any(m["role"] == "tool" and m["tool_call_id"] == "call-skill" and "Inspect fresh produce" in m["content"] for m in requests[2]["messages"])
+        else:
+            assert "Inspect fresh produce" in prompt
+
+    @pytest.mark.parametrize("outcome", ["installed", "refused"])
+    def test_install_resets_only_the_installing_owner(self, client, monkeypatch, tmp_path, outcome):
+        """The storage owner's catalog is dropped, whoever the ambient user is, and only after success."""
+        from collections import OrderedDict
+
+        from deerflow.agents.lead_agent import prompt
+        from deerflow.runtime.customer_administration import CustomerAdministrationPolicy, CustomerManagementActor, bind_customer_management_actor
+        from deerflow.runtime.user_context import reset_current_user, set_current_user
+        from deerflow.skills.storage.user_scoped_skill_storage import UserScopedSkillStorage
+
+        extensions = tmp_path / "extensions_config.json"
+        extensions.write_text("{}", encoding="utf-8")
+        monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(extensions))
+        monkeypatch.setattr("deerflow.config.paths.get_paths", lambda: Paths(base_dir=tmp_path))
+        storage = UserScopedSkillStorage("owner", host_path=str(tmp_path / "skills"))
+        monkeypatch.setattr("deerflow.client.get_or_new_user_skill_storage", lambda user_id, **kwargs: storage)
+        install = MagicMock(return_value={"success": True, "skill_name": "notes", "message": ""}) if outcome == "installed" else MagicMock(side_effect=ValueError("refused"))
+        monkeypatch.setattr(storage, "install_skill_from_archive", install)
+
+        catalog = OrderedDict(((id(client._app_config), user), (client._app_config, [])) for user in ("owner", "ambient", "bystander"))
+        monkeypatch.setattr(prompt, "_enabled_skills_by_config_cache", catalog)
+        client._customer_administration_policy = CustomerAdministrationPolicy(local_skill_management=True)
+        graph = client._agent_cache = _CachedAgent(("key",), MagicMock(), "test-model")
+        token = set_current_user(SimpleNamespace(id="ambient", system_role="user"))
+        try:
+            with bind_customer_management_actor(CustomerManagementActor(owner_id="owner", private_skill_owner=True)):
+                if outcome == "installed":
+                    assert client.install_skill(tmp_path / "notes.skill")["success"] is True
+                else:
+                    with pytest.raises(ValueError, match="refused"):
+                        client.install_skill(tmp_path / "notes.skill")
+        finally:
+            reset_current_user(token)
+
+        cached = {user for _, user in catalog}
+        if outcome == "installed":
+            assert cached == {"ambient", "bystander"}
+            assert client._agent_cache is None
+        else:
+            assert cached == {"owner", "ambient", "bystander"}
+            assert client._agent_cache is graph
 
     def test_install_skill_not_found(self, client):
         with pytest.raises(FileNotFoundError):

@@ -14,6 +14,7 @@ from deerflow.capabilities.business import connection_config
 from deerflow.capabilities.catalog import PluginManifest
 from deerflow.capabilities.runtime import ambiguous_installation_ids, installation_id
 from deerflow.config.app_config import AppConfig
+from deerflow.config.extensions_config import normalize_mcp_transport_alias
 from deerflow.integrations.lark_cli import get_lark_integration_status
 from deerflow.runtime.user_context import get_effective_user_id
 
@@ -59,7 +60,8 @@ def validate_mcp_connection(configuration: dict[str, Any]) -> None:
     """Validate the normalized transport definition, not manifest form fields."""
     from urllib.parse import urlsplit
 
-    transport = configuration.get("type", configuration.get("transport", "stdio"))
+    # Read the transport as the config model will, so an alias is checked as what it runs as.
+    transport = normalize_mcp_transport_alias(configuration).get("type", "stdio")
     if not isinstance(transport, str):
         raise HTTPException(422, "Supply a supported MCP transport")
     if transport in {"http", "sse"}:

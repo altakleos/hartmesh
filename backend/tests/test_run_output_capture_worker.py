@@ -122,6 +122,49 @@ async def test_captured_step_boundary_has_one_terminal_graph_event_and_exact_out
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("capture", [True, False], ids=["captured", "plain"])
+@pytest.mark.parametrize("ending", ["paused", "finished", "unreadable"])
+async def test_only_a_confirmed_pause_records_a_prompt_no_model_saw(output_store, monkeypatch, capture, ending):
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.types import interrupt
+
+    from deerflow.runtime.checkpoint_state import CheckpointStateAccessor
+
+    env = await _environment(output_store, monkeypatch, capture=capture)
+    env.checkpointer = OwnedCheckpointSaver(InMemorySaver(), profile="memory", loop=asyncio.get_running_loop())
+    env.human.id = "paused-human"
+    env.human.additional_kwargs.update(sender_id="sam", sender_name="Sam")
+
+    async def node(state, config):
+        if ending != "finished":
+            interrupt({"question": "Continue?"})
+        return {"messages": [AIMessage("No model was needed")]}
+
+    env.graph = _graph(node, checkpointer=env.checkpointer)
+    if ending == "unreadable":
+        read = CheckpointStateAccessor.aget
+
+        async def refuse(self, config):
+            if config["configurable"].get("checkpoint_id") == env.record.final_checkpoint_id:
+                raise OSError("synthetic checkpoint failure")
+            return await read(self, config)
+
+        monkeypatch.setattr(CheckpointStateAccessor, "aget", refuse)
+    await _execute(env)
+    assert env.record.final_checkpoint_id
+    row = await output_store.repository.get(env.record.run_id, user_id=RAW_OWNER)
+    assert row["status"] == "success" and ("output_evidence" in row["kwargs"]) is capture
+    stored = await env.events.list_messages_by_run(env.record.thread_id, env.record.run_id, user_id=RAW_OWNER)
+    prompts = [event["content"] for event in stored if event["event_type"] == "llm.human.input"]
+    if ending == "paused":
+        assert [(prompt["id"], prompt["content"], prompt["additional_kwargs"]) for prompt in prompts] == [("paused-human", env.human.content, env.human.additional_kwargs)]
+        assert row["first_human_message"] == env.human.content and row["message_count"] == 1
+    else:
+        assert prompts == [] and row["first_human_message"] is None
+    assert await env.events.list_messages_by_run(env.record.thread_id, env.record.run_id, user_id="someone-else") == []
+
+
+@pytest.mark.asyncio
 async def test_actual_worker_flush_uncertainty_never_terminalizes_staged_success(output_store, monkeypatch, caplog):
     env = await _environment(output_store, monkeypatch)
     completed = AsyncMock()
@@ -522,7 +565,10 @@ async def test_autonomous_capture_does_not_adopt_historical_human_journal_anchor
     env.graph_input = {"messages": []}
     env.checkpointer = OwnedCheckpointSaver(InMemorySaver(), profile="memory", loop=asyncio.get_running_loop())
 
+    seen = []
+
     async def node(state, config):
+        seen.extend(message.id for message in state["messages"])
         return {"messages": [await env.model.ainvoke(state["messages"], config)]}
 
     env.graph = _graph(node, checkpointer=env.checkpointer)
@@ -533,7 +579,9 @@ async def test_autonomous_capture_does_not_adopt_historical_human_journal_anchor
     assert row["status"] == "success" and receipt is not None and receipt["kind"] == "text"
     assert receipt["input_message_id"] is None
     stored = await env.events.list_messages_by_run(env.record.thread_id, env.record.run_id, user_id=RAW_OWNER)
-    assert any(event["event_type"] == "llm.human.input" and event["content"]["id"] == "old-human" for event in stored)
+    # The model read the old question, and neither the receipt nor this run's history claims it.
+    assert seen == ["old-human", "old-ai"]
+    assert [(event["event_type"], event["content"]["id"]) for event in stored] == [("llm.ai.response", "genuine-model-id")]
 
 
 @pytest.mark.asyncio

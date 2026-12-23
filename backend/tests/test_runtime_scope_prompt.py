@@ -118,6 +118,37 @@ def test_filtered_ordinary_guidance_never_recommends_denied_tools(render):
     assert "Use the memory tools" not in prompt
 
 
+@pytest.mark.parametrize("explicit", [True, False], ids=["explicit", "current"])
+@pytest.mark.parametrize("bound_tools", [("bash", "ls", "invoke_acp_agent"), ("bash", "ls")], ids=["allowed", "filtered"])
+def test_acp_guidance_needs_the_tool_that_this_agent_kept(render, monkeypatch, explicit, bound_tools):
+    """A configured ACP agent is not advertised to an agent whose tools exclude it."""
+    from test_lead_prompt_script_guidance import _app_config
+
+    from deerflow.agents.lead_agent import prompt as prompt_module
+
+    config = _app_config(acp_agents={"codex": SimpleNamespace(description="Independent work")})
+    if explicit:
+        text = render(config, runtime_scope=scope(tools=bound_tools))
+    else:
+        monkeypatch.setattr("deerflow.config.get_app_config", lambda: config)
+        text = prompt_module.apply_prompt_template(runtime_scope=scope(tools=bound_tools))
+    allowed = "invoke_acp_agent" in bound_tools
+    assert ("ACP agents work independently" in text) is allowed
+    assert ("/mnt/acp-workspace" in text) is allowed
+
+
+def test_instance_prompt_never_describes_configured_acp_agents(render):
+    from test_lead_prompt_script_guidance import _app_config
+
+    from deerflow.agent_instances.runtime import InstanceSandboxProvider, execution_scope
+
+    bound = execution()
+    with execution_scope(bound) as environment:
+        environment.provider = InstanceSandboxProvider(bound, SimpleNamespace(id="native"))
+        text = render(_app_config(acp_agents={"codex": SimpleNamespace()}), runtime_scope=scope(bound))
+    assert "/mnt/acp-workspace" not in text
+
+
 def test_bash_schema_describes_metadata_and_reference_registration():
     from deerflow.sandbox.tools import bash_tool
 

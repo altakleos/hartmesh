@@ -25,7 +25,8 @@ what the product needs:
   read with a permissive model and handed on as an ordinary ``CallToolResult``.
 - **Complete answers.** Structured content follows the text blocks as JSON,
   except where a text block already decodes to the same value
-  (``whole_answer_json``; stdio conversion uses the same rule).
+  (``whole_answer_json``). It goes ahead of them when every one is blank
+  (``answer_json_position``). stdio conversion uses the same two rules.
 - **The answer's shape in the operator log.** Each answer logs a single INFO
   line on ``deerflow.mcp.answer_shape``: types, counts and declared key names,
   never a value, a text, an error message or an address (``answer_shape``).
@@ -156,6 +157,17 @@ def whole_answer_json(texts: list[str], structured: Any) -> str | None:
         except (TypeError, ValueError, RecursionError):
             continue
     return json.dumps(structured, ensure_ascii=False)
+
+
+def answer_json_position(content: list, end: int) -> int:
+    """Where the JSON goes among the blocks made from *content*, ``end`` being after the last.
+
+    Ahead of them when the server sent text and none of it says anything, so
+    that whitespace cannot crowd the data out of a budgeted preview.
+    """
+    texts = [item.text for item in content if isinstance(item, types.TextContent)]
+    texts += [item.resource.text for item in content if isinstance(item, types.EmbeddedResource) and isinstance(item.resource, types.TextResourceContents)]
+    return 0 if texts and not any(text.strip() for text in texts) else end
 
 
 class _AnyCallResult(types.Result):
@@ -510,7 +522,7 @@ async def call_remote_tool(
     content = list(answer.content)
     texts = [block.text for block in content if isinstance(block, types.TextContent)]
     if (extra := whole_answer_json(texts, answer.structuredContent)) is not None:
-        content.append(types.TextContent(type="text", text=extra))
+        content.insert(answer_json_position(answer.content, len(content)), types.TextContent(type="text", text=extra))
     return types.CallToolResult(content=content, structuredContent=answer.structuredContent, isError=answer.isError)
 
 

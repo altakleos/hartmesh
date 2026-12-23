@@ -6,7 +6,8 @@ from fastapi import FastAPI, Request
 from langgraph_sdk.sse import SSEDecoder, aiter_lines_raw
 from starlette.responses import StreamingResponse
 
-from deerflow.runtime.stream_bridge import END_SENTINEL, MemoryStreamBridge
+from deerflow.runtime.stream_bridge import END_SENTINEL, HEARTBEAT_SENTINEL, MemoryStreamBridge
+from deerflow.runtime.stream_bridge import memory as memory_bridge
 
 
 @pytest.mark.asyncio
@@ -48,6 +49,29 @@ async def test_subscriber_mutation_does_not_reach_another_reader_or_replay():
         assert replay[0].data == expected
         assert other[-1] is replay[-1] is END_SENTINEL
         assert replay[0].data is not other[1].data
+    finally:
+        await bridge.close()
+
+
+@pytest.mark.asyncio
+async def test_delivery_copies_only_the_payload_and_keeps_the_sentinels(monkeypatch):
+    bridge = MemoryStreamBridge()
+    payload = {"messages": [{"content": "hello"}]}
+    try:
+        await bridge.publish("run", "values", payload)
+        copied = []
+        monkeypatch.setattr(memory_bridge, "deepcopy", lambda value: copied.append(value) or deepcopy(value))
+        subscription = bridge.subscribe("run", heartbeat_interval=0.01)
+
+        event = await anext(subscription)
+        assert copied == [payload]
+        assert (event.event, event.data) == ("values", payload)
+        assert await anext(subscription) is HEARTBEAT_SENTINEL
+        await bridge.publish_end("run")
+        items = [item async for item in subscription]
+        assert items[-1] is END_SENTINEL
+        assert all(item is HEARTBEAT_SENTINEL for item in items[:-1])
+        assert copied == [payload]
     finally:
         await bridge.close()
 

@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, AIMessageChunk
 from support.model_provider_stand_in import provider_message
+from support.run_start import reporting_reuse
 from test_answer_history import sql as sql
 from test_console_router import client as client
 from test_console_router import session_factory as session_factory
@@ -27,6 +28,7 @@ from deerflow.config import company_keys
 from deerflow.config.company_keys import CompanyKey
 from deerflow.config.model_provider_catalog import load_providers
 from deerflow.persistence.run.model import RunRow
+from deerflow.runtime import RunManager, RunStatus
 from deerflow.runtime.events.store.memory import MemoryRunEventStore
 from deerflow.runtime.runs.store.memory import MemoryRunStore
 from deerflow.runtime.runs.worker import _publish_stream_item
@@ -230,22 +232,28 @@ async def test_token_counts_keep_legacy_totals_without_guessing_a_row(sql, memor
 def test_wait_returns_the_same_view_as_state(monkeypatch, role, module, reason):
     app = message_app(role, MemoryRunEventStore())
     app.include_router(runs.router)
-    record = SimpleNamespace(run_id="r", thread_id="thread-1", assistant_id="lead_agent", task=None, status="success")
+    app.state.run_manager = manager = RunManager()
     monkeypatch.setattr(module, "get_stream_bridge", lambda _: None)
-    monkeypatch.setattr(module, "get_run_manager", lambda _: SimpleNamespace(wait_checkpoint_id=lambda _: "cp-1"))
-    monkeypatch.setattr(module, "start_run_reporting_reuse", AsyncMock(return_value=SimpleNamespace(record=record, created=True)))
-    monkeypatch.setattr(module, "require_conversation", AsyncMock())
     monkeypatch.setattr(runs, "admit_run", AsyncMock())
-    monkeypatch.setattr(thread_runs, "_refresh_store_backed_run", AsyncMock(return_value=record))
+    root = {"configurable": {"thread_id": "thread-1", "checkpoint_ns": "", "checkpoint_id": "own-checkpoint"}}
+
+    async def finished_run(*args, **kwargs):
+        record = await manager.create("thread-1")
+        record.final_checkpoint_id = "own-checkpoint"
+        await manager.set_status(record.run_id, RunStatus.success)
+        return record
+
+    monkeypatch.setattr(module, "start_run_reporting_reuse", reporting_reuse(finished_run))
     snapshot = checkpoint_snapshot()
+    snapshot.config = root
     snapshot.values["messages"] = [ANSWER, _failure(reason)]
-    snapshot.config = {"configurable": {"thread_id": "thread-1", "checkpoint_ns": "", "checkpoint_id": "cp-1"}}
     accessor = SimpleNamespace(aget=AsyncMock(return_value=snapshot))
-    monkeypatch.setattr(services, "abuild_checkpoint_state_accessor", AsyncMock(return_value=(accessor, snapshot.config)))
+    monkeypatch.setattr(services, "abuild_checkpoint_state_accessor", AsyncMock(return_value=(accessor, root)))
     with TestClient(app) as client:
         path = "/api/runs/wait" if module is runs else "/api/threads/thread-1/runs/wait"
         result = client.post(path, json={"assistant_id": "lead_agent", "input": {"messages": []}, "config": {"configurable": {"thread_id": "thread-1"}}})
     assert result.status_code == 200, result.text
+    assert ("upstream" in result.text) == (role == "admin")
     assert result.json()["messages"][0]["response_metadata"] == (DETAILS if role == "admin" else {"finish_reason": "stop"})
     assert result.json()["messages"][1]["additional_kwargs"]["error_reason"] == (reason if role == "admin" else "did_not_answer")
 

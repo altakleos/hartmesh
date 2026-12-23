@@ -1,6 +1,7 @@
 import type { Message } from "@langchain/langgraph-sdk";
 
 import type { HumanInputRequest, HumanInputResponse } from "./human-input";
+import { getToolCallIds, readToolCallList } from "./tool-calls";
 
 /**
  * The tool message identifies an MCP form elicitation. Never read the
@@ -98,10 +99,12 @@ export function unsentAnswerMessages(messages: readonly Message[]) {
   }
   if (calls.size === 0) return left;
   for (const message of messages) {
+    if (message.type !== "ai") continue;
+    const ids = getToolCallIds(message.tool_calls);
     if (
-      message.type === "ai" &&
-      message.tool_calls?.length &&
-      message.tool_calls.every((item) => item.id && calls.has(item.id))
+      ids.length > 0 &&
+      ids.length === readToolCallList(message.tool_calls)?.length &&
+      ids.every((id) => calls.has(id))
     )
       left.add(message);
   }

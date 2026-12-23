@@ -68,6 +68,30 @@ def test_transport_alias_and_non_launch_metadata_do_not_change_exact_approval():
     require_approved_local_mcp_definition(capture_customer_administration_policy(configured(local_mcp_management=True)), candidate)
 
 
+@pytest.mark.parametrize("spelling", [{"type": "STDIO"}, {"type": " Stdio "}, {"type": "stdio", "transport": "STDIO"}, {"type": "", "transport": "Stdio"}])
+def test_respelled_stdio_transport_matches_the_approved_launch(spelling):
+    from deerflow.runtime.customer_administration import capture_customer_administration_policy, require_approved_local_mcp_definition
+
+    policy = capture_customer_administration_policy(configured(local_mcp_management=True))
+    require_approved_local_mcp_definition(policy, {**LAUNCH, **spelling})
+
+
+@pytest.mark.parametrize("spelling", ["STDIO", " Stdio ", "   "])
+def test_respelled_stdio_transport_is_still_a_local_launch_that_needs_delegation(spelling):
+    from deerflow.runtime.customer_administration import DENIED_CUSTOMER_ADMINISTRATION, CustomerManagementDenied, require_mcp_management_transition
+
+    with pytest.raises(CustomerManagementDenied):
+        require_mcp_management_transition(DENIED_CUSTOMER_ADMINISTRATION, None, {**LAUNCH, "type": spelling})
+
+
+@pytest.mark.parametrize("delta", [{"type": "stdio", "transport": "http"}, {"type": "Streamable_HTTP"}, {"type": "WebSocket"}])
+def test_respelling_does_not_approve_another_or_unknown_transport(delta):
+    from deerflow.runtime.customer_administration import CustomerManagementDenied, capture_customer_administration_policy, require_approved_local_mcp_definition
+
+    with pytest.raises(CustomerManagementDenied):
+        require_approved_local_mcp_definition(capture_customer_administration_policy(configured(local_mcp_management=True)), {**LAUNCH, **delta})
+
+
 def test_host_scopes_are_nested_and_missing_scope_denies():
     from deerflow.runtime.customer_administration import bind_customer_administration_policy, capture_customer_administration_policy, current_customer_administration_policy
 

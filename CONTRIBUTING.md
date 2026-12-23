@@ -400,6 +400,11 @@ leaves the queue at its first failed job. A green admission alone cannot
 merge. Without the queue the strict **PR gate** runs the same qualification on
 the up-to-date PR. Drafts produce neither required context.
 
+Both pull request workflows give draft runs their own concurrency group.
+Approval can release a fork's draft run after the PR is ready, and a shared
+group would let that skipped run cancel the ready checks. Converting a PR to
+draft still ends its running checks, except on a PR from a fork.
+
 The target branch's policy selects checks from the complete Git diff, including
 deletions and both sides of renames. Allowlisted docs require guidance and
 label checks. Listed UI, locale and test changes also require frontend lint,
@@ -457,6 +462,9 @@ PYTHONPATH=. uv run --no-sync pytest tests/blocking_io/test_<feature>.py -q --tb
 # Behavior suites of the bundled extension examples
 make test-bundled-extensions
 
+# Offline tests for benchmark scripts
+make test-benchmark
+
 # Live DeerFlowClient integration tests (explicit opt-in)
 # Requires a valid root config.yaml and API credentials.
 make test-live
@@ -483,6 +491,69 @@ changing the host's uv settings or the normal config upgrade command.
 local sandboxes, artifacts, and files. It is never run by the default backend
 test command or CI. Direct pytest invocations of `tests/test_client_live.py`
 must also set `DEER_FLOW_RUN_LIVE_TESTS=1`.
+
+### Auditing backend tests
+
+Review one behavior across all the suites that exercise it before you merge,
+move or remove its tests. Start from the base commit, record the selected pytest
+IDs, failures, skips and timings, and keep the same environment for the
+comparison. Count setup and teardown when looking for savings. Record existing
+failures separately. A contract that the same PR changes keeps its full coverage.
+
+Read the assertions and fixtures for each test or parameter row, and record the
+decision under **Validation** in the PR description.
+
+| Decision | When to use it | Evidence to include |
+| --- | --- | --- |
+| **R** Retain | A distinct input, boundary, side effect or past bug is protected. | Name the check and the regression it catches. |
+| **F** Fix | A weak assertion can pass with the wrong result. | Show a faulty result that now fails and a passing control. |
+| **C** Consolidate | Several tests exercise the same behavior. | Move each distinct check first. Map the old IDs to the surviving IDs. |
+| **D** Delete | An exact duplicate remains covered elsewhere or the behavior was retired. | Identify the surviving assertion and its failure proof, or link the change that removed the contract. |
+
+For example, a helper returning an empty string for an empty list and an HTTP
+handler returning that string can protect different boundaries. Keep both when
+breaking the handler alone would leave the helper test green.
+
+1. Run the affected suites on both revisions, including the destination of
+   moved cases. Compare the actual executed production lines and branch exits
+   by file. Investigate every loss, even if the total percentage improved.
+2. In a disposable checkout, introduce a targeted fault such as returning
+   `"[]"` for an empty list. Check the old and surviving tests fail on the
+   intended assertion, then pass with the correct behavior. Keep the case if
+   the evidence is inconclusive. A skipped test cannot prove equivalence.
+3. Account for every changed ID and skip in all the non-live backend suites:
+   the core shards (`make test`), `make test-blocking-io`,
+   `make test-bundled-extensions` and `make test-benchmark`, with their
+   PostgreSQL cases and cases added upstream. The focused-check rule above still
+   applies: where you did
+   not run a broad suite, compare the hosted results of both revisions. Check
+   that a moved case still runs wherever the old one did: its marker, the paths
+   in `.github/pr-check-paths.json` and the
+   [Telegram test selection](docs/plans/2026-12-12-pr-merge-time.md#telegram-test-selection).
+   Update affected `backend/.test_durations` keys and preserve unrelated timings.
+4. In the PR, report test and support line changes, timing conditions and
+   remaining gaps. Have a reviewer verify the mapping before merging.
+
+For the focused comparison in step 1, set `--source` to the module or package
+under review. The example below covers message serialization in `deerflow.client`.
+Run it from `backend/` on both revisions with the same source and test paths.
+Keep both JSON reports outside the checkout.
+
+```bash
+report_dir=$(mktemp -d)
+PYTHONPATH=. uv run --with coverage python -m coverage run --branch \
+  --data-file="$report_dir/.coverage" \
+  --source=deerflow.client \
+  -m pytest -q tests/test_serialize_message_content.py
+uv run --with coverage python -m coverage json --data-file="$report_dir/.coverage" -o "$report_dir/coverage.json"
+```
+
+Compare `executed_lines` and `executed_branches` for each file in the reports.
+If the behavior crosses package boundaries, repeat the comparison on both
+revisions with a broader scope such as
+`--source=app,packages/harness/deerflow,packages/extension-api/deerflow_extension_api`.
+Verify timing assertions in runs without tracing, because instrumentation slows
+down even unchanged code.
 
 ### PR Regression Checks
 
@@ -612,7 +683,7 @@ and writes the detailed result to `.next/performance-results.json`.
 ## Documentation
 
 - [Configuration Guide](backend/docs/CONFIGURATION.md) - Setup and configuration
-- [Architecture Overview](backend/CLAUDE.md) - Technical architecture
+- [Architecture Overview](docs/ARCHITECTURE.md) - Technical architecture
 - [MCP Setup Guide](backend/docs/MCP_SERVER.md) - Model Context Protocol configuration
 
 ## Troubleshooting Bundle

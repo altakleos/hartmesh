@@ -16,14 +16,32 @@ Kubernetes resources. No existing repo files are modified.
   published chart" below) or built locally (see step 1).
 - An Ingress controller (e.g. ingress-nginx) if you enable `ingress`.
 
-### Upgrading across batch retry migration 0067
+### Upgrading across batch migrations 0067 and 0079
 
 Schedule a maintenance window. The default rolling update can overlap
-Gateway versions, allowing an older worker to release a paused follow-up.
-Stop submissions and retries, drain active work and stop all Gateway replicas
-and SDK writers before switching versions. Back up the database and verify
-the first upgraded Gateway before restoring service. Follow the
-[batch worker upgrade and rollback procedure](../../../docs/guide/subagents.md#upgrading-batch-workers).
+Gateway versions. An older worker can release a paused follow-up (0067), or
+start an item early and use up its attempts after a provider outage (0079).
+Every `helm upgrade` also sets the Gateway image and replica count again, so
+follow this order:
+
+1. Upgrade the provisioner while the current Gateways run. Set
+   `image.provisionerTag` to the new version, leave `image.tag` at the
+   current one and wait until the new provisioner is ready. Beside an older
+   provisioner, a new Gateway puts off the cleanup of sandboxes. It never
+   falls back to deleting them by name.
+2. Stop submissions and retries, drain active work, then stop all Gateway
+   replicas and SDK writers. Keep `gateway.replicas=0` in any `helm upgrade`
+   you run before the next step. Back up the database.
+3. Upgrade with the new `image.tag` and `gateway.replicas=1`. If you set
+   `image.gatewayTag`, change it too, because it overrides `image.tag`.
+   Verify this Gateway before restoring service.
+4. Restore your replica count. Clear `image.provisionerTag`, so the next
+   release does not keep this provisioner.
+
+See the
+[batch worker upgrade and rollback procedure](../../../docs/guide/subagents.md#upgrading-batch-workers)
+for the checks in steps 2 and 3. When an upgrade does not cross these
+migrations, still upgrade the provisioner first, as in step 1.
 
 ## Install the published chart (GHCR)
 

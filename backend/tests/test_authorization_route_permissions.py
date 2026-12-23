@@ -542,6 +542,25 @@ class TestRouteProviderCache:
             ),
         )
 
+    @pytest.mark.asyncio
+    async def test_the_strict_async_path_publishes_the_same_entry(self, monkeypatch):
+        """A reload seen off the loop replaces config, signature and provider together, for both paths."""
+        import app.gateway.authz as authz_module
+
+        monkeypatch.setattr(authz_module, "_route_provider_entry", None)
+        old, new, same = self._rbac_config("*"), self._rbac_config(["threads:read"]), self._rbac_config(["threads:read"])
+        first = await authz_module._aget_cached_route_provider(old)
+        assert _get_cached_route_provider(old) is first
+
+        reloaded = await authz_module._aget_cached_route_provider(new)
+
+        assert reloaded is not first
+        assert authz_module._route_provider_entry.config is new
+        assert _get_cached_route_provider(new) is reloaded
+        # An equal reload keeps the provider and tracks the newer object.
+        assert await authz_module._aget_cached_route_provider(same) is reloaded
+        assert authz_module._route_provider_entry.config is same
+
     def test_cache_keeps_the_cached_config_alive(self, monkeypatch):
         """A freed config's id() can be reused by a newer config, so the cache holds the object."""
         import weakref

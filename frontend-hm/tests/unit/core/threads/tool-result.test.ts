@@ -58,3 +58,18 @@ test("matches a ToolMessage without a name through its tool call id", () => {
 
   expect(hasToolResult(messages, "setup_agent")).toBe(true);
 });
+
+test("matches a call that was saved as text", () => {
+  const messages = [
+    {
+      type: "ai",
+      content: "",
+      tool_calls: JSON.stringify([
+        { id: "call-1", name: "setup_agent", args: "{}" },
+      ]),
+    },
+    { type: "tool", content: "Agent saved", tool_call_id: "call-1" },
+  ] as unknown as Message[];
+
+  expect(hasToolResult(messages, "setup_agent")).toBe(true);
+});

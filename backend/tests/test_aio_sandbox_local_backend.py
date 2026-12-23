@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -344,11 +345,15 @@ def test_open_create_labels_sandbox_identity_and_mode(monkeypatch):
 
     backend.create(thread_id="thread", sandbox_id="labelled-open")
 
-    assert captured["labels"] == {
+    labels = captured["labels"]
+    # The per-start token identifies this exact start to a later reconcile.
+    start_token = labels.pop("deerflow.start_token")
+    assert labels == {
         "deerflow.sandbox_id": "labelled-open",
         "deerflow.role": "sandbox",
         "deerflow.network_mode": "open",
     }
+    assert len(start_token) == 32
 
 
 def test_create_internal_network_isolates_both_gateway_families_and_labels_policy(monkeypatch):
@@ -580,6 +585,21 @@ def test_start_network_proxy_returns_its_internal_network_address(monkeypatch):
     assert commands[-1][:2] == ["docker", "inspect"] and commands[-1][-1] == "proxy-name"
 
 
+def test_proxy_create_timeout_does_not_carry_the_relay_token(monkeypatch):
+    backend = LocalContainerBackend(image="sandbox:latest", base_port=8080, container_prefix="sandbox", config_mounts=[], environment={})
+    backend._runtime = "docker"
+    backend._network_config = {"mode": "allowlist", "allow_domains": [], "approval": "prompt", "proxy_image": "proxy:latest"}
+
+    def hang(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"], output="test-relay-token", stderr="test-relay-token")
+
+    monkeypatch.setattr("subprocess.run", hang)
+    with pytest.raises(subprocess.TimeoutExpired) as timeout:
+        backend._start_network_proxy("proxy-name", "network-name", "egress-network-name", "sandbox-name", 18080, "sandbox-id", "test-relay-token")
+    assert "test-relay-token" not in f"{timeout.value} {timeout.value.args} {timeout.value.output} {timeout.value.stderr}"
+    assert timeout.value.cmd == ["docker", "create"]
+
+
 def test_container_network_address_reports_inspect_failures_as_none(monkeypatch):
     backend = LocalContainerBackend(
         image="sandbox:latest",
@@ -604,8 +624,8 @@ def test_restricted_start_refuses_a_proxy_without_an_address_and_tears_down(monk
     )
     backend._network_mode = "allowlist"
     monkeypatch.setattr(backend, "_restricted_resources_status", lambda _sandbox_id: "missing")
-    monkeypatch.setattr(backend, "_create_internal_network", lambda _name, _sandbox_id: None)
-    monkeypatch.setattr(backend, "_create_egress_network", lambda _name, _sandbox_id: None)
+    monkeypatch.setattr(backend, "_create_internal_network", lambda *_args: None)
+    monkeypatch.setattr(backend, "_create_egress_network", lambda *_args: None)
     monkeypatch.setattr(backend, "_start_network_proxy", lambda *_args, **_kwargs: None)
     started: list[str] = []
     monkeypatch.setattr(backend, "_start_container", lambda *_args, **_kwargs: started.append("started") or "container-id")
@@ -629,8 +649,8 @@ def test_restricted_start_configures_shell_and_aio_browser_proxy(monkeypatch):
     )
     backend._network_mode = "allowlist"
     monkeypatch.setattr(backend, "_restricted_resources_status", lambda _sandbox_id: "missing")
-    monkeypatch.setattr(backend, "_create_internal_network", lambda _name, _sandbox_id: None)
-    monkeypatch.setattr(backend, "_create_egress_network", lambda _name, _sandbox_id: None)
+    monkeypatch.setattr(backend, "_create_internal_network", lambda *_args: None)
+    monkeypatch.setattr(backend, "_create_egress_network", lambda *_args: None)
     monkeypatch.setattr(backend, "_start_network_proxy", lambda *_args, **_kwargs: "172.24.0.2")
     captured: dict[str, object] = {}
 
@@ -2143,6 +2163,91 @@ def test_deny_pending_network_policy_events_uses_atomic_proxy_command(monkeypatc
     assert commands == [["docker", "exec", proxy_name, "python", "/tmp/deerflow-network-proxy.py", "deny-pending"]]
 
 
+def test_network_policy_helpers_route_through_proxy_commands(monkeypatch):
+    backend = _restricted_backend()
+    commands: list[list[str]] = []
+    responses = iter(
+        [
+            SimpleNamespace(stdout=json.dumps([{"request_id": "req-1"}, "ignored"]), stderr="", returncode=0),
+            SimpleNamespace(stdout="", stderr="", returncode=0),
+            SimpleNamespace(stdout="", stderr="", returncode=0),
+        ]
+    )
+
+    def fake_run(cmd, **_kwargs):
+        commands.append(cmd)
+        return next(responses)
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+
+    assert backend.consume_network_policy_events("existing") == [{"request_id": "req-1"}]
+    assert backend.deny_pending_network_policy_events("existing") is True
+    assert backend.decide_network_policy_request("existing", "req-1", "allow_temporary") is True
+
+    proxy_name, _ = backend._resource_names("existing")
+    script = "/tmp/deerflow-network-proxy.py"
+    assert commands == [
+        ["docker", "exec", proxy_name, "python", script, "pending"],
+        ["docker", "exec", proxy_name, "python", script, "deny-pending"],
+        ["docker", "exec", proxy_name, "python", script, "decide", "req-1", "allow_temporary", "--ttl", "300"],
+    ]
+
+
+@pytest.mark.parametrize(
+    "failure_factory",
+    [
+        lambda cmd: subprocess.TimeoutExpired(cmd=cmd, timeout=10),
+        lambda cmd: FileNotFoundError("docker"),
+        lambda cmd: OSError("docker daemon unavailable"),
+        lambda cmd: ValueError("embedded null byte"),
+    ],
+    ids=["timeout-expired", "file-not-found", "os-error", "invalid-argument"],
+)
+def test_network_policy_helpers_degrade_when_docker_exec_fails(monkeypatch, caplog, failure_factory):
+    backend = _restricted_backend()
+    calls: list[list[str]] = []
+    raised: list[BaseException] = []
+    script = "/tmp/deerflow-network-proxy.py"
+    request_id = "request-secret"
+
+    def fake_run(cmd, **_kwargs):
+        calls.append(cmd)
+        error = failure_factory(cmd)
+        raised.append(error)
+        raise error
+
+    def proxy_args(cmd: list[str]) -> list[str]:
+        return cmd[cmd.index(script) + 1 :]
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+
+    with caplog.at_level(logging.WARNING, logger="deerflow.community.aio_sandbox.local_backend"):
+        assert backend.consume_network_policy_events("existing") == []
+        assert backend.deny_pending_network_policy_events("existing") is False
+        assert backend.decide_network_policy_request("existing", request_id, "allow_temporary") is False
+        # An unread receipt is unknown, never "closed".
+        with pytest.raises(RuntimeError, match="Could not read") as unread:
+            backend.network_policy_request_pending("existing", request_id)
+
+    assert request_id not in "".join(traceback.format_exception(unread.value))
+    assert [proxy_args(call) for call in calls[:3]] == [
+        ["pending"],
+        ["deny-pending"],
+        ["decide", request_id, "allow_temporary", "--ttl", "300"],
+    ]
+    warnings = [record for record in caplog.records if record.name == "deerflow.community.aio_sandbox.local_backend" and record.levelno == logging.WARNING]
+    assert len(warnings) == len(calls)
+    # TimeoutExpired carries the full command line, including the request id,
+    # so the fixture is adversarial: the warning must not echo the arguments.
+    assert request_id in calls[2]
+    assert "--ttl" in calls[2]
+    if isinstance(raised[2], subprocess.TimeoutExpired):
+        assert request_id in str(raised[2])
+        assert "--ttl" in str(raised[2])
+    assert request_id not in caplog.text
+    assert "--ttl" not in caplog.text
+
+
 def test_network_card_reads_the_existing_proxy_receipt_after_a_gateway_restart(tmp_path, monkeypatch):
     from deerflow.community.aio_sandbox import network_proxy
 
@@ -3186,7 +3291,10 @@ def test_restricted_network_proxy_enforces_and_approves_real_traffic(monkeypatch
         direct = sandbox_fetch("https://example.com/", use_proxy=False)
         assert direct.returncode != 0
     finally:
-        backend._cleanup_restricted_resources(sandbox_id)
+        # This test builds the sidecar set by hand, so it has no start token to
+        # authorize the rollback's gated stop; stop its own container directly.
+        backend._stop_container(container_name)
+        backend._cleanup_restricted_resources(sandbox_id, stop_sandbox=False)
         release_port(port)
 
 
@@ -3551,6 +3659,7 @@ def test_a_sandbox_is_labelled_with_whose_it_is_so_a_restarted_gateway_can_attri
 
     backend.create(thread_id="thread-1", sandbox_id="owned-open", user_id="user-1")
 
+    assert len(captured["labels"].pop("deerflow.start_token")) == 32
     assert captured["labels"] == {
         "deerflow.sandbox_id": "owned-open",
         "deerflow.role": "sandbox",

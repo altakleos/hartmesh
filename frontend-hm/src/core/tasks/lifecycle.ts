@@ -1,6 +1,7 @@
 import type { Message } from "@langchain/langgraph-sdk";
 
 import { getMessageRunId } from "../messages/run-duration";
+import { getToolCalls } from "../messages/tool-calls";
 import { normalizeTokenUsage } from "../messages/usage";
 import { isOpeningHuman } from "../threads/run-inputs";
 
@@ -53,7 +54,7 @@ export function subtaskDispatchRuns(
   for (const message of [...messages].reverse()) {
     if (isOpeningHuman(message)) latestTurn = false;
     if (message.type !== "ai" || !message.id) continue;
-    if (!message.tool_calls?.some(({ name }) => name === "task")) continue;
+    if (!getToolCalls(message).some(({ name }) => name === "task")) continue;
     const named = getMessageRunId(message) ?? message.additional_kwargs?.run_id;
     const runId =
       typeof named === "string"
@@ -84,7 +85,7 @@ export function sharedSubtaskDispatches(
     if (isOpeningHuman(message)) turn++;
     if (message.type !== "ai") continue;
     const runId = runs.get(message.id ?? "");
-    for (const call of message.tool_calls ?? []) {
+    for (const call of getToolCalls(message)) {
       if (call.name !== "task" || !call.id) continue;
       const inRun = runId ? JSON.stringify(["run", runId, call.id]) : undefined;
       const inTurn = JSON.stringify(["turn", turn, call.id]);

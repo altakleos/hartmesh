@@ -308,6 +308,7 @@ CALLED: dict[str, list[str]] = {"_fallback_policy_entry": ["fallback"]}
 LOOP_CALLS = (
     "_bounded_model_call",
     "_classify_error",
+    "_reason_after_trimming",
     "_max_attempts_for",
     "_build_retry_delay_ms",
     "_can_fallback",

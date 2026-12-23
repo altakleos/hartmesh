@@ -55,6 +55,9 @@ READ_FILE_START_LINE_EXCEEDS = "(start_line exceeds file length)"
 READ_FILE_INVALID_START_LINE = "(start_line must be >= 1)"
 READ_FILE_INVALID_END_LINE = "(end_line must be >= 1)"
 READ_FILE_INVALID_RANGE = "(invalid line range: start_line must be <= end_line)"
+READ_FILE_INVALID_START_COLUMN = "(start_column must be >= 1)"
+READ_FILE_START_COLUMN_NEEDS_ONE_LINE = "(start_column requires explicit and equal start_line and end_line)"
+READ_FILE_START_COLUMN_EXCEEDS = "(start_column exceeds line length)"
 # Backward-compat alias — callers that imported READ_FILE_EMPTY_RANGE by name continue to work.
 READ_FILE_EMPTY_RANGE = READ_FILE_INVALID_RANGE
 READ_FILE_NO_CONTENT_RESULTS = frozenset(
@@ -64,6 +67,9 @@ READ_FILE_NO_CONTENT_RESULTS = frozenset(
         READ_FILE_INVALID_START_LINE,
         READ_FILE_INVALID_END_LINE,
         READ_FILE_INVALID_RANGE,
+        READ_FILE_INVALID_START_COLUMN,
+        READ_FILE_START_COLUMN_NEEDS_ONE_LINE,
+        READ_FILE_START_COLUMN_EXCEEDS,
     }
 )
 READ_FILE_TRUNCATION_PREFIX = "... [truncated:"

@@ -9,7 +9,8 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 concurrency:
-  group: pr-lint-${{ github.event.pull_request.number }}
+  # A draft run released late by fork approval must not share the ready group.
+  group: pr-lint-${{ github.event.pull_request.number }}${{ github.event.pull_request.draft && (github.event.action != 'converted_to_draft' || github.event.pull_request.head.repo.fork) && '-draft' || '' }}
   cancel-in-progress: true
 
 permissions:

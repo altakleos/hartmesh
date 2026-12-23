@@ -3828,10 +3828,16 @@ async def _start_run(
                 if artifact_lifetime is not None:
                     await await_drained(artifact_lifetime.aclose())
             if execution_context.agent_runs is not None and run_mgr.input_store is not None:
-                from app.gateway.run_inputs import dispatch_queued_inputs
+                from app.gateway.run_inputs import dispatch_queued_inputs, thread_awaiting_reply
                 from deerflow.runtime.runs.inputs import RunInputs
 
-                await dispatch_queued_inputs(RunInputs(run_mgr.input_store, record.run_id, record.user_id), agent_runs=execution_context.agent_runs, run_manager=run_mgr, thread_id=thread_id)
+                await dispatch_queued_inputs(
+                    RunInputs(run_mgr.input_store, record.run_id, record.user_id),
+                    agent_runs=execution_context.agent_runs,
+                    run_manager=run_mgr,
+                    thread_id=thread_id,
+                    awaiting_reply=lambda: thread_awaiting_reply(request, thread_id),
+                )
 
         async def run_after_metadata(record: RunRecord) -> None:
             # Bind on the original attached task before any metadata child can
@@ -3975,6 +3981,15 @@ async def _start_run(
 
                 if resending and record.idempotency_reused:
                     raise HTTPException(409, "Already sent")
+                check_queued_run = getattr(request.state, "check_queued_run", None)
+                if check_queued_run is not None and not record.idempotency_reused:
+                    # The reservation now keeps every other turn out. Check
+                    # before anything treats this message as the person's reply.
+                    try:
+                        await check_queued_run(record.run_id)
+                    except BaseException:
+                        await await_drained(run_mgr.close_unstarted(record))
+                        raise
                 if record.idempotency_reused:
                     stored = record.kwargs or {}
                     if stored.get("queued_input_stage") != (queued_attachments.stage["id"] if queued_attachments is not None else None):

@@ -1,5 +1,7 @@
 import asyncio
 import copy
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from deerflow_extension_api import ExtensionData
@@ -310,6 +312,353 @@ async def test_goal_worker_evaluates_materialized_messages_in_delta_mode(monkeyp
     assert latest_goal is not None
     assert latest_goal["continuation_count"] == 1
     assert "stand_down_reason" not in latest_goal["last_evaluation"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mode", "snapshot_frequency"),
+    [("full", None), ("delta", 10), ("delta", 1)],
+    ids=["full", "delta-between-snapshots", "delta-at-snapshot"],
+)
+async def test_goal_worker_publishes_materialized_values(monkeypatch, mode, snapshot_frequency):
+    """Every Goal stream frame carries the whole conversation, never a delta channel's raw contents."""
+    from deerflow.runtime.goal import visible_conversation_signature
+    from deerflow.runtime.runs.manager import RunManager
+    from deerflow.runtime.runs.store.base import canonical_run_created_at
+    from deerflow.runtime.runs.store.memory import MemoryRunStore
+
+    checkpointer = InMemorySaver()
+    thread_id = f"goal-values-{mode}-{snapshot_frequency}"
+    options = {} if snapshot_frequency is None else {"snapshot_frequency": snapshot_frequency}
+    accessor = CheckpointStateAccessor.bind(build_state_mutation_graph("goal_evaluator", mode, **options), checkpointer, mode=mode)
+    await accessor.aupdate(
+        {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}},
+        {
+            "messages": [
+                HumanMessage(content="Please finish this task."),
+                HumanMessage(
+                    content=[
+                        {"type": "text", "text": "screenshot"},
+                        {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}},
+                    ],
+                    additional_kwargs={"hide_from_ui": True},
+                ),
+                AIMessage(content="I made a start, but I am not done.", id="ai-1"),
+            ]
+        },
+        as_node="goal_evaluator",
+    )
+
+    def _assert_materialized_values_frame(events: list[tuple[str, object]]) -> dict:
+        assert events and events[-1][0] == "values"
+        payload = events[-1][1]
+        assert isinstance(payload, dict)
+        msgs = payload.get("messages")
+        assert isinstance(msgs, list) and len(msgs) == 3
+        assert all(isinstance(msg, dict) for msg in msgs), f"Expected flat message dicts, got {msgs!r}"
+        visible_contents = [msg["content"] for msg in msgs if not (msg.get("additional_kwargs") or {}).get("hide_from_ui")]
+        assert visible_contents == ["Please finish this task.", "I made a start, but I am not done."]
+        hidden_msgs = [msg for msg in msgs if (msg.get("additional_kwargs") or {}).get("hide_from_ui")]
+        assert hidden_msgs[0]["content"] == [{"type": "text", "text": "screenshot"}]
+        return payload
+
+    # 1. _persist_goal_evaluation (via _prepare_goal_continuation_input)
+    await write_thread_goal(checkpointer, thread_id, build_goal_state("Finish all tests", max_continuations=2))
+    bridge = _CollectingBridge()
+
+    async def fake_eval(_goal, _messages, **_kwargs):
+        return GoalEvaluation(satisfied=False, blocker="goal_not_met_yet", reason="More work needed.", evidence_summary="Partial")
+
+    monkeypatch.setattr(worker, "evaluate_goal_completion", fake_eval)
+    await worker._prepare_goal_continuation_input(
+        accessor=accessor,
+        bridge=bridge,
+        checkpointer=checkpointer,
+        thread_id=thread_id,
+        run_id="run-persist",
+        model_name="test-model",
+        app_config=None,
+    )
+    frame = _assert_materialized_values_frame(bridge.events)
+    assert frame["goal"]["continuation_count"] == 1
+
+    # 2. _clear_completed_goal
+    run_manager = RunManager(store=MemoryRunStore())
+    try:
+        completed_record = await run_manager.create_or_reject(thread_id, user_id="alice")
+        assert await run_manager.try_start(completed_record.run_id) is RunStartOutcome.started
+        await run_manager.set_status(completed_record.run_id, RunStatus.success)
+        current_goal = await read_thread_goal(checkpointer, thread_id)
+        msgs = await worker._materialized_checkpoint_messages(accessor, thread_id)
+        candidate = worker._GoalCompletionCandidate(
+            goal=current_goal,
+            conversation_signature=visible_conversation_signature(msgs),
+            evaluation=GoalEvaluation(satisfied=True, blocker="none", reason="Done.", evidence_summary="All done."),
+        )
+        bridge.events.clear()
+        await worker._clear_completed_goal(
+            candidate=candidate,
+            record=completed_record,
+            run_manager=run_manager,
+            bridge=bridge,
+            accessor=accessor,
+            checkpointer=checkpointer,
+        )
+        frame = _assert_materialized_values_frame(bridge.events)
+        assert frame.get("goal") is None
+        assert frame.get("goal_outcome", {}).get("status") == "achieved"
+
+        # 3. _clear_scheduled_goal
+        scheduled_record = await run_manager.create_or_reject(thread_id, user_id="alice")
+        assert await run_manager.try_start(scheduled_record.run_id) is RunStartOutcome.started
+        scheduled_goal = build_goal_state("Scheduled", now=canonical_run_created_at(scheduled_record.created_at))
+        await write_thread_goal(checkpointer, thread_id, scheduled_goal, as_node="scheduled_goal")
+        bridge.events.clear()
+        await worker._clear_scheduled_goal(
+            goal=scheduled_goal,
+            record=scheduled_record,
+            run_manager=run_manager,
+            bridge=bridge,
+            checkpointer=checkpointer,
+            owned_admission=True,
+            accessor=accessor,
+        )
+        frame = _assert_materialized_values_frame(bridge.events)
+        assert frame.get("goal") is None
+        await run_manager.set_status(scheduled_record.run_id, RunStatus.success)
+
+        # 4. _clear_stale_scheduled_goal
+        stale_source = await run_manager.create_or_reject(
+            thread_id,
+            user_id="alice",
+            metadata={
+                "scheduled_task_id": "task",
+                "scheduled_task_run_id": "occ-1",
+                "scheduled_goal_objective": "Stale scheduled",
+            },
+        )
+        assert await run_manager.try_start(stale_source.run_id) is RunStartOutcome.started
+        await run_manager.set_status(stale_source.run_id, RunStatus.error)
+        stale_goal = build_goal_state("Stale scheduled", now=canonical_run_created_at(stale_source.created_at))
+        await write_thread_goal(checkpointer, thread_id, stale_goal, as_node="scheduled_goal")
+        active_record = await run_manager.create_or_reject(thread_id, user_id="alice")
+        assert await run_manager.try_start(active_record.run_id) is RunStartOutcome.started
+        bridge.events.clear()
+        await worker._clear_stale_scheduled_goal(
+            record=active_record,
+            run_manager=run_manager,
+            bridge=bridge,
+            checkpointer=checkpointer,
+            accessor=accessor,
+        )
+        frame = _assert_materialized_values_frame(bridge.events)
+        assert frame.get("goal") is None
+    finally:
+        await run_manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_goal_worker_skips_values_frame_when_materialization_fails(monkeypatch, caplog):
+    """A Goal frame that cannot be read is left out, and the Goal write or cleanup still stands."""
+    from deerflow.runtime.goal import visible_conversation_signature
+    from deerflow.runtime.runs.manager import RunManager
+    from deerflow.runtime.runs.store.base import canonical_run_created_at
+    from deerflow.runtime.runs.store.memory import MemoryRunStore
+
+    class _FailingValuesAccessor:
+        def __init__(self, inner, *, fail_after_reads: int = 0) -> None:
+            self._inner = inner
+            self._fail_after_reads = fail_after_reads
+            self.reads = 0
+
+        async def aget(self, config):
+            self.reads += 1
+            if self.reads > self._fail_after_reads:
+                raise RuntimeError("materialization boom")
+            return await self._inner.aget(config)
+
+    checkpointer = InMemorySaver()
+    thread_id = "delta-goal-values-failure"
+    base_accessor = CheckpointStateAccessor.bind(
+        build_state_mutation_graph("goal_evaluator", "delta"),
+        checkpointer,
+        mode="delta",
+    )
+    await base_accessor.aupdate(
+        {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}},
+        {"messages": [HumanMessage(content="Please finish this task."), AIMessage(content="Working on it.", id="ai-1")]},
+        as_node="goal_evaluator",
+    )
+
+    # 1. _persist_goal_evaluation must return updated_goal and commit continuation_count.
+    await write_thread_goal(checkpointer, thread_id, build_goal_state("Finish all tests", max_continuations=2))
+    bridge = _CollectingBridge()
+
+    async def fake_eval(_goal, _messages, **_kwargs):
+        return GoalEvaluation(satisfied=False, blocker="goal_not_met_yet", reason="More work needed.", evidence_summary="Partial")
+
+    monkeypatch.setattr(worker, "evaluate_goal_completion", fake_eval)
+    # Fail on the post-write values frame read inside _persist_goal_evaluation (read #3):
+    # reads #1 and #2 are _materialized_checkpoint_messages in _prepare_goal_continuation_input,
+    # read #3 is _persist_goal_evaluation's _materialized_goal_checkpoint_values,
+    # and read #4 is the post-persist conversation signature check.
+
+    class _FailOnceOnReadAccessor:
+        def __init__(self, inner, *, fail_on_read: int) -> None:
+            self._inner = inner
+            self._fail_on_read = fail_on_read
+            self.reads = 0
+
+        async def aget(self, config):
+            self.reads += 1
+            if self.reads == self._fail_on_read:
+                raise RuntimeError("materialization boom")
+            return await self._inner.aget(config)
+
+    persist_accessor = _FailOnceOnReadAccessor(base_accessor, fail_on_read=3)
+    continuation = await worker._prepare_goal_continuation_input(
+        accessor=persist_accessor,
+        bridge=bridge,
+        checkpointer=checkpointer,
+        thread_id=thread_id,
+        run_id="run-persist-fail",
+        model_name="test-model",
+        app_config=None,
+    )
+    assert continuation is not None
+    assert persist_accessor.reads >= 4
+    persisted_goal = await read_thread_goal(checkpointer, thread_id)
+    assert persisted_goal is not None and persisted_goal["continuation_count"] == 1
+    assert [event for event in bridge.events if event[0] == "values"] == []
+
+    # 2. _clear_scheduled_goal must succeed cleanly and emit no values frame.
+    run_manager = RunManager(store=MemoryRunStore())
+    try:
+        scheduled_record = await run_manager.create_or_reject(thread_id, user_id="alice")
+        assert await run_manager.try_start(scheduled_record.run_id) is RunStartOutcome.started
+        scheduled_goal = build_goal_state("Scheduled", now=canonical_run_created_at(scheduled_record.created_at))
+        await write_thread_goal(checkpointer, thread_id, scheduled_goal, as_node="scheduled_goal")
+        bridge.events.clear()
+        await worker._clear_scheduled_goal(
+            goal=scheduled_goal,
+            record=scheduled_record,
+            run_manager=run_manager,
+            bridge=bridge,
+            checkpointer=checkpointer,
+            owned_admission=True,
+            accessor=_FailingValuesAccessor(base_accessor),
+        )
+        assert await read_thread_goal(checkpointer, thread_id) is None
+        assert [event for event in bridge.events if event[0] == "values"] == []
+        await run_manager.set_status(scheduled_record.run_id, RunStatus.success)
+
+        # 3. _clear_stale_scheduled_goal must succeed cleanly and emit no values frame.
+        stale_source = await run_manager.create_or_reject(
+            thread_id,
+            user_id="alice",
+            metadata={
+                "scheduled_task_id": "task",
+                "scheduled_task_run_id": "occ-1",
+                "scheduled_goal_objective": "Stale scheduled",
+            },
+        )
+        assert await run_manager.try_start(stale_source.run_id) is RunStartOutcome.started
+        await run_manager.set_status(stale_source.run_id, RunStatus.error)
+        stale_goal = build_goal_state("Stale scheduled", now=canonical_run_created_at(stale_source.created_at))
+        await write_thread_goal(checkpointer, thread_id, stale_goal, as_node="scheduled_goal")
+        active_record = await run_manager.create_or_reject(thread_id, user_id="alice")
+        assert await run_manager.try_start(active_record.run_id) is RunStartOutcome.started
+        bridge.events.clear()
+        await worker._clear_stale_scheduled_goal(
+            record=active_record,
+            run_manager=run_manager,
+            bridge=bridge,
+            checkpointer=checkpointer,
+            accessor=_FailingValuesAccessor(base_accessor),
+        )
+        assert await read_thread_goal(checkpointer, thread_id) is None
+        assert [event for event in bridge.events if event[0] == "values"] == []
+        await run_manager.set_status(active_record.run_id, RunStatus.success)
+
+        # 4. _clear_completed_goal must clear the goal + write goal_outcome even if the values read fails.
+        await write_thread_goal(checkpointer, thread_id, build_goal_state("Complete me"))
+        completed_record = await run_manager.create_or_reject(thread_id, user_id="alice")
+        assert await run_manager.try_start(completed_record.run_id) is RunStartOutcome.started
+        await run_manager.set_status(completed_record.run_id, RunStatus.success)
+        current_goal = await read_thread_goal(checkpointer, thread_id)
+        msgs = await worker._materialized_checkpoint_messages(base_accessor, thread_id)
+        candidate = worker._GoalCompletionCandidate(
+            goal=current_goal,
+            conversation_signature=visible_conversation_signature(msgs),
+            evaluation=GoalEvaluation(satisfied=True, blocker="none", reason="Done.", evidence_summary="All done."),
+        )
+        bridge.events.clear()
+        await worker._clear_completed_goal(
+            candidate=candidate,
+            record=completed_record,
+            run_manager=run_manager,
+            bridge=bridge,
+            accessor=_FailingValuesAccessor(base_accessor, fail_after_reads=1),
+            checkpointer=checkpointer,
+        )
+        assert await read_thread_goal(checkpointer, thread_id) is None
+        final_values = (await base_accessor.aget({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}})).values
+        assert (final_values.get("goal_outcome") or {}).get("status") == "achieved"
+        assert [event for event in bridge.events if event[0] == "values"] == []
+        assert "RuntimeError" in caplog.text and "materialization boom" not in caplog.text
+    finally:
+        await run_manager.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cleanup", ["scheduled", "stale", "completed"])
+async def test_a_run_that_loses_ownership_during_the_read_publishes_no_goal_frame(cleanup):
+    from deerflow.runtime.goal import visible_conversation_signature
+    from deerflow.runtime.runs.manager import RunManager
+    from deerflow.runtime.runs.store.base import canonical_run_created_at
+    from deerflow.runtime.runs.store.memory import MemoryRunStore
+
+    checkpointer = InMemorySaver()
+    thread_id = f"goal-ownership-{cleanup}"
+    messages = [HumanMessage(content="Please finish this task."), AIMessage(content="Done.", id="ai-1")]
+    accessor = _full_accessor(checkpointer)
+    await accessor.aupdate({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}, {"messages": messages}, as_node="goal_evaluator")
+    manager = RunManager(store=MemoryRunStore())
+    bridge = _CollectingBridge()
+
+    class _LoseOwnershipAfterClear:
+        async def aget(self, config):
+            snapshot = await accessor.aget(config)
+            if await read_thread_goal(checkpointer, thread_id) is None:
+                record.ownership_lost = True
+            return snapshot
+
+    async def admit(**metadata):
+        admitted = await manager.create_or_reject(thread_id, user_id="alice", metadata=metadata)
+        assert await manager.try_start(admitted.run_id) is RunStartOutcome.started
+        return admitted
+
+    try:
+        record = await admit(scheduled_task_id="task", scheduled_task_run_id="occ-1", scheduled_goal_objective="Finish all tests")
+        goal = build_goal_state("Finish all tests", now=canonical_run_created_at(record.created_at))
+        await write_thread_goal(checkpointer, thread_id, goal, as_node="scheduled_goal")
+        shared = {"run_manager": manager, "bridge": bridge, "checkpointer": checkpointer, "accessor": _LoseOwnershipAfterClear()}
+        if cleanup == "scheduled":
+            await worker._clear_scheduled_goal(goal=goal, record=record, owned_admission=True, **shared)
+        else:
+            await manager.set_status(record.run_id, RunStatus.success)
+        if cleanup == "stale":
+            record = await admit()
+            await worker._clear_stale_scheduled_goal(record=record, **shared)
+        elif cleanup == "completed":
+            signature = visible_conversation_signature(await worker._materialized_checkpoint_messages(accessor, thread_id))
+            evaluation = GoalEvaluation(satisfied=True, blocker="none", reason="Done.", evidence_summary="All done.")
+            candidate = worker._GoalCompletionCandidate(goal=await read_thread_goal(checkpointer, thread_id), conversation_signature=signature, evaluation=evaluation)
+            await worker._clear_completed_goal(candidate=candidate, record=record, **shared)
+        assert await read_thread_goal(checkpointer, thread_id) is None
+        assert record.ownership_lost and bridge.events == []
+    finally:
+        await manager.shutdown()
 
 
 @pytest.mark.asyncio
@@ -1439,6 +1788,35 @@ async def test_persist_goal_evaluation_no_race_uses_caller_count():
 
     assert result is not None
     assert result["continuation_count"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stopped", [False, True])
+async def test_a_stopped_worker_publishes_no_goal_evaluation_frame(monkeypatch, stopped):
+    """The lease can be lost, which stops the worker, while the saved state is read back."""
+    checkpointer = InMemorySaver()
+    await _seed_goal_thread(checkpointer, thread_id="fenced", goal_text="Finish")
+    goal = await read_thread_goal(checkpointer, "fenced")
+    abort_event = asyncio.Event()
+
+    async def read_back(accessor, thread_id):
+        if stopped:
+            abort_event.set()
+        return {"title": "Read back"}
+
+    monkeypatch.setattr(worker, "_goal_checkpoint_values", read_back)
+    bridge = SimpleNamespace(publish=AsyncMock())
+    await worker._persist_goal_evaluation(
+        bridge=bridge,
+        checkpointer=checkpointer,
+        thread_id="fenced",
+        run_id="run",
+        goal=goal,
+        evaluation=GoalEvaluation(satisfied=False, blocker="goal_not_met_yet", reason="More work.", evidence_summary="Work."),
+        no_progress_count=0,
+        abort_event=abort_event,
+    )
+    assert bridge.publish.await_count == (0 if stopped else 1)
 
 
 @pytest.mark.asyncio

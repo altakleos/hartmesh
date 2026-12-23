@@ -1,6 +1,7 @@
 import type { Message } from "@langchain/langgraph-sdk";
 
 import type { Translations } from "../i18n";
+import { getToolCalls } from "../messages/tool-calls";
 import {
   isHiddenFromUIMessage,
   isUploadPlaceholderMessage,
@@ -23,7 +24,7 @@ function turnHasModelOutput(messages: Message[]): boolean {
     const message = messages[index]!;
     if (message.type === "human") return false;
     if (message.type !== "ai" || isUploadPlaceholderMessage(message)) continue;
-    if ((message.tool_calls?.length ?? 0) > 0) return true;
+    if (getToolCalls(message).length > 0) return true;
     if (typeof message.content === "string" && message.content.length > 0) {
       return true;
     }

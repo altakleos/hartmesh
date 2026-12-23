@@ -1436,8 +1436,10 @@ async def test_terminal_item_cleanup_fence_budget_does_not_renew_forever(monkeyp
 
 
 def test_usage_keeps_each_models_tokens_and_cache_hits() -> None:
+    unmetered = {"model_name": "unmetered", "count_call": 1, "usage_missing": 1, "total_tokens": 0}
     usage = service_module._usage(
         [
+            unmetered,
             {"model_name": "provider-a", "input_tokens": 100, "output_tokens": 10, "total_tokens": 110, "cache_read_tokens": 70},
             {"model_name": None, "input_tokens": 5, "output_tokens": 1, "total_tokens": 6},
             {"model_name": "provider-a", "input_tokens": 20, "output_tokens": 2, "total_tokens": 22},
@@ -1455,6 +1457,7 @@ def test_usage_keeps_each_models_tokens_and_cache_hits() -> None:
         },
     }
     assert service_module._usage([], "model-a") is None
+    assert service_module._usage([unmetered], "model-a") is None
 
 
 @pytest.mark.asyncio
@@ -1622,6 +1625,81 @@ async def test_run_once_does_not_spawn_continuations_when_stop_starts_during_cla
     assert spawned == []
     assert claim_items_called is False
     assert service._continuations == {}
+
+
+@pytest.mark.asyncio
+async def test_stop_cancels_each_tracked_task_only_once_so_its_cleanup_completes(monkeypatch: pytest.MonkeyPatch) -> None:
+    poller_entered, item_entered, cleaning = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    finish_cleanup = asyncio.Event()
+    cancellations = 0
+    service = SubagentBatchService(repository=SimpleNamespace(), config=SubagentBatchesConfig(), runtime_config=SubagentRuntimeConfig())
+
+    async def item_with_cleanup() -> None:
+        nonlocal cancellations
+        item_entered.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            cancellations += 1
+            cleaning.set()
+            try:
+                await finish_cleanup.wait()
+            except asyncio.CancelledError:
+                cancellations += 1
+            raise
+
+    async def poller_outlasting_the_first_cancellation() -> None:
+        poller_entered.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            await asyncio.wait_for(cleaning.wait(), timeout=2)
+            raise
+
+    monkeypatch.setattr(service, "_run", poller_outlasting_the_first_cancellation)
+    await service.start()
+    await asyncio.wait_for(poller_entered.wait(), timeout=2)
+    item_task = asyncio.create_task(item_with_cleanup())
+    service._executions["item-1"] = item_task
+    await asyncio.wait_for(item_entered.wait(), timeout=2)
+    poller = service._poller
+    stop_task = asyncio.create_task(service.stop())
+    try:
+        await asyncio.wait_for(asyncio.wait({poller}), timeout=2)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert not stop_task.done()
+        assert cancellations == 1
+    finally:
+        finish_cleanup.set()
+        await asyncio.wait_for(stop_task, timeout=2)
+    assert item_task.cancelled()
+    assert cancellations == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("claim", ["claim_continuations", "claim_items"])
+async def test_a_claim_that_fails_during_shutdown_is_reported_without_its_text(caplog, claim) -> None:
+    held, finish = asyncio.Event(), asyncio.Event()
+    repo = AsyncMock()
+    repo.claim_continuations.return_value = []
+
+    async def failing_claim(**_kwargs):
+        held.set()
+        await finish.wait()
+        raise RuntimeError("private database detail")
+
+    setattr(repo, claim, failing_claim)
+    service = SubagentBatchService(repository=repo, config=SubagentBatchesConfig(), runtime_config=SubagentRuntimeConfig(), dispatch_continuation=AsyncMock())
+    await service.start()
+    await asyncio.wait_for(held.wait(), timeout=2)
+    stop_task = asyncio.create_task(service.stop())
+    await asyncio.wait_for(service._stop.wait(), timeout=2)
+    with caplog.at_level(logging.WARNING, logger=service_module.__name__):
+        finish.set()
+        await asyncio.wait_for(stop_task, timeout=2)
+    assert "A batch claim failed during shutdown (RuntimeError)" in caplog.text
+    assert "private database detail" not in caplog.text
 
 
 async def _assert_unstarted_item_requeued(repo, *, now: datetime) -> None:

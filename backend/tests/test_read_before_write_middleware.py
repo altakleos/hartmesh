@@ -960,6 +960,9 @@ class TestStampingGateBugFix:
             pytest.param("READ_FILE_START_LINE_EXCEEDS", id="start_exceeds"),
             pytest.param("READ_FILE_INVALID_START_LINE", id="invalid_start"),
             pytest.param("READ_FILE_INVALID_END_LINE", id="invalid_end"),
+            pytest.param("READ_FILE_INVALID_START_COLUMN", id="invalid_column"),
+            pytest.param("READ_FILE_START_COLUMN_NEEDS_ONE_LINE", id="column_without_one_line"),
+            pytest.param("READ_FILE_START_COLUMN_EXCEEDS", id="column_exceeds"),
         ],
     )
     def test_in_band_error_read_does_not_stamp_mark(self, no_content_result):

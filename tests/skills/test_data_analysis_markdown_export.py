@@ -108,6 +108,34 @@ def test_text_exports_write_nested_values_and_null_as_text(tmp_path, extension):
     assert cells == NESTED_TEXT
 
 
+def test_console_table_keeps_multiline_headers_and_values_on_one_line():
+    analysis = runpy.run_path(str(SCRIPT))
+    with duckdb.connect() as con:
+        sql = "SELECT 'a\rb\nc\r\nd' AS \"order\nnotes\", 42 AS id"
+        result = analysis["action_query"](con, sql, {})
+    assert result.splitlines() == [
+        r"order\nnotes | id",
+        "-------------+---",
+        r"a\rb\nc\r\nd | 42",
+        "",
+        "(1 rows)",
+    ]
+
+
+@pytest.mark.parametrize("extension", ["csv", "json"])
+def test_exports_keep_the_line_breaks_that_the_console_escapes(tmp_path, extension):
+    analysis = runpy.run_path(str(SCRIPT))
+    output = tmp_path / f"notes.{extension}"
+    with duckdb.connect() as con:
+        analysis["action_query"](con, "SELECT 'a\rb\nc\r\nd' AS \"order\nnotes\"", {}, str(output))
+    with output.open(encoding="utf-8", newline="") as handle:
+        if extension == "csv":
+            exported = list(csv.DictReader(handle))
+        else:
+            exported = json.load(handle)
+    assert exported == [{"order\nnotes": "a\rb\nc\r\nd"}]
+
+
 def test_console_table_writes_nested_values_as_text(capsys):
     analysis = runpy.run_path(str(SCRIPT))
     with duckdb.connect() as con:

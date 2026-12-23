@@ -1873,6 +1873,7 @@ Keep `config.yaml`, `.env`, and `extensions_config.json`. Stop the services you
 currently use, run `git pull --ff-only`, then start the same mode again. Do not run
 `make config` or `make docker-init` again for a routine source upgrade. If the new
 version requires configuration changes, run `make config-upgrade` before restarting.
+If you have only run Docker, first run `(cd backend && uv sync --locked)`.
 See [the development guide](CONTRIBUTING.md#development-environment-setup)
 for the commands for each mode.
 
@@ -3400,8 +3401,13 @@ zero-filled daily details; runs with zero reported tokens still show details.
 Reporting requires `runs:read` permission and a SQLite or PostgreSQL database;
 it is unavailable in the static demo. Counts reflect persisted provider usage,
 may be incomplete during active runs or when providers omit usage, and are not
-a provider bill. Cache hits are included in input tokens. Daily buckets use the
+a provider bill. Cache hits are included in input tokens, and each model call's
+cache hits count only up to that call's input tokens. Daily buckets use the
 browser's current UTC offset and attribute a run to its creation date.
+`GET /api/console/usage` also accepts an IANA `timezone`, such as
+`America/New_York`. The reporting window and the daily totals of runs and batch
+items then follow that zone's calendar days across daylight saving changes. It
+overrides `tz_offset_minutes`, and an unknown zone returns 422.
 The page reuses the existing `/api/console` APIs; their optional cost and currency
 fields and server-side pricing configuration remain supported.
 See [dashboard behavior and design](frontend/docs/token-usage-dashboard.md).
@@ -6211,7 +6217,7 @@ See [backend/docs/TUI.md](backend/docs/TUI.md) for the full guide.
 
 - [Contributing Guide](CONTRIBUTING.md) - Development environment setup and workflow
 - [Configuration Guide](backend/docs/CONFIGURATION.md) - Setup and configuration instructions
-- [Architecture Overview](backend/CLAUDE.md) - Technical architecture details
+- [Architecture Overview](docs/ARCHITECTURE.md) - Technical architecture details
 - [Backend Architecture](backend/README.md) - Backend architecture and API reference
 
 ## ⚠️ Security Notice

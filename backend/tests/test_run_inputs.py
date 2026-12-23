@@ -3,6 +3,7 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
@@ -275,8 +276,6 @@ async def test_dispatch_and_remove_serialize_and_recovery_retains_the_same_key(i
 
 @pytest.mark.asyncio
 async def test_old_unresolved_file_receipt_remains_visible_among_completed_messages(producer_db, monkeypatch):
-    from unittest.mock import AsyncMock
-
     from app.gateway import run_inputs
 
     store = producer_db.runs
@@ -383,10 +382,36 @@ async def test_attachment_publication_failure_ignores_a_late_dispatch_receipt(in
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stage", [None, {"id": "a" * 32, "files": []}], ids=["text", "file"])
+async def test_an_unstarted_reservation_hands_its_input_back_once(input_store, stage):
+    inputs = RunInputs(input_store, "run", USER_ID, "worker")
+    await inputs.reopen()
+    sender = {"sender_id": USER_ID, "sender_name": "Sam"}
+    await inputs.submit("q", "Read this", "queue", sender=sender, attachment_stage=stage)
+    await input_store.update_status("run", "success")
+    await inputs.claim("q")
+
+    held = await inputs.defer_unstarted_input("q", "reserved", attempt=0)
+    assert (held["status"], held["attachment_attempt"], held.get("run_id")) == ("not_applied", 1, None)
+    assert (held["text"], held.get("attachment_stage")) == ("Read this", stage)
+    assert {key: held[key] for key in sender} == sender
+    # A receipt or a second refusal for the retired attempt changes nothing.
+    await inputs.dispatched("q", "reserved")
+    assert await inputs.defer_unstarted_input("q", "reserved", attempt=0) == held
+
+    await inputs.claim("q", retry=True)
+    if stage:
+        # Once its files are being published, the run has started.
+        await inputs.begin_attachment_publication("q", "next-run", attempt=1)
+        assert (await inputs.defer_unstarted_input("q", "next-run", attempt=1))["status"] == "dispatching"
+    else:
+        await inputs.dispatched("q", "next-run", attempt=1)
+        assert (await inputs.publication_failed("q", "next-run", attempt=1))["run_id"] == "next-run"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ["refused", "unknown", "already_admitted"])
 async def test_attachment_claim_reconciles_child_before_releasing_refusal(input_store, monkeypatch, outcome):
-    from unittest.mock import AsyncMock
-
     from fastapi import HTTPException
 
     from app.gateway import run_inputs, services
@@ -499,7 +524,7 @@ async def test_queued_files_wait_for_child_finalization(input_store, outcome, se
         return SimpleNamespace(run_id=run_id, status=child.status, stop_reason=child.stop_reason)
 
     runs = SimpleNamespace(dispatch_input=dispatch_input, wait=wait)
-    dispatcher = asyncio.create_task(dispatch_queued_inputs(inputs, agent_runs=runs, run_manager=manager, thread_id="thread"))
+    dispatcher = asyncio.create_task(dispatch_queued_inputs(inputs, agent_runs=runs, run_manager=manager, thread_id="thread", awaiting_reply=AsyncMock(return_value=False)))
     try:
         await asyncio.wait_for(observed.wait(), 5)
         child = await manager.get("a")
@@ -553,7 +578,7 @@ async def test_queue_dispatch_skips_cancelled_input_and_runs_its_successor(input
         return SimpleNamespace(run_id=run_id, status="success", stop_reason=None)
 
     with caplog.at_level("INFO", logger="app.gateway.run_inputs"):
-        await dispatch_queued_inputs(inputs, agent_runs=SimpleNamespace(dispatch_input=dispatch_input, wait=wait), run_manager=RunManager(input_store), thread_id="thread")
+        await dispatch_queued_inputs(inputs, agent_runs=SimpleNamespace(dispatch_input=dispatch_input, wait=wait), run_manager=RunManager(input_store), thread_id="thread", awaiting_reply=AsyncMock(return_value=False))
 
     assert dispatched == ["B", "D"]
     expected_logs = [] if cancel_at == "before_snapshot" else ["Skipping cancelled queued input C for Run run"]
@@ -567,8 +592,8 @@ async def test_queue_dispatch_skips_cancelled_input_and_runs_its_successor(input
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["conflict", "permission", "uncertain_admission", "wait", "cancelled_wait"])
-async def test_queue_dispatch_stops_on_errors_other_than_confirmed_input_cancellation(input_store, failure):
+@pytest.mark.parametrize("failure", ["checkpoint_read", "conflict", "permission", "uncertain_admission", "wait", "cancelled_wait"])
+async def test_queue_dispatch_stops_on_errors_other_than_confirmed_input_cancellation(input_store, failure, caplog):
     from deerflow_extension_api.agent_runs import AgentRunError
 
     from app.gateway.run_inputs import dispatch_queued_inputs
@@ -598,8 +623,15 @@ async def test_queue_dispatch_stops_on_errors_other_than_confirmed_input_cancell
             raise InputCancelled("Cancellation was reported while waiting, not claiming")
         raise RuntimeError("Cannot read child Run status")
 
-    await dispatch_queued_inputs(inputs, agent_runs=SimpleNamespace(dispatch_input=dispatch_input, wait=wait), run_manager=RunManager(input_store), thread_id="thread")
+    awaiting_reply = AsyncMock(side_effect=OSError("private-database-detail")) if failure == "checkpoint_read" else AsyncMock(return_value=False)
+    await dispatch_queued_inputs(inputs, agent_runs=SimpleNamespace(dispatch_input=dispatch_input, wait=wait), run_manager=RunManager(input_store), thread_id="thread", awaiting_reply=awaiting_reply)
 
+    if failure == "checkpoint_read":
+        assert attempted == []
+        assert [item["status"] for item in (await inputs.read())["items"]] == ["not_applied"] * 3
+        assert "Could not check for an unanswered question" in caplog.text
+        assert "private-database-detail" not in caplog.text
+        return
     assert attempted == ["B"]
     state = await inputs.read()
     assert state["items"][2]["status"] == "pending"
@@ -612,8 +644,6 @@ async def test_queue_dispatch_stops_on_errors_other_than_confirmed_input_cancell
 @pytest.mark.asyncio
 @pytest.mark.parametrize("input_id,error,detail", [("cancelled", InputCancelled, "This input was cancelled"), ("missing", InputConflict, "Input not found or removed")])
 async def test_dispatch_one_input_preserves_claim_error_without_admitting_run(input_store, monkeypatch, input_id, error, detail):
-    from unittest.mock import AsyncMock
-
     from app.gateway import run_inputs
     from app.gateway.routers import thread_runs
 

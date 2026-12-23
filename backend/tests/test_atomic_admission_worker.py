@@ -105,7 +105,8 @@ async def test_real_worker_atomic_replacement_retains_finalization_authority(sto
         return result
 
     try:
-        await asyncio.wait_for(started.wait(), 2)
+        # The first graph invocation can include cold imports on a loaded worker.
+        await asyncio.wait_for(started.wait(), ownership.lease_seconds)
         if stale_renewal_race:
             stale_renewal = asyncio.create_task(manager._renew_leases())
             await asyncio.wait_for(stale_renewal_entered.wait(), 2)

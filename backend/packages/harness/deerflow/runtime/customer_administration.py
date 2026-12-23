@@ -59,9 +59,11 @@ def _launch_fingerprint(definition: Mapping[str, Any], *, resolve_environment: b
         raw = ExtensionsConfig.resolve_env_variables(raw)
     raw = dict(normalize_mcp_transport_alias(raw))
     if raw.get("transport") is not None:
-        if "type" in raw and raw["type"] != raw["transport"]:
+        # The alias keeps its own spelling; compare both as the runtime reads them.
+        if "type" in raw and raw["type"] != normalize_mcp_transport_alias({"type": raw["transport"]})["type"]:
             raise ValueError("Conflicting MCP transport declarations.")
-        raw["type"] = raw.pop("transport")
+        declared = raw.pop("transport")
+        raw.setdefault("type", declared)
     raw["type"] = raw.get("type") or "stdio"
     # Unknown server extras must not silently become launch controls later.
     # Installation metadata is never a source approval.

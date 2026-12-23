@@ -114,7 +114,7 @@ async def runtime(host, monkeypatch, tmp_path):
     import asyncio
 
     from deerflow_extension_api.agent_runs import AGENT_RUNS_CONTEXT_KEY
-    from langchain_core.messages import AIMessage
+    from langchain_core.messages import AIMessage, ToolMessage
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.graph import MessagesState, StateGraph
     from langgraph.runtime import Runtime
@@ -151,6 +151,13 @@ async def runtime(host, monkeypatch, tmp_path):
             await getattr(request.app.state, "release_reply", asyncio.Event()).wait()
         if prompt == "approve":
             prompt = interrupt({"question": "Continue?"})
+        if prompt == getattr(request.app.state, "clarify_on", None):
+            question = "Which quarter?"
+            call = {"name": "ask_clarification", "args": {"question": question}, "id": "quarter"}
+            artifact = {"human_input": {"kind": "human_input_request", "request_id": "quarter", "question": question}}
+            return {"messages": [AIMessage(content="", tool_calls=[call]), ToolMessage(content=question, tool_call_id="quarter", artifact=artifact)]}
+        if model := getattr(request.app.state, "chat_model", None):
+            return {"messages": [await model.ainvoke(state["messages"])]}
         return {"messages": [AIMessage(content=f"answer:{prompt}")]}
 
     def factory(*, config):
@@ -188,13 +195,9 @@ async def runtime(host, monkeypatch, tmp_path):
         reset_app_config()
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("synth", "revoke_before_delivery"), [(False, False), (False, True), (True, False)])
-async def test_web_queue_files_reach_only_their_followup(runtime, instances, monkeypatch, synth, revoke_before_delivery):
+async def _web_queue_thread(runtime, instances, monkeypatch, *, synth):
+    """Open the browser's routes on one thread, and return it with the folder its uploads land in."""
     import asyncio
-    import json
-
-    from httpx import ASGITransport, AsyncClient
 
     from app.gateway.routers.thread_runs import router
     from deerflow.config.paths import get_paths
@@ -252,6 +255,22 @@ async def test_web_queue_files_reach_only_their_followup(runtime, instances, mon
             return await call_next(request)
         finally:
             reset_current_user(token)
+
+    return thread, public
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("synth", "revoke_before_delivery"), [(False, False), (False, True), (True, False)])
+async def test_web_queue_files_reach_only_their_followup(runtime, instances, monkeypatch, synth, revoke_before_delivery):
+    import asyncio
+    import json
+
+    from httpx import ASGITransport, AsyncClient
+
+    runs, state, original, entered, _ = runtime
+    app = original.app
+    owner = str(original.state.user.id)
+    thread, public = await _web_queue_thread(runtime, instances, monkeypatch, synth=synth)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         base = f"/api/threads/{thread}"
@@ -318,6 +337,173 @@ async def test_web_queue_files_reach_only_their_followup(runtime, instances, mon
         assert len(await state.run_manager.list_by_thread(thread, user_id=owner)) == 3
         messages = (await runs.get_state(thread_id=thread))["values"]["messages"]
         assert [[f["filename"] for f in m.get("additional_kwargs", {}).get("files", [])] for m in messages if m["type"] == "human"] == [[], ["update.txt"], [second_name]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("clarify_on", "with_attachment", "synth"),
+    [("wait", False, False), ("wait", False, True), ("Draft the report", False, False), ("competing turn", False, False), ("competing turn", True, False), ("competing turn", True, True)],
+    ids=["initial", "initial-synth", "queued-turn", "competing-turn", "competing-turn-with-file", "competing-turn-with-file-synth"],
+)
+async def test_queued_message_cannot_answer_a_later_clarification(runtime, instances, monkeypatch, caplog, clarify_on, with_attachment, synth):
+    import asyncio
+    import json
+
+    from httpx import ASGITransport, AsyncClient
+
+    from deerflow.agents.human_input import extract_unanswered_human_input_request
+
+    runs, state, original, entered, _ = runtime
+    owner = str(original.state.user.id)
+    caplog.set_level("INFO", logger="app.gateway.run_inputs")
+    thread, public = await _web_queue_thread(runtime, instances, monkeypatch, synth=synth)
+    state.clarify_on = clarify_on
+    base = f"/api/threads/{thread}"
+
+    async with AsyncClient(transport=ASGITransport(app=original.app), base_url="http://test") as client:
+
+        async def say(text):
+            response = await client.post(base + "/runs", json={"assistant_id": "lead_agent", "input": {"messages": [{"role": "user", "content": text}]}})
+            assert response.status_code == 200, response.text
+            return response.json()["run_id"]
+
+        async def finish(run_id):
+            record = await state.run_manager.get(run_id, user_id=owner)
+            await asyncio.wait_for(asyncio.shield(record.task), 10)
+            assert (await state.run_store.get(run_id, user_id=owner))["status"] == "success"
+
+        async def queue(key, text, files=None):
+            body = {"mode": "queue", "request_id": key, "text": text}
+            response = await client.post(path, data={"input": json.dumps(body)}, files=files) if files else await client.post(path, json=body)
+            return response.raise_for_status().json()
+
+        parent = await say("wait")
+        path = f"{base}/runs/{parent}/inputs"
+        if clarify_on == "competing turn":
+            dispatch = type(runs).dispatch_input
+
+            async def admit_competitor(handle, **kwargs):
+                # Another turn takes the thread between the first check and the reservation.
+                await finish(await say(clarify_on))
+                return await dispatch(handle, **kwargs)
+
+            monkeypatch.setattr(type(runs), "dispatch_input", admit_competitor)
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            if clarify_on == "Draft the report":
+                await queue("draft", clarify_on)
+            followup = "Format the result as a table"
+            receipt = await queue("format", followup, {"files": ("notes.txt", b"notes", "text/plain")} if with_attachment else None)
+            assert receipt["status"] == "pending"
+        finally:
+            state.release_reply.set()
+        await finish(parent)
+
+        items = (await client.get(base + "/inputs")).raise_for_status().json()["items"]
+        assert [(item["id"], item["status"]) for item in items] == ([("draft", "applied")] if clarify_on == "Draft the report" else []) + [("format", "not_applied")]
+        assert "run_id" not in items[-1]
+        messages = (await runs.get_state(thread_id=thread))["values"]["messages"]
+        assert extract_unanswered_human_input_request(messages)["question"] == "Which quarter?"
+        assert followup not in [message["content"] for message in messages]
+        assert any("unanswered question" in record.getMessage() and parent in record.getMessage() for record in caplog.records)
+        if with_attachment:
+            assert items[-1]["files"] == [{"filename": "notes.txt", "size": 5}]
+            assert not public.exists() or not list(public.iterdir())
+        assert not await state.run_manager.has_inflight(thread)
+
+        await finish(await say("Q2"))
+        retry = (await client.post(f"{path}/format/retry")).raise_for_status().json()
+        await finish(retry["run_id"])
+        # The same retry keeps naming the run that took it.
+        assert (await client.post(f"{path}/format/retry")).raise_for_status().json() == retry
+        human = [message for message in (await runs.get_state(thread_id=thread))["values"]["messages"] if message["type"] == "human"]
+        assert [message["content"] for message in human[-2:]] == ["Q2", followup]
+        if with_attachment:
+            assert [item["filename"] for item in human[-1]["additional_kwargs"]["files"]] == ["notes.txt"]
+            assert [path.read_bytes() for path in public.iterdir()] == [b"notes"]
+        if synth:
+            # Whoever queued it is still who it is from, however late it goes out.
+            assert {message["additional_kwargs"].get("sender_id") for message in human[-2:]} == {owner}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interruption", ["unreadable", "stopped", "unrecorded", "unreleased"])
+async def test_a_reserved_queue_run_never_starts_when_its_check_does_not_finish(runtime, instances, monkeypatch, interruption):
+    import asyncio
+
+    from httpx import ASGITransport, AsyncClient
+
+    from app.gateway import run_inputs
+
+    runs, state, original, entered, _ = runtime
+    owner = str(original.state.user.id)
+    thread, _ = await _web_queue_thread(runtime, instances, monkeypatch, synth=False)
+    base = f"/api/threads/{thread}"
+    checking = asyncio.Event()
+    checks = 0
+    awaiting_reply, defer = run_inputs.thread_awaiting_reply, run_inputs.RunInputs.defer_unstarted_input
+
+    async def check(request, thread_id):
+        nonlocal checks
+        checks += 1
+        if checks != 2:
+            return await awaiting_reply(request, thread_id)
+        assert await state.run_manager.has_inflight(thread_id)
+        checking.set()
+        if interruption in ("unreadable", "unrecorded"):
+            raise OSError("Checkpoint unavailable")
+        if interruption == "unreleased":
+            return False
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(run_inputs, "thread_awaiting_reply", check)
+
+    async def unwritable(*args, **kwargs):
+        raise OSError("Database unavailable")
+
+    if interruption == "unrecorded":
+        # The outage that hides the conversation also stops the input from being handed back.
+        monkeypatch.setattr(run_inputs.RunInputs, "defer_unstarted_input", unwritable)
+    if interruption == "unreleased":
+        monkeypatch.setattr(run_inputs.RunInputs, "confirm_start", unwritable)
+    written_past = []
+
+    async def close_open_questions(request, thread_id, message):
+        written_past.append(message.content)
+
+    monkeypatch.setattr("app.gateway.routers.service_questions.close_when_written_past", close_open_questions)
+    async with AsyncClient(transport=ASGITransport(app=original.app), base_url="http://test") as client:
+        response = await client.post(base + "/runs", json={"assistant_id": "lead_agent", "input": {"messages": [{"role": "user", "content": "wait"}]}})
+        parent = response.raise_for_status().json()["run_id"]
+        await asyncio.wait_for(entered.wait(), 5)
+        path = f"{base}/runs/{parent}/inputs"
+        (await client.post(path, json={"mode": "queue", "request_id": "later", "text": "Later"})).raise_for_status()
+        state.release_reply.set()
+        source = await state.run_manager.get(parent, user_id=owner)
+        await asyncio.wait_for(checking.wait(), 10)
+        if interruption == "stopped":
+            source.task.cancel()
+        await asyncio.wait({source.task}, timeout=10)
+        assert source.task.done()
+
+        (item,) = (await client.get(base + "/inputs")).raise_for_status().json()["items"]
+        assert (item["status"], item.get("run_id")) == ("dispatching" if interruption == "unrecorded" else "not_applied", None)
+        assert "start_checked" not in item
+        if interruption == "unrecorded":
+            monkeypatch.setattr(run_inputs.RunInputs, "defer_unstarted_input", defer)
+        assert not await state.run_manager.has_inflight(thread)
+        (reserved,) = [row for row in await state.run_store.list_by_thread(thread, user_id=owner) if row["run_id"] != parent]
+        assert reserved["status"] == "interrupted"
+        # A message that was held back never counts as writing past a service's open question.
+        assert written_past == ["wait"]
+        assert [message["content"] for message in (await runs.get_state(thread_id=thread))["values"]["messages"]] == ["wait", "answer:wait"]
+
+        retry = (await client.post(f"{path}/later/retry")).raise_for_status().json()
+        assert retry["run_id"] != reserved["run_id"]
+        record = await state.run_manager.get(retry["run_id"], user_id=owner)
+        await asyncio.wait_for(asyncio.shield(record.task), 10)
+        assert (await runs.get_state(thread_id=thread))["values"]["messages"][-1]["content"] == "answer:Later"
+        assert written_past == ["wait", "Later"]
 
 
 @pytest.mark.asyncio
@@ -516,6 +702,37 @@ async def test_wait_uses_capped_backoff_and_returns_terminal_status(host, monkey
     monkeypatch.setattr("app.gateway.extension_agent_runs.asyncio.sleep", sleep)
     assert (await runs.wait(thread_id="thread", run_id="run")).status == "interrupted"
     assert [call.args[0] for call in sleep.await_args_list] == [0.25, 0.5, 1, 2, 4, 4]
+
+
+@pytest.mark.asyncio
+async def test_pre_model_interrupt_records_the_prompt_once_on_the_paused_run(runtime):
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+
+    runs, state, request, _, _ = runtime
+    thread = await runs.create_thread(thread_id="resume-history")
+    owner = str(request.state.user.id)
+    state.chat_model = FakeListChatModel(responses=["Earlier answer", "Resumed", "Next answer"])
+
+    async def finished(run):
+        assert (await runs.wait(thread_id=thread, run_id=run.run_id, timeout=5)).status == "success"
+        return run.run_id
+
+    earlier = await finished(await runs.start(thread_id=thread, input={"messages": [{"role": "user", "content": "Earlier question"}]}))
+    paused = await finished(await runs.start(thread_id=thread, input={"messages": [{"role": "user", "content": "approve"}]}))
+    assert (await runs.get_state(thread_id=thread))["next"] == ["answer"]
+    resumed = await finished(await runs.resume(thread_id=thread, resume="yes"))
+    followup = await finished(await runs.start(thread_id=thread, input={"messages": [{"role": "user", "content": "Follow up"}]}))
+    rows = await state.run_event_store.list_messages(thread, user_id=owner)
+    assert [(row["run_id"], row["content"]["content"]) for row in rows] == [
+        (earlier, "Earlier question"),
+        (earlier, "Earlier answer"),
+        (paused, "approve"),
+        (resumed, "Resumed"),
+        (followup, "Follow up"),
+        (followup, "Next answer"),
+    ]
+    row = await state.run_store.get(paused, user_id=owner)
+    assert row["first_human_message"] == "approve" and row["message_count"] == 1
 
 
 @pytest.mark.asyncio
@@ -872,7 +1089,7 @@ async def test_package_input_and_host_queue_dispatch_use_the_admitted_author(run
     for run_id in ("personal-reply", "package-reply"):
         await state.run_store.update_status(run_id, "success")
         inputs = RunInputs(state.run_store, run_id, owner)
-        await run_inputs.dispatch_queued_inputs(inputs, agent_runs=runs, run_manager=state.run_manager, thread_id=thread)
+        await run_inputs.dispatch_queued_inputs(inputs, agent_runs=runs, run_manager=state.run_manager, thread_id=thread, awaiting_reply=AsyncMock(return_value=False))
         assert [entry["status"] for entry in (await inputs.read())["items"]] == ["applied"]
     assert sent == [
         ("Review the sample", None, True),

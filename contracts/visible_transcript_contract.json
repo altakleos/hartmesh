@@ -143,6 +143,18 @@
       "text": "ok"
     },
     {
+      "name": "tool calls saved as JSON text stay out",
+      "message": {
+        "id": "a-4s",
+        "type": "ai",
+        "content": "ok",
+        "tool_calls": "[{\"id\":\"1\",\"name\":\"present_files\",\"args\":\"{\\\"filepaths\\\":[\\\"/mnt/user-data/outputs/report.md\\\"]}\"}]"
+      },
+      "visible": true,
+      "content": "ok",
+      "text": "ok"
+    },
+    {
       "name": "inline think pair",
       "message": {
         "id": "a-5",

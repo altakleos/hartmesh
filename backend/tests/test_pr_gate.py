@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -131,7 +132,10 @@ def test_queue_admission_does_not_wait_for_the_frontend_job_and_the_queue_requir
     assert beside["on"]["pull_request"]["types"] == ["opened", "synchronize", "reopened", "ready_for_review", "converted_to_draft"]
     assert beside["jobs"]["lint"]["if"] == "github.event.pull_request.draft == false"
     # A newer push ends this run and no other workflow's.
-    assert beside["concurrency"] == {"group": "pr-lint-${{ github.event.pull_request.number }}", "cancel-in-progress": "true"}
+    assert beside["concurrency"] == {
+        "group": "pr-lint-${{ github.event.pull_request.number }}${{ github.event.pull_request.draft && (github.event.action != 'converted_to_draft' || github.event.pull_request.head.repo.fork) && '-draft' || '' }}",
+        "cancel-in-progress": "true",
+    }
 
 
 def test_a_queue_entry_leaves_at_its_first_failed_job():
@@ -335,3 +339,42 @@ def test_gate_accounts_for_every_selected_workflow(gate):
             called = yaml.load((ROOT / job["uses"]).read_text(), Loader=yaml.BaseLoader)
             assert "workflow_call" in called["on"]
             assert "pull_request" not in called["on"]
+
+
+def concurrency_group(name: str, event_name: str, *, action: str = "", draft: bool | None = None, fork: bool = False) -> str:
+    """Evaluate a workflow's concurrency group as GitHub does for this event."""
+    pull_request = SimpleNamespace(number=None if draft is None else 7, draft=draft, head=SimpleNamespace(repo=SimpleNamespace(fork=fork)))
+    github = SimpleNamespace(event_name=event_name, ref="refs/heads/entry", event=SimpleNamespace(action=action, pull_request=pull_request))
+
+    def value(match: re.Match) -> str:
+        expression = match[1].replace("&&", " and ").replace("||", " or ")
+        return str(eval(expression, {"__builtins__": {}}, {"github": github}) or "")
+
+    return re.sub(r"\$\{\{(.*?)\}\}", value, yaml.load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["concurrency"]["group"])
+
+
+@pytest.mark.parametrize("name", ["pr-gate.yml", "pr-lint.yml"])
+def test_a_late_draft_run_cannot_cancel_the_ready_checks(name):
+    # Approval can release a fork's draft run after its ready run has started. GitHub applies
+    # concurrency before the draft guard skips the jobs, so a shared group would cancel the checks.
+    ready = concurrency_group(name, "pull_request", action="ready_for_review", draft=False, fork=True)
+    assert concurrency_group(name, "pull_request", action="synchronize", draft=False, fork=True) == ready
+    for action in ("opened", "synchronize", "reopened", "converted_to_draft"):
+        assert concurrency_group(name, "pull_request", action=action, draft=True, fork=True) != ready
+    # Runs from this repository need no approval, so converting to draft still ends the running checks.
+    assert concurrency_group(name, "pull_request", action="converted_to_draft", draft=True) == ready
+    for action in ("opened", "synchronize", "reopened"):
+        assert concurrency_group(name, "pull_request", action=action, draft=True) != ready
+
+
+def test_every_queue_entry_keeps_its_own_group():
+    assert concurrency_group("pr-gate.yml", "merge_group") == "pr-checks-refs/heads/entry"
+
+
+def test_every_pull_request_workflow_that_skips_drafts_is_checked_above():
+    skipping = set()
+    for path in (ROOT / ".github/workflows").glob("*.y*ml"):
+        workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        if "pull_request" in workflow["on"] and any("github.event.pull_request.draft" in job.get("if", "") for job in workflow["jobs"].values()):
+            skipping.add(path.name)
+    assert skipping == {"pr-gate.yml", "pr-lint.yml"}

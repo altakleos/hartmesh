@@ -69,6 +69,26 @@ def test_actual_create_does_not_retry_or_adopt_past_uncertain_native_command(fix
     assert state.pending_for(owner_id="alice")
 
 
+def test_unconfirmed_start_does_not_take_back_a_port_a_teardown_returned(fixture, monkeypatch):
+    """The port may already serve another sandbox, which the next teardown would unplug."""
+    _journal, _state, bridge, _owner = fixture
+    local = backend(bridge)
+    released = []
+    monkeypatch.setattr("deerflow.community.aio_sandbox.local_backend.get_free_port", lambda **kwargs: 19080)
+    monkeypatch.setattr("deerflow.community.aio_sandbox.local_backend.release_port", released.append)
+    local._cleanup_restricted_resources = Mock()
+
+    def fail_after_teardown(cmd, **kwargs):
+        local.complete_absent_teardown("a")
+        raise subprocess.CalledProcessError(125, cmd, stderr="uncertain result")
+
+    local._runtime_runner = fail_after_teardown
+    with pytest.raises(StorageHostUnqualified):
+        local.create("chat", "a", user_id="alice", storage_labels={"hartmesh.storage.space." + SLOT: "1"})
+    assert released == [19080]
+    assert local._unknown_cleanup_ports == {}
+
+
 def test_managed_native_without_installed_bridge_starts_no_command(fixture, monkeypatch):
     _journal, _state, bridge, _owner = fixture
     local = backend(bridge)

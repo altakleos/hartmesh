@@ -19,6 +19,7 @@ from deerflow.config.extensions_config import (
     atomic_write_extensions_config,
     extensions_config_file_lock,
     extensions_config_write_lock,
+    normalize_mcp_transport_alias,
     read_raw_extensions_config,
     validate_raw_extensions_config,
 )
@@ -73,7 +74,7 @@ def preserve_registry_bindings(previous_servers, servers):
                     target = dict(previous_meta)
                     candidate["capability"] = target
                 target.update(keep)
-        elif name not in previous_servers and candidate.get("type", candidate.get("transport")) in {"http", "sse"}:
+        elif name not in previous_servers and normalize_mcp_transport_alias(candidate).get("type") in {"http", "sse"}:
             target = candidate.setdefault("capability", {})
             if not isinstance(target, dict):
                 raise ValueError("Remote connection installation metadata must be an object")

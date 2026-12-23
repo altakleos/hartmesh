@@ -12,6 +12,7 @@ from itertools import islice
 from typing import Any
 
 from deerflow.runtime.runs.store.base import (
+    SETTLED_TOKEN_RUN_STATUSES,
     CancelRequest,
     CancelTarget,
     LeaseRenewal,
@@ -411,7 +412,7 @@ class MemoryRunStore(RunStore):
         return deepcopy(sorted(rows, key=lambda row: row["run_id"]))
 
     async def aggregate_tokens_by_thread(self, thread_id: str, *, include_active: bool = False, user_id: str | None = None, by_row: bool = False) -> dict[str, Any]:
-        statuses = ("success", "error", "running") if include_active else ("success", "error")
+        statuses = (*SETTLED_TOKEN_RUN_STATUSES, "running") if include_active else SETTLED_TOKEN_RUN_STATUSES
         # Use the thread index for an O(runs-in-thread) lookup instead of
         # scanning every run in the process (mirrors ``list_by_thread``).
         run_ids = self._runs_by_thread.get(thread_id) or ()

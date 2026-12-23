@@ -106,9 +106,9 @@ each call and after token acquisition, outside run-scoped config snapshots.
 Revocation denies cached tokens and durable task recovery. Deployment-only
 `agent_auth` HTTP servers cannot combine user/context header credentials or be
 registered through personal MCP APIs. Subagent delegation carries the parent's
-server-admitted authority and keeps existing owner/account/instance fences.
+server-admitted authority and keeps owner/account/instance fences.
 
-Bound names can collide across different server prefixes. Flatten discovery in
+Bound names can collide across server prefixes. Flatten discovery in
 enabled declaration order and warn when dropping a later duplicate; never
 publish two declarations whose bound names match.
 ## Remote listings, calls and answers
@@ -122,11 +122,11 @@ repeat a call in the other form; answer a question in its own. `_meta` names
 client and release. A result without `content` converts; no schema check.
 Fake the remote client with `support/mcp_fake_client.py`.
 
-JSON follows text once, even on error (`whole_answer_json`). Success keeps
+JSON follows text once, leads blank text, errors too (`whole_answer_json`). Success keeps
 `structured_content` in the artifact. Log one `deerflow.mcp.answer_shape`
 INFO line (2,000 chars): types, counts, `outputSchema` keys only, or exception
 class and HTTP status on session failure. Never values, text, addresses.
-ToolErrorHandling logs mode and exception class of tagged MCP tools.
+ToolErrorHandling logs tagged MCP tools' mode and error type.
 
 `service_answers.py` applies the pack's optional `omitted` (counted sentences
 per reason, English to the model, `service_notice` in the artifact) and client

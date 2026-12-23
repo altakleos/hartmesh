@@ -2,13 +2,18 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from deerflow_extension_api import ContentKind, provenance_kwargs
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.messages.utils import count_tokens_approximately
+from langchain_core.outputs import ChatGeneration, LLMResult
 
 from deerflow.agents.middlewares.context_budget_middleware import ContextBudgetMiddleware
+from deerflow.agents.middlewares.tool_result_meta import TOOL_META_KEY, tool_result_for_model
+from deerflow.runtime.events.store.memory import MemoryRunEventStore
+from deerflow.runtime.journal import RunJournal
 
 
 def _tool_pair(size: int = 4000) -> list:
@@ -187,6 +192,31 @@ def test_synopsis_alone_keeps_every_message_when_it_fits_the_budget() -> None:
     assert request.messages is messages
     assert all(a is b for a, b in zip(messages, original))
     assert messages[-2].content == original_tool_content
+
+
+@pytest.mark.parametrize("projected", [False, True], ids=["plain", "status-envelope"])
+def test_run_history_keeps_the_whole_result_that_the_request_shortened(projected: bool) -> None:
+    """A guard answered the call, so only the request shows its result to the journal; then a steer arrived."""
+    result = ToolMessage(id="refused", content="Refused. " + "reason " * 600, tool_call_id="call-1", name="write_file", status="error")
+    result.additional_kwargs[TOOL_META_KEY] = {"status": "error", "source": "exception"}
+    call = AIMessage(id="planned", content="", tool_calls=[{"id": "call-1", "name": "write_file", "args": {}}])
+    messages = [HumanMessage(content="write it"), call, tool_result_for_model(result) if projected else result, HumanMessage(content="use another file")]
+    store = MemoryRunEventStore()
+
+    async def record() -> list[str]:
+        journal = RunJournal("run", "thread", store, flush_threshold=100)
+        journal.on_llm_end(LLMResult(generations=[[ChatGeneration(message=call)]]), run_id=uuid4())
+
+        async def handler(request) -> AIMessage:
+            journal.on_chat_model_start({}, [request.messages], run_id=uuid4())
+            assert "elided" in request.messages[2].content
+            return AIMessage(content="ok")
+
+        await ContextBudgetMiddleware(1_000, output_reserve_tokens=200).awrap_model_call(SimpleNamespace(messages=messages, system_message=None, model=None), handler)
+        await journal.flush()
+        return [event["content"]["content"] for event in await store.list_events("thread", "run") if event["event_type"] == "llm.tool.result"]
+
+    assert asyncio.run(record()) == [result.content]
 
 
 def _hidden(content: str, **flags: object) -> HumanMessage:
@@ -398,6 +428,25 @@ def test_imported_markers_and_untrusted_refresh_cannot_displace_live_work_or_sen
         messages = [work, sender, live, old, AIMessage(content="prior" * 500), question]
         assert trim_messages_to_budget(messages, target_tokens=150) == [work, sender, live, question]
         assert messages[3] is old and question.additional_kwargs == {"sender_id": "sender"}
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_a_shortened_failed_result_still_reports_its_failure(wrapped):
+    """Trimming can run before or after the host's status wrapper."""
+    from deerflow.agents.middlewares.context_window import trim_messages_to_budget
+    from deerflow.agents.middlewares.tool_result_meta import restore_tool_results_for_journal
+
+    stored = ToolMessage(content="Traceback " + "reason " * 4_000, tool_call_id="old", additional_kwargs={TOOL_META_KEY: {"status": "error", "source": "exception"}})
+    result = tool_result_for_model(stored) if wrapped else stored
+    call = AIMessage(content="", tool_calls=[{"id": "old", "name": "bash", "args": {}}])
+
+    trimmed = trim_messages_to_budget([HumanMessage(content="first"), call, result, AIMessage(content="It failed"), HumanMessage(content="latest")], target_tokens=1_500)
+    (short,) = [tool_result_for_model(message) for message in trimmed if isinstance(message, ToolMessage)]
+
+    assert "elided" in short.content and len(short.content) < 5_000
+    assert '"status": "error"' in short.content and short.content.count(TOOL_META_KEY) == 1
+    assert tool_result_for_model(short) is short
+    assert restore_tool_results_for_journal(short) == (stored,)
 
 
 @pytest.mark.parametrize("share", [0.8, 0.5, 0.1])

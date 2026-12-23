@@ -299,6 +299,35 @@ async def test_usage_survives_duplicate_callbacks_and_subagent_handoff():
 
 
 @pytest.mark.asyncio
+async def test_a_helper_call_without_usage_is_counted_once_under_the_model_choice_that_answered():
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, LLMResult
+
+    from deerflow.models.call_failures import CALLED_ROW
+    from deerflow.runtime.events.store.memory import MemoryRunEventStore
+    from deerflow.runtime.journal import RunJournal
+    from deerflow.subagents.token_collector import SubagentTokenCollector
+
+    journal = RunJournal("run", "thread", MemoryRunEventStore())
+    collector = SubagentTokenCollector("subagent:helper")
+    message = AIMessage(content="ok", response_metadata={"model_name": "same-id"})
+    token = CALLED_ROW.set(("choice", "Label"))
+    try:
+        collector.on_llm_end(LLMResult(generations=[[ChatGeneration(message=message)]]), run_id="call")
+    finally:
+        CALLED_ROW.reset(token)
+    assert collector.snapshot_records(include_pending=False) == []
+    for _ in range(2):
+        journal.record_external_llm_usage_records(collector.snapshot_records())
+    nothing = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+    assert journal.row_usage() == {"choice": {"display_name": "Label", **nothing}}
+    completion = journal.get_completion_data()
+    assert completion["llm_call_count"] == 1
+    assert completion["token_usage_by_model"] == {"same-id": {**nothing, "missing_usage_calls": 1}}
+    await journal.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("flush", [False, True])
 async def test_usage_arriving_after_text_keeps_the_original_selection(flush):
     from uuid import uuid4

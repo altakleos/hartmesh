@@ -3276,6 +3276,10 @@ class RunManager:
             # foreign row never grants upsert or terminal-write authority.
             logger.warning("Captured admission recovery could not confirm the original row")
 
+    async def close_unstarted(self, record: RunRecord) -> None:
+        """Settle an admitted run whose worker will never be attached, and free its thread."""
+        await self._close_cancelled_admission(record)
+
     async def _close_cancelled_admission(self, record: RunRecord) -> None:
         """Terminalize an unseen replacement and confirm its durable state."""
         if self._captures_output(record):

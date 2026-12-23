@@ -465,6 +465,19 @@ async def test_terminal_unsealed_crash_recovery_advances_discovery(evidence, sta
 
 
 @pytest.mark.asyncio
+async def test_a_waiting_run_counts_toward_usage_without_becoming_sealable(evidence):
+    """Token accounting may count a paused run; its evidence stays open until a terminal status."""
+    sf, events, runs, reader = evidence
+    async with sf() as session:
+        session.add(RunRow(run_id="paused", thread_id="t-paused", user_id="alice", status="waiting_for_input", total_tokens=15, evidence_seal_state="pending"))
+        await session.commit()
+
+    assert (await runs.aggregate_tokens_by_thread("t-paused", user_id="alice"))["total_tokens"] == 15
+    assert await runs.recover_unsealed_evidence() == 0
+    assert (await runs.get("paused", user_id="alice"))["evidence_seal_state"] == "pending"
+
+
+@pytest.mark.asyncio
 async def test_startup_recovers_more_than_one_evidence_batch(evidence):
     from deerflow.runtime.runs.manager import RunManager
 

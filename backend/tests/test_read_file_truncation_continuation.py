@@ -123,18 +123,31 @@ def test_long_lines_near_the_budget_are_followed_without_gap_or_overlap(tmp_path
         assert "bash" not in forms, (length, forms)
 
 
-def test_a_line_longer_than_max_chars_is_pointed_at_bash_not_at_a_read(tmp_path, monkeypatch) -> None:
+def test_a_line_longer_than_max_chars_is_read_on_by_column(tmp_path, monkeypatch) -> None:
     runtime = _local_runtime(tmp_path)
     monkeypatch.setattr("deerflow.sandbox.tools.ensure_sandbox_initialized", lambda runtime: LocalSandbox("t1"))
     monkeypatch.setattr("deerflow.sandbox.tools.ensure_thread_directories_exist", lambda runtime: None)
-    content = "a\n" + "y" * 50001 + "\n" + "".join(f"{i:05d} tail line\n" for i in range(1, 301))
-    (tmp_path / "uploads" / "long.txt").write_text(content, encoding="utf-8", newline="\n")
+    tail = "".join(f"{i:05d} tail line\n" for i in range(1, 301))
+    long_line = "y" * 50001 + "z" * 50001
+    (tmp_path / "uploads" / "long.txt").write_text(f"a\n{long_line}\n{tail}", encoding="utf-8", newline="\n")
     result = _read(runtime)
     assert "cut inside line 2 of 302 lines" in result
-    assert "Continue with start_line" not in result and "Read that line whole" not in result
-    assert "cut -c" in result
-    # No read_file call can return that line whole, so bash is the only honest pointer.
-    assert "... [truncated:" in _read(runtime, start_line=2, end_line=2)
+    # No read_file call can return that line whole, so neither whole-line form is offered.
+    assert "Read that line whole" not in result
+    assert "After finishing this line, continue with start_line=3" in result
+
+    kept = result[: result.index("\n... [truncated:")].removeprefix("a\n")
+    pages = [kept]
+    for _hop in range(5):
+        column = int(re.search(r"start_line=2, end_line=2, start_column=(\d+)", result).group(1))
+        assert column == sum(map(len, pages)) + 1, "the named column is the first unread character"
+        result = _read(runtime, start_line=2, end_line=2, start_column=column)
+        assert len(result) <= 50000
+        pages.append(result.partition("\n... [truncated:")[0])
+        if "... [truncated:" not in result:
+            break
+    assert "".join(pages) == long_line
+    assert _read(runtime, start_line=3) == tail.rstrip("\n")
 
 
 def test_a_ranged_read_ending_in_a_blank_line_reports_the_full_span(tmp_path, monkeypatch) -> None:

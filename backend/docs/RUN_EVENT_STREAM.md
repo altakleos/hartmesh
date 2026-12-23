@@ -201,7 +201,7 @@ not gate SSE recovery.
 | `run.start` | `trace` | Root `on_chain_start()` |
 | `run.end` | `outputs` | Root `on_chain_end()` |
 | `run.error` | `error` | `on_chain_error()` |
-| `llm.human.input` | `message` | First persisted lead-agent human input |
+| `llm.human.input` | `message` | The prompt this run was given, and each Steer update once, in the run that received it. A run that pauses before its first model call records its prompt when it pauses. A resume or a hidden continuation does not repeat an earlier run's prompt. |
 | `llm.ai.response` | `message` | `on_llm_end()` |
 | `llm.tool.result` | `message` | `on_tool_end()` |
 | `llm.error` | `trace` | `on_llm_error()` |

@@ -55,6 +55,9 @@ def test_embedded_private_install_uses_bound_actor_owner(current_owner, tmp_path
     from deerflow.skills.storage.user_scoped_skill_storage import UserScopedSkillStorage
 
     monkeypatch.setattr("deerflow.config.paths.get_paths", lambda: Paths(base_dir=tmp_path))
+    extensions = tmp_path / "extensions_config.json"
+    extensions.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(extensions))
     requested = []
     storage = UserScopedSkillStorage("trusted-owner", host_path=str(tmp_path / "skills"))
     install = Mock(return_value={"success": True})

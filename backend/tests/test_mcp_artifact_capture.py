@@ -10,7 +10,7 @@ from _agent_e2e_helpers import build_single_tool_call_model
 from langchain.agents import create_agent
 from langchain_core.messages import ToolMessage
 from langchain_mcp_adapters.tools import load_mcp_tools
-from mcp.types import CallToolResult, ListToolsResult, ResourceLink, Tool
+from mcp.types import BlobResourceContents, CallToolResult, EmbeddedResource, ListToolsResult, ResourceLink, TextContent, TextResourceContents, Tool
 from support.mcp_fake_client import FakeSessionCalls
 
 from deerflow.agents.middlewares.artifact_capture_middleware import ArtifactCaptureMiddleware
@@ -155,7 +155,19 @@ def _tool_text(message: ToolMessage) -> str:
 
 
 @pytest.mark.asyncio
-async def test_structured_only_result_is_budgeted_the_same_on_every_transport(monkeypatch, tmp_path, session_pool):
+@pytest.mark.parametrize(
+    "content",
+    [
+        [],
+        [TextContent(type="text", text="")],
+        [TextContent(type="text", text=" \n\t")],
+        [TextContent(type="text", text=" " * 300)],
+        [EmbeddedResource(type="resource", resource=TextResourceContents(uri="file:///blank.txt", text=" " * 300))],
+    ],
+    ids=["no-content", "empty-text", "blank-text", "budget-sized-blank-text", "blank-embedded-text"],
+)
+@pytest.mark.parametrize("large", [False, True], ids=["small-json", "large-json"])
+async def test_structured_only_result_is_budgeted_the_same_on_every_transport(monkeypatch, tmp_path, session_pool, content, large):
     """HTTP gets the same JSON text as stdio before the tool output budget runs.
 
     The adapter keeps an HTTP result's ``structuredContent`` only in the
@@ -166,7 +178,7 @@ async def test_structured_only_result_is_budgeted_the_same_on_every_transport(mo
     from deerflow.config.tool_output_config import ToolOutputConfig
     from deerflow.mcp.tools import get_mcp_tools
 
-    structured = {"rows": [{"id": index, "city": "杭州", "status": "approved"} for index in range(60)]}
+    structured = {"rows": [{"id": index, "city": "杭州", "status": "approved"} for index in range(60)]} if large else {"rows": 3}
 
     class Session(FakeSessionCalls):
         async def initialize(self):
@@ -176,7 +188,7 @@ async def test_structured_only_result_is_budgeted_the_same_on_every_transport(mo
             return ListToolsResult(tools=[Tool(name="export", description="Export rows", inputSchema={"type": "object", "properties": {}})])
 
         async def call_tool(self, name, arguments, **kwargs):
-            return CallToolResult(content=[], structuredContent=deepcopy(structured))
+            return CallToolResult(content=deepcopy(content), structuredContent=deepcopy(structured))
 
     @asynccontextmanager
     async def fake_session(*args, **kwargs):
@@ -207,6 +219,29 @@ async def test_structured_only_result_is_budgeted_the_same_on_every_transport(mo
         assert message.artifact == {"structured_content": structured}
         texts[transport] = _tool_text(message)
 
-    assert len(json.dumps(structured, ensure_ascii=False)) > 1000
+    if large:
+        assert len(json.dumps(structured, ensure_ascii=False)) > 1000
+    else:
+        assert texts["stdio"].startswith(json.dumps(structured, ensure_ascii=False))
+    assert '"rows"' in texts["stdio"]
     assert 0 < len(texts["stdio"]) <= 300
     assert texts["http"] == texts["stdio"]
+
+
+@pytest.mark.parametrize(
+    ("content", "blank"),
+    [
+        ([], False),
+        ([TextContent(type="text", text="ok")], False),
+        ([TextContent(type="text", text=" "), TextContent(type="text", text="ok")], False),
+        ([EmbeddedResource(type="resource", resource=TextResourceContents(uri="file:///report.txt", text="report ready"))], False),
+        ([EmbeddedResource(type="resource", resource=BlobResourceContents(uri="file:///report.bin", blob="eA==", mimeType="application/octet-stream"))], False),
+        ([TextContent(type="text", text="\n"), EmbeddedResource(type="resource", resource=TextResourceContents(uri="file:///blank.txt", text=""))], True),
+    ],
+    ids=["no-content", "has-content", "one-nonblank", "nonblank-embedded-text", "embedded-blob", "all-blank"],
+)
+def test_structured_json_moves_ahead_of_text_only_when_every_text_is_blank(content, blank):
+    """An answer that says something keeps its text first, errors included."""
+    from deerflow.mcp.remote_calls import answer_json_position
+
+    assert answer_json_position(content, len(content)) == (0 if blank else len(content))

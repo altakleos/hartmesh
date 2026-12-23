@@ -743,14 +743,21 @@ def test_prompt_describes_only_admitted_files_and_space_failure_guidance(tmp_pat
         assert str(tmp_path) not in section
 
 
-def test_mountless_full_prompt_does_not_advertise_uploads_workspace_outputs_or_acp(tmp_path, render):
+@pytest.mark.parametrize("explicit", [True, False], ids=["explicit", "current"])
+def test_mountless_full_prompt_does_not_advertise_uploads_workspace_outputs_or_acp(tmp_path, render, monkeypatch, explicit):
     from test_lead_prompt_script_guidance import _app_config
 
+    from deerflow.agents.lead_agent.prompt import apply_prompt_template
     from deerflow.spaces.chat_paths import ChatStoragePaths
 
     paths = ChatStoragePaths(Paths(tmp_path / "legacy"), user_id="alice")
+    config = _app_config(acp_agents={"codex": SimpleNamespace(description="Independent work")})
     with paths_scope(paths):
-        text = render(_app_config(acp_agents={"codex": SimpleNamespace(description="Independent work")}), user_id="alice")
+        if explicit:
+            text = render(config, user_id="alice")
+        else:
+            monkeypatch.setattr("deerflow.config.get_app_config", lambda: config)
+            text = apply_prompt_template()
     assert "Files are not available" in text
     assert '<working_directory existed="true">' not in text
     assert "Final deliverables must be copied" not in text

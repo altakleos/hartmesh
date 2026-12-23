@@ -60,6 +60,30 @@ describe("subtask dispatches", () => {
     }) as unknown as Message;
   const steer = human("steer", { run_input_id: "input", run_id: "r1" });
 
+  it("reads dispatches saved as text like those saved as a list", () => {
+    const saved = [
+      dispatch("a", "r1"),
+      dispatch("b", "r1"),
+      dispatch("c", "r1", ["other"]),
+    ].map((message) => ({
+      ...message,
+      tool_calls: JSON.stringify(
+        (message as { tool_calls: object }).tool_calls,
+      ),
+    })) as unknown as Message[];
+    const messages = [human("h1"), ...saved];
+    const runs = subtaskDispatchRuns(messages);
+    expect([...runs]).toEqual([
+      ["c", "r1"],
+      ["b", "r1"],
+      ["a", "r1"],
+    ]);
+    expect([...sharedSubtaskDispatches(messages, runs)]).toEqual([
+      subtaskDispatchKey("a", "check"),
+      subtaskDispatchKey("b", "check"),
+    ]);
+  });
+
   it.each<[string, Message[], string | undefined, string[]]>([
     [
       "one run, across an instruction sent into it",

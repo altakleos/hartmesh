@@ -80,6 +80,7 @@ import {
 } from "@/core/messages/run-duration";
 import type { SentTurn } from "@/core/messages/sent-turn";
 import { readServiceQuestionCard } from "@/core/messages/service-question";
+import { getToolCalls, readToolCallList } from "@/core/messages/tool-calls";
 import { runningToolStepHeading } from "@/core/messages/tool-step";
 import {
   buildTokenDebugSteps,
@@ -1106,17 +1107,14 @@ export function MessageList({
     () => getLatestEditableTurn(groupedMessages, thread.isLoading),
     [groupedMessages, thread.isLoading],
   );
-  const lastAssistantToolCalls =
-    latestAssistantTarget?.additional_kwargs?.tool_calls;
   const latestEditableHumanMessageId =
     latestEditableTurn &&
     !scheduledOrigin(latestEditableTurn.humanMessage) &&
     latestAssistantTarget &&
     extractTextFromMessage(latestAssistantTarget).trim() &&
     !hasToolCalls(latestAssistantTarget) &&
-    !(
-      Array.isArray(lastAssistantToolCalls) && lastAssistantToolCalls.length > 0
-    )
+    readToolCallList(latestAssistantTarget.additional_kwargs?.tool_calls)
+      ?.length === 0
       ? latestEditableTurn?.humanMessage.id
       : undefined;
   // The reply to someone else's message is not the reader's to repeat.
@@ -1557,7 +1555,7 @@ export function MessageList({
     }
     const files = new Set<string>();
     for (const message of group.messages) {
-      if (!hasPresentFiles(message)) continue;
+      if (!hasPresentFiles(message, group.messages)) continue;
       for (const file of extractPresentFilesFromMessage(
         message,
         group.messages,
@@ -1887,7 +1885,9 @@ export function MessageList({
                       );
                     })}
                     {group.type === "assistant" &&
-                      (group.messages.some(hasPresentFiles) ||
+                      (group.messages.some((message) =>
+                        hasPresentFiles(message, group.messages),
+                      ) ||
                         reportFileGroups.has(groupIndex)) &&
                       renderPresentedFiles(group, groupIndex)}
                     {renderTokenUsage({
@@ -2070,7 +2070,7 @@ export function MessageList({
                 let hasInterruptedReply = false;
                 for (const message of group.messages) {
                   if (message.type === "ai") {
-                    for (const toolCall of message.tool_calls ?? []) {
+                    for (const toolCall of getToolCalls(message)) {
                       if (toolCall.name === "task") {
                         const taskId = toolCall.id;
                         if (!taskId) {
@@ -2153,12 +2153,12 @@ export function MessageList({
                   } else if (message.id) {
                     subagentDebugMessageIds.push(message.id);
                   }
-                  const taskIds = message.tool_calls?.flatMap((toolCall) =>
+                  const taskIds = getToolCalls(message).flatMap((toolCall) =>
                     toolCall.name === "task" && toolCall.id
                       ? [toolCall.id]
                       : [],
                   );
-                  for (const taskId of taskIds ?? []) {
+                  for (const taskId of taskIds) {
                     results.push(
                       <SubtaskCard
                         key={taskKey(taskId)}

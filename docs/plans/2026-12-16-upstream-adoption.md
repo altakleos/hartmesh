@@ -224,7 +224,7 @@ release versions, deployment defaults and merge checks.
     handling, linked-issue protection and nightly images stay out with rows
     41, 46, 55, 58 and 60.
 18. **Share the channel catalog and recover from context overflow.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-channel-confirmation).
-    Based on `87d49a25599989f1c6f2c88feee8c7a668bdc784`, after [the change for rows 38 through 60](https://github.com/altakleos/hartmesh/pull/972).
+    Based on `8d061cbb3025adce5976e61a2285f126a299190f`, after [the change for rows 38 through 60](https://github.com/altakleos/hartmesh/pull/972).
     Rows 61 through 106 advance the checkpoint to `756927684728c0de425b601f098bf686b0200569`.
     The built-in channels share one catalog. A request that is too long for the
     model is trimmed on the way out, without changing saved history. The
@@ -235,6 +235,32 @@ release versions, deployment defaults and merge checks.
     Site approvals, the external extension proposal template, coordination
     grant rotation, shared skill views and the send-pin spacer stay out with
     rows 68, 83, 91, 98 and 105.
+19. **Continue long files and keep usage with its run.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-run-accounting).
+    Based on `d0ff19a34b1265c6aaa15c99b1616c8f8a979813`, the head of [the change for rows 61 through 106](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-channel-confirmation).
+    Rows 107 through 213 advance the checkpoint to `9a6a6089b1b911595edbb06b3809a07440abde27`,
+    the end of the pinned range.
+    Reading can continue partway through a long line. Interrupted, timed-out
+    and waiting runs count in both usage stores, and a subtask's model calls
+    count once for the run that started it. Sandbox launches are tracked by
+    attempt, so an uncertain launch keeps its port. One damaged scheduled run
+    does not stop the recovery of others. Goal updates in the live stream carry
+    the full conversation. The scans for links and pytest names in tool results
+    (rows 162 and 171) were rewritten, because upstream's became slow on crafted text.
+    The code of rows 121, 126, 143, 169 and 208 came with rows 61 through 106.
+    The main code of rows 115, 122, 125, 157, 159, 166, 168, 172, 196, 201, 202
+    and 207 was already present and was checked again.
+    The coordination worker runtime, upstream site, tutorials and timing data,
+    the opt-in event store, the schedule owner filter and the other rows marked
+    Defer stay out. Row 213 counts as an adaptation, but its main change,
+    editing several places in a file at once, is held.
+    The recheck of row 187 that the row 23 entry asks for is done in the
+    journal and the client. The reference frontend trees for the entries from
+    row 22 on are `32f125a4c13c996c3d94ec5620f3d79a54dbcda8` (row 22),
+    `2df0b46d329e9e0d859b6f884a1912a7c4b1891f` (row 23),
+    `4b4b316a8aea3629115d3fd47d6bd432df3b4473` (row 37),
+    `d604d72add55aee3eff42a506425be3a208e926c` (row 60),
+    `fbed0ebe8ec9352ace60145ec96f10ded538889f` (row 106) and
+    `5239ff642aa6590695cca309742bd25278b92cf7` (row 213).
 
 ## Local MCP behavior to preserve on sync
 
@@ -259,11 +285,10 @@ DeerFlow's loops still release a half-open probe around the switch event, but
 the product's handler sends no switch event (see 13 below), so no switch
 event is ever interrupted.
 
-When `d127ddb79` arrives, reconcile the context guard with the switch in
-both call paths. Apply the backup window at rebinding and on subsequent
-calls and restore the upstream smaller-window trimming test. Until then a
-backup receives the original history and may reject an oversized input.
-Reconcile tool image projection when that support arrives. At #9252 retest
+Row 84 (`d127ddb79`) is reconciled with the switch in both call paths. A
+backup model gets history trimmed to its own window at the switch and on
+later calls, and tool images follow the backup's own vision setting. Keep the
+upstream smaller-window trimming test. At #9252 retest
 retry exhaustion, open circuits, authorization, redaction, non-switching
 errors, graph reuse, vision, and client and subagent construction. Keep
 the product stream silent on model changes. Adopt the reference frontend
@@ -274,8 +299,8 @@ with the newer local schema and keep operator instructions in Compose.
 
 Runs build `ModelSwitchMiddleware` (in the harness, beside DeerFlow's
 handler: `model_switch_middleware.py`), a subclass of DeerFlow's
-`LLMErrorHandlingMiddleware`. DeerFlow's file stays
-unchanged. The subclass overrides the methods DeerFlow's two call loops call
+`LLMErrorHandlingMiddleware`. DeerFlow's file also carries
+local changes, so compare both on each sync. The subclass overrides the methods DeerFlow's two call loops call
 and copies neither loop. Where the product's files now differ from DeerFlow's,
 each with the test that breaks when a sync drops it (`sync pins` is
 `tests/test_model_switch_sync_pins.py`, `privacy` is
@@ -646,7 +671,7 @@ revocation, cancellation and settlement before enabling them.
 | 71 | `53c29065d` | Adopt | Prepare TLS state off the event loop while preserving probe deadlines, proxy handling and cleanup. |
 | 72 | `1ee6407cb` | Adapt | Test provider coexistence, scoped message routing and credential-safe failures against the local channel controls without importing upstream CI triggers. |
 | 73 | `0c9dccd08` | Adopt | Keep prewarm URL and traceback detection linear on long input. |
-| 74 | `036766f15` | Adapt | Retain exact-client recovery and fresh authorization after loss. Extract generation-fenced provisioner cleanup without default transparent restart or reuse on uncertain liveness. |
+| 74 | `036766f15` | Adapt | Retain exact-client recovery and fresh authorization after loss. Extract generation-fenced provisioner cleanup without default transparent restart or reuse on uncertain liveness. Unlike upstream, cleanup also removes a Service without a UID mark while its verified Pod still exists. |
 | 75 | `f7bf72e22` | Adapt | Keep bounded, transactional inserts and existing item ceilings. Require template expansion to pass ordinary item validation, dependency checks and replay admission. |
 | 76 | `99b260dcc` | Adapt | Distinguish failed remote reads from literal error-prefixed content before editing or checking deliverables. Retain managed-path validation. |
 | 77 | `52e78271f` | Adopt | Document the 50-result limit for each arXiv search and how to report limited coverage. |
