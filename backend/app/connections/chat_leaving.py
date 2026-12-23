@@ -13,6 +13,7 @@ import asyncio
 import logging
 import re
 import time
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Literal
 from urllib.parse import quote
@@ -31,6 +32,8 @@ logger = logging.getLogger("app.connections")
 APP = changes.PROVIDER
 ASK_SECONDS = 20
 LOOK_SECONDS = 15
+# While nobody has added the app: for what another process added, should that process have ended since.
+LOOK_UNUSED_SECONDS = 300
 # How long Disconnect waits for somebody who is adding the app at this moment.
 WAIT_SECONDS = 20
 _CODE = re.compile(r"[a-z_]{1,40}")
@@ -131,15 +134,21 @@ async def leave_once(service, store):
 async def keep_leaving(service, open_store):
     """Look every few seconds, so that an app that is not used any more leaves soon, whichever process changed it.
 
-    Once is enough where the app is not offered and never was used.
+    Once is enough where the app is not offered and never was used. Where it is
+    offered and nobody has added it, adding it here wakes the loop.
     """
     while True:
+        pause = LOOK_SECONDS
+        service.chat_app_added.clear()  # Before the look: what is added during it is looked at next.
         try:
             store = await open_store()
-            if not service.channels.shared_offered(APP) and isinstance(store, SqlChannelRuntimeConfigStore) and await asyncio.to_thread(changes.untouched, store):
-                return
-            if isinstance(store, SqlChannelRuntimeConfigStore) and await asyncio.to_thread(changes.waits, store):
-                await leave_once(service, store)
+            if isinstance(store, SqlChannelRuntimeConfigStore):
+                if await asyncio.to_thread(changes.untouched, store):
+                    if not service.channels.shared_offered(APP):
+                        return
+                    pause = LOOK_UNUSED_SECONDS
+                elif await asyncio.to_thread(changes.waits, store):
+                    await leave_once(service, store)
         except Exception:
             failed = True
         else:
@@ -151,7 +160,9 @@ async def keep_leaving(service, open_store):
             f"connections: chat app {APP}: the workspaces the provider's app has to leave are read again",
             level=logging.WARNING,
         )
-        await asyncio.sleep(LOOK_SECONDS)
+        with suppress(TimeoutError):
+            async with asyncio.timeout(pause):
+                await service.chat_app_added.wait()
 
 
 def watch_leaving(service, open_store):

@@ -152,7 +152,8 @@ def credentials_key_is_unreadable(environ: Mapping[str, str]) -> bool:
         if not raw.strip():
             from deerflow.config.paths import get_paths
 
-            raw = (Path(get_paths().base_dir) / CREDENTIALS_KEY_FILENAME).read_text(encoding="utf-8")
+            # As ``read_or_create_secret_file`` reads it, byte-order mark and all.
+            raw = (Path(get_paths().base_dir) / CREDENTIALS_KEY_FILENAME).read_text(encoding="utf-8-sig")
         parse_credentials_keys(raw)
     except FileNotFoundError:
         return False

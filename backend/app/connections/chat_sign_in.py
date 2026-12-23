@@ -434,6 +434,7 @@ async def come_back(service, slack, hashed, *, user, administrator, parameters):
                 await asyncio.to_thread(_record, service, hashed, EXCHANGE_LOST if isinstance(outcome, changes.NewBot) else outcome)
             await asyncio.to_thread(_tell_losses, service)
         finally:
+            service.chat_app_added.set()  # Whatever came of it: a token may be kept to leave with.
             if stored == "added":
                 _tell_refused(False)
                 await slack.follow()

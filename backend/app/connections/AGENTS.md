@@ -63,7 +63,8 @@ verification) and permissions, the service's address, and all that
 anything is deleted, and `leaving` tokens in a loop of its own, which claims a
 row (`tried_at`), asks without a transaction and forgets the token only after
 the service's 204; every other answer means "not done". Any step may be the
-process's last. Such a request and an exchange never overlap: each is claimed
+process's last. Until somebody adds the app, `chat_app_added` wakes that loop.
+Such a request and an exchange never overlap: each is claimed
 under the app's lock, looks for the other and waits outside the transaction.
 Going back to the own app ends accounts of any other workspace, or all where its
 workspace is not known; `back_keeps_accounts` says so before. What administrators and

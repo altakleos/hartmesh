@@ -51,6 +51,10 @@ class SandboxInfo:
     # ``None`` for a resource created before the record existed, or by a
     # backend that keeps none. Discovery-only: never persisted, never compared.
     owner: tuple[str, str] | None = field(default=None, repr=False, compare=False)
+    # ``(user_id, thread_id)`` of the conversation it works for. ``owner`` says
+    # the same except for a helper with its own skills, whose name there is a
+    # digest. ``None`` when nothing recorded it. Discovery-only like ``owner``.
+    conversation: tuple[str, str] | None = field(default=None, repr=False, compare=False)
     # Process-local warm-pool continuation. Never serialize it: another
     # Gateway cannot inherit this client's execution/session ownership.
     default_shell_state: tuple[str, str | None] | None = field(default=None, repr=False, compare=False)

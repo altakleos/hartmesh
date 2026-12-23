@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -108,6 +109,7 @@ class ConnectionService:
         self.started = False  # ``startup`` runs after the migrations.
         self.sign_in_settings = sign_in_settings
         self.tasks = []  # What runs until the Gateway ends.
+        self.chat_app_added = asyncio.Event()  # Wakes ``chat_leaving``.
         self.tenant_path = tenant_path
         self.catalog = store.catalog
         self.themes = load_themes(self.catalog.report.source)
