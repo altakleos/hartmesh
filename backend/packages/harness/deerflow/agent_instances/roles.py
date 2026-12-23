@@ -33,10 +33,10 @@ def roles_and_jobs() -> dict[str, list[dict]]:
     jobs = found.listed(catalogue)
     roles = [RoleConfig(id=job.id, name=job.title["en"], description=job.text["en"], soul=job.instructions["en"], skills=list(job.skills), work_policy=job.work_policy) for job in jobs]
     source = {"customer": "tenant bundle: roles.json", "pack": "product pack: roles.json", "release": "ui.roles"}[found.source]
-    return {"roles": _with_public_skills(config, roles, source, found.problems), "jobs": [job.shown() for job in jobs]}
+    return {"roles": _with_public_skills(config, roles, source, found.problems, names=[f"job {job.id}" for job in jobs]), "jobs": [job.shown() for job in jobs]}
 
 
-def _with_public_skills(config, roles, source: str, told: tuple[str, ...] = ()) -> list[dict]:
+def _with_public_skills(config, roles, source: str, told: tuple[str, ...] = (), names: list[str] | None = None) -> list[dict]:
     """The rows of these roles. What is wrong is journalled once per change, with what the reader ``told``."""
     global _last_skill_problems
     public = set()
@@ -49,7 +49,7 @@ def _with_public_skills(config, roles, source: str, told: tuple[str, ...] = ()) 
         row = role.model_dump(mode="json")
         row["skills"] = [name for name in role.skills if name in public]
         if len(row["skills"]) != len(role.skills):
-            problems.append(f"{source}: {index}.skills: unknown skill")
+            problems.append(f"{source}: {names[index]}: skills: unknown skill" if names else f"{source}: {index}.skills: unknown skill")
         result.append(row)
     current = tuple(problems)
     if current != _last_skill_problems:

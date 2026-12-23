@@ -142,6 +142,8 @@ class PackList[T: Entry]:
     read_entry: Callable[..., T]
     #: Whether a list with nothing but bad entries is passed over like a broken one.
     needs_one: bool = False
+    #: Whether the report says what is wrong with a file as a whole. The rows of a new chat were released without.
+    explains: bool = False
 
     def read_file(self, root: str | Path | None, source: Source) -> Found[T] | None:
         """One place's list, or None where it has no file."""
@@ -150,11 +152,20 @@ class PackList[T: Entry]:
         path, name, read = (f"{self.key}.json", f"customer's {self.key}.json", _customer_bytes) if source == "customer" else (f"{self.key}/{self.key}.json", f"{self.key}/{self.key}.json", _pack_bytes)
         try:
             document = json.loads(read(Path(root), path, self.max_bytes).decode("utf-8-sig"), object_pairs_hook=_pairs)
-            entries, extra = self._entries(document, old_form=source == "customer")
+            return self._kept(document, name, old_form=source == "customer")
         except FileNotFoundError:
             return None
+        except Fault as fault:
+            rule = str(fault)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            rule = "not valid JSON"
         except (OSError, ValueError, RecursionError):
-            return Found(problems=(f"{name}: cannot be read",), unreadable=True)
+            # The last one also from an entry: the parser goes deeper than a walk through what it gives.
+            rule = "cannot be read"
+        return Found(problems=(f"{name}: {rule if self.explains else 'cannot be read'}",), unreadable=True)
+
+    def _kept(self, document: object, name: str, *, old_form: bool) -> Found[T]:
+        entries, extra = self._entries(document, old_form=old_form)
         kept: dict[str, T] = {}
         problems = [f"{name}: unknown fields ignored"] if extra else []
         for position, raw in enumerate(entries, 1):
@@ -167,7 +178,7 @@ class PackList[T: Entry]:
                     raise Fault("not a JSON object")
                 if _twice(raw):
                     raise Fault("a key written twice")
-                entry = self.read_entry(raw, as_list=isinstance(document, list), old_form=source == "customer")
+                entry = self.read_entry(raw, as_list=isinstance(document, list), old_form=old_form)
                 if entry.id in kept:
                     raise Fault("id: repeated")
             except Fault as fault:
@@ -180,8 +191,14 @@ class PackList[T: Entry]:
         """The file's list, and whether the document had fields of its own that are not read."""
         if old_form and isinstance(document, list):
             return document, False
-        if isinstance(document, _Twice) or not isinstance(document, dict) or type(document.get("format")) is not int or document["format"] != 1 or not isinstance(document.get(self.key), list):
-            raise ValueError("not the list")
+        if not isinstance(document, dict):
+            raise Fault(f'{"a bare list, " if isinstance(document, list) else ""}not {{"format": 1, "{self.key}": [...]}}')
+        if isinstance(document, _Twice):
+            raise Fault("a key written twice")
+        if type(document.get("format")) is not int or document["format"] != 1:
+            raise Fault("format: missing or not 1")
+        if not isinstance(document.get(self.key), list):
+            raise Fault(f"{self.key}: missing or not a list")
         return document[self.key], bool(document.keys() - {"format", self.key})
 
     def that_holds(self, pack: str | Path | None, customer: str | Path | None) -> tuple[Source | None, Found[T]]:

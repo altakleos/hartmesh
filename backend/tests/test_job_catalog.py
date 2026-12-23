@@ -5,7 +5,11 @@ import os
 
 import httpx
 import pytest
+import sqlalchemy as sa
 import yaml
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+from support.provider_app import build, seed
 from support.provider_app import write_pack as write_services
 from test_agent_instances import instances as instances
 from test_agent_instances import request_app
@@ -21,6 +25,7 @@ from deerflow.config.tenant_bundle import load_tenant_bundle
 from deerflow.config.ui_config import RoleConfig
 from deerflow.mcp import service_catalog
 from deerflow.mcp.service_catalog import load_service_pack
+from deerflow.persistence.base import Base
 
 PACK_FILE = "roles/roles.json"
 RELEASED = [RoleConfig(**_role(id="released"))]
@@ -153,11 +158,20 @@ def test_what_an_entry_leaves_out_is_empty(pack):
         (job(requires=[OFFERED] * 5), ".requires: "),
         (job(requires=[OFFERED, "no-such-service"]), ".requires[2]: not a service of the pack"),
         (job(requires=[None]), ".requires[1]: not a service of the pack"),
-        (job(skills="SECRET"), ".skills: "),
-        (job(skills=["data-analysis"] * 17), ".skills: "),
-        (job(skills=[1]), ".skills: 0: "),
-        (job(work_policy={"SECRET": 1}), ".work_policy: extra_forbidden"),
-        (job(work_policy={"responsibilities": [{"key": "ripe", "label": ""}]}), ".work_policy: responsibilities.0.label: "),
+        (job(skills="SECRET"), ".skills: not a list"),
+        (job(skills=["data-analysis"] * 17), ".skills: more than 16 entries"),
+        (job(skills=["data-analysis", 1]), ".skills[2]: not text"),
+        (job(work_policy="SECRET"), ".work_policy: not a JSON object"),
+        (job(work_policy={"SECRET": 1}), ".work_policy: unknown field"),
+        (job(work_policy={"enabled": "SECRET"}), ".work_policy.enabled: neither true nor false"),
+        (job(work_policy={"default_priority": "SECRET"}), ".work_policy.default_priority: not 'low', 'normal', 'high' or 'urgent'"),
+        (job(work_policy={"max_derived_per_activation": 21}), ".work_policy.max_derived_per_activation: more than 20"),
+        (job(work_policy={"max_derived_per_activation": 0}), ".work_policy.max_derived_per_activation: less than 1"),
+        (job(work_policy={"max_derived_per_activation": "SECRET"}), ".work_policy.max_derived_per_activation: not a whole number"),
+        (job(work_policy={"responsibilities": [{"key": "ripe", "label": "SECRET"}] * 2}), ".work_policy: Responsibility keys must be unique"),
+        (job(work_policy={"responsibilities": [{"key": "ripe", "label": "Ripe"}, {"key": "sour", "label": ""}]}), ".work_policy.responsibilities[2].label: empty"),
+        (job(work_policy={"responsibilities": [{"key": "ripe", "label": "S" * 129}]}), ".work_policy.responsibilities[1].label: longer than 128 characters"),
+        (job(work_policy={"responsibilities": [{"key": "ripe"}]}), ".work_policy.responsibilities[1].label: missing"),
     ],
 )
 def test_a_faulty_entry_is_left_out_alone_and_named_without_its_words(pack, entry, said):
@@ -200,7 +214,19 @@ def test_an_empty_list_is_a_list_without_jobs(pack, tmp_path):
         assert (result.source, result.jobs, result.problems) == ("customer", (), ())
 
 
-BROKEN = ["{SECRET", '{"format": 2, "roles": []}', '{"format": true, "roles": []}', '{"roles": []}', '{"format": 1, "roles": {}}', '{"format": 1, "roles": [], "roles": []}', "7", " " * 5_000_000, "[" * 30_000]
+DEEP = '{"format": 1, "roles": [{"id": "deep", "title": ' + "[" * 1500 + "]" * 1500 + "}]}"
+BROKEN = [
+    "{SECRET",
+    '{"format": 2, "roles": []}',
+    '{"format": true, "roles": []}',
+    '{"roles": []}',
+    '{"format": 1, "roles": {}}',
+    '{"format": 1, "roles": [], "roles": []}',
+    "7",
+    " " * 5_000_000,
+    "[" * 30_000,
+    DEEP,
+]
 
 
 @pytest.mark.parametrize("body", [*BROKEN, json.dumps(new({"SECRET": 1}, job("Bad Id")))], ids=[*map(str, range(len(BROKEN))), "all faulty"])
@@ -214,6 +240,28 @@ def test_a_broken_file_and_one_with_only_faulty_entries_are_named_and_the_next_l
     assert (result.source, ids(result)) == (("release", ["released"]) if where == "pack" else ("pack", ["from-pack"]))
     assert result.problems and all("roles.json: " in problem and "SECRET" not in problem for problem in result.problems)
     assert len(result.problems) == (2 if "Bad Id" in body else 1)
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        ("{SECRET", "not valid JSON"),
+        ("7", 'not {"format": 1, "roles": [...]}'),
+        ('{"format": 2, "roles": []}', "format: missing or not 1"),
+        ('{"roles": []}', "format: missing or not 1"),
+        ('{"format": 1}', "roles: missing or not a list"),
+        ('{"format": 1, "roles": {"SECRET": 1}}', "roles: missing or not a list"),
+        ('{"format": 1, "roles": [], "roles": []}', "a key written twice"),
+    ],
+)
+@pytest.mark.parametrize("where", ["pack", "customer"])
+def test_the_report_says_what_is_wrong_with_a_file_as_a_whole(pack, tmp_path, body, said, where):
+    if where == "pack":
+        result, name = read(write_list(pack, body)), PACK_FILE
+    else:
+        result, name = read(pack, write_tenant(tmp_path / "tenant", body)), "customer's roles.json"
+
+    assert result.problems == (f"{name}: {said}",)
 
 
 @pytest.mark.parametrize("what", ["folder", "pipe", "link"])
@@ -254,14 +302,22 @@ def test_the_customer_may_go_on_writing_today_s_form(pack, tmp_path, wrapped):
     assert old.text == {"en": "D" * 200, "zh": "D" * 200} and old.instructions["zh"] == "Keep {this}.\n\nAnd this."
     assert (old.skills, old.needs, old.first) == (("data-analysis",), (), None)
     name = "customer's roles.json: roles"
-    assert result.problems == (f"{name}[2].id: string_pattern_mismatch", f"{name}[3].name: string_too_long", f"{name}[4]: extra_forbidden")
+    assert result.problems == (f"{name}[2].id: not made of a to z, 0 to 9 and - only", f"{name}[3].name: longer than 60 characters", f"{name}[4]: unknown field")
+
+
+def test_every_fault_of_an_entry_in_today_s_form_is_said_in_words(pack, tmp_path):
+    entry = _role(SECRET=1, id="", description="SECRET\nline", soul=7, skills=["data-analysis", None])
+    del entry["name"]
+    result = read(pack, write_tenant(tmp_path / "tenant", [entry, _role()]))
+
+    assert result.problems == ("customer's roles.json: roles[1].id: empty; name: missing; description: must not contain control or reordering characters; soul: not text; skills[2]: not text; unknown field",)
 
 
 def test_the_pack_may_not_write_today_s_form(pack):
     result = read(write_list(pack, new(_role(), job())))
 
     assert (ids(result), result.problems) == (["orchard"], (f"{PACK_FILE}: roles[1]: unknown field",))
-    assert read(write_list(pack, [_role()])).problems == (f"{PACK_FILE}: cannot be read",)
+    assert read(write_list(pack, [_role()])).problems == (f'{PACK_FILE}: a bare list, not {{"format": 1, "roles": [...]}}',)
 
 
 def test_a_service_that_is_not_offered_hides_what_hangs_on_it_and_is_no_fault(pack):
@@ -274,6 +330,22 @@ def test_a_service_that_is_not_offered_hides_what_hangs_on_it_and_is_no_fault(pa
         listed = result.listed(catalogue)
         assert [entry.id for entry in listed] == shown
         assert listed[-1].shown()["needs"] == needs
+
+
+def test_a_service_the_administrator_switched_off_is_still_offered(pack):
+    """The person learns at the job that somebody has to switch it on."""
+    need = service()
+    engine = sa.create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(engine, expire_on_commit=False)
+    connections = build(write_list(pack, new(job("goes", requires=[OFFERED], needs=[need]))), sessions)
+    seed(sessions, connections.catalog)
+    connections.set_enabled(OFFERED, False, actor="host:operator", operator=True)
+
+    assert next(row for row in connections.services()["services"] if row["service_id"] == OFFERED)["status"] == "off"
+    (goes,) = load_jobs(pack, None, RELEASED, connections.catalog).listed(connections.catalog)
+    assert goes.shown()["needs"] == [need]
+    engine.dispose()
 
 
 def test_a_service_of_the_pack_whose_own_file_is_faulty_is_no_fault_of_the_job(pack):
@@ -336,7 +408,7 @@ async def test_open_the_route_gives_the_jobs_and_the_same_list_as_roles(opened, 
     from app.gateway.routers import agent_instances as routes
     from deerflow.agent_instances import roles
 
-    write_list(pack, new(job("waits", requires=[UNTESTED]), job(needs=[service(UNTESTED), FILE]), job("broken", icon="rocket")))
+    write_list(pack, new(job("waits", requires=[UNTESTED]), job(needs=[service(UNTESTED), FILE], skills=["no-such-skill"]), job("broken", icon="rocket")))
     config = AppConfig.model_validate({"sandbox": {"use": "test"}, "product_pack": {"path": str(pack)}, "tenant_bundle": {"path": str(tmp_path)}, "ui": {"roles": [_role(skills=[])]}})
     monkeypatch.setattr(roles, "get_app_config", lambda: config)
     monkeypatch.setattr(routes, "get_agents_api_config", lambda: type("Enabled", (), {"enabled": True}))
@@ -350,6 +422,7 @@ async def test_open_the_route_gives_the_jobs_and_the_same_list_as_roles(opened, 
             {"id": "orchard", "name": "Mind the orchard", "description": "Says what is ripe", "soul": "Count the trees.\nSay which are ripe.", "skills": [], "work_policy": None},
         ]
         assert caplog.text.count(f"{PACK_FILE}: roles[3].icon: ") == 1
+        assert caplog.text.count("job orchard: skills: unknown skill") == 1 and "no-such-skill" not in caplog.text
         write_tenant(tmp_path, [_role(skills=[])])
         answer = (await client.get(path)).json()
         assert answer["roles"] == [{**_role(skills=[]), "work_policy": None}] and [entry["id"] for entry in answer["jobs"]] == ["researcher"]

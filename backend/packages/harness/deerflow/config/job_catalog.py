@@ -27,7 +27,6 @@ from pydantic import TypeAdapter, ValidationError
 from deerflow.mcp.service_catalog import ServiceCatalog
 
 from .pack_list import Fault, PackList, Texts, both, read_icon, read_texts
-from .tenant_bundle import schema_rules
 from .ui_config import MAX_ROLES, RoleConfig, RoleSkills
 from .work_policy import WorkPolicy, WorkResponsibility
 
@@ -129,7 +128,7 @@ class _Reader:
             try:
                 return _from_role(RoleConfig.model_validate(entry))
             except ValidationError as error:
-                raise Fault(schema_rules(error, _ROLE_FIELDS)) from None
+                raise Fault(_in_words(error)) from None
         identifier = entry.get("id")
         if not isinstance(identifier, str) or not _ID.fullmatch(identifier):
             raise Fault("id: not a name of a to z, 0 to 9 and - with at most 40 characters")
@@ -176,15 +175,49 @@ class _Reader:
 
 
 _WORK_POLICY = TypeAdapter(WorkPolicy | None)
-_WORK_FIELDS = WorkPolicy.model_fields.keys() | WorkResponsibility.model_fields.keys()
-_ROLE_FIELDS = RoleConfig.model_fields.keys() | _WORK_FIELDS
+_NAMES = RoleConfig.model_fields.keys() | WorkPolicy.model_fields.keys() | WorkResponsibility.model_fields.keys()
+#: What a schema's rule is called for somebody who has only the file; ``{}`` is the rule's own limit.
+_WORDS = {
+    "missing": "missing",
+    "extra_forbidden": "unknown field",
+    "string_type": "not text",
+    "string_unicode": "not text",
+    "string_too_short": "empty",
+    "string_too_long": "longer than {max_length} characters",
+    "string_pattern_mismatch": "not made of a to z, 0 to 9 and - only",
+    "list_type": "not a list",
+    "too_long": "more than {max_length} entries",
+    "model_type": "not a JSON object",
+    "model_attributes_type": "not a JSON object",
+    "bool_type": "neither true nor false",
+    "int_type": "not a whole number",
+    "greater_than_equal": "less than {ge}",
+    "less_than_equal": "more than {le}",
+    "literal_error": "not {expected}",
+}
+
+
+def _in_words(error: ValidationError, field: str = "") -> str:
+    """``field: rule`` for each fault, with positions from 1 and never a word of the file."""
+    located, whole = [], []
+    for item in error.errors(include_input=False, include_url=False):
+        place = field
+        for part in item["loc"]:
+            if isinstance(part, int):
+                place += f"[{part + 1}]"
+            elif part in _NAMES:
+                place += f".{part}" if place else part
+        context = item.get("ctx", {})
+        rule = item["msg"].removeprefix("Value error, ") if item["type"] == "value_error" else _WORDS.get(item["type"], "not usable").format(**context)
+        (located if place else whole).append(f"{place}: {rule}" if place else rule)
+    return "; ".join([*located, *whole])
 
 
 def _checked(field: str, adapter: TypeAdapter, value: object) -> Any:
     try:
         return adapter.validate_python(value)
     except ValidationError as error:
-        raise Fault(f"{field}: {schema_rules(error, _WORK_FIELDS)}") from None
+        raise Fault(_in_words(error, field)) from None
 
 
 def _from_role(role: RoleConfig) -> Job:
@@ -195,7 +228,7 @@ def _from_role(role: RoleConfig) -> Job:
 
 def _list(catalogue: ServiceCatalog) -> PackList[Job]:
     # Eight entries at their longest, however the file writes its letters.
-    return PackList("roles", noun="job", most=MAX_ROLES, max_bytes=4 * 1024 * 1024, read_entry=_Reader(_known_services(catalogue)).job, needs_one=True)
+    return PackList("roles", noun="job", most=MAX_ROLES, max_bytes=4 * 1024 * 1024, read_entry=_Reader(_known_services(catalogue)).job, needs_one=True, explains=True)
 
 
 def load_jobs(pack: str | Path | None, customer: str | Path | None, released: Iterable[RoleConfig], catalogue: ServiceCatalog) -> JobList:

@@ -238,6 +238,23 @@ def test_a_broken_file_is_reported_and_the_next_list_is_used(tmp_path, body, whe
     assert problem.endswith("starters.json: cannot be read") and "SECRET" not in problem
 
 
+@pytest.mark.parametrize("where", ["pack", "customer"])
+def test_a_file_too_deep_to_walk_is_reported_like_a_broken_one(tmp_path, where, capsys):
+    """The parser takes this depth, and a walk through what it gives does not."""
+    pack = write_pack(tmp_path / "pack", [ask("from-pack")])
+    tenant = tmp_path / "tenant"
+    body = '{"format": 1, "starters": [{"id": "deep", "title": ' + "[" * 1500 + "]" * 1500 + "}]}"
+    if where == "pack":
+        (pack / PACK_FILE).write_text(body, encoding="utf-8")
+    else:
+        write_tenant(tenant, body)
+
+    result = load_starters(pack, tenant)
+    assert (result.source, result.unreadable) == ("product" if where == "pack" else "pack", True)
+    pack_report.main([str(pack), "--tenant", str(tenant)])
+    assert f"{result.problems[0]}\n" in capsys.readouterr().out and result.problems[0].endswith("starters.json: cannot be read")
+
+
 @pytest.mark.parametrize("what", ["folder", "pipe", "link"])
 def test_something_else_in_the_file_s_place_in_the_pack_is_not_read(tmp_path, what):
     (tmp_path / "starters").mkdir()
