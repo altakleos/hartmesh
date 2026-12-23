@@ -41,6 +41,22 @@ export async function expectPressableTarget(control: Locator, size: number) {
     .toBeNull();
 }
 
+/**
+ * Presses what a question confirms. A pointer counts there only once the
+ * question has been on screen for half a second, by the page's own clock.
+ */
+export async function pressConfirm(page: Page, control: Locator) {
+  await expect(control).toBeVisible();
+  await control.evaluate(async () => {
+    const frame = () => new Promise(requestAnimationFrame);
+    await frame();
+    await frame();
+    const seen = performance.now();
+    while (performance.now() - seen < 550) await frame();
+  });
+  return pressControl(page, control);
+}
+
 export async function pressControl(page: Page, control: Locator) {
   await expect(control).toBeVisible();
   const point = await control.evaluate(async (element) => {

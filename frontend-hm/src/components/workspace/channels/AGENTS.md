@@ -16,6 +16,15 @@ alone has the same two pages, but keeps its Telegram section as the first page.
 - A set-up's steps, links and texts come from the pack's `guide`, never from code.
   `key-checks.ts` repeats the server's check of pasted keys; change both together.
   A key stays in its uncontrolled field: never in the address, history or storage.
+- `add-slack.tsx` stands before Slack's set-up. Without `shared_app` in the entry every page
+  is as before (`slack-as-before.dom.test.tsx`); with it, `company/slack/own` has the steps
+  for a company's own app. The server tells an outcome once: `slack-return.tsx` reads it into
+  the query cache, the page takes it from there. Its question stays open on the server.
+  While the provider's app is in use, `setup` is its details (`slack-details.tsx`). An act is
+  done when the list read after it says so, also at "Cancel" after a lost answer. Compare
+  workspaces by `id`. A lost line is told and marks nothing (`needsAdministrator`).
+  Its questions have "Cancel" lowest (`cancelBelow`). A `ConfirmButton` ignores
+  a pointer for the first half second: a double press confirms nothing.
 - `send-message.tsx` copies and opens within one press: await nothing in between, or a
   browser blocks the new window.
 - `FootBar` keeps content clear of itself; a page scrolls only after a refused save, and

@@ -12,10 +12,11 @@ second finds what the first one set. Nothing here locks a thread, moves a
 generation, touches a Home or stops a reply.
 """
 
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, func, or_, select, text
+from sqlalchemy import and_, delete, func, or_, select, text
 from sqlalchemy.orm import aliased
 
 from deerflow.agent_instances import agent_access
@@ -34,6 +35,7 @@ from deerflow.persistence.agent_instances.model import (
 from deerflow.persistence.service_connections.model import SynthConnectionGrantRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.persistence.user.access import HeldConnectionGrantRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import DEFAULT_USER_ID
 from deerflow.utils.file_io import await_drained
@@ -241,8 +243,23 @@ async def hand_over(agents, *, actor, instance_id, operation_id, owner_id):
     return await await_drained(perform())
 
 
-async def accounts_turned_off(session, user_ids, *, now: datetime) -> OwnersLost:
+async def keep_connection_grants(session, issuer, subject, user_ids) -> None:
+    """Record which of their own connections these people had switched on for synths, so that they can come back.
+
+    Each row is locked: whoever takes a person out of a synth at this moment
+    either did it before, or finds the copy and removes it too.
+    """
+    grant = SynthConnectionGrantRow
+    rows = select(grant).where(grant.user_id.in_(user_ids)).order_by(grant.agent_instance_id, grant.connection_id).with_for_update().execution_options(populate_existing=True)
+    for row in (await session.scalars(rows)).all():
+        await session.merge(HeldConnectionGrantRow(issuer=issuer, subject=subject, instance_id=row.agent_instance_id, connection_id=row.connection_id, account_id=row.user_id, granted_at=row.granted_at))
+    await session.flush()
+
+
+async def accounts_turned_off(session, user_ids, *, now: datetime, identity: tuple[str, str] | None = None) -> OwnersLost:
     """Every shared synth of these people loses its owner, and the operations they began are given up.
+
+    The connections they switched on for synths are recorded for ``identity`` and taken away.
 
     A private synth waits for its owner; one still being created is left to be
     removed as unfinished. No synth that loses its owner keeps a pending operation,
@@ -260,30 +277,36 @@ async def accounts_turned_off(session, user_ids, *, now: datetime) -> OwnersLost
     for row in lost:
         _without_owner(row, ACCOUNT_OFF, now)
     # Finish under the existing person and synth locks, in the same order as a grant or unshare.
+    if identity is not None:
+        await keep_connection_grants(session, *identity, ids)
     await session.execute(delete(SynthConnectionGrantRow).where(SynthConnectionGrantRow.user_id.in_(ids)))
     await session.flush()
     count = select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.previous_owner_id.in_(ids), AgentInstanceRow.ownerless_reason == ACCOUNT_OFF, AgentInstanceRow.status.in_(LIVE))
     return OwnersLost(await session.scalar(count), abandoned)
 
 
-async def accounts_turned_on(session, user_ids, *, now: datetime) -> int:
-    """Give these people back the synths that still have no owner because their account was off.
+async def accounts_turned_on(session, user_ids, *, now: datetime, also=()) -> Counter[str]:
+    """Give these people back the synths that still have no owner because their account was off; returns how many each.
 
-    ``user_ids`` hold their keys already and are read as on under them. No limit applies.
+    ``user_ids`` hold their keys already and are read as on under them. No limit
+    applies. ``also`` names synths the caller asks about next: locked with these, by id.
     """
     ids = sorted(set(user_ids))
     if not ids:
-        return 0
-    rows = await _locked(
-        session,
+        return Counter()
+    waiting = and_(
         AgentInstanceRow.owner_id.is_(None),
         AgentInstanceRow.previous_owner_id.in_(ids),
         AgentInstanceRow.ownerless_reason == ACCOUNT_OFF,
         AgentInstanceRow.status.in_(LIVE),
     )
-    for row in rows:
-        await set_owner(session, row, row.previous_owner_id, how="returned", by=None, seen=now, now=now)
-    return len(rows)
+    returned = Counter()
+    for row in await _locked(session, or_(waiting, AgentInstanceRow.id.in_(also))):
+        if row.owner_id is None and row.previous_owner_id in ids and row.ownerless_reason == ACCOUNT_OFF and row.status in LIVE:
+            returned[row.previous_owner_id] += 1
+            await set_owner(session, row, row.previous_owner_id, how="returned", by=None, seen=now, now=now)
+    await session.flush()
+    return returned
 
 
 def leaves_with_owner(row) -> bool:
@@ -317,9 +340,9 @@ async def remove_sharing(session, user_id) -> int:
 
 
 async def forget(session, instance_ids) -> None:
-    """Remove a deleted synth's memories, library entries and personal connection grants."""
+    """Remove a deleted synth's memories, library entries and personal connection grants, also those waiting for an account."""
     await session.execute(delete(SynthConnectionGrantRow).where(SynthConnectionGrantRow.agent_instance_id.in_(instance_ids)))
-    for model in (AgentMemoryRow, SynthLibraryEntryRow):
+    for model in (AgentMemoryRow, SynthLibraryEntryRow, HeldConnectionGrantRow):
         await session.execute(delete(model).where(model.instance_id.in_(instance_ids)))
 
 

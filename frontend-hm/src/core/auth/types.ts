@@ -30,7 +30,8 @@ export type AuthResult =
   | { tag: "authenticated"; user: User }
   | { tag: "needs_setup"; user: User }
   | { tag: "system_setup_required" }
-  | { tag: "unauthenticated" }
+  // ``refused`` is what the gateway answered to a session it would not take.
+  | { tag: "unauthenticated"; refused?: unknown }
   | { tag: "gateway_unavailable" }
   | { tag: "config_error"; message: string };
 
@@ -38,8 +39,16 @@ export function assertNever(x: never): never {
   throw new Error(`Unexpected auth result: ${JSON.stringify(x)}`);
 }
 
-export function buildLoginUrl(returnPath: string): string {
-  return `/login?next=${encodeURIComponent(returnPath)}`;
+/**
+ * The sign-in address a page leaves for. ``refused`` is the body of the
+ * gateway's 401, when there was one: this is the one place where the reason
+ * travels on to the address, and only "access turned off" does.
+ */
+export function buildLoginUrl(returnPath: string, refused?: unknown): string {
+  const url = `/login?next=${encodeURIComponent(returnPath)}`;
+  return parseAuthError(refused).code === "account_disabled"
+    ? `${url}&error=account_disabled`
+    : url;
 }
 
 // ── Backend error response parsing ────────────────────────────────

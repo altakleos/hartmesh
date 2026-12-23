@@ -14,7 +14,6 @@ import {
   repeatedToolCallIds,
 } from "@/core/messages/tool-calls";
 import { runningToolStepHeading } from "@/core/messages/tool-step";
-import { buildTokenDebugSteps } from "@/core/messages/usage-model";
 import {
   extractPresentFilesFromMessage,
   getBranchableAssistantGroupIds,
@@ -389,14 +388,9 @@ describe("the other readers of a serialized list", () => {
     expect(unsentAnswerMessages([assistant("[]"), attempt]).size).toBe(1);
   });
 
-  test("name the running step, the token step and the subtask step", () => {
-    const message = assistant(serialized(call), {
-      usage_metadata: { input_tokens: 1, output_tokens: 2, total_tokens: 3 },
-    });
+  test("name the running step and the subtask step", () => {
+    const message = assistant(serialized(call));
     expect(runningToolStepHeading([human, message], enUS.toolCalls)).toBe(
-      args.description,
-    );
-    expect(buildTokenDebugSteps([message], enUS)[0]?.label).toBe(
       args.description,
     );
     expect(explainLastToolCall(message, enUS)).toBe(args.description);

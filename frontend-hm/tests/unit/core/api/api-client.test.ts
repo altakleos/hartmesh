@@ -1120,6 +1120,212 @@ test("a caller aborting during the retry delay prevents another thread read", as
   expect(fetchFn).toHaveBeenCalledTimes(1);
 });
 
+test.each([
+  ["stream", ["/runs/run-1", "/runs/run-1/stream"]],
+  ["status", ["/runs/run-1"]],
+])(
+  "Stop ends a join at once while its %s request is unanswered",
+  async (held, expected) => {
+    const asked: string[] = [];
+    let reach!: () => void;
+    const reached = new Promise<void>((resolve) => {
+      reach = resolve;
+    });
+    const fetchFn = rs.fn(async (url: string | URL, init?: RequestInit) => {
+      const path = new URL(url).pathname.split("/threads/thread-1")[1]!;
+      asked.push(path);
+      if (held === "stream" && path === "/runs/run-1")
+        return Response.json({ status: "running" });
+      // Like a browser: headers never arrive, and a stopped request fails.
+      return new Promise<Response>((_, reject) => {
+        const fail = () => reject(init?.signal?.reason as Error);
+        if (init?.signal?.aborted) return fail();
+        init?.signal?.addEventListener("abort", fail);
+        reach();
+      });
+    });
+    rs.stubGlobal("window", {
+      location: { origin: "http://localhost:2026" },
+      sessionStorage: makeSessionStorage(),
+    });
+    rs.stubGlobal("fetch", fetchFn);
+    const controller = new AbortController();
+    const joined = getAPIClient(true)
+      .runs.joinStream("thread-1", "run-1", { signal: controller.signal })
+      .next()
+      .catch((error: Error) => error.name);
+    await reached;
+    controller.abort();
+    const ended = await Promise.race([
+      joined,
+      new Promise((resolve) => setTimeout(resolve, 500, "still joining")),
+    ]);
+    // Only an abort keeps the chat free of an error.
+    expect(ended).toBe("AbortError");
+    expect(asked).toEqual(expected);
+  },
+);
+
+/** Requests of a chat whose server fails in one way, until Stop. */
+function stubFailingRun(answer: (path: string) => Response) {
+  const asked: string[] = [];
+  const storage = makeSessionStorage();
+  rs.stubGlobal("window", {
+    location: { origin: "http://localhost:2026" },
+    sessionStorage: storage,
+  });
+  rs.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
+    if (init?.signal?.aborted) throw init.signal.reason as Error;
+    const path = new URL(url).pathname.split("/threads/thread-1")[1]!;
+    asked.push(path);
+    return answer(path);
+  });
+  return { asked, storage };
+}
+
+const running = () => Response.json({ status: "running" });
+const unavailable = () => new Response("down", { status: 503 });
+const dropped = () => {
+  throw new TypeError("Failed to fetch");
+};
+
+test.each<[string, "join" | "send", (path: string) => Response, string]>([
+  [
+    "the SDK repeats a refused stream request",
+    "join",
+    (path) => (path.endsWith("/stream") ? unavailable() : running()),
+    "/runs/run-1/stream",
+  ],
+  [
+    "the SDK repeats a refused status request",
+    "join",
+    unavailable,
+    "/runs/run-1",
+  ],
+  [
+    "the page waits to join a lost stream again",
+    "join",
+    (path) => (path.endsWith("/stream") ? dropped() : running()),
+    "/runs/run-1/stream",
+  ],
+  [
+    "the page waits to join its own lost answer again",
+    "send",
+    (path) =>
+      path === "/runs/stream"
+        ? new Response(
+            new ReadableStream({
+              start: (controller) =>
+                controller.error(new TypeError("network error")),
+            }),
+            {
+              headers: {
+                "Content-Type": "text/event-stream",
+                "Content-Location": "/threads/thread-1/runs/run-1",
+              },
+            },
+          )
+        : unavailable(),
+    "/runs/stream",
+  ],
+])("Stop ends the wait while %s", async (_, kind, answer, last) => {
+  const { asked } = stubFailingRun(answer);
+  const controller = new AbortController();
+  const { signal } = controller;
+  const runs = getAPIClient(true).runs;
+  const ended = (async () => {
+    const stream =
+      kind === "join"
+        ? runs.joinStream("thread-1", "run-1", { signal })
+        : runs.stream("thread-1", "lead_agent", { signal });
+    for await (const entry of stream) void entry;
+  })().catch((error: Error) => error.name);
+  await expect.poll(() => asked.at(-1)).toBe(last);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const before = asked.length;
+  controller.abort();
+  await expect(
+    Promise.race([
+      ended,
+      new Promise((resolve) => setTimeout(resolve, 100, "still waiting")),
+    ]),
+  ).resolves.toBe("AbortError");
+  // The wait that Stop left behind asks for nothing when it is over.
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  expect(asked).toHaveLength(before);
+});
+
+test.each(["Stop", "leaving the loop"])(
+  "%s between two entries lets go of the stream",
+  async (how) => {
+    stubFailingRun((path) =>
+      path.endsWith("/stream")
+        ? new Response(
+            new ReadableStream({
+              start: (controller) =>
+                controller.enqueue(
+                  new TextEncoder().encode("event: custom\ndata: {}\n\n"),
+                ),
+            }),
+            { headers: { "Content-Type": "text/event-stream" } },
+          )
+        : running(),
+    );
+    const release = rs.spyOn(
+      ReadableStreamDefaultReader.prototype,
+      "releaseLock",
+    );
+    const controller = new AbortController();
+    const entries = getAPIClient(true).runs.joinStream("thread-1", "run-1", {
+      signal: controller.signal,
+    });
+    await expect(entries.next()).resolves.toMatchObject({ done: false });
+    release.mockClear();
+    if (how === "Stop") {
+      controller.abort();
+      await expect(entries.next()).rejects.toMatchObject({
+        name: "AbortError",
+      });
+    } else await entries.return(undefined);
+    await expect.poll(() => release.mock.calls.length).toBeGreaterThan(0);
+    release.mockRestore();
+  },
+);
+
+test("Stop while the state is read after a replay gap leaves no run to rejoin", async () => {
+  let answerState!: (response: Response) => void;
+  const { storage } = stubFailingRun((path) =>
+    path.endsWith("/stream")
+      ? makeSSEResponse(
+          `event: gap\ndata: ${JSON.stringify({
+            code: "stream_replay_gap",
+            run_id: "run-1",
+            requested_event_id: null,
+            earliest_available_event_id: null,
+            latest_available_event_id: null,
+            recovery: "reload_durable_state",
+          })}\n\n`,
+        )
+      : path === "/state"
+        ? (new Promise<Response>((resolve) => {
+            answerState = resolve;
+          }) as unknown as Response)
+        : running(),
+  );
+  const controller = new AbortController();
+  const entries = getAPIClient(true).runs.joinStream("thread-1", "run-1", {
+    signal: controller.signal,
+  });
+  await entries.next();
+  const ended = entries.next().catch((error: Error) => error.name);
+  await expect.poll(() => answerState).toBeDefined();
+  controller.abort();
+  await expect(ended).resolves.toBe("AbortError");
+  answerState(Response.json({ values: null }));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(storage.getItem("lg:stream:thread-1")).toBeNull();
+});
+
 test("a transport failure during thread creation does not repeat the write", async () => {
   const fetchFn = rs.fn(async () => {
     throw new TypeError("Failed to fetch");

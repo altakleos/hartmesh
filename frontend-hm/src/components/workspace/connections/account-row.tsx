@@ -6,6 +6,7 @@ import {
   useId,
   useRef,
   useState,
+  type ReactNode,
   type RefObject,
 } from "react";
 
@@ -38,6 +39,7 @@ import {
   signInAgain,
   signInOpen,
   stateText,
+  stopsSoon,
   vendorOf,
 } from "@/core/connections/presentation";
 import type {
@@ -99,6 +101,24 @@ export function stateHelp(
   return copy.state.needsReconnectHelp;
 }
 
+/** Whom to ask at a connection that stops, where nobody can sign in again now. */
+function whomToAsk(
+  copy: Translations["connections"],
+  row: ServiceView,
+  reason: Unavailability,
+  admin: boolean,
+) {
+  if (!signInOpen(row)) return refusal(copy, "sign-in-stopped", admin);
+  // What else an installation cannot do now says nothing of this connection.
+  if (reason) return refusal(copy, "sign-in-unavailable", admin);
+  if (row.status !== "being-set-up") return "";
+  return refusal(
+    { ...copy, refusals: { ...copy.refusals, ...copy.againRefusals } },
+    "setup-needed",
+    admin,
+  );
+}
+
 /** One of the company's connections, as an administrator reads the list of them. */
 export function CompanyRow({
   row,
@@ -153,9 +173,11 @@ export function CompanyRow({
         c
           ? c.state !== "connected"
             ? stateText(copy, c.state)
-            : again
-              ? copy.signIn.works
-              : (c.account_label ?? copy.state.connected)
+            : stopsSoon(c)
+              ? copy.signIn.stops
+              : again
+                ? copy.signIn.works
+                : (c.account_label ?? copy.state.connected)
           : canConnect
             ? copy.sheets.notConnected
             : copy.signIn.state["app-unavailable"]
@@ -164,9 +186,28 @@ export function CompanyRow({
       separator={separator}
       links={links}
       warning={
-        c?.state === "needs-reconnect" && fmt(stateHelp(copy, row, c, true))
+        c &&
+        (c.state === "needs-reconnect"
+          ? fmt(stateHelp(copy, row, c, true))
+          : stopsSoon(c) &&
+            fmt(
+              whomToAsk(copy, row, reason, true) || copy.signIn.stoppingCompany,
+            ))
       }
     />
+  );
+}
+
+/** What needs somebody, with the mark for it. */
+function Warning({ children }: { children: ReactNode }) {
+  return (
+    <div className="border-warn/40 bg-warn-bg flex gap-2 rounded-lg border p-3">
+      <TriangleAlertIcon
+        className="text-warn mt-0.5 size-4 shrink-0"
+        aria-hidden="true"
+      />
+      <div className="min-w-0 flex-1 space-y-2">{children}</div>
+    </div>
   );
 }
 
@@ -179,6 +220,7 @@ function SignInAgain({
   room,
   label,
   note,
+  ask,
   busy,
   opening,
   error,
@@ -192,26 +234,31 @@ function SignInAgain({
   label: string | null;
   /** The connection works: this is only something to know. */
   note: boolean;
+  /** The connection stops soon. Whom to ask, where the button cannot be. */
+  ask?: string;
   busy: boolean;
   opening?: string;
   error: string;
   button: RefObject<HTMLButtonElement | null>;
   onPress: () => void;
 }) {
-  return (
-    <div
-      className={cn("space-y-2", note && "bg-accent/50 rounded-lg border p-3")}
-    >
+  const stops = ask !== undefined;
+  const content = (
+    <>
+      {stops && !label && <p>{sentence}</p>}
       {/* All stand in one place, so that the button stays under the finger. */}
-      <div className="grid *:col-start-1 *:row-start-1">
-        {label && <p className={cn(error && "invisible")}>{sentence}</p>}
-        {label && room && (
-          <p aria-hidden="true" className="invisible">
-            {room}
-          </p>
-        )}
-        {error && <p role="alert">{error}</p>}
-      </div>
+      {(!!label || error) && (
+        <div className="grid *:col-start-1 *:row-start-1">
+          {label && <p className={cn(error && "invisible")}>{sentence}</p>}
+          {label && room && (
+            <p aria-hidden="true" className="invisible">
+              {room}
+            </p>
+          )}
+          {error && <p role="alert">{error}</p>}
+        </div>
+      )}
+      {!label && ask && ask !== error && <p>{ask}</p>}
       {label && (
         <WaitingButton
           ref={button}
@@ -223,6 +270,15 @@ function SignInAgain({
           {opening ?? label}
         </WaitingButton>
       )}
+    </>
+  );
+  return stops ? (
+    <Warning>{content}</Warning>
+  ) : (
+    <div
+      className={cn("space-y-2", note && "bg-accent/50 rounded-lg border p-3")}
+    >
+      {content}
     </div>
   );
 }
@@ -394,8 +450,12 @@ export function AccountRow({
       : c
         ? stateText(copy, c.state)
         : copy.sheets.notConnected;
-  const signInHelp =
-    c?.state === "connected"
+  const stops = !!c && stopsSoon(c);
+  const signInHelp = stops
+    ? company
+      ? copy.signIn.stoppingCompany
+      : copy.signIn.stopping
+    : c?.state === "connected"
       ? company
         ? copy.signIn.movedCompany
         : copy.signIn.moved
@@ -426,22 +486,16 @@ export function AccountRow({
         </div>
       )}
       {c?.state === "needs-reconnect" ? (
-        <div className="border-warn/40 bg-warn-bg flex gap-2 rounded-lg border p-3">
-          <TriangleAlertIcon
-            className="text-warn mt-0.5 size-4 shrink-0"
-            aria-hidden="true"
-          />
-          <div className="min-w-0 space-y-2">
-            {help && <p>{fmt(help)}</p>}
-            {reconnect && method === "sign-in" && (
-              <p>{fmt(copy.reconnectHelp)}</p>
-            )}
-          </div>
-        </div>
+        <Warning>
+          {help && <p>{fmt(help)}</p>}
+          {reconnect && method === "sign-in" && (
+            <p>{fmt(copy.reconnectHelp)}</p>
+          )}
+        </Warning>
       ) : (
         !again && help && <p>{fmt(help, args)}</p>
       )}
-      {(!!again || (leaving === "again" && refused)) && (
+      {(!!again || stops || (leaving === "again" && refused)) && (
         <SignInAgain
           sentence={fmt(signInHelp, args)}
           // The company's is refused in its question.
@@ -452,6 +506,7 @@ export function AccountRow({
           }
           label={again && copy.signIn[again]}
           note={!!again && c?.state === "connected"}
+          ask={stops ? fmt(whomToAsk(copy, row, reason, admin)) : undefined}
           busy={busy}
           opening={
             busy && leaving && !company ? fmt(copy.sheets.opening) : undefined

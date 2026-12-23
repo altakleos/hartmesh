@@ -78,7 +78,8 @@ import {
   withoutPick,
 } from "@/core/models/pick";
 import { isNoModelRefusal } from "@/core/models/refusal";
-import { useLocalSettings, useThreadSettings } from "@/core/settings";
+import { useTokenCounts } from "@/core/models/token-counts";
+import { useThreadSettings } from "@/core/settings";
 import {
   buildParentConversationContext,
   buildReferenceMessageMetadata,
@@ -154,11 +155,10 @@ export function SidecarPanel({ className }: { className?: string }) {
     currentSidecar.current = sidecar;
   }, [sidecar]);
   const { thread: parentThread } = useParentThread();
-  const [localSettings] = useLocalSettings();
+  const tokenUsageInlineMode = useTokenCounts();
   const {
     models,
     modelsLoadedAt,
-    tokenUsageEnabled,
     hasLoadedModels,
     error: modelsError,
     isFetching: modelsFetching,
@@ -283,9 +283,6 @@ export function SidecarPanel({ className }: { className?: string }) {
 
   const hasPendingReferences = sidecar.activeReferences.length > 0;
   const hasSidecarThread = Boolean(sidecar.sidecarThreadId);
-  const tokenUsageInlineMode = tokenUsageEnabled
-    ? localSettings.tokenUsage.inlineMode
-    : "off";
   const disabled =
     (!hasSidecarThread && !hasPendingReferences) ||
     thread.isLoading ||

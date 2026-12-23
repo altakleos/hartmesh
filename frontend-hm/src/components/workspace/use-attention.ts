@@ -4,7 +4,7 @@ import {
   useFollowDirectory,
   useStartingApps,
 } from "@/core/channels/hooks";
-import { isOn } from "@/core/channels/provider-state";
+import { needsAdministrator } from "@/core/channels/provider-state";
 import {
   type FeaturesResponse,
   selectAIModelsAttention,
@@ -84,8 +84,9 @@ function useStoppedApps(
     ? providers.filter(
         (p) =>
           p.provider !== "telegram" &&
-          p.enabled &&
-          isOn(p) &&
+          // The provider's app stays in use when it is not offered any more.
+          (p.enabled || !!p.shared_app) &&
+          needsAdministrator(p) &&
           p.running === false &&
           // The server still offers an app whose state it could not read.
           p.connectable === false,

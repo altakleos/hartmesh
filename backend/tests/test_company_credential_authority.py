@@ -19,7 +19,7 @@ from app.connections import probes, sign_in
 from app.connections.service import build_service
 from app.connections.store import ConnectionRefusal
 from deerflow.persistence.postgres_schema import dsn_with_search_path
-from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
 
 
 @pytest_asyncio.fixture
@@ -31,7 +31,7 @@ async def connected(world):
         async with world.sf() as db:
             schema = await db.scalar(sa.text("select current_schema()"))
         engine = sa.create_engine(make_url(dsn_with_search_path(os.environ["TEST_POSTGRES_URI"], schema)).set(drivername="postgresql+psycopg"))
-    for model in (ConnectionServiceRow, ServiceConnectionRow, ConnectionClientRow, ServiceSignInRow):
+    for model in (ConnectionServiceRow, ServiceConnectionRow, ConnectionClientRow, ProviderAppRow, ServiceSignInRow):
         model.__table__.create(engine, checkfirst=True)
     cfg = SimpleNamespace(database=SimpleNamespace(backend="sqlite" if engine.dialect.name == "sqlite" else "postgres"), connection_sign_in=SimpleNamespace(public_base_url="https://app.example.org", verification=True))
     service = build_service(cfg, environ={"HARTMESH_PROVIDER_KEYS_SECRET": "s" * 40}, sessions=sessionmaker(engine), read_extensions=lambda: {}, catalog=example_catalogue())

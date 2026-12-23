@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -16,7 +16,7 @@ from deerflow.agent_instances.contract import Refusal
 from deerflow.mcp.service_catalog import ServiceCatalog
 from deerflow.mcp.service_host_binding import address_hosts, client_hosts, connection_hosts
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
-from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
+from deerflow.persistence.service_connections.sql import ServiceConnectionRepository, end_lost_exchanges, old_losses, past_sign_ins
 
 
 class ConnectionRefusal(Refusal):
@@ -78,12 +78,8 @@ class ConnectionStore:
         return self.catalog.with_origin(entry, "provider") is not None and self.registration(None, entry.client_key, "provider") is not None
 
     def provider_apps(self) -> list[str]:
-        """The client keys whose provider's app this installation can use; none while they are closed."""
+        """The client keys whose provider's app this installation can use."""
         return sorted({entry.client_key for entry in self.catalog.entries() if self._provider_app(entry)})
-
-    def offers_chat_app(self, channels, name: str) -> bool:
-        """Whether the pack gives the provider's app for this chat service, and the address, ID and secret to add it with are there."""
-        return channels.shared_offered(name) and self.registration(None, name, "provider") is not None
 
     def provider_app_state(self, session, entry) -> str | None:
         """The sign-in service's last word on the provider's app, ``open`` until it says one. None where the app is not there."""
@@ -210,7 +206,10 @@ class ConnectionStore:
         if self.sessions is None:
             return 0
         with self.transaction(write=True) as session:
-            session.execute(delete(ServiceSignInRow).where(ServiceSignInRow.expires_at < datetime.now(UTC) - timedelta(days=1)))
+            now = datetime.now(UTC)
+            session.execute(delete(ServiceSignInRow).where(or_(past_sign_ins(now), old_losses(now))))
+            # After the clearing: nobody was told of these yet, and nobody asks where the app is not offered any more.
+            end_lost_exchanges(session, now)
             ServiceConnectionRepository(session).forget_accounts(datetime.now(UTC))
         if self.cipher is None:
             return 0

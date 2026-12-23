@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const fixturePort = process.env.CONNECTION_FIXTURE_PORT ?? "3913";
+const providerAppPort = process.env.PROVIDER_APP_FIXTURE_PORT ?? "3915";
 const frontendPort = process.env.E2E_FRONTEND_PORT ?? "3914";
 const baseURL = `http://127.0.0.1:${frontendPort}`;
 
@@ -18,6 +19,18 @@ const config = defineConfig({
         CONNECTION_FIXTURE_PORT: fixturePort,
       },
       url: `http://127.0.0.1:${fixturePort}/fixture`,
+      timeout: 90_000,
+      reuseExistingServer: false,
+    },
+    {
+      // A process of its own: an installation has one list of connections.
+      cwd: "../backend",
+      command: "uv run --no-sync python -m support.provider_app_gateway",
+      env: {
+        PYTHONPATH: "tests:.:packages/harness",
+        PROVIDER_APP_FIXTURE_PORT: providerAppPort,
+      },
+      url: `http://127.0.0.1:${providerAppPort}/fixture`,
       timeout: 90_000,
       reuseExistingServer: false,
     },

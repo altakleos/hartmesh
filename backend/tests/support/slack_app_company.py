@@ -19,7 +19,6 @@ from sqlalchemy.pool import NullPool
 from test_channel_runtime_config_db_store import _cipher, _store
 
 from app.channels import slack_app_changes as changes
-from deerflow.config import channel_catalog
 from deerflow.persistence.agents.sql import _build_engine
 from deerflow.persistence.channel_app_tokens import ChannelAppTokenRow
 from deerflow.persistence.channel_connections import ChannelConnectionRepository
@@ -37,7 +36,6 @@ TABLES = (ChannelAppTokenRow, ChannelConnectionRow, ChannelCredentialRow, Channe
 MARK = "made-up-token"
 OWN = {"enabled": True, "bot_token": f"xoxb-own-{MARK}", "app_token": f"xapp-own-{MARK}"}
 KEPT = {"bot_token": OWN["bot_token"], "app_token": OWN["app_token"]}
-LATER = datetime.now(UTC) + timedelta(minutes=10)
 
 
 def bot(team="T1", number=1):
@@ -103,7 +101,7 @@ class Company:
         self.put(ChannelConnectionRow(id=name, owner_user_id=name, provider=provider, status=status, external_account_id="U" + name, workspace_id=team))
 
     def code(self, owner, code, provider="slack"):
-        self.put(ChannelOAuthStateRow(state_hash=self.repo.hash_state(code), owner_user_id=owner, provider=provider, expires_at=LATER))
+        self.put(ChannelOAuthStateRow(state_hash=self.repo.hash_state(code), owner_user_id=owner, provider=provider, expires_at=datetime.now(UTC) + timedelta(minutes=10)))
 
     def switch(self, on, actor="dan"):
         self.put(ChannelSwitchRow(provider="slack", switched_on=on, actor=actor, changed_at=datetime.now(UTC)))
@@ -126,7 +124,6 @@ class Company:
 
 @pytest.fixture(params=["sqlite", "postgres"])
 def company(request, tmp_path, monkeypatch, caplog):
-    monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", True)
     caplog.set_level("DEBUG")
     uri = os.getenv("TEST_POSTGRES_URI")
     if request.param == "postgres":

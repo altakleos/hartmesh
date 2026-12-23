@@ -83,6 +83,10 @@ function TelegramRow({
 export interface Removed {
   id: string;
   name: string;
+  /** Where it was the provider's app and not keys that went. */
+  how?: "disconnected" | "own-app";
+  /** Whether anybody was connected. */
+  accounts?: boolean;
 }
 
 /** Every chat app of the company, Telegram first, each with its switch. */
@@ -102,7 +106,7 @@ export function CompanyList({
   error: unknown;
   focusTitle?: () => void;
   forget: (id: string) => void;
-  /** An app whose keys were removed, told here wherever that happened. */
+  /** An app that was removed or replaced, told here wherever that happened. */
   removed?: Removed;
   setRemoved: (app: Removed) => void;
 }) {
@@ -119,10 +123,33 @@ export function CompanyList({
     (loading && !apps.length && !error) ||
     isLoading ||
     (telegramKnown && counts.isLoading);
+  const now = apps.find((p) => p.provider === removed?.id && p.configured);
   const cleared =
-    removed && !apps.some((p) => p.provider === removed.id && p.configured)
-      ? removed.name
-      : undefined;
+    !removed ||
+    (removed.how === "own-app"
+      ? !now || now.shared_app?.in_use === "provider"
+      : now)
+      ? undefined
+      : removed.how === "own-app"
+        ? // With which keys, the list does not say.
+          say(
+            `${removed.name} uses your own app again.`,
+            `${removed.name} 已重新使用自己的应用。`,
+          )
+        : removed.how
+          ? removed.accounts
+            ? say(
+                `${removed.name} is disconnected, and so is every account.`,
+                `${removed.name} 已断开，所有账号也已断开连接。`,
+              )
+            : say(
+                `${removed.name} is disconnected.`,
+                `${removed.name} 已断开。`,
+              )
+          : say(
+              `The ${removed.name} keys are removed, and every account is disconnected.`,
+              `${removed.name} 的密钥已移除，所有账号均已断开连接。`,
+            );
   return (
     <>
       {failed && (
@@ -141,13 +168,7 @@ export function CompanyList({
         )}
       </p>
       <p role="status" className={waiting || cleared ? undefined : "sr-only"}>
-        {waiting
-          ? common.loading
-          : cleared &&
-            say(
-              `The ${cleared} keys are removed, and every account is disconnected.`,
-              `${cleared} 的密钥已移除，所有账号均已断开连接。`,
-            )}
+        {waiting ? common.loading : cleared}
       </p>
       {!waiting && (
         <ul>

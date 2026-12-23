@@ -31,6 +31,13 @@ export function loadConnections(signal?: AbortSignal, returned = false) {
     signal,
   });
 }
+/** The address to open, if a browser may be sent there. */
+export function signInTarget(authorize_url: string) {
+  const target = new URL(authorize_url);
+  if (target.protocol !== "https:" || target.username || target.password)
+    throw new Error("Invalid sign-in destination");
+  return target.href;
+}
 export async function signIn(
   id: string,
   scope: Scope,
@@ -50,10 +57,8 @@ export async function signIn(
     { scope, return_to },
     signal,
   );
-  const target = new URL(authorize_url);
-  if (target.protocol !== "https:" || target.username || target.password)
-    throw new Error("Invalid sign-in destination");
-  if (!signal.aborted) navigate(target.href);
+  const target = signInTarget(authorize_url);
+  if (!signal.aborted) navigate(target);
 }
 export function checkConnection(id: string, scope: Scope, signal: AbortSignal) {
   return request<{

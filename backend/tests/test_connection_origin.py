@@ -1,6 +1,6 @@
 """Every reader of a connection asks with the app the connection was made with.
 
-No release offers the provider's app yet, so the rows here are put in by hand.
+The rows here are put in by hand, so that each reader is looked at alone.
 A connection made with it must never send anything to the vendor, whoever reads
 it, and one made with the company's own app goes on exactly as before.
 """
@@ -19,7 +19,7 @@ from support.provider_app import ADDRESS, NOW, SERVICE_ID, SERVICE_SECRET, SETTI
 from app.connections import sign_in
 from app.connections.accounts import cancellation_for
 from app.connections.sign_in import callback
-from deerflow.mcp import service_catalog, service_connections, service_credentials
+from deerflow.mcp import service_connections, service_credentials
 from deerflow.mcp.service_connections import ConnectionNeedsReconnect, ServiceConnectionUnavailable
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
@@ -37,7 +37,6 @@ TOKENS = {"access_token": "fresh-access", "token_type": "Bearer", "refresh_token
 @pytest.fixture
 def company(tmp_path, monkeypatch):
     """``company(...)`` gives the installation of the recorded answers, with ana's Moss made by the app named."""
-    monkeypatch.setattr(service_catalog, "PROVIDER_APPS_READY", True)
     engines, sent = [], []
     previous = service_connections.get_connection_store()
 
@@ -236,13 +235,10 @@ def test_another_address_of_the_service_gets_nothing_that_was_made_at_the_old_on
     assert here.sent == []
 
 
-@pytest.mark.parametrize("closed", ["gate", "app"])
-def test_a_connection_of_an_app_that_is_not_there_is_kept_and_not_used(company, monkeypatch, closed):
-    here = company(**({"shared": None} if closed == "app" else {}))
-    if closed == "gate":
-        monkeypatch.setattr(service_catalog, "PROVIDER_APPS_READY", False)
+def test_a_connection_of_an_app_that_is_not_there_is_kept_and_not_used(company):
+    here = company(shared=None)
     # The company has its own app here, so a new sign-in would help.
-    reason = {"gate": "no-longer-offered", "app": "needs-reconnect"}[closed]
+    reason = "needs-reconnect"
     assert _view(here)["state"] == reason
     definition = _definition()
     assert (definition.enabled, definition.service_connection["unusable"]) == (False, reason)

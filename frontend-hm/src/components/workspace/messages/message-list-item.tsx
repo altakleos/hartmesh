@@ -25,11 +25,6 @@ import {
   MessageContent as AIElementMessageContent,
   MessageToolbar,
 } from "@/components/ai-elements/message";
-import {
-  Reasoning,
-  ReasoningTrigger,
-} from "@/components/ai-elements/reasoning";
-import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Task, TaskTrigger } from "@/components/ai-elements/task";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -75,7 +70,6 @@ import {
   resolveSlashSkillDisplay,
 } from "@/core/skills";
 import { useSkills } from "@/core/skills/hooks";
-import { SafeReasoningContent } from "@/core/streamdown/components";
 import { interruptedResultText } from "@/core/tasks/presentation";
 import { cn } from "@/lib/utils";
 
@@ -92,6 +86,7 @@ import { Tooltip } from "../tooltip";
 import { MarkdownContent } from "./markdown-content";
 import { createMarkdownLinkComponent } from "./markdown-link";
 import { PackageOriginLabel } from "./package-origin-label";
+import { ReasoningDisclosure } from "./reasoning-disclosure";
 import { ScheduledMessage } from "./scheduled-message";
 
 function FeedbackButtons({
@@ -510,15 +505,6 @@ function MessageContent_({
   const isHuman = message.type === "human";
   const noticeRef = useRef<HTMLDivElement>(null);
   const administrator = useAuth(true)?.user?.system_role === "admin";
-  const getReasoningMessage = useCallback(
-    (isStreaming: boolean) =>
-      isStreaming ? (
-        <Shimmer duration={1}>{t.runDuration.reasoning}</Shimmer>
-      ) : (
-        t.runDuration.reasoning
-      ),
-    [t.runDuration.reasoning],
-  );
   const components = useMemo(
     () => ({
       img: (props: ImgHTMLAttributes<HTMLImageElement>) => (
@@ -604,10 +590,9 @@ function MessageContent_({
   if (!isHuman && reasoningContent && !rawContent) {
     return (
       <AIElementMessageContent className={className}>
-        <Reasoning isStreaming={isLoading}>
-          <ReasoningTrigger getThinkingMessage={getReasoningMessage} />
-          <SafeReasoningContent>{reasoningContent}</SafeReasoningContent>
-        </Reasoning>
+        <ReasoningDisclosure messageId={message.id} isStreaming={isLoading}>
+          {reasoningContent}
+        </ReasoningDisclosure>
       </AIElementMessageContent>
     );
   }
@@ -740,10 +725,9 @@ function MessageContent_({
     <AIElementMessageContent className={className}>
       {filesList}
       {reasoningContent && (
-        <Reasoning isStreaming={isLoading}>
-          <ReasoningTrigger getThinkingMessage={getReasoningMessage} />
-          <SafeReasoningContent>{reasoningContent}</SafeReasoningContent>
-        </Reasoning>
+        <ReasoningDisclosure messageId={message.id} isStreaming={isLoading}>
+          {reasoningContent}
+        </ReasoningDisclosure>
       )}
       {contentToDisplay && (
         <MarkdownContent

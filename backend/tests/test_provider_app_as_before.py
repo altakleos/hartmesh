@@ -2,8 +2,9 @@
 
 ``fixtures/provider_app_as_before.json`` holds the answers of the release
 before this work, for rows of every kind. A pack without the provider's app
-must give exactly these, and so must one with it while this release keeps it
-closed. Only the operator reads more, and only the lines named here.
+must give exactly these, and so must one with it where the test day, the
+address, the ID or the secret is missing. Only the operator reads more, and
+only the lines named here.
 
 The whole answers are compared, so one added field fails. If another change
 alters an answer on purpose, record again with ``RECORD_AS_BEFORE=1`` and read
@@ -56,8 +57,11 @@ def company(request, tmp_path, monkeypatch, capsys):
         Base.metadata.create_all(engine, tables=TABLES)
         return sessionmaker(engine, expire_on_commit=False)
 
-    def answers(*, settings=None, verification=False, **pack_options):
+    def answers(*, settings=None, verification=False, null=(), **pack_options):
         pack = write_pack(tmp_path / uuid4().hex, **pack_options)
+        for key in null:
+            file = pack / f"connections/clients/{key}.json"
+            file.write_text(json.dumps(json.loads(file.read_text(encoding="utf-8")) | {"shared": None}), encoding="utf-8")
         sessions = database()
         service = build(pack, sessions, settings=settings, verification=verification, backend=request.param)
         seed(sessions, service.catalog)
@@ -92,10 +96,19 @@ def test_a_pack_without_the_providers_app_answers_as_the_release_before(company)
     assert answers == json.loads(RECORDED.read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("settings", [SETTINGS, {}], ids=["with settings", "without settings"])
-@pytest.mark.parametrize("verified", ["2026-12-01", None], ids=["tested", "not tested"])
-def test_a_pack_with_the_providers_app_tells_only_the_operator(company, settings, verified):
-    answers = company(shared={**SHARED, "verified": verified}, address=ADDRESS, settings=settings)
+def _missing(what):
+    """The pack and the settings of an installation that has all of it but this."""
+    names = {"ID": "HARTMESH_SIGN_IN_SERVICE_ID", "secret": "HARTMESH_SIGN_IN_SERVICE_SECRET"}
+    return {
+        "shared": {**SHARED, "verified": None} if what == "test day" else SHARED,
+        "address": None if what == "address" else ADDRESS,
+        "settings": {name: value for name, value in SETTINGS.items() if name != names.get(what)},
+    }
+
+
+@pytest.mark.parametrize("missing", ["test day", "address", "ID", "secret"])
+def test_an_app_that_is_not_offered_is_news_for_the_operator_only(company, missing):
+    answers = company(**_missing(missing))
     assert SERVICE_ID not in json.dumps(answers) and SERVICE_SECRET not in json.dumps(answers)
     news = _take_operator_news(answers)
     assert [app["client_key"] for app in news["apps"]] == list(CLIENTS)
@@ -103,8 +116,22 @@ def test_a_pack_with_the_providers_app_tells_only_the_operator(company, settings
     assert answers == json.loads(RECORDED.read_text(encoding="utf-8"))
 
 
-def test_verification_mode_does_not_open_the_providers_app(company):
+@pytest.mark.parametrize("missing", ["address", "ID", "secret"])
+def test_verification_mode_offers_no_app_that_cannot_be_used(company, missing):
     before = company(verification=True)
-    after = company(verification=True, shared={**SHARED, "verified": None}, address=ADDRESS, settings=SETTINGS)
+    after = company(verification=True, **_missing(missing))
     _take_operator_news(after)
     assert after == before
+
+
+def test_an_address_and_settings_without_an_app_change_nothing(company):
+    answers = company(address=ADDRESS, settings=SETTINGS)
+    assert _take_operator_news(answers)["apps"] == []
+    assert answers == json.loads(RECORDED.read_text(encoding="utf-8"))
+
+
+def test_nothing_in_place_of_an_app_is_a_problem_for_the_operator_only(company):
+    answers = company(null=CLIENTS, address=ADDRESS, settings=SETTINGS)
+    recorded = json.loads(RECORDED.read_text(encoding="utf-8"))
+    assert {person: answers[person] for person in ("administrator", "member")} == {person: recorded[person] for person in ("administrator", "member")}
+    assert len([line for line in answers["operator"]["pack report"] if "shared: not a JSON object" in line]) == len(CLIENTS)

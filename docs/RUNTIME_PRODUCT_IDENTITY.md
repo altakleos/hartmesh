@@ -104,7 +104,8 @@ Legacy names retain the existing `UiConfig` Unicode policy, including joiners;
 the narrower mounted-payload name policy applies only in configured mode.
 A tenant can still supply administrator support through `provider.json`. Existing
 `ui.profile`, `ui.starters`, tenant company data and other operational defaults
-remain independently configurable; they are not payload fields. Unknown payload
+remain independently configurable (with Compose, `HARTMESH_TECHNICAL_SCREENS`
+selects `ui.profile`); they are not payload fields. Unknown payload
 keys cannot override them. No custom colors are accepted; the established themes
 and black-on-white provider/support controls preserve contrast.
 

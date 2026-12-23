@@ -1,0 +1,39 @@
+{
+  "client_key": "sample-works",
+  "vendor": "Sample Works",
+  "guide": {
+    "steps": [
+      {
+        "return_address": true,
+        "text": {
+          "en": "In {vendor}, open **Admin**, then **Apps**, and add an app named {product} with the return address below.",
+          "zh": "在 {vendor} 中打开 **Admin**，进入 **Apps**，添加一个名为 {product} 的应用，并填入下方的返回地址。"
+        }
+      },
+      {
+        "text": {
+          "en": "Copy the **App ID** and the **App secret** into the fields below.",
+          "zh": "将 **App ID** 和 **App secret** 复制到下方字段中。"
+        }
+      }
+    ]
+  },
+  "disconnect_note": {
+    "personal": {
+      "en": "To end the access everywhere, remove {product} from your {vendor} account too.",
+      "zh": "如需彻底结束访问权限，请同时从你的 {vendor} 账号中移除 {product}。"
+    },
+    "company": {
+      "en": "To end the access everywhere, remove {product} from the company's {vendor} account too.",
+      "zh": "如需彻底结束访问权限，请同时从公司的 {vendor} 账号中移除 {product}。"
+    }
+  },
+  "shared": {
+    "verified": null,
+    "trouble": {
+      "en": "Your {vendor} administrator can allow {product} under **Admin**, then **Apps**. Set it to **Trusted**.",
+      "zh": "{vendor} 管理员可在 **Admin** 的 **Apps** 中允许 {product}，并设为 **Trusted**。"
+    },
+    "work_account_claim": "org"
+  }
+}

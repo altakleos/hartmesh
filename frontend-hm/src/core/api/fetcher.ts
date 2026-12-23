@@ -110,11 +110,14 @@ export async function fetch(
   }
 
   if (res.status === 401 && !isGatewayUnreachable()) {
+    const refused: unknown = await res.json().catch(() => undefined);
+    signal?.throwIfAborted();
     // Include the search string: routes that carry their target in the query
     // (e.g. the standalone artifact viewer) are otherwise unrecoverable after
     // login, which lands on the default workspace instead.
     window.location.href = buildLoginUrl(
       `${window.location.pathname}${window.location.search}`,
+      refused,
     );
     throw new UnauthorizedError();
   }

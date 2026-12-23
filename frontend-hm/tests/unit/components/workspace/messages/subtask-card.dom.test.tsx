@@ -12,6 +12,7 @@ import { useEffect } from "react";
 import { SubtaskCard } from "@/components/workspace/messages/subtask-card";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { updateLocalSettings } from "@/core/settings/store";
 import { fetchSubtaskSteps } from "@/core/tasks/api";
 import {
   SubtasksProvider,
@@ -23,6 +24,9 @@ import type { Subtask } from "@/core/tasks/types";
 
 import { FlipDisplay as StaticFlipDisplay } from "../../../helpers/flip-display";
 
+rs.mock("@/core/features/hooks", () => ({
+  useWorkspacePresentation: () => ({ technicalScreens: true }),
+}));
 rs.mock("@/components/workspace/flip-display", () => ({
   FlipDisplay: (props: Parameters<typeof StaticFlipDisplay>[0]) => (
     <StaticFlipDisplay {...props} />
@@ -284,6 +288,31 @@ it.each([undefined, "One receipt matched."])(
     expect(screen.queryByText(notice)).toBeNull();
   },
 );
+
+it("leaves out reasoning written inside a result", () => {
+  const view = setup(false, {
+    status: "completed",
+    result: "<think>Count them again.</think>\n\nTwo receipts matched.",
+  });
+  fireEvent.click(screen.getByRole("button"));
+  expect(view.container.textContent).toContain("Two receipts matched.");
+  expect(view.container.textContent).not.toContain("Count them again.");
+});
+
+it("shows the token count until the reader turns the counts off", () => {
+  const used: Partial<Subtask> = {
+    status: "completed",
+    result: "Done",
+    usage: { inputTokens: 700, outputTokens: 50, totalTokens: 750 },
+  };
+  expect(setup(false, used).container.textContent).toContain("750");
+  cleanup();
+  updateLocalSettings("tokenUsage", { inlineMode: "off" });
+  expect(setup(false, used).container.textContent).not.toMatch(
+    new RegExp(`750|${enUS.tokenUsage.label}`),
+  );
+  updateLocalSettings("tokenUsage", { inlineMode: "per_turn" });
+});
 
 it("keeps an ordinary timeout separate from a reply interruption", () => {
   setup(

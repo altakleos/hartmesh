@@ -176,9 +176,8 @@ skills:
   path: /srv/hartmesh/home/skills
   container_path: /mnt/skills
 
-# Someone who is not an administrator is not offered the developer screens
-# (skills, tools, subagents, integrations, the scheduled-task recipes).
-# The `system_role` controls authorization.
+# `ui.profile` is absent on purpose: the renderer writes it, from
+# HARTMESH_TECHNICAL_SCREENS (README: "Technical screens").
 ui:
   roles:
     - id: reporting-analyst
@@ -234,7 +233,6 @@ ui:
         max_derived_per_activation: 3
         responsibilities:
           - {key: newsletter, label: Newsletter and digest drafts}
-  profile: business
   # This report-enabled provider selects its capability content explicitly.
   # A tenant starters.json still overrides this list, including an empty list.
   starters:

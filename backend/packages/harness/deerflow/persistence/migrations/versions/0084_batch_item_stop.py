@@ -13,7 +13,7 @@ from alembic import op
 from deerflow.persistence.migrations._helpers import safe_add_column
 
 revision = "0084_batch_item_stop"
-down_revision = "0082_account_acts"
+down_revision = "0083_held_while_off"
 branch_labels = None
 depends_on = None
 

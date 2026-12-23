@@ -11,6 +11,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { useStartingApps } from "@/core/channels/hooks";
 
+import { ConfirmButton } from "../confirm-button";
 import { ServiceTile } from "../connections/parts";
 import { LowRow } from "../settings/low-row";
 
@@ -21,6 +22,7 @@ export function CompanyRow({
   name,
   picture,
   bot = false,
+  keyless = false,
   count,
   on,
   configured = true,
@@ -37,6 +39,8 @@ export function CompanyRow({
   picture?: string | null;
   /** What people connect here: a bot of their own, or an account. */
   bot?: boolean;
+  /** The company has no keys to change here: its page only tells how it stands. */
+  keyless?: boolean;
   count: number;
   on: boolean;
   configured?: boolean;
@@ -82,13 +86,14 @@ export function CompanyRow({
             ? switchedOff +
               say(` · ${count} ${units} kept`, ` · 保留 ${count} 个${cn}`)
             : switchedOff);
-  const label = bot
-    ? say("Details", "详情")
-    : withdrawn
-      ? removeKeys
-      : configured
-        ? say("Change setup", "更改设置")
-        : say("Set up", "设置");
+  const label =
+    bot || keyless
+      ? say("Details", "详情")
+      : withdrawn
+        ? removeKeys
+        : configured
+          ? say("Change setup", "更改设置")
+          : say("Set up", "设置");
 
   async function apply(next: boolean) {
     if (busy) return;
@@ -194,7 +199,7 @@ export function CompanyRow({
                   )}
           </DialogDescription>
           <div className="flex flex-col gap-2">
-            <Button
+            <ConfirmButton
               variant="destructive"
               className="h-auto whitespace-normal"
               aria-disabled={busy}
@@ -203,7 +208,7 @@ export function CompanyRow({
               {busy
                 ? say("Switching off…", "正在关闭…")
                 : say("Switch off", "关闭")}
-            </Button>
+            </ConfirmButton>
             <Button
               variant="outline"
               ref={cancel}

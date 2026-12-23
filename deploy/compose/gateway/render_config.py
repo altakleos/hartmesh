@@ -159,6 +159,7 @@ SIGN_ON_OPTIONAL_KEYS = (SIGN_ON_ADMINS_ENV, SIGN_ON_SCOPES_ENV, SIGN_ON_CLIENT_
 SIGN_ON_ROLE_NAMES = ("admin", "user")
 PUBLIC_HOST_ENV = "HARTMESH_PUBLIC_HOST"
 PRODUCT_NAME_ENV = "HARTMESH_PRODUCT_NAME"
+TECHNICAL_SCREENS_ENV = "HARTMESH_TECHNICAL_SCREENS"
 TOKEN_EXPIRY_DAYS_ENV = "AUTH_TOKEN_EXPIRY_DAYS"
 TOKEN_EXPIRY_DAYS_RANGE = (1, 30)
 SIGN_IN_MODES = ("sign_on_only", "local")
@@ -885,6 +886,22 @@ def select_product_name(environ: Mapping[str, str]) -> str | None:
         raise RenderError(f"{PRODUCT_NAME_ENV} is not a usable product name: {reasons}. It is one line of at most {ui_config.MAX_PRODUCT_NAME_CHARS} characters; unset it for HartMesh") from None
 
 
+def _technical_screens(ui: dict[str, Any], environ: Mapping[str, str]) -> None:
+    """Set ``ui.profile``, which nothing but the operator's switch selects."""
+
+    if environ.get(TECHNICAL_SCREENS_ENV, "on") != "on":
+        raise RenderError(f"{TECHNICAL_SCREENS_ENV} must be `on` or absent")
+    if "profile" in ui:
+        # A template kept from an earlier release has it, and must not stop the start.
+        print(f"ui.profile: ignored template setting; {TECHNICAL_SCREENS_ENV} selects it", file=sys.stderr)
+    ui["profile"] = "developer" if TECHNICAL_SCREENS_ENV in environ else "business"
+    if ui["profile"] == "developer" and ui.get("starters") is None:
+        # The other profile's default is no starters at all; the switch is not about Home.
+        from deerflow.config.ui_config import DEFAULT_STARTERS
+
+        ui["starters"] = [starter.model_dump() for starter in DEFAULT_STARTERS]
+
+
 def select_token_expiry_days(environ: Mapping[str, str]) -> int | None:
     """Validate the optional session lifetime the Gateway reads from its environment."""
 
@@ -1179,7 +1196,7 @@ def render(
         document["auth"] = {**template_auth, "local": {**template_local, "enabled": True, "allow_registration": select_local_registration(environ) == "open"}}
 
     ui = dict(_mapping(document.get("ui", {}), "template `ui`"))
-    from deerflow.config.identity_pack import read_identity, plain
+    from deerflow.config.identity_pack import plain, read_identity
 
     def configured_path(key):
         section = document.get(key)
@@ -1216,6 +1233,7 @@ def render(
                 print("ui.about_markdown: invalid setting ignored", file=sys.stderr)
             else:
                 raise RenderError(f"template `ui.about_markdown` must be null or a Markdown string of at most {MAX_ABOUT_MARKDOWN_CHARS} characters") from None
+    _technical_screens(ui, environ)
     document["ui"] = ui
     batch_mode = environ.get("HARTMESH_BATCHES", "off")
     if batch_mode not in {"on", "off"}:

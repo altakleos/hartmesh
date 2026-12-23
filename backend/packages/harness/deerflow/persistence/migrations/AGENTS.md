@@ -1,5 +1,9 @@
 Decide each new table and column in `app/gateway/account_data/register.py`.
 
+`0084_batch_item_stop`: item stop times.
+
+`0083_held_while_off`: two tables. Any row blocks downgrade.
+
 `0082_account_acts`: a stored administrator or a limited account sets
 `administrator_existed`. An act, a kept name or a fact no account shows blocks downgrade.
 
@@ -28,11 +32,10 @@ databases. An older release needs its pre-upgrade snapshot.
 `0059_synths` rewrites agent rows
 and schema in one transaction: on SQLite with foreign keys off, the writer taken
 first, frozen-shape rebuilds and `foreign_key_check` before and after. An
-unexpected shape aborts before any change. Reapplying is a no-op.
-Downgrade refuses while `agent_instances` holds a row.
+unexpected shape aborts before any change. Downgrade refuses while `agent_instances` holds a row.
 PostgreSQL takes all locks at once or none. Rebuild referenced tables this way.
 
-`0058_agent_proposals` adds one instance-owned proposal table. Before rollback disable new
+`0058_agent_proposals`: before rollback disable new
 proposals and decisions, reconcile or explicitly abandon linked lifecycle
 operations, and retain an audit backup. Downgrade retains a used table once its linked intents are terminal.
 Historical Work and adopted definition documents keep their original bytes.

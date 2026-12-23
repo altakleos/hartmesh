@@ -45,7 +45,7 @@ for (const role of ["admin", "user"] as const) {
     await page.route("**/api/features", (route) =>
       route.fulfill({
         json: {
-          ui: { profile: "business", starters: [] },
+          ui: { technical_screens: false },
           customer_administration: { local_skill_management: role === "user" },
         },
       }),
@@ -119,7 +119,7 @@ test("delegated ordinary owner copies a provided skill and sees private provenan
     route.fulfill({
       json: {
         agents_api: { enabled: false },
-        ui: { profile: "business", starters: [] },
+        ui: { technical_screens: false },
         customer_administration: { local_skill_management: true },
       },
     }),
@@ -218,7 +218,7 @@ test("same-name copy requires consent and preserves a conflict for the owner", a
   await page.route("**/api/features", (route) =>
     route.fulfill({
       json: {
-        ui: { profile: "developer", starters: [] },
+        ui: { technical_screens: false },
         customer_administration: { local_skill_management: true },
       },
     }),

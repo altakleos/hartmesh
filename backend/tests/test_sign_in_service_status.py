@@ -20,7 +20,7 @@ from support.sign_in_service_stub import UNAVAILABLE, App, refusal
 from app.connections import lifetime, service_status
 from app.connections.sign_in_service import SignInServiceSettings
 from app.connections.store import ConnectionRefusal
-from deerflow.mcp import service_catalog, service_http
+from deerflow.mcp import service_http
 from deerflow.persistence.service_connections.model import ServiceSignInRow
 
 pytestmark = pytest.mark.asyncio
@@ -322,20 +322,15 @@ async def test_the_newest_word_counts_also_when_another_process_heard_it(company
     assert refused.value.reason == "sign-in-stopped"
 
 
-@pytest.mark.parametrize("closed", ["gate", "app", "address", "ID", "secret"])
+@pytest.mark.parametrize("closed", ["app", "address", "ID", "secret"])
 async def test_where_the_app_is_not_offered_nothing_is_asked(company, monkeypatch, closed):
     names = {"ID": "HARTMESH_SIGN_IN_SERVICE_ID", "secret": "HARTMESH_SIGN_IN_SERVICE_SECRET"}
     pack = {"app": {"shared": None}, "address": {"address": None}}.get(closed, {})
     here = company(settings={name: value for name, value in SETTINGS.items() if name != names.get(closed)}, **pack)
-    if closed == "gate":
-        monkeypatch.setattr(service_catalog, "PROVIDER_APPS_READY", False)
-        # Not even the table is read: an installation where it is empty or missing answers the same.
-        with here.sessions.begin() as session:
-            session.execute(sa.text("DROP TABLE provider_apps"))
     tasks = asyncio.all_tasks()
     async with _running(here, monkeypatch, every=0.01) as service:
         started = {task.get_coro().__name__ for task in asyncio.all_tasks() - tasks}
-        assert started == (set() if closed == "gate" else {"_forget_accounts"})
+        assert started == {"_forget_accounts"}
         assert await service_status.ask(service) is False
         await asyncio.sleep(0.1)
         view = here.view("dora")

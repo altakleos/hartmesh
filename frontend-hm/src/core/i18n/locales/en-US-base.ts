@@ -1391,8 +1391,6 @@ export function createEnUS(product: string): Translations {
 
     // Welcome
     welcome: {
-      description: `Welcome to ${product}. With built-in and custom skills, ${product} helps you search on the web, analyze data, and generate artifacts like slides, web pages and do almost anything.`,
-
       createYourOwnSkill: "Create Your Own Skill",
       createYourOwnSkillDescription: `Create your own skill to release the power of ${product}. With customized skills,\n${product} can help you search on the web, analyze data, and generate\n artifacts like slides, web pages and do almost anything.`,
     },
@@ -2532,6 +2530,8 @@ export function createEnUS(product: string): Translations {
       connectionUnreachable: `${product} cannot reach its server. What you do now may not be saved or sent. Trying again…`,
       connectionRestored: "Connected again.",
       modelLoadFailed:
+        "Models couldn't be loaded. Model selection may be unavailable.",
+      modelLoadFailedWithCounts:
         "Models couldn't be loaded. Model selection and token usage may be unavailable.",
       modelLoadRetry: "Retry",
       modelLoadRetrying: "Retrying…",
@@ -2667,15 +2667,14 @@ export function createEnUS(product: string): Translations {
       device: "Choose a file or take a photo",
       speak: "Speak your message",
       options: "Options for this message",
-      optionsShort: "Options",
       modelAnswersOneWay: (model) =>
-        `${model} answers one way. For a careful or thorough answer, choose another model.`,
-      care: "How carefully to answer",
+        `With ${model} you can't choose how long it thinks. To choose, take another model.`,
+      care: "How long it thinks",
       quick: "Quick",
       quickHelp:
         "Answers at once. Good for simple questions; it can miss things on harder ones.",
-      careful: "Careful",
-      carefulHelp: "Thinks the task through before it answers. Slower.",
+      normal: "Normal",
+      normalHelp: "Thinks the task through before it answers.",
       thorough: "Thorough",
       thoroughHelp:
         "Makes a plan you can see and divides the work. Slowest. For large tasks with many steps.",
@@ -2702,7 +2701,7 @@ export function createEnUS(product: string): Translations {
       longDetail: "For a new subject, a new chat will answer better.",
       model: "Model",
       failed: "Your message is kept here. Try again.",
-      answering: (setting) => `Options for this message. Answering: ${setting}`,
+      answering: (setting) => `Options for this message. Thinking: ${setting}`,
       attachFor: (name) => `Attach a file for ${name}`,
       limits: (count, single, total) =>
         `Up to ${count} files, ${single} each, ${total} together`,
@@ -3032,38 +3031,12 @@ export function createEnUS(product: string): Translations {
 
     // Token Usage
     tokenUsage: {
-      title: "Token Usage",
       label: "Tokens",
       input: "Input",
       output: "Output",
       total: "Total",
-      view: "Display",
-      unavailable:
-        "No token usage yet. Usage appears only after a successful model response when the provider returns usage_metadata.",
       unavailableShort: "No usage returned",
       collecting: "Collecting tokens",
-      note: "Header totals use persisted thread usage, plus visible in-flight usage while a run is still streaming. Per-turn and debug usage come from currently visible messages only. Totals may differ from provider billing pages.",
-      presets: {
-        off: "Off",
-        summary: "Summary",
-        perTurn: "Per turn",
-        debug: "Debug",
-      },
-      presetDescriptions: {
-        off: "Hide token usage in the header and conversation.",
-        summary: "Show only the current conversation total in the header.",
-        perTurn:
-          "Show the header total and one token summary per assistant turn.",
-        debug: "Show the header total and step-level token debugging details.",
-      },
-      finalAnswer: "Final answer",
-      stepTotal: "Step total",
-      sharedAttribution: "Shared across multiple actions in this step",
-      subagent: (description: string) => `Subagent: ${description}`,
-      startTodo: (content: string) => `Start To-do: ${content}`,
-      completeTodo: (content: string) => `Complete To-do: ${content}`,
-      updateTodo: (content: string) => `Update To-do: ${content}`,
-      removeTodo: (content: string) => `Remove To-do: ${content}`,
     },
 
     contextUsage: {
@@ -3094,7 +3067,6 @@ export function createEnUS(product: string): Translations {
         account: "Account",
         appearance: "Appearance",
         channels: "Channels",
-        integrations: "Integrations",
         memory: "Memory",
         tools: "Tools",
         subagents: "Subagents",
@@ -3131,6 +3103,10 @@ export function createEnUS(product: string): Translations {
         versionAndSupport: "Version and support",
         advanced: "For advanced use",
         seats: (n: number, m: number) => `${n} of ${m} seats in use`,
+        notSwitchedOn: (provider) =>
+          `This page is not switched on for your company. Ask ${provider ?? "your provider"}.`,
+        notAvailable:
+          "This page is not available to you. Ask an administrator.",
       },
       customAgents: {
         body: "A custom agent is a saved set of instructions, a model and tools for your own chats. It has no files or memory of its own, and only you use it. Most people need only synths.",
@@ -3235,8 +3211,10 @@ export function createEnUS(product: string): Translations {
         languageTitle: "Language",
         browserHint:
           "Light or dark, and the language, are kept in this browser.",
+        tokenCounts: "Token counts under answers",
       },
       about: {
+        technicalScreens: "The technical screens are switched on.",
         askAdministrator:
           "If something is wrong or missing, ask an administrator.",
         providedBy: (provider) => `Provided to your company by ${provider}.`,
@@ -3573,6 +3551,10 @@ export function createEnUS(product: string): Translations {
       noAccess: [
         `You have no access to ${product}.`,
         "Ask an administrator at your company.",
+      ],
+      wrongAccount: [
+        `This account has no access to ${product}.`,
+        "Press the button again and choose your work account. If you did, ask an administrator at your company.",
       ],
       noSeats: [
         "Every seat at your company is taken,",
