@@ -22,10 +22,10 @@ from pathlib import Path
 
 import sqlalchemy as sa
 
-from app.gateway.account_data.chats import ChatRemains, Outcome, _contents_are_shared, delete_chat, delete_rowless_chat
+from app.gateway.account_data.chats import UNPROVED, ChatRemains, Outcome, Proof, _contents_are_shared, delete_chat, delete_rowless_chat, whose
 from app.gateway.account_data.delete import _remove_connections, cancel_and_forget
 from app.gateway.account_data.register import Gone, Whose
-from app.gateway.account_data.selection import allowed, leads_to_chats, leads_to_rowless_chats, left, left_behind, names_of_chats, statements, still_shared, with_what_hangs_on
+from app.gateway.account_data.selection import allowed, in_chats_of_nobody, leads_to_chats, leads_to_rowless_chats, left, left_behind, names_of_chats, statements, still_shared, with_what_hangs_on
 from app.gateway.auth.account_work import BECAUSE, Claim, Open
 from app.gateway.auth.credential_file import _CREDENTIAL_FILENAME
 from deerflow.agents.memory.manager import get_memory_manager, resolve_deermem_storage_path
@@ -46,7 +46,6 @@ logger = logging.getLogger(__name__)
 
 # Why a conversation that waits does so when none of its places failed.
 _STILL_WORKS = "work in it that may not have ended"
-_NOBODYS = "files of this person's in a conversation nobody is recorded to have begun"
 _BY_CONTENT = "pictures and long answers are kept by content, and nothing says whose they are"
 _PROGRESS = "a memory service keeps how far it read each conversation, and nothing says whose that was"
 # How long whoever deletes an account has for asking the services themselves.
@@ -174,7 +173,7 @@ class Removal:
         """How many conversations wait, and how many of them for each reason."""
         gone, unfinished = self._gone.setdefault(mine.account_id, set()), self._unfinished[mine.account_id]
         waiting = len(await self._nobodys(mine.account_id))
-        because = Counter({_NOBODYS: waiting} if waiting else {})
+        because = Counter({UNPROVED: waiting} if waiting else {})
         for thread_id, leftover in (await self._theirs(mine.account_id)).items():
             if thread_id in gone:
                 continue
@@ -205,14 +204,17 @@ class Removal:
         return {"chats": waiting, **{f"chats{BECAUSE}{reason}": number for reason, number in because.items()}}
 
     async def _nobodys(self, account_id: str) -> set[str]:
-        """Conversations from before accounts, which nobody began, with files among this person's. Whose they are has to be decided by somebody."""
-        named = sorted({thread_id for _path, ids in await run_file_io(_chat_folders, account_id) for thread_id in ids})
-        found: set[str] = set()
+        """Conversations whose own row gives no owner, from before accounts, with something of this person's in them. Whose they are has to be decided by somebody."""
+        named = {thread_id for _path, ids in await run_file_io(_chat_folders, account_id) for thread_id in ids}
         async with self._sf() as session:
-            for start in range(0, len(named), AT_ONCE):
-                nobodys = sa.select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id.in_(named[start : start + AT_ONCE]), ThreadMetaRow.user_id.is_(None), ThreadMetaRow.thread_id.not_in(sa.select(AgentConversationRow.thread_id)))
-                found |= set(await session.scalars(nobodys))
-        return found
+            there = await _tables(session)
+            for name, question in in_chats_of_nobody(account_id):
+                if name in there:
+                    named |= set(await session.scalars(question))
+            listed, exist = sorted(named), set()
+            for start in range(0, len(listed), AT_ONCE):
+                exist |= set(await session.scalars(sa.select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id.in_(listed[start : start + AT_ONCE]), ThreadMetaRow.user_id.is_(None))))
+        return {thread_id for thread_id in exist if await whose(self._app, self._sf, account_id, thread_id) is Proof.DOUBT}
 
     async def _memory(self, mine: Claim) -> dict[str, int]:
         account_id = mine.account_id

@@ -43,11 +43,10 @@ from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryOwnerGone
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence import engine
+from deerflow.persistence.base import Base
 from deerflow.persistence.channel_connections import ChannelConnectionRepository
 from deerflow.persistence.mcp_tasks import McpTaskRepository
-from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
-from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 from deerflow.persistence.subagent_batches import SubagentBatchItemRow, SubagentBatchRow
 from deerflow.persistence.thread_meta import ThreadMetaRepository
 from deerflow.persistence.user.access import DisabledIdentityRow
@@ -507,36 +506,34 @@ def test_one_chat_that_can_not_go_holds_back_only_what_leads_to_it(copies, tmp_p
 CONTENTS_LEFT = "SELECT count(*) FROM checkpoints WHERE thread_id = 't-half'"
 
 
-async def _copied(made, row, **other):
+async def _copied(made, name, **other):
     """One of Ann's rows once more, with something else in it."""
-    table = row.__table__
+    table = Base.metadata.tables[name]
     async with made.sf() as session, session.begin():
         hers = dict((await session.execute(sa.select(table).where(table.c.user_id == "ann").limit(1))).mappings().one())
         await session.execute(sa.insert(table).values(hers | other))
 
 
-async def _half_deleted(made, named_by):
-    """What "Delete chat" left when it failed after the chat's own row; only ``named_by`` still names it."""
+async def _checkpoint(made, chat):
     columns = "checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata"
-    await made.write(f"INSERT INTO checkpoints (thread_id, {columns}) SELECT 't-half', {columns} FROM checkpoints WHERE thread_id = 't-ann'")
-    (made.home / "threads/t-half").mkdir(parents=True)
-    (made.home / "threads/t-half/report.txt").write_text(OWN)
-    async with made.sf() as session:
-        assert await session.scalar(sa.text(CONTENTS_LEFT))
-    if named_by == "folder":
-        (made.home / "users/ann/threads/t-half").mkdir(parents=True)
-    elif named_by == "schedule":
-        await made.write("UPDATE scheduled_tasks SET last_thread_id = 't-half' WHERE user_id = 'ann'")
-    else:
-        await _copied(made, RunRow, run_id="r-half", thread_id="t-half", status="success")
+    await made.write(f"INSERT INTO checkpoints (thread_id, {columns}) SELECT '{chat}', {columns} FROM checkpoints WHERE thread_id = 't-ann'")
+
+
+def _file(folder):
+    folder.mkdir(parents=True)
+    (folder / "report.txt").write_text(OWN)
 
 
 @pytest.mark.parametrize("fails", [None, "checkpoints", "files", "store"])
-@pytest.mark.parametrize("named_by", ["runs", "schedule", "folder"])
+@pytest.mark.parametrize("named_by", ["runs", "run_events"])
 def test_what_an_earlier_deletion_left_of_a_chat_goes_before_what_names_it(copies, tmp_path, monkeypatch, named_by, fails):
     async def body():
         async with company(copies(), tmp_path / "home", monkeypatch) as made:
-            await _half_deleted(made.made, named_by)
+            await _checkpoint(made.made, "t-half")
+            _file(made.home / "users/ann/threads/t-half")
+            await _copied(made.made, named_by, thread_id="t-half", **({"run_id": "r-half", "status": "success"} if named_by == "runs" else {"id": 900}))
+            async with made.sf() as session:
+                assert await session.scalar(sa.text(CONTENTS_LEFT))
             await _delete(made)
             await made.space_is_reclaimed()
             if fails:
@@ -545,19 +542,99 @@ def test_what_an_earlier_deletion_left_of_a_chat_goes_before_what_names_it(copie
                     async def broken(chat):
                         raise OSError("not now")
 
-                    original = getattr(chats, f"_{fails}")
                     patch.setitem(chats._OUTSIDE, fails, broken)
                     patch.setattr(chats, f"_{fails}", broken)
                     for _ in range(3):
                         await made.look()
                         made.restart()
                     assert (await made.standing())["chats"], "Called done while something of the chat is left."
-                    assert (made.home / "threads/t-half").exists() or fails != "files"
-                    assert original is not broken
+                    assert (made.home / "users/ann/threads/t-half").exists()
             await made.finish()
             async with made.sf() as session:
                 assert await session.scalar(sa.text(CONTENTS_LEFT)) == 0
-            assert not (made.home / "threads/t-half").exists() and not (made.home / "users/ann").joinpath("threads/t-half").exists()
+            assert not (made.home / "users/ann/threads/t-half").exists()
+
+    asyncio.run(body())
+
+
+GOES_TOO, KEPT_OPEN, NOT_OURS = "goes", "stays and keeps the work open", "is somebody else's matter"
+# A chat no row gives an owner: whether its own row is there without one, what is in it, and what becomes of it.
+OWNERLESS = {
+    "her replies": (False, {"runs": ["ann"], "checkpoints": True, "folder": ["ann"]}, GOES_TOO),
+    "her messages": (False, {"run_events": ["ann"], "checkpoints": True}, GOES_TOO),
+    "only her folder": (False, {"folder": ["ann"]}, GOES_TOO),
+    "only her schedule": (False, {"scheduled_tasks": ["ann"]}, GOES_TOO),
+    "her upload to an old chat": (False, {"folder": ["ann"], "runs": [None], "run_events": [None], "checkpoints": True, "threads": True}, KEPT_OPEN),
+    "her upload beside a file of nobody": (False, {"folder": ["ann"], "threads": True}, KEPT_OPEN),
+    "her upload beside contents": (False, {"folder": ["ann"], "checkpoints": True}, KEPT_OPEN),
+    "her schedule beside contents": (False, {"scheduled_tasks": ["ann"], "checkpoints": True}, KEPT_OPEN),
+    "her replies and a file of nobody": (False, {"runs": ["ann"], "threads": True}, KEPT_OPEN),
+    "her replies and one of nobody": (False, {"runs": ["ann", None]}, KEPT_OPEN),
+    "her replies and a message of nobody": (False, {"runs": ["ann"], "run_events": [None]}, KEPT_OPEN),
+    "her replies and one of Ben": (False, {"runs": ["ann", "ben"]}, KEPT_OPEN),
+    "her replies and a schedule of Ben": (False, {"runs": ["ann"], "scheduled_tasks": ["ben"]}, KEPT_OPEN),
+    "her replies and a file of Ben": (False, {"runs": ["ann"], "folder": ["ben"]}, KEPT_OPEN),
+    "no owner, her replies": (True, {"runs": ["ann", None], "checkpoints": True}, KEPT_OPEN),
+    "no owner, her messages": (True, {"run_events": ["ann"]}, KEPT_OPEN),
+    "no owner, her long task": (True, {"mcp_tasks": ["ann"]}, KEPT_OPEN),
+    "no owner, her folder": (True, {"folder": ["ann"]}, KEPT_OPEN),
+    "no owner, what she read": (True, {"runs": [None], "checkpoints": True, "thread_read_markers": ["ann"]}, NOT_OURS),
+    "nobody is named": (False, {"runs": [None], "checkpoints": True, "threads": True}, NOT_OURS),
+    "Ben is named": (False, {"runs": ["ben"], "checkpoints": True, "folder": ["ben"]}, NOT_OURS),
+}
+_KEYS = {"runs": "run_id", "run_events": "id", "scheduled_tasks": "id", "mcp_tasks": "id"}
+
+
+async def _ownerless(made, chat, own_row, holds, number):
+    if own_row:
+        await _copied(made, "threads_meta", thread_id=chat, user_id=None)
+    for place, whose in holds.items():
+        for person in whose if isinstance(whose, list) else ():
+            number += 1
+            if place == "folder":
+                _file(made.home / f"users/{person}/threads/{chat}")
+                continue
+            column = "last_thread_id" if place == "scheduled_tasks" else "thread_id"
+            key = {_KEYS[place]: number if place == "run_events" else f"made-{number}"} if place in _KEYS else {}
+            more = {"runs": {"status": "success"}, "run_events": {"seq": number}, "mcp_tasks": {"remote_task_id": f"made-{number}"}}.get(place, {})
+            await _copied(made, place, **key, **more, **{column: chat, "user_id": person})
+    if "checkpoints" in holds:
+        await _checkpoint(made, chat)
+    if "threads" in holds:
+        _file(made.home / "threads" / chat)
+
+
+@pytest.mark.parametrize("becomes", [GOES_TOO, KEPT_OPEN, NOT_OURS])
+def test_a_chat_without_an_owner_goes_only_where_it_is_proved_to_be_hers(copies, tmp_path, monkeypatch, becomes):
+    """In doubt it stays, whole, and the deletion says so instead of being finished."""
+    cases = {f"t-case-{number}": (name, *rest[:2]) for number, (name, rest) in enumerate(OWNERLESS.items()) if rest[2] == becomes}
+
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            for number, (chat, (_name, own_row, holds)) in enumerate(cases.items(), 1):
+                await _ownerless(made.made, chat, own_row, holds, number * 1000)
+
+            async def of(chat):
+                rows, files = await made.made.seen()
+                # Which step a schedule is held or paused at is its own matter; that it still names the chat is not.
+                return {key for key, row in rows.items() if f'"{chat}"' in row.values()} | {path for path in files if chat in path}
+
+            before = {chat: await of(chat) for chat in cases}
+            assert all(before.values())
+            await _delete(made)
+            await made.space_is_reclaimed()
+            if becomes != KEPT_OPEN:
+                await made.finish()
+            else:
+                for _ in range(3):
+                    await made.look()
+                    made.restart()
+                async with made.sf() as session:
+                    said = (await account_work.removing(session))["ann"]
+                assert said["left"] == {"chats": len(cases)} and said["because"] == {chats.UNPROVED: len(cases)}
+            hers = {key for keys in before.values() for key in keys if key[0] == "thread_read_markers"}
+            wanted = {cases[chat][0]: set() if becomes == GOES_TOO else keys - hers for chat, keys in before.items()}
+            assert {cases[chat][0]: await of(chat) for chat in cases} == wanted
 
     asyncio.run(body())
 
@@ -579,22 +656,6 @@ def test_a_reservation_that_outlived_its_process_goes_too(copies, tmp_path, monk
             assert outlived
             async with made.sf() as session:
                 assert await session.scalar(sa.text("SELECT count(*) FROM runs WHERE operation_kind = 'delete'")) == 0
-
-    asyncio.run(body())
-
-
-def test_what_is_left_of_a_chat_somebody_else_wrote_in_too_stays(copies, tmp_path, monkeypatch):
-    async def body():
-        async with company(copies(), tmp_path / "home", monkeypatch) as made:
-            await _half_deleted(made.made, "runs")
-            await _copied(made.made, ScheduledTaskRow, id="of-ben", user_id="ben", last_thread_id="t-half")
-            await _delete(made)
-            await made.space_is_reclaimed()
-            await made.finish()
-            async with made.sf() as session:
-                assert await session.scalar(sa.text(CONTENTS_LEFT))
-                assert await session.scalar(sa.text("SELECT count(*) FROM runs WHERE thread_id = 't-half' AND user_id = 'ann'")) == 0
-            assert (made.home / "threads/t-half/report.txt").exists()
 
     asyncio.run(body())
 
@@ -710,7 +771,7 @@ def test_files_in_a_chat_that_nobody_began_keep_the_work_open(copies, tmp_path, 
                 await made.look()
             async with made.sf() as session:
                 said = (await account_work.removing(session))["ann"]
-            assert said["left"] == {"chats": 1} and list(said["because"]) == [removal._NOBODYS]
+            assert said["left"] == {"chats": 1} and list(said["because"]) == [chats.UNPROVED]
             assert (made.home / "users/ann/threads/t-ann").exists()
             await made.made.write("UPDATE threads_meta SET user_id = 'ann' WHERE thread_id = 't-ann'")
             await made.finish()

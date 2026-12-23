@@ -37,7 +37,7 @@ from types import SimpleNamespace
 import sqlalchemy as sa
 
 from app.gateway.account_data.register import Decision, Gone, Whose
-from app.gateway.account_data.selection import _in_it, allowed, chat_statements, leads_to_rowless_chats, left_in, names_of_chats, order
+from app.gateway.account_data.selection import _in_it, allowed, chat_statements, leads_to_rowless_chats, left_in, order, who_is_named, without_a_name
 from deerflow.config.paths import get_paths, is_there
 from deerflow.features.resources import StorageFeatureLinkRow
 from deerflow.mcp.tasks.models import TERMINAL_TASK_STATUSES, TaskStatus
@@ -74,6 +74,18 @@ class Outcome(StrEnum):
     LATER = "something still works in it: nothing was touched, end that and ask again"
 
 
+class Proof(StrEnum):
+    """What can be said of a conversation that no row gives an owner."""
+
+    THEIRS = "only this person is named, and nothing in it is without a name"
+    DOUBT = "this person is named, and so is somebody else or nobody"
+    NOT_THEIRS = "this person has nothing in it"
+
+
+#: Why such a conversation waits: somebody has to decide whose it is.
+UNPROVED = "a conversation with something of this person's, and nothing proves that it was theirs alone"
+
+
 class ChatRemains(Exception):
     """Something could not be removed. ``failures`` has every step that failed; the same call tries them again.
 
@@ -97,8 +109,8 @@ async def delete_chat(app, account_id: str, thread_id: str) -> Outcome:
 async def delete_rowless_chat(app, account_id: str, thread_id: str) -> Outcome:
     """The same for a conversation whose own row is missing and that something of this person's still names.
 
-    It goes only while there is no trace of anybody else. Otherwise only the person's
-    own rows of it go, and ``ChatRemains`` says that the rest is not known to be theirs.
+    It goes only where ``whose`` finds it proved to be theirs. In doubt nothing of it is
+    touched, and ``ChatRemains`` says so.
     """
     return await _reserved(app, account_id, thread_id, rowless=True)
 
@@ -145,7 +157,11 @@ async def _delete(app, account_id: str, thread_id: str, reservation: str, rowles
     sf = get_session_factory()
     if sf is None:
         raise RuntimeError("A conversation can be deleted completely only where the database keeps it")
-    chat = await _decide(app, sf, account_id, thread_id, reservation, rowless)
+    # The reservation keeps new replies out meanwhile, and ``still_goes`` asks the rows again.
+    proof = await whose(app, sf, account_id, thread_id, reservation) if rowless else None
+    if proof is Proof.DOUBT:
+        raise ChatRemains({UNPROVED: RuntimeError("Nothing proves whose the conversation is")})
+    chat = await _decide(app, sf, account_id, thread_id, reservation, rowless, proof)
     if isinstance(chat, Outcome):
         return chat
     failures: dict[str, Exception] = {}
@@ -227,7 +243,7 @@ async def _execute(sf, *statements) -> None:
             await session.execute(statement)
 
 
-async def _decide(app, sf, account_id, thread_id, reservation, rowless) -> _Chat | Outcome:
+async def _decide(app, sf, account_id, thread_id, reservation, rowless, proof) -> _Chat | Outcome:
     """Whether it goes, under the locks that whoever adds a person takes: the conversation, then the synth."""
     async with sf() as session, session.begin():
         await _begin(session)
@@ -246,7 +262,9 @@ async def _decide(app, sf, account_id, thread_id, reservation, rowless) -> _Chat
                 if await _works(session, thread_id):
                     return Outcome.LATER
                 asked = replace(gone, rowless=(thread_id,))
-                if await _names(session, asked) and (await session.execute(allowed(Whose.CHAT, asked))).first() is not None:
+                if proof is Proof.THEIRS:
+                    if (await session.execute(allowed(Whose.CHAT, asked))).first() is None:
+                        return Outcome.LATER
                     unknown, gone = False, asked
                 else:
                     there = await (await session.connection()).run_sync(lambda connection: set(sa.inspect(connection).get_table_names()))
@@ -283,26 +301,43 @@ async def _decide(app, sf, account_id, thread_id, reservation, rowless) -> _Chat
     return _Chat(app, sf, gone, thread_id, owners, bound is not None, reservation, rowless=bool(gone.rowless))
 
 
-async def _names(session, gone: Gone) -> bool:
-    """Whether something of the person's names this conversation, and no folder of anybody else's does."""
-    [thread_id] = gone.rowless
+async def whose(app, sf, account_id: str, thread_id: str, reservation: str = "") -> Proof | None:
+    """Whether a conversation that no row gives an owner is this person's. ``None`` when a row does.
 
-    def folders() -> tuple[set[Path], set[Path]]:
-        if not _has_folders(thread_id):
-            return set(), set()
-        paths = get_paths()
-        own = {paths.thread_dir(thread_id, user_id=gone.account_id), ChatStoragePaths(paths, user_id=gone.account_id).operational_thread_dir(thread_id, user_id=gone.account_id)}
-        there = set(_folders(thread_id))
-        return there & own, there - own - {paths.thread_dir(thread_id)}
+    Rows that name nobody, contents without a name and a folder in ``threads/`` prove
+    nothing, and in doubt it stays. A folder of the person's proves nothing about the
+    rest either: they may have added a file to somebody else's. Their own replies prove
+    whose the contents are, as long as nobody else and nothing unnamed is there.
+    """
+    async with sf() as session:
+        row = await session.get(ThreadMetaRow, thread_id)
+        if await session.get(AgentConversationRow, thread_id) is not None or (row is not None and row.user_id is not None):
+            return None
+        there = await (await session.connection()).run_sync(lambda connection: set(sa.inspect(connection).get_table_names()))
+        named = {(name, how, person) for name, how, people in who_is_named(thread_id) if name in there for person in await session.scalars(people)}
+    own, others, of_nobody = await run_file_io(_folders_by_person, account_id, thread_id)
+    inside = own or any(person == account_id and how is Whose.LEFTOVER for _name, how, person in named)
+    if row is not None:
+        return Proof.DOUBT if inside else Proof.NOT_THEIRS
+    if not inside and not any(person == account_id for _name, _how, person in named):
+        return Proof.NOT_THEIRS
+    if others or of_nobody or any(person != account_id for _name, _how, person in named):
+        return Proof.DOUBT
+    if any(name in ("runs", "run_events") for name, _how, _person in named):
+        return Proof.THEIRS
+    unnamed = set(await _left(app, sf, thread_id, reservation)) - {name for name, _how, _person in named} - {"files"}
+    return Proof.DOUBT if unnamed & (without_a_name() | _LOOKED_INTO) else Proof.THEIRS
 
-    own, others = await run_file_io(folders)
-    if others or own:
-        return not others
-    for _name, names in names_of_chats(gone):
-        named = names.subquery()
-        if await session.scalar(sa.select(sa.literal(1)).select_from(named).where(named.c[0] == thread_id).limit(1)) is not None:
-            return True
-    return False
+
+def _folders_by_person(account_id: str, thread_id: str) -> tuple[bool, bool, bool]:
+    """Whether the person, somebody else and nobody has a folder of this conversation."""
+    if not _has_folders(thread_id):
+        return False, False, False
+    paths = get_paths()
+    own = {paths.thread_dir(thread_id, user_id=account_id), ChatStoragePaths(paths, user_id=account_id).operational_thread_dir(thread_id, user_id=account_id)}
+    of_nobody = {paths.thread_dir(thread_id)}
+    there = set(_folders(thread_id))
+    return bool(there & own), bool(there - own - of_nobody), bool(there & of_nobody)
 
 
 async def _works(session, thread_id) -> bool:
@@ -522,8 +557,9 @@ async def _files(chat: _Chat) -> None:
 
     def remove():
         paths = get_paths()
-        # The one that names nobody first: a person's own is found again by looking among theirs.
-        paths.delete_thread_dir(chat.thread_id)
+        if not chat.rowless:
+            # The one that names nobody first: a person's own is found again by looking among theirs.
+            paths.delete_thread_dir(chat.thread_id)
         for owner in sorted(chat.owners):
             paths.delete_thread_dir(chat.thread_id, user_id=owner)
             try:
@@ -580,4 +616,6 @@ _OUTSIDE = {
     "history": _history,
     "runs in memory": _runs_in_memory,
 }
+# What ``_left`` finds by other ways than a table of the register.
+_LOOKED_INTO = {"checkpoints", "store", "history", "waiting files", "chat app files"}
 _FOUND_BY = {"streams": "runs", "follow-up work": "subagent_batches"}

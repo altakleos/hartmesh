@@ -3915,8 +3915,10 @@ do not end by themselves:
   OpenViking in `openviking/`, also after you changed to another memory service.
   Once no Gateway uses OpenViking any more, you can remove that folder.
 - *the memory service can't delete*: remove the person's memory there yourself.
-- *nobody is recorded to have begun*: a conversation from before accounts has files
-  in this person's folder. Decide whose it is.
+- *nothing proves that it was theirs alone*: no record says who owns a conversation,
+  for example one from before accounts. This person has replies, messages or files
+  in it, and so has somebody else, or something in it names nobody. All of it stays.
+  Decide whose it is.
 
 The release transaction records `released_at`, releases the address and marks
 the exact User Space deleted. It deletes the person's private synths with their

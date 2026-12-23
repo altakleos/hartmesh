@@ -28,7 +28,10 @@ from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.access import AccountActRow, AccountWorkRow
 from deerflow.persistence.user.model import UserRow
+from deerflow.runtime import ThreadOperationKind
 
+# Rows of ``runs`` that only kept others out for a moment.
+_RESERVATIONS = [kind.value for kind in ThreadOperationKind if kind is not ThreadOperationKind.run]
 _ENTRIES = {table.name: table for table in TABLES}
 
 
@@ -48,7 +51,7 @@ def still_shared(*who) -> sa.Select:
     Before ``conversation_people.ends``, whoever deleted one was left in it. Such a
     one holds none any more, and nobody keeps it.
     """
-    return _in_it(AgentConversationParticipantRow.thread_id.in_(_ids(RunRow.thread_id, RunRow.operation_kind == "run")), *who)
+    return _in_it(AgentConversationParticipantRow.thread_id.in_(_ids(RunRow.thread_id, RunRow.operation_kind.not_in(_RESERVATIONS))), *who)
 
 
 def _ended(thread, *others) -> tuple[sa.ColumnElement[bool], ...]:
@@ -126,14 +129,40 @@ def allowed(whose: Whose, gone: Gone) -> sa.Select:
 
 
 def _only_theirs(thread_id: str, gone: Gone) -> Iterator[sa.ColumnElement[bool]]:
-    """That a conversation without a row of its own has no trace of anybody else. A row that names nobody is no trace."""
+    """That a conversation without a row of its own has no trace of anybody else, nor a row that names nobody. ``chats.whose`` decided it before with more than the database."""
     for row in (ThreadMetaRow, AgentConversationRow):
         yield ~_ids(row.thread_id, row.thread_id == thread_id).exists()
     yield ~_in_it(AgentConversationParticipantRow.user_id != gone.account_id, AgentConversationParticipantRow.thread_id == thread_id).exists()
     for table, columns in _that_name_chats():
         for person in (column for column, whose in table.found.items() if whose in (Whose.PERSON, Whose.LEFTOVER)):
-            named = sa.or_(*(sa.column(column) == thread_id for column in columns))
-            yield ~sa.select(sa.literal(1)).select_from(sa.table(table.name)).where(named, sa.column(person) != gone.account_id).exists()
+            yield ~sa.select(sa.literal(1)).select_from(sa.table(table.name)).where(*_of_chat(table, columns, thread_id), sa.column(person).is_distinct_from(gone.account_id)).exists()
+
+
+def _of_chat(table: Table, columns: list[str], thread_id: str) -> tuple[sa.ColumnElement[bool], ...]:
+    """The rows of *table* that name this conversation. A reservation is none: it only kept others out."""
+    named = sa.or_(*(sa.column(column) == thread_id for column in columns))
+    return (named, sa.column("operation_kind").not_in(_RESERVATIONS)) if table.name == "runs" else (named,)
+
+
+def who_is_named(thread_id: str) -> Iterator[tuple[str, Whose, sa.Select]]:
+    """Everybody the rows of a conversation name, NULL among them: the table, how it names people, and the question."""
+    for table, columns in _that_name_chats():
+        for person, whose in table.found.items():
+            if whose in (Whose.PERSON, Whose.LEFTOVER):
+                yield table.name, whose, sa.select(sa.column(person)).select_from(sa.table(table.name)).where(*_of_chat(table, columns, thread_id)).distinct()
+
+
+def without_a_name() -> set[str]:
+    """The tables with contents of conversations that say of nobody whose they are."""
+    return {table.name for table in TABLES if Whose.CHAT in table.found.values() and not {Whose.PERSON, Whose.LEFTOVER} & set(table.found.values()) and set(table.people.split()) - {"thread_id"}}
+
+
+def in_chats_of_nobody(account_id: str) -> Iterator[tuple[str, sa.Select]]:
+    """Conversations whose own row gives no owner and that hold a row of this person's."""
+    nobodys = _ids(ThreadMetaRow.thread_id, ThreadMetaRow.user_id.is_(None), ThreadMetaRow.thread_id.not_in(_ids(AgentConversationRow.thread_id)))
+    for table in TABLES:
+        for person in (column for column, whose in table.found.items() if whose is Whose.LEFTOVER):
+            yield table.name, sa.select(sa.column("thread_id")).select_from(sa.table(table.name)).where(sa.column(person) == account_id, sa.column("thread_id").in_(nobodys)).distinct()
 
 
 def _that_name_chats() -> list[tuple[Table, list[str]]]:
