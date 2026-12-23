@@ -154,6 +154,7 @@ async function serve(
         },
         branding: provider ? { provider: { display_name: provider } } : {},
         ui: { technical_screens: answer.shown },
+        people: true,
       },
     });
   });
