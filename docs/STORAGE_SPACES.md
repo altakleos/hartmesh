@@ -977,7 +977,7 @@ by whether a synth is private or shared, never by who it is shared with now:
 
 | Synths of the person | `disable` | `enable` | `release-seat` |
 | --- | --- | --- | --- |
-| Shared, finished | No owner; they keep working for the people they are shared with | The person owns again those still without an owner | No owner, for good |
+| Shared, finished | No owner; they keep working for the people they are shared with | The person owns again those still without an owner | No owner until an administrator chooses one |
 | Private | Stay theirs, usable by nobody and on no list | Usable again | Deleted with their Spaces, memory and library records |
 | Still being created | Left to the 24-hour removal | Unchanged | Deleted |
 | Shared with the person | Access kept | Access kept | Access removed |

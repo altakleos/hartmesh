@@ -995,8 +995,9 @@ It writes a one-time password to `.deer-flow/admin_initial_credentials.txt`
 page. It also ends an open link. The person sees the reset in
 **Settings → Account**, like a link you made.
 
-- Without `--email` it takes an administrator who is not deleted: one with a
-  password before one of the company sign-in, and one whose account is on first.
+- Without `--email` it takes an administrator who is not deleted: first one whose
+  account is on; among those a password account before one of the company sign-in,
+  and among the latter one that has a password as well; then the oldest.
 - With `--email` it takes that account. It refuses one of the company sign-in as
   long as that sign-in works here and another administrator can sign in with a
   password, whom it names. Otherwise the account gets a password beside the
@@ -1004,8 +1005,9 @@ page. It also ends an open link. The person sees the reset in
   provider is broken.
 - On a sign-on-only installation it refuses, since a password opens nothing there.
 
-For somebody who only forgot a password, prefer `new-link`: no password
-passes through your hands.
+Access tokens go on working after a reset. If a stranger may have got in, use
+`new-link`, which ends them too. Prefer it also for somebody who only forgot a
+password: no password passes through your hands.
 
 #### Whether the work has really stopped
 
@@ -1014,8 +1016,8 @@ rest of the document says. Two fields tell about work that had already begun:
 
 - `work` is `null` when nothing is left. Otherwise `state` is `stopping`, or
   `unconfirmed` after two minutes. A running Gateway goes on by itself, also after
-  a restart. Run the command again only where `can_retry` is true; where it
-  is false, waiting is all there is to do.
+  a restart. Running the command again is always safe and shows how things stand;
+  it can help the work to end only where `can_retry` is true.
 - `execution_stop_confirmed` is about the parts of large jobs
   (`subagent_batches`). `false`, with exit **2**, means that a worker which had
   started a part has not been seen to stop and may still be running it. The part is
@@ -1029,14 +1031,17 @@ rest of the document says. Two fields tell about work that had already begun:
 
 <!-- Not in the code yet: the `removing` field, the server removing what is left, and the refusals of the page. Check against both before it is published. -->
 
-Nothing was changed when `release-seat` answers with one of these, exit **1**:
+With exit **1** `release-seat` changed nothing, whatever the `error` says. (If the
+connection to the database broke, look at `released_at` in `accounts list`.) The
+two you can meet in ordinary use:
 
 | `error` | What to do |
 | --- | --- |
 | `not_disabled` | The account is on. Run `disable` first. |
 | `last_administrator` | Nobody who can administer the installation would be left. Turn another administrator on, or pass `--allow-no-administrator`. |
 
-Otherwise the account is deleted, for good. The seat and the address are free, and
+With exit **0** and with exit **2** (`cleanup_pending: true`) the account is
+deleted, for good; 2 only says that running work was not yet seen to end. The seat and the address are free, and
 the Gateway removes what is left within minutes, also after a restart. An
 account that is not finished has `removing` in `accounts list`: `since`, `left`
 with how much of what the last look found, and `because` with the reasons why
@@ -1055,9 +1060,12 @@ An account whose seat an earlier release released still has its chats and
 history. The upgrade does not touch them. Run `release-seat --id` for it once more to
 remove them, after you have made sure that nobody needs them.
 
-Out of reach are backups and snapshots, which you delete by your own rules, an
-external memory service, copies made with `ai export`, and the data that added
-extensions keep.
+These stay by design: the name and address of a company account, for the list of
+deleted ones, and a shared synth with its files, memory and tasks. Out of reach are
+backups and snapshots, which you delete by your own rules, an external memory
+service, copies made with `ai export`, files people sent through WeChat (`wechat/`
+in the Gateway's home, where nothing says who sent them), and the data that
+added extensions keep.
 
 ## Mount points
 
@@ -3332,7 +3340,7 @@ backend working directory; it does not synchronize or install packages.
 | `accounts list` | Account identities, disablement and release facts. |
 | `accounts disable --email ADDRESS` | Turn off access while retaining the seat and files. The person's shared synths lose their owner at once; their private synths wait for them (§ "Seats, and the account of a person who has left"). |
 | `accounts enable --email ADDRESS` | Turn access on again; the person owns again each shared synth still without an owner because their account was off. |
-| `accounts release-seat --email ADDRESS` | Delete an account that is turned off, for good: its private synths, chats, files and history. Its shared synths stay without an owner for good (§ "What stands in the way of a deletion"). |
+| `accounts release-seat --email ADDRESS` | Delete an account that is turned off, for good: its private synths, chats, files and history. Its shared synths stay without an owner until an administrator chooses one (§ "What stands in the way of a deletion"). |
 | `accounts release-seat --id ACCOUNT_UUID` | The same by the stable ID; also begins again with what is left of an account released earlier. |
 | `accounts new-link --email ADDRESS` | End the password, sessions and access tokens of a password account and print a link to choose a new password (§ "`new-link`"). |
 
@@ -3349,7 +3357,7 @@ retry the same account ID. The documents count what each command did to synths:
 | `release-seat` | `connections.deleted` | The person's service connections removed. The command also removes their pending sign-ins. Company connections they created retain their access. |
 | `release-seat` | `connections.cancelled` | Services that confirmed cancellation after the account change committed. Unreadable credentials, withdrawn services and services without a cancellation endpoint can still be removed locally. |
 | `release-seat` | `synths.deleted` | The person's private synths, and their shared synths still being set up, deleted with their files and memory. |
-| `release-seat` | `synths.ownerless_final` | Shared synths that stay without an owner for good. |
+| `release-seat` | `synths.ownerless_final` | Shared synths that stay without an owner until an administrator chooses one. |
 | `release-seat` | `synths.sharing_removed` | The synths of others the person no longer has access to. |
 | `release-seat` | `conversations.to_delete` | Conversations in which the person was the last one remaining, which the Gateway deletes with their files within a minute. A repeat counts those not yet deleted. |
 
@@ -3973,7 +3981,7 @@ The release transaction records `released_at`, releases the address and marks
 the exact User Space deleted. It deletes the person's private synths with their
 files and memory, and a shared synth of theirs that is still being set up, and
 its document counts them under `synths.deleted`. The person's other shared
-synths are not deleted: they stay without an owner for good, until an
+synths are not deleted: they stay without an owner until an
 administrator assigns one. The person's place on colleagues' synths is removed.
 Every conversation in which the person was the last one remaining is deleted
 with its files within a minute, once the Gateway runs, and the document counts

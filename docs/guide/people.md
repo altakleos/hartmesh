@@ -16,7 +16,7 @@ Deleting an account is the only thing that frees its seat.
 | When | The person is away, or you are not sure | The person has left and nobody needs their files |
 
 You can't turn off or delete your own account, nor that of the last
-administrator who can sign in. Make somebody else an administrator first.
+administrator who can sign in.
 
 ## Add a person
 
@@ -50,17 +50,17 @@ for. If it is lost or reached somebody else, make another.
 - the person is signed out everywhere, and their access tokens end for good;
 - schedules, chat apps and connections go on.
 
-For another administrator's account you are asked for your own password. You
-can't make a link for yourself, nor for an account that is turned off: turn it on
-first.
+For another administrator's account you are asked for your own password, if you
+have one. You can't make a link for yourself, nor for an account that is turned
+off: turn it on first.
 
 ### What the person sees
 
 - Someone signed out by a new link reads on the sign-in page that a new link was
   made and that they need it.
-- After a password was chosen with a link, the person is told once: when, and
-  who made the link. Somebody who did not do this themselves should tell an
-  administrator and ask for another link.
+- After a password was chosen with a new link, the person is told once: when, and
+  who made the link. The first link of an account is not news. Somebody who
+  did not do this themselves should tell an administrator and ask for another link.
 - **Settings → Account → What administrators can do** lists the links of the last
   90 days, also those made by whoever runs the server.
 
@@ -110,8 +110,9 @@ once which things work again.
 | Private synths, chats and files | Work that was ended. Start it again |
 | Shared synths that nobody else was given | Shared synths that have a new owner. The person can still use them |
 
-The person signs in again: open sessions do not come back. Somebody who had not
-chosen a password yet needs a new link. A limit that whoever runs the server set
+The person signs in again: open sessions do not come back. Somebody who still had
+a link to choose a password needs a new one; a one-time password from whoever runs
+the server goes on working. A limit that whoever runs the server set
 on the person's role stays.
 
 ## Delete an account
@@ -137,13 +138,14 @@ server sees that it is not finished.
 | Deleted | Stays |
 | --- | --- |
 | The person's chats and files | Conversations somebody else is still in, with the person's messages |
-| Private synths with their files and memory | Shared synths, without an owner until you choose one, and their tasks |
+| Private synths with their files and memory | Shared synths with their files, memory and tasks, without an owner until you choose one |
 | What was remembered about the person | Files the person shared with everyone |
 | Schedules, access tokens, chat apps and bots | The company's connections, also those the person made |
 | The person's own connections. Each service that allows it is asked to end the access | The record of what administrators did |
+| The name and address of an account with a password | The name and address of a company account, for the list of deleted ones |
 
 A few places are outside its reach: backups, which keep the state of their day;
-other services that got something from HartMesh, such as a mailbox or an external
+files people sent through WeChat, because nothing there says who sent them; other services that got something from HartMesh, such as a mailbox or an external
 memory service; the bot itself in the person's Telegram account; and data that an
 added extension keeps for itself.
 
