@@ -2391,6 +2391,8 @@ export interface Translations {
       people: string;
       /** Where the section lists the people, too. */
       peopleList: string;
+      /** The page inside it, as the button that opens it. */
+      peopleMessage: string;
     };
     navigation: {
       sectionsLabel: string;

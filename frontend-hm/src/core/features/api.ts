@@ -164,8 +164,14 @@ export interface FeaturesResponse {
   ai_models_attention?: unknown;
   /** Administrators only: Settings lists the people and their accounts. */
   people?: unknown;
+  /** Whoever was turned on again has not read yet what works again. */
+  returned_work?: unknown;
   /** Whoever signs in with a password, while links for that can be made. */
   password_links?: unknown;
+}
+
+export function selectReturnedWork(features: FeaturesResponse): boolean {
+  return features.returned_work === true;
 }
 
 /** Without this answer Settings keeps the form that only adds a person. */

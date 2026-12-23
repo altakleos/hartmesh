@@ -47,6 +47,20 @@ export interface Account {
   delete_loses: "nothing" | "everything" | null;
 }
 
+/** Somebody deleted, whose company account stays shut out until let in again. */
+export interface Deleted {
+  /** Of the account that is gone. Whoever is let in gets a new one. */
+  id: string;
+  name: string | null;
+  email: string;
+  deleted_at: string | null;
+  may: "let_in"[];
+  why_not: { let_in?: "no_seat" | "address_taken" };
+}
+
+/** What can be done to somebody, whether their account is there or gone. */
+export type Act = AccountAct | "let_in";
+
 /** Seats and people come from one read, so that they agree. */
 export interface Accounts {
   seats: {
@@ -57,7 +71,7 @@ export interface Accounts {
   /** How new people get an account. */
   begin: { password: boolean; company: { name: string | null } | null };
   people: Account[];
-  deleted: unknown[];
+  deleted: Deleted[];
   act: {
     act_id: string;
     act: string | null;
@@ -71,6 +85,9 @@ const REFUSALS = [
   "last_administrator",
   "cannot_sign_in",
   "not_off",
+  "has_data",
+  "no_seat",
+  "address_taken",
   "act_id_used",
   "not_found",
   "not_allowed",
@@ -114,6 +131,17 @@ function readable(row: Account | null | undefined): Account | null {
   };
 }
 
+function readableDeleted(row: Deleted | null | undefined): Deleted | null {
+  if (typeof row?.id !== "string" || typeof row.email !== "string") return null;
+  const dated = !Number.isNaN(Date.parse(row.deleted_at ?? ""));
+  return {
+    ...row,
+    deleted_at: dated ? row.deleted_at : null,
+    may: row.may ?? [],
+    why_not: row.why_not ?? {},
+  };
+}
+
 async function call(path: string, init?: RequestInit): Promise<unknown> {
   const signal = AbortSignal.any([
     AbortSignal.timeout(20_000),
@@ -147,16 +175,27 @@ export async function readAccounts(actId?: string, signal?: AbortSignal) {
   return {
     ...body,
     people: body.people.map(readable).filter((person) => person !== null),
+    deleted: (body.deleted ?? [])
+      .map(readableDeleted)
+      .filter((row) => row !== null),
   };
 }
 
 export type Outcome =
-  | { kind: "done"; person?: Account; accounts?: Accounts }
+  /** Null stands for an account that is gone. */
+  | { kind: "done"; person?: Account | null; accounts?: Accounts }
   | { kind: "refused"; code: AccountRefusal }
   /** The list says that it was not done. */
   | { kind: "unsaved" }
   /** Neither the act nor the list was answered, so nobody can say. */
   | { kind: "unread" };
+
+const PATHS: Record<Act, string> = {
+  turn_off: "turn-off",
+  turn_on: "turn-on",
+  delete: "delete",
+  let_in: "let-in",
+};
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -166,38 +205,42 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * the first.
  */
 export async function carryOut(
-  id: string,
-  act: Exclude<AccountAct, "delete">,
+  { id, email }: Pick<Account, "id" | "email">,
+  act: Act,
   actId: string,
 ): Promise<Outcome> {
   const look = (signal?: AbortSignal) =>
     readAccounts(actId, signal).catch(() => null);
   // An act that was done can have been undone since. Only the state that was
   // asked for is a success; otherwise the next press is a new act.
-  const ended = (person?: Account | null, accounts?: Accounts): Outcome =>
-    person?.state === (act === "turn_off" ? "off" : "on")
-      ? { kind: "done", ...(accounts ? { accounts } : { person }) }
-      : { kind: "refused", code: "act_id_used" };
-  const doneIn = (accounts: Accounts | null) =>
-    accounts?.act?.done
-      ? ended(
-          accounts.people.find((person) => person.id === id),
-          accounts,
-        )
-      : null;
+  const ended = (asked: boolean, now: Omit<Outcome, "kind">): Outcome =>
+    asked ? { kind: "done", ...now } : { kind: "refused", code: "act_id_used" };
+  const wanted = act === "delete" ? null : act === "turn_off" ? "off" : "on";
+  const doneIn = (accounts: Accounts | null) => {
+    if (!accounts?.act?.done) return null;
+    const person = accounts.people.find((row) => row.id === id);
+    return ended(
+      act === "let_in"
+        ? // Deleted once more since then, they stand there with another id.
+          !accounts.deleted.some((row) => row.id === id || row.email === email)
+        : (person?.state ?? null) === wanted,
+      { accounts },
+    );
+  };
   let open = true;
-  const sent = call(
-    `/${encodeURIComponent(id)}/${act === "turn_off" ? "turn-off" : "turn-on"}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ act_id: actId }),
-    },
-  )
+  const sent = call(`/${encodeURIComponent(id)}/${PATHS[act]}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ act_id: actId }),
+  })
     .then(
       (body): Outcome | null => {
-        const person = readable((body as { person?: Account } | null)?.person);
-        return person && ended(person);
+        const answer = (body as { person?: Account | null } | null)?.person;
+        const person = readable(answer);
+        // An answer that names nobody has to say so.
+        return person || (act === "delete" && answer === null)
+          ? ended((person?.state ?? null) === wanted, { person })
+          : null;
       },
       (error: unknown): Outcome | null =>
         error instanceof AccountRefused
@@ -230,9 +273,11 @@ export async function carryOut(
   return { kind: read ? "unsaved" : "unread" };
 }
 
-export const fullName = (person: Account) => person.name ?? person.email;
+type Named = Pick<Account, "name" | "email">;
 
-export const firstName = (person: Account) =>
+export const fullName = (person: Named) => person.name ?? person.email;
+
+export const firstName = (person: Named) =>
   person.name?.trim().split(/\s+/)[0] ?? person.email;
 
 const PLACES: Record<string, number> = { waiting: 0, on: 1, off: 2 };

@@ -8,7 +8,7 @@ export type SettingsLocation = SettingsSectionId | "list";
 
 const CONNECTIONS_PAGES = ["services", "company", "address"] as const;
 export type ConnectionsPage = (typeof CONNECTIONS_PAGES)[number];
-const PEOPLE_PAGES = ["add"] as const;
+const PEOPLE_PAGES = ["add", "message"] as const;
 /** What each section calls the page inside it in the address. */
 const PAGE_NAMES: Partial<Record<SettingsLocation, string>> = {
   channels: "chat_app",
