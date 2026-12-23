@@ -13,7 +13,7 @@ from support.provider_app_company import company as company
 from support.provider_app_company import database as database
 
 from app.connections.store import ConnectionRefusal
-from deerflow.mcp import service_catalog, service_connections
+from deerflow.mcp import service_connections
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ServiceConnectionRow, ServiceSignInRow
 
 pytestmark = pytest.mark.asyncio
@@ -123,13 +123,11 @@ async def test_the_companys_own_app_comes_first_and_without_it_the_same_connecti
     assert await here.call("ana") is None
 
 
-@pytest.mark.parametrize("closed", ["gate", "app", "not tested", "address", "ID", "secret"])
-async def test_without_the_providers_app_the_service_still_needs_its_setup(company, monkeypatch, closed):
+@pytest.mark.parametrize("closed", ["app", "not tested", "address", "ID", "secret"])
+async def test_without_the_providers_app_the_service_still_needs_its_setup(company, closed):
     pack = {"app": {"shared": None}, "not tested": {"shared": {**SHARED, "verified": None}}, "address": {"address": None}}.get(closed, {})
     missing = {"ID": "HARTMESH_SIGN_IN_SERVICE_ID", "secret": "HARTMESH_SIGN_IN_SERVICE_SECRET"}.get(closed)
     here = company(settings={name: value for name, value in SETTINGS.items() if name != missing}, **pack)
-    if closed == "gate":
-        monkeypatch.setattr(service_catalog, "PROVIDER_APPS_READY", False)
     assert (here.view("dora")["status"], here.view("dora")["setup"]["state"]) == ("being-set-up", "needed")
     assert here.service.suggestible_entries("ana") == ()
     with pytest.raises(ConnectionRefusal) as refused:

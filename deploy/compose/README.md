@@ -105,7 +105,7 @@ get explicit `environment:` entries and never see a provider key.
 | `HARTMESH_MODELS_FILE` | The path of the operator's own model file, read by `gateway/render_config.py` at every Gateway start. Version 2 overlays the shared list. An unversioned file replaces it. With neither file the bundle supplies the models. See Operator-managed models. |
 | `HARTMESH_PROVIDER_KEYS_SECRET` | The wrapping key for provider keys an administrator sets in the product and for the tokens of Telegram bots people connect, at least 32 characters (`openssl rand -base64 32`). Absent -- which is what every existing tenant `.env` is -- nothing changes and the product refuses to store a key, saying why, and no Telegram bot can be added or polled (§ "Telegram bots"). Best supplied from the environment of the `docker compose` command rather than this file, which shares a disk with the database it protects (§ "Provider keys in the product"). |
 | `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS` | Only while rotating that key: the old value, so keys wrapped under it are read and rewrapped under the new one at the next start (§ "Provider keys in the product"). |
-| `HARTMESH_SIGN_IN_SERVICE_ID`, `HARTMESH_SIGN_IN_SERVICE_SECRET` | How this installation identifies itself to the provider's sign-in service: each one line of printable ASCII without spaces, the ID without a colon. Read and reported only: this release offers no app of the provider yet (§ "The provider's apps"). Absent, nothing changes. |
+| `HARTMESH_SIGN_IN_SERVICE_ID`, `HARTMESH_SIGN_IN_SERVICE_SECRET` | How this installation identifies itself to the provider's sign-in service: each one line of printable ASCII without spaces, the ID without a colon. With both, people can sign in with the apps of the provider that the pack offers (§ "The provider's apps"). Absent, nothing changes. |
 | `HARTMESH_PRIVATE_ENDPOINTS` | Private endpoints that an MCP connection or a custom model made in the product may use although they are not public: exact `host:port` pairs separated by commas, for example `mcp.internal.example:8443,10.0.4.7:9000`. No wildcard, and the port is always written. Absent -- which is what every existing tenant `.env` is -- none. An entry that is not a `host:port` pair is ignored and logged; it allows nothing and never stops a start. Read at Gateway start (§ "MCP connections"). |
 | `HARTMESH_BATCHES` | `off` (default) or `on`. Enables personal background batches and large jobs in agent conversations. [Limits and pre-disable procedure](#large-jobs-in-conversations). |
 | `HARTMESH_AGENT_CONNECTIONS` | Bundles with this switch accept `on` (default) or `off`. It controls all service connection calls by synths. [Operation and rollback](#agent-connection-grants). |
@@ -4837,7 +4837,8 @@ It reads the rendered configuration, the environment's secrets and every connect
 | `secret` | string | `set`, `absent` or `invalid`. |
 | `services` | object | `on`, `off`, `being_set_up`, `unreadable`, `refused`: counts of catalogue services; `unreadable` and `refused` count those whose `setup` is `unreadable` or `refused` (§ “`services`”). |
 | `connections` | object | `company`, `personal`: counts. |
-| `by_state` | object | `connected`, `needs_reconnect`, `switched_off`, `no_longer_offered`: counts. |
+| `by_state` | object | `connected`, `needs_reconnect`, `switched_off`, `no_longer_offered`: counts. `app_unavailable` and `private_not_allowed` are there when they count something (§ “The provider's apps”). |
+| `sign_in_service` | object | What is set for the provider's apps, and one line for each app (§ “The provider's apps”). Absent where neither the pack nor the settings have anything of it. |
 | `values` | object | `current`, `previous`, `unreadable`: stored tokens, client secrets and typed keys by the secret they open under; all null when `secret` is not `set`. |
 | `attention` | array of objects | Every connection that is not connected; at most 200, oldest change first. |
 | `attention[].connection` | string | The connection's id. |
@@ -4845,7 +4846,7 @@ It reads the rendered configuration, the environment's secrets and every connect
 | `attention[].scope` | string | `company` or `personal`. |
 | `attention[].owner` | string or null | The account id of a personal connection's owner. |
 | `attention[].state` | string | `connected` or `needs-reconnect`, as stored. |
-| `attention[].state_reason` | string or null | Why: `token-refused` (the service refused the access after one renewal and one retry), `renewal-refused`, `key-refused`, `client-replaced` (the service's registration or setup was replaced, so the connection was made under a client that no longer exists here, or the service answered a renewal with `invalid_client`, § “The public host name, the secret and the database”), or `secret-unreadable` (the values do not open under the secret; computed, not stored). |
+| `attention[].state_reason` | string or null | Why: `token-refused` (the service refused the access after one renewal and one retry), `renewal-refused`, `key-refused`, `client-replaced` (the service's registration or setup was replaced, so the connection was made under a client that no longer exists here, or the service answered a renewal with `invalid_client`, § “The public host name, the secret and the database”), or, computed and not stored, `secret-unreadable` (the values do not open under the secret), `app-unavailable` or `private-not-allowed` (§ “The provider's apps”). |
 | `attention[].state_since`, `last_ok_at`, `last_error_at` | string or null | ISO 8601. |
 | `attention[].service_state` | string | `on`, `off` or `no-longer-offered`. |
 
@@ -4874,7 +4875,7 @@ Every service of the installation's pack, and every service no longer in it that
 | `services[].client` | string | `registered` (automatic) or `provided` (made by hand). |
 | `services[].enabled` | boolean | The switch. |
 | `services[].enabled_by`, `enabled_at` | string or null | Who switched it last (an account id, or `host:operator` for `cn`) and when. |
-| `services[].setup` | string | The service view's `setup.state`, or null for a service without sign-in: `ready` (a client made by hand is saved for the current return address), `needed` (none is), `registers` (automatic, not yet made), `registered` (automatic, made; a refused one is made again by the next sign-in), `address-changed` (made by hand, and its stored `redirect_uri` is not the current return address), `unreadable` (made by hand, and its secret does not open under the provider-keys secret), `refused` (made by hand, and the service answered `invalid_client` to it: make it again, § “The public host name, the secret and the database”). |
+| `services[].setup` | string | The service view's `setup.state`, or null for a service without sign-in: `ready` (a client made by hand is saved for the current return address, or people sign in with the provider's app), `needed` (none is), `registers` (automatic, not yet made), `registered` (automatic, made; a refused one is made again by the next sign-in), `address-changed` (made by hand, and its stored `redirect_uri` is not the current return address), `unreadable` (made by hand, and its secret does not open under the provider-keys secret), `refused` (made by hand, and the service answered `invalid_client` to it: make it again, § “The public host name, the secret and the database”). |
 | `services[].set_by`, `set_at` | string or null | Who saved the client and when: an account id, `host:operator`, or `system:registration` for a client registered automatically. |
 | `services[].connections` | object | `company` (0 or 1), `personal`, `needs_reconnect`: counts. |
 | `services[].name_taken_by` | string or null | The company connection added by address whose name blocks `enable` (§ “`enable` and `disable`”). |
@@ -4934,7 +4935,7 @@ Refusals, beside the common ones:
 cn clear-client sample-suite
 ```
 
-It deletes the saved client of a `client_key`. Use it after a service deleted a client or registration and no sign-in or renewal has shown it yet (§ “The public host name, the secret and the database”), or to retire a client made by hand. Afterwards, for a client made by hand, the setup is `needed`: its services are being set up again and nobody can connect them until `set-client` or the administrator's form saves a client. For an automatic registration, the next person who connects makes a new one. Either way, each connection made under a cleared client made by hand needs reconnecting with `client-replaced` when its access next renews; connections of an automatic registration keep renewing with their own client ID.
+It deletes the saved client of a `client_key`. Use it after a service deleted a client or registration and no sign-in or renewal has shown it yet (§ “The public host name, the secret and the database”), or to retire a client made by hand. Afterwards, for a client made by hand, the setup is `needed`: its services are being set up again and nobody can connect them until `set-client` or the administrator's form saves a client. Where the provider's app is offered, people sign in with that instead. For an automatic registration, the next person who connects makes a new one. Either way, each connection made under a cleared client made by hand needs reconnecting with `client-replaced` when its access next renews; connections of an automatic registration keep renewing with their own client ID.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -4991,10 +4992,11 @@ client keys and key-field names when editing the catalogue.
 
 #### The provider's apps
 
-A provider may have one app of its own at a vendor and a sign-in service for
-it. This release reads and checks what belongs to that. It does not offer the
-app yet, and nobody but the operator sees anything of it. Earlier releases
-report these additions to the pack as unknown fields and ignore them.
+A provider may have one app of its own at a vendor, and a sign-in service that
+keeps the app's secret. A company then sets nothing up: an administrator
+switches the service on, and people sign in. Four things must be there. While
+one is missing, everybody but the operator sees what they saw before, and the
+company can still make a client by hand.
 
 - `sign_in_service` in `pack.json`: `{"address": "https://sign-in.example.test"}`,
   an HTTPS address with a lower-case host name and no path.
@@ -5003,24 +5005,61 @@ report these additions to the pack as unknown fields and ignore them.
   `work_account_claim` (present in a work account's `id_token` only; every
   service of the client must then ask for `openid`). One bad value is one
   problem line, and only the provider's app is left out.
-- `shared` on Slack's entry in `channels/channels.json`, for a Slack app of the
-  provider's own: `{"verified": "2026-12-01"}`, or `{"verified": null}` until tested. The
-  permissions it asks for are `settings.oauth_config.scopes.bot` of
-  `channels/slack.json`. This release does not offer it; a company's own Slack
-  app works as before.
-- `HARTMESH_SIGN_IN_SERVICE_ID` and `HARTMESH_SIGN_IN_SERVICE_SECRET`.
+- `HARTMESH_SIGN_IN_SERVICE_ID` and `HARTMESH_SIGN_IN_SERVICE_SECRET`, which the
+  sign-in service gave this installation for its return address.
+- The test day in `verified`. Without one the app is offered in verification
+  mode only. Test it as in § “A pack that changes the list”.
+
+The pack may also hold a Slack app of the provider's own: `shared` on Slack's
+entry in `channels/channels.json`, `{"verified": "2026-12-01"}`, or
+`{"verified": null}` until tested. The permissions it asks for are
+`settings.oauth_config.scopes.bot` of `channels/slack.json`. This release does
+not offer it; a company's own Slack app works as before.
+
+Earlier releases report the additions to the pack as unknown fields and ignore
+them.
 
 Where any of these is there, the start log, and `sign_in_service.lines` in
 `cn status` and `cn pack`, say which are set, `missing` or `unreadable`:
 
 ```
 sign-in service: address https://sign-in.example.test, ID set, secret missing
-sample-suite: the pack has the provider's app (tested 2026-12-01); this release does not offer it
+sample-works: the provider's app (tested 2026-12-01) is not offered: secret missing
 chat app slack: the pack has the provider's app (tested 2026-12-01); this release does not offer it; not ready: secret missing
 ```
 
-The ID and the secret themselves are never printed. The renderer's summary
-adds `sign-in service ID set, secret missing` when one of them is set.
+An app that is offered has a line such as `sample-works: the provider's app is
+offered (tested 2026-12-01); new sign-ins use it`, and with the word the sign-in
+service last gave. The ID and the secret themselves are never printed. The
+renderer's summary adds `sign-in service ID set, secret missing` when one of
+them is set.
+
+**A company with an app of its own** keeps it until an administrator presses
+**Switch** in **Change setup**. Nobody is disconnected: each connection goes on
+with the app it was made with, until its person signs in again. **Remove the old
+app** ends the connections that still use it within about an hour. After
+`cn clear-client` they go on until their access next has to be renewed, which
+can take longer: if the old app's secret has leaked, withdraw it at the vendor
+too. **Use your own app instead** goes the other way, as does
+`cn set-client`.
+
+**The word of the sign-in service.** The Gateway asks for it at the start, every
+five minutes and before a sign-in. Without an answer the last word holds for the
+connections there are, and nobody can sign in anew.
+
+| Word | What it means here |
+| --- | --- |
+| `open` | People sign in. |
+| `stopped` | Nobody signs in anew. Connections go on and renew. |
+| `ended` | No connection of this app is used. All are kept, and work again without a sign-in once the word is `open`. An app the service does not name counts as ended. |
+
+**Private accounts.** With `work_account_claim`, only accounts whose `id_token`
+has the claim can connect. An administrator allows others under **Details**.
+
+**Changing the pack.** A new `address` needs a new sign-in from everybody who is
+connected with the provider's app: nothing made at the old address is sent to the
+new one. An app, its day or a setting that goes missing keeps the connections and
+leaves them unused until it is back.
 
 #### What a service leaves out and blocks
 
@@ -5185,7 +5224,7 @@ installation before setting its verification date. Record authenticated
 service results separately from local fixture results.
 
 1. On the test installation, set `HARTMESH_CONNECTION_VERIFY=on` in `.env` and `hm up -d --wait gateway`. The start line reads `connections: VERIFICATION MODE …`.
-2. `cn enable <service_id>`, which works for an unverified entry only in this mode. If the client is made by hand, follow its setup guide.
+2. `cn enable <service_id>`, which works for an unverified entry only in this mode. If the client is made by hand, follow its setup guide. To test the provider's app instead, leave `verified` in `shared` null and save no client; after step 3 write its day there.
 3. For an entry offered by sign-in, do the following checks on **Settings → Connections**, for each kind of connection the entry offers: a person's with **Connect** under **Add a connection**, the company's with **Connect** on the service's row under **Company connections**. The buttons **Check** and **Disconnect** are in a window: a person's opens from the service's row, the company's from **Details** on it:
    1. sign in to the service through the entry;
    2. press **Check** and read the names of every tool the service lists in the answer of `POST /api/connections/<service_id>/check`, which carries them as `tool_names` in this mode only, for example in the browser's developer tools; keep them for step 6. Then call one of its tools from an ordinary chat;
@@ -5352,6 +5391,9 @@ Start with the lines of § “Reading the start-up lines” and `cn status`, the
 | A service is missing from a person's page | It is switched off, or its client made by hand is missing or not usable (`"setup"` is `needed`, `unreadable`, `refused` or `address-changed`) | Run `cn services` to see the setup state. Follow [Switching on the services](#switching-on-the-services) or [Losing the secret](#losing-the-secret) as appropriate. |
 | A connection shows "Needs reconnecting" | `state_reason` says why: the service refused its access after a renewal and a retry, refused to renew it, a key was refused, the service's client was replaced or refused (`client-replaced`: a new client ID with `set-client`, `clear-client` of a client made by hand, or the service answered `invalid_client`, § “The public host name, the secret and the database”), or its values do not open under the secret (§ “Losing the secret”) | Its owner presses **Reconnect**; for the company's, an administrator. For `secret-unreadable`, only an administrator is offered **Reconnect**; everybody else is told to ask an administrator, because the repair is a start with the right secret (§ “Losing the secret”). For a personal connection whose service is being set up, whatever its reason, a person who is not an administrator is also told to ask an administrator and offered no **Reconnect**: the administrator saves the service's setup again, and the person then presses **Reconnect**. A refusal of one action for lack of permission does not change the state. |
 | "Switched off by an administrator" | The service is off | `cn enable`, if the customer wants it back. |
+| "Not available right now" | The provider's app is `stopped` or `ended`, or the pack or a setting no longer has it | Read `sign_in_service.lines` in `cn status`. Nobody has to sign in again afterwards. |
+| "Private accounts are not allowed" | The account has no `work_account_claim` | The person connects a work account, or an administrator allows private ones under **Details**. |
+| Signing in "does not work right now" | The sign-in service does not answer, or does not accept this installation's ID and secret | Look for `sign-in service` in the Gateway's log. Connections are kept and renew once it answers. |
 | After sign-in the page says the person declined, the service refused, the sign-in took longer than 15 minutes, the service could not be reached, or the service is not set up | The stored sign-in outcome identifies the cause. An administrator also sees the service's own message. | Read the service's message. Not set up: § “Setting a customer up”. Could not be reached: check that the tenant reaches the service by HTTPS. |
 | A connection shows `service-moved` | The service now uses a different host | For a setup made by hand, save credentials for the new host. Reconnect the account or enter a new key. |
 | The service refused the return address before coming back | The client at the service has a different address | Copy the exact address from `cn status` to the client. |

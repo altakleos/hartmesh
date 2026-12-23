@@ -8,7 +8,6 @@ from dataclasses import dataclass, field
 
 from deerflow.config import channel_catalog
 from deerflow.config.channel_catalog import ChannelCatalog
-from deerflow.mcp import service_catalog
 from deerflow.mcp.service_catalog import ServiceCatalog, SharedApp
 
 ID_ENV = "HARTMESH_SIGN_IN_SERVICE_ID"
@@ -42,9 +41,7 @@ class SignInServiceSettings:
 def _app(key: str, app: SharedApp, catalogue: ServiceCatalog, faults: str, word: tuple[str, str] | None, in_use: str | None):
     tested = f"tested {app.verified}" if app.verified else "not tested yet"
     offered = False
-    if not service_catalog.PROVIDER_APPS_READY:
-        line = f"{key}: the pack has the provider's app ({tested}); this release does not offer it"
-    elif faults:
+    if faults:
         line = f"{key}: the provider's app ({tested}) is not offered: {faults}"
     elif not app.verified and not catalogue.verification:
         line = f"{key}: the provider's app is not offered until tested"

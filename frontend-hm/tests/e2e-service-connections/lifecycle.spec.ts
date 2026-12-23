@@ -15,6 +15,8 @@ const sampleJourneys = [
   ["sample-crm", "company"],
   ["sample-crm", "personal"],
   ["sample-desk", "personal"],
+  ["sample-docs", "company"],
+  ["sample-docs", "personal"],
   ["sample-mail", "company"],
   ["sample-mail", "personal"],
   ["sample-notes", "company"],

@@ -7,10 +7,10 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from support.provider_app import ADDRESS, SERVICE_ID, SERVICE_SECRET, SETTINGS, SHARED, build, write_pack
+from support.service_examples import EXAMPLE_PACK
 
 from app.connections import pack_report
 from app.connections.sign_in_service import SignInServiceSettings, sign_in_service_report
-from deerflow.mcp import service_catalog
 from deerflow.mcp.service_catalog import load_service_pack
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
 
@@ -156,15 +156,6 @@ def test_the_settings_are_read_from_the_installation_and_never_shown(changes, ex
     assert SERVICE_ID not in repr(settings) and SERVICE_SECRET not in repr(settings)
 
 
-def test_no_app_is_offered_by_this_release(pack):
-    report = _states(load_service_pack(pack, verification=True))
-    assert report["lines"][:2] == [
-        f"sign-in service: address {ADDRESS}, ID set, secret set",
-        "alder: the pack has the provider's app (tested 2026-12-01); this release does not offer it",
-    ]
-    assert not any(app["offered"] for app in report["apps"])
-
-
 @pytest.mark.parametrize(
     ("missing", "verified", "verification", "line"),
     [
@@ -176,12 +167,20 @@ def test_no_app_is_offered_by_this_release(pack):
         ("HARTMESH_SIGN_IN_SERVICE_SECRET", "2026-12-01", True, "the provider's app (tested 2026-12-01) is not offered: secret missing"),
     ],
 )
-def test_the_day_the_address_and_both_settings_decide_once_it_is_open(tmp_path, monkeypatch, missing, verified, verification, line):
-    monkeypatch.setattr(service_catalog, "PROVIDER_APPS_READY", True)
+def test_the_day_the_address_and_both_settings_decide(tmp_path, missing, verified, verification, line):
     pack = write_pack(tmp_path / "pack", shared={**SHARED, "verified": verified}, address=None if missing == "address" else ADDRESS)
     report = _states(load_service_pack(pack, verification=verification), {name: value for name, value in SETTINGS.items() if name != missing})
     assert report["lines"][1] == f"alder: {line}"
     assert {app["offered"] for app in report["apps"]} == {"is offered" in line}
+
+
+@pytest.mark.parametrize(("environ", "verification"), [({}, False), (SETTINGS, True)])
+def test_the_example_pack_has_an_app_and_its_readme_quotes_the_lines(environ, verification):
+    catalogue = load_service_pack(EXAMPLE_PACK, verification=verification)
+    assert list(catalogue.shared_apps()) == ["sample-works"]
+    report = _states(catalogue, environ)
+    assert report["apps"][0]["offered"] is verification
+    assert "```\n" + "\n".join(report["lines"]) + "\n```" in (EXAMPLE_PACK / "README.md").read_text(encoding="utf-8")
 
 
 def test_the_operator_reads_what_is_there_and_no_value(pack, tmp_path, caplog):
@@ -210,12 +209,6 @@ def test_the_offline_report_names_the_address_and_what_changed(pack, tmp_path, c
     pack_report.main([str(pack), "--previous", str(before)])
     lines = capsys.readouterr().out.splitlines()
     assert "sign-in service: address https://moved.example.test" in lines
-    assert "fennel: the provider's app: tested 2026-12-01; this release does not offer it" in lines
+    assert "fennel: the provider's app: tested 2026-12-01" in lines
     assert f"changed: sign-in service address: {ADDRESS} to https://moved.example.test" in lines
     assert "removed: moss: the provider's app" in lines
-
-
-def test_the_offline_report_follows_the_constant(pack, monkeypatch, capsys):
-    monkeypatch.setattr(service_catalog, "PROVIDER_APPS_READY", True)
-    pack_report.main([str(pack)])
-    assert "fennel: the provider's app: tested 2026-12-01" in capsys.readouterr().out.splitlines()

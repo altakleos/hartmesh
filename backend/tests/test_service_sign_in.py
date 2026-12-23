@@ -24,7 +24,7 @@ from deerflow.agent_instances.connections import catalogue_binding
 from deerflow.mcp.personal_network import personal_httpx_client_factory
 from deerflow.mcp.service_catalog import load_service_pack
 from deerflow.mcp.service_host_binding import client_hosts
-from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 
@@ -48,7 +48,7 @@ def install(request, tmp_path, monkeypatch):
         (pack / "connections/connections.json").write_bytes((EXAMPLE_PACK / "connections/connections.json").read_bytes())
         (pack / "connections" / "services" / f"{request.param}.json").write_text(json.dumps(entry), encoding="utf-8")
         engine = sa.create_engine(f"sqlite:///{tmp_path / 'app.db'}", connect_args={"timeout": 30})
-        for row in [UserRow, DisabledIdentityRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow]:
+        for row in [UserRow, DisabledIdentityRow, ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow]:
             row.__table__.create(engine)
         try:
             sessions = sessionmaker(engine)

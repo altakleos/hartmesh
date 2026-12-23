@@ -26,7 +26,6 @@ from deerflow.config.channel_catalog import SHARED, installed, load_channels
 from deerflow.config.extensions_config import ExtensionsConfig, read_raw_extensions_config
 from deerflow.config.model_provider_catalog import load_providers
 from deerflow.config.search_catalog import load_searches
-from deerflow.mcp import service_catalog
 from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog
 from deerflow.mcp.service_connections import app_reason, private_reason
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, hosts_changed
@@ -184,9 +183,8 @@ class ConnectionService:
             clients={row.client_key: row for row in session.scalars(select(ConnectionClientRow))},
             app_states={key: self.store.provider_app_state(session, entries[0]) for key, entries in self._siblings.items()},
             private_accounts=self._private_accounts(session, counted=administrator),
+            provider_used=set(session.scalars(select(ServiceConnectionRow.service_id).where(ServiceConnectionRow.client_origin != "own").distinct())),
         )
-        if service_catalog.PROVIDER_APPS_READY:
-            result.provider_used = set(session.scalars(select(ServiceConnectionRow.service_id).where(ServiceConnectionRow.client_origin != "own").distinct()))
         for key, entries in self._siblings.items():
             own = result.clients.get(key)
             result.in_use[key] = self.store.app_for_sign_in(session, entries[0], own)
@@ -669,7 +667,7 @@ class ConnectionService:
                     row.issued_hosts = hosts
             # Whoever saves the company's own app wants it used, also after a switch to the provider's.
             switched = self.store.app_for_sign_in(session, entries[0], None if created else row) == "provider"
-            if service_catalog.PROVIDER_APPS_READY and (chosen := repo.provider_app(client_key)) and chosen.in_use == "provider":
+            if (chosen := repo.provider_app(client_key)) and chosen.in_use == "provider":
                 repo.choose_app(client_key, "own", actor, now)
             if operator:
                 return {"client_key": client_key, "services": [e.id for e in entries], "client_id": client_id, "verdict": verdict, "connections": affected, **({"in_use": "own"} if switched else {})}

@@ -39,7 +39,7 @@ from app.gateway.routers import connections as router
 from deerflow.agent_instances import connection_tools, connections
 from deerflow.agent_instances.contract import Refusal
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, ConnectionOrigin
-from deerflow.mcp import service_catalog, service_connections
+from deerflow.mcp import service_connections
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow, SynthConnectionGrantRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
@@ -322,13 +322,11 @@ async def test_an_administrator_moves_the_switch_in_the_browser(company, browser
     assert (refused.status_code, refused.json()["reason"]) == (403, "not-administrator")
     assert _shown(here)["allowed"] is True
 
-    # No release offers it yet, so it is as if the address were not there.
-    role.return_value = True
-    monkeypatch.setattr(service_catalog, "PROVIDER_APPS_READY", False)
-    for administrator in (True, False):
-        role.return_value = administrator
-        closed = await asyncio.to_thread(client.put, path, json={"allowed": False})
-        assert (closed.status_code, closed.json()) == (404, {"detail": "Not Found"}), "The same for everybody."
+    # Where the pack has no app any more there is nothing to decide, and the decision is kept.
+    here = company(shared=None)
+    client, _ = browser(here)
+    gone = await asyncio.to_thread(client.put, path, json={"allowed": False})
+    assert (gone.status_code, gone.json()["reason"]) == (409, "app-not-offered")
     assert "app" not in here.view("dora")["setup"]
     with here.sessions() as session:
         assert session.get(ProviderAppRow, "fennel").private_allowed is True

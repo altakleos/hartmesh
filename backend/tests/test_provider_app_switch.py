@@ -29,7 +29,6 @@ from app.connections.store import ConnectionRefusal
 from app.gateway.refusals import refusal_handler
 from app.gateway.routers import connections
 from deerflow.agent_instances.contract import Refusal
-from deerflow.mcp import service_catalog
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, SynthConnectionGrantRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 from deerflow.persistence.user.model import UserRow
@@ -550,17 +549,15 @@ async def test_the_routes_switch_go_back_and_remove(company, browser):
     assert (unknown.status_code, unknown.json()["reason"]) == (404, "service-unknown")
 
 
-async def test_the_routes_are_an_administrators_and_are_not_there_while_the_providers_app_is_closed(company, browser, monkeypatch):
-    here = company(own=True)
-    asked = here.signer.calls()
+async def test_the_routes_are_an_administrators_and_need_the_providers_app(company, browser):
+    here = company(own=True, shared=None)
     refused = await asyncio.to_thread(browser(here, administrator=False).put, CLIENT + "/app", json={"use": "provider"})
     assert (refused.status_code, refused.json()["reason"]) == (403, "not-administrator")
-    monkeypatch.setattr(service_catalog, "PROVIDER_APPS_READY", False)
-    closed = await asyncio.to_thread(browser(here).put, CLIENT + "/app", json={"use": "own"})
-    assert (closed.status_code, closed.json()) == (404, {"detail": "Not Found"})
-    assert here.signer.calls() == asked and _choice(here) is None
-    closed = await asyncio.to_thread(browser(here).delete, CLIENT + "?kept=true")
-    assert (closed.status_code, closed.json()) == (404, {"detail": "Not Found"}) and _own_app(here) is not None
+    absent = await asyncio.to_thread(browser(here).put, CLIENT + "/app", json={"use": "provider"})
+    assert (absent.status_code, absent.json()["reason"]) == (409, "app-not-offered")
+    assert here.signer.calls() == [] and _choice(here) is None
+    kept = await asyncio.to_thread(browser(here).delete, CLIENT + "?kept=true")
+    assert (kept.status_code, kept.json()["reason"]) == (409, "app-in-use") and _own_app(here) is not None
     assert (await asyncio.to_thread(browser(here).delete, CLIENT)).status_code == 204 and _own_app(here) is None
 
 

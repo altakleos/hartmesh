@@ -33,7 +33,7 @@ def test_each_browser_project_has_its_own_time_limit():
     # took 16 minutes to install the browser's system packages. A slow runner must not cut a
     # suite off before its last tests.
     assert limits == dict.fromkeys(["chromium-phone-1", "chromium-phone-2", "webkit-phone-1", "webkit-phone-2", "webkit-phone-3", "webkit-phone-4", "webkit-desktop-1", "webkit-desktop-2"], 40)
-    assert _browser_job("e2e-tests.yml", "e2e-tests")["timeout-minutes"] == 40
+    assert _browser_job("e2e-tests.yml", "e2e-tests")["timeout-minutes"] == 50
 
 
 def test_the_parts_of_each_browser_project_cover_it_once_and_report_apart():
@@ -141,6 +141,8 @@ def test_connection_gateway_changes_run_the_settings_browser_journey():
         assert {
             "backend/app/connections/**",
             "backend/tests/support/service_*.py",
+            "backend/tests/support/provider_app*.py",
+            "backend/tests/support/sign_in_service_stub.py",
             "backend/tests/support/mcp_endpoint_stubs.py",
             "backend/packages/harness/deerflow/tools/builtins/suggest_connection_tool.py",
         } <= set(trigger_paths(workflow, event))

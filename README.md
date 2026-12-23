@@ -2272,6 +2272,13 @@ switch it on. **Details** on its row opens **Check** and **Disconnect**.
 During company setup, the title and the Cancel and Save buttons stay in view as
 the guide and fields scroll; with a very long title, they scroll too.
 
+Where your provider has an app of its own at a vendor, nobody sets one up: an
+administrator switches the service on, and people sign in with the vendor.
+**Details** then holds the choice of an app of your own and, where the provider
+tells them apart, whether private accounts may connect. A company that has its
+own app keeps it until an administrator presses **Switch**. Everyone stays
+connected and signs in again when it suits them.
+
 In an ordinary chat, HartMesh can suggest connecting a service that would help
 with your request. **Connect** opens personal sign-in and returns you to the
 conversation. Ask again to use the connection. **Not now** dismisses that offer.
@@ -2448,6 +2455,7 @@ The report identifies incompatible model options before an administrator adds cr
 The same command lists [web search descriptions](deploy/compose/README.md#search-catalogue) and flags invalid files.
 
 Install the [connection catalogue](deploy/compose/README.md#connections-by-sign-in) in `operator/product/connections/` together with the matching release. Restore both together on rollback.
+A pack can also offer [the provider's own app at a vendor](deploy/compose/README.md#the-providers-apps); `cn pack` says what an installation still needs for it.
 
 The [search catalogue](deploy/compose/README.md#search-catalogue) describes the nine search integrations shipped in the Compose bundle. Reading a description runs no search and sends no key.
 

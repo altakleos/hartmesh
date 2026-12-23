@@ -407,6 +407,25 @@ describe("switching to the provider's app", () => {
     expect(readRow(list, "Sample Mail").links[0]![0]).toBe("Change setup");
   });
 
+  it("shows the wait of a second try while the list still says stopped", async () => {
+    const { list, form, button } = await start();
+    mock.chooseApp.mockImplementationOnce(async () => {
+      holds(pair({ in_use: "own", own_connections: 8, state: "stopped" }));
+      throw new InstanceApiError(409, "", "sign-in-stopped");
+    });
+    fireEvent.click(button);
+    await within(form).findByRole("alert");
+    let done!: (value: unknown) => void;
+    mock.chooseApp.mockReturnValue(new Promise((resolve) => (done = resolve)));
+    fireEvent.click(button);
+    await waitFor(() => expect(button.textContent).toBe("Switching…"));
+    expect(button.isConnected).toBe(true);
+    expect(document.activeElement).toBe(button);
+    holds(simple);
+    await act(async () => done({ app: simple[0]!.setup!.app }));
+    await closedAtLink(list, "Details");
+  });
+
   it("says that it is done where only the answer was lost, or somebody else was first", async () => {
     const { list, button } = await start();
     mock.chooseApp.mockImplementation(async () => {

@@ -335,9 +335,11 @@ export function ServiceAdminRow({
   }, [over]);
   /** The same question for a kept app and for one that the provider's replaces. */
   const removesApp = app?.state === "open";
-  // A refusal stays in its card, also when the list then takes the app away.
+  // A refusal stays in its card, also when the list then takes the app away,
+  // and so does the wait of the next try.
   const card =
-    !simple && (app?.state === "open" || (act === "switch" && !!error));
+    !simple &&
+    (app?.state === "open" || (act === "switch" && (busy || !!error)));
   const asked = question &&
     app && {
       app,

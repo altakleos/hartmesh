@@ -119,11 +119,6 @@ class ServiceBlockRule(_Model):
     admin: LocalizedText
 
 
-# Signing in with the provider's app is built in parts, and no setting opens it
-# before the last one. The pack is read and checked, and the operator told.
-PROVIDER_APPS_READY = False
-
-
 class SharedApp(_Model):
     """The provider's own app at a vendor, used through the provider's sign-in service."""
 
@@ -295,7 +290,7 @@ class ServiceCatalog:
         if origin == "own":
             return entry
         app = self._clients.get(entry.client_key, ServiceClientDisplay()).shared
-        if not PROVIDER_APPS_READY or entry.client != "provided" or self.sign_in_address is None or app is None or not (app.verified or self.verification):
+        if entry.client != "provided" or self.sign_in_address is None or app is None or not (app.verified or self.verification):
             return None
         address = f"{self.sign_in_address}/{entry.client_key}"
         return entry.model_copy(
