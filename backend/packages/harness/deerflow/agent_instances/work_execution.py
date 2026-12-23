@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from sqlalchemy import func, select
 
-from deerflow.agent_instances import timed_tasks
+from deerflow.agent_instances import agent_access, timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, WorkRefused
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import UNRESOLVED, AgentWork, _date
@@ -183,6 +183,9 @@ class WorkExecution:
                 if admission is not None:
                     await admission(session)
                 await self._admit(session, execution, parent, row)
+                if await timed_tasks.require_newest(session, row.id, starts=request.operation_id):
+                    held = await agent_access.access(session, parent.id, execution.requester.subject_id)
+                    await self.agents.require_owner(parent, held, session)
                 self._require_current(row, request)
                 unresolved = await session.scalar(select(AgentWorkAttemptRow.status).where(AgentWorkAttemptRow.work_id == row.id, AgentWorkAttemptRow.status.in_(UNRESOLVED)))
                 if unresolved is not None:

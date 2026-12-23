@@ -29,7 +29,8 @@ RECORDED = Path(__file__).parent / "fixtures" / "synth_tasks_closed.json"
 NOW = datetime(2026, 1, 2, tzinfo=UTC)
 # Every route, schema and field the work adds to the Gateway's description.
 # Each part of the work adds its own here.
-ADDED_NAMES = {"synth_tasks"}
+ACTS = {"/api/synth-tasks", "/api/synth-tasks/{task_id}", *(f"/api/synth-tasks/{{task_id}}/{act}" for act in ("pause", "resume", "run", "withdraw"))}
+ADDED_NAMES = {"synth_tasks", "MakeTask", "ChangeTask", "TaskAct"} | ACTS
 
 
 def _as_recorded(answers, name):

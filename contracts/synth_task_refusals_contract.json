@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "description": "Values of reason that /api/synth-tasks* and going on with a piece of a synth's task answer with, beside those every route of a synth has. A schedule that cannot be is refused with detail.code from scheduled_task_errors_contract.json.",
+  "reasons": [
+    "limit-reached",
+    "newer-piece",
+    "not-owner",
+    "ownerless",
+    "piece-waits",
+    "piece-working",
+    "source-missing",
+    "task-changed",
+    "task-finished",
+    "task-withdrawn",
+    "too-often"
+  ]
+}

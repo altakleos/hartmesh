@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import Text, cast, delete, exists, or_, select, true, update
 
+from deerflow.agent_instances.contract import Refusal
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow, HumanInputResponseRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
@@ -58,6 +59,37 @@ async def newest(session, task_id: str) -> str | None:
     piece, time = ScheduledTaskPieceRow, ScheduledTaskRunRow
     started = select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.work_id == piece.work_id).exists()
     return await session.scalar(select(piece.work_id).join(time, time.id == piece.occurrence_id).where(piece.task_id == task_id, started).order_by(time.occurrence_seq.desc()).limit(1))
+
+
+async def last_made(session, task_id: str) -> str | None:
+    """The same, also if it was not started yet: then it is about to be."""
+    piece, time = ScheduledTaskPieceRow, ScheduledTaskRunRow
+    return await session.scalar(select(piece.work_id).join(time, time.id == piece.occurrence_id).where(piece.task_id == task_id, piece.work_id.is_not(None)).order_by(time.occurrence_seq.desc()).limit(1))
+
+
+async def require_newest(session, work_id: str, *, starts: str | None = None) -> bool:
+    """Whether a task made this assignment; then nobody goes on with it once there is a later one or the task was withdrawn.
+
+    Call it under the synth's row, as every start and every change of an
+    assignment does. ``starts`` is the start being asked for: the task's own
+    needs nothing of this.
+    """
+    if not SYNTH_TASKS_READY:
+        return False
+    piece = ScheduledTaskPieceRow
+    found = await session.execute(select(piece.task_id, piece.activation_id, ScheduledTaskRow.status).join(ScheduledTaskRow, ScheduledTaskRow.id == piece.task_id).where(piece.work_id == work_id))
+    task_id, own_start, status = found.one_or_none() or (None, None, None)
+    if task_id is None or (starts is not None and starts == own_start):
+        return False
+    if status == "cancelled":
+        raise task_withdrawn()
+    if await last_made(session, task_id) != work_id:
+        raise Refusal("The task has gone on since, so nobody works on this earlier piece any more.", reason="newer-piece")
+    return True
+
+
+def task_withdrawn() -> Refusal:
+    return Refusal("The task was withdrawn, so it does not run any more.", reason="task-withdrawn")
 
 
 async def holds_back(session, task_id: str, *, besides: str | None = None) -> Held | None:
@@ -136,7 +168,7 @@ def _naming(user_id: str):
     return or_(*(ScheduledTaskRow.id.in_(found) for found in (beside, pressed, acts)))
 
 
-async def _end_what_waits(session, task_ids, *, now) -> None:
+async def end_what_waits(session, task_ids, *, now, error: str) -> None:
     """End the times of these locked tasks that wait or are being started. What already works is left alone."""
     from deerflow.agent_instances.work import UNRESOLVED
 
@@ -145,7 +177,7 @@ async def _end_what_waits(session, task_ids, *, now) -> None:
     waiting = select(time, piece).join(piece, piece.occurrence_id == time.id).where(time.task_id.in_(task_ids), time.status.in_(("queued", "launching")), ~under_way).order_by(time.id).with_for_update()
     for row, beside in (await session.execute(waiting.execution_options(populate_existing=True))).all():
         # The claim of a start in flight ends with the status, and what it made is taken back.
-        row.status, row.error, row.finished_at, row.lease_owner, row.lease_expires_at = "interrupted", "owner-changed", now, None, None
+        row.status, row.error, row.finished_at, row.lease_owner, row.lease_expires_at = "interrupted", error, now, None, None
         beside.outcome = "stopped"
 
 
@@ -162,7 +194,7 @@ async def pass_on(session, instance_id: str, owner_id: str | None, *, now) -> No
             task.status, task.next_run_at, task.lease_owner, task.lease_expires_at = "paused", None, None, None
             details.off_reason, details.off_at = NEW_OWNER if owner_id is not None else NO_OWNER, now
     await session.flush()
-    await _end_what_waits(session, [task.id for task in tasks], now=now)
+    await end_what_waits(session, [task.id for task in tasks], now=now, error="owner-changed")
     await session.flush()
 
 

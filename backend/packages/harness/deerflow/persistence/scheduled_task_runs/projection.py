@@ -101,6 +101,14 @@ def account_launch(task: ScheduledTaskRow, occurrence: ScheduledTaskRunRow, run_
     return True
 
 
+def is_trial(task: ScheduledTaskRow, occurrence: ScheduledTaskRunRow) -> bool:
+    """Whether a time leaves its task as it was: one started by hand, unless that used up a synth's only date."""
+    from deerflow.persistence.scheduled_tasks.model import SYNTH_CONTEXT_MODE
+
+    used_up = task.context_mode == SYNTH_CONTEXT_MODE and task.schedule_type == "once" and task.next_run_at is None
+    return occurrence.trigger == "manual" and not used_up
+
+
 def after_nothing_started(task: ScheduledTaskRow, *, now: datetime) -> tuple[str, datetime | None, str | None]:
     """The status and next date after a scheduled time that never started, and why no date computes.
 

@@ -19,7 +19,17 @@ from deerflow.persistence.scheduled_task_details.model import Held, ScheduledTas
 from deerflow.persistence.scheduled_task_runs.finalization import FinalizationObserver, end_condition_reached, finalize_occurrence, finish_task_at_end_condition, is_host_pause_marker
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_task_runs.notices import WebNoticeObserver, observe_web_notice, record_scheduled_run_failure
-from deerflow.persistence.scheduled_task_runs.projection import account_launch, after_nothing_started, can_project, keeps_pause, once_run_still_scheduled, pause_unschedulable, run_metadata_links_occurrence, run_metadata_matches_occurrence
+from deerflow.persistence.scheduled_task_runs.projection import (
+    account_launch,
+    after_nothing_started,
+    can_project,
+    is_trial,
+    keeps_pause,
+    once_run_still_scheduled,
+    pause_unschedulable,
+    run_metadata_links_occurrence,
+    run_metadata_matches_occurrence,
+)
 from deerflow.persistence.scheduled_task_runs.retirement import EXECUTION_RETIREMENT_PENDING, blocks_thread, holds_execution, holds_occurrence, retirement_pending
 from deerflow.persistence.scheduled_tasks.model import (
     ACTIVE_RUN_STATUSES,
@@ -469,7 +479,7 @@ class ScheduledTaskRunRepository:
             piece.skipped, piece.first_at, piece.last_at = (piece.skipped or 0) + 1, piece.first_at or due_at, due_at
             return
         row.status, piece.outcome = "failed", "synth_paused"
-        if row.trigger != "manual":
+        if not is_trial(task, row):
             task.status, task.next_run_at, _ = after_nothing_started(task, now=now)
             task.last_error, task.updated_at = held.reason, datetime.now(UTC)
 
@@ -990,7 +1000,7 @@ class ScheduledTaskRunRepository:
                             task.lease_expires_at = None
                         else:
                             schedule_error = None
-                            if row.trigger == "manual":
+                            if is_trial(task, row):
                                 next_at = task.next_run_at
                                 task_status = task.status or "enabled"
                             else:
@@ -1086,7 +1096,7 @@ class ScheduledTaskRunRepository:
                 record_scheduled_run_failure(task, row, when=now)
             if task is not None and can_project(task, row):
                 schedule_error = None
-                if row.trigger == "manual":
+                if is_trial(task, row):
                     task_status = task.status or "enabled"
                     next_at = task.next_run_at
                 else:

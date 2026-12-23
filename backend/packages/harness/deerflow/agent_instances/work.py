@@ -557,64 +557,70 @@ class AgentWork:
         async def perform():
             async with self._sf() as session, session.begin():
                 await self.agents._reserve_writer(session)
-                if request.action == "reconcile_attempt":
-                    candidate = await session.get(AgentInstanceRow, instance_id)
-                    if candidate is not None:
-                        await session.execute(select(SpaceRow).where(SpaceRow.id == candidate.home_id).with_for_update())
-                await self._lock_sources(session, decision_sources if request.action == "decide" else request.sources)
-                parent, view = await self._parent(session, actor, instance_id, owner=request.action != "stop", lock=True)
-                row = await self._row(session, instance_id, work_id, lock=True)
-                if request.action == "stop":
-                    # A replay still dispatches cancellation, so authority must
-                    # be current even when the exact receipt already exists.
-                    if not can_stop:
-                        raise AgentDenied("Changing active Work requires the run cancellation capability")
-                    attempt = await session.get(AgentWorkAttemptRow, request.attempt_id)
-                    if attempt is None or attempt.work_id != row.id:
-                        raise Refusal("There is no running attempt to stop", reason="no-running-attempt", status=409)
-                    if attempt.requester_id != actor.subject_id:
-                        await self.agents.require_owner(view, view.access, session)
-                receipt = await self._receipt(session, actor, parent, request, work_id)
-                if receipt is not None:
-                    return receipt
-                if admission is not None:
-                    await admission(session)
-                if row.revision != request.expected_revision or row.assignment_revision != request.expected_assignment_revision or row.revision >= 2147483647:
-                    raise WorkRevisionConflict("Work changed; reload before acting")
-                active_attempt = await session.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == row.id, AgentWorkAttemptRow.status.in_(UNRESOLVED)))
-                if request.action == "stop" and (active_attempt is None or active_attempt.id != request.attempt_id or active_attempt.status not in {"starting", "running"}):
-                    raise Refusal("There is no running attempt to stop", reason="no-running-attempt", status=409)
-                if active_attempt is not None:
-                    if request.action not in {"edit", "cancel", "stop", "reconcile_attempt"}:
-                        raise AgentConflict("An unresolved attempt requires host reconciliation", reason="attempt-unresolved")
-                    if request.action != "reconcile_attempt" and not can_stop:
-                        raise AgentDenied("Changing active Work requires the run cancellation capability")
-                    if request.action != "reconcile_attempt":
-                        active_attempt.status = "stopping"
-                if request.action == "decide":
-                    from deerflow.agent_instances.human_input import HumanInput
-
-                    current_sources = (row.blocker or {}).get("sources", []) + await HumanInput.decision_sources(session, row)
-                    if current_sources != [source.model_dump() for source in decision_sources]:
-                        raise AgentConflict("Decision basis changed; reload before acting")
-                    for source in current_sources:
-                        if await self._blocks_decision(session, actor, parent, source):
-                            raise AgentDenied("Decision basis is unavailable")
-                await self._validate_snapshot(session, self._snapshot(row))
-                policy = await self._policy(session, parent)
-                from deerflow.agent_instances.human_input import HumanInput
-
-                await HumanInput(self).work_transition(session, actor, row, request)
-                await self._apply(session, actor, parent, row, policy, request)
-                row.revision += 1
-                row.updated_at = datetime.now(UTC)
-                snapshot = await self._event(session, actor, row, request, request.action)
-                result = await self._project(session, actor, parent, snapshot)
-                if admission is not None:
-                    await admission(session)
-                return result
+                return await self._command(session, actor, instance_id, work_id, request, can_stop=can_stop, admission=admission, decision_sources=decision_sources)
 
         return await await_drained(perform())
+
+    async def _command(self, session, actor, instance_id, work_id, request, *, can_stop=False, admission=None, decision_sources=()):
+        """``command`` in the caller's transaction, which has locked nothing that comes after the synth."""
+        if request.action == "reconcile_attempt":
+            candidate = await session.get(AgentInstanceRow, instance_id)
+            if candidate is not None:
+                await session.execute(select(SpaceRow).where(SpaceRow.id == candidate.home_id).with_for_update())
+        await self._lock_sources(session, decision_sources if request.action == "decide" else request.sources)
+        parent, view = await self._parent(session, actor, instance_id, owner=request.action != "stop", lock=True)
+        row = await self._row(session, instance_id, work_id, lock=True)
+        if request.action == "stop":
+            # A replay still dispatches cancellation, so authority must
+            # be current even when the exact receipt already exists.
+            if not can_stop:
+                raise AgentDenied("Changing active Work requires the run cancellation capability")
+            attempt = await session.get(AgentWorkAttemptRow, request.attempt_id)
+            if attempt is None or attempt.work_id != row.id:
+                raise Refusal("There is no running attempt to stop", reason="no-running-attempt", status=409)
+            if attempt.requester_id != actor.subject_id:
+                await self.agents.require_owner(view, view.access, session)
+        receipt = await self._receipt(session, actor, parent, request, work_id)
+        if receipt is not None:
+            return receipt
+        if admission is not None:
+            await admission(session)
+        if request.action in {"edit", "reconcile_mandate", "reopen", "changes_requested"}:
+            await timed_tasks.require_newest(session, work_id)
+        if row.revision != request.expected_revision or row.assignment_revision != request.expected_assignment_revision or row.revision >= 2147483647:
+            raise WorkRevisionConflict("Work changed; reload before acting")
+        active_attempt = await session.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == row.id, AgentWorkAttemptRow.status.in_(UNRESOLVED)))
+        if request.action == "stop" and (active_attempt is None or active_attempt.id != request.attempt_id or active_attempt.status not in {"starting", "running"}):
+            raise Refusal("There is no running attempt to stop", reason="no-running-attempt", status=409)
+        if active_attempt is not None:
+            if request.action not in {"edit", "cancel", "stop", "reconcile_attempt"}:
+                raise AgentConflict("An unresolved attempt requires host reconciliation", reason="attempt-unresolved")
+            if request.action != "reconcile_attempt" and not can_stop:
+                raise AgentDenied("Changing active Work requires the run cancellation capability")
+            if request.action != "reconcile_attempt":
+                active_attempt.status = "stopping"
+        if request.action == "decide":
+            from deerflow.agent_instances.human_input import HumanInput
+
+            current_sources = (row.blocker or {}).get("sources", []) + await HumanInput.decision_sources(session, row)
+            if current_sources != [source.model_dump() for source in decision_sources]:
+                raise AgentConflict("Decision basis changed; reload before acting")
+            for source in current_sources:
+                if await self._blocks_decision(session, actor, parent, source):
+                    raise AgentDenied("Decision basis is unavailable")
+        await self._validate_snapshot(session, self._snapshot(row))
+        policy = await self._policy(session, parent)
+        from deerflow.agent_instances.human_input import HumanInput
+
+        await HumanInput(self).work_transition(session, actor, row, request)
+        await self._apply(session, actor, parent, row, policy, request)
+        row.revision += 1
+        row.updated_at = datetime.now(UTC)
+        snapshot = await self._event(session, actor, row, request, request.action)
+        result = await self._project(session, actor, parent, snapshot)
+        if admission is not None:
+            await admission(session)
+        return result
 
     async def _apply(self, session, actor, parent, row, policy, request):
         action = request.action

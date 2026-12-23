@@ -253,8 +253,12 @@ class ScheduledTaskRepository:
         stop_condition: str | None = None,
         notification_group_connection_id: str | None = None,
         details: NewTaskDetails | None = None,
+        session: AsyncSession | None = None,
     ) -> dict[str, Any]:
         """Make a task, and ``details`` beside it in the same transaction.
+
+        With a ``session`` that is the caller's, who took the owner's quota lock before any other
+        and then the row of a synth of theirs: turning the account off waits for that one.
 
         A synth's task (``SYNTH_CONTEXT_MODE``) always has details that name the synth.
         """
@@ -294,14 +298,21 @@ class ScheduledTaskRepository:
             created_at=now,
             updated_at=now,
         )
+
+        async def add(session: AsyncSession) -> None:
+            await self._check_owner_quota(session, user_id)
+            session.add(row)
+            await session.flush()
+            if details is not None:
+                session.add(details.row(task_id, now=now))
+
+        if session is not None:
+            await add(session)
+            return self._row_to_dict(row)
         async with self._sf() as session:
             if not await self._hold_owner(session, user_id):
                 raise AccountIsOff("This account is off")
-            await self._check_owner_quota(session, user_id)
-            session.add(row)
-            if details is not None:
-                await session.flush()
-                session.add(details.row(task_id, now=now))
+            await add(session)
             await session.commit()
             await session.refresh(row)
             return self._row_to_dict(row)

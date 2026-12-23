@@ -408,7 +408,10 @@ and `test_synth_tasks_closed.py` compares whole released answers. Open, a person
 for it, and the synth's Work context leaves it out. `derive` still demands one, and so
 does a new Telegram draft. `ownership.py` changes a synth's tasks in its own transaction
 (`timed_tasks.pass_on`): each is off until the new owner resumes it. That, a deletion
-and the account archive never ask the switch.
+and the account archive never ask the switch. Acts are
+`timed_acts.TimedTasks`: rights before the kept answer, which names no person; limit lock,
+Spaces, synth, task, times, Work, in that order. Only the owner goes on with a task's Work,
+and only with its newest (`timed_tasks.require_newest`).
 
 `AgentConversations.assignment` finds or starts an assignment's one conversation
 (kind `assignment`, no participant); `activate_work` runs every attempt there after
