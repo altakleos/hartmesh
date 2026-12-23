@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from deerflow.config import synth_start
 from deerflow.config.model_provider_catalog import load_providers
 from deerflow.mcp.service_catalog import ServiceEntry, load_service_pack
 from deerflow.mcp.service_pack import pack_summary
@@ -41,7 +42,8 @@ def _previous_entries(path: Path) -> tuple[ServiceEntry, ...]:
     document = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(document, dict) or document.get("version") != 1 or not isinstance(document.get("services"), list):
         raise ValueError("Expected a service pack directory or a version 1 catalogue file")
-    return tuple(ServiceEntry.model_validate({field: value for field, value in item.items() if field in ServiceEntry.model_fields}) for item in document["services"])
+    known = ServiceEntry.model_fields.keys() - (set() if synth_start.SYNTH_START_READY else {"actions"})
+    return tuple(ServiceEntry.model_validate({field: value for field, value in item.items() if field in known}) for item in document["services"])
 
 
 def _credential_names(entry: ServiceEntry) -> frozenset[str]:

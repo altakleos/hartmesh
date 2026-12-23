@@ -50,7 +50,7 @@ def actions(**changes):
 
 
 def choices(**changes):
-    entry = {"without": {"name": words("Look only"), "text": words("Counts what grows for {product}.")}, "with": {"name": words("Also water"), "text": words("Waters {service} too.")}, "note": words("{service} may ask first."), **changes}
+    entry = {"without": {"name": words("Look only"), "text": words("Counts what grows for {product}.")}, "with": {"name": words("Also water"), "text": words("Waters {service} too.")}, "note": words("{service} rings first."), **changes}
     return {field: value for field, value in entry.items() if value is not ...}
 
 
@@ -222,6 +222,21 @@ def test_the_reports_list_them_with_their_day(opened, pack, tmp_path, sessions, 
     service = build(pack, sessions)
     seed(sessions, service.catalog)
     assert dict(_operator(service, pack, monkeypatch, capsys))["cn pack"]["pack"]["choices"] == [{"id": "alder-forms", "sorted": "2026-11-30"}, {"id": "fern-calendar", "sorted": "2026-12-02"}]
+
+
+@pytest.mark.parametrize("value", [actions(), {"critical": "not a list"}, None])
+def test_closed_a_catalogue_file_to_compare_with_may_have_them_and_nothing_is_said(pack, tmp_path, capsys, value):
+    entries = [entry.model_dump(mode="json", by_alias=True, exclude={"actions": True, "display": {"choices"}}) for entry in load_service_pack(pack).valid_entries()]
+
+    def report(**fields):
+        file = tmp_path / "before.json"
+        file.write_text(json.dumps({"version": 1, "services": [entry | fields for entry in entries]}), encoding="utf-8")
+        code = pack_report.main([str(pack), "--previous", str(file)])
+        return code, *capsys.readouterr()
+
+    without = report()
+    assert "Cannot compare" not in without[2]
+    assert report(actions=value) == without
 
 
 def test_nothing_else_reads_them_yet(opened, pack, tmp_path, sessions, monkeypatch):
