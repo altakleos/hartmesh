@@ -44,6 +44,7 @@ _GUIDANCE = {
     "not-available": "Company connections are unavailable for this run.",
     "changed": "The connection changed during this call. Check its current settings.",
     "unreachable": "The outside service could not be reached.",
+    "sign-in-unreachable": "The outside service cannot be reached right now. The connection does not need reconnecting; do not tell the person to reconnect it.",
     "refused": "The outside service refused this request.",
     "timeout": "The service took too long to list its tools. The action was not sent.",
     "address-not-public": "The company endpoint policy refuses this address. Ask an administrator to check it.",
@@ -188,7 +189,7 @@ class InstanceConnectionTool(BaseTool):
             return ConnectionRefused(
                 reason, guidance=f"{name} was not used: the company's {name} connection needs reconnecting. An administrator can reconnect it in {product} on the web, under Settings > Connections.", tool_artifact={"connection_card": card}
             )
-        if reason in {"busy", "no-longer-offered", "tool-not-offered", "removed", "switched-off", "unreachable"}:
+        if reason in {"busy", "no-longer-offered", "tool-not-offered", "removed", "switched-off", "unreachable", "sign-in-unreachable"}:
             return ConnectionRefused(reason, guidance=ServiceConnectionUnavailable(reason, service=name).guidance)
         return ConnectionRefused(reason)
 

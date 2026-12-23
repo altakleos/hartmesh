@@ -247,6 +247,18 @@ def test_the_accounts_name_is_read_once_and_then_forgotten(sessions):
         assert dict(session.execute(sa.select(ServiceSignInRow.state_hash, ServiceSignInRow.outcome_account)).tuples().all()) == {"1": None, "2": None, "3": "ben-3@example.test"}
 
 
+def test_an_accounts_name_that_nobody_reads_is_forgotten_when_its_time_is_over(sessions):
+    with sessions.begin() as session:
+        session.add_all([_pending("1"), _pending("2", "ben")])
+    for state, user, moment in (("1", "ana", NOW), ("2", "ben", LATER)):
+        _write(sessions, "record_outcome", state, user, outcome="private-account", detail=None, now=moment, account=f"{user}@example.test")
+    assert _write(sessions, "forget_accounts", NOW + timedelta(minutes=10)) == 0, "It can still be read."
+    assert _write(sessions, "forget_accounts", NOW + timedelta(minutes=11)) == 1
+    with sessions() as session:
+        assert dict(session.execute(sa.select(ServiceSignInRow.state_hash, ServiceSignInRow.outcome_account)).tuples().all()) == {"1": None, "2": "ben@example.test"}
+    assert _write(sessions, "take_outcome", "ben", LATER)["account"] == "ben@example.test"
+
+
 def test_an_outcome_without_an_account_is_answered_as_before(sessions):
     with sessions.begin() as session:
         session.add(_pending("1"))

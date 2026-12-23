@@ -198,7 +198,7 @@ def test_a_renewal_without_the_settings_sends_nothing_and_keeps_the_connection(c
 
     with pytest.raises(ServiceConnectionUnavailable) as refused:
         asyncio.run(service_credentials.authorized_operation(_definition(), operation))
-    assert refused.value.reason == "unreachable"
+    assert refused.value.reason == "sign-in-unreachable"
     assert here.sent == [] and _view(here)["state"] == "connected"
 
 
@@ -258,6 +258,7 @@ def test_a_connection_of_an_app_that_is_not_there_is_kept_and_not_used(company, 
 def _pending(here, origin):
     state = "a-state"
     hashed = sign_in._hash(state)
+    entry = here.catalog.entry(SERVICE, origin) or here.catalog.entry(SERVICE)
     with here.sessions.begin() as session:
         session.add(
             ServiceSignInRow(
@@ -267,7 +268,7 @@ def _pending(here, origin):
                 scope="personal",
                 client_id=SERVICE_ID if origin == "provider" else "moss-app",
                 client_origin=origin,
-                code_verifier_enc=here.service.store.cipher.wrap(f"service-sign-in:{hashed}:verifier", "a-verifier"),
+                code_verifier_enc=here.service.store.cipher.wrap(sign_in._verifier_variable(hashed, entry, origin), "a-verifier"),
                 return_to="/workspace",
                 created_at=NOW,
                 expires_at=NOW.replace(year=9999),
@@ -308,7 +309,7 @@ def test_a_refused_installation_at_signing_in_leaves_the_companys_own_app_unmark
         session.get(ConnectionClientRow, KEY).client_id = SERVICE_ID
     here.sent.reply = (401, {"error": "invalid_client"})
     outcome, _ = _pending(here, "provider")()
-    assert outcome == "exchange-failed"
+    assert outcome == "sign-in-unreachable"
     with here.sessions() as session:
         assert session.get(ConnectionClientRow, KEY).refused_at is None
 
