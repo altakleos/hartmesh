@@ -7,24 +7,56 @@ import { useAuth } from "@/core/auth/AuthProvider";
 
 import {
   type Account,
+  type Act,
   type AccountRefusal,
   type Accounts,
   AccountRefused,
+  type Deleted,
   carryOut,
   readAccounts,
 } from "./accounts";
 
 export type ActProblem = {
   id: string;
-  act: "turn_off" | "turn_on";
+  act: Act;
   kind: AccountRefusal | "unsaved" | "unread";
   /** What the account was then. Once it changes, nothing of this holds. */
-  state: Account["state"];
+  state?: Account["state"];
 };
 
-/** Differs once somebody changed whether the account works. */
-const stamp = (person?: Account) =>
-  JSON.stringify([person?.state, person?.last_change]);
+/** What the list says above itself, once its row is gone. */
+export type Told = {
+  act: "delete" | "let_in";
+  person: Pick<Account, "id" | "name" | "email">;
+  /** Nobody had ever used the account. */
+  unused: boolean;
+};
+
+/** Differs once somebody changed whether the account works, or is there. */
+const stamp = (person?: Account | Deleted) =>
+  person && "state" in person
+    ? JSON.stringify([person.state, person.last_change])
+    : person?.id;
+
+const toldOf = (act: Act, person: Account | Deleted): Told | null =>
+  act === "delete" || act === "let_in"
+    ? {
+        act,
+        person,
+        unused: "delete_loses" in person && person.delete_loses === "nothing",
+      }
+    : null;
+
+/**
+ * Whether the list agrees: a row that is still there will go, and somebody let
+ * in can have been deleted once more, with another id.
+ */
+const holds = ({ act, person }: Told, { people, deleted }: Accounts) =>
+  act === "delete"
+    ? !people.some(({ id }) => id === person.id)
+    : !deleted.some(
+        ({ id, email }) => id === person.id || email === person.email,
+      );
 
 /** The accounts of this installation, and the acts on them. */
 export function useAccounts() {
@@ -33,13 +65,15 @@ export function useAccounts() {
   const queryKey = ["accounts", user?.id, user?.system_role];
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<ActProblem | null>(null);
+  const [told, setTold] = useState<Told | null>(null);
   // An act nobody knows the end of keeps its id for the next press, so that it
   // is done once: until the list shows it done, or the account changed since.
   const open = useRef<{
     id: string;
-    act: ActProblem["act"];
+    act: Act;
     actId: string;
-    before: string;
+    before?: string;
+    tells: Told | null;
     lost?: boolean;
   }>(null);
   const uncertain = problem?.kind === "unsaved" || problem?.kind === "unread";
@@ -51,7 +85,10 @@ export function useAccounts() {
       const sent = open.current;
       try {
         const accounts = await readAccounts(sent?.actId, signal);
-        const now = accounts.people.find(({ id }) => id === sent?.id);
+        // An id can go from one list to the other.
+        const rows: (Account | Deleted)[] =
+          sent?.act === "let_in" ? accounts.deleted : accounts.people;
+        const now = rows.find(({ id }) => id === sent?.id);
         if (
           sent?.lost &&
           sent === open.current &&
@@ -59,6 +96,9 @@ export function useAccounts() {
         ) {
           open.current = null;
           setProblem(null);
+          // Late, and done all the same.
+          if (accounts.act?.done && sent.tells && holds(sent.tells, accounts))
+            setTold(sent.tells);
         }
         return accounts;
       } catch (error) {
@@ -92,17 +132,19 @@ export function useAccounts() {
   }, [barred, refreshUser]);
 
   /** Whether it is done. What stands against it is in `problem`. */
-  async function carry(person: Account, act: ActProblem["act"]) {
+  async function carry(person: Account | Deleted, act: Act) {
     if (busy) return false;
     const { id } = person;
     const last = open.current;
     const actId =
       last?.id === id && last.act === act ? last.actId : crypto.randomUUID();
-    const sent = { id, act, actId, before: stamp(person) };
+    const tells = toldOf(act, person);
+    const sent = { id, act, actId, before: stamp(person), tells };
     open.current = sent;
     setBusy(true);
     setProblem(null);
-    const outcome = await carryOut(id, act, actId);
+    setTold(null);
+    const outcome = await carryOut(person, act, actId);
     open.current =
       outcome.kind === "done" || outcome.kind === "refused"
         ? null
@@ -116,11 +158,15 @@ export function useAccounts() {
           outcome.accounts ??
           (now && {
             ...now,
-            people: now.people.map((row) =>
-              row.id === id ? (outcome.person ?? row) : row,
-            ),
+            // The seats are counted anew by the read that follows.
+            people: [
+              ...now.people.filter((row) => row.id !== id),
+              ...(outcome.person ? [outcome.person] : []),
+            ],
+            deleted: now.deleted.filter((row) => row.id !== id),
           }),
       );
+      setTold(tells);
     } else {
       if (outcome.kind === "refused" && outcome.code === "not_allowed")
         client.setQueryData(queryKey, null);
@@ -128,7 +174,7 @@ export function useAccounts() {
         id,
         act,
         kind: outcome.kind === "refused" ? outcome.code : outcome.kind,
-        state: person.state,
+        ...("state" in person && { state: person.state }),
       });
     }
     setBusy(false);
@@ -142,7 +188,12 @@ export function useAccounts() {
     barred,
     busy,
     problem,
-    forget: () => setProblem(null),
+    told: told && query.data && holds(told, query.data) ? told : null,
+    /** Before something else is looked at. */
+    forget: () => {
+      setProblem(null);
+      setTold(null);
+    },
     carry,
   };
 }

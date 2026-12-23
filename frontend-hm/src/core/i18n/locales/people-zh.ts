@@ -6,6 +6,8 @@ const spaced = (who: string) =>
 
 const all = (m: number) => (m === 1 ? "唯一的席位" : `全部 ${m} 个席位`);
 
+const staysTaken = (seats: boolean) => (seats ? "，席位仍被占用" : "");
+
 export const peopleZh: PeopleCopy = {
   seats: (n, m) => `已使用 ${n} 个席位，共 ${m} 个`,
   people: (n) => `${n} 人`,
@@ -52,7 +54,7 @@ export const peopleZh: PeopleCopy = {
     letIn: (who, date) => `由${spaced(who)}于 ${date} 重新允许登录。`,
     turnedOff: (who, date) => `由${spaced(who)}于 ${date} 停用。`,
     turnedOn: (who, date) => `由${spaced(who)}于 ${date} 重新启用。`,
-    kept: "所有内容都会保留，席位仍被占用。",
+    kept: (seats) => `所有内容都会保留${staysTaken(seats)}。`,
     stillFull: (m) => `${all(m)}仍在使用中。`,
     byProvider: (provider) =>
       `管理员，由 ${provider} 设定。只有 ${provider} 可以更改。`,
@@ -79,7 +81,8 @@ export const peopleZh: PeopleCopy = {
     title: (full) => `停用 ${full} 的账号？`,
     signedOut: (name) =>
       `${name} 会被退出登录，且无法再登录。为 ${name} 运行的工作会停止。`,
-    kept: "所有内容都会保留，席位仍被占用。你可以随时重新启用。",
+    kept: (seats) =>
+      `所有内容都会保留${staysTaken(seats)}。你可以随时重新启用。`,
     synths: (name, n) =>
       `${name} 拥有 ${n} 个共享 Synth，之后需要为它们指定新的所有者。`,
     closeAt: (name, signIn) =>
@@ -88,9 +91,59 @@ export const peopleZh: PeopleCopy = {
     confirm: "停用",
   },
   on: "重新启用",
+  delete: {
+    button: "删除账号",
+    title: (full) => `删除 ${full} 的账号？`,
+    goes: (name, seats) =>
+      `这会${seats ? "释放席位，并" : ""}删除 ${name} 的文件、对话、私有 Synth 和连接。`,
+    forGood: "此操作无法撤销。",
+    stays: (name) =>
+      `共享 Synth、仍有其他人参与的对话，以及 ${name} 与所有人共享的文件会保留。`,
+    confirm: "删除账号和文件",
+    unused: (name) => `${name} 从未登录，因此不会丢失任何内容。`,
+    unusedCompany: (name) =>
+      `${name} 尚未登录，因此不会丢失任何内容。删除后，${name} 将无法登录。`,
+    done: (full, free) =>
+      `${full} 的账号和文件已删除${free ? "，席位已释放" : ""}。`,
+    doneUnused: (full) => `${full} 的账号已删除。`,
+  },
+  deleted: {
+    group: (n) => `已删除（${n}）`,
+    on: (date) => `删除于 ${date}`,
+  },
+  letIn: {
+    button: "重新允许登录",
+    spoken: (full) => `重新允许 ${full} 登录`,
+    title: (full) => `重新允许 ${full} 登录？`,
+    explains: (name, seats) =>
+      `之后 ${name} 可以使用公司账号登录，并从一个空账号开始。${seats ? "这会占用一个席位。" : ""}`,
+    done: (full) => `${full} 可以重新登录了。`,
+    taken: (address) => `${address} 现在属于另一个账号。`,
+  },
+  close: "关闭",
+  message: {
+    explains: (product) =>
+      `请自行将此消息发给新同事，例如通过聊天应用。${product} 不会发送电子邮件。`,
+    text: (product, address, button) =>
+      `${product} 是我们工作用的 AI 助手。请打开\n\n${address}\n\n然后${
+        button ? `点击“${button}”` : "使用公司账号登录"
+      }。请使用你的工作账号，不要使用私人账号。`,
+    send: "发送…",
+    copy: "复制消息",
+    copied: "已复制",
+  },
+  returned: {
+    title: "你的账号已重新启用。",
+    schedules: (n) => `${n} 个定时任务`,
+    connections: (n) => `${n} 个连接`,
+    work: (things) => `以下内容已恢复：${things.join("、")}。`,
+    ok: "知道了",
+  },
   refused: {
     off: "无法停用此账号，请重试。",
     on: "无法启用此账号，请重试。",
+    delete: "无法删除此账号。没有丢失任何内容，请重试。",
+    letIn: (full) => `无法重新允许 ${full} 登录，请重试。`,
     unsaved: "未能保存。请检查网络连接后重试。",
     lastAdministrator: (full) => `${full} 是唯一的管理员，因此无法停用此账号。`,
   },

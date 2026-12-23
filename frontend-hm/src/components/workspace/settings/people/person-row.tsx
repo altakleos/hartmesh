@@ -27,6 +27,27 @@ function useQuietLine(person: Account) {
   return person.name ? person.email : "";
 }
 
+/** The initials, drawn weaker for whoever cannot come in. */
+export function PersonPicture({
+  person,
+  out,
+}: {
+  person: Pick<Account, "name" | "email">;
+  out: boolean;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "grid size-8 shrink-0 place-items-center rounded-full border text-xs font-semibold",
+        out ? "border-input text-muted-foreground" : "bg-accent text-primary",
+      )}
+    >
+      {personInitials(person.name ?? person.email.slice(0, 1))}
+    </span>
+  );
+}
+
 export function PersonRow({
   person,
   open,
@@ -42,19 +63,7 @@ export function PersonRow({
   return (
     <LowRow
       name={name}
-      picture={
-        <span
-          aria-hidden="true"
-          className={cn(
-            "grid size-8 shrink-0 place-items-center rounded-full border text-xs font-semibold",
-            person.state === "off"
-              ? "border-input text-muted-foreground"
-              : "bg-accent text-primary",
-          )}
-        >
-          {personInitials(person.name ?? person.email.slice(0, 1))}
-        </span>
-      }
+      picture={<PersonPicture person={person} out={person.state === "off"} />}
       mark={
         person.administrator && (
           <Badge variant="outline" className="bg-accent text-primary">

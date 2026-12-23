@@ -20,6 +20,9 @@ export interface StorageUnavailableTranslations {
   askAdmin: string;
 }
 
+/** Who made a link: a person here, or whoever runs the product (never named). */
+export type LinkMaker = { kind: string; name?: string | null };
+
 export interface Translations {
   aiModels: typeof modelSummaryEn;
   chatModels: ChatModelsTranslations;
@@ -2388,6 +2391,8 @@ export interface Translations {
       people: string;
       /** Where the section lists the people, too. */
       peopleList: string;
+      /** The page inside it, as the button that opens it. */
+      peopleMessage: string;
     };
     navigation: {
       sectionsLabel: string;
@@ -2763,6 +2768,7 @@ export interface Translations {
     continueWith: (name: string) => string;
     opening: (name: string) => string;
     troubleSigningIn: string;
+    forgotPassword: string;
     signedOut: string;
     noAccountSignUp: string;
     haveAccountSignIn: string;
@@ -2780,6 +2786,7 @@ export interface Translations {
     passwordsUnavailable: [string, string];
     failed: [string, string];
     accessOff: [string, string];
+    newLink: [string, string];
     noAccess: [string, string];
     wrongAccount: [string, string];
     noSeats: [string, string];
@@ -2787,6 +2794,29 @@ export interface Translations {
     emailTaken: [string, string];
     companyAccountDenied: [string, string];
     noSignInOffered: [string, string];
+  };
+  /** What the reader is told of links made for their own account. */
+  ownLinks: {
+    title: string;
+    cannot: string;
+    about: string;
+    none: string;
+    notLoaded: string;
+    /** A time is null where it cannot be read. */
+    madeBy: (by: LinkMaker, when: string | null) => string;
+    usedAt: (when: string | null) => string;
+    notUsed: string;
+    over: string;
+    today: (time: string) => string;
+    yesterday: (time: string) => string;
+    failed: string;
+    used: (
+      at: { day: string; time: string } | null,
+      by: LinkMaker,
+      made: string | null,
+    ) => string;
+    notYou: string;
+    ok: string;
   };
   passwordLink: {
     setUpTitle: string;
