@@ -16,7 +16,7 @@ from deerflow.storage.contract import (
     is_valid_blob_kind,
     validate_blob_kind,
 )
-from deerflow.storage.manager import get_blob_store, get_blob_store_if_enabled, reset_blob_store
+from deerflow.storage.manager import get_blob_store, get_blob_store_if_enabled, may_hold_contents, reset_blob_store
 
 __all__ = [
     "BlobNotFoundError",
@@ -29,6 +29,7 @@ __all__ = [
     "get_blob_store",
     "get_blob_store_if_enabled",
     "is_valid_blob_kind",
+    "may_hold_contents",
     "reset_blob_store",
     "validate_blob_kind",
 ]

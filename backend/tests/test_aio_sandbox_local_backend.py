@@ -3669,6 +3669,31 @@ def test_a_sandbox_is_labelled_with_whose_it_is_so_a_restarted_gateway_can_attri
     }
 
 
+def test_a_helper_s_sandbox_also_says_which_conversation_it_belongs_to(monkeypatch):
+    from deerflow.config.paths import SkillSandboxScope
+
+    backend, captured = _backend_for_inspect_tests(), {}
+    monkeypatch.setattr(backend, "_start_container", lambda *_args, **kwargs: captured.update(kwargs["labels"]) or "container-id")
+    monkeypatch.setattr("deerflow.community.aio_sandbox.local_backend.get_free_port", lambda start_port=None: 18080)
+    scope = SkillSandboxScope("thread-1", {"docx"})
+
+    created = backend.create(thread_id=scope, sandbox_id="helper", user_id="user-1")
+
+    assert captured["deerflow.thread_id"] == str(scope) and captured["deerflow.data_thread_id"] == "thread-1"
+    assert created.owner == ("user-1", str(scope)) and created.conversation == ("user-1", "thread-1")
+    monkeypatch.setattr(
+        backend,
+        "_batch_inspect",
+        lambda *_args, **_kwargs: {
+            "sandbox-helper": _ContainerInspection(1.0, 18080, captured, "sandbox:latest", frozenset({"bridge"})),
+            "sandbox-older": _ContainerInspection(1.0, 18081, {key: value for key, value in captured.items() if key != "deerflow.data_thread_id"} | {"deerflow.sandbox_id": "older"}, "sandbox:latest", frozenset({"bridge"})),
+            "sandbox-chat": _ContainerInspection(1.0, 18082, {**captured, "deerflow.sandbox_id": "chat", **backend._owner_labels("user-1", "thread-1")}, "sandbox:latest", frozenset({"bridge"})),
+        },
+    )
+    monkeypatch.setattr("subprocess.run", lambda *_args, **_kwargs: SimpleNamespace(stdout="sandbox-helper\nsandbox-older\nsandbox-chat\n", stderr="", returncode=0))
+    assert {info.sandbox_id: info.conversation for info in backend.list_running()} == {"helper": ("user-1", "thread-1"), "older": None, "chat": ("user-1", "thread-1")}
+
+
 def test_a_restricted_sandbox_is_labelled_with_its_owner_and_stays_compatible(monkeypatch):
     backend = _restricted_backend()
     started: dict[str, dict] = {}

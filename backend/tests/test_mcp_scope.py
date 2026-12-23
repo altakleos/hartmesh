@@ -61,6 +61,11 @@ def test_belongs_to_thread_rejects_other_user_or_thread(scope_key):
     assert mcp_scope_belongs_to_thread(scope_key, user_id="u1", thread_id="t1") is False
 
 
+def test_a_thread_that_goes_completely_is_matched_for_everybody_who_used_it():
+    keys = [mcp_session_scope_key(user_id=user, thread_id=thread, thread_incarnation=incarnation) for user in ("u1", "agent:s") for thread in ("t1", "t10") for incarnation in (None, "inc-1")]
+    assert [key for key in keys if mcp_scope_belongs_to_thread(key, user_id=None, thread_id="t1")] == ["u1:t1", 'v2:["u1","t1","inc-1"]', "agent:s:t1", 'v2:["agent:s","t1","inc-1"]']
+
+
 @pytest.mark.parametrize(
     "scope_key",
     [

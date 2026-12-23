@@ -40,10 +40,12 @@ class Made:
 
 
 class Company:
-    def __init__(self, connection, *, not_filled=()):
+    def __init__(self, connection, *, not_filled=(), tables=None):
         self.connection = connection
-        self.tables = sa.MetaData()
-        self.tables.reflect(connection)
+        # Reading the tables takes a second, so whoever looks often passes them on.
+        self.tables = tables or sa.MetaData()
+        if tables is None:
+            self.tables.reflect(connection)
         self.made: dict[str, list[Made]] = defaultdict(list)
         self._number = itertools.count(1)
         self._not_filled = set(not_filled)

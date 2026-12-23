@@ -47,7 +47,7 @@ from deerflow.community.warm_pool_lifecycle import (
     IDLE_CHECK_INTERVAL as _SHARED_IDLE_CHECK_INTERVAL,
 )
 from deerflow.config import get_app_config
-from deerflow.config.paths import VIRTUAL_PATH_PREFIX, SkillSandboxScope, get_paths, join_host_path, sandbox_data_thread_id
+from deerflow.config.paths import VIRTUAL_PATH_PREFIX, SkillSandboxScope, get_paths, is_skill_sandbox_scope, join_host_path, sandbox_data_thread_id
 from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH
 from deerflow.integrations.lark_cli import INTEGRATION_ID as LARK_CLI_INTEGRATION_ID
 from deerflow.integrations.lark_cli import (
@@ -4316,12 +4316,14 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         self._assert_chat_cleanup_absent(sandbox_id)
 
     @contextlib.asynccontextmanager
-    async def conversation_cleanup_scope(self, paths, thread_id, *, user_id):
+    async def conversation_cleanup_scope(self, paths, thread_id, *, user_id, helpers=False):
         """Fence creation and host writes through physical/logical deletion.
 
         This is a host lifecycle capability, not ordinary file admission. The
         caller already holds the exact thread's durable delete reservation and
         refreshes its resource incarnation after teardown before removing files.
+        Without native storage ``paths`` is ``None`` and there is no such gate.
+        With ``helpers`` the containers of its helpers with their own skills end too.
         """
         from deerflow.spaces.backings import BackingUnavailable
         from deerflow.spaces.chat_gate import conversation_gate
@@ -4330,23 +4332,31 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             raise BackingUnavailable("Conversation cleanup requires strict local Docker inventory")
         key = self._thread_key(thread_id, user_id)
         async with self._acquire_serializer.hold_async(key):
-            async with conversation_gate(paths, thread_id, user_id=user_id):
-                await run_sync_lifecycle_operation(self._retire_conversation_containers, key)
+            async with conversation_gate(paths, thread_id, user_id=user_id) if paths is not None else contextlib.nullcontext():
+                await run_sync_lifecycle_operation(self._retire_conversation_containers, key, helpers)
                 yield
 
-    def _retire_conversation_containers(self, key):
+    def _retire_conversation_containers(self, key, helpers=False):
         from deerflow.spaces.backings import BackingUnavailable
 
-        observed = {info.sandbox_id: info for info in self._backend.list_running(strict=True) if info.owner == key}
+        def observe():
+            running = self._backend.list_running(strict=True)
+            if helpers and any(info.owner is not None and info.owner[0] == key[0] and info.conversation is None and is_skill_sandbox_scope(info.owner[1]) for info in running):
+                raise BackingUnavailable("A helper's container does not say which conversation it belongs to")
+            return {info.sandbox_id: info for info in running if info.owner == key or (helpers and info.conversation == key)}
+
+        observed = observe()
         with self._lock:
-            known = {sid for sid, owner in (*self._active_sandbox_identity.items(), *self._warm_pool_identity.items()) if owner == key}
-        for sandbox_id in sorted(known | observed.keys()):
+            # A scope of this process still says its conversation; of an adopted container only the backend does.
+            identities = {sid: owner for sid, owner in (*self._active_sandbox_identity.items(), *self._warm_pool_identity.items()) if owner == key or (helpers and owner is not None and (owner[0], sandbox_data_thread_id(owner[1])) == key)}
+        identities |= {sid: info.owner for sid, info in observed.items()}
+        for sandbox_id in sorted(identities):
             actual = observed.get(sandbox_id)
             if actual is not None:
                 self._assert_managed_container(actual, teardown=True)
 
-            self._retire_unheld_container(sandbox_id, actual, key)
-        if any(info.owner == key for info in self._backend.list_running(strict=True)):
+            self._retire_unheld_container(sandbox_id, actual, identities[sandbox_id])
+        if observe():
             raise BackingUnavailable("Conversation container absence is not confirmed")
 
     def _retire_unheld_container(self, sandbox_id, actual, key, *, _expected_teardown=None):

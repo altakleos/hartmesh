@@ -408,6 +408,13 @@ class MemoryManager(BaseModel):
         """
         raise NotImplementedError(f"clear_memory not supported by {type(self).__name__}")
 
+    def forget_thread(self, thread_id: str) -> bool:
+        """Drop buffered work from one deleted conversation. False while some of it is being written.
+
+        Backends without a queue have nothing to drop.
+        """
+        return True
+
     def cancel_by_agent(
         self,
         agent_name: str | None = None,
@@ -1248,6 +1255,17 @@ def _get_host_memory_manager() -> MemoryManager:
         _memory_judge_signature = _judging_config_signature(cfg)
         logger.info("Memory manager resolved: %s (manager_class=%r)", cls.__name__, manager_class)
         return _memory_manager
+
+
+def forget_waiting_updates(thread_id: str) -> bool:
+    """``forget_thread`` of this process's manager, without making one.
+
+    A synth's memory has queues of its own. They need nothing here: each write is
+    admitted again and refused once the conversation has no row.
+    """
+    with _manager_lock:
+        manager = _memory_manager
+    return manager is None or manager.forget_thread(thread_id)
 
 
 def get_memory_manager() -> MemoryManager:
