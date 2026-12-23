@@ -63,7 +63,7 @@ async def _fail(tool):
 
 def _as_model_sees(tool, error):
     request = ToolCallRequest(tool_call={"name": tool.name, "id": "call-1", "args": {}}, tool=tool, state={}, runtime=None)
-    return ToolErrorHandlingMiddleware()._build_error_message(request, error)
+    return ToolErrorHandlingMiddleware().build_error_message(request, error)
 
 
 @pytest.mark.asyncio
