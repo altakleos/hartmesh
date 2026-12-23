@@ -89,7 +89,8 @@ export async function getServerSideUser(): Promise<AuthResult> {
       return { tag: "authenticated", user: parsed.data };
     }
     if (res.status === 401 || res.status === 403) {
-      return { tag: "unauthenticated" };
+      const refused: unknown = await res.json().catch(() => undefined);
+      return { tag: "unauthenticated", refused };
     }
     console.error(`[SSR auth] /api/v1/auth/me responded ${res.status}`);
     return { tag: "gateway_unavailable" };

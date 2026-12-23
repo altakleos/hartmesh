@@ -199,6 +199,7 @@ export function AuthProvider({
           applyUser(data);
           if (checkingOutage) updateConnection("reconnected");
         } else if (res.status === 401) {
+          const refused: unknown = await res.json().catch(() => undefined);
           if (generation !== refreshGeneration.current) return;
           if (
             checkingOutage &&
@@ -211,7 +212,7 @@ export function AuthProvider({
           applyUser(null);
           // Redirect to login if on a protected route
           if (currentPathname.current?.startsWith("/workspace")) {
-            router.push(buildLoginUrl(currentReturnPath()));
+            router.push(buildLoginUrl(currentReturnPath(), refused));
           }
         } else {
           couldNotReachGateway = res.status >= 500;

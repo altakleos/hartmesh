@@ -45,7 +45,7 @@ export function ComposerStatus({
   const failureDetails =
     failure === "busy"
       ? copy.stillWriting(product)
-      : failure === "signed-out"
+      : failure === "signed-out" || failure === "access-off"
         ? copy.signedOut
         : failure === "offline"
           ? copy.offline(product)
@@ -67,9 +67,18 @@ export function ComposerStatus({
           action={
             failure !== "busy" && (
               <div className="flex flex-wrap gap-2">
-                {failure === "signed-out" && (
+                {(failure === "signed-out" || failure === "access-off") && (
                   <Button variant="outline" asChild>
-                    <a href={buildLoginUrl(returnTo)}>{copy.signIn}</a>
+                    <a
+                      href={buildLoginUrl(
+                        returnTo,
+                        failure === "access-off"
+                          ? { code: "account_disabled", message: "" }
+                          : undefined,
+                      )}
+                    >
+                      {copy.signIn}
+                    </a>
                   </Button>
                 )}
                 {(failure === "offline" || failure === "other") && (

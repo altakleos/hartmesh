@@ -2800,6 +2800,7 @@ export interface Translations {
     failed: [string, string];
     accessOff: [string, string];
     noAccess: [string, string];
+    wrongAccount: [string, string];
     noSeats: [string, string];
     emailUnusable: [string, string];
     emailTaken: [string, string];

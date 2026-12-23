@@ -24,7 +24,7 @@ from datetime import UTC, datetime
 from fastapi import HTTPException, status
 from pydantic import ValidationError
 
-from app.gateway.auth.access import AccessRefused, admitted_values, refuse_turned_off, role_for
+from app.gateway.auth.access import WRONG_ACCOUNT_CODE, AccessRefused, admitted_values, refuse_turned_off, role_for
 from app.gateway.auth.local_provider import LocalAuthProvider
 from app.gateway.auth.mode import account_refusal
 from app.gateway.auth.models import User
@@ -227,10 +227,7 @@ async def get_or_provision_oidc_user(
 
     # 3. Domain restriction
     if not domain_is_allowed(provider_config, email):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Your email domain is not allowed. Please use an approved email address.",
-        )
+        raise AccessRefused(code=WRONG_ACCOUNT_CODE, message="Your email domain is not allowed. Please use an approved email address.")
 
     # 4. Block if an account already owns this email. We never auto-link an
     # SSO identity onto a pre-existing account, since that would let an SSO

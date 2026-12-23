@@ -3574,6 +3574,10 @@ export function createEnUS(product: string): Translations {
         `You have no access to ${product}.`,
         "Ask an administrator at your company.",
       ],
+      wrongAccount: [
+        `This account has no access to ${product}.`,
+        "Press the button again and choose your work account. If you did, ask an administrator at your company.",
+      ],
       noSeats: [
         "Every seat at your company is taken,",
         "so a new account cannot sign in. Ask an administrator at your company.",
