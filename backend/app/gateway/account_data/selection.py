@@ -59,13 +59,17 @@ def _ended(thread, *others) -> tuple[sa.ColumnElement[bool], ...]:
     return thread.not_in(_ids(ThreadMetaRow.thread_id)), thread.not_in(still_shared(*others))
 
 
+def deleted_accounts() -> sa.Select:
+    """Only accounts whose deletion is recorded: one that an earlier release let go keeps what it has until it is asked for."""
+    return _ids(AccountActRow.account_id, AccountActRow.act == DELETED, AccountActRow.changed, AccountActRow.account_id.in_(_ids(UserRow.id, UserRow.released_at.is_not(None))))
+
+
 def left_behind() -> Iterator[tuple[str, sa.Select]]:
     """Deleted accounts that still have rows of a conversation that ended later, by table.
 
-    The rows stayed because somebody else was in it. Only accounts whose deletion is
-    recorded: one that an earlier release let go keeps what it has until it is asked for.
+    The rows stayed because somebody else was in it.
     """
-    deleted = _ids(AccountActRow.account_id, AccountActRow.act == DELETED, AccountActRow.changed, AccountActRow.account_id.in_(_ids(UserRow.id, UserRow.released_at.is_not(None))))
+    deleted = deleted_accounts()
     for table in TABLES:
         for column in (column for column, whose in table.found.items() if whose is Whose.LEFTOVER):
             here = sa.column(column)
