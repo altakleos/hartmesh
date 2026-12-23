@@ -514,10 +514,14 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   in the same transaction. If `disable` is interrupted, run it again to finish
   cleanup. Both forms of `enable` discard any remaining personal connection
   codes and receipts before lifting the refusal. Use a fresh code to link
-  another account. The command records what it held for the identity
-  -- migration `0027_account_access` -- before it acts on it, so an
-  interrupted command leaves a record a re-run completes; `list` shows every
-  record still held, under `holds`.
+  another account. What is held is recorded for the identity (migrations
+  `0027_account_access` and `0083_held_while_off`) in the same transaction
+  that turns it off, so a command interrupted at any point has lost nothing;
+  `list` shows every record still held, under `holds`. Once the runs are over
+  the command looks again and holds what a request it had let in still made;
+  if that look fails, the two surfaces are unconfirmed and a re-run repeats it.
+  The person's own connections (their mail account, say) that they had
+  switched on for synths are switched off and recorded the same way.
   It also **ends the work waiting to run** for the person, so none of it
   runs once they are back: every queued scheduled occurrence, manual
   triggers included. A launch that reads the refusal ends the same way instead of
@@ -536,7 +540,11 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   since is left as it is (`changed_since`, `gone`), and one that could not
   be turned back on (`restore_failed`) stays in the record, its surface
   named under `surfaces_unconfirmed` with exit **2**, for a re-run to try
-  again. A restore that finds no record says so in its `note`: the
+  again. One whose account was turned off again meanwhile
+  (`turned_off_again`) stays off and in the record, for the next restore.
+  `synth_connections.returned` counts the person's own connections switched
+  on again for synths: only the very same connection, and only where the
+  person may still use the synth. A plain `enable` discards that record too. A restore that finds no record says so in its `note`: the
   `disable` held nothing, or a plain `enable` discarded it. Sessions and tokens never come back,
   with or without the flag. A plain `enable` followed by another `disable`
   and a restore turns on only what that second `disable` held.
@@ -794,7 +802,7 @@ turned off, with a recurring schedule and a Slack binding held, once the
 suspension is lifted:
 
 ```json
-{"account": {"disabled": false, "…": "…"}, "command": "enable", "held": {"channel_bindings": ["…"], "schedules": ["…"]}, "identity": {"issuer": "https://login.example.com", "subject": "3141592"}, "note": "…", "restore_held": true, "restored": {"channel_bindings": ["…"], "schedules": ["…"], "telegram_bots": 0}, "returncode": 0, "stayed_off": [], "verdict": "enabled"}
+{"account": {"disabled": false, "…": "…"}, "command": "enable", "held": {"channel_bindings": ["…"], "schedules": ["…"]}, "identity": {"issuer": "https://login.example.com", "subject": "3141592"}, "note": "…", "restore_held": true, "restored": {"channel_bindings": ["…"], "schedules": ["…"], "telegram_bots": 0}, "returncode": 0, "stayed_off": [], "synth_connections": {"returned": 1}, "synths": {"owner_again": 0}, "verdict": "enabled"}
 ```
 
 `telegram_bots` counts the held bindings that are Telegram bots; each stops

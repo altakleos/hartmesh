@@ -16,6 +16,7 @@ from deerflow.agent_instances.contract import SHARED, AgentDenied, IsOwner, NotO
 from deerflow.agent_instances.ownership import hold_people
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.service_connections.model import SynthConnectionGrantRow
+from deerflow.persistence.user.access import HeldConnectionGrantRow
 from deerflow.utils.file_io import await_drained
 
 DONE, UNCHANGED, REFUSED = "done", "unchanged", "refused"
@@ -62,6 +63,8 @@ async def change_people(agents, *, actor, instance_id, add=(), remove=()):
                     if held is not None:
                         await session.delete(held)
                         await session.execute(delete(SynthConnectionGrantRow).where(SynthConnectionGrantRow.user_id == user_id, SynthConnectionGrantRow.agent_instance_id == instance_id))
+                        # Then what waits for an account that is off, in this order: turning it off copies the first into the second.
+                        await session.execute(delete(HeldConnectionGrantRow).where(HeldConnectionGrantRow.account_id == user_id, HeldConnectionGrantRow.instance_id == instance_id))
                     changes.append(PersonChange(user_id, change, UNCHANGED if held is None else DONE))
                 elif held is not None:
                     changes.append(PersonChange(user_id, change, UNCHANGED))

@@ -170,9 +170,11 @@ person again -- every covered account's active schedules, paused, and its
 connected channel bindings, which then route nothing -- and names them under
 ``held`` (``schedules``, ``channel_bindings``), counting the Telegram bots among
 those bindings from the stored record (``telegram_bots``, the same key under
-``restored``), so a re-run prints the same number. What it holds is recorded for
-the identity (``identity_holds``, migration ``0027_account_access``) before it is acted on, so a
-command stopped in between leaves a record a re-run completes. It also ends
+``restored``), so a re-run prints the same number. All of it is held, and recorded for
+the identity (``identity_holds``, migration ``0027_account_access``), in the refusal's own transaction, so a
+command stopped right after it has lost nothing. So are the person's own connections that were switched on
+for synths (``held_connection_grants``, migration ``0083_held_while_off``). The second look holds
+what a request let in before the refusal still made. It also ends
 the work waiting to run for them, which would otherwise run once they are
 enabled again: queued scheduled occurrences, manual triggers included
 (``scheduled_occurrences``). A launch already in flight is refused for its
@@ -228,7 +230,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from app.gateway.auth import account_acts, account_rules
+from app.gateway.auth import account_acts, account_holds, account_rules
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import ReleasedAccount, SQLiteUserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
@@ -401,14 +403,6 @@ QUEUED_WORK_SURFACES = ("scheduled_occurrences", "channel_receipts")
 SCHEDULED_OCCURRENCE_ENDED_ERROR = "the owner's account was turned off"
 CHANNEL_RECEIPT_OWNER_REFUSED = "owner_refused"
 
-#: What a failed look for what to hold counts as, under each held surface's
-#: ``not_ended``: whatever it would have found.
-HOLD_LOOK_TARGET = "look"
-
-#: What a failure to forget the person's connect codes counts as, under
-#: ``channel_bindings``'s ``not_ended``: a binding one of them could make.
-CONNECT_CODES_TARGET = "connect-codes"
-
 
 def _surface_of(kind: str) -> str:
     """The surface that reports a held target of ``kind``."""
@@ -439,10 +433,10 @@ class _DurableWork:
 
 @dataclass
 class _Held:
-    """What ``disable`` held and ended of the work waiting to run, across both of its looks."""
+    """What ``disable`` held after the refusal, which holds everything it finds itself, and ended of the work waiting to run."""
 
-    #: Held and could not be: the next look tries again.
-    failed: dict[str, set[str]] = field(default_factory=lambda: {surface: set() for surface in HELD_SURFACES})
+    #: The look for what a request still made could not be done.
+    look_failed: bool = False
     ended: dict[str, int] = field(default_factory=lambda: dict.fromkeys(QUEUED_WORK_SURFACES, 0))
     #: What the latest look found still in a Gateway's hands -- a launch in
     #: flight, a notification a task loop holds, a message being processed:
@@ -470,6 +464,8 @@ class _Disabling:
     document: dict[str, Any] = field(default_factory=dict)
     accounts: list[User] = field(default_factory=list)
     channels: int = 0
+    #: What the refusal held in its own transaction.
+    refused: account_holds.Held = field(default_factory=account_holds.Held)
     held: _Held = field(default_factory=_Held)
     work: _DurableWork = field(default_factory=_DurableWork)
     runs_ended_at: int = 0
@@ -990,9 +986,11 @@ class AccountsCommand:
         state.sessions_ended = change.sessions_ended
         state.synths = {"ownerless": change.ownerless, "operations_abandoned": change.operations_abandoned}
         state.committed = state.clock.now_ms()
+        state.refused = change.held
+        state.held.connect_codes = change.held.connect_codes
 
     async def _disable_reach(self, state: _Disabling) -> None:
-        """What ends at the refusal's commit: sessions and tokens, and the schedules and bindings held before the runs unwind."""
+        """What ends at the refusal's commit: sessions and tokens, and the work that waited to run."""
         issuer, subject = state.identity
         clock, committed = state.clock, state.committed
         # Looked up again only when there was nothing to address: a first
@@ -1035,14 +1033,14 @@ class AccountsCommand:
         ended = [str(covered.id) in state.sessions_ended or await self._users.end_sessions(str(covered.id)) for covered in accounts]
         document["sessions_ended"] = any(ended)
         document["tokens_revoked"] = sum([await self._revoke_tokens(covered) for covered in accounts])
-        document["schedules_held"] = await self._count_schedules(account)
+        document["schedules_held"] = sum(1 for _, owner in state.refused.schedules if owner == str(account.id))
         clock.stopped("sessions", ACTION_ENDED, len(accounts), at_ms=committed)
         clock.stopped("personal_access_tokens", ACTION_REVOKED, document["tokens_revoked"], at_ms=committed)
-        clock.stopped("internal_launches", ACTION_REFUSED_AT_NEXT_USE, sum([await self._count_schedules(covered) for covered in accounts]), at_ms=committed)
+        clock.stopped("internal_launches", ACTION_REFUSED_AT_NEXT_USE, len(state.refused.schedules), at_ms=committed)
         state.channels = await self._count_refused_at_next_use(accounts)
-        # Held before the slow part, so no schedule starts and no binding
-        # routes while the runs unwind; the work already waiting ends with it.
-        await self._hold(state.identity, accounts, state.held, clock)
+        # The refusal held the schedules and the bindings; the work already
+        # waiting ends before the slow part too.
+        await self._end_waiting(accounts, state.held, clock)
         state.accounts = accounts
 
     async def _disable_finish_without_account(self, state: _Disabling, look: _ProcessLook | None, check: int | None) -> None:
@@ -1068,7 +1066,8 @@ class AccountsCommand:
         # authenticated before the refusal may have made a schedule, a run
         # being cancelled may have queued a channel reply, and a task that
         # went terminal has a notification waiting.
-        await self._hold(state.identity, state.accounts, state.held, clock)
+        if await self._hold_again(state.identity, state.held, clock):
+            await self._end_waiting(state.accounts, state.held, clock)
         await self._report_durable_work(state.work, clock, committed=committed, channels=state.channels)
         document["held"] = await self._report_held(state.identity, state.held, clock, committed=committed)
         sandboxes = clock.surfaces.get("sandboxes", {})
@@ -1123,7 +1122,10 @@ class AccountsCommand:
         note = ""
         not_held = [name for name in HELD_SURFACES if name in clock.unconfirmed]
         if not_held:
-            note += f"; some of the {' and '.join(not_held)} could not be held (counted under `not_ended`): they are recorded, so a restore still knows them, but may still run or route until this command is re-run, which tries them again"
+            note += (
+                f"; everything the refusal found is held, but the look for {' and '.join(not_held)} made since by a request it had let in could not be done (counted under `not_ended`): "
+                "such a one may still run or route until this command is re-run"
+            )
         not_ended = [name for name in QUEUED_WORK_SURFACES if name in clock.unconfirmed]
         if not_ended:
             note += f"; the work waiting to run under {', '.join(not_ended)} could not be ended and may run once the person is enabled again; re-run this command to try again"
@@ -1144,68 +1146,32 @@ class AccountsCommand:
                 channels += sum(1 for row in await self._channel_connections.list_connections(user_id) if row.get("status") != "revoked")
         return channels
 
-    async def _hold(self, identity: tuple[str, str], accounts: list[User], held: _Held, clock: SurfaceClock) -> None:
-        """Hold these accounts' active schedules and connected bindings, and end the work waiting to run for them.
-
-        What is held is recorded for the identity *before* it is acted on, so
-        a command stopped in between leaves a record that a re-run completes
-        and a restore can read. Each target is held on its own: one that
-        cannot be is counted and tried again by the next look or re-run.
-        """
-        issuer, subject = identity
-        ids = [str(covered.id) for covered in accounts]
-        if self._channel_connections is not None and ids:
-            # Retire pending codes before listing bindings. A confirmation
-            # that already locked its code commits before this deletion
-            # finishes, so its new binding is included in the hold below.
-            try:
-                held.connect_codes += await self._channel_connections.delete_oauth_states_for_owners(ids)
-            except Exception as exc:  # noqa: BLE001 - counted as a binding not held; the next look tries again
-                logger.warning("Failed to forget a turned-off identity's connect codes: %s", exc)
-                held.failed["channel_bindings"].add(CONNECT_CODES_TARGET)
-            else:
-                held.failed["channel_bindings"].discard(CONNECT_CODES_TARGET)
-        targets: list[tuple[str, str, str]] = []
-        now = datetime.now(UTC)
+    async def _hold_again(self, identity: tuple[str, str], held: _Held, clock: SurfaceClock) -> bool:
+        """Hold what was made since the refusal; False once the person is on again, when nothing of theirs is touched any more."""
         try:
-            if self._schedules is not None:
-                now = await self._schedules.authority_now(fallback=now)
-                for user_id in ids:
-                    targets += [(HELD_SURFACES["schedules"], str(task["id"]), user_id) for task in await self._schedules.list_by_user(user_id) if task.get("status") in ACTIVE_SCHEDULE_STATUSES]
-            if self._channel_connections is not None:
-                for user_id in ids:
-                    targets += [(HELD_SURFACES["channel_bindings"], str(row["id"]), user_id) for row in await self._channel_connections.list_connections(user_id) if row.get("status") == "connected"]
-            recorded_before = {(kind, target_id) for kind, target_id, _ in await self._users.list_holds(issuer, subject)}
-            await self._users.record_holds(issuer, subject, targets)
-        except Exception as exc:  # noqa: BLE001 - the runs must still be cancelled; this look is unconfirmed and the next tries again
+            found = await self._users.hold_again(*identity)
+        except Exception as exc:  # noqa: BLE001 - what the refusal held stays held; this look is unconfirmed and a re-run repeats it
             logger.warning("Failed to look for what to hold for a turned-off identity: %s", exc)
-            for surface in HELD_SURFACES:
-                held.failed[surface].add(HOLD_LOOK_TARGET)
-            targets = []
-            recorded_before = set()
-        else:
-            for surface in HELD_SURFACES:
-                held.failed[surface].discard(HOLD_LOOK_TARGET)
-        changed: set[str] = set()
-        for kind, target_id, user_id in targets:
-            surface = "schedules" if kind == HELD_SURFACES["schedules"] else "channel_bindings"
+            held.look_failed = True
+            return True
+        if found is None:
+            return False
+        held.connect_codes += found.connect_codes
+        for surface, targets in (("schedules", found.schedules), ("channel_bindings", found.bindings)):
+            if targets:
+                held.at_ms[surface] = clock.now_ms()
+        return True
+
+    async def _end_waiting(self, accounts: list[User], held: _Held, clock: SurfaceClock) -> None:
+        """End the work waiting to run for these accounts."""
+        ids = [str(covered.id) for covered in accounts]
+        now = datetime.now(UTC)
+        if self._schedules is not None:
             try:
-                if surface == "schedules":
-                    newly = await self._schedules.hold(target_id, user_id=user_id, now=now)
-                else:
-                    newly = await self._channel_connections.hold_connection(target_id, owner_user_id=user_id)
-            except Exception as exc:  # noqa: BLE001 - one that cannot be held must not leave the others running
-                logger.warning("Failed to hold %s %s: %s", kind, target_id, exc)
-                held.failed[surface].add(target_id)
-                continue
-            held.failed[surface].discard(target_id)
-            if newly:
-                changed.add(surface)
-            elif (kind, target_id) not in recorded_before:
-                # Active when listed, off by the time it was held: someone
-                # else turned it off meanwhile -- its owner's own pause, say --
-                # so it is theirs to turn on, not a restore's.
-                await self._users.discard_holds(issuer, subject, [(kind, target_id)])
+                now = await self._schedules.authority_now(fallback=now)
+            except Exception as exc:  # noqa: BLE001 - only the times written would differ
+                logger.warning("Failed to read the database's clock: %s", exc)
+        changed: set[str] = set()
         for surface in self._queued_work_surfaces():
             try:
                 ended, left = await self._end_queued_work(surface, ids, now=now) if ids else (0, 0)
@@ -1219,7 +1185,7 @@ class AccountsCommand:
             if ended:
                 changed.add(surface)
         looked_at = clock.now_ms()
-        for surface in (*HELD_SURFACES, *QUEUED_WORK_SURFACES):
+        for surface in QUEUED_WORK_SURFACES:
             if surface in changed or surface not in held.at_ms:
                 held.at_ms[surface] = looked_at
 
@@ -1264,8 +1230,9 @@ class AccountsCommand:
         telegram_bots = await self._telegram_bots({(target_id, user_id) for kind, target_id, user_id in record if kind == HELD_SURFACES["channel_bindings"]})
         for surface in HELD_SURFACES:
             facts: dict[str, Any] = {"connect_codes_ended": held.connect_codes, "telegram_bots": telegram_bots} if surface == "channel_bindings" else {}
-            if held.failed[surface]:
-                clock.not_stopped(surface, ACTION_HELD, len(document[surface]), unconfirmed=True, not_ended=len(held.failed[surface]), **facts)
+            if held.look_failed:
+                # ``not_ended`` is 1 for whatever the failed look would have found.
+                clock.not_stopped(surface, ACTION_HELD, len(document[surface]), unconfirmed=True, not_ended=1, **facts)
             else:
                 clock.stopped(surface, ACTION_HELD, len(document[surface]), at_ms=held.at_ms.get(surface, committed), not_ended=0, **facts)
         for surface in self._queued_work_surfaces():
@@ -1408,7 +1375,7 @@ class AccountsCommand:
         issuer, subject = identity
         record = await self._users.list_holds(issuer, subject)
         try:
-            withdrawn = await self._users.enable_identity(issuer, subject, actor=account_acts.OPERATOR, account_id=str(account.id) if account is not None else None, discard_holds=not restore_held)
+            withdrawn = await self._users.enable_identity(issuer, subject, actor=account_acts.OPERATOR, account_id=str(account.id) if account is not None else None, discard_holds=not restore_held, restore_held=restore_held)
         except ReleasedAccount as exc:
             return {"command": "enable", "error": "released", "id": exc.account_id, "returncode": 1}
         if self._sweeps is not None:
@@ -1423,10 +1390,16 @@ class AccountsCommand:
             for kind, target_id, user_id in record:
                 surface = _surface_of(kind)
                 try:
-                    if surface == "schedules":
-                        outcome = await self._schedules.restore_held(target_id, user_id=user_id, now=now) if self._schedules is not None else "not_reached"
-                    else:
-                        outcome = await self._channel_connections.restore_held_connection(target_id, owner_user_id=user_id) if self._channel_connections is not None else "not_reached"
+                    async with self._users.while_on(issuer, subject, user_id) as session:
+                        if session is None:
+                            # Turned off meanwhile: it stays off, and stays recorded.
+                            stayed_off.append({"surface": surface, "id": target_id, "reason": "turned_off_again"})
+                            continue
+                        if surface == "schedules":
+                            outcome = await self._schedules.restore_held(target_id, user_id=user_id, now=now, session=session) if self._schedules is not None else "not_reached"
+                        else:
+                            outcome = await self._channel_connections.restore_held_connection(target_id, owner_user_id=user_id, session=session) if self._channel_connections is not None else "not_reached"
+                        await account_holds.settle(session, issuer, subject, (kind, target_id, user_id), restored=outcome == "restored")
                 except Exception as exc:  # noqa: BLE001 - one that cannot be restored must not hold back the others
                     logger.warning("Failed to restore held %s %s: %s", kind, target_id, exc)
                     stayed_off.append({"surface": surface, "id": target_id, "reason": "restore_failed"})
@@ -1435,7 +1408,6 @@ class AccountsCommand:
                     restored[surface].append(target_id)
                 else:
                     stayed_off.append({"surface": surface, "id": target_id, "reason": outcome})
-                await self._users.discard_holds(issuer, subject, [(kind, target_id)])
             restored = {surface: sorted(ids) for surface, ids in restored.items()}
         owners = {target_id: user_id for kind, target_id, user_id in record if kind == HELD_SURFACES["channel_bindings"]}
         restored["telegram_bots"] = await self._telegram_bots({(target_id, owners[target_id]) for target_id in restored["channel_bindings"]})
@@ -1447,6 +1419,8 @@ class AccountsCommand:
             "verdict": "enabled" if withdrawn else "already_enabled",
             "account": _account_document(refreshed) if refreshed is not None else None,
             "synths": {"owner_again": withdrawn.owner_again},
+            # The person's own connections, switched on again for synths.
+            "synth_connections": {"returned": withdrawn.grants_again},
             "restore_held": restore_held,
             "held": held,
             "restored": restored,
@@ -1462,6 +1436,8 @@ class AccountsCommand:
                 "; what the disable held is on again, each schedule at its next occurrence from now, except what is named under `stayed_off`: "
                 "a `once` schedule whose time passed during the hold (`time_passed`) stays paused, and one changed or removed since (`changed_since`, `gone`) is left as it is"
             )
+            if any(entry["reason"] == "turned_off_again" for entry in stayed_off):
+                document["note"] += "; the ones whose reason is `turned_off_again` met a new refusal and are still recorded for it"
             if failed:
                 document["note"] += "; the ones whose reason is `restore_failed` could not be turned back on and are still recorded; re-run this command with --restore-held to try them again"
             if not record:
@@ -1635,6 +1611,7 @@ class AccountsCommand:
             counts["conversations"] = {"to_delete": await ownership.conversations_left_empty(session, account_id)}
             await self._purge_released_search_rows(session, account_id, gone)
             deleted_connections, cancellations = await session.run_sync(self._remove_released_connections, account_id)
+            await account_holds.forget(session, account_id)
         # Cancellation cannot interfere with the account transaction or cancel
         # a credential when an unrelated release step rolls back.
         cancelled = 0

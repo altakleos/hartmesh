@@ -20,11 +20,12 @@ from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
 
 from app.connections.authority import lock_company_administrator
-from app.gateway.auth import account_acts, account_rules
+from app.gateway.auth import account_acts, account_holds, account_rules
 from app.gateway.auth.accounts import AccountsCommand, CommandError
 from app.gateway.auth.models import User
 from deerflow.persistence.channel_connections import ChannelConnectionRepository, ChannelCredentialCipher
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow
+from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
 
 BACKEND = Path(__file__).parents[1]
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
@@ -157,7 +158,11 @@ LOCKS = (
     ("conversations", r"^UPDATE threads_meta|FROM threads_meta.* FOR "),
     ("users", r"^(UPDATE|INSERT INTO) users|FROM users.* FOR "),
     ("synths", r"^UPDATE agent_instances |FROM agent_instances.* FOR "),
+    # A person's own connections and where they are used: one thing, under that person's key.
+    ("own connections", r"FROM service_connections.* FOR |^(DELETE FROM|INSERT INTO) synth_connection_grants|FROM synth_connection_grants.* FOR "),
+    ("schedules", r"^UPDATE scheduled_tasks |FROM scheduled_tasks.* FOR "),
     ("chat apps", r"^UPDATE channel_connections|FROM channel_connections.* FOR "),
+    ("what is held", r"^(DELETE FROM|INSERT INTO) (identity_holds|account_returned_work)"),
     ("work", r"^UPDATE (subagent_batch|runs|telegram_bot_links)|FROM (subagent_batch\w*|runs|telegram_bot_links).* FOR "),
 )
 ORDER = [name for name, _ in LOCKS]
@@ -203,6 +208,27 @@ async def _world(installation):
         await chat.create_oauth_state(owner_user_id=str(bo.id), provider="slack", state=state, expires_at=datetime.now(UTC) + timedelta(minutes=10))
         await chat.confirm_binding(provider="slack", state=state, external_account_id=f"U{next(counter)}", workspace_id="T1")
 
+    schedules = ScheduledTaskRepository(installation.sf)
+    weekly = dict(user_id=str(bo.id), thread_id="chat", context_mode="reuse_thread", assistant_id=None, title="Weekly", prompt="Go", schedule_type="cron", schedule_spec={"cron": "0 8 * * 1"}, timezone="UTC")
+    for number in range(3):
+        await schedules.create(task_id=f"weekly-{number}", next_run_at=datetime.now(UTC) + timedelta(days=7), **weekly)
+
+    async def change_schedules():
+        for number in (2, 0, 1):
+            await schedules.update(f"weekly-{number}", user_id=str(bo.id), updates={"status": "enabled", "title": f"Weekly {next(counter)}"})
+
+    async def bring_back():
+        await users.enable_identity(ISSUER, sub, actor=account_acts.OPERATOR, restore_held=True)
+        for kind, target, owner in await users.list_holds(ISSUER, sub):
+            async with users.while_on(ISSUER, sub, owner) as session:
+                if session is None:
+                    continue
+                if kind == account_holds.SCHEDULE:
+                    outcome = await schedules.restore_held(target, user_id=owner, now=datetime.now(UTC), session=session)
+                else:
+                    outcome = await chat.restore_held_connection(target, owner_user_id=owner, session=session)
+                await account_holds.settle(session, ISSUER, sub, (kind, target, owner), restored=outcome == "restored")
+
     async def first_sign_in():
         name = f"new-{next(counter)}"
         await users.create_user(User(email=f"{name}@example.com", oauth_provider="sso", oauth_id=sub + name, oauth_issuer=ISSUER))
@@ -217,6 +243,9 @@ async def _world(installation):
         chat=chat,
         paths={
             "turn off": lambda: users.disable_identity(ISSUER, sub, actor=account_acts.OPERATOR),
+            "look again": lambda: users.hold_again(ISSUER, sub),
+            "bring back": bring_back,
+            "change schedules": change_schedules,
             "turn on": lambda: users.enable_identity(ISSUER, sub, actor=account_acts.OPERATOR),
             "limit": lambda: users.limit_role(ISSUER, sub, "user"),
             "lift": lambda: users.lift_role_limit(ISSUER, sub),
@@ -233,14 +262,14 @@ async def _world(installation):
     )
 
 
-ACCOUNT_PATHS = ("turn off", "turn on", "limit", "lift", "sign in", "first sign-in", "first set-up", "change the account", "change the password", "release the address")
+ACCOUNT_PATHS = ("turn off", "look again", "turn on", "limit", "lift", "sign in", "first sign-in", "first set-up", "change the account", "change the password", "release the address")
 
 
 @pytest.mark.asyncio
 async def test_every_change_of_an_account_takes_the_installation_first_and_the_rest_in_one_order(installation):
     world = await _world(installation)
     await world.paths["confirm a code"]()
-    postgres = installation.engine.dialect.name == "postgresql"
+    postgres, held = installation.engine.dialect.name == "postgresql", set()
     for name, path in world.paths.items():
         with _Order(installation.engine) as seen:
             await path()
@@ -252,9 +281,11 @@ async def test_every_change_of_an_account_takes_the_installation_first_and_the_r
         assert seen.taken, name
         for locks in seen.taken:
             assert locks == sorted(locks, key=ORDER.index), (name, locks)
+            held.update(locks if name in ("turn off", "bring back") else ())
             assert "work" not in locks, "the rows of large jobs, runs and chat bots are never taken with an account"
             if name in ACCOUNT_PATHS:
                 assert locks[0] == "installation", (name, locks)
+    assert not postgres or {"schedules", "chat apps", "what is held"} <= held
 
 
 CROSSINGS = [
@@ -265,6 +296,12 @@ CROSSINGS = [
     ("turn off", "turn on"),
     ("turn off", "connect a service"),
     ("turn off", "disconnect the chat app"),
+    ("turn off", "change schedules"),
+    ("turn off", "bring back"),
+    ("look again", "confirm a code"),
+    ("bring back", "confirm a code"),
+    ("bring back", "change schedules"),
+    ("bring back", "disconnect the chat app"),
     ("turn on", "confirm a code"),
     ("disconnect the chat app", "disconnect the chat app"),
     ("disconnect the chat app", "confirm a code"),

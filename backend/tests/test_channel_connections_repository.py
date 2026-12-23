@@ -23,6 +23,7 @@ from deerflow.persistence.channel_connections import (
     ChannelCredentialRow,
     ChannelOAuthStateRow,
 )
+from deerflow.persistence.channel_connections.sql import hold_connections
 
 
 @pytest.fixture
@@ -563,7 +564,9 @@ class TestChannelConnectionRepository:
         receipt = dict(owner_user_id="alice", provider="slack", attempt_id=repo.hash_state("original"))
         confirmed = await repo.confirm_binding(**delivery)
         assert await repo.get_binding_connection_id(**receipt) == confirmed.connection_id
-        assert await repo.hold_connection(confirmed.connection_id, owner_user_id="alice")
+        async with repo.session_factory() as session, session.begin():
+            stopped, held_before = await hold_connections(session, ["alice"])
+            assert ([row.id for row in stopped], held_before) == ([confirmed.connection_id], [])
         assert await repo.get_binding_connection_id(**receipt) is None
         assert await repo.confirm_binding(**delivery) is None
         assert await repo.restore_held_connection(confirmed.connection_id, owner_user_id="alice") == "restored"
