@@ -586,7 +586,7 @@ class AgentWork:
             return receipt
         if admission is not None:
             await admission(session)
-        if request.action in {"edit", "reconcile_mandate", "reopen", "changes_requested"}:
+        if request.action in {"edit", "reconcile_mandate", "reopen", "changes_requested", "input", "decide"}:
             await timed_tasks.require_newest(session, work_id, changes=request.action == "changes_requested")
         if row.revision != request.expected_revision or row.assignment_revision != request.expected_assignment_revision or row.revision >= 2147483647:
             raise WorkRevisionConflict("Work changed; reload before acting")

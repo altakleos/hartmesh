@@ -294,10 +294,11 @@ class TimedTasks:
         """Give the newest assignment the new words too, if it rests without a result.
 
         That closes its question. One that is worked on or done keeps its
-        words, and so does one that was made and is about to start.
+        words, and so does one that was made and is about to start. While a
+        task for one time is about to run again, that piece will read them.
         """
         work_id = await timed_tasks.last_made(session, task.id)
-        if work_id is None or await self._started(session, work_id) != "at rest":
+        if work_id is None or await self._started(session, work_id) != "at rest" or await timed_tasks.gone_on(session, [work_id]):
             return
         row = await session.get(AgentWorkRow, work_id, populate_existing=True)
         if row.status in {"open", "blocked"}:

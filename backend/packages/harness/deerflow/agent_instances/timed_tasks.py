@@ -8,7 +8,8 @@ showing them, nothing else.
 
 from datetime import UTC, datetime
 
-from sqlalchemy import Text, cast, delete, exists, or_, select, true, update
+from sqlalchemy import Text, and_, cast, delete, exists, or_, select, true, update
+from sqlalchemy.orm import aliased
 
 from deerflow.agent_instances.contract import Refusal
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow, HumanInputResponseRow
@@ -86,9 +87,10 @@ async def require_newest(session, work_id: str, *, starts: str | None = None, ch
         return False
     if status == "cancelled":
         raise task_withdrawn()
-    if await last_made(session, task_id) != work_id:
-        told = "A newer result has come since. Ask for changes to that one." if changes else "The task has gone on since, so nobody works on this earlier piece any more."
-        raise Refusal(told, reason="newer-piece")
+    last = await last_made(session, task_id)
+    if last != work_id:
+        because, told = await _stands(session, last) if changes else ("made", "The task has gone on since, so nobody works on this earlier piece any more.")
+        raise Refusal(told, reason="newer-piece", because=because)
     # A repeating task skips the time if this piece waits for a person by
     # then. A task for one time never does, so its next piece comes for certain.
     time = ScheduledTaskRunRow
@@ -96,6 +98,44 @@ async def require_newest(session, work_id: str, *, starts: str | None = None, ch
     if await session.scalar(coming.where(time.task_id == task_id, ScheduledTaskRow.schedule_type == "once", piece.work_id.is_(None), time.status.in_(("queued", "launching"))).limit(1)):
         raise Refusal("The task is about to run again. Wait for the new result and go on with that.", reason="piece-working")
     return True
+
+
+_SINCE = {
+    "result": "A newer result has come since. Ask for changes to that one.",
+    "done": "A newer result has come since. Reopen that one if it has to change.",
+    "working": "The task has gone on since and is being worked on. Wait for the new result.",
+    "question": "The task has gone on since and asks a question now. Answer that one.",
+    "resume": "The task has gone on since, and its newer piece waits to be resumed. Go on with that one.",
+    "stopped": "The task has gone on since and was stopped. Run it again if you still need a result.",
+    "unfinished": "The task has gone on since and did not finish. Resume its newer piece or run the task again.",
+}
+
+
+async def _stands(session, work_id: str) -> tuple[str, str]:
+    """How the newest piece stands, for somebody who asks for changes to an earlier one."""
+    from deerflow.agent_instances.timed_task_views import _pieces
+
+    beside = await session.scalar(select(ScheduledTaskPieceRow).where(ScheduledTaskPieceRow.work_id == work_id))
+    piece = (await _pieces(session, [work_id]))[work_id]
+    state = piece.state(beside) if piece.attempt is not None else "working"
+    if state == "result" and not beside.repeats:
+        # Nobody has to review it any more, so it takes no changes.
+        state = "done"
+    known = {"review": "result", "answered": "resume", "changes": "resume", "changed": "resume"}.get(state, state)
+    because = known if known in _SINCE else "unfinished"
+    return because, _SINCE[because]
+
+
+async def gone_on(session, work_ids) -> set[str]:
+    """Those of these assignments that ``require_newest`` refuses to go on with."""
+    if not SYNTH_TASKS_READY or not work_ids:
+        return set()
+    piece, time, task = ScheduledTaskPieceRow, ScheduledTaskRunRow, ScheduledTaskRow
+    later, its_time = aliased(piece), aliased(time)
+    comes = and_(task.schedule_type == "once", its_time.status.in_(("queued", "launching")))
+    newer = exists().where(later.task_id == piece.task_id, its_time.id == later.occurrence_id, its_time.occurrence_seq > time.occurrence_seq, or_(later.work_id.is_not(None), comes))
+    query = select(piece.work_id).join(time, time.id == piece.occurrence_id).join(task, task.id == piece.task_id)
+    return set(await session.scalars(query.where(piece.work_id.in_(work_ids), or_(task.status == "cancelled", newer))))
 
 
 def task_withdrawn() -> Refusal:

@@ -1,6 +1,7 @@
 """Asking for changes to what a task at set times reported, although nobody has to review it."""
 
 import asyncio
+from datetime import UTC, datetime
 
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
@@ -8,8 +9,9 @@ from test_agent_instances import instances as instances
 from test_agent_work_records import work as work
 from test_synth_worker import _no_room
 from test_synth_worker import company as company
+from test_timed_piece_ends import QUESTION
 from test_timed_piece_ends import works as works
-from test_timed_piece_skips import resume
+from test_timed_piece_skips import answer, question_of, resume
 from test_timed_task_acts import STRANGER, TASKS, said
 from test_timed_task_acts import act as act
 from test_timed_task_acts import ask as ask
@@ -22,12 +24,18 @@ from test_work_execution import execution as execution
 
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import Refusal, ResidentBusy
+from deerflow.agent_instances.human_input import HumanInput
+from deerflow.agent_instances.human_input_contract import CreateRequest
 from deerflow.agent_instances.work import AgentWork
+from deerflow.persistence.agent_instances.human_input import HumanInputResponseRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
+from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 
 pytestmark = pytest.mark.asyncio
 NEWER = "A newer result has come since. Ask for changes to that one."
+WORKING = "The task has gone on since and is being worked on. Wait for the new result."
+AGAIN = "The task is about to run again. Wait for the new result and go on with that."
 
 
 @pytest.fixture
@@ -128,14 +136,136 @@ async def test_older_results_are_only_for_reading(company, works, read, wish):
     await one_result(company, works)
     await next_time(company)
     # The next piece is worked on, and then has its own result.
-    for _ in range(2):
+    for told in (WORKING, NEWER):
         refused = await wish(works[0])
-        assert said(refused) == (409, "newer-piece") and refused.json()["detail"] == NEWER
+        assert said(refused) == (409, "newer-piece") and refused.json()["detail"] == told
         await company.poll()
         if (await works[1].now())["status"] == "open":
             await reports(works[1])
     assert await reported(company, works, read) == ["The first report"]
     assert (await wish(works[1])).status_code == 200
+
+
+async def _asked(work, **changes):
+    await work.report(**QUESTION | changes)
+    await work.end()
+
+
+async def _answered(work):
+    await _asked(work)
+    await answer(work)
+
+
+async def _changes(work):
+    await reports(work)
+    await work.order("changes_requested", note="Longer")
+
+
+async def _failed(work):
+    await work.end("error")
+
+
+async def _stopped(work):
+    await work.order("stop")
+    await work.end("interrupted")
+
+
+async def _cancelled(work):
+    await _failed(work)
+    await work.order("cancel")
+
+
+WAITS_FOR_RESUME = "The task has gone on since, and its newer piece waits to be resumed. Go on with that one."
+FAILED = "The task has gone on since and did not finish. Resume its newer piece or run the task again."
+STOPPED = "The task has gone on since and was stopped. Run it again if you still need a result."
+SINCE = {
+    "it asks": (_asked, "question", "The task has gone on since and asks a question now. Answer that one."),
+    "it was answered": (_answered, "resume", WAITS_FOR_RESUME),
+    "changes are wanted": (_changes, "resume", WAITS_FOR_RESUME),
+    "it failed": (_failed, "unfinished", FAILED),
+    "it was stopped": (_stopped, "stopped", STOPPED),
+    "it was closed": (_cancelled, "stopped", STOPPED),
+}
+
+
+@pytest.mark.parametrize("since", SINCE)
+async def test_the_refusal_says_how_the_newer_piece_stands(company, works, wish, since):
+    happens, because, told = SINCE[since]
+    await one_result(company, works)
+    await next_time(company)
+    await happens(works[1])
+    for _ in range(2):
+        refused = (await wish(works[0])).json()
+        assert (refused["reason"], refused["because"], refused["detail"]) == ("newer-piece", because, told)
+        await company.poll()
+
+
+async def test_a_newer_result_that_takes_no_changes_is_to_be_reopened(company, works, act, wish):
+    await company.once()
+    await company.poll()
+    await reports(works[0])
+    await company.poll()
+    assert (await act("run", "once")).status_code == 200
+    await company.poll()
+    await company.write(AgentWorkRow, AgentWorkRow.id == works[1].scope.work_id, review_required=False)
+    await reports(works[1])
+    refused = (await wish(works[0])).json()
+    assert (refused["because"], refused["detail"]) == ("done", "A newer result has come since. Reopen that one if it has to change.")
+
+
+async def _decides(work):
+    row, current = await question_of(work), await work.now()
+    basis = {"id": row.id, "revision": row.revision, "request_revision": row.request_revision, "response_ids": []}
+    await work.order("decide", note="Take the first", blocker_id=current["blocker"]["id"], blocker_revision=current["blocker"]["revision"], request_basis=basis)
+
+
+async def _asks_itself(work):
+    """The owner writes a question of their own to the piece."""
+    current = await work.now()
+    words = dict(purpose="information", question="Which?", reason="Unknown", expected_response="A name")
+    body = CreateRequest(operation_id=operation(), expected_work_revision=current["revision"], expected_assignment_revision=current["assignment_revision"], **words)
+    await HumanInput(work.company.service.work).create(actor=ALICE, instance_id=work.company.instance.id, work_id=work.scope.work_id, request=body)
+
+
+@pytest.mark.parametrize("moment", ["it waits", "it is being started", "it was made"])
+@pytest.mark.parametrize("way", ["answer", "not known", "decide", "ask"])
+async def test_nothing_is_taken_for_a_piece_nobody_can_resume(company, works, waits, monkeypatch, way, moment):
+    await company.once()
+    await company.poll()
+    if way == "ask":
+        await works[0].end("error")
+    else:
+        await _asked(works[0], purpose="decision" if way == "decide" else "information")
+    await company.poll()
+    asks = [("request", None)] if way != "ask" else [("unfinished", "error")]
+    assert await waits() == asks
+    # It got a new date meanwhile, and that has come.
+    now = datetime.now(UTC)
+    await company.write(ScheduledTaskRow, status="enabled", next_run_at=now, schedule_spec={"run_at": now.isoformat()})
+    if moment != "it was made":
+        _no_room(company, monkeypatch, ResidentBusy("Analyst"))
+    await company.poll()
+    (_first, (time, beside)) = await company.history("once")
+    assert (time.status, beside.work_id is None) == (("running", False) if moment == "it was made" else ("queued", True))
+    if moment == "it is being started":
+        await company.write(ScheduledTaskRunRow, ScheduledTaskRunRow.id == time.id, status="launching")
+    before, events = await works[0].now(), len(await company.rows(HumanInputResponseRow))
+    do = {"answer": answer, "not known": lambda work: answer(work, "cannot_provide"), "decide": _decides, "ask": _asks_itself}[way]
+    with pytest.raises(Refusal) as refused:
+        await do(works[0])
+    gone = ("newer-piece", "The task has gone on since, so nobody works on this earlier piece any more.")
+    assert (refused.value.reason, str(refused.value)) == (gone if moment == "it was made" else ("piece-working", AGAIN))
+    assert (await works[0].now(), len(await company.rows(HumanInputResponseRow))) == (before, events)
+    # A question that takes no answer does not wait for one.
+    if way != "ask":
+        assert await waits() == []
+        request_id = (await question_of(works[0])).id
+        read = await HumanInput(company.service.work).get(actor=ALICE, request_id=request_id)
+        assert (read["can_answer"], read["can_decide"]) == (False, False)
+    if moment == "it waits":
+        # Given up before it made anything, it leaves this piece the newest.
+        await company.write(ScheduledTaskRunRow, ScheduledTaskRunRow.id == time.id, status="failed")
+        await do(works[0])
 
 
 async def test_a_withdrawn_task_takes_no_changes(company, works, act, wish):
@@ -168,12 +298,25 @@ async def test_a_task_for_one_time_that_runs_again_keeps_its_earlier_piece_as_it
 
     with pytest.raises(Refusal) as refused:
         await go_on()
-    assert (refused.value.reason, str(refused.value)) == ("piece-working", "The task is about to run again. Wait for the new result and go on with that.")
+    assert (refused.value.reason, str(refused.value)) == ("piece-working", AGAIN)
     assert await works[0].now() == before
 
     # Given up before it made anything, it leaves this piece the newest.
     await company.write(ScheduledTaskRunRow, ScheduledTaskRunRow.status.in_(("queued", "launching")), status="failed")
     await go_on()
+
+
+async def test_new_words_reach_the_piece_that_is_about_to_run_and_no_earlier_one(company, works, act):
+    await company.once()
+    await company.poll()
+    await works[0].end("error")
+    await company.poll()
+    assert (await act("run", "once")).status_code == 200
+    changed = await act("change", "once", objective="Write it on one page")
+    assert changed.status_code == 200, changed.text
+    await company.poll()
+    assert (await works[0].now())["objective"] != "Write it on one page"
+    assert (await works[1].now())["objective"] == "Write it on one page"
 
 
 async def test_the_next_result_of_a_task_for_one_time_takes_the_changes(company, works, act, wish):
@@ -266,6 +409,6 @@ async def test_a_piece_made_first_refuses_the_changes(company, works, monkeypatc
     company.start_gateway()
     reached, go_on = held_open(monkeypatch, "delegate")
     polled, refused = await second_waits_for_first(reached, go_on, company.poll(), works[0].order("changes_requested", note="Shorter"))
-    assert polled is None and isinstance(refused, Refusal) and (refused.reason, str(refused)) == ("newer-piece", NEWER)
+    assert polled is None and isinstance(refused, Refusal) and (refused.reason, str(refused)) == ("newer-piece", WORKING)
     assert [(time.status, piece.outcome) for time, piece in await company.history()] == [("success", "result"), ("running", None)]
     assert sorted(piece.status for piece in await company.made()) == ["completed", "open"]

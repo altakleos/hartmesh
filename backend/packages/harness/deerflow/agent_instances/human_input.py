@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
-from deerflow.agent_instances import agent_access
+from deerflow.agent_instances import agent_access, timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.human_input_contract import CreateRequest, RequestCommand, Respond
 from deerflow.agent_instances.work import UNRESOLVED, _date
@@ -48,11 +48,12 @@ class HumanInput:
         """A question goes to whoever owns the synth when it is read; everyone with access reads it."""
         read = await session.get(HumanInputReadRow, (row.id, actor.subject_id))
         recovers = can_write and await agent_access.owner(session, parent.id, actor.subject_id)
-        return await self.work._redact(session, actor, parent, self._values(parent, work, row, recovers=recovers, read_revision=read.revision if read else 0))
+        gone = await timed_tasks.gone_on(session, [work.id]) if recovers and row.state != "closed" else ()
+        return await self.work._redact(session, actor, parent, self._values(parent, work, row, recovers=recovers, read_revision=read.revision if read else 0, gone=gone))
 
-    def _values(self, parent, work, row, *, recovers, read_revision):
-        """All of a question; its sources are still to be redacted."""
-        answers = bool(recovers and row.state != "closed" and self._source_current(row, work))
+    def _values(self, parent, work, row, *, recovers, read_revision, gone):
+        """All of a question; its sources are still to be redacted. For what is ``gone`` nobody can use an answer."""
+        answers = bool(recovers and row.state != "closed" and self._source_current(row, work) and (row.purpose == "review" or work.id not in gone))
         values = {c.name: _date(v) if isinstance(v, datetime) else v for c in row.__table__.columns if c.name != "recipient_id" and (v := getattr(row, c.name)) is not None}
         return {
             **values,
@@ -74,7 +75,8 @@ class HumanInput:
         read = HumanInputReadRow
         reads = select(read.request_id, read.revision).where(read.actor_id == actor.subject_id, read.request_id.in_([row.id for row, *_ in found]))
         seen = {request_id: revision for request_id, revision in await session.execute(reads)}
-        values = [self._values(parent, work, row, recovers=can_write and parent.owner_id == actor.subject_id, read_revision=seen.get(row.id, 0)) for row, parent, work in found]
+        gone = await timed_tasks.gone_on(session, {work.id for row, _parent, work in found if row.state != "closed"})
+        values = [self._values(parent, work, row, recovers=can_write and parent.owner_id == actor.subject_id, read_revision=seen.get(row.id, 0), gone=gone) for row, parent, work in found]
         return [{key: kept for key, kept in value.items() if key != "sources"} for value in values]
 
     @staticmethod
@@ -279,6 +281,8 @@ class HumanInput:
                     raise AgentConflict("Resolve the pending lifecycle operation first")
                 if (work.revision, work.assignment_revision) != (request.expected_work_revision, request.expected_assignment_revision):
                     raise AgentConflict("Work changed; reload before requesting input")
+                if request.purpose != "review":
+                    await timed_tasks.require_newest(session, work.id)
                 if await session.scalar(select(HumanInputRequestRow.id).where(HumanInputRequestRow.work_id == work.id, HumanInputRequestRow.state != "closed")):
                     raise AgentConflict("This Work already has a live request; withdraw or change its scope first")
                 await self.work._admit_sources(session, actor, parent, request.sources)
@@ -343,6 +347,9 @@ class HumanInput:
                     await admission(session)
                 if row.state == "closed" or not self._source_current(row, work) or (row.request_revision, row.assignment_revision) != (request.expected_request_revision, request.expected_assignment_revision):
                     raise AgentConflict("The request changed; reload before replying")
+                if row.purpose != "review":
+                    # Only "Resume" brings an answer to the synth.
+                    await timed_tasks.require_newest(session, work.id)
                 await self._mutable_work(session, parent, work, responding=True)
                 await self.work._admit_sources(session, actor, parent, request.sources)
                 if request.choice is not None and request.choice not in row.choices:
