@@ -66,6 +66,41 @@ def _inconsistent(field: str) -> PydanticCustomError:
     return PydanticCustomError("inconsistent_field", "Inconsistent catalogue field", {"field": field})
 
 
+class ServiceActions(_Model):
+    """The service's tools as the provider sorted them on that day. Treat one that neither names as critical."""
+
+    critical: ToolList
+    ordinary: ToolList
+    sorted: str
+
+
+class ChoiceWords(_Model):
+    name: LocalizedText
+    text: LocalizedText
+
+
+class ServiceChoices(_Model):
+    """How the two ways to use a service with critical tools are called."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    without: ChoiceWords
+    with_: ChoiceWords = Field(alias="with")
+    note: LocalizedText | None = None
+
+
+GENERAL_CHOICES = ServiceChoices(
+    without=ChoiceWords(
+        name=LocalizedText(en="Limited", zh="受限"),
+        text=LocalizedText(en="{product} holds some actions back, such as those that reach other people.", zh="{product} 会阻止部分操作，例如会影响到其他人的操作。"),
+    ),
+    with_=ChoiceWords(
+        name=LocalizedText(en="Everything", zh="全部"),
+        text=LocalizedText(en="It can do everything {service} offers.", zh="它可以使用 {service} 提供的所有功能。"),
+    ),
+)
+
+
 class ServiceDisplay(_Model):
     category: Identifier | None = None
     picture: str | None = None
@@ -73,6 +108,8 @@ class ServiceDisplay(_Model):
     note: LocalizedText | None = None
     limit_notes: dict[str, LocalizedText] = Field(default_factory=dict)
     key_help: dict[str, LocalizedText] = Field(default_factory=dict)
+    # Always there for a service with ``actions``, never without.
+    choices: ServiceChoices | None = None
 
 
 class SetupStep(_Model):
@@ -190,6 +227,8 @@ class ServiceEntry(_Model):
     kinds: ConnectionKinds
     key_fields: tuple[KeyField, ...] | None = None
     tools: ConnectionTools
+    # Read from a pack only once ``synth_start`` is open. Nothing limits a synth by it yet.
+    actions: ServiceActions | None = None
     verified: str | None = None
     omitted: ServiceOmitted | None = None
 

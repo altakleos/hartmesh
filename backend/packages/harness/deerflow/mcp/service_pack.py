@@ -11,21 +11,27 @@ import struct
 from collections import defaultdict
 from contextlib import ExitStack
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
+from deerflow.config import synth_start
 from deerflow.mcp.service_catalog import (
     _ID,
     _REGISTRATION_FIELDS,
+    GENERAL_CHOICES,
     BlockedMatch,
+    ChoiceWords,
     CountedText,
     LocalizedText,
     PackReport,
+    ServiceActions,
     ServiceBlockRule,
     ServiceCatalog,
     ServiceCategory,
+    ServiceChoices,
     ServiceClientDisplay,
     ServiceDisplay,
     ServiceEntry,
@@ -46,7 +52,9 @@ _SERVICE_VALUES = frozenset({"service", "product"})
 _GUIDE_VALUES = frozenset({"product", "vendor", "services"})
 _KINDS = ("company", "personal", "shared_synth")
 _KNOWN_SERVICE_FIELDS = ServiceEntry.model_fields.keys()
+_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]+")
 _LEFT_OUT = "service left out"
+_GENERAL_WORDS = "general words are shown for both"
 _GUIDE_HIDDEN = "the guide is not shown"
 _NOTE_HIDDEN = "the note is not shown"
 _GENERIC_LIMIT = "a general sentence is shown"
@@ -132,6 +140,37 @@ def _localized(value, limit, field, *, allowed=frozenset(), bold=False):
         raise _Problem("both en and zh are needed", field)
     text = {lang: _text(value[lang], limit, f"{field}.{lang}", allowed=allowed, bold=bold) for lang in ("en", "zh")}
     return LocalizedText(**text), len(value) - 2
+
+
+def _actions(raw):
+    """As strict as ``tools``: whoever guesses here gives a synth more than somebody chose."""
+    if not isinstance(raw, dict):
+        raise _Problem("not a JSON object", "actions")
+    if raw.keys() - ServiceActions.model_fields.keys():
+        raise _Problem("a field this release does not know", "actions")
+    for field in ServiceActions.model_fields:
+        if field not in raw:
+            raise _Problem("missing", f"actions.{field}")
+    for field in ("critical", "ordinary"):
+        names = raw[field]
+        if not isinstance(names, list):
+            raise _Problem("not a list", f"actions.{field}")
+        if not names:
+            raise _Problem("empty", f"actions.{field}")
+        for position, name in enumerate(names, 1):
+            if not isinstance(name, str) or not _TOOL_NAME.fullmatch(name):
+                raise _Problem("not a tool's name", f"actions.{field}.{position}")
+        if len(set(names)) != len(names):
+            raise _Problem("a tool is named twice", f"actions.{field}")
+    if set(raw["critical"]) & set(raw["ordinary"]):
+        raise _Problem("a tool is in both lists", "actions")
+    try:
+        real = date.fromisoformat(raw["sorted"]).isoformat() == raw["sorted"]
+    except (TypeError, ValueError):
+        real = False
+    if not real:
+        raise _Problem("not a calendar date", "actions.sorted")
+    return ServiceActions(**raw)
 
 
 def _picture_dimensions(data, suffix):
@@ -281,9 +320,9 @@ class _PackReader:
             self.problem(file, exc.field, exc.rule, effect)
             return None
 
-    def optional_localized(self, file, field, value, effect, **rules):
+    def optional_localized(self, file, field, value, effect, *, limit=600, **rules):
         try:
-            text, ignored = _localized(value, 600, field, **rules)
+            text, ignored = _localized(value, limit, field, **rules)
         except _Problem as exc:
             self.problem(file, exc.field, exc.rule, effect)
             return None
@@ -351,13 +390,13 @@ class _PackReader:
             self.categories[identifier] = ServiceCategory(id=identifier, name=name)
 
     def entry_model(self, raw, stem):
-        if raw.keys() - _KNOWN_SERVICE_FIELDS:
+        if raw.keys() - _KNOWN_SERVICE_FIELDS or ("actions" in raw and not synth_start.SYNTH_START_READY):
             raise _Problem("a field this release does not know")
         if raw.get("id") != stem:
             raise _Problem("does not match the file's name", "id")
         if stem in {"callback", "services", "clients"}:
             raise _Problem("a name the routes use", "id")
-        body = {key: value for key, value in raw.items() if key not in ("display", "omitted")}
+        body = {key: value for key, value in raw.items() if key not in ("display", "omitted", "actions")}
         body["name"] = _text(body.get("name"), 60, "name")
         description, ignored = _localized(body.get("description"), 160, "description")
         body["description"] = description.model_dump()
@@ -369,7 +408,7 @@ class _PackReader:
                     fields[position - 1] = {**field, "label": label.model_dump()}
                     ignored += extra
         try:
-            return ServiceEntry.model_validate(body), ignored
+            entry = ServiceEntry.model_validate(body)
         except ValidationError as exc:
             error = exc.errors(include_input=False, include_url=False)[0]
             location = error["loc"]
@@ -395,6 +434,7 @@ class _PackReader:
             if field == "verified":
                 rule = "not a calendar date"
             raise _Problem(rule or {"missing": "missing", "too_short": "empty"}.get(code, "is invalid"), field) from exc
+        return entry.model_copy(update={"actions": _actions(raw["actions"])}) if "actions" in raw else entry, ignored
 
     def read_entries(self):
         entries = {}
@@ -465,7 +505,8 @@ class _PackReader:
         if not isinstance(raw, dict):
             self.problem(file, "display", "not a JSON object", "the block is dropped")
             raw = {}
-        self.unknown(file, "display", len(raw.keys() - ServiceDisplay.model_fields.keys()))
+        known = ServiceDisplay.model_fields.keys() - (set() if synth_start.SYNTH_START_READY else {"choices"})
+        self.unknown(file, "display", len(raw.keys() - known))
         category = raw.get("category")
         if "category" in raw and (not isinstance(category, str) or category not in self.categories):
             self.problem(file, "display.category", "is not a category of connections.json", "the service is uncategorised")
@@ -478,8 +519,41 @@ class _PackReader:
         limit_notes = self.limit_notes(entry, file, raw.get("limit_notes", {}))
         key_help = self.key_help(entry, file, raw.get("key_help", {}))
         picture = self.read_picture(file, raw["picture"]) if "picture" in raw else None
-        display = ServiceDisplay(category=category, glyph=glyph, note=note, limit_notes=limit_notes, key_help=key_help, picture=picture)
+        choices = self.choices(entry, file, raw) if synth_start.SYNTH_START_READY else None
+        display = ServiceDisplay(category=category, glyph=glyph, note=note, limit_notes=limit_notes, key_help=key_help, picture=picture, choices=choices)
         return entry.model_copy(update={"display": display})
+
+    def choices(self, entry, file, display):
+        """The words of both choices, or the general ones for both: half of each would not fit together."""
+        field = "display.choices"
+        if entry.actions is None:
+            if "choices" in display:
+                self.problem(file, field, "the entry has no actions", "the words are dropped")
+            return None
+        raw = display.get("choices")
+        if not isinstance(raw, dict):
+            self.problem(file, field, "not a JSON object" if "choices" in display else "missing", _GENERAL_WORDS)
+            return GENERAL_CHOICES
+        ignored = len(raw.keys() - {"without", "with", "note"})
+        sides = {}
+        for side in ("without", "with"):
+            words = raw.get(side)
+            if not isinstance(words, dict):
+                self.problem(file, f"{field}.{side}", "not a JSON object" if side in raw else "missing", _GENERAL_WORDS)
+                continue
+            ignored += len(words.keys() - {"name", "text"})
+            texts = {}
+            for part, limit in (("name", 40), ("text", 160)):
+                try:
+                    texts[part], extra = _localized(words.get(part), limit, f"{field}.{side}.{part}", allowed=_SERVICE_VALUES)
+                    ignored += extra
+                except _Problem as exc:
+                    self.problem(file, exc.field, exc.rule, _GENERAL_WORDS)
+            if len(texts) == 2:
+                sides[side] = ChoiceWords(**texts)
+        self.unknown(file, field, ignored)
+        note = self.optional_localized(file, f"{field}.note", raw["note"], _NOTE_HIDDEN, limit=300, allowed=_SERVICE_VALUES) if "note" in raw else None
+        return ServiceChoices(**sides, note=note) if len(sides) == 2 else GENERAL_CHOICES.model_copy(update={"note": note})
 
     def limit_notes(self, entry, file, raw):
         if not isinstance(raw, dict):
