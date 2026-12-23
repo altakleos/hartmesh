@@ -55,6 +55,7 @@ export class Company {
   /** The next request to this path is done, and its answer never arrives. */
   losesAnswerOf: string | null = null;
   private hosts: Record<string, number> = {};
+  private readonly pages: Page[] = [];
 
   constructor(
     private readonly request: APIRequestContext,
@@ -105,8 +106,22 @@ export class Company {
     }>("secrets");
   }
 
+  /**
+   * A page asks again on its own, also at the moment a test ends or closes it.
+   * Its answer has nowhere to go then, which would fail a test that has passed.
+   */
+  async leave() {
+    for (const page of this.pages)
+      await page
+        .unrouteAll({ behavior: "ignoreErrors" })
+        .catch((error: unknown) => {
+          if (!page.isClosed()) throw error;
+        });
+  }
+
   /** This person's browser. */
   async browser(page: Page, person: Person, zh = false) {
+    this.pages.push(page);
     mockLangGraphAPI(page, { threads: [] });
     await page.addInitScript(
       (value) => {

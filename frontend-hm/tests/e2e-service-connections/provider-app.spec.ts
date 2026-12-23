@@ -16,8 +16,11 @@ import {
 const expect = shared.configure({ timeout: 15_000 });
 
 const test = base.extend<{ company: Company }>({
-  company: async ({ request, baseURL }, provide) => {
-    await provide(new Company(request, baseURL!));
+  // Asks for the page so that it is still there when the company leaves.
+  company: async ({ page: _page, request, baseURL }, provide) => {
+    const company = new Company(request, baseURL!);
+    await provide(company);
+    await company.leave();
   },
 });
 
