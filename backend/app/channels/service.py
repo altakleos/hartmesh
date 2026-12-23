@@ -28,6 +28,7 @@ from app.channels.runtime_config_store import (
     resolve_runtime_config_store,
     runtime_channel_disconnected,
 )
+from app.channels.slack_app import SlackApp
 from app.channels.store import ChannelStore, SqlChannelStore, resolve_channel_store
 from deerflow.config.channel_leader_lease_config import CHANNEL_LEADER_LEASE_FIELD, CHANNEL_LEADER_LEASE_KEY, ChannelLeaderLeaseConfig, channel_leader_lease_config
 from deerflow.config.ui_config import product_name
@@ -75,6 +76,8 @@ def _channel_has_credentials(name: str, channel_config: dict[str, Any]) -> bool:
     definition = get_channel_definition(name)
     if definition is None:
         return False
+    if name == "slack":
+        return SlackApp.of(channel_config).has_credentials
     keys = (field.name for field in definition.credential_fields if field.transport_required and field.counts_as_credential)
     return any(not isinstance(channel_config.get(key), bool) and channel_config.get(key) is not None and str(channel_config[key]).strip() for key in keys)
 

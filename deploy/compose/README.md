@@ -4994,7 +4994,7 @@ client keys and key-field names when editing the catalogue.
 A provider may have one app of its own at a vendor and a sign-in service for
 it. This release reads and checks what belongs to that. It does not offer the
 app yet, and nobody but the operator sees anything of it. Earlier releases
-report the two additions to the pack as unknown fields and ignore them.
+report these additions to the pack as unknown fields and ignore them.
 
 - `sign_in_service` in `pack.json`: `{"address": "https://sign-in.example.test"}`,
   an HTTPS address with a lower-case host name and no path.
@@ -5003,6 +5003,11 @@ report the two additions to the pack as unknown fields and ignore them.
   `work_account_claim` (present in a work account's `id_token` only; every
   service of the client must then ask for `openid`). One bad value is one
   problem line, and only the provider's app is left out.
+- `shared` on Slack's entry in `channels/channels.json`, for a Slack app of the
+  provider's own: `{"verified": "2026-12-01"}`, or `{"verified": null}` until tested. The
+  permissions it asks for are `settings.oauth_config.scopes.bot` of
+  `channels/slack.json`. This release does not offer it; a company's own Slack
+  app works as before.
 - `HARTMESH_SIGN_IN_SERVICE_ID` and `HARTMESH_SIGN_IN_SERVICE_SECRET`.
 
 Where any of these is there, the start log, and `sign_in_service.lines` in
@@ -5011,6 +5016,7 @@ Where any of these is there, the start log, and `sign_in_service.lines` in
 ```
 sign-in service: address https://sign-in.example.test, ID set, secret missing
 sample-suite: the pack has the provider's app (tested 2026-12-01); this release does not offer it
+chat app slack: the pack has the provider's app (tested 2026-12-01); this release does not offer it; not ready: secret missing
 ```
 
 The ID and the secret themselves are never printed. The renderer's summary
@@ -5208,7 +5214,9 @@ A calendar date in `verified` (YYYY-MM-DD) makes the app available.
 Omit the date or use null until someone tests the integration. An optional
 `picture` names a PNG or JPEG in that directory under the same limits as
 a service picture. Telegram accepts a picture entry too. Its date has no
-effect and its own switch still applies.
+effect and its own switch still applies. Slack's entry may also give a
+`shared` app of the provider, which this release reads and does not offer
+(§ "The provider's apps").
 
 #### An app's guide
 

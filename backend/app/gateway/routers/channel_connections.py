@@ -25,6 +25,7 @@ from app.channels.runtime_config_store import (
     resolve_runtime_config_store,
     runtime_channel_disconnected,
 )
+from app.channels.slack_app import SlackApp
 from app.channels.wechat_qr_login import QRLoginError, WechatQRLogin
 from app.gateway.auth.mode import account_refusal, sign_on_only
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
@@ -266,6 +267,8 @@ def _runtime_channel_configured(provider: str, channels_config: dict[str, Any]) 
     runtime_config = channels_config.get(provider)
     if not isinstance(runtime_config, dict) or not runtime_config.get("enabled", False):
         return False
+    if provider == "slack":
+        return SlackApp.of(runtime_config).set_up
     return all(str(runtime_config.get(field.name) or "").strip() for field in _binding_definition(provider).credential_fields if field.transport_required)
 
 

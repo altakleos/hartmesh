@@ -7,7 +7,7 @@ import json
 import logging
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import cache
 from pathlib import Path
@@ -18,6 +18,21 @@ SUPPORTED = ("slack", "discord", "feishu", "dingtalk", "wecom", "wechat", "qq")
 SHARED = (*SUPPORTED, "buzz")
 logger = logging.getLogger(__name__)
 
+# A provider's own Slack app is built in parts, and no setting opens it before
+# the last one. The pack is read and checked, and the operator told.
+SLACK_APP_READY = False
+_NOT_SHARED = "the provider's app is not offered"
+_PERMISSION = re.compile(r"[A-Za-z0-9_.:-]{1,100}")
+
+
+@dataclass(frozen=True)
+class SharedChatApp:
+    """The provider's own app for a chat service, one for all its customers."""
+
+    verified: str | None = None
+    # From the settings in the app's guide; without them there is nothing to ask for.
+    permissions: tuple[str, ...] = ()
+
 
 @dataclass
 class ChannelCatalog:
@@ -27,10 +42,25 @@ class ChannelCatalog:
     pictures: dict[str, tuple[str, bytes]] = field(default_factory=dict)
     guides: dict = field(default_factory=dict)  # app -> channel_guide.AppGuide
     problems: list[str] = field(default_factory=list)
+    shared: dict[str, SharedChatApp] = field(default_factory=dict)  # app -> the provider's app
+    left_out: set[str] = field(default_factory=set)  # apps whose provider's app the pack gives and nothing can use
 
     @property
     def offered(self):
-        return [key for key, day in self.days.items() if key != "telegram" and (day or self.verification)]
+        """The apps that can be set up in one way or the other."""
+        return [key for key in self.days if self.own_offered(key) or self.shared_offered(key)]
+
+    def own_offered(self, app):
+        """Whether the company may set up an app of its own."""
+        return app != "telegram" and app in self.days and bool(self.days[app] or self.verification)
+
+    def shared_offered(self, app):
+        """What the pack says of the provider's app; the sign-in service's address, ID and secret are not asked here."""
+        return bool(self._shared_allowed(app) and self.shared[app].permissions)
+
+    def _shared_allowed(self, app):
+        shared = self.shared.get(app)
+        return bool(SLACK_APP_READY and shared and (shared.verified or self.verification))
 
     @property
     def urls(self):
@@ -51,6 +81,8 @@ class ChannelCatalog:
             guide = "with a guide" if key in self.guides else "no guide"
             if day:
                 lines.append(f"offered: {key}: {day}, {guide}")
+            elif self.shared_offered(key) and not self.own_offered(key):
+                lines.append(f"offered: {key}: the provider's app only, {guide}")
             else:
                 lines.append(f"awaiting test: {key}, {guide}")
                 waiting.append(key)
@@ -73,16 +105,18 @@ class ChannelCatalog:
                 self.problems.append(prefix + "id: unsupported or repeated app omitted")
                 continue
             day = app.get("verified") if key != "telegram" else None
-            if day is not None:
-                try:
-                    if not isinstance(day, str) or not re.fullmatch("[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
-                        raise ValueError
-                    date.fromisoformat(day)
-                except ValueError:
-                    self.problems.append(prefix + "verified: invalid date, app omitted")
-                    continue
+            if day is not None and not _is_day(day):
+                self.problems.append(prefix + "verified: invalid date, app omitted")
+                if key == "slack" and "shared" in app:
+                    self.left_out.add(key)
+                continue
             self.days[key] = day
-            if app.keys() - {"id", "verified", "picture"}:
+            known = {"id", "verified", "picture"}
+            if key == "slack":
+                known.add("shared")
+                if "shared" in app:
+                    self._read_shared(key, app["shared"], prefix)
+            if app.keys() - known:
                 self.problems.append(prefix + "unknown fields ignored")
             if "picture" not in app:
                 continue
@@ -94,13 +128,50 @@ class ChannelCatalog:
                 media, size = _picture_dimensions(data, Path(name).suffix)
                 if min(size) < 64 or max(size) > 4096:
                     raise ValueError
-                if key == "telegram" or key in self.offered:
+                # The permissions are read later, with the guides.
+                if key == "telegram" or key in self.offered or self._shared_allowed(key):
                     self.pictures[key] = media, data
             except Exception:
                 self.problems.append(prefix + "picture: unusable image ignored")
         from .channel_guide import read_guides
 
         self.guides = read_guides(fd, self.days, self.problems)
+        for key, shared in self.shared.items():
+            if permissions := _permissions(self.guides.get(key)):
+                self.shared[key] = replace(shared, permissions=permissions)
+            else:
+                self.problems.append(f"channels/{key}.json: settings.oauth_config.scopes.bot: no usable list of permissions, {_NOT_SHARED}")
+
+    def _read_shared(self, key, raw, prefix):
+        """One mistake leaves out the provider's app. The company's own app stays."""
+        verified = raw.get("verified") if isinstance(raw, dict) else None
+        fault = "shared: not a JSON object" if not isinstance(raw, dict) else "shared.verified: invalid date" if verified is not None and not _is_day(verified) else None
+        if fault:
+            self.problems.append(f"{prefix}{fault}, {_NOT_SHARED}")
+            self.left_out.add(key)
+            return
+        if raw.keys() - {"verified"}:
+            self.problems.append(prefix + "shared: unknown fields ignored")
+        self.shared[key] = SharedChatApp(verified)
+
+
+def _is_day(value):
+    if not isinstance(value, str) or not re.fullmatch("[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _permissions(guide) -> tuple[str, ...]:
+    node = guide.settings if guide else None
+    for name in ("oauth_config", "scopes", "bot"):
+        node = node.get(name) if isinstance(node, dict) else None
+    if not isinstance(node, list) or not all(isinstance(item, str) and _PERMISSION.fullmatch(item) for item in node):
+        return ()
+    return tuple(dict.fromkeys(node))
 
 
 def _invalid(_):
