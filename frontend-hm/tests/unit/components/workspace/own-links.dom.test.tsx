@@ -1,0 +1,344 @@
+import { afterEach, beforeAll, beforeEach, expect, it, rs } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { useState } from "react";
+
+let company = false;
+rs.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({
+    user: {
+      id: "ana",
+      email: "ana@example.com",
+      system_role: "user",
+      oauth_provider: company ? "work" : null,
+    },
+    logout: rs.fn(),
+  }),
+}));
+
+import { AccountSettingsPage } from "@/components/workspace/settings/account-settings-page";
+import { UsedLinkNotice } from "@/components/workspace/used-link-notice";
+import { I18nContext } from "@/core/i18n/context";
+import { enUS } from "@/core/i18n/locales/en-US";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
+
+type Answer = () => Promise<Response>;
+const FEATURES = "/api/features";
+const MINE = "/api/v1/auth/my-links";
+const TOLD = "/api/v1/auth/my-links/told";
+const ben = { kind: "person", name: "Ben Berg" };
+const now = new Date(2026, 11, 23, 12);
+const at = (month: number, day: number, hour: number, minute = 0) =>
+  new Date(2026, month - 1, day, hour, minute).toISOString();
+const link = (id: string, more = {}) => ({
+  id,
+  kind: "new",
+  made_by: ben,
+  made_at: at(12, 21, 9),
+  state: "used",
+  used_at: at(12, 21, 16, 20),
+  notice: false,
+  ...more,
+});
+const json =
+  (body: unknown, status = 200): Answer =>
+  async () =>
+    Response.json(body, { status });
+const listed = (...links: unknown[]) => json({ links });
+const lost: Answer = () => Promise.reject(new TypeError("connection lost"));
+
+let calls: { path: string; body?: unknown }[];
+let answers: Record<string, Answer>;
+const asked = (path: string) => calls.filter((call) => call.path === path);
+
+beforeAll(async () => {
+  // The part that is loaded late takes long the first time.
+  await import("@/components/workspace/used-link-notice-block");
+});
+beforeEach(() => {
+  rs.useFakeTimers({ now, toFake: ["Date"] });
+  calls = [];
+  answers = { [FEATURES]: json({ password_links: { news: true } }) };
+  rs.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const path = new URL(
+      input instanceof Request ? input.url : String(input),
+      "http://localhost",
+    ).pathname;
+    calls.push({
+      path,
+      ...(init?.body ? { body: JSON.parse(init.body as string) } : {}),
+    });
+    const answer = answers[path];
+    return answer ? answer() : json({}, 404)();
+  });
+});
+afterEach(() => {
+  cleanup();
+  company = false;
+  rs.useRealTimers();
+  rs.restoreAllMocks();
+});
+
+function show(page: React.ReactNode, zh = false) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retryDelay: 1 } },
+  });
+  return render(
+    <I18nContext.Provider
+      value={{
+        locale: zh ? "zh-CN" : "en-US",
+        setLocale: () => undefined,
+        t: zh ? zhCN : enUS,
+      }}
+    >
+      <QueryClientProvider client={client}>
+        <main id="workspace-content" tabIndex={-1}>
+          {page}
+        </main>
+      </QueryClientProvider>
+    </I18nContext.Provider>,
+  );
+}
+const settled = () =>
+  act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
+const rows = async () =>
+  within(await screen.findByRole("list")).getAllByRole("listitem");
+
+// What the server says of the part, when it is not open to this person.
+const closed = [
+  {},
+  { password_links: null },
+  { password_links: false },
+  { password_links: true },
+];
+
+it.each(closed)(
+  "asks and shows nothing while closed (%j)",
+  async (features) => {
+    answers = { [FEATURES]: json(features), [MINE]: listed(link("a")) };
+    show(
+      <>
+        <UsedLinkNotice />
+        <AccountSettingsPage />
+      </>,
+    );
+    await settled();
+    expect(asked(FEATURES)).toHaveLength(1);
+    expect(calls.filter(({ path }) => path !== FEATURES)).toEqual([]);
+    expect(screen.queryByText("What administrators can do")).toBeNull();
+    expect(screen.queryByText(/link/i)).toBeNull();
+  },
+);
+
+it("asks nothing more when the settings are opened later", async () => {
+  answers = { [FEATURES]: json({}) };
+  function Later() {
+    const [opened, setOpened] = useState(false);
+    return (
+      <>
+        <UsedLinkNotice />
+        <button onClick={() => setOpened(true)}>open</button>
+        {opened && <AccountSettingsPage />}
+      </>
+    );
+  }
+  show(<Later />);
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "open" }));
+  await settled();
+  expect(calls.map(({ path }) => path)).toEqual([FEATURES]);
+});
+
+it("lists each link with its maker and what became of it", async () => {
+  answers[MINE] = listed(
+    link("open", { made_at: at(12, 23, 9, 40), state: "open", used_at: null }),
+    link("used", { made_at: at(12, 22, 15, 5), used_at: at(12, 23, 0, 5) }),
+    link("over", {
+      made_by: { kind: "gone", name: null },
+      state: "over",
+      used_at: null,
+    }),
+    link("operator", {
+      kind: "reset",
+      made_by: { kind: "provider", name: null },
+      made_at: at(10, 2, 8),
+      used_at: at(10, 3, 8),
+    }),
+  );
+  show(<AccountSettingsPage />);
+  expect(
+    (await rows()).map((row) =>
+      [...row.children].map((line) => line.textContent),
+    ),
+  ).toEqual([
+    ["Made by Ben Berg, today at 9:40 AM.", "Not used yet."],
+    ["Made by Ben Berg, yesterday at 3:05 PM.", "Used today at 12:05 AM."],
+    ["Made by an administrator, December 21.", "Not used. It no longer works."],
+    [
+      "Made by the people who run HartMesh for your company, October 2.",
+      "Used October 3.",
+    ],
+  ]);
+  screen.getByRole("heading", { name: "What administrators can do" });
+  screen.getByText(
+    "An administrator can make you a new link, for example when you forget your password. Whoever uses it gets in as you. Links made for you in the last 90 days are listed here.",
+  );
+});
+
+it("lists them in Chinese", async () => {
+  answers[MINE] = listed(
+    link("a", { made_at: at(12, 23, 9, 40), used_at: at(12, 22, 15, 5) }),
+    link("b", {
+      made_by: { kind: "provider", name: null },
+      state: "open",
+      used_at: null,
+    }),
+    link("c", {
+      made_by: { kind: "gone", name: null },
+      state: "over",
+      used_at: null,
+    }),
+  );
+  show(<AccountSettingsPage />, true);
+  expect((await rows()).map((row) => row.textContent)).toEqual([
+    "由 Ben Berg 于 今天 09:40 生成。已于 昨天 15:05 使用。",
+    "由为你所在公司运行 HartMesh 的人员于 12月21日 生成。尚未使用。",
+    "由管理员于 12月21日 生成。未使用，已失效。",
+  ]);
+});
+
+it("says that there is none", async () => {
+  answers[MINE] = listed();
+  show(<AccountSettingsPage />);
+  await screen.findByText("No link was made for you in the last 90 days.");
+  expect(screen.queryByRole("list")).toBeNull();
+});
+
+it("never takes a missing list for an empty one", async () => {
+  answers[MINE] = json({ detail: { code: "busy", message: "INTERNAL" } }, 503);
+  show(<AccountSettingsPage />);
+  const again = await screen.findByRole("button", { name: "Try again" });
+  expect(screen.queryByText(/No link was made/)).toBeNull();
+  expect(screen.queryByText(/INTERNAL/)).toBeNull();
+  answers[MINE] = listed(link("a"));
+  fireEvent.click(again);
+  expect(await rows()).toHaveLength(1);
+});
+
+it.each([403, 404])(
+  "leaves the part out when the server refuses it (%s)",
+  async (status) => {
+    answers[MINE] = json(
+      { detail: { code: "sign_on_required", message: "INTERNAL" } },
+      status,
+    );
+    show(<AccountSettingsPage />);
+    await waitFor(() => expect(asked(MINE)).toHaveLength(1));
+    await waitFor(() =>
+      expect(screen.queryByText("What administrators can do")).toBeNull(),
+    );
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  },
+);
+
+const both = [
+  link("one", { notice: true }),
+  link("seen"),
+  link("two", {
+    made_by: { kind: "provider", name: null },
+    made_at: at(12, 1, 8),
+    used_at: at(12, 2, 8, 5),
+    notice: true,
+  }),
+];
+const first =
+  "Somebody chose a new password for your account on December 21 at 4:20 PM, with a link Ben Berg made on December 21.";
+const second =
+  "Somebody chose a new password for your account on December 2 at 8:05 AM, with a link the people who run HartMesh for your company made on December 1.";
+const ok = () => screen.findByRole("button", { name: "OK" });
+
+it("tells of used links and confirms exactly the ones that were shown", async () => {
+  answers[MINE] = listed(...both);
+  answers[TOLD] = listed(...both.map((one) => ({ ...one, notice: false })));
+  show(<UsedLinkNotice />);
+  const press = await ok();
+  screen.getByText(first);
+  screen.getByText(second);
+  screen.getByText(
+    "If that was not you, tell an administrator, and ask for a new link.",
+  );
+  expect(asked(TOLD)).toEqual([]);
+  fireEvent.click(press);
+  await waitFor(() => expect(screen.queryByText(first)).toBeNull());
+  expect(asked(TOLD)).toEqual([{ path: TOLD, body: { ids: ["one", "two"] } }]);
+  expect(document.activeElement?.id).toBe("workspace-content");
+});
+
+it("tells it in Chinese", async () => {
+  answers[MINE] = listed(...both);
+  show(<UsedLinkNotice />, true);
+  await screen.findByRole("button", { name: "知道了" });
+  screen.getByText(
+    "有人于 12月21日 16:20 使用 Ben Berg 于 12月21日 生成的链接，为你的账号设置了新密码。",
+  );
+  screen.getByText(
+    "有人于 12月2日 08:05 使用由为你所在公司运行 HartMesh 的人员于 12月1日 生成的链接，为你的账号设置了新密码。",
+  );
+  screen.getByText("如果不是你本人操作，请告知管理员，并获取新链接。");
+});
+
+it("keeps telling when nobody answers, and goes when asked again", async () => {
+  answers[MINE] = listed(...both);
+  answers[TOLD] = lost;
+  show(<UsedLinkNotice />);
+  fireEvent.click(await ok());
+  await screen.findByText("That did not work. Try again.");
+  screen.getByText(first);
+  answers[TOLD] = listed();
+  fireEvent.click(await ok());
+  await waitFor(() => expect(screen.queryByText(first)).toBeNull());
+  expect(asked(TOLD).map(({ body }) => body)).toEqual([
+    { ids: ["one", "two"] },
+    { ids: ["one", "two"] },
+  ]);
+});
+
+it("tells of one that was used in the meantime after the first is confirmed", async () => {
+  answers[MINE] = listed(both[0]);
+  answers[TOLD] = listed({ ...both[0], notice: false }, both[2]);
+  show(<UsedLinkNotice />);
+  fireEvent.click(await ok());
+  await screen.findByText(second);
+  expect(screen.queryByText(first)).toBeNull();
+  answers[TOLD] = listed();
+  fireEvent.click(await ok());
+  await waitFor(() => expect(asked(TOLD)).toHaveLength(2));
+  expect(asked(TOLD)[1]!.body).toEqual({ ids: ["two"] });
+});
+
+it("sends once, however often it is pressed", async () => {
+  answers[MINE] = listed(both[0]);
+  answers[TOLD] = () => new Promise(() => undefined);
+  show(<UsedLinkNotice />);
+  const press = await ok();
+  fireEvent.click(press);
+  fireEvent.click(press);
+  await settled();
+  expect(asked(TOLD)).toHaveLength(1);
+});
+
+it("asks for no list while there is nothing to tell", async () => {
+  answers[FEATURES] = json({ password_links: { news: false } });
+  answers[MINE] = listed(...both);
+  show(<UsedLinkNotice />);
+  await settled();
+  expect(asked(MINE)).toEqual([]);
+});

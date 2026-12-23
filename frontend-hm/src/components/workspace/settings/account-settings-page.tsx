@@ -16,6 +16,7 @@ import { useI18n } from "@/core/i18n/hooks";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 
 import { ChangePasswordDialog } from "./change-password-dialog";
+import { LinksForMe } from "./links-for-me";
 
 export function AccountSettingsPage() {
   const { user, logout } = useAuth();
@@ -116,6 +117,7 @@ export function AccountSettingsPage() {
       <p role="status" className={changed ? "text-ok text-sm" : "sr-only"}>
         {changed && copy.passwordChangedSuccess}
       </p>
+      <LinksForMe />
       <div className="space-y-2 border-t pt-4">
         <Button type="button" variant="outline" onClick={() => void logout()}>
           <LogOutIcon aria-hidden />

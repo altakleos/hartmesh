@@ -465,3 +465,102 @@ for (const [locale, copy] of Object.entries(reasons)) {
     );
   }
 }
+
+const linkWords = {
+  "en-US": {
+    forgot: "Forgot your password? Ask an administrator for a new link.",
+    why: "You were signed out because a new link was made for you. Use the new link to choose a password.",
+  },
+  "zh-CN": {
+    forgot: "忘记密码？请联系管理员获取新链接。",
+    why: "已为你生成新链接，因此你已被退出登录。 请使用新链接设置密码。",
+  },
+};
+const withLinks = (page: Page) =>
+  page.route("**/api/v1/auth/setup-status", (route) =>
+    route.fulfill({
+      json: {
+        needs_setup: false,
+        registration_enabled: false,
+        password_links: true,
+      },
+    }),
+  );
+
+for (const [locale, copy] of Object.entries(linkWords)) {
+  test(
+    `speaks of links while administrators can make them (${locale})`,
+    { tag: "@sign-in-webkit" },
+    async ({ page, context, baseURL }, testInfo) => {
+      await context.addCookies([
+        { name: "locale", value: locale, url: baseURL! },
+      ]);
+      await configureLogin(page, { only: false, providers: [] });
+      await withLinks(page);
+      const pictures = process.env.OWN_LINKS_PICTURES;
+      for (const [name, query] of [
+        ["48-sign-in", ""],
+        ["42-signed-out-link", "?error=new_link"],
+      ] as const) {
+        for (const [look, width, zoom] of [
+          ["narrow-200", 320, 2],
+          ["phone", 360, 1],
+          ["tablet", 744, 1],
+          ["desk", 1280, 1],
+        ] as const) {
+          await page.setViewportSize({ width, height: 800 });
+          await page.goto(`/login${query}`);
+          await page.addStyleTag({
+            content: `html { font-size: ${zoom * 100}% }`,
+          });
+          await expect(page.getByText(copy.forgot)).toBeVisible();
+          const reason = page.locator("main").getByRole("alert");
+          if (query) await expect(reason).toHaveText(copy.why);
+          else await expect(reason).toHaveCount(0);
+          expect(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth - innerWidth,
+            ),
+          ).toBeLessThanOrEqual(0);
+          if (pictures)
+            await page.screenshot({
+              path: `${pictures}/${name}-${look}-${locale}-${testInfo.project.name}.png`,
+            });
+        }
+      }
+    },
+  );
+}
+
+test(
+  "an open page leaves for the sign-in page and says that a new link was made",
+  { tag: "@sign-in-webkit" },
+  async ({ page, context, baseURL }) => {
+    await context.addCookies([
+      { name: "access_token", value: "blocking-screen-session", url: baseURL! },
+    ]);
+    mockLangGraphAPI(page, { threads: [] });
+    await configureLogin(page, { only: false, providers: [] });
+    await withLinks(page);
+    // The page listens once it asks for something by itself.
+    const awake = page.waitForResponse("**/api/features");
+    await page.goto("/workspace/chats/new");
+    await awake;
+    await page.route("**/api/v1/auth/me", async (route) => {
+      await context.clearCookies({ name: "access_token" });
+      await route.fulfill({
+        status: 401,
+        json: { detail: { code: "new_link", message: "INTERNAL" } },
+      });
+    });
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect(page).toHaveURL(
+      /\/login\?next=%2Fworkspace%2Fchats%2Fnew&error=new_link$/,
+    );
+    await expect(page.locator("main").getByRole("alert")).toHaveText(
+      linkWords["en-US"].why,
+    );
+  },
+);

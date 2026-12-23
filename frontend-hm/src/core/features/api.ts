@@ -162,6 +162,18 @@ export interface FeaturesResponse {
   };
   /** Administrators only: something on the AI models page asks for them. */
   ai_models_attention?: unknown;
+  /** Whoever signs in with a password, while links for that can be made. */
+  password_links?: unknown;
+}
+
+/** Null: there is no such part, and nothing about it may be asked. */
+export function selectPasswordLinks(
+  features: FeaturesResponse,
+): { news: boolean } | null {
+  const links = features.password_links as { news?: unknown } | null;
+  return typeof links === "object" && links
+    ? { news: links.news === true }
+    : null;
 }
 
 export function selectAIModelsAttention(features: FeaturesResponse): boolean {

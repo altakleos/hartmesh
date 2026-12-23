@@ -20,6 +20,9 @@ export interface StorageUnavailableTranslations {
   askAdmin: string;
 }
 
+/** Who made a link: a person here, or whoever runs the product (never named). */
+export type LinkMaker = { kind: string; name?: string | null };
+
 export interface Translations {
   aiModels: typeof modelSummaryEn;
   chatModels: ChatModelsTranslations;
@@ -2761,6 +2764,7 @@ export interface Translations {
     continueWith: (name: string) => string;
     opening: (name: string) => string;
     troubleSigningIn: string;
+    forgotPassword: string;
     signedOut: string;
     noAccountSignUp: string;
     haveAccountSignIn: string;
@@ -2778,6 +2782,7 @@ export interface Translations {
     passwordsUnavailable: [string, string];
     failed: [string, string];
     accessOff: [string, string];
+    newLink: [string, string];
     noAccess: [string, string];
     wrongAccount: [string, string];
     noSeats: [string, string];
@@ -2785,6 +2790,22 @@ export interface Translations {
     emailTaken: [string, string];
     companyAccountDenied: [string, string];
     noSignInOffered: [string, string];
+  };
+  /** What the reader is told of links made for their own account. */
+  ownLinks: {
+    title: string;
+    about: string;
+    none: string;
+    madeBy: (by: LinkMaker, when: string) => string;
+    usedAt: (when: string) => string;
+    notUsed: string;
+    over: string;
+    today: (time: string) => string;
+    yesterday: (time: string) => string;
+    failed: string;
+    used: (day: string, time: string, by: LinkMaker, made: string) => string;
+    notYou: string;
+    ok: string;
   };
   passwordLink: {
     setUpTitle: string;
