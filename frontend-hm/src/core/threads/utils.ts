@@ -1,5 +1,7 @@
 import type { Message } from "@langchain/langgraph-sdk";
 
+import { withoutInlineReasoning } from "../messages/utils";
+
 import type { AgentThread, AgentThreadContext } from "./types";
 
 // Namespaced to match other internal metadata keys (``deerflow_sidecar``,
@@ -46,20 +48,22 @@ export function pathOfThread(
     : `/workspace/chats/${encodedThreadId}`;
 }
 
+/** The words of a message, without the reasoning an assistant wrote inline. */
 export function textOfMessage(message: Message) {
+  let text = "";
   if (typeof message.content === "string") {
-    return message.content;
+    text = message.content;
   } else if (Array.isArray(message.content)) {
     // Flat join ("") for single-line consumers (input box, titles); the rendered
     // body uses extractContentFromMessage, which joins multi-part content with "\n".
-    const text = message.content
+    text = message.content
       .map((part) =>
         typeof part === "string" ? part : part.type === "text" ? part.text : "",
       )
       .join("");
-    return text.length > 0 ? text : null;
   }
-  return null;
+  if (message.type === "ai") text = withoutInlineReasoning(text);
+  return text.length > 0 ? text : null;
 }
 
 export function titleOfThread(thread: AgentThread) {

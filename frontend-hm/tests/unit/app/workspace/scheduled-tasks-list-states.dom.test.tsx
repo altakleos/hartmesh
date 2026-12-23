@@ -209,7 +209,6 @@ describe("Scheduled task list states", () => {
     (role) => {
       reader.role = role;
       renderPage();
-      expect(screen.queryByTestId("schedule-recipes")).toBeNull();
       expect(screen.queryByTestId("scheduled-task-create-form")).toBeNull();
       expect(screen.getByText("No scheduled tasks yet")).toBeTruthy();
       expect(

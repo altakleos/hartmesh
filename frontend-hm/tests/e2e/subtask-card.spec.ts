@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import {
   mockLangGraphAPI,
@@ -230,6 +230,17 @@ async function startRunningSubtaskStream(
   };
 }
 
+/** Send stays disabled, and Enter does nothing, until the models are known. */
+async function sendWithEnter(page: Page, text: string) {
+  const textarea = page.getByPlaceholder("Type your message");
+  await expect(textarea).toBeVisible({ timeout: 15_000 });
+  await textarea.fill(text);
+  await expect(
+    page.getByRole("button", { name: "Send", exact: true }),
+  ).toBeEnabled({ timeout: 15_000 });
+  await textarea.press("Enter");
+}
+
 test.describe("Subtask card", () => {
   test("shows failed after a stopped task thread is reloaded", async ({
     page,
@@ -306,10 +317,7 @@ test.describe("Subtask card", () => {
 
     try {
       await page.goto("/workspace/chats/new");
-      const textarea = page.getByPlaceholder("Type your message");
-      await expect(textarea).toBeVisible({ timeout: 15_000 });
-      await textarea.fill("Run a subtask with a long title");
-      await textarea.press("Enter");
+      await sendWithEnter(page, "Run a subtask with a long title");
 
       const title = page.getByTitle(LONG_TASK_PROMPT, { exact: true });
       await expect(title).toBeVisible({ timeout: 15_000 });
@@ -336,10 +344,7 @@ test.describe("Subtask card", () => {
 
       try {
         await page.goto("/workspace/chats/new");
-        const textarea = page.getByPlaceholder("Type your message");
-        await expect(textarea).toBeVisible({ timeout: 15_000 });
-        await textarea.fill("Run a subtask with a long status");
-        await textarea.press("Enter");
+        await sendWithEnter(page, "Run a subtask with a long status");
 
         // The long `task_running` status pushes the right-hand cluster's
         // max-content past the card width. The cluster must absorb that by
@@ -418,9 +423,7 @@ test("a streamed subtask keeps its steps while the reply goes on @phone", async 
   await connectRunStream(page, streamServer.url);
   try {
     await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
-    const textarea = page.getByPlaceholder("Type your message");
-    await textarea.fill("Check the report");
-    await textarea.press("Enter");
+    await sendWithEnter(page, "Check the report");
     const log = page.getByRole("log");
     await expect(log.getByText("Writing the summary now.")).toBeVisible({
       timeout: 15_000,

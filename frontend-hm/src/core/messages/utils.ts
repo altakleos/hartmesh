@@ -810,6 +810,11 @@ function splitInlineReasoning(content: string): InlineReasoningSplit {
   };
 }
 
+/** An assistant's words without the reasoning some models write between them. */
+export function withoutInlineReasoning(text: string) {
+  return text.includes("<think>") ? splitInlineReasoning(text).content : text;
+}
+
 // The split is re-derived on every render: `hasContent`, `hasReasoning`,
 // `extractContentFromMessage` and `extractReasoningContentFromMessage` all run
 // over the whole message list on each stream chunk, so an unmemoized scan costs

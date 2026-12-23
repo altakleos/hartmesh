@@ -2302,7 +2302,11 @@ target sizes as other workspace controls.
 Tool steps mark explicit execution failures. Scheduled-task steps show completed
 operations only after a valid response, rather than when the request is issued.
 
-In the chat UI, enable **Token Usage → Debug** to inspect generic/MCP tool calls.
+The model's reasoning stays closed above its answer until you open it. One you
+opened stays open until you close it or load the page again.
+
+HartMesh's web client has no debug display of tokens. In the upstream web client
+(`frontend/`), enable **Token Usage → Debug** to inspect generic/MCP tool calls.
 Each **Tool details** panel starts collapsed and shows the tool name, call ID,
 input, and received result or explicit error. Large previews are truncated;
 fields whose names exceed the remaining preview budget are omitted rather than renamed.

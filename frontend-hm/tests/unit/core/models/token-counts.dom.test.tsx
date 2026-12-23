@@ -40,7 +40,7 @@ it("shows the counts only where the server does", () => {
 });
 
 it("keeps a choice that was stored in this browser", () => {
-  updateLocalSettings("tokenUsage", { headerTotal: true, inlineMode: "off" });
+  updateLocalSettings("tokenUsage", { inlineMode: "off" });
   expect(localStorage.getItem(LOCAL_SETTINGS_KEY)).toContain('"off"');
   expect(counts()).toBe("off");
 });

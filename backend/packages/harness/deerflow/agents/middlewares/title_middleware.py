@@ -23,6 +23,7 @@ from deerflow.config.title_config import get_title_config
 from deerflow.models import create_chat_model, offered_or_default
 from deerflow.models.call_failures import log_failed_call
 from deerflow.utils.assembly_io import run_assembly
+from deerflow.utils.llm_text import strip_think_blocks
 from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, get_original_user_content_text, is_failure_notice
 
 if TYPE_CHECKING:
@@ -264,8 +265,8 @@ class TitleMiddleware(AgentMiddleware[TitleMiddlewareState]):
         return prompt, user_msg
 
     def _strip_think_tags(self, text: str) -> str:
-        """Remove <think>...</think> blocks emitted by reasoning models (e.g. minimax, DeepSeek-R1)."""
-        return re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.IGNORECASE).strip()
+        """Remove reasoning that models such as minimax and DeepSeek-R1 write inline, also when it was cut off."""
+        return strip_think_blocks(text, transcript=True)
 
     def _parse_title(self, content: object) -> str:
         """Normalize model output into a clean title string."""

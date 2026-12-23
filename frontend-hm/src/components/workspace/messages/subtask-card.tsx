@@ -20,7 +20,7 @@ import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Button } from "@/components/ui/button";
 import { ShineBorder } from "@/components/ui/shine-border";
 import { useI18n } from "@/core/i18n/hooks";
-import { hasToolCalls } from "@/core/messages/utils";
+import { hasToolCalls, withoutInlineReasoning } from "@/core/messages/utils";
 import { useModels } from "@/core/models/hooks";
 import { useTokenCounts } from "@/core/models/token-counts";
 import {
@@ -108,7 +108,9 @@ export function SubtaskCard({
   // (AI text) interleaved with the tools it ran (by name). See stepsForDisplay
   // for what is kept/dropped.
   const interrupted = task.stopReason === "model_stream_interrupted";
-  const result = interrupted ? interruptedResultText(task.result) : task.result;
+  const result = withoutInlineReasoning(
+    interrupted ? interruptedResultText(task.result) : (task.result ?? ""),
+  );
   const displaySteps = stepsForDisplay(
     task.steps,
     task.status,

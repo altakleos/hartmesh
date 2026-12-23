@@ -191,6 +191,36 @@ test("textOfMessage concatenates object and bare-string content parts", () => {
   );
 });
 
+test.each([
+  [
+    "a finished thought",
+    "<think>Mondays are full.</think>\n\nTuesday.",
+    "Tuesday.",
+  ],
+  ["a thought still being written", "Tuesday.<think>Or is it", "Tuesday."],
+  ["nothing but a thought", "<think>Mondays are full.</think>", null],
+  ["nothing but an unfinished thought", "<think>Mondays are", null],
+  [
+    "the tag quoted as code",
+    "Write `<think>` first.",
+    "Write `<think>` first.",
+  ],
+])("textOfMessage leaves reasoning out: %s", (_name, content, text) => {
+  const message = { id: "ai-1", type: "ai", content } as Message;
+  expect(textOfMessage(message)).toBe(text);
+  const parts = [{ type: "text", text: content.slice(0, 9) }, content.slice(9)];
+  expect(
+    textOfMessage({ ...message, content: parts } as unknown as Message),
+  ).toBe(text);
+});
+
+test("textOfMessage keeps what a person wrote as it is", () => {
+  const content = "Why does it say <think>this</think>?";
+  expect(textOfMessage({ id: "q", type: "human", content } as Message)).toBe(
+    content,
+  );
+});
+
 test("textOfMessage returns null when array content has no text", () => {
   const message = {
     id: "ai-1",

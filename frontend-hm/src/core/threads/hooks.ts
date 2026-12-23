@@ -1541,16 +1541,6 @@ export function pruneConfirmedTransientMessages(
   });
 }
 
-function getMessagesAfterBaseline(
-  messages: Message[],
-  baselineMessageIds: ReadonlySet<string>,
-): Message[] {
-  return messages.filter((message) => {
-    const id = messageIdentity(message);
-    return !id || !baselineMessageIds.has(id);
-  });
-}
-
 /**
  * Human-message baseline for a prepared replay (regenerate / edit).
  *
@@ -2228,7 +2218,6 @@ export function useThreadStream({
   // and to allow access to the current thread id in onUpdateEvent
   const threadIdRef = useRef<string | null>(threadId ?? null);
   const startedRef = useRef(false);
-  const pendingUsageBaselineMessageIdsRef = useRef<Set<string>>(new Set());
   const pendingPreparedReplayRef = useRef<PendingPreparedReplayMask | null>(
     null,
   );
@@ -2673,7 +2662,6 @@ export function useThreadStream({
         transientHistoryOrderRef.current = [];
         transientHistoryThreadIdRef.current = null;
         summarizedRef.current = new Set<string>();
-        pendingUsageBaselineMessageIdsRef.current = new Set();
         localTurnOrderBaselineIdentitiesRef.current = null;
         tasksRef.current = {};
         setTasks({});
@@ -2814,11 +2802,6 @@ export function useThreadStream({
             );
         }
       }
-      pendingUsageBaselineMessageIdsRef.current = new Set(
-        messagesRef.current
-          .map(messageIdentity)
-          .filter((id): id is string => Boolean(id)),
-      );
       if (threadIdRef.current && !isMock) {
         void queryClient.invalidateQueries({
           queryKey: threadHistoryQueryKey(threadIdRef.current),
@@ -2870,11 +2853,6 @@ export function useThreadStream({
         console.error("Thread onFinish listener failed:", error);
       }
       pendingPreparedReplayRef.current = null;
-      pendingUsageBaselineMessageIdsRef.current = new Set(
-        messagesRef.current
-          .map(messageIdentity)
-          .filter((id): id is string => Boolean(id)),
-      );
       invalidateStoppedThreadCaches(queryClient, threadIdRef.current, isMock);
     },
   });
@@ -3370,7 +3348,6 @@ export function useThreadStream({
       order: EMPTY_MESSAGE_IDENTITIES,
     };
     summarizedRef.current = new Set<string>();
-    pendingUsageBaselineMessageIdsRef.current = new Set();
     localTurnOrderBaselineIdentitiesRef.current = null;
     pendingPreparedReplayRef.current = null;
     setPendingSupersededRunIds(new Set());
@@ -3406,22 +3383,6 @@ export function useThreadStream({
       setLiveMessagesThreadId(null);
     }
   }, [currentViewThreadId, liveMessagesThreadId, optimisticThreadId]);
-
-  // When streaming starts without a baseline (e.g. reconnection, run started
-  // from another client, or page reload mid-stream), snapshot the current
-  // messages so only *new* messages are treated as "pending" for token usage.
-  useEffect(() => {
-    if (
-      thread.isLoading &&
-      pendingUsageBaselineMessageIdsRef.current.size === 0
-    ) {
-      pendingUsageBaselineMessageIdsRef.current = new Set(
-        persistedMessages
-          .map(messageIdentity)
-          .filter((id): id is string => Boolean(id)),
-      );
-    }
-  }, [persistedMessages, thread.isLoading]);
 
   // Clear optimistic when server messages arrive.
   // For messages with a human optimistic message, wait until the server's
@@ -3513,13 +3474,10 @@ export function useThreadStream({
       // Capture the current human message count before showing optimistic
       // messages so we can wait for the server's copy of the user input.
       prevHumanMsgCountRef.current = humanMessageCount;
-      pendingUsageBaselineMessageIdsRef.current = new Set(
+      localTurnOrderBaselineIdentitiesRef.current = new Set(
         persistedMessages
           .map(messageIdentity)
           .filter((id): id is string => Boolean(id)),
-      );
-      localTurnOrderBaselineIdentitiesRef.current = new Set(
-        pendingUsageBaselineMessageIdsRef.current,
       );
 
       // Build optimistic files list with uploading status
@@ -3848,13 +3806,10 @@ export function useThreadStream({
       sendInFlightRef.current = true;
       prevHumanMsgCountRef.current = humanMessageCount;
       pendingSend.current = null;
-      pendingUsageBaselineMessageIdsRef.current = new Set(
+      localTurnOrderBaselineIdentitiesRef.current = new Set(
         persistedMessages
           .map(messageIdentity)
           .filter((id): id is string => Boolean(id)),
-      );
-      localTurnOrderBaselineIdentitiesRef.current = new Set(
-        pendingUsageBaselineMessageIdsRef.current,
       );
       setLiveMessagesThreadId(threadId);
       listeners.current.onSend?.(threadId);
@@ -4180,12 +4135,6 @@ export function useThreadStream({
     threadId,
     visibleOptimisticMessages,
   ]);
-  const pendingUsageMessages = thread.isLoading
-    ? getMessagesAfterBaseline(
-        persistedMessages,
-        pendingUsageBaselineMessageIdsRef.current,
-      )
-    : [];
 
   // Merge history, live stream, and optimistic messages for display
   // History messages may overlap with thread.messages; thread.messages take precedence
@@ -4292,7 +4241,6 @@ export function useThreadStream({
         : null,
     clearComposerSendFailure,
     sentTurn,
-    pendingUsageMessages,
     sendMessage,
     resendMessage,
     regenerateMessage,

@@ -3,10 +3,8 @@ import {
   BookOpenTextIcon,
   TriangleAlertIcon,
   ChevronUp,
-  CoinsIcon,
   FolderOpenIcon,
   GlobeIcon,
-  LightbulbIcon,
   ListTodoIcon,
   MessageCircleQuestionMarkIcon,
   MessageSquareTextIcon,
@@ -49,12 +47,12 @@ import {
 } from "@/core/messages/tool-calls";
 import { isErrorToolMessage } from "@/core/messages/tool-error";
 import { toolStepHeading } from "@/core/messages/tool-step";
-import { formatTokenCount } from "@/core/messages/usage";
-import type { TokenDebugStep } from "@/core/messages/usage-model";
 import {
   extractContentFromMessage,
   extractReasoningContentFromMessage,
   extractTextFromMessage,
+  hasContent,
+  hasToolCalls,
 } from "@/core/messages/utils";
 import { stringArg } from "@/core/tools/utils";
 import { extractTitleFromMarkdown } from "@/core/utils/markdown";
@@ -72,6 +70,7 @@ import { Tooltip } from "../tooltip";
 import { ConnectionUse } from "./connection-use";
 import { MarkdownContent } from "./markdown-content";
 import { NetworkDenials } from "./network-denials";
+import { ReasoningDisclosure } from "./reasoning-disclosure";
 
 interface MessageGroupProps {
   className?: string;
@@ -79,8 +78,6 @@ interface MessageGroupProps {
   messages: Message[];
   isLoading?: boolean;
   deferBrowserPreviews?: boolean;
-  tokenDebugSteps?: TokenDebugStep[];
-  showTokenDebugSummaries?: boolean;
   threadId?: string;
 }
 
@@ -118,15 +115,10 @@ function MessageGroupComponent({
   isLoading = false,
   deferBrowserPreviews = false,
   replySteps = false,
-  tokenDebugSteps = [],
-  showTokenDebugSummaries = false,
   threadId,
 }: MessageGroupProps) {
   const { t } = useI18n();
   const [showAbove, setShowAbove] = useState(
-    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true",
-  );
-  const [showLastThinking, setShowLastThinking] = useState(
     env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true",
   );
   const cards = useMemo(() => connectionCards(messages), [messages]);
@@ -141,28 +133,6 @@ function MessageGroupComponent({
     () => new Map(steps.map((step, index) => [step, index] as const)),
     [steps],
   );
-  const debugStepByMessageId = useMemo(
-    () =>
-      new Map(
-        tokenDebugSteps.map(
-          (step) => [step.messageId || step.id, step] as const,
-        ),
-      ),
-    [tokenDebugSteps],
-  );
-  const toolCallCountByMessageId = useMemo(() => {
-    const counts = new Map<string, number>();
-
-    for (const step of steps) {
-      if (step.type !== "toolCall" || !step.messageId) {
-        continue;
-      }
-
-      counts.set(step.messageId, (counts.get(step.messageId) ?? 0) + 1);
-    }
-
-    return counts;
-  }, [steps]);
   const lastToolCallStep = useMemo(() => {
     const filteredSteps = steps.filter((step) => step.type === "toolCall");
     return filteredSteps[filteredSteps.length - 1];
@@ -216,107 +186,11 @@ function MessageGroupComponent({
     () => new Set<CoTStep>(belowLastReasoningAssistantTextSteps),
     [belowLastReasoningAssistantTextSteps],
   );
-  const firstEligibleDebugSummaryStepIndexByMessageId = useMemo(() => {
-    const firstIndices = new Map<string, number>();
-
-    if (!showTokenDebugSummaries) {
-      return firstIndices;
-    }
-
-    for (const [index, step] of steps.entries()) {
-      const messageId = step.messageId;
-      if (!messageId || firstIndices.has(messageId)) {
-        continue;
-      }
-
-      const debugStep = debugStepByMessageId.get(messageId);
-      if (!debugStep) {
-        continue;
-      }
-
-      const toolCallCount = toolCallCountByMessageId.get(messageId) ?? 0;
-      if (!debugStep.sharedAttribution && toolCallCount > 0) {
-        continue;
-      }
-      if (
-        !debugStep.sharedAttribution &&
-        toolCallCount === 0 &&
-        debugStep.label === t.common.thinking &&
-        debugStep.secondaryLabels.length === 0
-      ) {
-        continue;
-      }
-
-      firstIndices.set(messageId, index);
-    }
-
-    return firstIndices;
-  }, [
-    debugStepByMessageId,
-    showTokenDebugSummaries,
-    steps,
-    t.common.thinking,
-    toolCallCountByMessageId,
-  ]);
-
-  const renderDebugSummary = (
-    messageId: string | undefined,
-    stepIndex: number,
-  ) => {
-    if (!showTokenDebugSummaries || !messageId) {
-      return null;
-    }
-
-    const debugStep = debugStepByMessageId.get(messageId);
-    if (!debugStep) {
-      return null;
-    }
-    if (
-      firstEligibleDebugSummaryStepIndexByMessageId.get(messageId) !== stepIndex
-    ) {
-      return null;
-    }
-
-    return (
-      <ChainOfThoughtStep
-        key={`token-debug-${messageId}`}
-        icon={CoinsIcon}
-        label={
-          <DebugStepLabel
-            label={debugStep.label}
-            token={formatDebugToken(debugStep, t)}
-          />
-        }
-        description={
-          debugStep.sharedAttribution
-            ? t.tokenUsage.sharedAttribution
-            : undefined
-        }
-      >
-        {debugStep.secondaryLabels.length > 0 && (
-          <ChainOfThoughtSearchResults>
-            {debugStep.secondaryLabels.map((label, index) => (
-              <ChainOfThoughtSearchResult
-                key={`${debugStep.id}-${index}-${label}`}
-              >
-                {label}
-              </ChainOfThoughtSearchResult>
-            ))}
-          </ChainOfThoughtSearchResults>
-        )}
-      </ChainOfThoughtStep>
-    );
-  };
 
   const renderToolCall = (
     step: CoTToolCallStep,
     options?: { isLast?: boolean },
   ) => {
-    const debugStep =
-      showTokenDebugSummaries && step.messageId
-        ? debugStepByMessageId.get(step.messageId)
-        : undefined;
-
     return (
       <ToolCall
         key={step.id}
@@ -328,9 +202,6 @@ function MessageGroupComponent({
         isLast={options?.isLast}
         isLoading={isLoading}
         deferBrowserPreview={deferBrowserPreviews}
-        tokenDebugStep={
-          debugStep && !debugStep.sharedAttribution ? debugStep : undefined
-        }
       />
     );
   };
@@ -359,16 +230,11 @@ function MessageGroupComponent({
     );
 
   const renderStep = (step: CoTStep) => {
-    const stepIndex = stepIndexByStep.get(step) ?? -1;
     if (step.type === "assistantText") {
-      return [
-        renderDebugSummary(step.messageId, stepIndex),
-        renderAssistantText(step),
-      ];
+      return renderAssistantText(step);
     }
     if (step.type === "reasoning") {
-      return [
-        renderDebugSummary(step.messageId, stepIndex),
+      return (
         <ChainOfThoughtStep
           key={step.id}
           label={
@@ -377,14 +243,11 @@ function MessageGroupComponent({
               isLoading={isLoading}
             />
           }
-        ></ChainOfThoughtStep>,
-      ];
+        ></ChainOfThoughtStep>
+      );
     }
 
-    return [
-      renderDebugSummary(step.messageId, stepIndex),
-      renderToolCall(step),
-    ];
+    return renderToolCall(step);
   };
 
   const toolSteps = replySteps
@@ -405,10 +268,7 @@ function MessageGroupComponent({
         : readCount
           ? copy.filesRead(readCount)
           : copy.filesCreated(createdCount);
-  const lastReasoningDebugStep =
-    showTokenDebugSummaries && lastReasoningStep?.messageId
-      ? debugStepByMessageId.get(lastReasoningStep.messageId)
-      : undefined;
+  const latestMessage = messages.at(-1);
 
   return (
     <ChainOfThought
@@ -515,10 +375,6 @@ function MessageGroupComponent({
             ).flatMap(renderStep)}
             {lastToolCallStep && (
               <>
-                {renderDebugSummary(
-                  lastToolCallStep.messageId,
-                  stepIndexByStep.get(lastToolCallStep) ?? -1,
-                )}
                 <FlipDisplay uniqueKey={lastToolCallStep.id ?? ""}>
                   {renderToolCall(lastToolCallStep, { isLast: true })}
                 </FlipDisplay>
@@ -539,60 +395,19 @@ function MessageGroupComponent({
           .flatMap(renderStep)}
       {lastReasoningStep && (
         <>
-          {renderDebugSummary(
-            lastReasoningStep.messageId,
-            stepIndexByStep.get(lastReasoningStep) ?? -1,
-          )}
-          <Button
+          <ReasoningDisclosure
             key={lastReasoningStep.id}
-            className="w-full items-start justify-start text-left"
-            variant="ghost"
-            onClick={() => setShowLastThinking(!showLastThinking)}
+            messageId={lastReasoningStep.messageId}
+            isStreaming={
+              isLoading &&
+              latestMessage !== undefined &&
+              latestMessage.id === lastReasoningStep.messageId &&
+              !hasContent(latestMessage) &&
+              !hasToolCalls(latestMessage)
+            }
           >
-            <div className="flex w-full items-center justify-between">
-              <ChainOfThoughtStep
-                className="font-normal"
-                label={
-                  <DebugStepLabel
-                    label={t.common.thinking}
-                    token={shouldInlineThinkingToken({
-                      debugStep: lastReasoningDebugStep,
-                      toolCallCount: lastReasoningStep.messageId
-                        ? (toolCallCountByMessageId.get(
-                            lastReasoningStep.messageId,
-                          ) ?? 0)
-                        : 0,
-                      enabled: showTokenDebugSummaries,
-                      thinkingLabel: t.common.thinking,
-                      t,
-                    })}
-                  />
-                }
-                icon={LightbulbIcon}
-              ></ChainOfThoughtStep>
-              <div>
-                <ChevronUp
-                  className={cn(
-                    "text-muted-foreground size-4",
-                    showLastThinking ? "" : "rotate-180",
-                  )}
-                />
-              </div>
-            </div>
-          </Button>
-          {showLastThinking && (
-            <ChainOfThoughtContent className="px-4 pb-2">
-              <ChainOfThoughtStep
-                key={lastReasoningStep.id}
-                label={
-                  <MarkdownContent
-                    content={lastReasoningStep.reasoning ?? ""}
-                    isLoading={isLoading}
-                  />
-                }
-              ></ChainOfThoughtStep>
-            </ChainOfThoughtContent>
-          )}
+            {lastReasoningStep.reasoning ?? ""}
+          </ReasoningDisclosure>
           {belowLastReasoningAssistantTextSteps.length > 0 && (
             <ChainOfThoughtContent className="px-4 pb-2">
               {belowLastReasoningAssistantTextSteps.flatMap(renderStep)}
@@ -635,12 +450,9 @@ function areMessageGroupPropsEqual(
     Boolean(previous.isLoading) === Boolean(next.isLoading) &&
     Boolean(previous.deferBrowserPreviews) ===
       Boolean(next.deferBrowserPreviews) &&
-    Boolean(previous.showTokenDebugSummaries) ===
-      Boolean(next.showTokenDebugSummaries) &&
     previous.threadId === next.threadId &&
     previous.replySteps === next.replySteps &&
-    sameReferences(previous.messages, next.messages) &&
-    sameReferences(previous.tokenDebugSteps, next.tokenDebugSteps)
+    sameReferences(previous.messages, next.messages)
   );
 }
 
@@ -656,60 +468,6 @@ function sameReferences<T>(
   return (
     previousItems.length === nextItems.length &&
     previousItems.every((item, index) => item === nextItems[index])
-  );
-}
-
-function formatDebugToken(
-  debugStep: TokenDebugStep,
-  t: ReturnType<typeof useI18n>["t"],
-) {
-  return debugStep.usage
-    ? `${formatTokenCount(debugStep.usage.totalTokens)} ${t.tokenUsage.label}`
-    : t.tokenUsage.unavailableShort;
-}
-
-function shouldInlineThinkingToken({
-  debugStep,
-  toolCallCount,
-  enabled,
-  thinkingLabel,
-  t,
-}: {
-  debugStep?: TokenDebugStep;
-  toolCallCount: number;
-  enabled: boolean;
-  thinkingLabel: string;
-  t: ReturnType<typeof useI18n>["t"];
-}) {
-  if (
-    !enabled ||
-    !debugStep ||
-    debugStep.sharedAttribution ||
-    toolCallCount > 0 ||
-    debugStep.label !== thinkingLabel
-  ) {
-    return null;
-  }
-
-  return formatDebugToken(debugStep, t);
-}
-
-function DebugStepLabel({
-  label,
-  token,
-}: {
-  label: React.ReactNode;
-  token?: string | null;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <div className="min-w-0 flex-1">{label}</div>
-      {token ? (
-        <div className="text-muted-foreground shrink-0 font-mono text-[11px]">
-          {token}
-        </div>
-      ) : null}
-    </div>
   );
 }
 
@@ -754,7 +512,6 @@ function ToolCall({
   isLast = false,
   isLoading = false,
   deferBrowserPreview = false,
-  tokenDebugStep,
   browserView,
   libraryPath,
   threadId,
@@ -770,7 +527,6 @@ function ToolCall({
   isLast?: boolean;
   isLoading?: boolean;
   deferBrowserPreview?: boolean;
-  tokenDebugStep?: TokenDebugStep;
   browserView?: BrowserViewMeta;
   libraryPath?: string;
   threadId?: string;
@@ -785,15 +541,6 @@ function ToolCall({
   const conversation = useConversationFiles();
   const artifactViewsEnabled = !conversation.agent && !conversation.locked;
   const browserViewPanel = useMaybeBrowserView();
-  const tokenLabel = tokenDebugStep
-    ? formatDebugToken(tokenDebugStep, t)
-    : null;
-  const resolveLabel = (fallback: React.ReactNode) =>
-    tokenDebugStep ? (
-      <DebugStepLabel label={tokenDebugStep.label} token={tokenLabel} />
-    ) : (
-      fallback
-    );
   const writeFilePath =
     (name === "write_file" || name === "str_replace") &&
     typeof args.path === "string"
@@ -833,9 +580,7 @@ function ToolCall({
   if (name === "suggest_connection" && suggestedName) {
     return (
       <ChainOfThoughtStep
-        label={resolveLabel(
-          fill(t.connections.suggest.line, { service: suggestedName }),
-        )}
+        label={fill(t.connections.suggest.line, { service: suggestedName })}
         icon={WrenchIcon}
       />
     );
@@ -863,7 +608,7 @@ function ToolCall({
     return (
       <ChainOfThoughtStep
         key={id}
-        label={resolveLabel(browserToolLabel(name, args, t))}
+        label={browserToolLabel(name, args, t)}
         icon={MonitorIcon}
       >
         {previewUrl &&
@@ -934,11 +679,7 @@ function ToolCall({
         )
       : [];
     return (
-      <ChainOfThoughtStep
-        key={id}
-        label={resolveLabel(label)}
-        icon={SearchIcon}
-      >
+      <ChainOfThoughtStep key={id} label={label} icon={SearchIcon}>
         {sources.length > 0 && (
           <ul
             role="list"
@@ -1012,11 +753,7 @@ function ToolCall({
       }
     )?.results;
     return (
-      <ChainOfThoughtStep
-        key={id}
-        label={resolveLabel(label)}
-        icon={SearchIcon}
-      >
+      <ChainOfThoughtStep key={id} label={label} icon={SearchIcon}>
         {Array.isArray(results) && (
           <ChainOfThoughtSearchResults>
             {Array.isArray(results) &&
@@ -1056,7 +793,7 @@ function ToolCall({
     return (
       <ChainOfThoughtStep
         key={id}
-        label={resolveLabel(t.toolCalls.viewWebPage)}
+        label={t.toolCalls.viewWebPage}
         icon={GlobeIcon}
       >
         <ChainOfThoughtSearchResult>
@@ -1078,11 +815,7 @@ function ToolCall({
       stringArg(args, "description") ?? t.toolCalls.listFolder;
     const path: string | undefined = stringArg(args, "path");
     return (
-      <ChainOfThoughtStep
-        key={id}
-        label={resolveLabel(description)}
-        icon={FolderOpenIcon}
-      >
+      <ChainOfThoughtStep key={id} label={description} icon={FolderOpenIcon}>
         {path && (
           <ChainOfThoughtSearchResult className="cursor-pointer">
             {path}
@@ -1094,11 +827,7 @@ function ToolCall({
     const description = stringArg(args, "description") ?? t.toolCalls.readFile;
     const path = stringArg(args, "path");
     return (
-      <ChainOfThoughtStep
-        key={id}
-        label={resolveLabel(description)}
-        icon={BookOpenTextIcon}
-      >
+      <ChainOfThoughtStep key={id} label={description} icon={BookOpenTextIcon}>
         {path && (
           <ChainOfThoughtSearchResult className="cursor-pointer">
             {path}
@@ -1117,7 +846,7 @@ function ToolCall({
             ? "cursor-pointer"
             : undefined
         }
-        label={resolveLabel(description)}
+        label={description}
         icon={NotebookPenIcon}
         onClick={() => {
           if (!writeFileArtifactUrl || !artifactViewsEnabled) {
@@ -1143,7 +872,7 @@ function ToolCall({
     return (
       <ChainOfThoughtStep
         key={id}
-        label={resolveLabel(description)}
+        label={description}
         icon={SquareTerminalIcon}
       >
         {command && (
@@ -1160,7 +889,7 @@ function ToolCall({
     return (
       <ChainOfThoughtStep
         key={id}
-        label={resolveLabel(t.toolCalls.needYourHelp)}
+        label={t.toolCalls.needYourHelp}
         icon={MessageCircleQuestionMarkIcon}
       ></ChainOfThoughtStep>
     );
@@ -1168,7 +897,7 @@ function ToolCall({
     return (
       <ChainOfThoughtStep
         key={id}
-        label={resolveLabel(t.toolCalls.proposeAssignment)}
+        label={t.toolCalls.proposeAssignment}
         icon={ListTodoIcon}
       />
     );
@@ -1176,7 +905,7 @@ function ToolCall({
     return (
       <ChainOfThoughtStep
         key={id}
-        label={resolveLabel(t.toolCalls.showWebPage)}
+        label={t.toolCalls.showWebPage}
         icon={ExternalLinkIcon}
       ></ChainOfThoughtStep>
     );
@@ -1184,7 +913,7 @@ function ToolCall({
     return (
       <ChainOfThoughtStep
         key={id}
-        label={resolveLabel(t.toolCalls.writeTodos)}
+        label={t.toolCalls.writeTodos}
         icon={ListTodoIcon}
       ></ChainOfThoughtStep>
     );
@@ -1192,11 +921,9 @@ function ToolCall({
     return (
       <ChainOfThoughtStep
         key={id}
-        label={resolveLabel(
-          t.synths.files.savedBySynth(
-            conversation.agent.name,
-            libraryPath.split("/").at(-1) ?? libraryPath,
-          ),
+        label={t.synths.files.savedBySynth(
+          conversation.agent.name,
+          libraryPath.split("/").at(-1) ?? libraryPath,
         )}
         icon={BookOpenTextIcon}
       />
@@ -1206,7 +933,7 @@ function ToolCall({
     return (
       <ChainOfThoughtStep
         key={id}
-        label={resolveLabel(description ?? t.toolCalls.useTool(name))}
+        label={description ?? t.toolCalls.useTool(name)}
         description={
           conversation.agent && threadId && runId && id && answered ? (
             <ConnectionUse

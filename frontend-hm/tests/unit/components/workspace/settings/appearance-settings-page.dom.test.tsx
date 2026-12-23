@@ -86,7 +86,7 @@ test("token counts have a switch only for a person who is shown them", () => {
   cleanup();
 
   // A choice stored by an earlier release stays.
-  updateLocalSettings("tokenUsage", { headerTotal: true, inlineMode: "off" });
+  updateLocalSettings("tokenUsage", { inlineMode: "off" });
   show();
   expect(control().getAttribute("aria-checked")).toBe("false");
   updateLocalSettings("tokenUsage", { inlineMode: "per_turn" });

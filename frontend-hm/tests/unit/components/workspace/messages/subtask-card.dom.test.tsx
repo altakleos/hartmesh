@@ -289,6 +289,16 @@ it.each([undefined, "One receipt matched."])(
   },
 );
 
+it("leaves out reasoning written inside a result", () => {
+  const view = setup(false, {
+    status: "completed",
+    result: "<think>Count them again.</think>\n\nTwo receipts matched.",
+  });
+  fireEvent.click(screen.getByRole("button"));
+  expect(view.container.textContent).toContain("Two receipts matched.");
+  expect(view.container.textContent).not.toContain("Count them again.");
+});
+
 it("shows the token count until the reader turns the counts off", () => {
   const used: Partial<Subtask> = {
     status: "completed",
