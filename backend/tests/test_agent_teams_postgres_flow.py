@@ -19,6 +19,7 @@ from deerflow_extension_api.plugins import ActionContext, ToolContext
 from deerflow.config.paths import get_paths
 from deerflow.extensions.loader import ExtensionSpec, load_extensions
 from extension_test_fixtures.agent_teams_gateway import PreviewRuns
+from extension_test_fixtures.agent_teams_ticks import tick_until
 
 pytestmark = pytest.mark.bundled_extension
 
@@ -175,7 +176,7 @@ async def test_postgres_team_result_and_exact_file_survive_restart(postgres_conf
         team = await create_team(actions, host)
         writer, reviewer = team["members"]
         job = await actions["send"]({"team_id": team["id"], "member_id": writer["id"], "text": "Artifact fixture: produce a report", "request_id": "produce"}, action_context(host))
-        await service.tick()
+        await tick_until(service, team["id"], "running")
         content = b"%PDF-1.7\n\x00\xff immutable release evidence"
         source = get_paths().sandbox_outputs_dir(writer["thread_id"], user_id="alice") / "report.bin"
         source.parent.mkdir(parents=True, exist_ok=True)
@@ -186,7 +187,7 @@ async def test_postgres_team_result_and_exact_file_survive_restart(postgres_conf
         ref = {"artifact_id": entry["artifact_id"], "version": entry["version"]}
         host.artifact_gate.set()
         await finish_graphs(host)
-        await service.tick()
+        await tick_until(service, team["id"], "completed", "failed")
         completed = await actions["get"]({"team_id": team["id"], "details": True}, action_context(host))
         assert completed["jobs"][0]["status"] == "completed"
         assert "Release evidence verified" in completed["jobs"][0]["result"]
@@ -229,9 +230,7 @@ finally:
         downloaded = await actions["get_artifact"]({"team_id": team["id"], **ref}, action_context(host))
         assert base64.b64decode(downloaded["content_base64"]) == content
         await actions["send"]({"team_id": team["id"], "member_id": reviewer["id"], "text": "Review the retained report", "request_id": "review", "artifacts": [ref]}, action_context(host))
-        await replacement.tick()
-        await finish_graphs(host)
-        await replacement.tick()
+        await tick_until(replacement, team["id"], "completed", "failed")
         uploads = get_paths().sandbox_uploads_dir(reviewer["thread_id"], user_id="alice")
         assert [path.read_bytes() for path in uploads.iterdir() if path.is_file()] == [content]
         final = await actions["get"]({"team_id": team["id"], "details": True}, action_context(host))
@@ -312,9 +311,9 @@ async def test_postgres_lock_loss_drains_worker_and_reconciles_frozen_admission(
         assert saved["status"] not in {"completed", "failed", "cancelled"}
         assert not replacement.handles
         await actions2["connect"]({"team_id": team["id"]}, action_context(host))
-        await replacement.tick()
-        await finish_graphs(host)
-        await replacement.tick()
+        # The replacement's own loop may already be working on the team.
+        await replacement.tick(wait=False)
+        await tick_until(replacement, team["id"], "completed", "failed")
         assert set(host.runs) == {job["id"]}
         final = await actions2["get"]({"team_id": team["id"], "details": True}, action_context(host))
         assert final["jobs"][0]["id"] == job["id"]
