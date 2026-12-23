@@ -25,13 +25,15 @@ from deerflow.config.channel_catalog import SHARED, installed, load_channels
 from deerflow.config.extensions_config import ExtensionsConfig, read_raw_extensions_config
 from deerflow.config.model_provider_catalog import load_providers
 from deerflow.config.search_catalog import load_searches
+from deerflow.mcp import service_catalog
 from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog
+from deerflow.mcp.service_connections import app_reason
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, hosts_changed
 from deerflow.mcp.service_pack import pack_summary
 from deerflow.mcp.theme_pack import load_themes
 from deerflow.persistence.agents.sql import get_sync_sessionmaker
 from deerflow.persistence.json_compat import dumps_json_safe
-from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow
 from deerflow.persistence.user.model import UserPreferenceRow
 from deerflow.utils.time import coerce_iso
 
@@ -88,6 +90,10 @@ class _Snapshot:
     # These values describe the wrapping key used, never the cleartext.
     client_keys: dict = field(default_factory=dict)
     connection_keys: dict = field(default_factory=dict)
+    # The provider's app by client key: the last word, or None where it is not there.
+    app_states: dict = field(default_factory=dict)
+    # The services where anybody has a connection made with the provider's app.
+    provider_used: set = field(default_factory=set)
 
 
 def _key_state(value):
@@ -112,9 +118,11 @@ class ConnectionService:
         fallback_apps=frozenset(),
         model_verification=False,
         sign_in_settings=SignInServiceSettings(),
+        provider_name=None,
     ):
         self.started = False  # ``startup`` runs after the migrations.
         self.sign_in_settings = sign_in_settings
+        self.tasks = []  # What runs until the Gateway ends.
         self.tenant_path = tenant_path
         self.catalog = store.catalog
         self.themes = load_themes(self.catalog.report.source)
@@ -126,6 +134,7 @@ class ConnectionService:
         self.store = store
         store.return_address = return_address
         store.sign_in_settings = sign_in_settings
+        store.provider_name = provider_name
         if product_name:
             store.product_name = product_name
         self._owned_engine = owned_engine
@@ -161,7 +170,10 @@ class ConnectionService:
         result = _Snapshot(
             switches={row.service_id: row for row in session.scalars(select(ConnectionServiceRow))},
             clients={row.client_key: row for row in session.scalars(select(ConnectionClientRow))},
+            app_states={key: self.store.provider_app_state(session, entries[0]) for key, entries in self._siblings.items()},
         )
+        if service_catalog.PROVIDER_APPS_READY:
+            result.provider_used = set(session.scalars(select(ServiceConnectionRow.service_id).where(ServiceConnectionRow.client_origin != "own").distinct()))
         connections = select(ServiceConnectionRow)
         if not operator:
             owned = (ServiceConnectionRow.scope == "personal") & (ServiceConnectionRow.owner_user_id == user_id)
@@ -184,7 +196,7 @@ class ConnectionService:
         if entry.client == "registered":
             return "registered" if row else "registers"
         if not row:
-            return "ready" if self.store.app_for_sign_in(entry, row) == "provider" else "needed"
+            return "ready" if self._sign_in_state(entry, snap) else "needed"
         if snap.client_keys.get(entry.client_key) not in {"current", "previous"}:
             return "unreadable"
         if hosts_changed(row.issued_hosts, client_hosts(entry)):
@@ -194,6 +206,18 @@ class ConnectionService:
         if row.redirect_uri != self.return_address:
             return "address-changed"
         return "ready"
+
+    def _sign_in_state(self, entry, snap):
+        """The last word on the app a new sign-in uses, or None where that is not the provider's.
+
+        An app that is stopped or ended is as good as none for a company that
+        has none of its services on: it can set up its own.
+        """
+        if entry is None or entry.client != "provided" or self.store.app_for_sign_in(entry, snap.clients.get(entry.client_key)) != "provider":
+            return None
+        state = snap.app_states.get(entry.client_key)
+        in_use = any(switch.enabled for sibling in self._siblings[entry.client_key] if (switch := snap.switches.get(sibling.id)))
+        return state if state == "open" or in_use else None
 
     def _service_status(self, identifier, snap):
         if identifier not in self._valid:
@@ -222,11 +246,18 @@ class ConnectionService:
         elif entry and hosts_changed(row.issued_hosts, connection_hosts(entry)):
             reason, state = "service-moved", "needs-reconnect"
         switch = snap.switches.get(row.service_id)
-        if entry is None:
+        service = self._offered.get(row.service_id)
+        if service is None:
             state = "no-longer-offered"
         elif not switch or not switch.enabled:
             state = "switched-off"
+        elif lost := self._app_reason(service, row.client_origin, snap):
+            # Worked out here and never stored, so that an app that is open again needs no repair.
+            state, reason = lost, "client-replaced" if lost == "needs-reconnect" else lost
         return state, reason
+
+    def _app_reason(self, service, origin, snap):
+        return app_reason(self.store, service, origin, snap.app_states.get(service.client_key), snap.clients.get(service.client_key))
 
     def _service_setup(self, entry: ServiceEntry, snap):
         if entry.client is None:
@@ -311,6 +342,8 @@ class ConnectionService:
             "personal": self._connection_view(personal, snap, administrator) if personal else None,
             "company": self._connection_view(company, snap, administrator) if company else None,
         }
+        if sign_in_state := self._sign_in_state(entry, snap):
+            view["sign_in_state"] = sign_in_state
         if administrator:
             view.update(
                 enabled_by=switch.enabled_by if switch else None,
@@ -334,21 +367,25 @@ class ConnectionService:
             if not account_active(session, user_id):
                 return ()
             snap = self._snapshot(user_id, company=False, session=session)
-            return tuple(entry for entry in self._offered.values() if entry.kinds.personal == "sign-in" and not snap.by_service.get(entry.id) and self._service_status(entry.id, snap) == "on")
+            return tuple(
+                entry for entry in self._offered.values() if entry.kinds.personal == "sign-in" and not snap.by_service.get(entry.id) and self._service_status(entry.id, snap) == "on" and self._sign_in_state(entry, snap) in (None, "open")
+            )
 
     def feature(self, user_id, administrator):
         snap = self._snapshot(user_id, company=administrator)
         faulty = set()
         for identifier, rows in snap.by_service.items():
-            setup = self._setup_state(self._offered.get(identifier), snap)
+            entry = self._offered.get(identifier)
+            can_sign_in = self._setup_state(entry, snap) not in _BLOCKED_SETUP and self._sign_in_state(entry, snap) in (None, "open")
             for row in rows:
                 state, reason = self._state(row, snap)
-                if state == "needs-reconnect" and (administrator or (reason != "secret-unreadable" and setup not in _BLOCKED_SETUP)):
+                if state == "needs-reconnect" and (administrator or (reason != "secret-unreadable" and can_sign_in)):
                     faulty.add(identifier)
         if administrator:
             for identifier, entry in self._offered.items():
                 switch = snap.switches.get(identifier)
-                if switch and switch.enabled and self._setup_state(entry, snap) == "refused":
+                lost = identifier in snap.provider_used and self._app_reason(entry, "provider", snap) == "app-unavailable"
+                if switch and switch.enabled and (lost or self._setup_state(entry, snap) == "refused" or self._sign_in_state(entry, snap) == "ended"):
                     faulty.add(identifier)
         return {
             "enabled": self.reason is None,
@@ -392,7 +429,11 @@ class ConnectionService:
         return {**self._status(self._snapshot(operator=True)), "pack": self._pack_identity(self.catalog), **self._sign_in_service(self.catalog)}
 
     def _sign_in_service(self, catalogue):
-        report = sign_in_service_report(catalogue, self.sign_in_settings)
+        words = {}
+        if self.store.sessions is not None and self.store.provider_apps():
+            with self.store.transaction() as session:
+                words = {row.app: (row.state, _iso(row.state_at)) for row in session.scalars(select(ProviderAppRow).where(ProviderAppRow.state_at.is_not(None)))}
+        report = sign_in_service_report(catalogue, self.sign_in_settings, words)
         return {"sign_in_service": report} if report else {}
 
     def _status(self, snap):
@@ -410,7 +451,8 @@ class ConnectionService:
             for row in rows:
                 state, reason = self._state(row, snap)
                 connections[row.scope] += 1
-                by_state[state.replace("-", "_")] += 1
+                # ``app_unavailable`` is there only where it counts something.
+                by_state[state.replace("-", "_")] = by_state.get(state.replace("-", "_"), 0) + 1
                 if state != "connected":
                     service_state = self._service_status(identifier, snap)
                     attention.append(
@@ -808,6 +850,7 @@ def build_service(config, *, environ=None, sessions=None, catalog=None, read_ext
     verification = getattr(settings, "verification", False) is True
     from deerflow.config.product_identity import identity_for
 
+    identity = identity_for(config)
     return ConnectionService(
         ConnectionStore(sessions, cipher, catalog or configured_service_catalog(config, verification=verification)),
         verification=verification,
@@ -815,7 +858,8 @@ def build_service(config, *, environ=None, sessions=None, catalog=None, read_ext
         secret=secret,
         read_extensions=read_extensions or _raw_extensions,
         owned_engine=owned_engine,
-        product_name=identity_for(config)["name"],
+        product_name=identity["name"],
+        provider_name=(identity.get("provider") or {}).get("name"),
         tenant_path=getattr(getattr(config, "tenant_bundle", None), "path", None),
         fallback_apps=getattr(getattr(config, "channel_connections", None), "_fallback_apps", frozenset()),
         channel_verification=getattr(getattr(config, "product_pack", None), "channel_verification", False) is True,

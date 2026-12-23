@@ -71,7 +71,7 @@ async def test_a_person_connects_uses_renews_signs_in_again_and_disconnects(comp
     assert await here.disconnect("ana") is None
     assert here.row("ana") is None and here.signer.calls() == before
     assert {path for _, path in here.vendor.calls()} == {"/mcp"}
-    assert here.signer.saw(SERVICE_SECRET) == {f"/{here.key}/token"}
+    assert here.signer.saw(SERVICE_SECRET) == {f"/{here.key}/token", "/status"}
 
     # The code and the state travel through the browser. Nothing else does, and nothing at all is told or written.
     browser = "\n".join(here.pages)

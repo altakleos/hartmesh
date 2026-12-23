@@ -25,6 +25,8 @@ from deerflow.config.extensions_config import (
 )
 
 BINDING_SECRET = "instance_binding_secret"
+# A connection that does not work now may be switched on for a synth: it can work again.
+_CAN_GIVE = {None, "switched-off", "needs-reconnect", "app-unavailable"}
 
 
 def _conflict(reason):
@@ -204,10 +206,14 @@ def _current():
 
 
 def granted_connections(instance):
-    """Read the current file strictly. Only a valid, enabled, uniquely bound grant is usable."""
+    """Read the current file strictly. Only a valid, enabled, uniquely bound grant is usable.
+
+    One that lost its app is listed too, with its reason: the synth says so, and
+    it gives no tools.
+    """
     raw = _current()
     entries = _grants(raw, instance)
-    return [item for item in _connections(raw) if item.binding and not item.reason and _known_grant(entries.get(item.binding))]
+    return [item for item in _connections(raw) if item.binding and (not item.reason or (item.catalogue or {}).get("app_lost")) and _known_grant(entries.get(item.binding))]
 
 
 def list_connections(instance, *, manager, administrator=False):
@@ -262,7 +268,7 @@ def list_connections(instance, *, manager, administrator=False):
                 given=given,
                 given_at=record["given_at"] if given else None,
                 given_by=record["given_by"] if given else None,
-                can_give=item.reason in {None, "switched-off", "needs-reconnect"},
+                can_give=item.reason in _CAN_GIVE,
                 reason=item.reason,
             )
         result.append(view)
@@ -314,7 +320,7 @@ def change_grant(instance, selector, actor_id, *, give):
         entries = _grants(raw, instance, create=give)
         key = target.binding
         if give:
-            if target.reason not in {None, "switched-off", "needs-reconnect"}:
+            if target.reason not in _CAN_GIVE:
                 raise _conflict(target.reason)
             if key is None:
                 metadata = target.stored.setdefault("capability", {})

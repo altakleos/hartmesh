@@ -5,6 +5,7 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
+from app.connections import service_status
 from app.connections.service import build_service
 from deerflow.mcp import service_catalog
 from deerflow.mcp.service_catalog import set_current_service_catalog
@@ -34,6 +35,12 @@ async def _forget_accounts(service):
             logger.warning("connections: the names of refused accounts could not be cleared; trying again in a minute")
 
 
+def watch_sign_in_service(service):
+    """Begin to ask the sign-in service, once the tables are there. Nobody waits for it, and the lifetime ends it."""
+    if service.store.sessions is not None and service.store.provider_apps():
+        service.tasks.append(asyncio.create_task(service_status.poll(service)))
+
+
 @asynccontextmanager
 async def connection_service_lifetime(app, config):
     service = await asyncio.to_thread(build_service, config)
@@ -41,14 +48,16 @@ async def connection_service_lifetime(app, config):
     previous_catalogue = set_current_service_catalog(service.catalog)
     app.state.connection_service = service
     # Only a sign-in with the provider's app leaves such a name.
-    forgetting = asyncio.create_task(_forget_accounts(service)) if service_catalog.PROVIDER_APPS_READY and service.store.sessions is not None else None
+    if service_catalog.PROVIDER_APPS_READY and service.store.sessions is not None:
+        service.tasks.append(asyncio.create_task(_forget_accounts(service)))
     try:
         with suggestion_source(service.suggestible_entries):
             yield service
     finally:
-        if forgetting is not None:
-            forgetting.cancel()
-            await asyncio.gather(forgetting, return_exceptions=True)
+        for task in service.tasks:
+            task.cancel()
+        await asyncio.gather(*service.tasks, return_exceptions=True)
+        service.tasks.clear()
         app.state.connection_service = None
         set_connection_store(previous)
         set_current_service_catalog(previous_catalogue)

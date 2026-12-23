@@ -71,11 +71,17 @@ class ServiceConnectionRepository:
         """Keep the word of the sign-in service unless a later question was answered already.
 
         A word that did not change is written too: its moment keeps the answer
-        to an earlier question from replacing it.
+        to an earlier question from replacing it. A moment still to come is from
+        before the clock was put back, and holds against nothing.
         """
         row = ProviderAppRow.__table__
         asked_at = asked_at.astimezone(UTC)  # SQLite compares the text it stores.
-        return self._write_app(app, dict(state=state, state_at=asked_at), row.c.state_at.is_(None), row.c.state_at < asked_at)
+        return self._write_app(app, dict(state=state, state_at=asked_at), row.c.state_at.is_(None), row.c.state_at < asked_at, row.c.state_at > datetime.now(UTC))
+
+    def asked_since(self, moment: datetime) -> bool:
+        """Whether a later question about any app was answered already."""
+        row = ProviderAppRow.__table__
+        return self.session.scalar(select(row.c.app).where(row.c.state_at > moment, row.c.state_at <= datetime.now(UTC)).limit(1)) is not None
 
     def save_connection(
         self,
