@@ -55,6 +55,22 @@ export function accountSummary(
 export function offersSimplerWay(p: ChannelProvider, own: boolean) {
   return !p.configured && !!p.shared_app && !(own && p.shared_app.own_offered);
 }
+/** The page of the provider's app in use, and not the steps for one's own. */
+export function usesProviders(p: ChannelProvider, own: boolean) {
+  return (
+    p.configured &&
+    p.shared_app?.in_use === "provider" &&
+    !(own && p.shared_app.own_offered)
+  );
+}
+/** It was taken out at the chat service; while it is offered, a button adds it. */
+export function addsAgain(p: ChannelProvider, own: boolean) {
+  return (
+    usesProviders(p, own) &&
+    !!p.shared_app?.removed &&
+    p.shared_app.state !== "ended"
+  );
+}
 export function channelHeading(
   path: string,
   groups: Map<string, Group>,
@@ -70,11 +86,16 @@ export function channelHeading(
     if (app) {
       const name = app.display_name;
       if (page === "ready") return name;
-      if (offersSimplerWay(app, page === "own"))
+      const own = page === "own";
+      if (
+        offersSimplerWay(app, own) ||
+        (addsAgain(app, own) && app.shared_app?.state === "open")
+      )
         return zh
           ? `将 ${product} 添加到 ${name}`
           : `Add ${product} to ${name}`;
-      if (app.configured)
+      if (usesProviders(app, own)) return name;
+      if (app.configured && app.shared_app?.in_use !== "provider")
         return zh ? `更改 ${name} 的密钥` : `Change the ${name} keys`;
       return zh ? `设置 ${name}` : `Set up ${name}`;
     }

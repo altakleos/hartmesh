@@ -1,15 +1,19 @@
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
 
 import { InstanceApiError, request, write } from "@/core/agent-instances/api";
+import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
 import { signInTarget } from "@/core/connections/api";
+
+import { withDeadline } from "./hooks";
+import type { ChatWorkspace } from "./types";
 
 const base = () => getBackendBaseURL() + "/api/channels/slack/app";
 
 /** An app that stands in another workspace than the accounts belong to. */
 export interface SlackQuestion {
   id: string;
-  workspace: string;
+  workspace: ChatWorkspace;
   expires_at: string;
 }
 export interface SlackReturned {
@@ -80,3 +84,19 @@ export const leaveOtherWorkspace = (id: string) =>
   request<void>(`${base()}/held/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
+
+/** Back to the company's own app, with the keys that were kept. */
+export const returnToOldSlackApp = () =>
+  write<{ outcome: "own" }>(base(), "PUT", { use: "own" });
+export const removeOldSlackKeys = () =>
+  request<void>(base() + "/kept", { method: "DELETE" });
+/** The server asks the provider's side first, and may take over 40 seconds. */
+export const disconnectSlackApp = () =>
+  withDeadline(async (signal) => {
+    const response = await fetch(base(), { method: "DELETE", signal });
+    if (!response.ok)
+      throw InstanceApiError.fromResponse(
+        response.status,
+        await response.json().catch(() => undefined),
+      );
+  }, 75_000);

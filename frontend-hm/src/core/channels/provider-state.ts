@@ -3,6 +3,17 @@ import type { ChannelProvider } from "./types";
 export const isOn = (p: ChannelProvider) =>
   !p.withdrawn && p.configured && p.switched_on !== false;
 
+/**
+ * On, not running, and an administrator can do something about it. Of the
+ * provider's app that is so once it is removed or ended, not for a lost line.
+ */
+export const needsAdministrator = (p: ChannelProvider) =>
+  isOn(p) &&
+  !p.running &&
+  (p.shared_app?.in_use !== "provider" ||
+    !!p.shared_app.removed ||
+    p.shared_app.state === "ended");
+
 export function providerCanConnect(provider: ChannelProvider): boolean {
   return (
     provider.personal_binding_enabled !== false &&

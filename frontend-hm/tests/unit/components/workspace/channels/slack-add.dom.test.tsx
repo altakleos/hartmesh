@@ -85,10 +85,15 @@ let sent: unknown[];
 let opened: string[];
 /** What the server still has to tell. */
 let told: string | null;
-let question: { id: string; workspace: string; expires_at: string } | null;
+const MAPLE = { id: "T2", name: "Maple Works" };
+let question: {
+  id: string;
+  workspace: typeof MAPLE;
+  expires_at: string;
+} | null;
 const asked = () => ({
   id: "held-1",
-  workspace: "Maple Works",
+  workspace: MAPLE,
   expires_at: "2026-12-23T12:00:00Z",
 });
 beforeEach(() => {
@@ -432,7 +437,7 @@ for (const zh of [false, true]) {
         question = null;
         place.apps[0]!.shared_app = shared({
           in_use: "provider",
-          workspace: "Maple Works",
+          workspace: MAPLE,
         });
         place.apps[0]!.connected_count = 0;
         return json({ outcome: "added" });
@@ -456,6 +461,50 @@ for (const zh of [false, true]) {
         expect(path()).toBe("company/slack/ready");
         expect(screen.queryByRole("dialog")).toBeNull();
         expect(calls(LEAVE)).toBe(0);
+      });
+
+      it.each([
+        ["another name", "Birch Studio", "Maple Works"],
+        ["the same name", "Maple Works", "Maple Works (T2)"],
+      ])("tells it from the one in use, with %s", async (_, name, shown) => {
+        own();
+        place.apps = [
+          app({
+            shared_app: shared({
+              in_use: "provider",
+              workspace: { id: "T1", name },
+            }),
+          }),
+        ];
+        open();
+        const asks = await dialog();
+        within(asks).getByText(
+          say(
+            `${shown} is not the Slack you used before. Everyone connects again.`,
+            `${shown} 不是之前使用的 Slack。每个人需要重新连接。`,
+          ),
+        );
+        within(asks).getByRole("button", {
+          name: say(`Use ${shown}`, `使用 ${shown}`),
+        });
+      });
+
+      it("asks nobody to try again who is no administrator any more", async () => {
+        own();
+        place.answers[LEAVE] = refuses("not-administrator", 403);
+        open();
+        fireEvent.click(
+          within(await dialog()).getByRole("button", {
+            name: say("Cancel", "取消"),
+          }),
+        );
+        expect((await screen.findByRole("alert")).textContent).toBe(
+          say(
+            "Only an administrator can do this.",
+            "只有管理员可以执行此操作。",
+          ),
+        );
+        expect(screen.queryByRole("dialog")).toBeNull();
       });
 
       it("leaves it on Cancel, and the keys in use stay", async () => {
@@ -547,17 +596,22 @@ for (const zh of [false, true]) {
         ["Use", use, USE],
         ["Cancel", cancel, LEAVE],
       ])("that is no longer open, by %s", (answer, name, route) => {
-        it.each(["own", "provider"] as const)(
-          "says that nothing was done, with the %s app in use",
-          async (whose) => {
+        it.each([
+          ["the own app", null],
+          ["another Slack", { id: "T1", name: "Birch Studio" }],
+          // Names are not unique; only the id tells two apart.
+          ["another Slack of the same name", { ...MAPLE, id: "T1" }],
+        ])(
+          "says that nothing was done, with %s in use",
+          async (_, workspace) => {
             own();
             place.answers[route] = () => {
               question = null;
               place.apps = [
                 app({
                   shared_app: shared({
-                    in_use: whose,
-                    workspace: whose === "provider" ? "Birch Studio" : null,
+                    in_use: workspace ? "provider" : "own",
+                    workspace,
                   }),
                 }),
               ];
@@ -634,7 +688,7 @@ for (const zh of [false, true]) {
           app({
             shared_app: shared({
               in_use: "provider",
-              workspace: "Maple Works",
+              workspace: MAPLE,
             }),
           }),
         ];
@@ -647,27 +701,30 @@ for (const zh of [false, true]) {
         expect(path()).toBe(SETUP);
       });
 
-      it("does not take a lost use for done with another Slack in use", async () => {
-        own();
-        place.apps = [
-          app({
-            shared_app: shared({
-              in_use: "provider",
-              workspace: "Birch Studio",
+      it.each(["Birch Studio", "Maple Works"])(
+        "does not take a lost use for done with another Slack in use, %s",
+        async (name) => {
+          own();
+          place.apps = [
+            app({
+              shared_app: shared({
+                in_use: "provider",
+                workspace: { id: "T1", name },
+              }),
             }),
-          }),
-        ];
-        place.answers[USE] = () => {
-          question = null;
-          return loses();
-        };
-        open();
-        await press(use);
-        expect((await screen.findByText(OVER)).getAttribute("role")).toBe(
-          "alert",
-        );
-        expect(path()).toBe(SETUP);
-      });
+          ];
+          place.answers[USE] = () => {
+            question = null;
+            return loses();
+          };
+          open();
+          await press(name === MAPLE.name ? `${use} (T2)` : use);
+          expect((await screen.findByText(OVER)).getAttribute("role")).toBe(
+            "alert",
+          );
+          expect(path()).toBe(SETUP);
+        },
+      );
 
       it("does not go without a word when only the apps cannot be read", async () => {
         own();

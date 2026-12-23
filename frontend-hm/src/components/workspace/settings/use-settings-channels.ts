@@ -69,7 +69,9 @@ export function useSettingsChannels(onPage: boolean, app?: string) {
   const pendingList = catalog.isLoading || !!catalog.error;
   const providers = catalog.enabled
     ? catalog.providers.filter(
-        (provider) => provider.enabled || provider.withdrawn,
+        // Set up and neither: the provider's app, which it no longer offers.
+        (provider) =>
+          provider.enabled || provider.configured || provider.withdrawn,
       )
     : [];
   // Keep the local page (including open dialogs) during a failed refresh.
