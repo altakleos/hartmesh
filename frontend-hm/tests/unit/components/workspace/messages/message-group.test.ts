@@ -201,7 +201,7 @@ describe("MessageGroup", () => {
       { isLoading: true },
     );
 
-    expectRenderedInOrder(html, ["Thinking", ">Zephyr</span>"]);
+    expectRenderedInOrder(html, ["Reasoning", ">Zephyr</span>"]);
   });
 
   it("renders streaming inline think reasoning above the answer text", () => {
@@ -217,7 +217,7 @@ describe("MessageGroup", () => {
       { isLoading: true },
     );
 
-    expectRenderedInOrder(html, ["Thinking", ">Zephyr</span>"]);
+    expectRenderedInOrder(html, ["Reasoning", ">Zephyr</span>"]);
   });
 
   it("renders trailing reasoning above the answer text that follows a tool call", () => {
@@ -256,7 +256,7 @@ describe("MessageGroup", () => {
 
     expectRenderedInOrder(html, [
       "message-group.tsx",
-      "Thinking",
+      "Reasoning",
       ">Zephyr</span>",
     ]);
   });
@@ -283,7 +283,7 @@ describe("MessageGroup", () => {
 
     expectRenderedInOrder(html, [
       ">Quartz</span>",
-      "Thinking",
+      "Reasoning",
       ">Zephyr</span>",
     ]);
   });

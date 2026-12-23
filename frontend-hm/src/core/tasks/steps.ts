@@ -11,6 +11,7 @@
  */
 
 import { getToolCalls } from "../messages/tool-calls";
+import { withoutInlineReasoning } from "../messages/utils";
 
 import { interruptedResultText } from "./presentation";
 
@@ -102,9 +103,9 @@ function matchesInterruptedResult(step: SubtaskStep, result?: string) {
  * subagent's assistant turns and tool steps, ordered by `message_index`:
  *
  * - tool steps are always kept (one "the subagent ran <tool>" row each);
- * - AI steps are kept only when they carry visible reasoning text — a turn that
- *   only requests tools (blank text) adds no information beyond the tool rows
- *   that follow it, so it is dropped;
+ * - AI steps are kept only when they carry visible text — a turn that only
+ *   requests tools (blank text) adds no information beyond the tool rows that
+ *   follow it, so it is dropped; reasoning written inside the text is left out;
  * - when the task is `completed`, a trailing AI step with no tool_calls is the
  *   subagent's final answer, which the card already renders as `task.result`,
  *   so it is dropped here to avoid showing the answer twice.
@@ -117,6 +118,11 @@ export function stepsForDisplay(
   interruptedResult?: string,
 ): SubtaskStep[] {
   const visible = (steps ?? [])
+    .map((step) =>
+      step.kind === "ai"
+        ? { ...step, text: withoutInlineReasoning(step.text) }
+        : step,
+    )
     .filter((step) => step.kind === "tool" || step.text.trim() !== "")
     .sort((a, b) => a.message_index - b.message_index);
 

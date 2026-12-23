@@ -150,6 +150,18 @@ describe("stepsForDisplay", () => {
     ]);
   });
 
+  it("leaves out reasoning an assistant wrote inside its text", () => {
+    const steps = [
+      messageToStep({ type: "ai", content: "<think>Hm.</think>I look." }, 1),
+      messageToStep({ type: "ai", content: "<think>Or rather" }, 2),
+      messageToStep({ type: "tool", name: "bash", content: "<think>x" }, 3),
+    ];
+
+    expect(
+      stepsForDisplay(steps, "in_progress").map((step) => step.text),
+    ).toEqual(["I look.", "<think>x"]);
+  });
+
   it("returns empty for undefined", () => {
     expect(stepsForDisplay(undefined, "in_progress")).toEqual([]);
   });

@@ -1,6 +1,6 @@
 import { useWorkspacePresentation } from "@/core/features/hooks";
-import type { TokenUsageInlineMode } from "@/core/messages/usage-model";
 import { useLocalSettings } from "@/core/settings";
+import type { TokenUsageInlineMode } from "@/core/settings/local";
 
 import { useModels } from "./hooks";
 

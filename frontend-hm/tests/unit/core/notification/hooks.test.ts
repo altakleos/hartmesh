@@ -67,7 +67,7 @@ async function loadNotificationHook({
     useLocalSettings: () => [
       {
         notification: { enabled: true },
-        tokenUsage: { headerTotal: true, inlineMode: "per_turn" },
+        tokenUsage: { inlineMode: "per_turn" },
         context: {
           model_name: undefined,
           mode: undefined,

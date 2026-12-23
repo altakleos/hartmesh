@@ -1,5 +1,6 @@
-import type { TokenUsageInlineMode } from "../messages/usage-model";
 import type { AgentThreadContext } from "../threads";
+
+export type TokenUsageInlineMode = "off" | "per_turn";
 
 export const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
   notification: {
@@ -9,7 +10,6 @@ export const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
     offerDismissed: false,
   },
   tokenUsage: {
-    headerTotal: true,
     inlineMode: "per_turn",
   },
   context: {
@@ -81,7 +81,6 @@ export interface LocalSettings {
     offerDismissed: boolean;
   };
   tokenUsage: {
-    headerTotal: boolean;
     inlineMode: TokenUsageInlineMode;
   };
   context: Omit<
@@ -107,8 +106,9 @@ function mergeLocalSettings(settings?: Partial<LocalSettings>): LocalSettings {
       ...settings?.context,
     },
     tokenUsage: {
-      ...DEFAULT_LOCAL_SETTINGS.tokenUsage,
-      ...settings?.tokenUsage,
+      // Older bundles could also store "step_debug", which no screen shows now.
+      inlineMode:
+        settings?.tokenUsage?.inlineMode === "off" ? "off" : "per_turn",
     },
     notification: {
       ...DEFAULT_LOCAL_SETTINGS.notification,
