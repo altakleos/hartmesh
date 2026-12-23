@@ -13,6 +13,7 @@ import base64
 import hashlib
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from cryptography.fernet import Fernet, InvalidToken
@@ -26,6 +27,7 @@ from deerflow.config.credentials_key import (
     CredentialsCipher,
     CredentialsDecryptError,
     CredentialsKeyError,
+    credentials_key_is_unreadable,
     get_credentials_cipher,
     load_credentials_cipher,
     parse_credentials_keys,
@@ -225,6 +227,21 @@ def test_a_corrupt_key_file_is_refused_and_left_alone(monkeypatch: pytest.Monkey
     assert str(key_file) in str(exc_info.value)
     assert "corrupted-key-material" not in str(exc_info.value)
     assert key_file.read_text(encoding="utf-8") == "corrupted-key-material"
+
+
+@pytest.mark.parametrize(("content", "unreadable"), [(KEY_OLD.encode(), False), (b"\xef\xbb\xbf" + KEY_OLD.encode(), False), (b"corrupted-key-material", True), (None, False)], ids=["key", "byte-order mark", "corrupt", "absent"])
+def test_a_key_file_is_called_unreadable_only_where_it_does_not_load(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: bytes | None, unreadable: bool) -> None:
+    monkeypatch.setattr(ck, "_KEY_FILE_SETTLE_SECONDS", 0.05)
+    monkeypatch.setattr("deerflow.config.paths.get_paths", lambda: SimpleNamespace(base_dir=tmp_path))
+    if content is not None:
+        (tmp_path / CREDENTIALS_KEY_FILENAME).write_bytes(content)
+    assert credentials_key_is_unreadable({}) is unreadable
+    assert (tmp_path / CREDENTIALS_KEY_FILENAME).exists() is (content is not None), "Asking creates nothing."
+    if unreadable:
+        with pytest.raises(CredentialsKeyError):
+            load_credentials_cipher(base_dir=tmp_path)
+    else:
+        load_credentials_cipher(base_dir=tmp_path)
 
 
 def test_the_key_is_never_derived_from_the_jwt_secret(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

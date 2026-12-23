@@ -424,6 +424,38 @@ async def test_the_loop_looks_every_few_seconds_in_a_thread_and_survives_a_fault
         adding.service.tasks.clear()
 
 
+@pytest.mark.parametrize("whose", ["this process", "another process"])
+async def test_an_app_nobody_added_is_not_looked_for_every_few_seconds(adding, monkeypatch, whose):
+    """Adding it wakes the loop here. What another process added is found by a look every few minutes."""
+    assert chat_leaving.LOOK_UNUSED_SECONDS == 300
+    monkeypatch.setattr(chat_leaving, "LOOK_SECONDS", 0.01)
+    if whose == "another process":
+        monkeypatch.setattr(chat_leaving, "LOOK_UNUSED_SECONDS", 1.5)
+    read = []
+    sa.event.listen(adding.company.engine, "before_cursor_execute", lambda connection, cursor, statement, *_: read.append(statement))
+
+    async def open_store():
+        return adding.company.store
+
+    task = asyncio.create_task(chat_leaving.keep_leaving(adding.service, open_store))
+    try:
+        await _until(lambda: any("channel_app_tokens" in statement for statement in read))
+        await asyncio.sleep(0.2)
+        read.clear()
+        await asyncio.sleep(0.3)
+        assert read == []
+        if whose == "this process":
+            await adding.add()
+            await adding.add("T2")
+        else:
+            for team in ("T1", "T2"):
+                await asyncio.to_thread(changes.add, adding.company.store, bot(team), "dora")
+        await _until(lambda: _asked(adding) == ["T1"])
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 async def test_ending_the_gateway_does_not_wait_for_the_service(adding, monkeypatch):
     await _left_t1(adding)
     adding.signer.slow["leave"] = 5

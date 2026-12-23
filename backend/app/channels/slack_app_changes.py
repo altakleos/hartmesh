@@ -161,6 +161,14 @@ class _Change:
         newest = max(((_connected_at(row), row.workspace_id) for row in accounts), default=None)
         return newest[1] or None if newest and (since is None or newest[0] > since) else None
 
+    def team_of(self, block: Mapping[str, Any], configured: Mapping[str, Any]) -> str | None:
+        """The workspace of an own app that is saved, where it has the bot token that was used or kept before."""
+        if self.app.origin == "provider":
+            before, team = self.stored["kept"] if self.app.kept else {}, self.app.own_team
+        else:
+            before, team = self._worked(configured)[1], self._own_team(configured)
+        return team if block.get("bot_token") and before.get("bot_token") == block["bot_token"] else None
+
     def join(self, bot: NewBot, actor: str, configured: Mapping[str, Any]) -> None:
         worked, running = self._worked(configured)
         if self.app.origin == "provider":
@@ -250,11 +258,14 @@ def drop_kept(store: SqlChannelRuntimeConfigStore, actor: str) -> None:
 
 
 def save_own(store: SqlChannelRuntimeConfigStore, block: dict[str, Any], actor: str, *, configured: Mapping[str, Any] | None = None) -> None:
-    """Save the keys of the company's own app as they were entered. It takes over from the provider's."""
+    """Save the keys of the company's own app as they were entered. It takes over from the provider's.
+
+    The same bot token saved again is of the same workspace, which stays known.
+    """
     if SlackApp.of(block).origin != "own":
         raise ValueError("not the block of a company's own Slack app")
     with _changing(store, actor) as change:
-        change.use_block(block, actor, configured or {})
+        change.use_block(with_own_team(block, change.team_of(block, configured or {})), actor, configured or {})
 
 
 def mark_removed(store: SqlChannelRuntimeConfigStore, added: str) -> bool:

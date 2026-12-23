@@ -386,6 +386,37 @@ def test_saving_own_keys_takes_over_from_the_provider_app(company):
     assert company.tokens == [("leaving", "T1", bot().token)] and company.choice == ("own", "dan")
 
 
+@pytest.mark.parametrize("before", ["own", "own, back from the provider's", "provider", "file"])
+@pytest.mark.parametrize("same", [True, False], ids=["same keys", "new keys"])
+def test_the_same_own_keys_saved_again_keep_their_workspace(company, before, same):
+    configured = OWN if before == "file" else {}
+    if before == "file":
+        company.account("ana")
+    else:
+        _own_in_use(company, "ana")
+    if before in ("own, back from the provider's", "provider"):
+        changes.add(company.store, bot(), "dora")
+    if before == "own, back from the provider's":
+        changes.use_own(company.store, "dora")
+    new = dict(OWN) if same else OWN | {"bot_token": OWN["bot_token"] + "-new"}
+    for _ in range(2):  # As the form saves them: without what is noted beside the keys.
+        changes.save_own(company.store, dict(new), "dora", configured=configured)
+    assert running_block({}, company.block) == new, "Nothing restarts for the note."
+    changes.add(company.store, bot(number=2), "dora", configured=configured)
+    assert company.block["kept"].get("team_id") == ("T1" if same else None)
+    assert _stay(company) == ({"ana"} if same else set())
+
+
+def test_accounts_of_the_provider_app_do_not_tell_where_the_kept_keys_belong(company):
+    """The kept keys were never used, so saving them again teaches nothing."""
+    _own_in_use(company)
+    changes.add(company.store, bot(), "dora")
+    company.account("ana")
+    changes.save_own(company.store, dict(OWN), "dora")
+    changes.add(company.store, bot(), "dora")
+    assert company.block["kept"] == KEPT
+
+
 @pytest.mark.parametrize("stored", [None, OWN, "disconnected"])
 def test_own_keys_beside_no_provider_app_are_the_row_that_was_always_written(company, stored):
     """The same text in the same row, and "switched on" only with first keys."""

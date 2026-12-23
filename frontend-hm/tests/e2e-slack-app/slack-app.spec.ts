@@ -435,6 +435,8 @@ test("a broken line answers every message once, or never", async ({
   for (const text of ["The first", "After the long break"])
     expect(await company.answers(text)).toHaveLength(1);
   expect(await company.answers("During the long break")).toEqual([]);
+  // The welcome, and for each of seven messages one note and one answer.
+  expect((await company.state()).posts).toHaveLength(15);
   await nothingLeaked(company, ["During the long break", "The first"]);
 });
 
