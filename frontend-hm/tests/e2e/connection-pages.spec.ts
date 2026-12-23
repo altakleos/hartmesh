@@ -127,7 +127,9 @@ for (const [width, height] of [
           ),
         ).toBeLessThanOrEqual(1);
         await expect(title).toBeInViewport({ ratio: 1 });
-        await expect(back(page)).toBeInViewport({ ratio: 1 });
+        await expect(
+          row(page, zh ? "返回设置" : "Back to Settings"),
+        ).toBeInViewport({ ratio: 1 });
         await expect(row(page, zh ? "关闭" : "Close")).toBeInViewport({
           ratio: 1,
         });
@@ -316,6 +318,18 @@ for (const [name, opener, window] of [
     isMobile,
   }) => {
     const state = await start(page);
+    // A failure here would ask who is signed in, and the event below with it.
+    await page.route("**/api/memory", (route) =>
+      route.fulfill({
+        json: {
+          version: "1",
+          lastUpdated: "",
+          user: {},
+          history: {},
+          facts: [],
+        },
+      }),
+    );
     await page.goto("/workspace/chats/new");
     await openSettingsFromMenu(page);
     await openSettingsSection(page, "Connections");
@@ -344,6 +358,10 @@ for (const [name, opener, window] of [
     await expect(page).toHaveURL(/settings=connections$/);
     await expect(listPage(page)).toHaveCount(0);
     await expect(page.getByRole("dialog")).toHaveCount(1);
+    // What a member has instead is there, so that nothing is still to come.
+    await expect(
+      page.getByRole("dialog").getByText("Sample Mail").first(),
+    ).toBeVisible();
     await expect(row(page, name)).toHaveCount(0);
     // One Back is one step: no entry of the page is left behind.
     await page.goBack();
