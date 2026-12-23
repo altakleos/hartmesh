@@ -16,7 +16,7 @@ import json
 import logging
 import shutil
 import time
-from collections import Counter
+from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -93,7 +93,7 @@ class Removal:
             if number is None:
                 return None
             numbers = number if isinstance(number, dict) else {word: number}
-            found += [Open(name, count) for name, count in numbers.items() if count]
+            found += [Open(name, len(count), which=frozenset(count)) if isinstance(count, set) else Open(name, count) for name, count in numbers.items() if count]
         if not found or any(item.word == "rows" for item in found):
             # Something was still there, so every conversation is asked about again.
             self._gone.pop(account_id, None)
@@ -172,11 +172,13 @@ class Removal:
             await repository.remove_all_for_owner(mine.account_id, actor_id="host", detail={"by": "account-deleted"})
         return links
 
-    async def _chats(self, mine: Claim, still) -> dict[str, int] | None:
-        """How many conversations wait, and how many of them for each reason."""
+    async def _chats(self, mine: Claim, still) -> dict[str, int | set[str]] | None:
+        """How many conversations wait, and which of them for each reason."""
         gone, unfinished = self._gone.setdefault(mine.account_id, set()), self._unfinished[mine.account_id]
-        waiting = len(await self._nobodys(mine.account_id))
-        because = Counter({UNPROVED: waiting} if waiting else {})
+        because: dict[str, set[str]] = defaultdict(set)
+        if nobodys := await self._nobodys(mine.account_id):
+            because[UNPROVED] |= nobodys
+        waiting = len(nobodys)
         for thread_id, leftover in (await self._theirs(mine.account_id)).items():
             if thread_id in gone:
                 continue
@@ -193,18 +195,19 @@ class Removal:
                 waiting += 1
                 if leftover and getattr(error, "theirs", True):
                     unfinished.add(thread_id)
-                because.update(list(error.failures) if isinstance(error, ChatRemains) else [type(error).__name__])
+                for reason in error.failures if isinstance(error, ChatRemains) else [type(error).__name__]:
+                    because[reason].add(thread_id)
                 continue
             if outcome is Outcome.LATER:
                 waiting += 1
-                because[_STILL_WORKS] += 1
+                because[_STILL_WORKS].add(thread_id)
                 if leftover:
                     unfinished.add(thread_id)
             elif outcome is Outcome.GONE:
                 gone.add(thread_id)
         if waiting:
-            logger.warning("%d conversations of the deleted account %s are not removed yet: %s", waiting, mine.account_id, ", ".join(f"{reason} ({number})" for reason, number in because.items()))
-        return {"chats": waiting, **{f"chats{BECAUSE}{reason}": number for reason, number in because.items()}}
+            logger.warning("%d conversations of the deleted account %s are not removed yet: %s", waiting, mine.account_id, ", ".join(f"{reason} ({len(which)})" for reason, which in because.items()))
+        return {"chats": waiting, **{f"chats{BECAUSE}{reason}": which for reason, which in because.items()}}
 
     async def _nobodys(self, account_id: str) -> set[str]:
         """Conversations whose own row gives no owner, from before accounts, with something of this person's in them. Whose they are has to be decided by somebody."""

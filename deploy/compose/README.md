@@ -3905,8 +3905,13 @@ conversation is deleted when an account is turned off.
 The seat is free at once, and the Gateway deletes the rest while it runs: about
 half a second for each conversation, so more than half an hour for 5,000. While
 something is left, `accounts list` shows it under `removing` with how much and why;
-the account is completely deleted only when `removing` is `null`. These reasons
-do not end by themselves:
+the account is completely deleted only when `removing` is `null`. Under
+`conversations` it names the conversations that wait, for each reason: up to 20 by
+their ID, and in `more` how many others. It shows no titles and no content.
+
+Waiting does no harm: the seat is free, nobody can sign in with the account, and
+only what is left is still stored. The Gateway looks again by itself, after ten
+minutes at most. These reasons may need you, or stay:
 
 - *kept by content*: pictures and long answers in `blob_storage` say of nobody
   whose they are. While that store holds anything, no deletion is called finished,
@@ -3915,12 +3920,14 @@ do not end by themselves:
   OpenViking in `openviking/`, also after you changed to another memory service.
   Once no Gateway uses OpenViking any more, you can remove that folder.
 - *the memory service can't delete*: remove the person's memory there yourself.
-- *the memory service refused to delete*: it is asked again by itself, less and less
-  often. Look at that service, or at who holds its index, if it stays.
+- *the memory service refused to delete*: this ends by itself once the service
+  deletes again. If it stays, look at that service, or at who holds its index.
 - *nothing proves that it was theirs alone*: no record says who owns a conversation,
   for example one from before accounts. This person has replies, messages or files
-  in it, and so has somebody else, or something in it names nobody. All of it stays.
-  Decide whose it is.
+  in it, and so has somebody else, or something in it names nobody. All of it stays,
+  and so does this entry: this version has no command that ends it, and **Delete
+  chat** does not either. Such a conversation is in nobody's list. As before the
+  deletion, somebody signed in who has its link may still be able to open it.
 
 With mem0 as the memory service, text it accepted before the deletion may become
 memory there after the person's memory was cleared, because mem0 makes memories

@@ -61,6 +61,8 @@ _WRITES_ON = frozenset({"runs", "occurrences", "jobs", "job_parts", "long_tasks"
 
 #: Between what is left of a deleted account and why, in a word of ``detail``.
 BECAUSE = ": "
+#: Where ``detail`` keeps which conversations wait, by the same reasons, and how many of them it names for each.
+WHICH, NAMED = "conversations", 20
 
 #: How long the work may take before it is said to be unconfirmed.
 LIMIT_SECONDS = 120.0
@@ -109,6 +111,8 @@ class Open:
     number: int
     can_retry: bool = True
     until: float | None = None
+    #: The ids of the conversations that are meant, where it is about conversations.
+    which: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -190,14 +194,16 @@ async def standing(session: AsyncSession, account_ids: Sequence[str]) -> dict[st
 
 
 async def removing(session: AsyncSession) -> dict[str, dict[str, Any]]:
-    """For each deleted account of which something is left: since when, how many of what the last look found, and why conversations wait."""
+    """For each deleted account of which something is left: since when, how many of what the last look found, why it waits, and which conversations do, by their ids alone."""
     said = {}
     for row in await session.scalars(select(AccountWorkRow).where(AccountWorkRow.kind == DELETING).execution_options(populate_existing=True)):
-        detail = row.detail or {}
+        detail = dict(row.detail or {})
+        which = detail.pop(WHICH, {})
         said[row.account_id] = {
             "since": datetime.fromtimestamp(row.started_at, UTC).isoformat(),
             "left": {word: number for word, number in detail.items() if BECAUSE not in word},
             "because": {word.partition(BECAUSE)[2]: number for word, number in detail.items() if BECAUSE in word},
+            "conversations": {word.partition(BECAUSE)[2]: {"ids": ids, "more": detail[word] - len(ids)} for word, ids in which.items()},
         }
     return said
 
@@ -283,9 +289,11 @@ async def report(sf: async_sessionmaker[AsyncSession], mine: Claim, left: Sequen
                 soon = SPACE_SECONDS if {item.word for item in left} == {"space"} else SOON_SECONDS
                 pause = min(max(LATER_SECONDS, (now - mine.asked_at) / 10), LATEST_SECONDS) if unconfirmed or mine.kind == RESTORING else soon
                 pause = min(pause, max(until - now, SOON_SECONDS)) if until is not None else pause
-            detail: dict[str, int] = {}
+            detail: dict[str, Any] = {}
             for item in left:
                 detail[item.word] = detail.get(item.word, 0) + item.number
+            if which := {item.word: sorted(item.which)[:NAMED] for item in left if item.which}:
+                detail[WHICH] = which
             values = {
                 "state": UNCONFIRMED if unconfirmed else RUNNING,
                 "can_retry": not left or any(item.can_retry for item in left),
