@@ -415,8 +415,10 @@ HARTMESH_SIGN_ON_ROLES=admin=admin,member=user
 **The deployer can turn one account off, end its sessions, limit its role,
 or release its address.** An operator
 command, run inside the deployment like `reset_admin` and never a network
-route: nothing reachable over HTTP turns an account off or on or ends
-another account's sessions, with any credential. Accounts are addressed by
+route. Besides the administrators' own page **People**, which takes a browser
+session and never a token (§ "Accounts: the page People and the commands"),
+nothing reachable over HTTP turns an account off or on or ends another
+account's sessions. Accounts are addressed by
 the provider's **issuer and subject**, which exist before an account does;
 `--email` is a convenience that must resolve to exactly one provider
 account. Every form prints one JSON document on stdout and exits non-zero
@@ -874,17 +876,19 @@ completes setup. `/health` names the state (`"auth_mode":
 #### Adding a person
 
 With registration closed, an administrator adds each person; with it open
-they can too. Two surfaces, one operation: the new account has role `user`
-(an administrator is not created this way) and a **one-time password**.
+they can too. The new account has role `user` (an administrator is not created
+this way). In the product it gets a link with which its person chooses the
+password; the command gives a **one-time password**.
 
-- **In the product**: Settings → Account → _Add a person_, shown to an
+- **In the product**: Settings → People → _Add a person_, shown to an
   administrator in local-password mode. Behind it is
-  `POST /api/v1/auth/users` with `{"email": "…"}`, which takes an
-  administrator's interactive session only -- the authority of the lockout
-  routes; a personal access token is refused -- and answers `201` with
-  `{"id", "email", "system_role": "user", "needs_setup": true,
-  "one_time_password"}` and `Cache-Control: no-store`. It sets no cookie: the
-  administrator stays signed in as themselves.
+  `POST /api/v1/auth/users` with `{"email": "…", "name": "…", "today":
+  "2026-12-23"}` (`name` may be left out; `today` is the date where the
+  administrator is), which takes an administrator's interactive session only --
+  a personal access token is refused -- and answers `201` with `{"id",
+  "address", "key", "last_day"}` and `Cache-Control: no-store`. The link is
+  `/start#` and the key. It sets no cookie: the administrator stays signed in as
+  themselves.
 - **In the deployment**, for a deployer with no browser session:
 
   ```bash
@@ -906,7 +910,7 @@ what `/register` answers), and both refuse in sign-on-only mode
 (`sign_on_required`), where the identity provider decides who has an
 account.
 
-**The one-time password** is shown once, in that one response, and never
+**The one-time password** of the command is shown once, in that one document, and never
 again: only its hash is kept, it is never logged, and nothing can show it
 later. Hand it to the person yourself. They sign in with it and land on the
 setup page, where they enter it once more and choose their own password.
@@ -915,10 +919,10 @@ everywhere but "who am I" and completing setup (`403` `setup_required`), and
 it holds no token, channel or schedule and cannot create one. The moment they
 choose their own, the one-time password opens nothing (`401
 invalid_credentials`). It keeps opening the setup page until then -- a person
-who signs in and closes the tab can come back to it -- because nothing in the
-product issues a second one: an administrator cannot reset another person's
-password. If it may have reached anyone else, the person should sign in and
-choose their own at once. The deployer can still start over: `reset_admin
+who signs in and closes the tab can come back to it. If it may have reached
+anyone else, an administrator makes a new link for the person (Settings →
+People), or the deployer runs `accounts new-link`: either ends the one-time
+password at once. The deployer can also start over: `reset_admin
 --email <address>` gives any local account a new one-time password (written
 to `.deer-flow/admin_initial_credentials.txt`, mode `0600`), ends its
 sessions, and returns it to setup.
@@ -937,6 +941,123 @@ bundle's renderer as in § "Sign-in" above. A bundle whose
 template was edited to name `allow_registration` must drop that edit: the
 renderer refuses it in both modes. Sign-on-only tenants
 change nothing.
+
+### Accounts: the page People and the commands
+
+An administrator does most of this in **Settings → People**; the
+[guide](../../docs/guide/people.md) says what it does to a person and their
+work. The commands do the same from the server, also when no administrator can
+sign in. The page works only with an administrator's own browser session, never
+with an access token. What you do with a command, the people there see as done by the provider
+(§ "Roles and the provider's name"), and an administrator can turn an account on again
+that you turned off. A role limit is yours alone.
+
+| Command | What it does |
+| --- | --- |
+| `accounts disable` | Like **Turn off account**. Waits until the work has ended, at most `--wait-seconds`. |
+| `accounts enable --restore-held` | Like **Turn on again**. Without `--restore-held` everything held stays off and its record is discarded. |
+| `accounts release-seat` | Like **Delete account**, for an account that is off. Final. |
+| `accounts new-link` | Like **New link**. Local passwords only. |
+| `add_user` | A new account with a one-time password (§ "Adding a person"). |
+| `reset_admin` | A one-time password for an account whose person is locked out. |
+
+An account is named by `--email` or `--id`, one of the company sign-in also by
+`--issuer` and `--subject`. Use `--id` from `accounts list` in scripts: an address
+can change and is free again after a deletion.
+
+#### `new-link`
+
+```bash
+accounts new-link --email pat@example.com
+```
+
+```json
+{"command": "new-link", "identity": {"kind": "local", "id": "…", "email": "pat@example.com"}, "path": "/start#…", "last_day": "2026-12-30", "instead_of_another": false, "note": "…", "returncode": 0}
+```
+
+Put the address of the installation before `path` and give the whole link to that
+person only. This document is the only copy: the database keeps a hash. The link
+works through `last_day` everywhere on earth, that is until noon UTC on the day
+after, and once. `instead_of_another` says that an open link stopped working
+because of this one.
+
+The old password, the sessions and the access tokens end at once, before the
+person chooses a new password. Schedules, chat apps and connections go on. It
+also works for the only administrator. With an `error`, exit **1**, no link was made: for
+an account of the company sign-in, one that is turned off or deleted, and on a
+sign-on-only installation. When the error says that the link could not be stored,
+run the command again; a second link ends the first.
+
+#### `reset_admin`
+
+It writes a one-time password to `.deer-flow/admin_initial_credentials.txt`
+(mode `0600`), ends the sessions of the account and sends its person to the setup
+page. It also ends an open link. The person sees the reset in
+**Settings → Account**, like a link you made.
+
+- Without `--email` it takes an administrator who is not deleted: one with a
+  password before one of the company sign-in, and one whose account is on first.
+- With `--email` it takes that account. It refuses one of the company sign-in as
+  long as that sign-in works here and another administrator can sign in with a
+  password, whom it names. Otherwise the account gets a password beside the
+  company sign-in, and the command says so: that is the way back in when the
+  provider is broken.
+- On a sign-on-only installation it refuses, since a password opens nothing there.
+
+For somebody who only forgot a password, prefer `new-link`: no password
+passes through your hands.
+
+#### Whether the work has really stopped
+
+`disable` refuses everything new in its first transaction. That holds whatever the
+rest of the document says. Two fields tell about work that had already begun:
+
+- `work` is `null` when nothing is left. Otherwise `state` is `stopping`, or
+  `unconfirmed` after two minutes. A running Gateway goes on by itself, also after
+  a restart. Run the command again only where `can_retry` is true; where it
+  is false, waiting is all there is to do.
+- `execution_stop_confirmed` is about the parts of large jobs
+  (`subagent_batches`). `false`, with exit **2**, means that a worker which had
+  started a part has not been seen to stop and may still be running it. The part is
+  cancelled and its result is not used. It turns `true` once the worker
+  has said that it stopped, or its time is over: after 61 minutes at the latest for a part
+  that an earlier release started or whose worker is gone. Run `disable` again to
+  read it. Neither value says anything about what the part did elsewhere,
+  such as a file it changed in another service.
+
+#### What stands in the way of a deletion
+
+<!-- Not in the code yet: the `removing` field, the server removing what is left, and the refusals of the page. Check against both before it is published. -->
+
+Nothing was changed when `release-seat` answers with one of these, exit **1**:
+
+| `error` | What to do |
+| --- | --- |
+| `not_disabled` | The account is on. Run `disable` first. |
+| `last_administrator` | Nobody who can administer the installation would be left. Turn another administrator on, or pass `--allow-no-administrator`. |
+
+Otherwise the account is deleted, for good. The seat and the address are free, and
+the Gateway removes what is left within minutes, also after a restart. An
+account that is not finished has `removing` in `accounts list`: `since`, `left`
+with how much of what the last look found, and `because` with the reasons why
+conversations wait. It is `null` when nothing is left. The usual
+reasons for one that stays:
+
+- **Work that has not stopped.** Its conversation waits until it has; see the
+  times above.
+- **The Gateway is not running.** Start it.
+- **An earlier content store, or a leftover sandbox** (§ "What a complete deletion
+  of conversations cannot see").
+- **Storage that can't be emptied.** The files wait for the maintenance of the
+  Spaces (§ "Storage and agents").
+
+An account whose seat an earlier release released still has its chats and
+history. The upgrade does not touch them. Run `release-seat --id` for it once more to
+remove them, after you have made sure that nobody needs them.
+
+Out of reach are backups and snapshots, which you delete by your own rules, an
+external memory service, copies made with `ai export`, and the data that added
+extensions keep.
 
 ## Mount points
 
@@ -3211,8 +3332,9 @@ backend working directory; it does not synchronize or install packages.
 | `accounts list` | Account identities, disablement and release facts. |
 | `accounts disable --email ADDRESS` | Turn off access while retaining the seat and files. The person's shared synths lose their owner at once; their private synths wait for them (§ "Seats, and the account of a person who has left"). |
 | `accounts enable --email ADDRESS` | Turn access on again; the person owns again each shared synth still without an owner because their account was off. |
-| `accounts release-seat --email ADDRESS` | Release an existing disabled account; preserve account/history rows and mark its User Space deleted. Delete the person's private synths, and leave their shared synths without an owner for good. |
-| `accounts release-seat --id ACCOUNT_UUID` | Retry unfinished cleanup after email release using the stable ID. |
+| `accounts release-seat --email ADDRESS` | Delete an account that is turned off, for good: its private synths, chats, files and history. Its shared synths stay without an owner for good (§ "What stands in the way of a deletion"). |
+| `accounts release-seat --id ACCOUNT_UUID` | The same by the stable ID; also begins again with what is left of an account released earlier. |
+| `accounts new-link --email ADDRESS` | End the password, sessions and access tokens of a password account and print a link to choose a new password (§ "`new-link`"). |
 
 Each invocation emits the account tool's own JSON document. `release-seat`
 refuses an enabled account with `error: not_disabled` and exit 1. Exit 2 with
@@ -3823,9 +3945,9 @@ Each eligible account receives its User Space and company READ/EXPORT grant
 after account commit; assignment failure preserves the account and is retried
 by maintenance.
 
-Turning an account off keeps its seat and Space. Releasing it is permanent:
-confirm the administrator's intent and retain needed files or a platform snapshot
-first. Capture the stable ID from `accounts list`, then run:
+Turning an account off keeps its seat and Space. Releasing it deletes the account
+and is permanent: confirm the administrator's intent and save the files somebody
+still needs first. Capture the stable ID from `accounts list`, then run:
 
 ```bash
 accounts disable --id ACCOUNT_UUID
@@ -3857,7 +3979,8 @@ Every conversation in which the person was the last one remaining is deleted
 with its files within a minute, once the Gateway runs, and the document counts
 these under `conversations.to_delete`; a conversation in which someone else
 remains stays with them. Sessions and running-work cleanup follow commit; a
-released account cannot be enabled again. Its account/history rows and Shared
+released account cannot be enabled again. The Gateway then removes the person's
+chats, history and files; the record of what was done to the account and Shared
 publications remain. Maintenance attempts to remove positively owned chat
 sandboxes before emptying the Space and freeing its binding for another account.
 Unverified or uncontained storage stays reserved. The bundle gate proves reclamation
@@ -3874,9 +3997,9 @@ in.
 
 #### What a complete deletion of conversations cannot see
 
-Deleting all of a person's conversations completely is what the deletion of an
-account needs. It has no command yet, and **Delete chat** does not use it. An
-upgrade can leave two things behind that it cannot settle by itself:
+Deleting an account deletes all of the person's conversations completely; **Delete
+chat** does less. An upgrade can leave two things behind that a deletion cannot
+settle by itself. The account is deleted all the same, and its conversations wait:
 
 - **An earlier content store.** Pictures and long answers in `blob_storage` are
   shared between conversations, so nothing is deleted where that store is or was
@@ -4398,7 +4521,7 @@ Its document carries `"restored": {"channel_bindings": ["…", "…"], "schedule
 
 The pause after another program used a bot's token survives both commands (§ "A second program uses one bot's token").
 
-**A deployment with local passwords.** On a tenant with `HARTMESH_LOCAL_PASSWORDS=allowed`, `accounts disable` addresses no account: it answers that the account "has no identity-provider identity (a local-password account); this command addresses provider accounts" and exits 1. Nothing in this section applies there. There is no command that turns a local-password account off. The one thing it offers is `reset_admin --email <address>`, which gives the account a new one-time password and ends its web sessions; the account's personal access tokens, channels and scheduled tasks keep working (§ "Sign-in"). So on such a tenant a person's bots stop only when that person presses **Disconnect all bots** or removes them, when the operator removes the links (§ "Removing the bots of a person who left"), or when `HARTMESH_TELEGRAM=off` stops every bot.
+**A deployment with local passwords.** On a tenant with `HARTMESH_LOCAL_PASSWORDS=allowed` all of this holds too. Name the account by `--email` or `--id`: it has no issuer and subject. `reset_admin` and `accounts new-link` are no way to stop a bot: they end the password and the web sessions, and the person's channels and scheduled tasks keep working (§ "Accounts: the page People and the commands").
 
 ### Turning Telegram off and on
 
@@ -4600,7 +4723,7 @@ Turning a person's access off stops their bots and keeps their links, which stil
 
 The command refuses for an account whose access is on: a person who is still there removes their own bots in the web app, which also says goodbye in each chat. It deletes the encrypted tokens with the links, so nothing here can use those bots again; the copies in earlier snapshots follow the platform's retention. The person's conversations, settings and the record of what they did from Telegram are kept. If the person later returns and is enabled, they connect their bots again with the tokens BotFather shows them.
 
-**On a deployment with local passwords** step 1 does not exist. In this order: first end the person's sign-in with `reset_admin --email <address>`, which gives the account a new one-time password that only the operator holds and ends its sessions; then run
+**On a deployment with local passwords** the same two steps work; name the account by `--email` or `--id` in step 1. There is also a form that leaves the account on:
 
 ```bash
 tb remove --local-account pat@example.com
@@ -4608,7 +4731,7 @@ tb remove --local-account pat@example.com
 
 This form accepts only an account that has no identity-provider identity and needs no prior `disable`. It removes every bot link of that person exactly as `tb remove --owner` does, and its note begins `the account itself stays usable for whoever holds its password`. For an account that signs in through an identity provider it refuses with the reason `not-local-account`: "This account signs in through an identity provider; turn its access off with `accounts disable` first". The Gateway forgets the bots within 30 seconds and calls no Telegram method for them, so their chats are told nothing: tell the person, or the administrators of the deployment, that the bots no longer answer.
 
-The bot links of a person who is leaving are removed with `tb remove --owner`, which is run before the seat is released (§ "Storage and agents", "Seats, and the account of a person who has left").
+Deleting the account (`accounts release-seat`, or **Delete account** on the page) removes the bot links by itself (§ "What stands in the way of a deletion"). `tb remove --owner` is for a person whose account stays, turned off.
 
 ### The log
 

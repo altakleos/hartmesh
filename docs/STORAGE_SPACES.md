@@ -961,8 +961,10 @@ python -m app.gateway.auth.accounts release-seat --id ACCOUNT_UUID
 
 Release requires current disablement and atomically records `released_at`, releases
 the email, and marks the exact owned user Space deleted with one attributed host
-event. Account rows and email provenance remain. Session and running-work cleanup
-follows commit. Exit 2 with `cleanup_pending: true` reports committed release with
+event. The account row stays: for a company account with the name and address it had, so
+that the list of deleted accounts can name it, for a local account with neither. The Gateway removes the person's chats, history and files after the
+commit, also after a restart; `removing` in `accounts list` says what is left.
+Session and running-work cleanup follows commit. Exit 2 with `cleanup_pending: true` reports committed release with
 unconfirmed cleanup; retry by ID preserves the timestamp and event while retrying
 cleanup. Released accounts cannot be enabled or reclaim their email through stale
 credential writes. Enablement changes an entire provider identity: if any covered
@@ -986,7 +988,7 @@ a person being turned off began on other synths. `disable` prints `synths` with
 `ownerless` (a repeat prints the same) and `operations_abandoned`; `enable` prints
 `synths.owner_again`; `release-seat` prints `synths` with `deleted`,
 `ownerless_final` and `sharing_removed`, and `conversations.to_delete`: the
-conversations nobody remains in, which the command does not delete. A person
+conversations nobody remains in, which the Gateway deletes afterwards. A person
 remains in a conversation while they have not left it and their seat is not
 released, whatever their account's state or their access to the synth. Turning an
 account on checks no limit and never undoes an owner given meanwhile.
