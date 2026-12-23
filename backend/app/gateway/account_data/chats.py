@@ -204,6 +204,8 @@ async def _delete(app, account_id: str, thread_id: str, reservation: str, rowles
         failures |= {name: error for name, error in (await _left(app, sf, thread_id, reservation)).items() if not chat.rowless or name not in names_it | set(last)}
     if chat.rowless:
         return await _names_go(chat, failures, attempt, last)
+    if not failures and await run_file_io(_still_a_folder, thread_id):
+        failures["files"] = _still_there()
     if not failures:
         await attempt(_ROW, _execute, sf, sa.select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id == thread_id).with_for_update(), statements[_LATE_LINES], last[_ROW])
     if not failures:
@@ -225,6 +227,8 @@ async def _names_go(chat: _Chat, failures: dict[str, Exception], attempt, last: 
         failures |= _TAKEN
     if not failures and not isinstance(getattr(chat.app.state, "run_event_store", None), DbRunEventStore):
         await attempt("history", _history, chat)
+    if not failures and await run_file_io(_still_a_folder, chat.thread_id):
+        failures["files"] = _still_there()
     if not failures:
         await attempt("rows", _execute, chat.sf, *last.values())
     if failures := failures or await _left(chat.app, chat.sf, chat.thread_id, chat.reservation):
@@ -296,6 +300,8 @@ async def _decide(app, sf, account_id, thread_id, reservation, rowless, proof) -
                     left["files in the Space"] = _still_there()
             except Exception as error:
                 left["files in the Space"] = error
+        if not left and await run_file_io(_still_a_folder, thread_id):
+            left["files"] = _still_there()
         if left:
             raise ChatRemains(left, theirs=False)
         return Outcome.GONE
@@ -403,12 +409,24 @@ def _still_there() -> Exception:
     return RuntimeError("Something of the conversation is still there")
 
 
-def _folders(thread_id: str) -> list[Path]:
-    """The folders of a conversation that hold something. An empty one is no trace of anybody."""
+def _all_folders(thread_id: str) -> list[Path]:
     if not _has_folders(thread_id):
         return []
     paths = get_paths()
-    return [folder for folder in paths.existing_thread_dirs(thread_id) + ChatStoragePaths.existing_operational_thread_dirs(paths, thread_id) if _holds_something(folder)]
+    return paths.existing_thread_dirs(thread_id) + ChatStoragePaths.existing_operational_thread_dirs(paths, thread_id)
+
+
+def _folders(thread_id: str) -> list[Path]:
+    """The folders of a conversation that hold something. An empty one is no trace of anybody."""
+    return [folder for folder in _all_folders(thread_id) if _holds_something(folder)]
+
+
+def _still_a_folder(thread_id: str) -> bool:
+    """Remove the empty ones, whoever's they are, before the conversation is called gone: their name is its id. Whether any is there after that."""
+    for folder in _all_folders(thread_id):
+        if not folder.is_symlink():
+            _remove_empty(folder)
+    return bool(_all_folders(thread_id))
 
 
 def _holds_something(folder: Path) -> bool:
@@ -576,10 +594,8 @@ async def _files(chat: _Chat) -> None:
 
     def remove():
         paths = get_paths()
-        # The one that names nobody first: a person's own is found again by looking among theirs.
-        if chat.rowless:
-            _remove_empty(paths.thread_dir(chat.thread_id))
-        else:
+        if not chat.rowless:
+            # The one that names nobody first: a person's own is found again by looking among theirs.
             paths.delete_thread_dir(chat.thread_id)
         for owner in sorted(chat.owners):
             paths.delete_thread_dir(chat.thread_id, user_id=owner)
