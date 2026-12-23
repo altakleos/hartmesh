@@ -134,11 +134,11 @@ export class AccountRefused extends Error {
 /** A plain day. Which one it is does not depend on where it is read. */
 export const DAY = /^\d{4}-\d\d-\d\d$/;
 
-/** What came for one person, without what this page cannot read. */
 /** An address in the place of a name would be read twice, and greeted. */
 const nameOf = ({ name, email }: Pick<Account, "name" | "email">) =>
   name?.trim().toLowerCase() === email.toLowerCase() ? null : name;
 
+/** What came for one person, without what this page cannot read. */
 function readable(row: Account | null | undefined): Account | null {
   if (typeof row?.id !== "string" || typeof row.email !== "string") return null;
   const dated = <T extends { at: string }>(fact: T | null) =>
