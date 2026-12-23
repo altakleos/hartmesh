@@ -70,10 +70,23 @@ def listed(opened, pack, monkeypatch):
 
 
 def browser(agents, person=ALICE):
-    app = request_app(agents, actor=person)
+    app = request_app(agents, actor=person, permissions=("agents:read", "agents:write", "threads:read"))
     app.state.agent_conversations = AgentConversations(agents)
     app.state.agent_execution = SimpleNamespace(unverified=set())
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+
+async def every_answer(client, *instance_ids):
+    """What each route that reads synths says of these, by its path; the plain ones must answer."""
+    from app.gateway.routers.agent_instances import router
+
+    told = {}
+    for path in sorted({route.path for route in router.routes if "GET" in route.methods and "{thread_id}" not in route.path}):
+        for name in {path.replace("{instance_id}", instance_id) for instance_id in instance_ids}:
+            answer = await client.get(name)
+            told[name] = answer.text
+            assert answer.status_code == 200 or not path.endswith(("agent-instances", "{instance_id}", "/definition", "/sharing", "/conversations")), (name, answer.text)
+    return told
 
 
 async def body(client, identifier="orchard", **changes):
@@ -306,8 +319,9 @@ async def test_only_the_owner_reads_needs_and_first_message(listed, instances, m
         """Every answer about these synths, by its path."""
         app = app_for(agents, AgentConversations(agents), None, monkeypatch, actor=person)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
-            paths = [PATH, f"{PATH}/counts", *(f"{PATH}/{instance_id}{end}" for instance_id in (synth.id, own) for end in ("", "/definition", "/people", "/connections"))]
-            return {path: (await client.get(path)).text for path in paths}
+            told = await every_answer(client, synth.id, own)
+            del told[f"{PATH}/roles"]  # The list itself, as everybody reads it who may create a synth.
+            return told
 
     def found(answers, *words):
         return {(path, word) for path, text in answers.items() for word in words if word in text}

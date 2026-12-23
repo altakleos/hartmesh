@@ -164,6 +164,15 @@ class CreateInstance(StrictRequest):
     job: Annotated[Any, _OnceOpen(ReadJob | None)] = None
     needs: Annotated[Any, _OnceOpen(Annotated[list[NeededFile | NeededService | NeededTime], Field(max_length=MAX_NEEDS)] | None)] = None
 
+    # The caller's private synth that this one is a shared copy of.
+    copy_of: Annotated[Any, _OnceOpen(Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None)] = None
+
+    @model_validator(mode="after")
+    def a_copy_is_shared_and_brings_its_needs(self):
+        if self.copy_of is not None and (self.sharing != "shared" or self.job is not None or self.needs is not None):
+            raise ValueError("a copy is shared, and its needs are those of the synth it is made from")
+        return self
+
     @model_validator(mode="after")
     def needs_are_those_of_the_job(self):
         if self.job is not None and self.needs is not None:
@@ -299,7 +308,7 @@ async def create_instance(body: CreateInstance, request: Request):
     service = await _service(request)
     await _require_ready(request, service)
     actor = await _actor(request)
-    instance = await service.create(actor=actor, creation_id=body.creation_id, name=body.name, sharing=body.sharing, brief=body.brief, settings=body.settings, **body.model_dump(include={"job", "needs"}, by_alias=True))
+    instance = await service.create(actor=actor, creation_id=body.creation_id, name=body.name, sharing=body.sharing, brief=body.brief, settings=body.settings, **body.model_dump(include={"job", "needs", "copy_of"}, by_alias=True))
     return await view(service, actor, instance)
 
 

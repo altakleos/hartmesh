@@ -61,14 +61,21 @@ def _read_jobs():
     return found, jobs, _with_public_skills(config, roles, source, found.problems, names=[f"job {job.id}" for job in jobs])
 
 
+def public_skills(names) -> list[str]:
+    """Those of these skills that a role may name now."""
+    return [name for name in names if name in _public(get_app_config())] if names else []
+
+
+def _public(config) -> set[str]:
+    from deerflow.agents.lead_agent.prompt import get_enabled_skills_for_config
+
+    return {skill.name for skill in get_enabled_skills_for_config(config, user_id=None) if skill.category == SkillCategory.PUBLIC}
+
+
 def _with_public_skills(config, roles, source: str, told: tuple[str, ...] = (), names: list[str] | None = None) -> list[dict]:
     """The rows of these roles. What is wrong is journalled once per change, with what the reader ``told``."""
     global _last_skill_problems
-    public = set()
-    if any(role.skills for role in roles):
-        from deerflow.agents.lead_agent.prompt import get_enabled_skills_for_config
-
-        public = {skill.name for skill in get_enabled_skills_for_config(config, user_id=None) if skill.category == SkillCategory.PUBLIC}
+    public = _public(config) if any(role.skills for role in roles) else set()
     result, problems = [], list(told)
     for index, role in enumerate(roles):
         row = role.model_dump(mode="json")

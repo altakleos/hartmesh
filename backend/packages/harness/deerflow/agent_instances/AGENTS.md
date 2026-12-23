@@ -35,7 +35,8 @@ creation by its stored request before that. Only the owner reads what it needs a
 says first: add no field of the row to an answer without asking who reads it.
 Everybody with access sees title and text, in Telegram. A change to another owner and
 a released seat call `leave_owner`; turning an account off and on does not. Every
-deletion of a synth calls `forget`.
+deletion of a synth calls `forget`. A shared copy of a private synth takes the needs
+without a time, skills and work policy; store, log and answer nothing that says it is one.
 
 Company grants and registry bindings share the locked extensions-config write.
 Edits, disablement and owner changes preserve the grant. Recreation requires a

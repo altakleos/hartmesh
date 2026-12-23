@@ -3,6 +3,10 @@
   404,
   "{\"detail\":\"This synth is not available.\",\"reason\":\"unavailable\"}"
  ],
+ "created with copy_of": [
+  422,
+  "{\"detail\":[{\"type\":\"extra_forbidden\",\"loc\":[\"body\",\"copy_of\"],\"msg\":\"Extra inputs are not permitted\",\"input\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}]}"
+ ],
  "created with job": [
   422,
   "{\"detail\":[{\"type\":\"extra_forbidden\",\"loc\":[\"body\",\"job\"],\"msg\":\"Extra inputs are not permitted\",\"input\":\"orchard\"}]}"

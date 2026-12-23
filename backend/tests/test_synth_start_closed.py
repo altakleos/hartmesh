@@ -31,7 +31,7 @@ from deerflow.mcp.service_catalog import load_service_pack
 RECORDED = Path(__file__).parent / "fixtures" / "synth_start_closed.json"
 # Every route, schema and field the work adds to the Gateway's description.
 # Each part of the work adds its own here.
-ADDED_NAMES = {"synth_start", "job", "digest", "needs", "for", "service", "time", "ReadJob", "NeededFile", "NeededService", "NeededTime"}
+ADDED_NAMES = {"synth_start", "job", "copy_of", "digest", "needs", "for", "service", "time", "ReadJob", "NeededFile", "NeededService", "NeededTime"}
 
 
 def _words(english):
@@ -104,7 +104,7 @@ async def test_every_released_answer_is_the_one_from_before(tmp_path, monkeypatc
         answer = await client.get("/api/agent-instances/jobs")
         said["a synth called jobs"] = [answer.status_code, answer.text]
         body = {"creation_id": "a" * 32, "name": "Orchard helper", "sharing": "private", "brief": ""}
-        for field, value in (("job", "orchard"), ("needs", [])):
+        for field, value in (("job", "orchard"), ("needs", []), ("copy_of", "b" * 32)):
             answer = await client.post("/api/agent-instances", json={**body, field: value})
             said[f"created with {field}"] = [answer.status_code, answer.text]
 

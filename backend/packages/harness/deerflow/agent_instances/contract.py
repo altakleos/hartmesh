@@ -279,6 +279,13 @@ class JobChanged(Refusal):
         super().__init__("This job has changed. Read it again before you create the synth.")
 
 
+class NotPrivate(Refusal):
+    reason = "not-private"
+
+    def __init__(self, name: str):
+        super().__init__(f"{name} is shared already. Only a private synth can be copied.")
+
+
 class SynthPrivate(Refusal):
     """Raised after the owner check, so that only the owner learns a synth is private."""
 

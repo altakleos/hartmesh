@@ -381,7 +381,7 @@ class AgentInstances:
                     )
                     session.add(row)
                     await session.flush()
-                    if begun is not None:
+                    if begun is not None and begun.row:
                         session.add(AgentInstanceJobRow(instance_id=key, **begun.row))
                         await session.flush()
                     return self._view(row, agent_access.OWNER)
@@ -499,7 +499,7 @@ class AgentInstances:
             await session.flush()
             return self._view(row, agent_access.OWNER)
 
-    async def create(self, *, actor, creation_id, name, sharing, brief, settings=None, job=None, needs=None):
+    async def create(self, *, actor, creation_id, name, sharing, brief, settings=None, job=None, needs=None, copy_of=None):
         """Make a synth that this person owns, private or shared for good.
 
         The same creation id with the same name, choice and brief resumes or
@@ -507,17 +507,18 @@ class AgentInstances:
 
         ``job`` names a job of the list and the digest it was read with, ``needs``
         is what the person's own words named. Either belongs to the request, and a
-        setting that is sent counts before the job's.
+        setting that is sent counts before the job's. ``copy_of`` is a private synth
+        of this person's; what is stored does not say so.
         """
         validate_name(name)
         SpaceFiles._operation_id(creation_id)
         if sharing not in {PRIVATE, SHARED}:
             raise ValueError("A synth is created private or shared")
         await self._human(actor)
-        begun = await jobs.beginning(job, needs)
+        begun = await (jobs.beginning_of_copy(self, actor, copy_of) if copy_of is not None else jobs.beginning(job, needs))
         definition = first_revision(author=actor, creation_id=creation_id, brief=brief, settings={**(begun.settings if begun else {}), **(settings or {})})
         request = {"name": name, "sharing": sharing, "brief": brief}
-        if begun is not None:
+        if begun is not None and begun.digest is not None:
             # Only then: a creation from before knows no such key and must stay recognised.
             request["job"] = begun.digest
 

@@ -14,7 +14,8 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import delete, select
 
-from deerflow.agent_instances.contract import JobChanged
+from deerflow.agent_instances.contract import PRIVATE, AgentDenied, JobChanged, NotPrivate, Refusal
+from deerflow.agent_instances.roles import listed_job, public_skills
 from deerflow.config.job_catalog import digest_of
 from deerflow.config.pack_list import both
 from deerflow.persistence.agent_instances.model import AgentInstanceJobRow
@@ -25,19 +26,17 @@ from deerflow.utils.file_io import run_file_io
 class Beginning:
     """What a creation brings along besides its name, choice and brief."""
 
-    #: Tells the same request from another one when it is sent again.
-    digest: str
+    #: Tells the same request from another one when it is sent again. A copy has none: its row would say that it is one.
+    digest: str | None = None
     row: dict = field(default_factory=dict)
     settings: dict = field(default_factory=dict)
     #: Why no new synth may be made from it; one that is there already stays the answer.
-    refused: JobChanged | None = None
+    refused: AgentDenied | Refusal | None = None
 
 
 async def beginning(job: dict | None, needs: list[dict] | None) -> Beginning | None:
     """The job as the server's own list has it, never as the request may describe it."""
     if job is not None:
-        from deerflow.agent_instances.roles import listed_job
-
         try:
             found, settings = await run_file_io(listed_job, job["id"], job["digest"])
         except JobChanged as refusal:
@@ -46,6 +45,39 @@ async def beginning(job: dict | None, needs: list[dict] | None) -> Beginning | N
     if needs:
         return Beginning(digest_of(needs), {"needs": [_own(need) for need in needs]})
     return None
+
+
+async def beginning_of_copy(agents, actor, instance_id: str) -> Beginning:
+    """What a shared copy of one's own private synth takes along besides the instructions that are sent.
+
+    The needs but a time, and the provider's skills and work policy; not the
+    title and the text, which would tell colleagues what the private one is for.
+    Nothing written may say where it came from, and no answer or log either.
+    """
+    try:
+        original = await agents.get(actor=actor, instance_id=instance_id, owner=True)
+        if original.sharing != PRIVATE:
+            raise NotPrivate(original.name)
+        if original.status not in ("active", "suspended"):
+            raise AgentDenied("Agent instance is unavailable")
+        async with agents._sf() as session:
+            await agents.require_settled(session, original)
+            row = await session.get(AgentInstanceJobRow, original.id)
+    except (AgentDenied, Refusal) as refusal:
+        return Beginning(refused=refusal)
+    if row is None:
+        return Beginning()
+    needs = _without_time(row.needs)
+    if row.job_id is None:
+        return Beginning(row={"needs": needs} if needs else {})
+    settings = {"skills": await run_file_io(public_skills, row.skills)}
+    if row.work_policy is not None:
+        settings["work_policy"] = row.work_policy
+    return Beginning(row={"needs": needs, "skills": row.skills, "work_policy": row.work_policy}, settings=settings)
+
+
+def _without_time(needs: list[dict]) -> list[dict]:
+    return [need for need in needs if "time" not in need]
 
 
 def _own(need: dict) -> dict:
@@ -70,7 +102,7 @@ async def for_owner(session, instance_id, offered: Collection[str]) -> dict | No
 async def leave_owner(session, instance_ids) -> None:
     """The next owner starts with the files and services it needs; the caller holds the synths' rows."""
     for row in await session.scalars(select(AgentInstanceJobRow).where(AgentInstanceJobRow.instance_id.in_(instance_ids)).execution_options(populate_existing=True)):
-        row.needs = [need for need in row.needs if "time" not in need]
+        row.needs = _without_time(row.needs)
         row.first = row.first_thread_id = row.given = row.hidden_at = None
 
 
