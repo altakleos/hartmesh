@@ -17,7 +17,9 @@ export function Tooltip({
   return (
     <TooltipPrimitive delayDuration={500} {...props}>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent>{content}</TooltipContent>
+      <TooltipContent className="max-w-(--radix-tooltip-content-available-width)">
+        {content}
+      </TooltipContent>
     </TooltipPrimitive>
   );
 }
