@@ -162,6 +162,13 @@ export interface FeaturesResponse {
   };
   /** Administrators only: something on the AI models page asks for them. */
   ai_models_attention?: unknown;
+  /** Administrators only: Settings lists the people and their accounts. */
+  people?: unknown;
+}
+
+/** Without this answer Settings keeps the form that only adds a person. */
+export function selectPeoplePage(features: FeaturesResponse): boolean {
+  return features.people === true;
 }
 
 export function selectAIModelsAttention(features: FeaturesResponse): boolean {

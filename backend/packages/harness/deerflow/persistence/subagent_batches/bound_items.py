@@ -7,6 +7,7 @@ from sqlalchemy import select, update
 
 from deerflow.persistence.subagent_batches.bound import UNFINISHED, Batch, Item, _time, carry, job_writer, live_job, set_carry
 from deerflow.persistence.subagent_batches.cancellation import finish_before_cancelling, undo_before_cancelling
+from deerflow.persistence.subagent_batches.stops import grace_after, run_owner, superseded_due
 from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.subagents.acceptance_checks import validate_acceptance_verdict
 
@@ -120,6 +121,12 @@ class BoundBatchItems:
                 item.lease_expires_at = end
                 item.started_at = item.updated_at = now
                 item.error = None
+                # See ``stops``: the run that hosts this execution, and the job's time limit.
+                item.stop_others_due_at = superseded_due(now)
+                item.stop_owner = run_owner(run_id)
+                item.stop_started_at = now
+                item.stop_due_at = grace_after(end)
+                item.stopped_at = None
                 claimed.append({**self._item_dict(item), "prompt": item.prompt, "batch": {**self._execution_batch_dict(batch), "subagent_type": batch.subagent_type, "max_attempts": batch.max_attempts}})
             if claimed:
                 batch.status = "running"
@@ -142,6 +149,8 @@ class BoundBatchItems:
                 return False
             item.lease_owner = item.lease_expires_at = None
             item.updated_at = completed_at
+            if item.stop_owner == run_owner(run_id):
+                item.stopped_at = completed_at
             item.model_name = model_name
             item.stop_reason = stop_reason
             item.token_usage = token_usage

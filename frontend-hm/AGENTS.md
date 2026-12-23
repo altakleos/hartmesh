@@ -194,7 +194,7 @@ The frontend is a stateful chat application. Users create **threads** (conversat
 
 ### Source Layout (`src/`)
 
-- **`app/`** — Next.js App Router. Routes include `/` (a redirect to the workspace, which sends someone signed out to sign-in), `/workspace/chats/[thread_id]` (authenticated chat), `/workspace/agents/[agent_name]/chats/[thread_id]` and `/workspace/agents/new` (custom agents), `/workspace/files` (the person's own files, kept across conversations), `/artifacts/view` (chrome-free window that renders one markdown artifact with the panel's own renderer), the `(auth)/{login,setup,auth/callback}` flow, and `/api/…` route handlers (e.g. `/api/memory`).
+- **`app/`** — Next.js App Router. Routes include `/` (a redirect to the workspace, which sends someone signed out to sign-in), `/workspace/chats/[thread_id]` (authenticated chat), `/workspace/agents/[agent_name]/chats/[thread_id]` and `/workspace/agents/new` (custom agents), `/workspace/files` (the person's own files, kept across conversations), `/artifacts/view` (chrome-free window that renders one markdown artifact with the panel's own renderer), the `(auth)/{login,setup,auth/callback}` flow, `/start` (a newcomer sets their password; a script in the root layout's head takes the key out of the address first, and only `core/auth/password-link.ts` holds it), and `/api/…` route handlers (e.g. `/api/memory`).
 - **`components/`** — React components:
   - `ui/` — Shadcn UI primitives (auto-generated, ESLint-ignored)
   - `ai-elements/` — Vercel AI SDK elements (auto-generated, ESLint-ignored)
@@ -443,7 +443,7 @@ Pop the active dialog on successful navigation. Settings keeps URL
 and export histories apart; leave via `leaveSettingsThen`. Connections shares plain service tiles across
 catalogue rows. Legacy providerKeys links open settings/ai-models for admins.
 Use settings/low-row.tsx for switches with inline errors and grouped links.
-Text: core/i18n/locales/ai-models-{en,zh}.ts. Scroll forms between fixed dialog headers and footers.
+Text: core/i18n/locales/{ai-models,people}-{en,zh}.ts. Scroll forms between fixed headers and footers.
 Key actions use the displayed version. Match model choices by company source
 and model ID. Keep replacements in component state until the stream ends or
 the administrator leaves. Never cache drafts in query data or history.

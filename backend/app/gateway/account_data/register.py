@@ -1,7 +1,7 @@
 """Decides, for every table and every folder, what happens when an account is deleted.
 
-This is plain data. ``selection.py`` turns it into conditions and an order.
-Nothing deletes yet, and nothing calls either of them.
+This is plain data. ``selection.py`` turns it into conditions and an order, and
+``chats.py`` deletes one conversation by them. No product path calls that yet.
 
 A new table, a new column or a new folder fails
 ``tests/test_personal_data_register.py`` until it is decided here. To decide:
@@ -192,7 +192,15 @@ TABLES: tuple[Table, ...] = (
     Table("installation_facts", STAYS, _NOBODY, plain="name at"),
     Table("user_preferences", GOES, _OWN, found={"user_id": PERSON}, people="user_id key value"),
     Table("personal_access_tokens", GOES, _OWN, found={"user_id": PERSON}, people="id user_id name last_used_at", plain="token_digest scopes expires_at created_at revoked_at"),
-    Table("identity_holds", GOES, "What was paused while the account was off; nothing resumes after it.", found={"user_id": PERSON}, people="issuer subject target_id user_id", plain="kind held_at"),
+    Table(
+        "identity_holds",
+        GOES,
+        "What was paused while the account was off; nothing resumes after it.",
+        found={"user_id": PERSON},
+        people="issuer subject target_id user_id",
+        plain="kind held_at",
+        after=("scheduled_tasks", "channel_connections"),
+    ),
     Table(
         "held_connection_grants",
         GOES,
@@ -200,6 +208,7 @@ TABLES: tuple[Table, ...] = (
         found={"account_id": PERSON, "instance_id": SYNTH, "connection_id": "service_connections.id"},
         people="issuer subject account_id",
         plain="instance_id connection_id granted_at",
+        after=("synth_connection_grants",),
     ),
     Table("account_returned_work", GOES, "How much came back when the account was turned on, told to this person.", found={"account_id": PERSON}, people="account_id", plain="act_id items told_at"),
     Table("disabled_identities", STAYS, "Keeps the same sign-in from coming back.", people="issuer subject", plain="disabled_at"),
@@ -310,7 +319,7 @@ TABLES: tuple[Table, ...] = (
         found={"batch_id": "subagent_batches.id"},
         people="item_key prompt acceptance_criteria acceptance_verdict result result_artifact result_preview error",
         plain="""id batch_id status lease_owner model_name stop_reason token_usage position attempt not_before provider_retries retry_generation lease_expires_at cancel_requested_at result_truncated
-        started_at completed_at created_at updated_at""",
+        stop_owner stop_started_at stop_due_at stopped_at stop_others_due_at started_at completed_at created_at updated_at""",
     ),
     Table("subagent_batch_dependencies", GOES, _THREAD, found={"item_id": "subagent_batch_items.id"}, plain="item_id prerequisite_id"),
     Table("checkpoints", GOES, _THREAD, found={"thread_id": CHAT}, people="thread_id checkpoint metadata", plain="checkpoint_ns checkpoint_id parent_checkpoint_id type"),
@@ -598,6 +607,7 @@ TABLES: tuple[Table, ...] = (
         plain="""id agent_kind agent_ref origin manager_link_id bind_mode connection_id state health webhook_host bot_id token_revision connect_conflict_epoch can_manage_bots connect_expires_at
         binding_generation work_baseline_generation conflict_since probe_until acts_paused_since limited_since topics_enabled profile_pending profile_version profile_synced_at last_error_at last_ok_at
         last_update_at connected_at created_at updated_at""",
+        after=("scheduled_tasks",),
     ),
     Table(
         "telegram_bot_intents",
@@ -810,7 +820,7 @@ ELSEWHERE: tuple[Place, ...] = (
     Place(
         "Redis: *:auth:login-throttle:*",
         GOES,
-        "Failed sign-ins to one account hold its address. Cleared by the address (``clear_account``), so before it is replaced; those of a network address run out by themselves.",
+        "Failed sign-ins to one account hold its address. Cleared by the address (``clear_account``), so before it is replaced; those of a network address run out by themselves, as do wrong tries at an open session, which hold no name.",
         PERSON,
         "app/gateway/auth/login_throttle.py",
     ),

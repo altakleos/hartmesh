@@ -3075,6 +3075,7 @@ export function createEnUS(product: string): Translations {
         customAgents: "Custom agents",
         about: "About",
         people: "People and seats",
+        peopleList: "People",
       },
       navigation: {
         sectionsLabel: "Sections of Settings",
@@ -3576,6 +3577,24 @@ export function createEnUS(product: string): Translations {
         `${product} has no way to sign you in right now.`,
         "Ask an administrator at your company.",
       ],
+    },
+    passwordLink: {
+      setUpTitle: "Set up your account",
+      newPasswordTitle: "Choose a new password",
+      signInAs: ["You sign in as ", "."],
+      choose: "Choose a password",
+      save: "Save and sign in",
+      notSaved: "Your password could not be saved. Try again.",
+      otherTitle: "This link is for somebody else",
+      otherBody: (address, person) =>
+        `It is for ${address}. In this browser you are signed in as ${person}.`,
+      otherHint:
+        "If it is yours, sign out first. The link still works after that.",
+      deadTitle: "This link no longer works",
+      deadBody: "Sign in, or ask an administrator for a new one.",
+      signedInAs: (person) => `You are signed in as ${person}.`,
+      open: `Open ${product}`,
+      noKey: "Open the link in your message again.",
     },
     telegramBots: {
       policy: {

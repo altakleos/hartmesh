@@ -14,6 +14,7 @@ const presentation = rs.hoisted(() => ({
   providerName: null as string | null,
   localSkillManagement: false,
   agentsKnown: true,
+  features: undefined as Record<string, unknown> | undefined,
 }));
 
 const features = rs.hoisted(() => ({
@@ -48,6 +49,13 @@ rs.mock("@/components/workspace/settings/subagent-settings-page", () => ({
   SubagentSettingsPage: () => <p>Subagent settings</p>,
 }));
 
+rs.mock("@/components/workspace/settings/add-person-section", () => ({
+  AddPersonSection: () => <p>Only the form</p>,
+}));
+rs.mock("@/components/workspace/settings/people/people-page", () => ({
+  PeoplePage: ({ page }: { page?: string }) => <p>List, {page ?? "no page"}</p>,
+}));
+
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
     user: {
@@ -70,7 +78,9 @@ rs.mock("@/core/features/hooks", () => ({
     localSkillManagement: presentation.localSkillManagement,
   }),
   useTelegram: () => ({ known: channels.telegramKnown }),
-  useFeatures: () => ({ data: undefined }),
+  useFeatures: (select: (features: unknown) => unknown) => ({
+    data: presentation.features && select(presentation.features),
+  }),
   useRefreshFeatures: () => features.refetch,
 }));
 
@@ -131,6 +141,7 @@ afterEach(() => {
     providerName: null,
     localSkillManagement: false,
     agentsKnown: true,
+    features: undefined,
   });
   channels.telegramKnown = false;
   channels.connections = [];
@@ -304,6 +315,74 @@ describe("the address of a page that isn't offered", () => {
     renderDialog("subagents");
     expect(await screen.findByText("Subagent settings")).toBeTruthy();
     expect(screen.queryByText(/not switched on/)).toBeNull();
+  });
+});
+
+describe("the section for people", () => {
+  const own = [
+    sections.account,
+    sections.appearance,
+    sections.notification,
+    sections.channels,
+    sections.memory,
+    enUS.connections.section,
+    sections.about,
+  ];
+  const technical = [sections.subagents, sections.customAgents];
+  it.each([
+    [false, false, "People and seats", []],
+    [false, true, "People and seats", technical],
+    [true, false, "People", []],
+    [true, true, "People", technical],
+  ])(
+    "changes one name in the whole menu: list %s, technical screens %s",
+    (people, technicalScreens, name, last) => {
+      Object.assign(presentation, { technicalScreens, features: { people } });
+      renderDialog("account");
+      const rows = () =>
+        [...document.querySelectorAll("nav button")].map(
+          (row) => row.textContent,
+        );
+      expect(rows()).toEqual(own);
+      cleanup();
+      presentation.administrator = true;
+      renderDialog("account");
+      expect(rows()).toEqual([
+        ...own,
+        name,
+        enUS.aiModels.section,
+        sections.skills,
+        ...last,
+      ]);
+    },
+  );
+
+  it.each([undefined, {}, { people: false }, { people: { page: true } }])(
+    "keeps its name and its form while the server offers no list: %j",
+    async (features) => {
+      presentation.administrator = true;
+      presentation.features = features;
+      renderDialog("people");
+      expect(tabNames()).toContain("People and seats");
+      expect(tabNames()).not.toContain("People");
+      expect(await screen.findByText("Only the form")).toBeTruthy();
+    },
+  );
+
+  it("lists the people for an administrator once the server offers it", async () => {
+    presentation.administrator = true;
+    presentation.features = { people: true };
+    renderDialog("people");
+    expect(tabNames()).toContain("People");
+    expect(tabNames()).not.toContain("People and seats");
+    expect(await screen.findByText("List, no page")).toBeTruthy();
+  });
+
+  it("is hidden from an ordinary account, even by link", () => {
+    presentation.features = { people: true };
+    renderDialog("people");
+    expect(tabNames()).not.toContain("People");
+    expect(screen.queryByText(/^List/)).toBeNull();
   });
 });
 

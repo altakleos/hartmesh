@@ -35,7 +35,14 @@ Two limits, deliberately very different in size:
   check, the source lock is a written sentence that runs out on
   ``source_lockout_seconds`` or is cleared by an administrator.
 
-Both counters live behind :class:`LoginThrottleStore`. The memory backend is
+Beside them, wrong tries by somebody **already signed in** (see
+``own_password``) have a count of their own under the account's identity, with
+the account's limits. Neither count touches the other: a stranger who knows an
+address can't keep its owner from changing the password, and an open session
+can't lock the sign-in. It is not in the administrator's list and runs out by
+itself.
+
+The counters live behind :class:`LoginThrottleStore`. The memory backend is
 per process (the historical behaviour, and the safe default for a single-user
 deployment); the redis backend shares them across workers and replicas and
 survives a restart, which is what makes an admin unlock outlive a rollout.
@@ -53,13 +60,16 @@ lockout list has to name the account an operator is being asked about.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import math
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from typing import Any, Literal, Protocol
+from weakref import WeakValueDictionary
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +90,7 @@ KeyKind = Literal["account", "source"]
 
 
 class LoginThrottleUnavailable(RuntimeError):
-    """The backing store could not be reached; the login path fails closed."""
+    """The backing store could not be reached, or an earlier try hangs; the login path fails closed."""
 
 
 @dataclass(frozen=True)
@@ -169,6 +179,39 @@ def source_key(source: str) -> str:
     return hashlib.sha256((source or "unknown").encode("utf-8")).hexdigest()[:32]
 
 
+def own_key(user_id: str) -> str:
+    """The key of an account's tries at an open session; no :func:`account_key` has a colon, whatever a sign-in sends."""
+    return f"own:{source_key(user_id)}"
+
+
+#: How long a try waits for the one before it.
+TURN_WAIT_SECONDS = 5.0
+
+#: Held weakly: a turn is gone once nobody has or awaits it.
+_turns: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+
+@asynccontextmanager
+async def one_try_at_a_time(key: str) -> AsyncIterator[None]:
+    """The turn to try the password of ``key`` in this process, from asking for its lock to counting the failure.
+
+    A failure is counted only after the slow check, so tries sent all at once
+    would otherwise all be checked before the first one counts. Replicas that
+    share a store each let one through at a time. A check that hangs keeps its
+    turn; the ones behind it are refused after a while, and nothing is counted.
+    """
+    turn = _turns.setdefault(key, asyncio.Lock())
+    try:
+        async with asyncio.timeout(TURN_WAIT_SECONDS):
+            await turn.acquire()
+    except TimeoutError:
+        raise LoginThrottleUnavailable("an earlier try at this password has not ended") from None
+    try:
+        yield
+    finally:
+        turn.release()
+
+
 # ── Pure policy application, shared by every backend ──────────────────────
 
 
@@ -242,6 +285,13 @@ class LoginThrottleStore(Protocol):
 
     async def clear_account(self, account: str) -> bool: ...
 
+    async def own_locked(self, user_id: str, policy: ThrottlePolicy) -> bool: ...
+
+    async def record_own_failure(self, user_id: str, policy: ThrottlePolicy) -> bool:
+        """Count one wrong try at an open session; True when it created the lock."""
+
+    async def clear_own(self, user_id: str) -> bool: ...
+
     async def source_locked(self, source: str, policy: ThrottlePolicy) -> bool: ...
 
     async def record_source_failure(self, source: str, account: str, policy: ThrottlePolicy) -> bool:
@@ -268,6 +318,7 @@ class MemoryLoginThrottleStore:
 
     def __init__(self) -> None:
         self._accounts: dict[str, AttemptRecord] = {}
+        self._own: dict[str, AttemptRecord] = {}
         self._sources: dict[str, AttemptRecord] = {}
         # source key → (window_started_at, failure count, distinct account keys)
         self._source_windows: dict[str, tuple[float, int, set[str]]] = {}
@@ -288,6 +339,17 @@ class MemoryLoginThrottleStore:
 
     async def clear_account(self, account: str) -> bool:
         return self._accounts.pop(account_key(account), None) is not None
+
+    # -- tries at an open session --
+
+    async def own_locked(self, user_id: str, policy: ThrottlePolicy) -> bool:
+        return self._locked(self._own, own_key(user_id), policy.account_max_attempts, policy.account_lockout_seconds)
+
+    async def record_own_failure(self, user_id: str, policy: ThrottlePolicy) -> bool:
+        return self._record(self._own, own_key(user_id), label="", max_attempts=policy.account_max_attempts, lockout_seconds=policy.account_lockout_seconds)
+
+    async def clear_own(self, user_id: str) -> bool:
+        return self._own.pop(own_key(user_id), None) is not None
 
     # -- sources --
 
@@ -457,6 +519,9 @@ class RedisLoginThrottleStore:
     def _account(self, account: str) -> str:
         return f"{self._prefix}:acct:{account_key(account)}"
 
+    def _own(self, user_id: str) -> str:
+        return f"{self._prefix}:{own_key(user_id)}"
+
     def _source(self, source: str) -> str:
         return f"{self._prefix}:src:{source_key(source)}"
 
@@ -482,6 +547,18 @@ class RedisLoginThrottleStore:
     async def clear_account(self, account: str) -> bool:
         async with _redis_guard():
             return bool(await self._client.delete(self._account(account)))
+
+    # -- tries at an open session --
+
+    async def own_locked(self, user_id: str, policy: ThrottlePolicy) -> bool:
+        return await self._locked(self._own(user_id), policy.account_max_attempts, policy.account_lockout_seconds)
+
+    async def record_own_failure(self, user_id: str, policy: ThrottlePolicy) -> bool:
+        return await self._record(self._own(user_id), label="", max_attempts=policy.account_max_attempts, lockout_seconds=policy.account_lockout_seconds)
+
+    async def clear_own(self, user_id: str) -> bool:
+        async with _redis_guard():
+            return bool(await self._client.delete(self._own(user_id)))
 
     # -- sources --
 

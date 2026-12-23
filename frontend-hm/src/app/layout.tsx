@@ -5,6 +5,7 @@ import { type Metadata } from "next";
 import { NativeSelectionFocus } from "@/components/native-selection-focus";
 import { ThemeProvider } from "@/components/theme-provider";
 import { initialAppearanceScript } from "@/core/appearance/document";
+import { passwordLinkScript } from "@/core/auth/password-link";
 import { DEFAULT_LOCALE } from "@/core/i18n/locale";
 
 // Route layouts supply the validated identity. A static default here would
@@ -21,6 +22,8 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <head>
+        {/* Here, because the framework starts with what the body brings. */}
+        <script dangerouslySetInnerHTML={{ __html: passwordLinkScript() }} />
         <script
           dangerouslySetInnerHTML={{ __html: initialAppearanceScript() }}
         />

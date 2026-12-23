@@ -24,9 +24,11 @@ from app.gateway.auth.errors import AuthErrorCode, AuthErrorResponse
 from app.gateway.auth.login_throttle import (
     LoginThrottleUnavailable,
     ThrottlePolicy,
+    account_key,
     close_login_throttle_store,
     get_login_throttle_store,
     normalize_account,
+    one_try_at_a_time,
     views_as_payload,
 )
 from app.gateway.auth.mode import require_live_account, sign_on_only, sign_on_required
@@ -387,6 +389,29 @@ async def _resolve_throttle(request: Request) -> tuple[ThrottlePolicy, object]:
     return await asyncio.to_thread(lambda: (_login_throttle_policy(), _throttle_store(request)))
 
 
+async def _count_wrong_password(store, policy: ThrottlePolicy, *, source: str, account: str) -> None:
+    """Count one wrong password against the account and its source, and say when that locks either."""
+    locked_now = await store.record_account_failure(account, policy)
+    source_locked_now = await store.record_source_failure(source, account, policy)
+    if locked_now:
+        logger.warning(
+            "Login lockout: account %s locked after %d failed attempts for %.0fs (last source %s)",
+            account,
+            policy.account_max_attempts,
+            policy.account_lockout_seconds,
+            source,
+        )
+    if source_locked_now:
+        logger.warning(
+            "Login lockout: source %s locked for %.0fs after spraying within %.0fs (limits: %d accounts, %d failures)",
+            source,
+            policy.source_lockout_seconds,
+            policy.source_window_seconds,
+            policy.source_max_distinct_accounts,
+            policy.source_max_failures,
+        )
+
+
 _STORE_UNAVAILABLE_DETAIL = "Login is temporarily unavailable. Try again shortly."
 
 
@@ -443,7 +468,11 @@ async def login_local(
     try:
         if await store.source_locked(client_ip, policy):
             raise _source_locked_error()
-        account_locked = await store.account_locked(account, policy)
+        async with one_try_at_a_time(account_key(account)):
+            account_locked = await store.account_locked(account, policy)
+            user = None if account_locked else await get_local_provider().authenticate({"email": form_data.username, "password": form_data.password})
+            if user is None and not account_locked:
+                await _count_wrong_password(store, policy, source=client_ip, account=account)
     except LoginThrottleUnavailable:
         raise _store_unavailable() from None
 
@@ -460,31 +489,7 @@ async def login_local(
             raise _store_unavailable() from None
         raise _invalid_credentials_error()
 
-    user = await get_local_provider().authenticate({"email": form_data.username, "password": form_data.password})
-
     if user is None:
-        try:
-            locked_now = await store.record_account_failure(account, policy)
-            source_locked_now = await store.record_source_failure(client_ip, account, policy)
-        except LoginThrottleUnavailable:
-            raise _store_unavailable() from None
-        if locked_now:
-            logger.warning(
-                "Login lockout: account %s locked after %d failed attempts for %.0fs (last source %s)",
-                account,
-                policy.account_max_attempts,
-                policy.account_lockout_seconds,
-                client_ip,
-            )
-        if source_locked_now:
-            logger.warning(
-                "Login lockout: source %s locked for %.0fs after spraying within %.0fs (limits: %d accounts, %d failures)",
-                client_ip,
-                policy.source_lockout_seconds,
-                policy.source_window_seconds,
-                policy.source_max_distinct_accounts,
-                policy.source_max_failures,
-            )
         raise _invalid_credentials_error()
 
     # Setup-pending accounts may sign in to choose their password. Disabled or
@@ -609,7 +614,8 @@ async def change_password(request: Request, response: Response, body: ChangePass
     - Always increments token_version to invalidate old sessions
     - Re-issues session cookie with new token_version
     """
-    from app.gateway.auth.password import hash_password_async, verify_password_async
+    from app.gateway.auth.own_password import WRONG, confirm_own_password
+    from app.gateway.auth.password import hash_password_async
     from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_PAT
 
     if sign_on_only():
@@ -640,8 +646,15 @@ async def change_password(request: Request, response: Response, body: ChangePass
     if user.password_hash is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=AuthErrorResponse(code=AuthErrorCode.INVALID_CREDENTIALS, message="OAuth users cannot change password").model_dump())
 
-    if not await verify_password_async(body.current_password, user.password_hash):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=AuthErrorResponse(code=AuthErrorCode.INVALID_CREDENTIALS, message="Current password is incorrect").model_dump())
+    try:
+        verified = await confirm_own_password(request, user, body.current_password)
+    except HTTPException as refused:
+        if refused.detail["code"] != WRONG:
+            raise
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=AuthErrorResponse(code=AuthErrorCode.INVALID_CREDENTIALS, message="Current password is incorrect").model_dump()) from None
+    if verified is None:
+        # The deployment became sign-on only since the question above.
+        raise sign_on_required(401)
 
     provider = get_local_provider()
 

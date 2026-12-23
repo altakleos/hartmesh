@@ -899,7 +899,10 @@ limited or deleted. No command makes somebody an administrator yet: without
 one left, `enable` or `lift-role-limit` can bring one back, a deleted one
 can't be brought back, so keep a second. `reset_admin` without `--email` takes the oldest
 administrator who is not deleted, one whose account is on first, and its reset account is confined like an added one (below) until its person
-completes setup. `/health` names the state (`"auth_mode":
+completes setup. It takes one with a password before one of the company sign-in.
+With `--email` it refuses an account of the company sign-in while that sign-in
+is on and another administrator can sign in with a password; otherwise the
+account gets one, and the command says when the company sign-in stays beside it. `/health` names the state (`"auth_mode":
 "local"`, `"registration": "open"` or `"closed"`), and so does the start line
 (`auth mode: local (local passwords on; registration closed)`).
 
@@ -3903,6 +3906,31 @@ seat, run `ai delete <id>` while the account is turned off. Export its files
 with `ai export` first when they are needed. `ai assign-owner`, and `ai delete`
 of a synth without an owner, are for a customer where no administrator can sign
 in.
+
+#### What a complete deletion of conversations cannot see
+
+Deleting all of a person's conversations completely is what the deletion of an
+account needs. It has no command yet, and **Delete chat** does not use it. An
+upgrade can leave two things behind that it cannot settle by itself:
+
+- **An earlier content store.** Pictures and long answers in `blob_storage` are
+  shared between conversations, so nothing is deleted where that store is or was
+  used. A store with a `root` of its own that was taken out of the configuration
+  before this version left no trace. A deletion does not know of it and reports
+  success while contents remain there. Look at the old folder yourself.
+- **A sandbox of a helper with its own skills, started before this version.** It
+  is still there only if the Gateway was killed instead of stopped. It
+  does not say which conversation it works for, so every complete deletion for its
+  owner is refused until it has ended. It ends when it has been idle for
+  `sandbox.idle_timeout`. Where that is `0` it never ends by itself, and you remove
+  it. It is a line with a name that begins with `skill.` and nothing after it:
+
+```bash
+docker ps --filter label=deerflow.owner_user_id=ACCOUNT_UUID \
+  --format '{{.Label "deerflow.sandbox_id"}} {{.Label "deerflow.thread_id"}} {{.Label "deerflow.data_thread_id"}}'
+# While none of the person's replies is running, with the first word of that line:
+docker rm -f $(docker ps -aq --filter label=deerflow.sandbox_id=SANDBOX_ID)
+```
 
 ### Stopping agents in an emergency
 

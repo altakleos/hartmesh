@@ -351,6 +351,38 @@ def _read_legacy_file(path: Path, *, log_missing: bool, on_corrupt: str) -> dict
     return data
 
 
+def _without_thread(thread_id: str, file: Path) -> dict[str, Any] | None:
+    """What stays of one file without this conversation's entries, or ``None`` when it has none."""
+    try:
+        text = file.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    data = json.loads(text) if thread_id in text else None
+    if not isinstance(data, dict):
+        return None
+    kept = {key: entry for key, entry in data.items() if not isinstance(entry, dict) or entry.get("thread_id") != thread_id}
+    return None if kept == data else kept
+
+
+def names_thread(thread_id: str, path: Path) -> bool:
+    """Whether ``forget_thread`` would still find something."""
+    return any(_without_thread(thread_id, file) is not None for file in (path, path.with_name(path.name + MIGRATED_SUFFIX)))
+
+
+def forget_thread(thread_id: str, path: Path) -> None:
+    """Take one conversation's entries out of ``store.json`` and of the copy kept after its import.
+
+    For an installation whose bindings are in the database, where nothing writes
+    these files any more. A file that cannot be read raises, and so does a broken one
+    that names the conversation; another broken one is left alone.
+    """
+    for file in (path, path.with_name(path.name + MIGRATED_SUFFIX)):
+        if (kept := _without_thread(thread_id, file)) is not None:
+            store = JsonChannelStore(file)
+            store._data = kept
+            store._save()
+
+
 def _legacy_binding(key: str, entry: Any, now: float) -> ChannelThreadBinding | None:
     """One legacy entry as a binding, or ``None`` when it is malformed or would not fit the table.
 

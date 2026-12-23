@@ -2,6 +2,8 @@ Decide each new table and column in `app/gateway/account_data/register.py`.
 
 `0085_account_work`: a row or an unchanged act blocks downgrade.
 
+`0084_batch_item_stop`: stop record.
+
 `0083_held_while_off`: two tables. Any row blocks downgrade.
 
 `0082_account_acts`: a stored administrator or a limited account sets

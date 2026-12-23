@@ -33,6 +33,7 @@ from app.gateway.auth.oidc import OIDCIdentity
 from app.gateway.auth.repositories.sqlite import NoSeatLeft, ReleasedAccount
 from deerflow.config.auth_config import OIDCProviderConfig
 from deerflow.persistence.user.access import limited_role
+from deerflow.persistence.user.directory import clean_display_name
 from deerflow.utils.file_io import run_file_io
 
 logger = logging.getLogger(__name__)
@@ -123,12 +124,7 @@ async def get_or_provision_oidc_user(
         raise refuse_turned_off(provider_config, identity)
     admitted = admitted_values(provider_config, identity)
     now = datetime.now(UTC)
-    name = identity.name
-    display_name = None
-    if isinstance(name, str):
-        # A provider can send escaped NULs or lone surrogates that SQL text cannot hold.
-        safe_name = name.replace("\x00", "").encode("utf-8", "ignore").decode("utf-8")
-        display_name = safe_name.strip()[:200].rstrip() or None
+    display_name = clean_display_name(identity.name)
 
     async def finish_concurrent_sign_in(user: User) -> dict:
         await _require_current_account(user, provider_config, identity)
@@ -242,25 +238,8 @@ async def get_or_provision_oidc_user(
     # subject is not, so telling them to use a password there would be false.
     holder = await local_provider.get_user_by_email(email)
 
-    # The discriminator is the door the holder has, because that is what the
-    # two messages differ about: one sends the person to a password they can
-    # use, the other must not. A row with an identity but no password is a
-    # provider account; one with neither is not a door either.
-    if holder is not None and not holder.password_hash:
-        logger.warning(
-            "OIDC sign-in refused: subject %s of provider %s at issuer %s carries an address held by %s",
-            identity.subject,
-            provider_id,
-            provider_config.issuer,
-            describe_holder(holder),
-        )
-        raise EmailTaken()
-
     if holder is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=("An account with this email already exists. Contact your administrator to link it to your SSO account."),
-        )
+        raise _address_held(holder, provider_id, provider_config, identity)
 
     # 5. Auto-create
     if not provider_config.auto_create_users:
@@ -307,10 +286,7 @@ async def get_or_provision_oidc_user(
         existing = await local_provider.get_user_by_oauth(provider_id, identity.subject)
         if existing:
             return await finish_concurrent_sign_in(existing)
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=("An account with this email already exists. Contact your administrator to link it to your SSO account."),
-        ) from None
+        raise _address_held(await local_provider.get_user_by_email(email), provider_id, provider_config, identity) from None
     except (SQLAlchemyError, OSError) as exc:
         logger.error("The first sign-in of subject %s at issuer %s was refused: it could not be stored (%s)", identity.subject, provider_config.issuer, type(exc).__name__)
         raise _not_now() from None
@@ -321,6 +297,27 @@ async def get_or_provision_oidc_user(
         await assign_created_account(app, user)
     logger.info("Auto-created OIDC user %s (provider=%s, role=%s)", email, provider_id, user.system_role)
     return {"user": user, "created": True}
+
+
+def _address_held(holder: User | None, provider_id: str, provider_config: OIDCProviderConfig, identity: OIDCIdentity) -> HTTPException:
+    """The refusal for an address that an account holds already.
+
+    The holder's identity decides, never a missing password: an account of
+    this deployment can still be without one, and may well be the person's own.
+    """
+    if holder is None or not (getattr(holder, "oauth_provider", None) and getattr(holder, "oauth_id", None)):
+        return HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=("An account with this email already exists. Contact your administrator to link it to your SSO account."),
+        )
+    logger.warning(
+        "OIDC sign-in refused: subject %s of provider %s at issuer %s carries an address held by %s",
+        identity.subject,
+        provider_id,
+        provider_config.issuer,
+        describe_holder(holder),
+    )
+    return EmailTaken()
 
 
 async def _require_current_account(user, provider_config, identity):

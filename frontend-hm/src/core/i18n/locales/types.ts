@@ -2386,6 +2386,8 @@ export interface Translations {
       customAgents: string;
       about: string;
       people: string;
+      /** Where the section lists the people, too. */
+      peopleList: string;
     };
     navigation: {
       sectionsLabel: string;
@@ -2785,6 +2787,23 @@ export interface Translations {
     emailTaken: [string, string];
     companyAccountDenied: [string, string];
     noSignInOffered: [string, string];
+  };
+  passwordLink: {
+    setUpTitle: string;
+    newPasswordTitle: string;
+    /** What stands before and after the address. */
+    signInAs: [string, string];
+    choose: string;
+    save: string;
+    notSaved: string;
+    otherTitle: string;
+    otherBody: (address: string, person: string) => string;
+    otherHint: string;
+    deadTitle: string;
+    deadBody: string;
+    signedInAs: (person: string) => string;
+    open: string;
+    noKey: string;
   };
   telegramBots: {
     policy: {

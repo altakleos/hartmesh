@@ -81,7 +81,7 @@ _OTHER_REFUSALS = {
     "no-email": (_Accounts(), {}, {"email": ""}, (403, "sso_email_unusable")),
     "unusable-email": (_Accounts(), {}, {"email": "not-an-address"}, (403, "sso_email_unusable")),
     "email-held-by-a-password": (_Accounts(holder=SimpleNamespace(password_hash="x")), {}, {}, (409, None)),
-    "email-held-by-a-provider-account": (_Accounts(holder=SimpleNamespace(password_hash=None, oauth_provider=None, oauth_id=None, id="other")), {}, {}, (409, "sso_email_taken")),
+    "email-held-by-a-provider-account": (_Accounts(holder=SimpleNamespace(password_hash=None, oauth_provider="sso", oauth_id="sub-other", oauth_issuer=_ISSUER, id="other")), {}, {}, (409, "sso_email_taken")),
     "creation-off": (_Accounts(), {"auto_create_users": False}, {}, (403, None)),
     "another-issuer": (_Accounts(existing=_OTHER_ISSUER), {}, {}, (403, None)),
     "no-seat": (_Accounts(full=True), {}, {}, (403, "no_seats_left")),

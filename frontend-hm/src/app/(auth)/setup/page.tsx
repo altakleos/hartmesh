@@ -146,6 +146,10 @@ export default function SetupPage() {
         }),
       });
 
+      if (res.status === 429) {
+        setError(t.login.tooManyTries.join(" "));
+        return;
+      }
       if (!res.ok) {
         const data = await res.json();
         const authError = parseAuthError(data);

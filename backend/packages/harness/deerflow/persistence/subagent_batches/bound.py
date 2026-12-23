@@ -20,6 +20,7 @@ from deerflow.persistence.subagent_batches.cancellation import finish_before_can
 from deerflow.persistence.subagent_batches.model import SubagentBatchItemRow as Item
 from deerflow.persistence.subagent_batches.model import SubagentBatchRow as Batch
 from deerflow.persistence.subagent_batches.scope import known_scope_candidate
+from deerflow.persistence.subagent_batches.stops import ACTIVE_RUN, LOST, ended_before_cancel
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.runs.schemas import GOAL_RUN_HARD_STOP_REASONS, MODEL_STREAM_INTERRUPTED_STOP_REASON
@@ -29,8 +30,6 @@ from deerflow.utils.messages import is_unfinished_tool_reply
 from deerflow.utils.visible_message import is_visible, visible_text
 
 UNFINISHED = ("pending", "queued", "leased", "running")
-ACTIVE_RUN = ("pending", "running")
-LOST = ("orphan_recovered", "gateway_stopped")
 
 
 @dataclass(frozen=True)
@@ -304,7 +303,8 @@ async def close_job(session, batch, reason, now):
     remaining = await session.execute(
         update(Item)
         .where(Item.batch_id == batch.id, Item.status.in_(UNFINISHED))
-        .values(status="cancelled", error="Conversation job ended before this check finished.", lease_owner=None, lease_expires_at=None, cancel_requested_at=now, completed_at=now, updated_at=now)
+        .values(status="cancelled", error="Conversation job ended before this check finished.", lease_owner=None, lease_expires_at=None, cancel_requested_at=now, completed_at=now, updated_at=now, **ended_before_cancel(now))
+        .execution_options(synchronize_session=False)
     )
     if remaining.rowcount or batch.status in ("running", "queued", "paused"):
         batch.status = "cancelled"

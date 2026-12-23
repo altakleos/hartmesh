@@ -1,0 +1,351 @@
+import { LoaderCircleIcon } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useRef, useState, type RefObject } from "react";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { StatusBlock } from "@/components/ui/status-block";
+import {
+  ActionDialog,
+  WaitingButton,
+} from "@/components/workspace/connections/parts";
+import type { ActProblem, useAccounts } from "@/core/people/account-hooks";
+import {
+  type Account,
+  type Accounts,
+  dayText,
+  firstName,
+  fullName,
+  momentText,
+} from "@/core/people/accounts";
+
+import {
+  closeSettingsLayers,
+  leaveSettingsThen,
+  selectSettingsSection,
+} from "../settings-dialog-store";
+
+import { TIGHT, usePeopleCopy } from "./copy";
+
+/** What is known about somebody, one sentence for each fact. */
+function useFacts(person: Account) {
+  const { copy, locale, who } = usePeopleCopy();
+  const { last_change: change, last_sign_in_at: signIn, came, synths } = person;
+  const { facts } = copy;
+  const lines: string[] = [];
+  const day = (at: string) => dayText(at, locale);
+  if (person.state === "cannot_sign_in") lines.push(facts.barred);
+  if (person.not_signed_in_yet) lines.push(facts.waiting);
+  if (person.state === "off") {
+    if (change?.act === "turned_off")
+      lines.push(facts.turnedOff(who(change.by), day(change.at)));
+    lines.push(facts.kept);
+  }
+  if (signIn) lines.push(facts.lastSignIn(momentText(signIn, locale)));
+  if (synths && (synths.shared || synths.private))
+    lines.push(facts.synths(synths.shared, synths.private));
+  if (came)
+    lines.push(
+      came.how === "added"
+        ? facts.added(who(came.by), day(came.at))
+        : came.how === "let_in"
+          ? facts.letIn(who(came.by), day(came.at))
+          : came.how === "first_sign_in"
+            ? facts.firstSignIn(day(came.at))
+            : facts.here(day(came.at)),
+    );
+  if (person.state === "on" && change?.act === "turned_on")
+    lines.push(facts.turnedOn(who(change.by), day(change.at)));
+  return lines;
+}
+
+function Work({
+  person,
+  error,
+  busy,
+  retry,
+}: {
+  person: Account;
+  error: string;
+  busy: boolean;
+  retry: () => void;
+}) {
+  const { copy } = usePeopleCopy();
+  const { work } = person;
+  const name = firstName(person);
+  if (work?.state === "stopping")
+    return (
+      <div className="bg-accent flex gap-2 rounded-[var(--card-radius)] p-4">
+        <LoaderCircleIcon
+          aria-hidden="true"
+          className="text-primary mt-0.5 size-5 shrink-0 animate-spin motion-reduce:animate-none"
+        />
+        <div className="min-w-0">
+          <p className="font-semibold">{copy.work.stopping(name)}</p>
+          <p>{copy.work.canClose(name)}</p>
+        </div>
+      </div>
+    );
+  if (!work) return null;
+  const refused = error || (work.can_retry && work.repeated && copy.work.again);
+  return (
+    <StatusBlock
+      kind="incomplete"
+      className={TIGHT}
+      title={copy.work.unconfirmed}
+      action={
+        work.can_retry && (
+          <WaitingButton variant="outline" busy={busy} onPress={retry}>
+            {copy.retry}
+          </WaitingButton>
+        )
+      }
+    >
+      <p>{copy.work.didNotStop(name)}</p>
+      {refused && <p className="mt-2">{refused}</p>}
+    </StatusBlock>
+  );
+}
+
+/** The window of one person, and the question it asks before turning off. */
+export function PersonDetails({
+  person,
+  accounts,
+  acts,
+  opener,
+  close,
+  focusSection,
+}: {
+  person: Account;
+  accounts: Accounts;
+  acts: Pick<
+    ReturnType<typeof useAccounts>,
+    "busy" | "problem" | "forget" | "carry"
+  >;
+  opener: RefObject<HTMLElement | null>;
+  close: () => void;
+  focusSection: (section: "account") => void;
+}) {
+  const { copy, t, provider } = usePeopleCopy();
+  const router = useRouter();
+  const facts = useFacts(person);
+  const title = useRef<HTMLHeadingElement>(null);
+  const asker = useRef<HTMLButtonElement>(null);
+  // Once the account is off, the button that asked is gone.
+  const [askedFrom] = useState(() => ({
+    get current(): HTMLElement | null {
+      return asker.current ?? title.current;
+    },
+  }));
+  const [asking, setAsking] = useState(false);
+  const [pressed, setPressed] = useState<ActProblem["act"] | null>(null);
+  const { busy, problem } = acts;
+  const name = firstName(person);
+  const full = fullName(person);
+  const { seats, begin } = accounts;
+  const mayTurnOff = person.may.includes("turn_off");
+  // Answered by somebody else, and not to be asked again by itself.
+  if (asking && !mayTurnOff) setAsking(false);
+  const reason = {
+    self: copy.self.others,
+    self_only_administrator: copy.self.only,
+    last_administrator: copy.refused.lastAdministrator(full),
+  }[person.why_not.turn_off ?? ""];
+  const shared = person.synths?.shared ?? 0;
+  const ownerless = person.synths?.need_owner ?? 0;
+
+  function problemWith(act: ActProblem["act"], refused: string) {
+    if (
+      problem?.id !== person.id ||
+      problem.act !== act ||
+      problem.state !== person.state
+    )
+      return "";
+    if (problem.kind === "unsaved") return copy.refused.unsaved;
+    if (problem.kind === "unread") return copy.failed;
+    return problem.kind === "last_administrator"
+      ? copy.refused.lastAdministrator(full)
+      : refused;
+  }
+  async function carry(act: ActProblem["act"]) {
+    setPressed(act);
+    const done = await acts.carry(person, act);
+    if (!done) return;
+    setAsking(false);
+    // The button that was pressed has gone with what it did.
+    title.current?.focus({ preventScroll: true });
+  }
+  const turnOnProblem = problemWith("turn_on", copy.refused.on);
+
+  return (
+    <Dialog
+      open
+      lockBack={busy}
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+    >
+      <DialogContent
+        className="[overflow-wrap:anywhere] md:max-w-[440px]"
+        aria-describedby={undefined}
+        returnFocus={opener}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          title.current?.focus({ preventScroll: true });
+        }}
+      >
+        {/* A long name in large text is taller than the window: it scrolls. */}
+        <DialogHeader className="static!">
+          <DialogTitle ref={title} tabIndex={-1} className="focus:outline-none">
+            {full}
+          </DialogTitle>
+          {(person.name ?? person.administrator) && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {person.name && (
+                <p className="text-muted-foreground min-w-0 text-sm">
+                  {person.email}
+                </p>
+              )}
+              {person.administrator &&
+                person.administrator.set_by !== "provider" && (
+                  <Badge variant="outline" className="bg-accent text-primary">
+                    {copy.administrator}
+                  </Badge>
+                )}
+            </div>
+          )}
+        </DialogHeader>
+        <div aria-live="polite" className="min-w-0 space-y-4 text-sm">
+          <Work
+            person={person}
+            error={problemWith("turn_off", copy.work.again)}
+            busy={busy && pressed === "turn_off"}
+            retry={() => void carry("turn_off")}
+          />
+          {facts.length > 0 && (
+            <div className="space-y-1">
+              {facts.map((line) => (
+                <p key={line}>{line}</p>
+              ))}
+            </div>
+          )}
+          {ownerless > 0 && (
+            <StatusBlock
+              kind="incomplete"
+              className={TIGHT}
+              title={copy.owners.needed(ownerless)}
+              action={
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() =>
+                    leaveSettingsThen(() =>
+                      router.push("/workspace/synths/company"),
+                    )
+                  }
+                >
+                  {copy.owners.choose}
+                </Button>
+              }
+            >
+              <p>{copy.owners.keepWorking(ownerless)}</p>
+            </StatusBlock>
+          )}
+          {person.state === "off" && seats && seats.state !== "free" && (
+            <p>{copy.facts.stillFull(seats.allowed)}</p>
+          )}
+          {person.administrator?.set_by === "provider" && (
+            <p>{copy.facts.byProvider(provider)}</p>
+          )}
+          {!mayTurnOff && reason && <p>{reason}</p>}
+          {person.you && (
+            <Button
+              variant="outline"
+              onClick={() =>
+                closeSettingsLayers(() => {
+                  selectSettingsSection("account");
+                  // After this window has given its focus back.
+                  setTimeout(() => focusSection("account"));
+                })
+              }
+            >
+              {copy.self.account}
+            </Button>
+          )}
+        </div>
+        <div className="grid gap-3">
+          {turnOnProblem && (
+            <p role="alert" className="text-bad text-sm">
+              {turnOnProblem}
+            </p>
+          )}
+          {person.may.includes("turn_on") && (
+            <WaitingButton
+              busy={busy && pressed === "turn_on"}
+              onPress={() => void carry("turn_on")}
+            >
+              {busy && pressed === "turn_on" ? t.common.loading : copy.on}
+            </WaitingButton>
+          )}
+          <Button
+            variant={person.may.includes("turn_on") ? "outline" : "default"}
+            disabled={busy}
+            onClick={close}
+          >
+            {copy.done}
+          </Button>
+          {mayTurnOff && (
+            <Button
+              ref={asker}
+              variant="destructive"
+              disabled={busy}
+              onClick={() => {
+                acts.forget();
+                setAsking(true);
+              }}
+            >
+              {copy.off.button}
+            </Button>
+          )}
+        </div>
+        {asking && mayTurnOff && (
+          <ActionDialog
+            title={copy.off.title(full)}
+            confirm={copy.off.confirm}
+            destructive
+            cancelBelow
+            busy={busy}
+            returnFocus={askedFrom}
+            onClose={() => {
+              setAsking(false);
+              acts.forget();
+            }}
+            onConfirm={() => void carry("turn_off")}
+          >
+            <p>{copy.off.signedOut(name)}</p>
+            <p>{copy.off.kept}</p>
+            {shared > 0 && <p>{copy.off.synths(name, shared)}</p>}
+            {person.sign_in === "company" && (
+              <p>
+                {begin.company?.name
+                  ? copy.off.closeAt(name, begin.company.name)
+                  : copy.off.closeCompany(name)}
+              </p>
+            )}
+            {problem && (
+              <p role="alert" className="text-bad">
+                {problemWith("turn_off", copy.refused.off)}
+              </p>
+            )}
+          </ActionDialog>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

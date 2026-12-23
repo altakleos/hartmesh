@@ -20,6 +20,7 @@ Password/rehash predicates exclude released seats; whole-user and sign-in writes
 lock a fresh row and reject `released_at`, including after a sign-in rollback.
 The nullable `users.display_name` is set at SSO creation and refreshed by the
 targeted sign-in write. Seat release clears it in the account transaction.
+Every name goes through `directory.py::clean_display_name` first.
 Local disablement uses a private reserved issuer plus immutable account ID in
 `disabled_identities`, never email or synthetic OAuth linkage. Exclude that issuer
 from provider subject-only fallback. Issuer normalization is Python `issuer_key`;
@@ -132,3 +133,9 @@ statement can't see it, so the row may go while one is still open in its process
 `installation_facts.administrator_existed` closes `/initialize` for good. Every
 write that stores or takes away the administrator role calls
 `note_administrator` first, before it locks any `users` row.
+
+`app/gateway/account_data/chats.py::delete_chat` removes one conversation completely
+for the deletion of an account; "Delete chat" does not use it. Something new that a
+conversation leaves outside the tables needs a step there, and a case in
+`tests/test_chat_goes_completely.py` where that step fails once. It runs with nobody
+signed in, so pass `user_id=None` where a store would ask who asks.
