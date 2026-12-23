@@ -15,12 +15,11 @@ def hold_person(db, actor):
 
 
 def lock_company_administrator(db, actor):
-    """Order the user's row and person lock as seat release does. SQLite already holds its writer."""
-    if actor == AUTH_DISABLED_USER_ID and is_auth_disabled():
-        hold_person(db, actor)
-        return True
-    # A role change locks the user row. Disabling an identity or releasing a
-    # seat also takes its person lock before committing. Read both facts last.
-    row = db.get(UserRow, actor, with_for_update=True)
+    """The person's key, then their row, as everybody takes the two. SQLite already holds its writer."""
     hold_person(db, actor)
+    if actor == AUTH_DISABLED_USER_ID and is_auth_disabled():
+        return True
+    # A role change locks the row; turning off and releasing take the key too.
+    # The facts are read after both.
+    row = db.get(UserRow, actor, with_for_update=True)
     return bool(row and not row.needs_setup and account_active(db, actor) and not account_refusal(row) and holds_admin_role(db, row))

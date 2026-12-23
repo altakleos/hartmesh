@@ -138,7 +138,7 @@ async def reclaim_released_user_spaces(app):
     async def prerequisite(session):
         dialect = session.get_bind().dialect.name
         if dialect == "postgresql":
-            await repository.serialize_seats(session)
+            await repository.serialize_accounts(session)
         elif dialect != "sqlite":
             raise SpaceConflict("Released-account reclamation requires a qualified SQL writer")
         # host_locked already owns SQLite BEGIN IMMEDIATE. Re-entering the

@@ -131,15 +131,20 @@ async def admit_index_write(corpus, session, thread):
     if not shared_journal(store, corpus.event_store) or session.bind is not store._sf.kw["bind"]:
         return False
     binding = await session.get(AgentConversationRow, thread.thread_id)
+    authority = None
     if binding is not None:
-        # Seat release and grant changes also lock the assistant/employee first.
         from app.gateway.routers.spaces import _actor
 
         authority = _authority(corpus.request) if corpus.request is not None else None
         if authority is None or store.instance_authority is not authority or (await _actor(corpus.request)).subject_id != corpus.user_id:
             return False
-        if not await authority.locked_permission(session, thread.thread_id, corpus.user_id, shared=True):
-            return False
+    # The order every change takes: the conversation, the account, the synth.
+    stmt = select(ThreadMetaRow).where(ThreadMetaRow.thread_id == thread.thread_id)
+    if binding is None:
+        stmt = stmt.where(ThreadMetaRow.user_id == corpus.user_id)
+    row = (await session.execute(stmt.with_for_update(read=True))).scalar_one_or_none()
+    if row is None:
+        return False
     seat = await session.get(UserRow, corpus.user_id, with_for_update={"read": True})
     from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
     from app.gateway.storage_spaces import human_lookup
@@ -149,8 +154,6 @@ async def admit_index_write(corpus, session, thread):
         return False
     if await human_lookup(SQLiteUserRepository(store._sf))(PrincipalRef("human", corpus.user_id), session=session) is None:
         return False
-    stmt = select(ThreadMetaRow).where(ThreadMetaRow.thread_id == thread.thread_id)
-    if binding is None:
-        stmt = stmt.where(ThreadMetaRow.user_id == corpus.user_id)
-    row = (await session.execute(stmt.with_for_update(read=True))).scalar_one_or_none()
-    return row is not None and (row.metadata_json or {}).get("deerflow_sidecar") is not True and corpus.project_thread(store._row_to_dict(row)).incarnation == thread.incarnation
+    if authority is not None and not await authority.locked_permission(session, thread.thread_id, corpus.user_id, shared=True):
+        return False
+    return (row.metadata_json or {}).get("deerflow_sidecar") is not True and corpus.project_thread(store._row_to_dict(row)).incarnation == thread.incarnation

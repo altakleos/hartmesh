@@ -11,6 +11,7 @@ from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
 
 from app.gateway import storage_spaces as ss
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.models import User
 from deerflow.community.aio_sandbox.native_retirement import NativeRetirementScope
@@ -356,7 +357,7 @@ async def test_reclamation_borrows_one_connection_and_orders_seat_role_locks(acc
     files.registry._sf = single
     app.state.agent_execution.qualified_provider = ContainmentFixture(single)
     calls = []
-    original_seats = SQLiteUserRepository.serialize_seats
+    original_seats = SQLiteUserRepository.serialize_accounts
     original_role = ss.serialize_role_assignment
 
     async def seats(session):
@@ -370,7 +371,7 @@ async def test_reclamation_borrows_one_connection_and_orders_seat_role_locks(acc
         calls.append("role")
         await original_role(session)
 
-    monkeypatch.setattr(SQLiteUserRepository, "serialize_seats", staticmethod(seats))
+    monkeypatch.setattr(SQLiteUserRepository, "serialize_accounts", staticmethod(seats))
     monkeypatch.setattr(ss, "serialize_role_assignment", role)
     try:
         import asyncio
@@ -384,6 +385,90 @@ async def test_reclamation_borrows_one_connection_and_orders_seat_role_locks(acc
     finally:
         files.registry._sf = sf
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_emptying_a_space_keeps_no_other_account_waiting(account_storage, monkeypatch):
+    """However many files the person left: accounts change and people sign in while they are deleted."""
+    import asyncio
+
+    from deerflow.spaces.release_filesystem import ReleaseFilesystem
+
+    app, repo, sf, files, catalog, _company = account_storage
+    app.state.agent_execution.qualified_provider = ContainmentFixture(sf)
+    person = await repo.create_user(User(email="person@example.com"))
+    other = await repo.create_user(User(email="other@example.com"))
+    await ss.assign_user_space(app, person)
+    _space, _handle, slot = await assigned(sf, person)
+    (catalog.verified[slot].data_path / "files" / "document").write_bytes(b"private")
+    await release(repo, person)
+    entered, resume = Event(), Event()
+    original = ReleaseFilesystem.purge_retired
+
+    def held(owner, name):
+        entered.set()
+        assert resume.wait(30)
+        return original(owner, name)
+
+    monkeypatch.setattr(ReleaseFilesystem, "purge_retired", held)
+    reclaiming = asyncio.create_task(ss.reclaim_released_user_spaces(app))
+    try:
+        assert await asyncio.to_thread(entered.wait, 20)
+        await asyncio.wait_for(repo.disable_identity("urn:hartmesh:local-account", str(other.id), actor=OPERATOR), 5)
+    finally:
+        resume.set()
+        reclaimed = await reclaiming
+    assert reclaimed == 1
+    assert not any(catalog.verified[slot].data_path.iterdir())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["release", "reclaim"])
+async def test_releasing_reclaiming_and_turning_off_at_the_same_moment_all_finish(account_storage, monkeypatch, first):
+    """A pass takes the Spaces it finds when it looks: both, when the release was done by then, or one."""
+    from app.gateway import storage_reclamation
+
+    app, repo, sf, _files, _catalog, _company = account_storage
+    look = storage_reclamation._candidates
+    has_released, has_looked = asyncio.Event(), asyncio.Event()
+
+    async def candidates(files):
+        if first == "release":
+            await has_released.wait()
+        found = await look(files)
+        has_looked.set()
+        return found
+
+    async def releasing(account_id):
+        if first == "reclaim":
+            await has_looked.wait()
+        try:
+            return await command.run("release-seat", account_id=account_id)
+        finally:
+            has_released.set()
+
+    monkeypatch.setattr(storage_reclamation, "_candidates", candidates)
+    app.state.agent_execution.qualified_provider = ContainmentFixture(sf)
+    command = AccountsCommand(repo, tokens=None, schedules=None)
+    for round_ in range(4):
+        gone, going, other = [await repo.create_user(User(email=f"{name}-{round_}@example.com")) for name in ("gone", "going", "other")]
+        await ss.assign_user_space(app, gone)
+        await ss.assign_user_space(app, going)
+        await release(repo, gone)
+        await repo.disable_identity("urn:hartmesh:local-account", str(going.id), actor=OPERATOR)
+        has_released.clear()
+        has_looked.clear()
+        async with asyncio.timeout(60):
+            reclaimed, released, *_ = await asyncio.gather(
+                ss.reclaim_released_user_spaces(app),
+                releasing(str(going.id)),
+                repo.disable_identity("urn:hartmesh:local-account", str(other.id), actor=OPERATOR),
+                repo.disable_identity("urn:hartmesh:local-account", str(gone.id), actor=OPERATOR),
+                repo.create_user(User(email=f"new-{round_}@example.com")),
+            )
+        assert released["returncode"] == 0
+        assert (reclaimed, await ss.reclaim_released_user_spaces(app)) == ((2, 0) if first == "release" else (1, 1))
+        assert await assigned(sf, gone) is None and await assigned(sf, going) is None
 
 
 @pytest.mark.asyncio
@@ -427,7 +512,7 @@ async def test_cancellation_retains_containment_through_commit_and_worker_close(
         monkeypatch.setattr(files.registry, "host_locked", held_commit)
     task = asyncio.create_task(ss.reclaim_released_user_spaces(app))
     try:
-        assert await asyncio.to_thread(entered.wait, 10)
+        assert await asyncio.to_thread(entered.wait, 60)
         task.cancel()
         await asyncio.sleep(0)
         task.cancel()

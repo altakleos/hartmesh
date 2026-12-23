@@ -1,6 +1,8 @@
 """User repository interface for abstracting database operations."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from app.gateway.auth.account_acts import Actor
 from app.gateway.auth.models import User
@@ -43,12 +45,13 @@ class UserRepository(ABC):
     """
 
     @abstractmethod
-    async def create_user(self, user: User, *, added_by: Actor | None = None) -> User:
+    async def create_user(self, user: User, *, added_by: Actor | None = None, admit: Callable[[Any], Awaitable[object]] | None = None) -> User:
         """Create a new user.
 
         Args:
             user: User object to create
             added_by: Who added the person, recorded with the account
+            admit: Asks in the creating transaction whether they still may
 
         Returns:
             Created User with ID assigned. ``email`` is the canonical

@@ -39,6 +39,8 @@ async def agents(account_storage, monkeypatch):
     service = AgentInstances(files, directory)
     app.state.agent_instances = service
     person = await repo.create_user(User(email="owner@example.com", password_hash="fixture", system_role="admin"))
+    # So that the owner can be turned off and released: the last administrator stays.
+    await repo.create_user(User(email="deputy@example.com", password_hash="fixture", system_role="admin"))
     actor = PrincipalRef("human", str(person.id))
 
     async def create(custody="personal", *, creation_id=None):

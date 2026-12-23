@@ -79,7 +79,7 @@ def test_local_disable_and_release_refuse_browser_pat_and_password_login(users_d
     assert before.status_code == 503, before.text  # Authentication succeeds; this bare app has no thread store.
     owner = _row("owner@example.com")
     command = AccountsCommand(get_user_repo(), tokens=None, schedules=None)
-    asyncio.run(command.run("disable", email=owner.email))
+    asyncio.run(command.run("disable", email=owner.email, allow_no_administrator=True))
     browser = client.get("/api/v1/auth/me")
     assert browser.status_code in (401, 403), browser.text
     token = as_token.get("/api/threads/unknown/goal", headers=headers)
@@ -87,7 +87,7 @@ def test_local_disable_and_release_refuse_browser_pat_and_password_login(users_d
     signin = _login(as_token, owner.email, "Str0ng!Pass99")
     assert signin.status_code == 401 and signin.json()["detail"]["code"] == "account_disabled"
     assert "access_token" not in signin.cookies
-    released = asyncio.run(command.run("release-seat", account_id=str(owner.id)))
+    released = asyncio.run(command.run("release-seat", account_id=str(owner.id), allow_no_administrator=True))
     assert released["returncode"] == 0
     assert released["account"]["released_at"] is not None
     refused = as_token.get("/api/threads/unknown/goal", headers=headers)

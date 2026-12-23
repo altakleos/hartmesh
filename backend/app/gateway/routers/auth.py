@@ -755,11 +755,12 @@ async def add_user(request: Request, response: Response, body: AddUserRequest):
     administrator stays signed in as themselves.
     """
     from app.gateway.auth.account_acts import administrator
+    from app.gateway.auth.account_rules import require_acting_administrator
     from app.gateway.auth.local_accounts import AddAccountRefused, add_local_account
 
     admin = await require_admin_user(request, detail=_ADD_USER_ADMIN_DETAIL)
     try:
-        added = await add_local_account(get_local_provider(), body.email, added_by=administrator(admin.id))
+        added = await add_local_account(get_local_provider(), body.email, added_by=administrator(admin.id), admit=lambda session: require_acting_administrator(request, session))
     except NoSeatLeft as exc:
         raise _no_seats_error(exc, status.HTTP_409_CONFLICT) from None
     except AddAccountRefused as refused:
