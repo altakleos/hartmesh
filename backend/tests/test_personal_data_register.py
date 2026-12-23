@@ -474,9 +474,8 @@ def test_a_deletion_leaves_nothing_of_the_person_and_everything_of_the_others(da
         ("synth_connection_grants", "held_connection_grants", "service_connections", "identity_holds"),
         ("service_connections", "scheduled_tasks", "telegram_bot_links", "channel_connections", "identity_holds"),
         ("service_connections", "scheduled_tasks", "channel_connections", "account_returned_work"),
-        ("identity_holds", "password_links"),
+        ("service_connections", "scheduled_tasks", "channel_connections", "identity_holds", "personal_access_tokens", "password_links"),
         ("account_returned_work", "password_links"),
-        ("personal_access_tokens", "password_links"),
     ],
 )
 def test_what_an_account_that_is_off_waits_for_goes_in_the_order_everybody_keeps(names):
