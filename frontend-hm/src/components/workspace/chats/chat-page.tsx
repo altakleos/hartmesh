@@ -326,6 +326,13 @@ export default function ChatPage() {
         : null,
   });
   const instance = resident.detail;
+  // One person exchanged for another leaves the count, so the line that names
+  // them is told to read again.
+  const [sharingChanges, setSharingChanges] = useState(0);
+  const sharingChanged = () => {
+    setSharingChanges((count) => count + 1);
+    void resident.refresh();
+  };
   const agentTarget: AgentTarget | undefined = instance
     ? {
         kind: "agent",
@@ -659,7 +666,7 @@ export default function ChatPage() {
                     kind={people.kind}
                     requesterId={people.requesterId}
                     refreshPeople={() => void people.refresh()}
-                    refreshSynth={() => void resident.refresh()}
+                    refreshSynth={sharingChanged}
                     reader={withdrawn ? undefined : reader}
                     refreshFiles={() => void resident.refresh()}
                     batchNoticeContainer={batchNoticeContainer}
@@ -711,7 +718,7 @@ export default function ChatPage() {
                             }
                             onAddPeople={openWelcomePeople}
                             onPrefilled={onPrefilled}
-                            refreshSynth={() => void resident.refresh()}
+                            refreshSynth={sharingChanged}
                           />
                         ) : (
                           <SharedHistoryBoundary
@@ -1104,8 +1111,11 @@ export default function ChatPage() {
                               )}
                             {binding && instance && (
                               <ConversationPrivacy
+                                key={threadId}
                                 synth={instance}
                                 kind={people.kind}
+                                here={people.people}
+                                readAgain={`${thread.isLoading}:${sharingChanges}`}
                               />
                             )}
                           </>
