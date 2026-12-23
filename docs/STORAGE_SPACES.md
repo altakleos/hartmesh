@@ -972,8 +972,8 @@ nothing is left. Session and running-work cleanup
 follows commit. Exit 2 with `cleanup_pending: true` reports committed release with
 unconfirmed cleanup; retry by ID preserves the timestamp and event while retrying
 cleanup. Released accounts cannot be enabled or reclaim their email through stale
-credential writes. Enablement changes an entire provider identity: if any covered
-account was released, it refuses before changing disablement or held work.
+credential writes. Enablement changes an entire provider identity and leaves its released accounts
+alone; it refuses where the account that is asked about was released.
 The existing `released` operator field still denotes email release; `released_at`
 distinguishes a seat release. When a person of the company's sign-in is let in
 again, `list` shows two accounts: the new one with their subject, and the old one,

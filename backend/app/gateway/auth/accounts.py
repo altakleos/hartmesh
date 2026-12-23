@@ -1411,7 +1411,7 @@ class AccountsCommand:
         """Withdraw the refusal. What ``disable`` held stays off unless ``restore_held``, and every ``enable`` discards the record of it.
 
         A plain ``enable`` discards the record and withdraws the refusal in
-        one transaction, after checking every covered account for release.
+        one transaction, unless the account that is asked about was released.
         With ``restore_held`` the refusal goes first
         and each held target leaves the record once it is settled, so a
         re-run finishes a restore that was stopped.
