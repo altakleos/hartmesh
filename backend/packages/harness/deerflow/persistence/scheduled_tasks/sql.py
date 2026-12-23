@@ -500,22 +500,15 @@ class ScheduledTaskRepository:
                     ScheduledTaskRow.next_run_at <= now,
                     ScheduledTaskRow.context_mode.in_(kinds),
                     ~active_run_for_task,
+                    # A due task in "running" with no live lease and no active
+                    # occurrence runs nowhere: the claiming process died before
+                    # dispatch. It must stay reclaimable or the task is dead
+                    # forever. Without any lease, an older version's failed
+                    # manual start dropped the claim.
+                    ScheduledTaskRow.status.in_(("enabled", "running")),
                     or_(
-                        and_(
-                            ScheduledTaskRow.status == "enabled",
-                            or_(
-                                ScheduledTaskRow.lease_expires_at.is_(None),
-                                ScheduledTaskRow.lease_expires_at < now,
-                            ),
-                        ),
-                        # A task stuck in "running" with an expired lease means the
-                        # claiming process died between claim and dispatch; it must
-                        # stay reclaimable or the task is dead forever.
-                        and_(
-                            ScheduledTaskRow.status == "running",
-                            ScheduledTaskRow.lease_expires_at.is_not(None),
-                            ScheduledTaskRow.lease_expires_at < now,
-                        ),
+                        ScheduledTaskRow.lease_expires_at.is_(None),
+                        ScheduledTaskRow.lease_expires_at < now,
                     ),
                 )
                 .order_by(ScheduledTaskRow.next_run_at.asc(), ScheduledTaskRow.id.asc())
@@ -729,7 +722,7 @@ class ScheduledTaskRepository:
             row.last_thread_id = last_thread_id
             if should_increment_run_count:
                 row.run_count += 1
-            if occurrence is None:
+            if occurrence is None and expected_lease_owner is not None:
                 row.lease_owner = None
                 row.lease_expires_at = None
             # else: a launch write never owns the parent lease. Scheduled
@@ -1239,6 +1232,8 @@ class ScheduledTaskRepository:
             ScheduledTaskRow.schedule_type == "once",
             ScheduledTaskRow.status == "running",
             ScheduledTaskRow.lease_expires_at.is_(None),
+            # Launching clears the date; one still set is left to claim_due_tasks.
+            ScheduledTaskRow.next_run_at.is_(None),
             ScheduledTaskRow.context_mode.in_(kinds),
         )
         async with self._sf() as session:
@@ -1354,6 +1349,8 @@ class ScheduledTaskRepository:
                 select(ScheduledTaskRow.id).where(
                     ScheduledTaskRow.schedule_type == "once",
                     ScheduledTaskRow.status == "running",
+                    # Claimed but never launched: claim_due_tasks takes it again.
+                    ScheduledTaskRow.next_run_at.is_(None),
                     ScheduledTaskRow.context_mode.in_(kinds),
                 )
             )

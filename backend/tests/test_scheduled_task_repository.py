@@ -807,9 +807,10 @@ async def test_lease_aware_once_recovery_reclaims_expired_dispatch_lease(tmp_pat
             updates={"status": "running", "lease_expires_at": now - timedelta(seconds=60)},
         )
 
-        assert await repo.reconcile_stuck_once_tasks(error="restart", now=now) == 1
-        task = await repo.get("task-once-expired-lease", user_id="user-1")
-        assert task is not None and task["status"] == "cancelled"
+        # Claimed, never launched: the run is still owed, not cancelled.
+        assert await repo.reconcile_stuck_once_tasks(error="restart", now=now) == 0
+        claimed = await repo.claim_due_tasks(now=now, lease_owner="peer", lease_seconds=60, limit=1)
+        assert [task["id"] for task in claimed] == ["task-once-expired-lease"]
     finally:
         await close_engine()
 
