@@ -7,6 +7,7 @@ maker, or ``declines``. Nothing here contacts another address.
 - ``GET /{app}/authorize`` checks, asks the maker and sends the browser back.
 - ``POST /{app}/token`` exchanges a code and renews, with ID and secret in the form.
 - ``GET /status`` tells one word for each app, with ID and secret as HTTP Basic.
+- ``POST /slack/connections`` names the address of a new line, if ``line`` is one.
 
 What goes wrong is said as what happened, not as an answer: ``maker`` is how
 the maker of the app behaves, and an app is ``open``, ``stopped`` or ``ended``.
@@ -94,6 +95,7 @@ class SignInServiceStub(EndpointStub):
         self.slow: dict[str, float] = {}  # Seconds before the answer, by grant type or ``status``.
         self.lost: set[str] = set()  # The work is done and the answer is not sent.
         self.answer: dict[str, Any] = {}  # A ``Reply`` in place of the work, or text that is not JSON.
+        self.line = None  # A ``slack_line_stub.LineStub``, which answers ``POST /slack/connections``.
         self.now = time.time
         self.issued: list[str] = []  # Every code and token made here, for "it is nowhere" checks.
         self._codes: dict[str, _Code] = {}
@@ -250,6 +252,9 @@ class SignInServiceStub(EndpointStub):
             def do_POST(self) -> None:  # noqa: N802 - http.server naming
                 form = dict(parse_qsl(self._record().decode()))
                 app = self._app("token")
+                if stub.line is not None and urlsplit(self.path).path == "/slack/connections":
+                    self._answer(stub.line.connections(self.headers.get("Authorization")), "connections")
+                    return
                 if app is None:
                     self._send(404)
                     return

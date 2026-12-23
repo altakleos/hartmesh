@@ -2918,7 +2918,7 @@ class ChannelManager:
         idempotency_key = ChannelManager._run_idempotency_key(msg)
         return str(uuid.uuid5(_HUMAN_MESSAGE_ID_NAMESPACE, idempotency_key)) if idempotency_key else None
 
-    async def _claim_inbound(self, msg: InboundMessage) -> bool:
+    async def _claim_inbound(self, msg: InboundMessage, *, strict: bool = False) -> bool:
         """Record *msg*'s dedupe key before the adapter's platform side effects.
 
         Installed as the bus's inbound claim. ``False`` means another delivery
@@ -2928,17 +2928,19 @@ class ChannelManager:
         """
         if self._inbound_dedupe_key(msg) is None:
             return True
-        if await self._is_duplicate_inbound(msg):
+        if await self._is_duplicate_inbound(msg, strict=strict):
             return False
         msg.dedupe_claimed = True
         return True
 
-    async def _release_inbound_claim(self, msg: InboundMessage) -> None:
+    async def _release_inbound_claim(self, msg: InboundMessage, *, strict: bool = False) -> None:
         """Undo ``_claim_inbound`` for a message the adapter never handed off."""
-        if msg.dedupe_claimed:
+        if msg.dedupe_claimed and strict:
+            await self._inbound_dedupe_store.forget(self._inbound_dedupe_key(msg))
+        elif msg.dedupe_claimed:
             await self._release_inbound_dedupe_key(msg)
 
-    async def _is_duplicate_inbound(self, msg: InboundMessage) -> bool:
+    async def _is_duplicate_inbound(self, msg: InboundMessage, *, strict: bool = False) -> bool:
         key = self._inbound_dedupe_key(msg)
         if key is None:
             return False
@@ -2946,7 +2948,7 @@ class ChannelManager:
         # Delegated to the shared/per-pod dedupe store. The store owns TTL eviction
         # and capacity bounds; try_record returns True when the key was already
         # present (i.e. this is a duplicate delivery to drop).
-        is_duplicate = await self._inbound_dedupe_store.try_record(key)
+        is_duplicate = await (self._inbound_dedupe_store.record(key) if strict else self._inbound_dedupe_store.try_record(key))
         if is_duplicate:
             logger.info(
                 "[Manager] duplicate inbound ignored: channel=%s, %s, message_id=%s",

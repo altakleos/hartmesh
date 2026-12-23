@@ -213,6 +213,7 @@ async def _channel_services_lifetime(app: FastAPI, startup_config, *, credential
     try:
         try:
             from app.channels.service import start_channel_service
+            from app.channels.slack_line import LineService
 
             channel_service = await start_channel_service(
                 startup_config,
@@ -223,6 +224,7 @@ async def _channel_services_lifetime(app: FastAPI, startup_config, *, credential
                 # instance's run worker id, so lease and run logs line up.
                 multi_process=multi_process_deployment(startup_config),
                 lease_owner_id=getattr(getattr(app.state, "run_manager", None), "worker_id", None),
+                slack_line_service=LineService.of(getattr(app.state, "connection_service", None)),
             )
             logger.info("Channel service started: %s", channel_service.get_status())
         except Exception:

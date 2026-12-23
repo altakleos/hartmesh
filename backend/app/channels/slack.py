@@ -7,9 +7,12 @@ import html
 import json
 import logging
 import math
+import random
 import re
 import threading
+import time
 from collections import OrderedDict
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -17,6 +20,7 @@ from urllib.parse import urlsplit
 import httpx
 from markdown_to_mrkdwn import SlackMarkdownConverter
 
+from app.channels import slack_line
 from app.channels.allowed_users import parse_allowed_users, parse_string_or_int_user_id
 from app.channels.base import Channel, ChannelNoConnection, ChannelRefused, ChannelStartRefused, ChannelStopTimeout, ChannelUnavailable
 from app.channels.commands import is_known_channel_command
@@ -31,7 +35,12 @@ from app.channels.message_bus import (
     OutboundMessage,
     ResolvedAttachment,
 )
+from app.channels.slack_app import SlackApp
+from app.channels.slack_intake import NotTakenIn
+from app.channels.slack_line import SILENT, InstallationRefused, NoWorkspace, SlackLine, TokenUnknown, ask_slack, tell_trouble
+from deerflow.config import channel_catalog
 from deerflow.uploads.manager import is_upload_staging_file, normalize_filename
+from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
 SLACK_STOP_TIMEOUT_SECONDS = 5.0
@@ -190,6 +199,10 @@ async def check_sign_in(config: dict[str, Any]) -> tuple[str, str | None, str]:
 class SlackChannel(Channel):
     """Slack IM channel using Socket Mode (WebSocket, no public IP).
 
+    With the provider's app (``app: provider``) the line comes from its sign-in
+    service instead. The channel then keeps it up by itself and goes on sending
+    answers while it is down, and it confirms an event only once taken in.
+
     Configuration keys (in ``config.yaml`` under ``channels.slack``):
         - ``bot_token``: Slack Bot User OAuth Token (xoxb-...).
         - ``app_token``: Slack App-Level Token (xapp-...) for Socket Mode.
@@ -212,6 +225,14 @@ class SlackChannel(Channel):
         self._refused_posts: OrderedDict[tuple[str, str], None] = OrderedDict()
         configured_bot_user_id = config.get("bot_user_id")
         self._bot_user_id = str(configured_bot_user_id).lstrip("@") if configured_bot_user_id else None
+        # Of the provider's app only.
+        self._line_task: asyncio.Task[None] | None = None
+        self._lines: list[SlackLine] = []  # The last is the one in use; an older one is being replaced.
+        self._line_wanted_since = 0.0
+        self._works: set[asyncio.Task[None]] = set()  # Messages that this channel is taking in.
+
+    # Slack or the service said that the provider's app is in no workspace, and that is stored.
+    app_removed = False
 
     bot_name: str | None = None
     team_id: str | None = None
@@ -252,6 +273,9 @@ class SlackChannel(Channel):
 
     @property
     def is_running(self) -> bool:
+        if self._line_task is not None:
+            # It can answer, whether or not anything arrives: see ``line_down_since``.
+            return self._running and not self.app_removed and not self._line_task.done()
         client = self._socket_client
         return bool(self._running and client and not self._socket_lost.is_set() and client.is_connected())
 
@@ -266,6 +290,9 @@ class SlackChannel(Channel):
             # A timed-out or cancelled stop still owns its SDK work. Reuse its
             # bounded wait rather than replacing a client that can still dial.
             await self.stop()
+        if SlackApp.of(self.config).origin == "provider":
+            await self._start_with_line()
+            return
 
         try:
             from slack_sdk import WebClient
@@ -353,12 +380,15 @@ class SlackChannel(Channel):
         self._running = False
         self.bus.unsubscribe_outbound(self._on_outbound)
         await self._close_and_drain_threadsafe_futures()
+        await self._end_works()
         # The SDK can publish a session after close() if connect() is already
         # waiting for its URL. One owned task drains that connect and then
         # closes off-loop. A timeout or cancellation keeps it available for
         # retry; cancelling an executor future would not stop its thread.
         if self._socket_close_task is None and self._socket_client is not None:
             self._socket_close_task = asyncio.create_task(self._close_socket_client(self._socket_client, self._socket_connect_future))
+        elif self._socket_close_task is None and self._line_task is not None:
+            self._socket_close_task = asyncio.create_task(self._end_line(self._line_task))
         close_task = self._socket_close_task
         if close_task is not None:
             try:
@@ -381,6 +411,268 @@ class SlackChannel(Channel):
             self._socket_client = None
         if self._socket_connect_future is connect_future:
             self._socket_connect_future = None
+
+    # -- the provider's app: keeping its line -------------------------------
+
+    async def _start_with_line(self) -> None:
+        token, service = self.config.get("bot_token"), self.config.get("line_service")
+        if not channel_catalog.SLACK_APP_READY or service is None or not SlackApp.of(self.config).set_up:
+            logger.info("[Slack] the provider's app cannot be used now")
+            return
+        if not token:  # Slack has taken it out of the workspace, and it was not added again.
+            self.credentials_refused = True
+            return
+        try:
+            bot = await ask_slack(token)
+        except TokenUnknown:
+            tell_trouble("Slack does not know the token of the app")
+            # That alone does not say that the app has left. The service knows.
+            try:
+                await service.new_address()
+                return
+            except NoWorkspace:
+                bot = None
+            except (ChannelUnavailable, InstallationRefused):
+                return
+        except ChannelUnavailable:
+            return
+        if bot is None:
+            # Not stored: it is started again and asks again.
+            self.credentials_refused = await self._store_removal()
+            return
+        self.team_id = str(self.config["team_id"])
+        self._bot_user_id = bot["user_id"] or self._bot_user_id
+        self.bot_name = bot["user"]
+        if self._web_client_factory is None:
+            from slack_sdk import WebClient
+
+            self._web_client_factory = WebClient
+        self._web_client = self._web_client_factory(token=token, logger=SILENT)
+        self._loop = asyncio.get_running_loop()
+        self._open_threadsafe_future_intake()
+        self._running = True
+        self.bus.subscribe_outbound(self._on_outbound)
+        self._line_wanted_since = time.monotonic()
+        self._line_task = asyncio.create_task(self._keep_line(service), name="slack-line")
+
+    @property
+    def line_down_since(self) -> float | None:
+        """Since when (``time.monotonic``) nothing arrives though it should; ``None`` while the line is up."""
+        if self._line_task is None:
+            return None
+        # A line is tried before it is in use, and only counts once it is.
+        return self._lines[0].down_since if self._lines else self._line_wanted_since
+
+    async def _keep_line(self, service: slack_line.LineService) -> None:
+        pause = slack_line.FIRST_PAUSE_SECONDS
+        try:
+            while True:
+                try:
+                    line = await self._dial(service)
+                    if line is not None:
+                        opened = time.monotonic()
+                        logger.info("[Slack] the line of the sign-in service is up")
+                        await line.over()
+                        held = time.monotonic() - opened
+                        if held >= slack_line.HELD_SECONDS:
+                            pause = slack_line.FIRST_PAUSE_SECONDS
+                        if not line.replace:
+                            logger.warning("[Slack] the line of the sign-in service is down")
+                            self._line_wanted_since = line.down_since or time.monotonic()
+                            await self._close_line(line)
+                        elif held >= slack_line.FIRST_PAUSE_SECONDS:
+                            continue
+                except NoWorkspace:
+                    if await self._store_removal():
+                        self.app_removed = True
+                        return
+                except InstallationRefused:
+                    pause = slack_line.LAST_PAUSE_SECONDS
+                except Exception as exc:
+                    logger.error("[Slack] the line of the sign-in service failed: %s", type(exc).__name__)
+                await self._pause(min(slack_line.LAST_PAUSE_SECONDS, pause * random.uniform(1, 1.25)))
+                pause = min(slack_line.LAST_PAUSE_SECONDS, pause * 2)
+        finally:
+            for line in list(self._lines):
+                await self._close_line(line)
+
+    async def _pause(self, seconds: float) -> None:
+        await asyncio.sleep(seconds)
+
+    async def _dial(self, service: slack_line.LineService) -> SlackLine | None:
+        """A new line in use, in place of any earlier one, or ``None`` if none came up."""
+        if not self._running or not self.config.get("may_dial", lambda: True)():
+            return None
+        try:
+            address = await service.new_address()
+        except ChannelUnavailable as exc:
+            tell_trouble(str(exc))
+            return None
+        line = SlackLine(address, self._web_client, hear=self._on_line)
+        up = False
+        try:
+            up = await await_drained(asyncio.to_thread(line.open)) and await line.greeted()
+            tell_trouble(None if up else line.trouble or "no greeting")
+        finally:
+            if up:
+                earlier, self._lines = self._lines, [line]
+            else:
+                earlier = [line]
+            # Also after a cancellation: no thread or socket stays behind.
+            for old in earlier:
+                await await_drained(asyncio.to_thread(old.close))
+        return line if up else None
+
+    async def _close_line(self, line: SlackLine) -> None:
+        await await_drained(asyncio.to_thread(line.close))
+        if line in self._lines:
+            self._lines.remove(line)
+
+    async def _end_line(self, task: asyncio.Task[None]) -> None:
+        task.cancel()
+        await asyncio.wait({task})
+        self._line_task = None
+
+    async def _store_removal(self) -> bool:
+        """Store that Slack has taken this adding of the app out of its workspace."""
+        try:
+            await self.config["app_removed"](str(self.config.get("added") or ""))
+            return True
+        except Exception as exc:
+            logger.error("[Slack] could not store that the app was removed: %s", type(exc).__name__)
+            return False
+
+    # -- the provider's app: taking in what arrives --------------------------
+
+    def _on_line(self, line: SlackLine, envelope: dict[str, Any]) -> None:
+        """Called by the line's own thread, which must go on reading."""
+        if envelope.get("type") == "hello":
+            self._on_socket_message(None, envelope)
+        elif envelope.get("envelope_id"):
+            self._submit_threadsafe_coroutine(self._receive(line, envelope), self._loop, name="take_in", msg_id=None)
+
+    async def _receive(self, line: SlackLine, envelope: dict[str, Any]) -> None:
+        async def confirm() -> None:
+            await asyncio.to_thread(line.confirm, envelope["envelope_id"])
+
+        payload = envelope.get("payload")
+        event = payload.get("event") if isinstance(payload, dict) else None
+        try:
+            if envelope.get("type") != "events_api" or not isinstance(event, dict):
+                await confirm()
+            elif payload.get("team_id") != self.team_id:
+                logger.warning("[Slack] an event of another workspace was dropped")
+                await confirm()
+            elif event.get("type") == "app_uninstalled":
+                # A late one must not remove an app that was added again since.
+                try:
+                    gone = await ask_slack(self.config["bot_token"]) is None
+                except TokenUnknown:
+                    gone = True
+                if gone:
+                    if not await self._store_removal():
+                        return
+                    self.app_removed = True
+                await confirm()
+            elif event.get("type") in ("message", "app_mention"):
+                await self._take_in(event, confirm)
+            else:
+                await confirm()
+        except Exception as exc:
+            # Its own text may carry what somebody wrote.
+            logger.error("[Slack] could not finish an event: %s", type(exc).__name__)
+
+    async def _take_in(self, event: dict[str, Any], confirm: Callable[[], Awaitable[None]]) -> None:
+        """Take a message in once, however often it is sent, and then ``confirm``.
+
+        The claim comes before anything the sender can see. ``SlackIntake`` keeps
+        what must outlast a try, and this channel.
+        """
+        began = time.monotonic()
+        if self._retired or not self._running:
+            return
+        if not self.accepts_message(event.get("ts")) or event.get("bot_id"):
+            await confirm()
+            return
+        if event.get("subtype") == "message_changed":
+            edited = event.get("message") or {}
+            if not edited.get("bot_id") and not self._is_direct(event):
+                codes, _ = self._posted_codes(_unescape_slack_text(edited.get("text") or ""))
+                await self._tie_posted_codes(codes, account=str(edited.get("user") or ""), workspace_id=self.team_id)
+            await confirm()
+            return
+
+        text, files = self._event_text(event), self._extract_inbound_files(event)
+        connecting, code = False, None
+        if not self._is_direct(event):
+            # Tying a code twice changes nothing, so this needs no claim.
+            codes, connecting = self._posted_codes(text)
+            await self._tie_posted_codes(codes, account=str(event.get("user") or ""), workspace_id=self.team_id)
+        if not connecting:
+            subtype = event.get("subtype")
+            code = self._pending_connect_code(text, direct=self._is_direct(event))
+            refused = self._allowed_users is not None and not code and event.get("user", "") not in self._allowed_users
+            if (subtype and subtype not in _SLACK_ACCEPTED_MESSAGE_SUBTYPES) or not (text or files) or refused:
+                # Not claimed: the same message may come as another event that counts.
+                await confirm()
+                return
+
+        inbound = self._message_of(event, team_id=self.team_id, text=text, files=files)
+
+        async def take_in(taken: Callable[[], None]) -> None:
+            if connecting:
+                taken()
+                await self._refuse_posted_code(event, team_id=self.team_id)
+            elif code:
+                await self._bind_connection_from_connect_code(event=event, team_id=self.team_id, code=code, bound=taken)
+            else:
+                await self._publish_from_line(inbound, began=began)
+
+        key = (self.team_id, str(event.get("channel") or ""), str(event.get("ts") or ""))
+        work = self.config["intake"].take(key, inbound, self.bus, take_in)
+        self._works.add(work.task)
+        work.task.add_done_callback(self._works.discard)
+        if await asyncio.shield(work.settled):
+            await confirm()
+
+    async def _publish_from_line(self, inbound: InboundMessage, *, began: float) -> None:
+        reservation = self._reserve_inbound(inbound) if self._running else None
+        if reservation is None:
+            raise NotTakenIn
+        try:
+            async with asyncio.timeout(slack_line.LOOK_UP_SECONDS):
+                inbound = await self._attach_connection_identity(inbound, team_id=self.team_id)
+                serves = self._serves(inbound)
+                locale = await self._reply_locale.locale_for(inbound.owner_user_id) if serves and self._reply_locale else None
+            late = threading.Event()
+
+            def tell_sender() -> None:
+                self._add_reaction(inbound.chat_id, inbound.metadata["message_id"], "eyes")
+                if serves and not late.is_set():
+                    self._send_running_reply(inbound.chat_id, inbound.thread_ts, locale)
+
+            # Before the queue, so that no answer precedes it, but not at any price.
+            try:
+                await asyncio.wait_for(asyncio.to_thread(tell_sender), began + slack_line.TAKE_IN_SECONDS - time.monotonic())
+            except TimeoutError:
+                late.set()
+            # Once a stop has begun, nothing would send the answer from here.
+            if not self._running or not self._commit_reserved_inbound(reservation, inbound):
+                raise NotTakenIn
+        finally:
+            reservation.release()
+
+    async def _end_works(self) -> None:
+        """Let messages under way and their replies come to an end, but not for long.
+
+        What has not ended by then goes on without this channel, and gives its claim back.
+        """
+        if self._works:
+            await asyncio.wait(set(self._works), timeout=slack_line.STOP_SECONDS)
+            for task in self._works:
+                task.cancel()
+            if self._works:
+                await asyncio.wait(set(self._works), timeout=slack_line.STOP_SECONDS / 2)
 
     async def send(self, msg: OutboundMessage, *, _max_retries: int = SLACK_OUTBOUND_MAX_ATTEMPTS) -> None:
         web_client = await self._get_web_client_for_message(msg)
@@ -675,12 +967,7 @@ class SlackChannel(Channel):
                     self._submit_threadsafe_coroutine(tie, self._loop, name="tie_edited_codes", msg_id=event.get("ts"))
             return
 
-        text = event.get("text", "").strip()
-        if event.get("type") == "app_mention":
-            text = _strip_leading_slack_bot_mention(text, self._bot_user_id)
-        # Decode after mention stripping: a real mention is a raw <@...>, while
-        # a user-typed "<@...>" arrives as &lt;@...&gt; and must stay text.
-        text = _unescape_slack_text(text)
+        text = self._event_text(event)
 
         # Before any filter: whatever becomes of the message, others can read it.
         if not self._is_direct(event):
@@ -697,6 +984,14 @@ class SlackChannel(Channel):
 
         self._continue_message_event(event, team_id=team_id, text=text)
 
+    def _event_text(self, event: dict) -> str:
+        text = event.get("text", "").strip()
+        if event.get("type") == "app_mention":
+            text = _strip_leading_slack_bot_mention(text, self._bot_user_id)
+        # Decode after mention stripping: a real mention is a raw <@...>, while
+        # a user-typed "<@...>" arrives as &lt;@...&gt; and must stay text.
+        return _unescape_slack_text(text)
+
     @staticmethod
     def _is_direct(event: dict) -> bool:
         """Whether only the bot and the sender read it. Direct channel IDs begin with D."""
@@ -710,6 +1005,10 @@ class SlackChannel(Channel):
             if not self._retired:
                 await asyncio.to_thread(self._continue_message_event, event, team_id=team_id, text=text)
             return
+        await self._refuse_posted_code(event, team_id=team_id)
+
+    async def _refuse_posted_code(self, event: dict, *, team_id: str | None) -> None:
+        account = str(event.get("user") or "")
         reply = await self._posted_code_refusal(account=account, workspace_id=team_id)
         channel_id = str(event.get("channel") or "")
         key = (channel_id, str(event.get("ts") or ""))
@@ -756,33 +1055,8 @@ class SlackChannel(Channel):
             logger.debug("Ignoring message from non-allowed user: %s", user_id)
             return
 
-        channel_id = event.get("channel", "")
-        thread_ts = event.get("thread_ts") or event.get("ts", "")
-
-        if is_known_channel_command(text):
-            msg_type = InboundMessageType.COMMAND
-        else:
-            msg_type = InboundMessageType.CHAT
-
-        # topic_id: use thread_ts as the topic identifier.
-        # For threaded messages, thread_ts is the root message ts (shared topic).
-        # For non-threaded messages, thread_ts is the message's own ts (new topic).
-        inbound = self._make_inbound(
-            chat_id=channel_id,
-            user_id=user_id,
-            text=text,
-            msg_type=msg_type,
-            thread_ts=thread_ts,
-            files=files,
-            metadata={
-                # team_id is already resolved (payload team_id/team, else event team) by the caller.
-                "team_id": team_id,
-                "message_id": event.get("ts"),
-                "client_msg_id": event.get("client_msg_id"),
-            },
-            sent=event.get("ts"),
-        )
-        inbound.topic_id = thread_ts
+        inbound = self._message_of(event, team_id=team_id, text=text, files=files)
+        channel_id, thread_ts = inbound.chat_id, inbound.thread_ts
 
         if self._loop and self._loop.is_running():
             reservation = self._reserve_inbound(inbound)
@@ -811,6 +1085,34 @@ class SlackChannel(Channel):
             except RuntimeError:
                 reservation.release()
                 logger.info("[Slack] main loop stopped before reserved inbound could be scheduled")
+
+    def _message_of(self, event: dict, *, team_id: str | None, text: str, files: list[dict[str, Any]]) -> InboundMessage:
+        thread_ts = event.get("thread_ts") or event.get("ts", "")
+        if is_known_channel_command(text):
+            msg_type = InboundMessageType.COMMAND
+        else:
+            msg_type = InboundMessageType.CHAT
+
+        # topic_id: use thread_ts as the topic identifier.
+        # For threaded messages, thread_ts is the root message ts (shared topic).
+        # For non-threaded messages, thread_ts is the message's own ts (new topic).
+        inbound = self._make_inbound(
+            chat_id=event.get("channel", ""),
+            user_id=event.get("user", ""),
+            text=text,
+            msg_type=msg_type,
+            thread_ts=thread_ts,
+            files=files,
+            metadata={
+                # team_id is already resolved (payload team_id/team, else event team) by the caller.
+                "team_id": team_id,
+                "message_id": event.get("ts"),
+                "client_msg_id": event.get("client_msg_id"),
+            },
+            sent=event.get("ts"),
+        )
+        inbound.topic_id = thread_ts
+        return inbound
 
     async def receive_file(self, msg: InboundMessage, thread_id: str, *, user_id: str | None = None) -> InboundMessage:
         """Download inbound Slack file_share attachments for the shared upload pipeline.
@@ -1058,7 +1360,8 @@ class SlackChannel(Channel):
             workspace_id=workspace_id,
         )
 
-    async def _bind_connection_from_connect_code(self, *, event: dict, team_id: str | None, code: str) -> bool:
+    async def _bind_connection_from_connect_code(self, *, event: dict, team_id: str | None, code: str, bound: Callable[[], None] | None = None) -> bool:
+        """``bound`` is called once the code is dealt with, before the slow look at the names."""
         if self._connection_repo is None or not code:
             return False
 
@@ -1091,6 +1394,8 @@ class SlackChannel(Channel):
             platform_event_id=f"{channel_id}:{message_ts}" if isinstance(message_ts, str) and message_ts else None,
             metadata={"team_id": team_id, "channel_id": channel_id},
         )
+        if bound is not None:
+            bound()
         if confirmation and not confirmation.replayed and hasattr(self._connection_repo, "save_names"):
             person, workspace = await asyncio.gather(display("users_info", "user", user=user_id), display("team_info", "team", team=team_id))
             if person or workspace:

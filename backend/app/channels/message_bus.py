@@ -187,8 +187,8 @@ def chat_in_log(msg: InboundMessage | OutboundMessage) -> str:
 # ---------------------------------------------------------------------------
 
 OutboundCallback = Callable[[OutboundMessage], Coroutine[Any, Any, None]]
-InboundClaim = Callable[[InboundMessage], Awaitable[bool]]
-InboundClaimRelease = Callable[[InboundMessage], Awaitable[None]]
+InboundClaim = Callable[..., Awaitable[bool]]
+InboundClaimRelease = Callable[..., Awaitable[None]]
 
 
 class InboundQueueFullError(RuntimeError):
@@ -347,7 +347,7 @@ class MessageBus:
         self._inbound_claim = claim
         self._inbound_claim_release = release
 
-    async def claim_inbound(self, msg: InboundMessage) -> bool:
+    async def claim_inbound(self, msg: InboundMessage, *, strict: bool = False) -> bool:
         """Claim *msg* against inbound dedupe before a platform side effect.
 
         For an adapter whose side effect a duplicate delivery must not repeat
@@ -356,14 +356,18 @@ class MessageBus:
         message it publishes, and calls ``release_inbound_claim`` if it never
         publishes one. Without a dispatcher every message may proceed. Must run
         on the Gateway loop, where the dedupe store's engine lives.
+
+        A store that is away lets every message proceed. With ``strict`` its
+        error is raised instead, here and by ``release_inbound_claim``: for an
+        adapter whose provider sends a message again that nobody confirmed.
         """
         if self._inbound_claim is None:
             return True
-        return await self._inbound_claim(msg)
+        return await (self._inbound_claim(msg, strict=True) if strict else self._inbound_claim(msg))
 
-    async def release_inbound_claim(self, msg: InboundMessage) -> None:
+    async def release_inbound_claim(self, msg: InboundMessage, *, strict: bool = False) -> None:
         if self._inbound_claim_release is not None and msg.dedupe_claimed:
-            await self._inbound_claim_release(msg)
+            await (self._inbound_claim_release(msg, strict=True) if strict else self._inbound_claim_release(msg))
 
     def inbound_task_done(self) -> None:
         """Mark one dequeued inbound message as fully handled."""

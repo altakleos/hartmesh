@@ -7,12 +7,14 @@ import logging
 import math
 import os
 import socket
+import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from app.channels import slack_line
 from app.channels.base import Channel, ChannelNoConnection, ChannelRefused, ChannelStartRefused, ChannelStopTimeout, ChannelUnavailable
 from app.channels.catalog import CHANNEL_DEFINITIONS, get_channel_definition
 from app.channels.leadership import ChannelLeadership, RenewOutcome
@@ -29,6 +31,8 @@ from app.channels.runtime_config_store import (
     runtime_channel_disconnected,
 )
 from app.channels.slack_app import SlackApp
+from app.channels.slack_intake import SlackIntake
+from app.channels.slack_line import LineService
 from app.channels.store import ChannelStore, SqlChannelStore, resolve_channel_store
 from deerflow.config.channel_leader_lease_config import CHANNEL_LEADER_LEASE_FIELD, CHANNEL_LEADER_LEASE_KEY, ChannelLeaderLeaseConfig, channel_leader_lease_config
 from deerflow.config.ui_config import product_name
@@ -225,7 +229,10 @@ class ChannelService:
         leadership: ChannelLeadership | None = None,
         runtime_config_store: RuntimeConfigStore | None = None,
         credentials_cipher: Any | None = None,
+        slack_line_service: LineService | None = None,
     ) -> None:
+        self._slack_line_service = slack_line_service
+        self._slack_intake = SlackIntake()  # It outlasts each transport.
         config = dict(channels_config or {})
         # ``channels.leader_lease`` is a settings block, not a provider: take it
         # out before the per-provider loops below and in ensure_ready_channels
@@ -323,6 +330,7 @@ class ChannelService:
         credentials_cipher: Any | None = None,
         multi_process: bool = False,
         lease_owner_id: str | None = None,
+        slack_line_service: LineService | None = None,
     ) -> ChannelService:
         """Create a ChannelService from the application config.
 
@@ -360,6 +368,7 @@ class ChannelService:
             leadership=leadership,
             runtime_config_store=runtime_config_store,
             credentials_cipher=credentials_cipher,
+            slack_line_service=slack_line_service,
         )
 
     async def start(self) -> None:
@@ -660,6 +669,10 @@ class ChannelService:
                 if self._channels.get(name) is channel:
                     logger.warning("Readiness retry deferred: previous %s channel failed to stop and remains tracked", name)
                     return False
+                if getattr(channel, "app_removed", False) is True:
+                    # Only adding the app again helps, and that changes the config.
+                    self._refused_apps.add(name)
+                    return False
 
             if not await self._claim_transport(name):
                 # Another instance holds the lease: its transport is the one
@@ -720,13 +733,19 @@ class ChannelService:
                 if self._channels.get(name) is channel:
                     self._channels.pop(name, None)
                 logger.info("Channel stopped")
-
         # Hand back the leases of providers whose transport is gone, so a peer
         # connects on its next tick instead of after lease + grace. A retained
         # transport (bounded stop timed out) may still hold its socket: keep
         # its lease to expire on its own rather than invite a second connection.
-        if self._leadership is not None:
-            await asyncio.gather(*(self._leadership.release(name) for name in self._leadership.held_providers() if name not in self._channels))
+        free = [] if self._leadership is None else [name for name in self._leadership.held_providers() if name not in self._channels]
+
+        async def end_slack() -> None:
+            # Before its lease: whoever connects next must find no claim of ours.
+            await self._slack_intake.close()
+            if "slack" in free:
+                await self._leadership.release("slack")
+
+        await asyncio.gather(end_slack(), *(self._leadership.release(name) for name in free if name != "slack"))
 
         if stop_errors:
             raise ExceptionGroup("one or more channels failed to stop", stop_errors)
@@ -1095,6 +1114,12 @@ class ChannelService:
                 if self.manages_app(name):
                     config["catalog_login"] = True
                     config["checked_login"] = self._checked_slack_login
+                if SlackApp.of(config).origin == "provider":
+                    config["line_service"] = self._slack_line_service
+                    config["intake"] = self._slack_intake
+                    # A lease may be lost between two dials, before the transport is stopped for it.
+                    config["may_dial"] = lambda: self._running and (not self._arbitrated(name) or self._leadership.holds(name))
+                    config["app_removed"] = self._store_slack_removal
             if name == "buzz" and "seen_event_store_path" not in config:
                 # Durable processed-event ids for the Buzz connector's replay
                 # guard. Wired here (like channel_store) rather than defaulted
@@ -1180,6 +1205,23 @@ class ChannelService:
     def _transport_running(self, name: str) -> bool:
         channel = self._channels.get(name)
         return channel is not None and bool(channel.is_running)
+
+    def _serves_people(self, name: str) -> bool:
+        """What people and other instances are told: a line that is down for long arrives at nobody.
+
+        The transport stays, since it brings the line back and still sends answers.
+        """
+        since = getattr(self._channels.get(name), "line_down_since", None)
+        if isinstance(since, float) and time.monotonic() - since >= slack_line.DOWN_SECONDS:
+            return False
+        return self._transport_running(name)
+
+    async def _store_slack_removal(self, added: str) -> None:
+        """Slack has taken the provider's app out of its workspace. Nothing changes if it was added again since."""
+        # Comes with changing between the two apps; until then the provider's is closed.
+        from app.channels.slack_app_changes import mark_removed
+
+        await asyncio.to_thread(mark_removed, self._runtime_config_store, added)
 
     async def _claim_transport(self, name: str) -> bool:
         """True when this instance may start ``name``'s transport, taking its lease if it is free."""
@@ -1314,7 +1356,7 @@ class ChannelService:
         """
         lead = self._leadership
         if lead.has_record(name):
-            outcome = await lead.renew(name, transport_running=self._transport_running(name))
+            outcome = await lead.renew(name, transport_running=self._serves_people(name))
             if outcome is RenewOutcome.LOST:
                 return (lambda: self._stop_transport(name, release=False)), True
             if outcome is RenewOutcome.UNCONFIRMED:
@@ -1492,7 +1534,7 @@ class ChannelService:
         for name in sorted(CHANNEL_DEFINITIONS):
             config = self._config.get(name, {})
             enabled = isinstance(config, dict) and config.get("enabled", False)
-            running = name in self._channels and self._channels[name].is_running
+            running = self._serves_people(name)
             channels_status[name] = {
                 "enabled": enabled,
                 "running": running,
@@ -1562,6 +1604,7 @@ async def start_channel_service(
     credentials_cipher: Any | None = None,
     multi_process: bool = False,
     lease_owner_id: str | None = None,
+    slack_line_service: LineService | None = None,
 ) -> ChannelService:
     """Create and start the global ChannelService from app config.
 
@@ -1573,6 +1616,7 @@ async def start_channel_service(
     pattern it already uses for ``ScheduledTaskService``'s ``launch_run``.
     ``multi_process`` and ``lease_owner_id`` select and name this instance's
     ``channels.leader_lease`` participation (see ``from_app_config``).
+    ``slack_line_service`` is where the provider's Slack app gets its line.
     """
     global _channel_service
     if _channel_service is not None:
@@ -1587,6 +1631,7 @@ async def start_channel_service(
         credentials_cipher=credentials_cipher,
         multi_process=multi_process,
         lease_owner_id=lease_owner_id,
+        slack_line_service=slack_line_service,
     )
     _channel_service = service
 
