@@ -130,6 +130,7 @@ async def test_current_management_retry_denial_preserves_unknown_owner(
         else:
             await change_authority()
         if inactive_rejection is not None:
+            from app.gateway.auth.account_acts import OPERATOR
             from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
             from app.telegram_bots.authority import AccessOff, CeilingRefused
             from deerflow.agent_instances.contract import AgentDenied
@@ -142,7 +143,7 @@ async def test_current_management_retry_denial_preserves_unknown_owner(
                     async with e.e.sf.begin() as writer:
                         (await writer.get(TelegramBotLinkRow, e.link.id)).binding_generation += 1
                 elif inactive_rejection == "account":
-                    await SQLiteUserRepository(e.e.sf).disable_identity(LOCAL_ACCOUNT_ISSUER, e.link.owner_user_id)
+                    await SQLiteUserRepository(e.e.sf).disable_identity(LOCAL_ACCOUNT_ISSUER, e.link.owner_user_id, actor=OPERATOR)
                 else:
                     assert inactive_rejection == "service"
                     e.app.state.agent_instances = object()

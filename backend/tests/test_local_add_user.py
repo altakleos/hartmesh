@@ -340,10 +340,11 @@ def test_a_scheduled_task_of_a_reset_owner_still_runs(monkeypatch: pytest.Monkey
 
 
 def test_the_added_account_does_not_show_its_password_when_printed(users_db) -> None:
+    from app.gateway.auth.account_acts import OPERATOR
     from app.gateway.auth.local_accounts import add_local_account
     from app.gateway.deps import get_local_provider
 
-    added = asyncio.run(add_local_account(get_local_provider(), _PERSON))
+    added = asyncio.run(add_local_account(get_local_provider(), _PERSON, added_by=OPERATOR))
     assert added.one_time_password not in repr(added) and added.one_time_password not in str(added)
 
 

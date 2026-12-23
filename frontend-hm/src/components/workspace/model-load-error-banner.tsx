@@ -6,6 +6,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { UnauthorizedError } from "@/core/api/errors";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { useWorkspacePresentation } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { useModels } from "@/core/models/hooks";
 
@@ -20,6 +21,7 @@ export function ModelLoadErrorBanner({
 }: ModelLoadErrorBannerProps) {
   const { t } = useI18n();
   const { user, connectionStatus } = useAuth();
+  const { technicalScreens } = useWorkspacePresentation();
   const [isRetrying, setIsRetrying] = useState(false);
   // Observe the shared query without starting it. Model consumers remain in
   // charge of loading; this single observer only centralizes their feedback.
@@ -63,7 +65,11 @@ export function ModelLoadErrorBanner({
       className="border-destructive/20 bg-destructive/10 rounded-none border-x-0 border-t-0 px-4 py-2"
     >
       <AlertDescription className="text-destructive flex w-full items-center justify-between gap-3">
-        <span className="min-w-0">{t.workspace.modelLoadFailed}</span>
+        <span className="min-w-0">
+          {technicalScreens
+            ? t.workspace.modelLoadFailedWithCounts
+            : t.workspace.modelLoadFailed}
+        </span>
         <Button
           type="button"
           variant="outline"

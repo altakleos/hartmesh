@@ -20,6 +20,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.schema import CreateSchema, DropSchema
 
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.postgres_schema import dsn_with_search_path
@@ -69,7 +70,7 @@ def database(request, tmp_path):
                 user = await repo.get_user_by_id(user_id)
                 assert user is not None
                 if disabled:
-                    await repo.disable_identity(LOCAL_ACCOUNT_ISSUER, user_id)
+                    await repo.disable_identity(LOCAL_ACCOUNT_ISSUER, user_id, actor=OPERATOR)
                 elif limit is not None:
                     await repo.limit_role(LOCAL_ACCOUNT_ISSUER, user_id, limit)
                 else:

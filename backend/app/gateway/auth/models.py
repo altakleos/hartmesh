@@ -37,7 +37,8 @@ class User(BaseModel):
     # Auth lifecycle
     needs_setup: bool = Field(default=False, description="True when a reset account must complete setup")
     token_version: int = Field(default=0, description="Incremented on password change to invalidate old JWTs")
-    last_sign_in_at: datetime | None = Field(None, description="When the account last signed in through its identity provider; None if never, or for a local account")
+    last_sign_in_at: datetime | None = Field(None, description="When the account last signed in; None if never, or if its sign-ins were not recorded then")
+    sign_ins_recorded: bool = Field(True, exclude=True, repr=False, description="False on accounts from before every sign-in was recorded: without a time, whether they signed in is unknown")
     email_released_from: str | None = Field(
         None, description="The address this account held before the deployer released it; None while its email is its own. Not an EmailStr: it records what was, and a legacy row may hold an address the validator would now refuse"
     )

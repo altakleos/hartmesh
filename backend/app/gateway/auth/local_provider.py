@@ -1,8 +1,11 @@
 """Local email/password authentication provider."""
 
 import logging
-from datetime import datetime
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from typing import Any
 
+from app.gateway.auth.account_acts import Actor
 from app.gateway.auth.models import User
 from app.gateway.auth.password import equalize_password_timing, hash_password_async, needs_rehash, verify_password_async
 from app.gateway.auth.providers import AuthProvider
@@ -72,7 +75,17 @@ class LocalAuthProvider(AuthProvider):
         """Get user by ID."""
         return await self._repo.get_user_by_id(user_id)
 
-    async def create_user(self, email: str, password: str | None = None, system_role: str = "user", needs_setup: bool = False) -> User:
+    async def create_user(
+        self,
+        email: str,
+        password: str | None = None,
+        system_role: str = "user",
+        needs_setup: bool = False,
+        *,
+        signing_in: bool = False,
+        added_by: Actor | None = None,
+        admit: Callable[[Any], Awaitable[object]] | None = None,
+    ) -> User:
         """Create a new local user.
 
         Args:
@@ -80,6 +93,9 @@ class LocalAuthProvider(AuthProvider):
             password: Plain text password (will be hashed)
             system_role: Role to assign ("admin" or "user")
             needs_setup: If True, user must complete setup on first login
+            signing_in: The person gets a session with the account: recorded as their first sign-in
+            added_by: Who added the person; None when they came by themselves
+            admit: Asks in the creating transaction whether they still may
 
         Returns:
             Created User instance
@@ -90,11 +106,12 @@ class LocalAuthProvider(AuthProvider):
             password_hash=password_hash,
             system_role=system_role,
             needs_setup=needs_setup,
+            last_sign_in_at=datetime.now(UTC) if signing_in else None,
         )
-        return await self._repo.create_user(user)
+        return await self._repo.create_user(user, added_by=added_by, admit=admit)
 
     async def create_first_admin(self, email: str, password: str) -> User | None:
-        """Create the first admin account, or return None if one already exists.
+        """Create the first admin account and record its sign-in, or return None if an admin has ever existed.
 
         The check and the insert are one atomic claim in the repository, so
         concurrent first-boot requests cannot both succeed.
@@ -107,8 +124,38 @@ class LocalAuthProvider(AuthProvider):
             Created admin User, or None if the system already has an admin
         """
         password_hash = await hash_password_async(password)
-        user = User(email=email, password_hash=password_hash, system_role="admin", needs_setup=False)
+        user = User(email=email, password_hash=password_hash, system_role="admin", needs_setup=False, last_sign_in_at=datetime.now(UTC))
         return await self._repo.create_first_admin(user)
+
+    async def record_local_sign_in(self, user: User) -> bool:
+        """Record a password sign-in before its session is given; False when the account changed since *user* was read."""
+        return await self._repo.record_local_sign_in(str(user.id), token_version=user.token_version)
+
+    async def is_last_administrator(self, user: User) -> bool:
+        """Whether nobody else could administer without this account."""
+        return await self._repo.is_last_administrator(str(user.id))
+
+    async def let_in_unrecorded(self, user: User, cause: Exception) -> User | None:
+        """The account as it is stored, when its sign-in could not be written and it may be let in all the same.
+
+        None for an account that says it never signed in: that must stay true,
+        so without the record there is no session. The caller still checks that
+        the account is on.
+        """
+        stored = await self.get_user(str(user.id))
+        if stored is None or (stored.sign_ins_recorded and stored.last_sign_in_at is None):
+            logger.error("The first sign-in to account %s was refused: it could not be recorded (%s)", user.id, type(cause).__name__)
+            return None
+        logger.warning("The time of a sign-in to account %s was not noted (%s)", user.id, type(cause).__name__)
+        return stored
+
+    async def administrator_has_existed(self) -> bool:
+        """Whether the first set-up is closed for good."""
+        return await self._repo.administrator_has_existed()
+
+    async def first_administrator(self) -> User | None:
+        """The oldest administrator who is not deleted, rather one who is on."""
+        return await self._repo.first_administrator()
 
     async def get_user_by_oauth(self, provider: str, oauth_id: str) -> User | None:
         """Get user by OAuth provider and ID."""

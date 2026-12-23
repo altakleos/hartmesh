@@ -1432,6 +1432,7 @@ async def test_start_run_rejects_suspended_internal_owner(_stub_app_config, tmp_
     from unittest.mock import AsyncMock, patch
 
     import app.gateway.deps as deps_module
+    from app.gateway.auth.account_acts import OPERATOR
     from app.gateway.auth.models import User
     from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
     from app.gateway.internal_auth import INTERNAL_OWNER_USER_ID_HEADER_NAME, get_internal_user
@@ -1445,7 +1446,7 @@ async def test_start_run_rejects_suspended_internal_owner(_stub_app_config, tmp_
     await init_engine("sqlite", url=f"sqlite+aiosqlite:///{tmp_path}/users.db", sqlite_dir=str(tmp_path))
     repo = SQLiteUserRepository(get_session_factory())
     owner = await repo.create_user(User(email="sched-owner@example.com", system_role="user"))
-    assert await repo.disable_identity(LOCAL_ACCOUNT_ISSUER, str(owner.id))
+    assert await repo.disable_identity(LOCAL_ACCOUNT_ISSUER, str(owner.id), actor=OPERATOR)
 
     saved_repo, saved_provider = deps_module._cached_repo, deps_module._cached_local_provider
     deps_module._cached_repo = repo
@@ -1472,7 +1473,7 @@ async def test_start_run_rejects_suspended_internal_owner(_stub_app_config, tmp_
         # semantics of the lifecycle: suspension is not destructive). The
         # agent worker is scheduled as a task, so admission is proven by the
         # created run record rather than a synchronous await.
-        assert await repo.enable_identity(LOCAL_ACCOUNT_ISSUER, str(owner.id), account_id=str(owner.id))
+        assert await repo.enable_identity(LOCAL_ACCOUNT_ISSUER, str(owner.id), actor=OPERATOR, account_id=str(owner.id))
         with patch("app.gateway.services.resolve_agent_factory", return_value=object()), patch("app.gateway.services.run_agent", new_callable=AsyncMock):
             record = await start_run(RunCreateRequest(input={"messages": [{"role": "user", "content": "scheduled tick"}]}), "suspended-owner-thread", _request())
         assert record.run_id

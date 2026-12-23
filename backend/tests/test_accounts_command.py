@@ -23,6 +23,7 @@ import pytest
 
 os.environ.setdefault("AUTH_JWT_SECRET", "test-secret-key-accounts-command-min-32")
 
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.accounts import AccountsCommand, CommandError, released_email_for
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
@@ -223,7 +224,7 @@ def test_a_disabled_account_is_refused_by_the_browser_websocket_and_the_langgrap
     account = asyncio.run(_seed(users, tokens, schedules, _provider_account(), pats=0, tasks=0))
     live_cookie = create_access_token(str(account.id), token_version=account.token_version)
     assert asyncio.run(_authenticate_ws(SimpleNamespace(cookies={"access_token": live_cookie}, state=SimpleNamespace()))).email == "pat@example.com"
-    asyncio.run(users.disable_identity(ISSUER, "sub-pat"))
+    asyncio.run(users.disable_identity(ISSUER, "sub-pat", actor=OPERATOR))
     current = asyncio.run(users.get_user_by_id(str(account.id)))
     cookie = create_access_token(str(account.id), token_version=current.token_version)
     assert asyncio.run(_authenticate_ws(SimpleNamespace(cookies={"access_token": cookie}, state=SimpleNamespace()))) is None
@@ -257,6 +258,7 @@ async def test_release_email_frees_the_address_and_keeps_everything_else(stores)
     """The remedy for an address held by an account nobody can use any more."""
     users, tokens, schedules = stores
     account = await _seed(users, tokens, schedules, _provider_account(role="admin"))
+    await users.create_user(_provider_account("owner@example.com", "sub-owner", role="admin"))
     command = AccountsCommand(users, tokens=tokens, schedules=schedules)
     await command.run("disable", issuer=ISSUER, subject="sub-pat")
 

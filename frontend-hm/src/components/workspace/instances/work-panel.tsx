@@ -1896,10 +1896,12 @@ function WorkDetail({
             <p className="whitespace-pre-wrap">{record.objective}</p>
           </div>
         )}
-        <div>
-          <h3 className="font-medium">{pages.doneWhen}</h3>
-          <p className="whitespace-pre-wrap">{record.success_criteria}</p>
-        </div>
+        {record.success_criteria && (
+          <div>
+            <h3 className="font-medium">{pages.doneWhen}</h3>
+            <p className="whitespace-pre-wrap">{record.success_criteria}</p>
+          </div>
+        )}
         {record.sources.length > 0 && (
           <div className="space-y-2">
             <h3 className="font-medium">{pages.filesToUse}</h3>

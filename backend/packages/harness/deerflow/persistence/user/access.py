@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, String, select
+from sqlalchemy import JSON, DateTime, Index, String, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -136,3 +136,39 @@ class IdentityHoldRow(Base):
     # under each provider configured at its issuer.
     user_id: Mapped[str] = mapped_column(String(64), nullable=False)
     held_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class AccountActRow(Base):
+    """One thing done to an account, written by ``app.gateway.auth.account_acts.record`` with the change itself.
+
+    Ids and numbers only, never a name, an address or a credential, so it can
+    outlive the account. ``account_id`` is NULL when an identity was turned off
+    before it had an account; ``actor_id`` names an administrator.
+    """
+
+    __tablename__ = "account_acts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    act: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    account_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    issuer: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    detail: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+
+    __table_args__ = (Index("ix_account_acts_account_at", "account_id", "at"),)
+
+
+#: Set when an account is first stored as an administrator, and never removed.
+ADMINISTRATOR_EXISTED = "administrator_existed"
+
+
+class InstallationFactRow(Base):
+    """Something that is true of this installation for good, and since when it is known."""
+
+    __tablename__ = "installation_facts"
+
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

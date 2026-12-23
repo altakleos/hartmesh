@@ -135,8 +135,8 @@ this deployment has (``role_read_by``). A re-run with nothing to lower
 changes nothing (``changed`` is false) and signs nobody out, and work the
 person starts afterwards is not above the limit, so a deployer may re-apply
 its record every pass, with or without the flag. With
-local passwords on it refuses to limit the last administrator, because a
-deployment with none offers first-boot setup to whoever reaches it first.
+local passwords on it refuses to limit the last administrator, because
+nobody could administer the installation then.
 Durable native batches recheck their saved role against the current account
 on their own: a demotion cancels those items even without the flag.
 
@@ -191,6 +191,13 @@ a re-run. ``list`` shows every record still held (``holds``). ``disable`` also
 forgets the connect codes the person had not used, so none binds a chat
 account or turns a held binding back on.
 
+The last administrator: ``disable``, ``limit-role`` and ``release-seat``
+refuse what would leave nobody who is on, past their set-up and able to sign
+in here with the administrator role: ``error`` is ``last_administrator``,
+nothing changes and the exit status is 1. ``--allow-no-administrator`` does it
+all the same. One lock for the installation decides, so two commands at the
+same moment cannot take one administrator each.
+
 Many people in one call: ``disable``, ``enable``, ``limit-role`` and
 ``lift-role-limit`` take ``--subjects``, several subjects at one issuer, at
 most ``MAX_BATCH_SUBJECTS``. Each step is taken for every identity before
@@ -221,6 +228,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+from app.gateway.auth import account_acts, account_rules
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import ReleasedAccount, SQLiteUserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
@@ -258,6 +266,9 @@ MAX_BATCH_SUBJECTS = 100
 
 #: The forms that take ``--end-running-work``; ``disable`` always ends the work.
 ENDS_WORK_ON_REQUEST = ("end-sessions", "limit-role")
+
+#: The commands that could leave nobody to administer the installation, and so stop at the last one.
+TAKES_ADMINISTRATORS = ("disable", "limit-role", "release-seat")
 
 # Where a released address goes. ``.example`` is reserved by RFC 2606: it can
 # never be registered, so no person can ever hold an address there and nothing
@@ -307,7 +318,18 @@ EXIT_UNCONFIRMED_RUNS = 2
 
 
 class CommandError(Exception):
-    """A refusal the document reports; the exit status is 1."""
+    """A refusal the document reports; the exit status is 1. ``note`` explains an ``error`` that is a fixed word."""
+
+    note: str | None = None
+
+
+class LastAdministratorStays(CommandError):
+    """The command would leave nobody who can administer the installation."""
+
+    note = "nothing changed: this would leave the installation without an administrator who is on and can sign in here; make someone else an administrator first, or pass --allow-no-administrator to do it all the same"
+
+    def __init__(self) -> None:
+        super().__init__(account_rules.LastAdministrator.code)
 
 
 #: What a surface entry says was done to it.
@@ -608,7 +630,13 @@ def _failed_entry(command: str, identity: tuple[str, str], exc: Exception) -> di
         "verdict": "refused" if refused else "failed",
         "error": str(exc) if refused else f"{type(exc).__name__}: {exc}",
         "returncode": 1,
+        **_note_of(exc),
     }
+
+
+def _note_of(exc: Exception) -> dict[str, str]:
+    note = getattr(exc, "note", None)
+    return {"note": note} if note else {}
 
 
 def _batch_document(command: str, issuer: str, entries: list[dict[str, Any]], clock: SurfaceClock) -> dict[str, Any]:
@@ -666,7 +694,6 @@ class AccountsCommand:
         runs: Any | None = None,
         wait_seconds: float = DEFAULT_RUN_WAIT_SECONDS,
         role_readers: tuple[str, ...] = (),
-        setup_opens_without_admin: bool = False,
         sweeps: Any | None = None,
         live_window_seconds: float | None = None,
         batches: Any | None = None,
@@ -687,7 +714,7 @@ class AccountsCommand:
         self._live_window = LIVE_WINDOW_SECONDS if live_window_seconds is None else live_window_seconds
         self._wait_seconds = wait_seconds
         self._role_readers = role_readers
-        self._setup_opens_without_admin = setup_opens_without_admin
+        self._allow_no_administrator = False
 
     async def run(
         self,
@@ -701,7 +728,9 @@ class AccountsCommand:
         restore_held: bool = False,
         subjects: list[str] | None = None,
         account_id: str | None = None,
+        allow_no_administrator: bool = False,
     ) -> dict[str, Any]:
+        self._allow_no_administrator = allow_no_administrator
         # One bound for the whole command: the run wait, the second look for
         # late runs and the connection wait all end by it, so a caller can
         # size its runner's timeout from --wait-seconds alone.
@@ -953,7 +982,10 @@ class AccountsCommand:
         return deadline - min(SECOND_LOOK_RESERVE_SECONDS, max(0.0, self._wait_seconds) / 4)
 
     async def _disable_refuse(self, state: _Disabling) -> None:
-        change = await self._users.disable_identity(*state.identity)
+        try:
+            change = await self._users.disable_identity(*state.identity, actor=account_acts.OPERATOR, allow_no_administrator=self._allow_no_administrator)
+        except account_rules.LastAdministrator:
+            raise LastAdministratorStays() from None
         state.recorded = change.changed
         state.sessions_ended = change.sessions_ended
         state.synths = {"ownerless": change.ownerless, "operations_abandoned": change.operations_abandoned}
@@ -1376,7 +1408,7 @@ class AccountsCommand:
         issuer, subject = identity
         record = await self._users.list_holds(issuer, subject)
         try:
-            withdrawn = await self._users.enable_identity(issuer, subject, account_id=str(account.id) if account is not None else None, discard_holds=not restore_held)
+            withdrawn = await self._users.enable_identity(issuer, subject, actor=account_acts.OPERATOR, account_id=str(account.id) if account is not None else None, discard_holds=not restore_held)
         except ReleasedAccount as exc:
             return {"command": "enable", "error": "released", "id": exc.account_id, "returncode": 1}
         if self._sweeps is not None:
@@ -1506,19 +1538,12 @@ class AccountsCommand:
         async with self._users._sf() as session, session.begin():
             if session.get_bind().dialect.name == "postgresql":
                 await SpaceFiles._serialize_allocation(session)
-            await self._users.serialize_seats(session)
+            await self._users.serialize_accounts(session)
             await serialize_role_assignment(session)
-            # The account comes before its person's key: turning the same identity
-            # off or on holds the identity while it waits for that key.
             await self._users._hold_identity(session, *identity)
-            current = await session.get(UserRow, account_id, with_for_update=True)
-            if current is None:
-                raise CommandError("release-seat requires an existing account")
-            if not any(row.id == account_id for row in await self._users._covered_rows(session, *identity)):
-                raise CommandError("The selected account no longer belongs to this identity")
             disabled = await session.get(DisabledIdentityRow, identity, with_for_update=True)
-            if disabled is None:
-                return {"command": "release-seat", "error": "not_disabled", "id": account_id, "returncode": 1}
+            # The person's key and the Spaces come before the account's row, as
+            # whoever changes a synth or assigns a Space takes them.
             await ownership.hold_people(session, [account_id])
             leaving = AgentInstanceRow.status != "deleted", or_(AgentInstanceRow.sharing == PRIVATE, AgentInstanceRow.status == "provisioning")
             homes = set(await session.scalars(select(AgentInstanceRow.home_id).where(AgentInstanceRow.owner_id == account_id, AgentInstanceRow.home_id.is_not(None), *leaving)))
@@ -1527,6 +1552,18 @@ class AccountsCommand:
             parents = {}
             for identifier in sorted({link.space_id for link in (company, user) if link is not None} | homes):
                 parents[identifier] = (await session.execute(select(SpaceRow).where(SpaceRow.id == identifier).with_for_update())).scalar_one_or_none()
+            current = await session.get(UserRow, account_id, with_for_update=True)
+            if current is None:
+                raise CommandError("release-seat requires an existing account")
+            if not any(row.id == account_id for row in await self._users._covered_rows(session, *identity)):
+                raise CommandError("The selected account no longer belongs to this identity")
+            if disabled is None:
+                return {"command": "release-seat", "error": "not_disabled", "id": account_id, "returncode": 1}
+            if current.released_at is None and not self._allow_no_administrator:
+                try:
+                    await account_rules.refuse_last_release(session, current)
+                except account_rules.LastAdministrator:
+                    raise LastAdministratorStays() from None
             synths = await ownership.lock_synths_of(session, account_id)
             owned = [row for row in synths if row.owner_id == account_id]
             # A private synth leaves with its owner, and nobody else finishes creating
@@ -1554,6 +1591,7 @@ class AccountsCommand:
                 if current.email_released_from is None:
                     current.email_released_from = current.email
                 current.email = released_email_for(account_id)
+                account_acts.record(session, account_acts.DELETED, actor=account_acts.OPERATOR, account_id=account_id, identity=identity, at=now)
                 if space is not None:
                     space.status = "deleted"
                     SpaceRecovery._advance(session, space, PrincipalRef("human", account_id), "delete", {"retained_backups": False, "retained_binding": True, "by": "host", "cause": "seat-released"})
@@ -1718,15 +1756,10 @@ class AccountsCommand:
         """Record the limit and lower the stored role in one transaction, ending the sessions there, and say what that did."""
         issuer, subject = state.identity
         clock = state.clock
-        if self._setup_opens_without_admin:
-            # In local mode, a deployment with no administrator offers
-            # first-boot setup to whoever reaches it first. Limiting the last
-            # administrator would open that door to the internet.
-            covered = await self._users.list_users_by_identity(issuer, subject)
-            held_here = sum(account.system_role == "admin" for account in covered)
-            if held_here and await self._users.count_admin_users() <= held_here:
-                raise CommandError("this would leave the deployment with no administrator, and with local passwords on that reopens first-boot setup to whoever reaches it first; make someone else an administrator first")
-        recorded, lowered, ended = await self._users.limit_role(issuer, subject, role)
+        try:
+            recorded, lowered, ended = await self._users.limit_role(issuer, subject, role, allow_no_administrator=self._allow_no_administrator)
+        except account_rules.LastAdministrator:
+            raise LastAdministratorStays() from None
         committed = clock.now_ms()
         # Read after the write: a first sign-in racing the command may have
         # created an account in between, and it is covered like any other.
@@ -2009,10 +2042,8 @@ class AccountsCommand:
 
 
 def deployment_options(config: Any) -> dict[str, Any]:
-    """What the command reads from the deployment it runs in: what reads a run's role, and whether first-boot setup opens without an administrator."""
-    from app.gateway.auth.mode import sign_on_only
-
-    return {"role_readers": run_role_readers(config), "setup_opens_without_admin": not sign_on_only()}
+    """What the command reads from the deployment it runs in: what reads a run's role."""
+    return {"role_readers": run_role_readers(config)}
 
 
 async def _run(
@@ -2027,6 +2058,7 @@ async def _run(
     restore_held: bool = False,
     subjects: list[str] | None = None,
     account_id: str | None = None,
+    allow_no_administrator: bool = False,
 ) -> dict[str, Any]:
     from app.connections.service import build_service
     from deerflow.config import get_app_config
@@ -2059,7 +2091,18 @@ async def _run(
             wait_seconds=wait_seconds,
             **deployment_options(config),
         )
-        return await command_runner.run(command, issuer=issuer, subject=subject, email=email, end_running_work=end_running_work, role=role, restore_held=restore_held, subjects=subjects, account_id=account_id)
+        return await command_runner.run(
+            command,
+            issuer=issuer,
+            subject=subject,
+            email=email,
+            end_running_work=end_running_work,
+            role=role,
+            restore_held=restore_held,
+            subjects=subjects,
+            account_id=account_id,
+            allow_no_administrator=allow_no_administrator,
+        )
     finally:
         await close_engine()
 
@@ -2125,6 +2168,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="enable only: turn back on exactly the schedules and channel bindings the matching disable held, each schedule at its next occurrence from now (a plain enable leaves them off and discards the record)",
     )
+    parser.add_argument(
+        "--allow-no-administrator",
+        action="store_true",
+        help=f"{', '.join(TAKES_ADMINISTRATORS)} only: do it even if nobody who can administer this installation is left (without it the answer is last_administrator and nothing changes)",
+    )
     parser.add_argument("--role", default=None, help=f"limit-role only: the highest role the identity may hold, one of {', '.join(LIMIT_ROLES)} (default {LIMIT_ROLES[0]})")
     parser.add_argument(
         "--wait-seconds",
@@ -2158,6 +2206,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.restore_held and args.command != "enable":
         print(json.dumps({"command": args.command, "error": "--restore-held belongs to enable"}, sort_keys=True), flush=True)
         return 1
+    if args.allow_no_administrator and args.command not in TAKES_ADMINISTRATORS:
+        print(json.dumps({"command": args.command, "error": f"--allow-no-administrator belongs to {', '.join(TAKES_ADMINISTRATORS[:-1])} and {TAKES_ADMINISTRATORS[-1]}"}, sort_keys=True), flush=True)
+        return 1
     if args.role is not None and args.command != "limit-role":
         print(json.dumps({"command": args.command, "error": "--role belongs to limit-role"}, sort_keys=True), flush=True)
         return 1
@@ -2177,10 +2228,11 @@ def main(argv: list[str] | None = None) -> int:
                 restore_held=args.restore_held,
                 subjects=args.subjects,
                 account_id=args.account_id,
+                allow_no_administrator=args.allow_no_administrator,
             )
         )
     except CommandError as exc:
-        print(json.dumps({"command": args.command, "error": str(exc)}, sort_keys=True), flush=True)
+        print(json.dumps({"command": args.command, "error": str(exc), **_note_of(exc)}, sort_keys=True), flush=True)
         return 1
     except Exception as exc:  # noqa: BLE001 - the document is the answer, whatever failed
         print(json.dumps({"command": args.command, "error": f"{type(exc).__name__}: {exc}"}, sort_keys=True), flush=True)

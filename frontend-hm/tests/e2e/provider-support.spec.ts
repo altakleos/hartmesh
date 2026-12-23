@@ -160,7 +160,6 @@ for (const surface of [
     path: "/workspace/chats/new?settings=connections",
     open: "Add by address",
   },
-  { name: "Integrations", path: "/workspace/chats/new?settings=integrations" },
   {
     name: "private Skills",
     path: "/workspace/chats/new?settings=skills",

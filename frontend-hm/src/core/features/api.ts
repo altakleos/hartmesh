@@ -8,8 +8,8 @@ export interface UiStarter {
 }
 
 export interface WorkspacePresentation {
-  /** `business` keeps the developer screens for administrators. */
-  profile: "business" | "developer";
+  /** Whether this person is shown the technical screens. */
+  technicalScreens: boolean;
   starters: UiStarter[];
 }
 
@@ -151,7 +151,7 @@ export interface FeaturesResponse {
   };
   ui?: {
     about_markdown?: unknown;
-    profile?: string;
+    technical_screens?: unknown;
     starters?: { id?: unknown; title?: unknown; prompt?: unknown }[];
   };
   branding?: {
@@ -500,11 +500,9 @@ export function selectBranding(
 const MAX_STARTERS = 6;
 
 /**
- * What this deployment says the workspace should show.
- *
- * A Gateway that does not report `ui` is one from before this existed, so the
- * fallback is the profile that offers every screen — an upgrade must not take
- * screens away from the people who had them.
+ * What this deployment says the workspace should show. The operator's switch
+ * and the person's role are settled on the server; only its yes shows the
+ * technical screens.
  */
 export async function fetchWorkspacePresentation(): Promise<WorkspacePresentation> {
   return selectWorkspacePresentation(await fetchFeatures());
@@ -521,7 +519,7 @@ export function selectWorkspacePresentation(
   const ui = features.ui;
   const starters = Array.isArray(ui?.starters) ? ui.starters : [];
   return {
-    profile: ui?.profile === "business" ? "business" : "developer",
+    technicalScreens: ui?.technical_screens === true,
     starters: starters
       .filter(
         (starter): starter is UiStarter =>

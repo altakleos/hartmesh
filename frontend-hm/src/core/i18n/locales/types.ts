@@ -1103,7 +1103,6 @@ export interface Translations {
 
   // Welcome
   welcome: {
-    description: string;
     createYourOwnSkill: string;
     createYourOwnSkillDescription: string;
   };
@@ -1918,6 +1917,8 @@ export interface Translations {
     connectionUnreachable: string;
     connectionRestored: string;
     modelLoadFailed: string;
+    /** For those who see token counts. */
+    modelLoadFailedWithCounts: string;
     modelLoadRetry: string;
     modelLoadRetrying: string;
   };
@@ -2343,36 +2344,12 @@ export interface Translations {
 
   // Token Usage
   tokenUsage: {
-    title: string;
     label: string;
     input: string;
     output: string;
     total: string;
-    view: string;
-    unavailable: string;
     unavailableShort: string;
     collecting: string;
-    note: string;
-    presets: {
-      off: string;
-      summary: string;
-      perTurn: string;
-      debug: string;
-    };
-    presetDescriptions: {
-      off: string;
-      summary: string;
-      perTurn: string;
-      debug: string;
-    };
-    finalAnswer: string;
-    stepTotal: string;
-    sharedAttribution: string;
-    subagent: (description: string) => string;
-    startTodo: (content: string) => string;
-    completeTodo: (content: string) => string;
-    updateTodo: (content: string) => string;
-    removeTodo: (content: string) => string;
   };
 
   contextUsage: {
@@ -2401,7 +2378,6 @@ export interface Translations {
       account: string;
       appearance: string;
       channels: string;
-      integrations: string;
       memory: string;
       tools: string;
       subagents: string;
@@ -2438,6 +2414,8 @@ export interface Translations {
       versionAndSupport: string;
       advanced: string;
       seats: (used: number, allowed: number) => string;
+      notSwitchedOn: (provider: string | null) => string;
+      notAvailable: string;
     };
     customAgents: { body: string; open: string };
     memory: {
@@ -2530,9 +2508,11 @@ export interface Translations {
       dark: string;
       languageTitle: string;
       browserHint: string;
+      tokenCounts: string;
     };
     about: {
       askAdministrator: string;
+      technicalScreens: string;
       providedBy: (provider: string) => string;
       support: string;
       opensSupport: (provider: string) => string;
@@ -2801,6 +2781,7 @@ export interface Translations {
     failed: [string, string];
     accessOff: [string, string];
     noAccess: [string, string];
+    wrongAccount: [string, string];
     noSeats: [string, string];
     emailUnusable: [string, string];
     emailTaken: [string, string];

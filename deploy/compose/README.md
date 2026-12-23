@@ -253,7 +253,10 @@ identity-provider account is never linked onto a local one. Clearing them is
 the deployer's job, with the Gateway stopped:
 `DELETE FROM users WHERE password_hash IS NOT NULL AND oauth_provider IS NULL;`
 (their conversations stay in the database under the old account id and are
-not reachable by the new one). A tenant deployed in this mode starts with no
+not reachable by the new one). The first set-up does not open again after
+that, also not when local passwords are turned back on: the deployment
+remembers that it had an administrator. Make sure first that somebody signs in
+through the provider as an administrator. A tenant deployed in this mode starts with no
 local accounts and needs none.
 
 **An account never crosses issuers.** Each provider-created account records
@@ -380,13 +383,20 @@ HARTMESH_SIGN_ON_ROLES=admin=admin,member=user
   It may be a list of strings, a single string, or an object whose keys are
   the values (`{"admin": {…}, "member": {…}}`). A claim that is missing,
   empty or of another type refuses; nothing falls back to an email-domain
-  filter. The person sees "You have no access to this workspace. Ask your
-  administrator." (`sso_no_access`), which does not name the claim; the
-  Gateway's journal carries the issuer and subject, never a token.
+  filter. The person sees "This account has no access to {product}. Press the
+  button again and choose your work account. If you did, ask an administrator
+  at your company." (`sso_wrong_account`), which does not name the claim; the
+  next press of the sign-in button asks the provider to let them choose an
+  account (`prompt=select_account`). A first sign-in with an address from a
+  domain that `allowed_email_domains` does not allow is answered the same way.
+  The Gateway's journal carries the issuer and subject, never a token.
 - **Role.** With `HARTMESH_SIGN_ON_ROLES` set, each admitting value carries
   `admin` or `user`, and the role is re-read and written to the account at
   every sign-in, in both directions; `admin` wins when a token carries
-  several. Every request reads the account's role afresh, so once the
+  several. One exception: the last administrator who can sign in keeps the
+  role when the claim no longer says `admin`, until somebody else has it and
+  they sign in again. To take it all the same, run `limit-role --role user
+  --allow-no-administrator` for them (below). Every request reads the account's role afresh, so once the
   demotion is written no open session of that account is an administrator
   any more, in any browser. The mapping covers every admitting value exactly
   (a value without a role, or a role for a value that does not admit,
@@ -573,11 +583,25 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   it until a sign-in reads the role again -- the next sign-in where roles
   follow the claim, and where they come from `admin_emails` instead, only a
   sign-in that changes the account's address. Personal access tokens never
-  reach an administrator route, whether or not a limit holds. With local
-  passwords on it refuses to limit the **last administrator**: a deployment
-  with none offers first-boot setup to whoever reaches it first. Restoring a
+  reach an administrator route, whether or not a limit holds. Restoring a
   database backup taken before a limit was set drops that limit with it;
   re-apply your record afterwards, as after any restore.
+- **The last administrator stays.** `disable`, `limit-role` and
+  `release-seat` refuse to leave the installation without an administrator
+  who is turned on, past their set-up and able to sign in the way this
+  deployment is configured: `"error": "last_administrator"`, a `note`, exit
+  **1**, nothing changed. With `--subjects` only the entry that would take the
+  last one is refused. Make someone else an administrator first, or pass
+  `--allow-no-administrator` to do it all the same. Two commands at the same
+  moment cannot take one administrator each. A sign-in whose claim no longer
+  says `admin` does not take the role from the last administrator either: it
+  is logged as a warning, and the first sign-in after somebody else has the
+  role lowers it. While none of them is past their set-up, the last one who
+  still has to finish it stays too. A Gateway of an earlier release that runs
+  beside a new one on PostgreSQL knows nothing of this: it can turn off or
+  lower the last administrator. Stop it first; if it happened, `enable` or
+  `lift-role-limit` brings one back, and where roles follow the claim, a
+  sign-in whose claim says `admin`.
 - The `disable` and role-limit documents say **when each surface
   stopped**: `started_at` (UTC), `elapsed_ms` for the whole command, and
   under `surfaces` one entry per surface with its `action`, its `count`,
@@ -732,8 +756,12 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   refusal reached under `identity_also_covers`.
 - `list` shows every account -- issuer, subject, email, role, whether it is
   off and since when, whether its address was released and which one it held,
-  and its last sign-in (`users.last_sign_in_at`, stamped
-  at every provider sign-in), and its `role_limit` -- plus every identity
+  and its last sign-in (`users.last_sign_in_at`, stamped before a session is
+  given; `null` on an account from before the upgrade that began recording
+  them means unknown. When the database can't be written, a person who has
+  signed in before gets in after about a second all the same, and the Gateway
+  log says `The time of a sign-in ... was not noted`; somebody's first sign-in
+  is refused then and can be tried again), and its `role_limit` -- plus every identity
   turned off before it had an account (`disabled_without_account`) and
   every role limit held for one (`role_limits_without_account`), for the
   deployer to compare with the provider's list.
@@ -825,8 +853,12 @@ unmodified bundle serves a sign-on-only `.env` and a local-password one.
 The first administrator is created on the first-admin page (or
 `/api/v1/auth/initialize`) while there is none, whichever the key says --
 anyone who reaches the tenant first can take that page, so create the first
-administrator before the tenant is published. `reset_admin` works as before,
-and its reset account is confined like an added one (below) until its person
+administrator before the tenant is published. Once an administrator has
+existed the page is closed for good, also when that account is turned off,
+limited or deleted. No command makes somebody an administrator yet: without
+one left, `enable` or `lift-role-limit` can bring one back, a deleted one
+can't be brought back, so keep a second. `reset_admin` without `--email` takes the oldest
+administrator who is not deleted, one whose account is on first, and its reset account is confined like an added one (below) until its person
 completes setup. `/health` names the state (`"auth_mode":
 "local"`, `"registration": "open"` or `"closed"`), and so does the start line
 (`auth mode: local (local passwords on; registration closed)`).

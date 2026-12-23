@@ -210,12 +210,17 @@ class AgentFiles:
         source_path: str | None = None,
         tree: bool = False,
         guard=None,
+        read_later=(),
     ) -> AgentFileResult:
         """One attributed change inside one place of the Home. Paths are relative to the Home.
 
         ``admission`` is the rule of that place, for every transaction of the change.
         ``guard`` is a condition only a change not yet recorded has to meet.
+        ``read_later`` names the other Spaces ``admission`` looks at: they are locked with the Home.
         """
+        if read_later and (action != "put" or expected_sha256 is not None):
+            raise ValueError("Only a new file comes from another Space")
+        early = {"read_later": tuple(read_later)} if read_later else {}
         if instance.status != "active":
             async with self.agents._sf() as session:
                 raise await paused(session, instance)
@@ -268,7 +273,7 @@ class AgentFiles:
 
         try:
             await upgrade_move.require_moved(files, instance)
-            async with files.registry.admitted(actor=instance.principal, requests={instance.home_id: (Permission.READ, None)}, operation_id=(instance.home_id, operation_id)) as (session, admitted):
+            async with files.registry.admitted(actor=instance.principal, requests={instance.home_id: (Permission.READ, None)}, operation_id=(instance.home_id, operation_id), **early) as (session, admitted):
                 if admission is not None:
                     await admission(session, admitted)
                 row = await session.get(SpaceFileOperationRow, (instance.home_id, operation_id))
@@ -297,7 +302,7 @@ class AgentFiles:
                     if where.kind == LIBRARY and library is not None and library.own_copy and "/" in where.relative:
                         # A save names its place in the library, which it makes when it is new.
                         folders += (path.rpartition("/")[0],)
-                    value = await files.put_unique(**options, content=payload, folders=folders, **({"file_import": numbered} if numbered is not None else {}))
+                    value = await files.put_unique(**options, content=payload, folders=folders, **early, **({"file_import": numbered} if numbered is not None else {}))
                 else:
                     value = await files.write(**options, content=payload, expected_sha256=expected_sha256, create=False, record=request.get("library"))
             elif action == "rename":

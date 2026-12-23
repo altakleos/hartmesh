@@ -86,7 +86,7 @@ class SpaceRegistry:
         return await lookup(session, list(space_ids))
 
     @asynccontextmanager
-    async def admitted(self, *, actor: PrincipalRef, requests: dict[str, tuple[Permission, int | None]], operation_id: tuple[str, str] | None = None, confirmation_pending: set[str] | None = None):
+    async def admitted(self, *, actor: PrincipalRef, requests: dict[str, tuple[Permission, int | None]], operation_id: tuple[str, str] | None = None, confirmation_pending: set[str] | None = None, read_later=()):
         """Serialize current authority across resources in deterministic order.
 
         Keep this transaction open through owned I/O and drain cancellation
@@ -105,20 +105,27 @@ class SpaceRegistry:
             async with session.begin():
                 if session.bind.dialect.name == "sqlite":
                     await session.execute(text("BEGIN IMMEDIATE"))
-                admitted = await self.admit_in_session(session, actor=actor, requests=requests, operation_id=operation_id, confirmation_pending=confirmation_pending)
+                admitted = await self.admit_in_session(session, actor=actor, requests=requests, operation_id=operation_id, confirmation_pending=confirmation_pending, read_later=read_later)
                 yield session, admitted
 
-    async def admit_in_session(self, session, *, actor, requests, operation_id=None, confirmation_pending=None):
+    async def admit_in_session(self, session, *, actor, requests, operation_id=None, confirmation_pending=None, read_later=()):
         """Borrow an active host transaction without starting or committing SQL.
 
         The owner supplies its writer transaction and drains its file effect
         before releasing it. This preserves the same resource/operation guards
         when a domain repository must publish file-before-row under its lock.
+
+        ``read_later`` names Spaces the caller judges itself further on. Nothing
+        is admitted for them here: they are only locked in their turn, because no
+        Space may be locked once a conversation, an account or a synth is.
         """
         if not session.in_transaction() or not session.is_active or not requests:
             raise ValueError("Borrowed resource admission requires an active transaction and explicit scope")
         admitted = {}
-        for space_id in sorted(requests):
+        for space_id in sorted({*requests, *read_later}):
+            if space_id not in requests:
+                await session.execute(select(SpaceRow.id).where(SpaceRow.id == space_id).with_for_update(read=True))
+                continue
             required, generation = requests[space_id]
             if not isinstance(required, Permission) or not required or int(required) & ~31:
                 raise ValueError("Resource admission requires valid permissions")

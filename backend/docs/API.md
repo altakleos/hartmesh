@@ -2295,7 +2295,7 @@ DeerFlow supports four HTTP identity sources. They share the same thread/run iso
 
 DeerFlow enforces authentication for all non-public HTTP routes. Public routes are limited to health/docs metadata and these public auth endpoints:
 
-- `POST /api/v1/auth/initialize` creates the first admin account when no admin exists.
+- `POST /api/v1/auth/initialize` creates the first admin account. Once an admin has existed it answers `409`, also when every admin is turned off, limited or deleted.
 - `POST /api/v1/auth/login/local` logs in with email/password and sets an HttpOnly `access_token` cookie.
 - `POST /api/v1/auth/register` creates a regular `user` account and sets the session cookie.
 - `POST /api/v1/auth/logout` clears the session cookie.

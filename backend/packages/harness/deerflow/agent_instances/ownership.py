@@ -58,8 +58,8 @@ class OwnersLost:
 async def hold_people(session, user_ids) -> None:
     """Take each person's key until the transaction ends: no sharing, creation or owner change of theirs commits meanwhile.
 
-    Taken before any row: their keys in the order of their ids, then Space, thread and
-    synth rows. SQLite has one writer at a time and needs nothing.
+    Taken before any row: their keys in the order of their ids, then Space, thread,
+    account and synth rows. SQLite has one writer at a time and needs nothing.
     """
     if session.get_bind().dialect.name == "postgresql":
         for user_id in sorted(user_id for user_id in set(user_ids) if InstanceDirectory.is_person_id(user_id)):

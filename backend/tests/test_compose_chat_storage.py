@@ -11,6 +11,7 @@ from test_compose_user_assignment import account_storage as account_storage
 from test_lead_prompt_script_guidance import render as render
 
 from app.gateway import chat_storage
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.models import User
 from app.gateway.storage_spaces import assign_user_space
 from deerflow.config.paths import Paths, get_paths, paths_scope
@@ -159,7 +160,7 @@ async def test_unsupported_credentials_still_check_current_account_validity(acco
     from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 
     app, account, _sf, _files, catalog, _company = await prepared_fixture(account_storage)
-    await account_storage[1].disable_identity(LOCAL_ACCOUNT_ISSUER, str(account.id))
+    await account_storage[1].disable_identity(LOCAL_ACCOUNT_ISSUER, str(account.id), actor=OPERATOR)
     monkeypatch.setattr(catalog, "verify", lambda *args, **kwargs: pytest.fail("A disabled identity reached physical qualification"))
     token = set_current_user(account)
     try:
@@ -632,7 +633,7 @@ async def test_http_account_disabled_during_qualification_is_identity_refusal(ac
         task = asyncio.create_task(client.post("/prepare"))
         try:
             assert await asyncio.to_thread(entered.wait, 5)
-            await account_storage[1].disable_identity(LOCAL_ACCOUNT_ISSUER, str(account.id))
+            await account_storage[1].disable_identity(LOCAL_ACCOUNT_ISSUER, str(account.id), actor=OPERATOR)
             release.set()
             response = await task
             assert response.status_code == 401, response.text

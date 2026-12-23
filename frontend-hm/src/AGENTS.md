@@ -60,8 +60,9 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
    browser, MCP tasks, subagent batches, workspace presentation and Agents API
    hooks select from its raw response and share two retries; mount/focus still
    refresh stale data. Keep their own unknown/error defaults: branding waits,
-   optional capabilities stay disabled, developer screens stay available, and
-   Agents API keeps its last-known fallback. Do not split the transport cache
+   optional capabilities stay disabled, technical screens stay hidden, and
+   Agents API keeps its last-known fallback. Token counts need the technical
+   screens too: the list of models is not read again. Do not split the transport cache
    by selected field or introduce a module-global feature cache.
    Provider support can use the authenticated response's `branding.provider`.
    Workspace text uses the product identity. The document title suffix uses the
@@ -129,10 +130,6 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
    fixed page size and an explicit load-more control; full results remain available
    only through JSONL export. The panel must not infer batch mode from prompt text
    or inject the complete result set into chat state.
-   Settings > Integrations uses a local generation only to suppress stale React
-   callbacks; server-issued Lark flow generations must be passed through every
-   config/auth completion and across switch-or-register to authorization chains
-   so backend cross-tab ordering remains authoritative.
    Settings > Subagents reads one catalog for built-in, config, and managed
    definitions. Only administrators see managed-definition mutation controls;
    Custom Agent settings consume the same query and preserve stale selected names
@@ -197,7 +194,7 @@ Chat history stores structured human input requests in `ToolMessage.artifact.hum
 Tool-calling AI messages can contain visible text, such as an error explanation. `core/messages/utils.ts` keeps these turns in an `assistant:processing` group, and `components/workspace/messages/message-group.tsx` must render the text as a step. Read `tool_calls` through `core/messages/tool-calls.ts`: saved lists and arguments can be JSON text, and a decoded call (`isDecodedToolCall`) is never evidence of its outcome.
 While the current turn is still loading, a content-only AI message after the latest visible human input also stays in that processing group until the turn settles: a provider may append tool-call chunks to the same message later, and classifying it as a final assistant bubble too early makes the text jump into the steps panel. `MessageGroup` therefore renders processing text even before the first tool call arrives.
 The same rule applies after an earlier tool call: a later content-only AI message remains visible after the current last tool-call step while streaming, because that message may itself gain another tool call before the turn settles.
-Because the same message is rendered by two different components over its lifetime, reasoning must sit above the answer text in both. `MessageListItem` paints the settled bubble's `<Reasoning>` disclosure above its content, so `MessageGroup` puts the trailing reasoning disclosure above the assistant text that follows it and `convertToSteps` emits a message's reasoning step before its content step — otherwise the two swap places the instant the turn settles (#4576). Assistant text emitted _before_ that reasoning keeps its earlier position; only the answer the reasoning produced moves below it.
+Because the same message is rendered by two different components over its lifetime, reasoning must sit above the answer text in both. Both draw `ReasoningDisclosure`: closed until the reader opens it, remembered per message by `OpenReasoningProvider`, so what was opened, its place and its focus survive the change. `MessageListItem` paints the settled bubble's disclosure above its content, so `MessageGroup` puts the trailing reasoning disclosure above the assistant text that follows it and `convertToSteps` emits a message's reasoning step before its content step — otherwise the two swap places the instant the turn settles (#4576). Assistant text emitted _before_ that reasoning keeps its earlier position; only the answer the reasoning produced moves below it.
 
 Only `model_length_termination.detector == "stream_truncated_tool_call"` settles interrupted tool streams early. Show the partial answer with a separate localized notice. Copy puts the notice before Markdown, including open fences.
 

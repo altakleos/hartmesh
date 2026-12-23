@@ -111,7 +111,8 @@ def active_accounts(provider: str, *, outside: str | None = None):
 
 
 def revoke_provider_connections(session: Session, provider: str, *, outside: str | None = None) -> int:
-    ids = list(session.scalars(active_accounts(provider, outside=outside).with_for_update()))
+    # By id, as everybody who takes more than one: two removals never wait for each other in a circle.
+    ids = list(session.scalars(active_accounts(provider, outside=outside).order_by(ChannelConnectionRow.id).with_for_update()))
     if ids:
         session.execute(update(ChannelConnectionRow).where(ChannelConnectionRow.id.in_(ids)).values(status="revoked"))
         session.execute(delete(ChannelCredentialRow).where(ChannelCredentialRow.connection_id.in_(ids)))

@@ -1,7 +1,10 @@
 """User repository interface for abstracting database operations."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
+from typing import Any
 
+from app.gateway.auth.account_acts import Actor
 from app.gateway.auth.models import User
 
 
@@ -42,11 +45,13 @@ class UserRepository(ABC):
     """
 
     @abstractmethod
-    async def create_user(self, user: User) -> User:
+    async def create_user(self, user: User, *, added_by: Actor | None = None, admit: Callable[[Any], Awaitable[object]] | None = None) -> User:
         """Create a new user.
 
         Args:
             user: User object to create
+            added_by: Who added the person, recorded with the account
+            admit: Asks in the creating transaction whether they still may
 
         Returns:
             Created User with ID assigned. ``email`` is the canonical
@@ -63,12 +68,12 @@ class UserRepository(ABC):
     async def create_first_admin(self, user: User) -> User | None:
         """Create *user* as the first admin, atomically.
 
-        Implementations must read the admin count and insert in one
-        serialized transaction: a count-then-create pair lets two concurrent
-        first-boot requests both find an empty system.
+        Implementations must read whether an admin has ever existed and insert
+        in one serialized transaction: a check-then-create pair lets two
+        concurrent first-boot requests both find an empty system.
 
         Returns:
-            The created User, or None if an admin already exists.
+            The created User, or None if an admin has ever existed.
 
         Raises:
             ValueError: If email already exists
@@ -170,6 +175,18 @@ class UserRepository(ABC):
 
     async def count_admin_users(self) -> int:
         """Return number of users with system_role == 'admin'."""
+        raise NotImplementedError
+
+    async def administrator_has_existed(self) -> bool:
+        """Whether any account was ever stored as an administrator, whatever became of it."""
+        raise NotImplementedError
+
+    async def first_administrator(self) -> User | None:
+        """Return the oldest administrator who is not deleted, one who is on before one who is off."""
+        raise NotImplementedError
+
+    async def record_local_sign_in(self, user_id: str, *, token_version: int) -> bool:
+        """Record a password sign-in; False if the account is gone or its session version moved on."""
         raise NotImplementedError
 
     @abstractmethod

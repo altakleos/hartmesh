@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 import pytest_asyncio
 
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.accounts import BATCH_CANCEL_REASON, AccountsCommand
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
@@ -118,10 +119,10 @@ async def test_current_owner_refusal_prevents_dispatch_even_without_cli_cancella
     if refusal_at == "recovery":
         await repo.claim_items(now=now - timedelta(seconds=61), lease_owner="previous-worker", lease_seconds=60, limit=1)
     if refusal_at != "during_assembly":
-        await users.disable_identity(ISSUER, "owner")
+        await users.disable_identity(ISSUER, "owner", actor=OPERATOR)
 
     async def assemble(*args, **kwargs):
-        await users.disable_identity(ISSUER, "owner")
+        await users.disable_identity(ISSUER, "owner", actor=OPERATOR)
         return []
 
     monkeypatch.setattr(batch_service, "run_assembly", assemble)

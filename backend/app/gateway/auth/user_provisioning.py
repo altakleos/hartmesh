@@ -23,8 +23,9 @@ from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
 from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 
-from app.gateway.auth.access import AccessRefused, admitted_values, refuse_turned_off, role_for
+from app.gateway.auth.access import WRONG_ACCOUNT_CODE, AccessRefused, admitted_values, refuse_turned_off, role_for
 from app.gateway.auth.local_provider import LocalAuthProvider
 from app.gateway.auth.mode import account_refusal
 from app.gateway.auth.models import User
@@ -157,7 +158,7 @@ async def get_or_provision_oidc_user(
         # The address follows the sign-in: the subject is who the person is,
         # the address is something the provider says about them, and a company
         # that corrects it there must not have to correct it here too.
-        held = existing.email
+        held, was = existing.email, existing.system_role
         follows = await _address_that_follows(provider_id, provider_config, identity, existing, local_provider)
         existing.last_sign_in_at = now
         existing.display_name = display_name
@@ -207,6 +208,10 @@ async def get_or_provision_oidc_user(
             # Back to the address the account holds, and the role that one earns.
             settle(None, regrade=True)
             await _record_live_sign_in(local_provider, existing, provider_config, identity)
+        if was == "admin" != existing.system_role:
+            # The write leaves the last administrator the role; say what it stored.
+            stored = await local_provider.get_user(str(existing.id))
+            existing.system_role = stored.system_role if stored is not None else existing.system_role
         return {"user": existing, "created": False}
 
     # 2. Verified email requirement
@@ -227,10 +232,7 @@ async def get_or_provision_oidc_user(
 
     # 3. Domain restriction
     if not domain_is_allowed(provider_config, email):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Your email domain is not allowed. Please use an approved email address.",
-        )
+        raise AccessRefused(code=WRONG_ACCOUNT_CODE, message="Your email domain is not allowed. Please use an approved email address.")
 
     # 4. Block if an account already owns this email. We never auto-link an
     # SSO identity onto a pre-existing account, since that would let an SSO
@@ -309,6 +311,9 @@ async def get_or_provision_oidc_user(
             status_code=status.HTTP_409_CONFLICT,
             detail=("An account with this email already exists. Contact your administrator to link it to your SSO account."),
         ) from None
+    except (SQLAlchemyError, OSError) as exc:
+        logger.error("The first sign-in of subject %s at issuer %s was refused: it could not be stored (%s)", identity.subject, provider_config.issuer, type(exc).__name__)
+        raise _not_now() from None
     # The role the account was created with, which a role limit may hold below what was read.
     if app is not None:
         from app.gateway.storage_spaces import assign_created_account
@@ -331,6 +336,29 @@ async def _record_live_sign_in(provider, user, config, identity, **values):
         return await provider.record_sign_in(user, **values)
     except ReleasedAccount:
         raise refuse_turned_off(config, identity) from None
+    except (SQLAlchemyError, OSError) as exc:
+        try:
+            stored = await provider.let_in_unrecorded(user, exc)
+            # The last administrator keeps the role, as when it can be stored.
+            withdrawn = stored is not None and stored.system_role == "admin" != user.system_role and not await provider.is_last_administrator(stored)
+        except (SQLAlchemyError, OSError):
+            stored = None
+        if stored is None:
+            raise _not_now() from None
+        await _require_current_account(stored, config, identity)
+        if withdrawn:
+            # The company takes the role away, and that could not be stored either.
+            logger.error("The sign-in to account %s was refused: its administrator role is withdrawn and that could not be stored", stored.id)
+            raise _not_now() from None
+        # The account as it is: nothing this sign-in says of role, name or address was stored.
+        for field in type(stored).model_fields:
+            setattr(user, field, getattr(stored, field))
+        return True
+
+
+def _not_now() -> HTTPException:
+    """The person reads that the sign-in failed and can try again."""
+    return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="The sign-in could not be recorded. Try again shortly.")
 
 
 async def _address_that_follows(

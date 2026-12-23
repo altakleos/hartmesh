@@ -295,6 +295,7 @@ async def import_into_home(*, request: Request, instance_id, thread_id, operatio
         content=io.BytesIO(captured.content),
         size=len(captured.content),
         admission=admit,
+        read_later=captured.source_spaces,
         file_import=origin,
     )
     return {"filename": result.path.rsplit("/", 1)[-1], "size": result.size, "sha256": result.sha256, "virtual_path": f"{areas.HOME_ROOT}/{result.path}"}

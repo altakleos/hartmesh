@@ -463,6 +463,7 @@ def test_internal_auth_owner_header_of_suspended_account_rejected(tmp_path):
     from starlette.requests import Request as StarletteRequest
     from starlette.responses import PlainTextResponse
 
+    from app.gateway.auth.account_acts import OPERATOR
     from app.gateway.auth.models import User
     from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
     from app.gateway.auth_middleware import AuthMiddleware
@@ -492,7 +493,7 @@ def test_internal_auth_owner_header_of_suspended_account_rejected(tmp_path):
         await init_engine("sqlite", url=f"sqlite+aiosqlite:///{tmp_path}/users.db", sqlite_dir=str(tmp_path))
         repo = SQLiteUserRepository(get_session_factory())
         owner = await repo.create_user(User(email="channel-owner@example.com", system_role="user"))
-        assert await repo.disable_identity(LOCAL_ACCOUNT_ISSUER, str(owner.id))
+        assert await repo.disable_identity(LOCAL_ACCOUNT_ISSUER, str(owner.id), actor=OPERATOR)
 
         import app.gateway.deps as deps_module
 
@@ -510,7 +511,7 @@ def test_internal_auth_owner_header_of_suspended_account_rejected(tmp_path):
             assert status_code == 200
 
             # Re-enabling restores the internal surface immediately.
-            await repo.enable_identity(LOCAL_ACCOUNT_ISSUER, str(owner.id))
+            await repo.enable_identity(LOCAL_ACCOUNT_ISSUER, str(owner.id), actor=OPERATOR)
             status_code, body = await _dispatch(str(owner.id))
             assert status_code == 200
         finally:

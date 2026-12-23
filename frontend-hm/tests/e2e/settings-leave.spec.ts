@@ -87,7 +87,10 @@ for (const [width, height] of threeSizes) {
   test.describe(`leaving Settings at ${width}px`, () => {
     test.beforeEach(async ({ page, isMobile }) => {
       test.skip(phone !== !!isMobile, "A phone size runs on the phones");
-      mockLangGraphAPI(page, { threads: [] });
+      mockLangGraphAPI(page, {
+        threads: [],
+        features: { technicalScreens: true },
+      });
       await page.setViewportSize({ width, height });
     });
 
@@ -246,7 +249,10 @@ test("Open custom agents opens in a new tab and leaves Settings open", async ({
   isMobile,
 }) => {
   test.skip(isMobile, "A pointer with a middle button and modifier keys");
-  mockLangGraphAPI(page, { threads: [] });
+  mockLangGraphAPI(page, {
+    threads: [],
+    features: { technicalScreens: true },
+  });
   await openFiles(page);
   await openSettingsFromMenu(page);
   await openSettingsSection(page, buttons[0].section);

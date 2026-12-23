@@ -87,6 +87,11 @@ opens your data download. Notifications reflects this browser’s
 permission. About shows a copyable version and includes provider support for
 administrators.
 
+While the [technical screens](deploy/compose/README.md#technical-screens) are on,
+About tells administrators so. They see token counts under answers and on
+subtasks, and can turn them off for themselves under Appearance, in this browser.
+The address of a Settings page that a person isn't offered says so.
+
 This distribution builds its authenticated workspace from `frontend-hm/`.
 The sibling `frontend/` is the pinned upstream reference. HartMesh's routes and
 selected UI features are listed in the [frontend scope guide](docs/FRONTEND_ISOLATION.md#product-scope);
@@ -2297,7 +2302,11 @@ target sizes as other workspace controls.
 Tool steps mark explicit execution failures. Scheduled-task steps show completed
 operations only after a valid response, rather than when the request is issued.
 
-In the chat UI, enable **Token Usage → Debug** to inspect generic/MCP tool calls.
+The model's reasoning stays closed above its answer until you open it. One you
+opened stays open until you close it or load the page again.
+
+HartMesh's web client has no debug display of tokens. In the upstream web client
+(`frontend/`), enable **Token Usage → Debug** to inspect generic/MCP tool calls.
 Each **Tool details** panel starts collapsed and shows the tool name, call ID,
 input, and received result or explicit error. Large previews are truncated;
 fields whose names exceed the remaining preview budget are omitted rather than renamed.
@@ -3741,7 +3750,9 @@ secret directories are restricted to `0700`, regular credential files to
 On Windows, waiting for another process's integration file lock retries for up
 to 15 minutes; other file-lock errors are reported immediately.
 
-After installation, users can click **Connect Lark** to open a browser
+HartMesh's web client (`frontend-hm/`) offers no page for this integration; the
+Gateway's `/api/integrations/lark` routes remain. In a client with the page:
+after installation, users can click **Connect Lark** to open a browser
 authorization link; no terminal authorization is required. The same UI can
 request additional permission domains such as Calendar, Docs, or Drive, or a
 specific OAuth scope reported by `lark-cli`. A cheap status refresh only

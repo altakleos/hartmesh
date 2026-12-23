@@ -25,6 +25,7 @@ import os
 import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -32,6 +33,7 @@ import pytest
 
 os.environ.setdefault("AUTH_JWT_SECRET", "test-secret-key-role-limit-min-32-chars")
 
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.accounts import EXIT_UNCONFIRMED_RUNS, AccountsCommand, CommandError
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
@@ -70,8 +72,12 @@ def _account(email: str = "pat@example.com", subject: str = "sub-pat", *, provid
     return User(email=email, password_hash=None, system_role=role, oauth_provider=provider, oauth_id=subject, oauth_issuer=issuer, last_sign_in_at=datetime.now(UTC))
 
 
-def _command(stores: SimpleNamespace, **kwargs) -> AccountsCommand:
-    return AccountsCommand(stores.users, tokens=stores.tokens, schedules=stores.schedules, runs=stores.runs, **kwargs)
+def _command(stores: SimpleNamespace, *, keep_last: bool = False, **kwargs) -> AccountsCommand:
+    """Most tests here limit the only account there is; ``keep_last`` is the command as an operator types it."""
+    command = AccountsCommand(stores.users, tokens=stores.tokens, schedules=stores.schedules, runs=stores.runs, **kwargs)
+    if not keep_last:
+        command.run = partial(command.run, allow_no_administrator=True)
+    return command
 
 
 def _column(stores: SimpleNamespace, user_id: str) -> str:
@@ -289,7 +295,7 @@ async def test_the_limit_ends_the_sessions_in_the_transaction_that_records_it(st
     before = account.token_version
 
     # The repository's write alone, as if the command died right after it.
-    await stores.users.limit_role(ISSUER, "sub-pat", "user")
+    await stores.users.limit_role(ISSUER, "sub-pat", "user", allow_no_administrator=True)
     assert (await stores.users.get_user_by_id(str(account.id))).token_version == before + 1
 
     again = await _command(stores).run("limit-role", issuer=ISSUER, subject="sub-pat", role="user")
@@ -430,25 +436,28 @@ async def test_a_limit_that_reaches_an_account_with_no_recorded_issuer_is_listed
 
 
 @pytest.mark.anyio
-async def test_a_limit_committed_between_a_first_sign_in_s_read_and_its_insert_still_holds(stores, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The creating transaction applies the limit again after its insert, so the read before it is not the last word."""
+async def test_a_limit_asked_for_between_a_first_sign_in_s_read_and_its_insert_still_holds(stores, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The limit waits for the account to exist, and then covers it."""
     command = _command(stores)
     original = SQLiteUserRepository._role_limit
-    fired: list[dict] = []
+    fired: list[asyncio.Task] = []
 
     async def _then_the_limit_lands(self, session, row):
         seen = await original(self, session, row)
         if not fired and row.id is None:  # the creating read, before the row exists
-            fired.append(await command.run("limit-role", issuer=ISSUER, subject="sub-new", role="user"))
+            fired.append(asyncio.create_task(command.run("limit-role", issuer=ISSUER, subject="sub-new", role="user")))
+            await asyncio.sleep(0.2)
+            assert not fired[0].done(), "one change of accounts at a time"
         return seen
 
     monkeypatch.setattr(SQLiteUserRepository, "_role_limit", _then_the_limit_lands)
     created = await stores.users.create_user(_account("new@example.com", "sub-new"))
     monkeypatch.setattr(SQLiteUserRepository, "_role_limit", original)
 
-    assert fired and fired[0]["accounts"] == [], "the limit committed before the account existed"
+    assert [account["id"] for account in (await fired[0])["accounts"]] == [str(created.id)]
     assert _column(stores, str(created.id)) == "user"
-    assert created.system_role == "user" and created.role_limit == "user", "and the account handed back says so"
+    held = await stores.users.get_user_by_id(str(created.id))
+    assert held.system_role == "user" and held.role_limit == "user"
 
 
 @pytest.mark.anyio
@@ -468,42 +477,38 @@ async def test_only_a_role_below_administrator_is_a_limit(stores) -> None:
 
 
 @pytest.mark.anyio
-async def test_in_local_mode_the_last_administrator_is_not_limited(stores) -> None:
-    """With local passwords on, no administrator reopens first-boot setup to whoever reaches it first."""
+async def test_the_last_administrator_is_not_limited(stores) -> None:
     only = await stores.users.create_user(_account())
-    local = _command(stores, setup_opens_without_admin=True)
-    with pytest.raises(CommandError, match="first-boot setup"):
-        await local.run("limit-role", issuer=ISSUER, subject="sub-pat", role="user")
+    command = _command(stores, keep_last=True)
+    with pytest.raises(CommandError, match="^last_administrator$"):
+        await command.run("limit-role", issuer=ISSUER, subject="sub-pat", role="user")
     assert (await stores.users.get_user_by_id(str(only.id))).system_role == "admin" and await stores.users.role_limit_for(ISSUER, "sub-pat") is None, "refused before anything changed"
 
     await stores.users.create_user(_account("owner@example.com", "sub-owner"))
-    assert (await local.run("limit-role", issuer=ISSUER, subject="sub-pat", role="user"))["verdict"] == "limited", "another administrator remains"
-    # Sign-on only has no first-boot setup to reopen; nothing to refuse there.
-    assert (await _command(stores).run("limit-role", issuer=ISSUER, subject="sub-owner", role="user"))["verdict"] == "limited"
+    assert (await command.run("limit-role", issuer=ISSUER, subject="sub-pat", role="user"))["verdict"] == "limited", "another administrator remains"
+    # An operator who means it says so.
+    assert (await command.run("limit-role", issuer=ISSUER, subject="sub-owner", role="user", allow_no_administrator=True))["verdict"] == "limited"
 
 
 @pytest.mark.anyio
-async def test_in_local_mode_a_person_who_is_every_administrator_through_two_accounts_is_not_limited(stores) -> None:
+async def test_a_person_who_is_every_administrator_through_two_accounts_is_not_limited(stores) -> None:
     """The count is of administrator accounts, not people: two accounts of one person can be all there are."""
     await stores.users.create_user(_account())
     await stores.users.create_user(_account("pat.chen@example.com", provider="sso-basic"))
-    with pytest.raises(CommandError, match="first-boot setup"):
-        await _command(stores, setup_opens_without_admin=True).run("limit-role", issuer=ISSUER, subject="sub-pat", role="user")
+    with pytest.raises(CommandError, match="^last_administrator$"):
+        await _command(stores, keep_last=True).run("limit-role", issuer=ISSUER, subject="sub-pat", role="user")
     assert await stores.users.count_admin_users() == 2
 
 
-def test_the_command_reads_local_mode_and_what_reads_a_run_s_role_from_the_deployment(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_command_reads_what_reads_a_run_s_role_from_the_deployment() -> None:
     """What ``_run`` builds the command with; the unit tests above pass these by hand."""
-    from app.gateway.auth import accounts, mode
+    from app.gateway.auth import accounts
     from deerflow.config.app_config import AppConfig
     from deerflow.config.authorization_config import AuthorizationConfig
     from deerflow.config.sandbox_config import SandboxConfig
 
     config = AppConfig(sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider"), authorization=AuthorizationConfig(enabled=True))
-    monkeypatch.setattr(mode, "sign_on_only", lambda: False)
-    assert accounts.deployment_options(config) == {"role_readers": ("authorization",), "setup_opens_without_admin": True}
-    monkeypatch.setattr(mode, "sign_on_only", lambda: True)
-    assert accounts.deployment_options(config)["setup_opens_without_admin"] is False
+    assert accounts.deployment_options(config) == {"role_readers": ("authorization",)}
 
 
 # ── Sign-in, with the claim on the other side of the limit ──────────────
@@ -630,8 +635,8 @@ async def test_the_refused_accounts_are_every_account_a_refusal_covers_derived_a
     await stores.users.create_user(_account("sam@example.com", "sub-sam", role="user"))
     assert await stores.users.list_refused_user_ids() == set()
 
-    await stores.users.disable_identity(ISSUER + "/", "sub-pat")
-    await stores.users.disable_identity(ISSUER, "sub-legacy")
+    await stores.users.disable_identity(ISSUER + "/", "sub-pat", actor=OPERATOR)
+    await stores.users.disable_identity(ISSUER, "sub-legacy", actor=OPERATOR)
 
     refused = await stores.users.list_refused_user_ids()
     assert refused == {str(under_sso.id), str(under_basic.id), str(legacy.id)}

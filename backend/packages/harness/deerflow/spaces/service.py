@@ -581,7 +581,7 @@ class SpaceFiles:
         if self.operation_confirmed is not None:
             await self.operation_confirmed(session, operation)
 
-    async def _mutate(self, *, actor, requests, destination_id, operation_id, request, call, controller_admission=None, prepare_import_path=None, host=False):
+    async def _mutate(self, *, actor, requests, destination_id, operation_id, request, call, controller_admission=None, prepare_import_path=None, host=False, read_later=()):
         self._operation_id(operation_id)
         generation = requests[destination_id][1]
         if generation is None:
@@ -596,7 +596,7 @@ class SpaceFiles:
         def admit():
             if host:
                 return self._host_admitted(requests, (destination_id, operation_id))
-            return self.registry.admitted(actor=actor, requests=requests, operation_id=(destination_id, operation_id))
+            return self.registry.admitted(actor=actor, requests=requests, operation_id=(destination_id, operation_id), **({"read_later": read_later} if read_later else {}))
 
         async def own(volumes):
             nonlocal descriptors, token
@@ -936,7 +936,7 @@ class SpaceFiles:
             controller_admission=controller_admission,
         )
 
-    async def put_unique(self, *, actor, space_id, expected_generation, operation_id, path, content: bytes, on_behalf_of: str, controller_admission=None, file_import: NumberedUpload | None = None, folders=()):
+    async def put_unique(self, *, actor, space_id, expected_generation, operation_id, path, content: bytes, on_behalf_of: str, controller_admission=None, file_import: NumberedUpload | None = None, folders=(), read_later=()):
         _path(path)
         if not isinstance(content, bytes) or len(content) > MAX_TRANSFER_BYTES:
             raise ValueError("File import must contain at most64MiB")
@@ -997,6 +997,7 @@ class SpaceFiles:
             call=lambda volumes: self._direct_io(volumes[space_id], "put", publish),
             controller_admission=controller_admission,
             prepare_import_path=prepare_import_path if file_import is not None else None,
+            read_later=read_later,
         )
 
     @classmethod

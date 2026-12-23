@@ -11,7 +11,6 @@ import {
   XIcon,
   BrainIcon,
   PaletteIcon,
-  PlugZapIcon,
   SparklesIcon,
   UsersRoundIcon,
   UserIcon,
@@ -34,7 +33,7 @@ import { useStartingApps } from "@/core/channels/hooks";
 import { fill } from "@/core/connections/presentation";
 import {
   useAgentInstances,
-  useDeveloperSurfacesVisible,
+  useBranding,
   useWorkspacePresentation,
 } from "@/core/features";
 import { selectPeoplePage } from "@/core/features/api";
@@ -69,22 +68,10 @@ import {
   type ConnectionsPage,
   type SettingsLocation,
 } from "./settings-dialog-store";
+import { SettingsPageLoading, SettingsPageUnread } from "./settings-page-state";
 import { useSettingsRowValues } from "./settings-row-values";
-import {
-  DEVELOPER_SETTINGS_SECTIONS,
-  resolveActiveSection,
-  visibleSettingsSections,
-  type SettingsSectionId,
-} from "./settings-sections";
+import { offeredSections, type SettingsSectionId } from "./settings-sections";
 import { useSettingsChannels } from "./use-settings-channels";
-
-function SettingsPageLoading() {
-  return (
-    <p role="status" className="text-muted-foreground py-8 text-center text-sm">
-      Loading…
-    </p>
-  );
-}
 
 const AccountSettingsPage = dynamic(
   () =>
@@ -104,13 +91,6 @@ const ChannelsSettingsPage = dynamic(
   () =>
     import("./channels-settings-page").then(
       (module) => module.ChannelsSettingsPage,
-    ),
-  { loading: SettingsPageLoading },
-);
-const IntegrationsSettingsPage = dynamic(
-  () =>
-    import("./integrations-settings-page").then(
-      (module) => module.IntegrationsSettingsPage,
     ),
   { loading: SettingsPageLoading },
 );
@@ -209,11 +189,15 @@ export function SettingsDialog({
   const { app } = useSettingsDialog();
   const { user } = useAuth();
   const administrator = user?.system_role === "admin";
-  const developerSurfacesVisible = useDeveloperSurfacesVisible();
   const { localSkillManagement } = useCustomerAdministration();
-  const { profile, isLoading: presentationLoading } =
-    useWorkspacePresentation();
-  const listsPeople = useFeatures(selectPeoplePage).data === true;
+  const {
+    technicalScreens,
+    isLoading: presentationLoading,
+    unread: presentationUnread,
+  } = useWorkspacePresentation();
+  const { providerName } = useBranding();
+  const listsPeople =
+    useFeatures(selectPeoplePage).data === true && administrator;
   const channels = useSettingsChannels(
     defaultSection === "channels",
     defaultSection === "channels" ? app : undefined,
@@ -278,61 +262,36 @@ export function SettingsDialog({
     { id: "about", label: labels.about, icon: InfoIcon },
   ] as const;
   const additional = [
-    ...(agents.known && agents.enabled
-      ? [
-          {
-            id: "customAgents",
-            label: labels.customAgents,
-            icon: BotIcon,
-          } as const,
-        ]
-      : []),
     {
-      id: "integrations",
-      label: labels.integrations,
-      icon: PlugZapIcon,
-    } as const,
-    { id: "subagents", label: labels.subagents, icon: UsersRoundIcon } as const,
-    { id: "skills", label: labels.skills, icon: SparklesIcon } as const,
-  ];
-  const visible = visibleSettingsSections(
-    additional,
-    developerSurfacesVisible,
-    localSkillManagement,
+      id: "people",
+      label: listsPeople ? labels.peopleList : labels.people,
+      icon: UsersRoundIcon,
+    },
+    { id: "aiModels", label: t.aiModels.section, icon: CpuIcon },
+    { id: "skills", label: labels.skills, icon: SparklesIcon },
+    { id: "subagents", label: labels.subagents, icon: UsersRoundIcon },
+    { id: "customAgents", label: labels.customAgents, icon: BotIcon },
+  ] as const;
+  const offered = offeredSections({
+    administrator,
+    technicalScreens,
+    privateSkills: localSkillManagement,
+    customAgents: agents.known && agents.enabled,
+  });
+  const more = additional.filter(({ id }) => offered.more.includes(id));
+  const administration = additional.filter(({ id }) =>
+    offered.administration.includes(id),
   );
-  const isRestricted = (id: SettingsSectionId) =>
-    administrator &&
-    profile === "business" &&
-    DEVELOPER_SETTINGS_SECTIONS.has(id) &&
-    !(id === "skills" && localSkillManagement);
-  const more = visible.filter(({ id }) => !isRestricted(id));
-  const administration = administrator
-    ? [
-        {
-          id: "people",
-          label: listsPeople ? labels.peopleList : labels.people,
-          icon: UsersRoundIcon,
-        } as const,
-        {
-          id: "aiModels",
-          label: t.aiModels.section,
-          icon: CpuIcon,
-        } as const,
-        ...visible.filter(({ id }) => isRestricted(id)),
-      ]
-    : [];
   const allRows = [...primary, ...more, ...administration];
-  const active = resolveActiveSection(
-    allRows,
-    defaultSection === "list" ? "account" : defaultSection,
-  );
+  const active = defaultSection === "list" ? "account" : defaultSection;
+  // The address of a page that this person isn't offered says so.
+  const notOffered = !allRows.some(({ id }) => id === active);
   // The lists of the company's connections, which are pages of Connections.
   const list =
     active === "connections" && administrator
       ? (app as ConnectionsPage | undefined)
       : undefined;
-  const peoplePage =
-    active === "people" && administrator && listsPeople ? app : undefined;
+  const peoplePage = active === "people" && listsPeople ? app : undefined;
   const sub =
     active === "channels" &&
     (channels.shared ||
@@ -400,13 +359,15 @@ export function SettingsDialog({
   const back = sub ? backFromChatApp : aiLayer ? closeAIModelsLayer : null;
   const activeLabel =
     innerTitle ??
-    allRows.find(({ id }) => id === active)?.label ??
+    [...primary, ...additional].find(({ id }) => id === active)?.label ??
     labels.account;
   const showList = desktop || defaultSection === "list";
   const showSection = desktop || !showList;
   const SectionHeading = aiModels ? "h1" : "h2";
 
   const innerRef = useRef<HTMLHeadingElement>(null);
+  const focusTitle = () =>
+    (desktop ? innerRef : titleRef).current?.focus({ preventScroll: true });
   // For where the whole group of rows can disappear when a page is left.
   const focusSection = (section: SettingsSectionId) =>
     (desktop ? rowRefs.current.get(section) : titleRef.current)?.focus({
@@ -550,12 +511,10 @@ export function SettingsDialog({
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           // A list or an app's page opened by its address can be there at once:
-          // its title has the focus, not the section at the left.
-          const focus = desktop
-            ? sub
-              ? innerRef.current
-              : rowRefs.current.get(active)
-            : titleRef.current;
+          // its title has the focus, not the section at the left. So has a page
+          // without a row.
+          const row = sub ? undefined : rowRefs.current.get(active);
+          const focus = desktop ? (row ?? innerRef.current) : titleRef.current;
           focus?.focus({ preventScroll: true });
         }}
         onCloseAutoFocus={(event) => {
@@ -592,10 +551,10 @@ export function SettingsDialog({
               className={cn(
                 "min-w-0 flex-auto focus:outline-none",
                 aiLayer && !desktop ? "[overflow-wrap:anywhere]" : "truncate",
-                // The page of an app or of a list has a long title: it breaks
-                // between words.
-                (list ?? path?.[1]) &&
-                  !desktop &&
+                // The name of a page is read whole: it breaks between words.
+                !desktop &&
+                  !showList &&
+                  !aiLayer &&
                   "basis-[7em] [overflow-wrap:break-word] break-keep whitespace-normal",
               )}
             >
@@ -671,8 +630,18 @@ export function SettingsDialog({
                 </div>
               )}
               <DialogHistory.Provider value={historyScope}>
-                {presentationLoading ? (
+                {/* A page that is offered anyway doesn't wait: it would ask again
+                    as it opens, and wait again, for as long as reads fail. */}
+                {notOffered && presentationLoading ? (
                   <SettingsPageLoading />
+                ) : notOffered && presentationUnread ? (
+                  <SettingsPageUnread focusTitle={focusTitle} />
+                ) : notOffered ? (
+                  <p role="status" className="text-sm">
+                    {administrator
+                      ? copy.notSwitchedOn(providerName)
+                      : copy.notAvailable}
+                  </p>
                 ) : (
                   <>
                     {active === "account" && <AccountSettingsPage />}
@@ -699,18 +668,14 @@ export function SettingsDialog({
                         telegramWarns={
                           needs.bots > 0 && !telegramPaused(telegram)
                         }
-                        focusTitle={() =>
-                          (desktop ? innerRef : titleRef).current?.focus({
-                            preventScroll: true,
-                          })
-                        }
+                        focusTitle={focusTitle}
                         focusSection={() => focusSection("channels")}
                       />
                     )}
-                    {active === "integrations" && <IntegrationsSettingsPage />}
-                    {active === "about" && <AboutSettingsPage />}
+                    {active === "about" && (
+                      <AboutSettingsPage focusTitle={focusTitle} />
+                    )}
                     {active === "people" &&
-                      administrator &&
                       (listsPeople ? (
                         <PeopleListPage
                           page={peoplePage}

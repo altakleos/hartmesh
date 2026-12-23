@@ -102,9 +102,9 @@ alone admit `space-unverified`.
 
 `ownership.py` alone changes who owns a synth when an account goes off, comes on or
 is released, and `company.py` for an administrator; both decide by `sharing` on the
-locked row, never by its sharing rows. Locks: allocation → seats → role → identity
-and account rows → `hold_people` keys by user id → Spaces by id → threads → synths
-by id. No parent-locked reclamation callback may acquire allocation. Account commands lock no thread and delete no conversation of a synth they
+locked row, never by its sharing rows. Locks: allocation → accounts → role → identity
+→ `hold_people` keys by user id → Spaces by id → threads → account rows → synths
+by id (`persistence/user/AGENTS.md`). No parent-locked reclamation callback may acquire allocation. Account commands lock no thread and delete no conversation of a synth they
 keep. Creation's last transaction takes the creator's key before the Home, and so
 does the host's deletion of a synth that has an owner (`host_operations.host_delete`),
 which then re-reads the owner under the row lock. The operator's `assign-owner`
@@ -401,6 +401,12 @@ outcome, attempt or activation writes to the human command DTO. `work_policy`
 is human-managed and becomes effective only through existing definition adoption;
 its `enabled` is not read and a brief without one has its defaults.
 Model self-update cannot change it or synthesize defaults into old snapshots.
+
+`timed_tasks.SYNTH_TASKS_READY` is false: tasks at set times are built behind it,
+and `test_synth_tasks_closed.py` compares whole released answers. Open, a person's
+`success_criteria` may be `""` (`FinishLine`; never null): no reader shows a heading
+for it, and the synth's Work context leaves it out. `derive` still demands one, and so
+does a new Telegram draft.
 
 `AgentConversations.assignment` finds or starts an assignment's one conversation
 (kind `assignment`, no participant); `activate_work` runs every attempt there after

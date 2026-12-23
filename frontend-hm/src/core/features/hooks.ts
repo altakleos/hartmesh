@@ -1,5 +1,9 @@
-import { useQuery, type UseQueryOptions } from "@tanstack/react-query";
-import { useContext, useEffect } from "react";
+import {
+  useQuery,
+  useQueryClient,
+  type UseQueryOptions,
+} from "@tanstack/react-query";
+import { useCallback, useContext, useEffect } from "react";
 
 import { useAuth } from "@/core/auth/AuthProvider";
 import { I18nContext } from "@/core/i18n/context";
@@ -45,6 +49,18 @@ export function useFeatures<T>(
     retry: 2,
     ...options,
   });
+}
+
+/**
+ * Ask the server again. It observes nothing: another observer of a failed read
+ * would repeat it by itself.
+ */
+export function useRefreshFeatures() {
+  const client = useQueryClient();
+  return useCallback(
+    () => client.refetchQueries({ queryKey: ["features"], type: "active" }),
+    [client],
+  );
 }
 
 /** Support details belong to the current account and role. */
@@ -138,11 +154,11 @@ export function useStorageSpacesEnabled() {
   return { enabled: !isError && data === true, isLoading: isPending };
 }
 
-/** Storage administration belongs outside the business workspace for every role. */
+/** Storage administration is one of the technical screens. */
 export function useSpacesPageVisible() {
   const { enabled } = useStorageSpacesEnabled();
-  const { profile } = useWorkspacePresentation();
-  return enabled && profile !== "business";
+  const { technicalScreens } = useWorkspacePresentation();
+  return enabled && technicalScreens;
 }
 
 export function useStorage() {
@@ -194,35 +210,20 @@ export function useSubagentBatchesCapability() {
   };
 }
 
+/**
+ * The technical screens stay hidden until the server has said that this person
+ * is shown them, so nothing appears for a moment and goes again. Hiding them is
+ * presentation, not authorization.
+ */
 export function useWorkspacePresentation() {
-  const { data, isPending } = useFeatures(selectWorkspacePresentation);
+  const { data, isPending, isError } = useFeatures(selectWorkspacePresentation);
   return {
-    profile: data?.profile,
+    technicalScreens: data?.technicalScreens ?? false,
     starters: data?.starters,
     isLoading: isPending,
+    /** No answer, or only one from before the last failed read. */
+    unread: isError || data === undefined,
   };
-}
-
-/**
- * Whether to offer the screens that only make sense to someone building the
- * deployment: skills, tools, subagents, integrations, and the developer
- * scheduled-task recipes.
- *
- * Hiding them is presentation, not authorization — the routes behind them are
- * unchanged and `authorization` has no permission covering them; `system_role`
- * is what limits a person.
- *
- * A control someone might need stays offered while the deployment's answer is
- * unknown, which is what every deployment did before this existed.
- * Deployment-authored copy follows the opposite rule and waits for the answer.
- */
-export function useDeveloperSurfacesVisible() {
-  const { profile, isLoading } = useWorkspacePresentation();
-  const { user } = useAuth();
-  if (isLoading || profile === undefined) {
-    return true;
-  }
-  return profile !== "business" || user?.system_role === "admin";
 }
 
 export function useCustomerAdministration() {

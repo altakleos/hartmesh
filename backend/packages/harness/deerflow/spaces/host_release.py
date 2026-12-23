@@ -342,7 +342,11 @@ async def _release(recovery, space_id, policy, *, publication=None, retain_unver
                 for name in ("data", "control"):
                     async with policy.locked() as (session, rows):
                         await policy.current(session, rows, request)
-                        await run_file_io(owner.purge_retired, name)
+                    # However many files: no SQL lock waits for them. The
+                    # retired root stands in the private journal, whose own
+                    # lock this owner holds, and the intent is committed; the
+                    # next admission checks everything again.
+                    await run_file_io(owner.purge_retired, name)
                 async with policy.locked() as (session, rows):
                     await policy.current(session, rows, request)
                     operation = await policy.intent(session, space_id)
