@@ -57,6 +57,14 @@ class ScheduledTaskDetailsRepository:
             row = await session.get(ScheduledTaskDetailsRow, task_id)
             return _as_dict(row, _DETAIL_TIMES) if row is not None else None
 
+    async def words_beside(self, tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The assistant's ``tasks``, each with when it is done and whether a person typed its name."""
+        details = ScheduledTaskDetailsRow
+        async with self._sf() as session:
+            rows = await session.execute(select(details.task_id, details.done_when, details.own_name).where(details.task_id.in_([task["id"] for task in tasks])))
+            beside = {task_id: {"done_when": done_when, "own_name": own_name} for task_id, done_when, own_name in rows}
+        return [{**task, **beside.get(task["id"], {"done_when": None, "own_name": True})} for task in tasks]
+
     async def get_time(self, occurrence_id: str) -> dict[str, Any] | None:
         async with self._sf() as session:
             row = await session.get(ScheduledTaskPieceRow, occurrence_id)

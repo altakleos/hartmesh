@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import and_, case, delete, exists, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from deerflow.agent_instances.task_name import task_name
 from deerflow.config.scheduler_config import DEFAULT_MAX_ACTIVE_TASKS_PER_USER
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.run import RunRepository
@@ -493,6 +494,30 @@ class ScheduledTaskRepository:
             await session.commit()
             return "deleted"
 
+    @staticmethod
+    async def _name_and_end(session: AsyncSession, row: ScheduledTaskRow, updates: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        """Keep when an assistant's task is done, and give it the name it has now.
+
+        An empty title takes the typed name away: from then on the name comes
+        from the words, until another one is typed. Returns what is left to
+        change on the task itself, and whether its work ends otherwise.
+        """
+        updates = dict(updates)
+        details = await session.get(ScheduledTaskDetailsRow, row.id, with_for_update=True)
+        own_name = details is None or details.own_name
+        done_when = kept = details.done_when if details is not None else None
+        if "done_when" in updates:
+            done_when = updates.pop("done_when")
+        if "title" in updates and updates["title"] != row.title:
+            own_name = bool(updates["title"])
+        if not own_name:
+            updates["title"] = task_name(updates.get("prompt", row.prompt)) or row.title
+        if details is not None:
+            details.own_name, details.done_when = own_name, done_when
+        elif not own_name or done_when is not None:
+            session.add(NewTaskDetails(given_by=row.user_id, own_name=own_name, done_when=done_when).row(row.id, now=datetime.now(UTC)))
+        return updates, done_when != kept
+
     async def update(
         self,
         task_id: str,
@@ -514,7 +539,7 @@ class ScheduledTaskRepository:
                 on = await self._hold_owner(session, user_id)
                 if quota_transition and not on:
                     raise AccountIsOff("This account is off")
-            definition_changed = bool({"context_mode", "goal_objective", "prompt", "stop_condition"} & updates.keys())
+            definition_changed = bool({"context_mode", "goal_objective", "prompt", "stop_condition", "done_when"} & updates.keys())
             reactivation_requested = updates.get("status") == "enabled"
             lock_required = require_mutable or expected_schedule is not None or quota_transition or definition_changed or reactivation_requested
             row = await self._lock_task(session, task_id) if lock_required else await session.get(ScheduledTaskRow, task_id)
@@ -559,6 +584,9 @@ class ScheduledTaskRepository:
                     raise ScheduledTaskChanged("Scheduled task changed during validation. Refresh and try again.")
             if quota_transition and row.status not in ACTIVE_TASK_STATUSES:
                 await self._check_owner_quota(session, user_id)
+            if not for_synth and {"title", "prompt", "done_when"} & updates.keys():
+                updates, ends_otherwise = await self._name_and_end(session, row, updates)
+                moves_boundary = moves_boundary or ends_otherwise
             for key, value in updates.items():
                 if hasattr(row, key):
                     if key == "schedule_spec":

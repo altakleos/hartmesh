@@ -22,6 +22,8 @@ from test_agent_instances import instances as instances
 from test_agent_instances import request_app
 from test_agent_work_records import work as work
 from test_features_router import _app_with_config
+from test_scheduled_task_details import _gateway
+from test_scheduled_task_details import stores as stores
 
 from deerflow.agent_instances import timed_tasks
 
@@ -33,7 +35,7 @@ ACTS = {"/api/synth-tasks", "/api/synth-tasks/{task_id}", *(f"/api/synth-tasks/{
 ATTENTION = {"/api/attention", "/api/synth-tasks/{task_id}/opened", "OpenedTask"}
 READS = {"/api/synth-tasks/{task_id}/earlier", "/api/tasks/scheduled", "/api/agent-instances/{instance_id}/tasks"}
 STARTS = {"/api/agent-instances/{instance_id}/work/start", "MakeAndStart"}
-ADDED_NAMES = {"synth_tasks", "MakeTask", "ChangeTask", "TaskAct", "Times"} | ACTS | READS | ATTENTION | STARTS
+ADDED_NAMES = {"synth_tasks", "done_when", "MakeTask", "ChangeTask", "TaskAct", "Times"} | ACTS | READS | ATTENTION | STARTS
 
 
 def _as_recorded(answers, name):
@@ -103,6 +105,39 @@ async def test_the_released_assignment_routes_answer_as_before(work, monkeypatch
     schemas = app.openapi()["components"]["schemas"]
     said["description"] = {"paths": sorted(app.openapi()["paths"]), "DelegateWork": schemas["DelegateWork"], "WorkCommand": schemas["WorkCommand"]}
     _as_recorded(_settled(said), "assignment routes")
+
+
+@pytest.mark.asyncio
+async def test_the_released_routes_of_the_assistants_tasks_answer_as_before(stores, monkeypatch):
+    from fastapi import FastAPI
+
+    from app.gateway.routers import scheduled_tasks
+
+    monkeypatch.setattr(scheduled_tasks, "is_scheduler_running", lambda _request: True)
+    monkeypatch.setattr(scheduled_tasks, "get_config", lambda: SimpleNamespace(scheduler=SimpleNamespace(min_once_delay_seconds=60)))
+    given = {"title": "Tea", "prompt": "Compare the prices of tea. List them.", "schedule_type": "cron", "schedule_spec": {"cron": "0 9 * * 1"}, "timezone": "UTC"}
+    said = {}
+    async with _gateway(stores) as client:
+
+        async def keep(name, method, path, body=None):
+            response = await client.request(method, f"/api/scheduled-tasks{path}", json=body)
+            said[name] = [response.status_code, response.json()]
+            return response.json()
+
+        without = {key: value for key, value in given.items() if key != "title"}
+        for name, body in (("nothing", without), ("null", {**given, "title": None}), ("an empty one", {**given, "title": ""}), ("a number", {**given, "title": 7})):
+            await keep(f"made with {name} as its name", "POST", "", body)
+        await keep("made with a blank name", "POST", "", {**given, "title": " "})
+        path = "/" + (await keep("made", "POST", "", {**given, "done_when": 7}))["id"]
+        for name, value in (("null", None), ("empty", ""), ("another", "Coffee")):
+            await keep(f"renamed to {name}", "PATCH", path, {"title": value, "done_when": "One page"})
+        await keep("other words", "PATCH", path, {"prompt": "Send reminders. Be kind."})
+        await keep("read", "GET", path)
+    app = FastAPI()
+    app.include_router(scheduled_tasks.router)
+    schemas = app.openapi()["components"]["schemas"]
+    said["description"] = {name: schemas[name] for name in ("ScheduledTaskCreateRequest", "ScheduledTaskUpdateRequest")}
+    _as_recorded(_settled(said), "the assistant's tasks")
 
 
 def _names(described):

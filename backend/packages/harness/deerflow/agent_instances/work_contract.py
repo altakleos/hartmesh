@@ -14,12 +14,12 @@ Revision = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
 Statement = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4096)]
 
 
-def _may_be_empty(value, handler):
+def may_be_empty(value, handler):
     return "" if timed_tasks.SYNTH_TASKS_READY and isinstance(value, str) and not value.strip() else handler(value)
 
 
 # What a person says of when the work is done. Empty, the work is measured against its words alone.
-FinishLine = Annotated[Statement, WrapValidator(_may_be_empty)]
+FinishLine = Annotated[Statement, WrapValidator(may_be_empty)]
 
 
 class StrictModel(BaseModel):

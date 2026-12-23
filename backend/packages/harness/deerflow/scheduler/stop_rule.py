@@ -29,8 +29,10 @@ def normalize_stop_condition(value: str | None) -> str | None:
     return normalized
 
 
-def launch_prompt(prompt: str, stop_condition: str | None, *, can_stop: bool) -> str:
-    """Compose the launched message: the stored prompt plus the stop rule."""
+def launch_prompt(prompt: str, stop_condition: str | None, *, can_stop: bool, done_when: str | None = None) -> str:
+    """Compose the launched message: the stored prompt, what the person said of when it is done, and the stop rule."""
+    if done_when:
+        prompt = f"{prompt.rstrip()}\n\n<done_when>\n{done_when}\n</done_when>"
     if not stop_condition:
         return prompt
     prefix = STOP_RULE_PREFIX if can_stop else STOP_RULE_NO_TOOL_PREFIX
