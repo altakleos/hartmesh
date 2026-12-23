@@ -47,6 +47,7 @@ from deerflow.persistence.service_connections.model import SynthConnectionGrantR
 from deerflow.spaces.contract import PrincipalRef
 
 pytestmark = pytest.mark.asyncio
+FILE = {"kind": "space_file", "space_id": "a" * 32, "path": "library/figures.csv"}
 TABLES = (ScheduledTaskRow, ScheduledTaskRunRow, ScheduledTaskDetailsRow, ScheduledTaskPieceRow, ScheduledTaskActRow)
 
 
@@ -274,7 +275,7 @@ class Accounts:
             schedule_spec=WEEKLY,
             timezone="UTC",
             next_run_at=due,
-            details=NewTaskDetails(given_by=by, instance_id=synth.id, own_name=False, done_when="One page"),
+            details=NewTaskDetails(given_by=by, instance_id=synth.id, own_name=False, done_when="One page", sources=[FILE], responsibility="reports"),
         )
         if waiting:
             await self.times.create(run_record_id="time-" + task_id, task_id=task_id, thread_id="piece-" + task_id, scheduled_for=due, trigger="manual", status="queued")
@@ -420,6 +421,7 @@ async def test_the_download_names_the_synth_of_each_task(accounts):
     (task,) = await exports._schedules(world.owner)
     assert (task["id"], task["prompt"], task["context_mode"]) == ("weekly", "Write the weekly report", SYNTH_CONTEXT_MODE)
     assert task["synth"] == {"id": synth.id, "name": "Analyst"} and task["done_when"] == "One page"
+    assert (task["sources"], task["responsibility"]) == ([FILE], "reports")
     assert "user_id" not in task
 
 

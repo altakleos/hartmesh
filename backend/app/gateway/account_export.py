@@ -300,6 +300,8 @@ SCHEDULE_FIELDS = (
     "last_run_at",
     "synth",
     "done_when",
+    "sources",
+    "responsibility",
 )
 PROJECT_FIELDS = ("id", "name", "instructions", "presentation", "status", "created_at", "updated_at")
 DOCUMENT_FIELDS = ("id", "name", "sha256", "size_bytes", "source_thread_id", "source_kind", "source_name", "created_at", "updated_at")

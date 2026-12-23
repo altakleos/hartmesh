@@ -328,12 +328,12 @@ class ScheduledTaskRepository:
             return [self._row_to_dict(row) for row in result.scalars()]
 
     async def list_by_user_with_synths(self, user_id: str) -> list[dict[str, Any]]:
-        """Every task of a person; one that a synth does also says which, and when it is done."""
+        """Every task of a person; one that a synth does also says which, and what else the person gave with it."""
         rows = await self.list_by_user(user_id, kinds=ALL_CONTEXT_MODES)
         details, synth = ScheduledTaskDetailsRow, AgentInstanceRow
-        given = select(details.task_id, details.done_when, synth.id, synth.name).join(synth, synth.id == details.instance_id).where(details.task_id.in_([row["id"] for row in rows]))
+        given = select(details, synth.name).join(synth, synth.id == details.instance_id).where(details.task_id.in_([row["id"] for row in rows]))
         async with self._sf() as session:
-            beside = {task_id: {"synth": {"id": synth_id, "name": name}, "done_when": done_when} for task_id, done_when, synth_id, name in await session.execute(given)}
+            beside = {row.task_id: {"synth": {"id": row.instance_id, "name": name}, "done_when": row.done_when, "sources": row.sources, "responsibility": row.responsibility} for row, name in (await session.execute(given)).all()}
         return [row | beside.get(row["id"], {}) for row in rows]
 
     async def get_active_run_status(self, task_id: str) -> str | None:
