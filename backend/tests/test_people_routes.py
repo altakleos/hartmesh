@@ -22,6 +22,7 @@ from app.gateway.auth.local_accounts import add_local_account
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories import sqlite as repository
 from deerflow.config.app_config import AppConfig
+from deerflow.config.paths import Paths
 from deerflow.persistence.personal_access_tokens import PersonalAccessTokenRepository
 from deerflow.persistence.user.access import AccountActRow, DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
@@ -63,10 +64,12 @@ def _config(*, passwords=True, providers=("sso",), agents=False, create=True):
 
 
 @pytest_asyncio.fixture
-async def page(installation, monkeypatch):
+async def page(installation, monkeypatch, tmp_path):
     from app.gateway import deps
+    from app.gateway.account_data import delete
 
     here = SimpleNamespace(config=_config())
+    monkeypatch.setattr(delete, "get_paths", lambda: Paths(tmp_path))
     monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: here.config)
     installation.app.dependency_overrides[deps.get_config] = lambda: here.config
     monkeypatch.setattr(people_page, "PEOPLE_PAGE_READY", True)
@@ -193,7 +196,7 @@ async def test_not_signed_in_yet_only_where_it_is_certain(page, casey):
     toni, old = await _added(page), await _added(page, "old")
     await page.installation.write("UPDATE users SET sign_ins_recorded = false WHERE id = :id", id=old)
     came = {"how": "added", "by": OPERATOR_SAID, "at": "a time"}
-    _compare(await page.person(casey, toni), toni, "toni@example.com", not_signed_in_yet=True, group="waiting", came=came)
+    _compare(await page.person(casey, toni), toni, "toni@example.com", not_signed_in_yet=True, group="waiting", came=came, may=["turn_off", "delete", "new_link", "change_name"], delete_loses="nothing")
     _compare(await page.person(casey, old), old, "old@example.com", came=came)
     await page.off(toni)
     row = await page.person(casey, toni)
@@ -218,7 +221,7 @@ async def test_somebody_who_is_off(page, casey, values, work):
     for column, value in (values or {}).items():
         await page.installation.write(f"UPDATE account_work SET {column} = :value", value=value)
     change = {"act": "turned_off", "by": OPERATOR_SAID, "at": "a time"}
-    _compare(await page.person(casey, toni), toni, "toni@example.com", state="off", group="off", last_sign_in_at="a time", last_change=change, work=work, may=["turn_on", "change_name"])
+    _compare(await page.person(casey, toni), toni, "toni@example.com", state="off", group="off", last_sign_in_at="a time", last_change=change, work=work, may=["turn_on", "delete", "change_name"], delete_loses="everything")
 
 
 async def test_who_turned_it_off_and_what_is_not_on_record(page, casey):
@@ -239,7 +242,7 @@ async def test_who_cannot_sign_in_here(page):
     page.config = _config(passwords=False)
     async with page.browser() as browser:
         await page.session_of(browser, ana)
-        _compare(await page.person(browser, toni), toni, "toni@example.com", state="cannot_sign_in", last_sign_in_at="a time", may=[])
+        _compare(await page.person(browser, toni), toni, "toni@example.com", state="cannot_sign_in", last_sign_in_at="a time", may=["delete"], delete_loses="everything")
         before = await page.everything()
         for what in ("turn-off", "turn-on"):
             refused = await page.act(browser, toni, what)
@@ -247,7 +250,7 @@ async def test_who_cannot_sign_in_here(page):
         assert await page.everything() == before
         await page.off(toni)
         off = await page.person(browser, toni)
-        assert (off["state"], off["may"]) == ("off", []), "turning on would be refused"
+        assert (off["state"], off["may"]) == ("off", ["delete"]), "turning on would be refused"
         await page.installation.write("UPDATE account_work SET state = 'unconfirmed', deadline_at = 0")
         assert (await page.person(browser, toni))["work"] == {"state": "unconfirmed", "can_retry": False, "repeated": False}
         assert (await page.act(browser, toni, "turn-off")).json()["detail"]["code"] == "cannot_sign_in", "and so would trying again"
@@ -399,7 +402,7 @@ async def test_turning_off_and_on_is_answered_with_the_person_and_brings_everyth
         assert _is_time(act.pop("at")) and act == {"act_id": act_id, "act": "turned_off", "done": True}
         change = {"act": "turned_off", "by": {"kind": "you", "name": None}, "at": "a time"}
         stopping = {"state": "stopping", "can_retry": False, "repeated": False}
-        _compare(off.json()["person"], toni, "toni@example.com", state="off", group="off", last_sign_in_at="a time", last_change=change, work=stopping, may=["turn_on", "change_name"])
+        _compare(off.json()["person"], toni, "toni@example.com", state="off", group="off", last_sign_in_at="a time", last_change=change, work=stopping, may=["turn_on", "delete", "change_name"], delete_loses="everything")
         assert off.json()["person"] == await page.person(casey, toni)
         back = await page.act(casey, toni, "turn-on")
         assert back.status_code == 200, back.text
@@ -476,10 +479,12 @@ async def test_one_person_with_two_accounts_goes_as_one(page, casey):
     assert [(await page.person(casey, account))["state"] for account in (one, two)] == ["off", "off"]
     assert [row["account_id"] for row in await page.installation.rows("account_acts") if row["id"] == act_id] == [one]
     await page.installation.write("UPDATE users SET released_at = created_at WHERE id = :id", id=two)
-    assert (await page.person(casey, one))["may"] == []
-    before = await page.everything()
-    refused = await page.act(casey, one, "turn-on")
-    assert (refused.status_code, refused.json()["detail"]["code"], await page.everything()) == (404, "not_found", before)
+    assert (await page.person(casey, one))["may"] == ["turn_on", "delete"], "the other one was deleted, this one was not"
+    on = await page.act(casey, one, "turn-on")
+    assert (on.status_code, on.json()["person"]["state"]) == (200, "on"), on.text
+    refused = await page.act(casey, two, "turn-on")
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (404, "not_found")
+    assert two in await page.installation.users.list_refused_user_ids()
 
 
 async def test_an_account_from_before_its_issuer_was_recorded(page, casey):
@@ -603,7 +608,7 @@ async def test_no_name_and_no_address_in_the_log(page, casey, caplog):
 
 
 async def _everywhere(page, browser, account):
-    return [await browser.get(LIST)] + [await page.act(browser, account, what) for what in ("turn-off", "turn-on")]
+    return [await browser.get(LIST)] + [await page.act(browser, account, what) for what in ("turn-off", "turn-on", "delete", "let-in")]
 
 
 async def test_every_answer_is_kept_nowhere(page, casey):
@@ -615,7 +620,7 @@ async def test_every_answer_is_kept_nowhere(page, casey):
     answers += [await casey.get(LIST, params={"act_id": "1"}), await casey.post(f"{LIST}/{casey.id}/turn-off", content=b"{", headers=csrf), await casey.put(LIST, headers=csrf)]
     await page.installation.users.end_sessions(casey.id)
     answers.append(await casey.get(LIST))
-    assert [answer.status_code for answer in answers] == [401, 403, 403, 401, 422, 422, 405, 401]
+    assert [answer.status_code for answer in answers] == [401, 403, 403, 403, 403, 401, 422, 422, 405, 401]
     assert {answer.headers.get("cache-control") for answer in answers} == {"no-store"}
 
 
@@ -626,9 +631,9 @@ async def test_only_an_administrators_own_session(page, casey):
     await page.installation.app.state.pat_repo.create(user_id=casey.id, name="mail", scopes=["threads:read"], token_digest=pat_token_digest(raw))
     before = await page.everything()
     async with page.browser() as browser:
-        assert [answer.status_code for answer in await _everywhere(page, browser, toni)] == [401, 403, 403], "without a cookie the write is refused as everywhere"
+        assert [answer.status_code for answer in await _everywhere(page, browser, toni)] == [401, 403, 403, 403, 403], "without a cookie the write is refused as everywhere"
         browser.headers["Authorization"] = f"Bearer {raw}"
-        assert [answer.status_code for answer in await _everywhere(page, browser, toni)] == [403] * 3
+        assert [answer.status_code for answer in await _everywhere(page, browser, toni)] == [403] * 5
         del browser.headers["Authorization"]
         await page.session_of(browser, toni)
         for answer in await _everywhere(page, browser, casey.id):

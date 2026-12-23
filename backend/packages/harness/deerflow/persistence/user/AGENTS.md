@@ -101,8 +101,9 @@ refusal made, and does nothing once the person is on. Turning on returns the
 connections in its own transaction; each schedule and chat app returns under
 `while_on`, with its record removed there. Whoever takes a person out of a synth or
 deletes one removes the held grant too, after the live one.
-`account_returned_work` counts what really came back, by the act that turned the
-account on; nothing tells the person yet, `told_at` is for that.
+`account_returned_work` keeps the ids of what really came back, by the act that turned
+the account on. `app/gateway/auth/returned_work.py` tells the person what of it works at
+that moment, until they say that they read it; the next refusal takes the row away.
 Whether a held schedule runs is the person's to say: a write that changes its
 status while the account is on calls `_decided_by_the_person`, any other edit does
 not, and a restore whose record is gone is rolled back. A chat app needs none:
@@ -151,7 +152,8 @@ The page "People" calls the same functions with `asked` (`account_acts.Asked`): 
 press is kept under its id, also when it changed nothing, and is answered again
 instead of done again. Its list (`app/gateway/auth/people_list.py`) is one read
 transaction with a fixed number of queries; a rule over many accounts reads
-`account_rules.Refusals` once, never one account at a time.
+`account_rules.Refusals` once, never one account at a time. It offers an act exactly
+where the act would succeed: a new reason to refuse one goes into both places.
 
 `password_links` holds the links with which people choose a password; only
 `app/gateway/auth/password_links.py` writes it. An open link means its account has

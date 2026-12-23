@@ -50,7 +50,7 @@ async def test_enable_preserves_python_issuer_normalization_and_other_issuers(se
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("restore", [False, True])
-async def test_enabling_sibling_of_released_account_preserves_identity_and_holds(seated_accounts, restore):
+async def test_enabling_sibling_of_released_account_brings_nothing_back_to_the_released_one(seated_accounts, restore):
     from datetime import UTC, datetime
 
     from deerflow.persistence.user.model import UserRow
@@ -65,9 +65,10 @@ async def test_enabling_sibling_of_released_account_preserves_identity_and_holds
     async with sf() as session, session.begin():
         (await session.get(UserRow, str(released.id))).released_at = datetime.now(UTC)
     result = await AccountsCommand(repo, tokens=None, schedules=None).run("enable", account_id=str(sibling.id), restore_held=restore)
-    assert result["error"] == "released" and result["returncode"] == 1
-    assert await repo.list_holds(issuer, "same") == holds
-    assert (await repo.get_user_by_id(str(sibling.id))).disabled_at is not None
+    assert result["verdict"] == "enabled" and "error" not in result
+    assert (await repo.get_user_by_id(str(sibling.id))).disabled_at is None
+    assert (await repo.get_user_by_id(str(released.id))).released_at is not None
+    assert await repo.list_holds(issuer, "same") == (holds if restore else []), "discarded with the rest, but never tried"
 
 
 @pytest.mark.asyncio

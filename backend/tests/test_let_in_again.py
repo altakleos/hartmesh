@@ -368,6 +368,54 @@ async def test_a_deleted_account_that_may_be_somebody_elses_keeps_its_identity(i
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("address", ["the account", "the identity"])
+async def test_a_deleted_account_with_the_same_subject_stands_in_nobodys_way(installation, address):
+    old = await _deleted(installation)
+    other = await installation.users.create_user(User(email="sam@example.com", oauth_provider="second", oauth_id=SUBJECT, oauth_issuer=OTHER))
+    await _delete(installation, other.id)
+    await installation.write("UPDATE users SET oauth_issuer = NULL WHERE id = :id", id=str(other.id))
+    new = (await _let_in(installation, old)).account_id
+    async with installation.sf.begin() as session:
+        await account_work.begin(session, [str(other.id)], account_work.DELETING)
+
+    async def of_the_other():
+        return [[row for row in await installation.rows(table) if str(other.id) in (row.get("id"), row.get("account_id"))] for table in ("users", "account_acts", "account_work")]
+
+    before, command = await of_the_other(), _command(installation)
+    selected = {"account_id": new} if address == "the account" else {"issuer": ISSUER, "subject": SUBJECT}
+    for act, verdict in (("disable", "disabled"), ("enable", "enabled")):
+        document = await command.run(act, **selected)
+        assert (document.get("verdict"), document.get("error")) == (verdict, None)
+        assert document["account"]["id"] == new
+        assert ((await installation.users.get_user_by_id(new)).disabled_at is None) == (act == "enable")
+        assert await of_the_other() == before, "its removal goes on, and nobody turned it off or on"
+    assert str((await _sign_in(installation)).id) == new
+
+    await command.run("disable", **selected)
+    for _ in range(2):
+        assert (await command.run("release-seat", **selected))["released"] == new, "also when it is repeated"
+    assert (await command.run("enable", **selected))["error"] == "released"
+    assert await of_the_other() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("address", ["the account", "the identity"])
+async def test_the_command_says_plainly_that_somebody_was_let_in_meanwhile(installation, monkeypatch, address):
+    old, let_in = await _deleted(installation), []
+    selected = {"account_id": old} if address == "the account" else {"issuer": ISSUER, "subject": SUBJECT}
+    holds = installation.users.list_holds
+
+    async def meanwhile(*identity):
+        let_in.append((await _let_in(installation, old)).account_id)
+        return await holds(*identity)
+
+    monkeypatch.setattr(installation.users, "list_holds", meanwhile)
+    with pytest.raises(CommandError, match="accounts of this person changed"):
+        await _command(installation).run("enable", **selected)
+    assert let_in and not [row for row in await installation.rows("account_acts") if row["act"] == account_acts.TURNED_ON]
+
+
+@pytest.mark.asyncio
 async def test_an_old_access_token_opens_neither_account(installation):
     from app.gateway.auth.pat import generate_pat_token, pat_token_digest
     from deerflow.persistence.personal_access_tokens import PersonalAccessTokenRepository

@@ -104,6 +104,8 @@ async def let_in_again(
         for row in leaving:
             account_acts.record(session, account_acts.LET_IN, account_id=row.id, act_id=asked.id_for(row.id) if asked is not None else None, **said)
         account_acts.record(session, account_acts.LET_IN, account_id=new.id, detail=_NEW, **said)
+        # What can't be stored fails here, where it is still certain that nothing changed.
+        await session.flush()
         await session.commit()
         return LetIn(str(new.id), now)
 
