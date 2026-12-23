@@ -762,6 +762,16 @@ def read_service_pack(path, *, verification):
         return catalogue
 
 
+def read_sign_in_address(path) -> str | None:
+    """Only the sign-in service's address; faults are told where the whole pack is read."""
+    try:
+        reader = _PackReader(Path(path), False)
+        reader.revision()
+    except (OSError, RuntimeError, ValueError, RecursionError, OverflowError):
+        return None
+    return reader.sign_in_address
+
+
 def pack_summary(catalogue):
     report = catalogue.report
     if report.state == "none":

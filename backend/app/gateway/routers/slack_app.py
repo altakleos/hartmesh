@@ -1,8 +1,8 @@
 """The provider's Slack app, for administrators: adding it, the question about another workspace, and every way out.
 
 ``GET /api/connections/callback`` takes the browser back; this router starts
-the way there and tells what came of it. While the app is closed no address
-here matches, so that each answers as one that does not exist.
+the way there and tells what came of it. Where the app is not offered, adding
+is refused; what is in use already can still be left.
 """
 
 import asyncio
@@ -10,29 +10,13 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.routing import Match
 
 from app.channels import slack_app_changes as changes
 from app.connections import chat_leaving, chat_sign_in
 from app.gateway.routers import channel_connections
 from app.gateway.routers.connections import ConnectionRoute, _administrator
-from deerflow.config import channel_catalog
 
-
-class SlackAppRoute(ConnectionRoute):
-    @property
-    def include_in_schema(self):
-        return channel_catalog.SLACK_APP_READY
-
-    @include_in_schema.setter
-    def include_in_schema(self, _value):
-        """Each route is given one when it is made."""
-
-    def matches(self, scope):
-        return super().matches(scope) if channel_catalog.SLACK_APP_READY else (Match.NONE, {})
-
-
-router = APIRouter(prefix="/api/channels/slack/app", tags=["channel-connections"], route_class=SlackAppRoute)
+router = APIRouter(prefix="/api/channels/slack/app", tags=["channel-connections"], route_class=ConnectionRoute)
 
 
 class UseHeld(BaseModel):

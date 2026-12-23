@@ -27,7 +27,7 @@ import logging
 import os
 import re
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
@@ -143,6 +143,22 @@ def load_credentials_cipher(*, base_dir: Path | None = None) -> CredentialsCiphe
         raise CredentialsKeyError(f"{key_file} does not hold a valid credentials key. Restore it from a backup (stored credentials are unreadable without it), or set {CREDENTIALS_KEY_ENV_VAR}.") from None
     logger.info("%s is not set; using the credentials key in %s. Back this file up: losing it makes stored credentials unreadable.", CREDENTIALS_KEY_ENV_VAR, key_file)
     return CredentialsCipher.from_keys(parse_credentials_keys(value, source=str(key_file)))
+
+
+def credentials_key_is_unreadable(environ: Mapping[str, str]) -> bool:
+    """Whether ``load_credentials_cipher`` would refuse. Creates nothing: a key file that is not there yet is made later."""
+    raw = environ.get(CREDENTIALS_KEY_ENV_VAR, "")
+    try:
+        if not raw.strip():
+            from deerflow.config.paths import get_paths
+
+            raw = (Path(get_paths().base_dir) / CREDENTIALS_KEY_FILENAME).read_text(encoding="utf-8")
+        parse_credentials_keys(raw)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    return False
 
 
 _cipher: CredentialsCipher | None = None

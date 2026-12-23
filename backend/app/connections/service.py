@@ -11,7 +11,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from sqlalchemy import create_engine, delete, event, func, inspect, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -20,14 +19,14 @@ from sqlalchemy.orm import sessionmaker
 
 from app.connections.authority import lock_company_administrator
 from app.connections.cipher import connections_cipher
-from app.connections.sign_in_service import SignInServiceSettings, sign_in_service_report
+from app.connections.sign_in_service import sign_in_service_report
 from app.connections.store import ConnectionRefusal, ConnectionStore, unavailable
 from app.gateway.provider_keys.cipher import WrappingKeyInvalid
-from deerflow.config import channel_catalog
 from deerflow.config.channel_catalog import SHARED, installed, load_channels
 from deerflow.config.extensions_config import ExtensionsConfig, read_raw_extensions_config
 from deerflow.config.model_provider_catalog import load_providers
 from deerflow.config.search_catalog import load_searches
+from deerflow.config.sign_in_service import SignInServiceSettings, missing_for_chat_app, return_address
 from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog
 from deerflow.mcp.service_connections import app_reason, private_reason
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, hosts_changed
@@ -46,29 +45,6 @@ _BLOCKED_SETUP = frozenset({"needed", "unreadable", "service-moved", "refused", 
 
 def _iso(value):
     return coerce_iso(value) if value is not None else None
-
-
-def _return_address(base):
-    if not isinstance(base, str):
-        return None
-    try:
-        parts = urlsplit(base)
-        host = parts.hostname or ""
-    except ValueError:
-        return None
-    if (
-        parts.scheme != "https"
-        or parts.netloc.lower() != host
-        or parts.path not in ("", "/")
-        or parts.query
-        or parts.fragment
-        or len(host) > 253
-        or "." not in host
-        or not re.search("[a-z]", host)
-        or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) for part in host.split("."))
-    ):
-        return None
-    return f"https://{host}/api/connections/callback"
 
 
 def _raw_extensions():
@@ -126,6 +102,7 @@ class ConnectionService:
         fallback_apps=frozenset(),
         model_verification=False,
         sign_in_settings=SignInServiceSettings(),
+        chat_app_missing=(),
         provider_name=None,
     ):
         self.started = False  # ``startup`` runs after the migrations.
@@ -136,7 +113,8 @@ class ConnectionService:
         self.themes = load_themes(self.catalog.report.source)
         self.fallback_apps = fallback_apps
         self.channel_verification = channel_verification
-        self.channels = installed(str(self.catalog.report.source) if self.catalog.report.source else None, channel_verification)
+        self.chat_app_missing = chat_app_missing
+        self.channels = installed(str(self.catalog.report.source) if self.catalog.report.source else None, channel_verification, chat_app_missing)
         self.model_providers = load_providers(self.catalog.report.source, model_verification)
         self.searches = load_searches(self.catalog.report.source, model_verification)
         self.store = store
@@ -165,7 +143,7 @@ class ConnectionService:
 
     def provider_apps(self) -> list[str]:
         """Every provider's app that the sign-in service is asked about, of services and of chat apps."""
-        return sorted({name for name in self.channels.shared if self.store.offers_chat_app(self.channels, name)}.union(self.store.provider_apps()))
+        return sorted({name for name in self.channels.shared if self.channels.shared_offered(name)}.union(self.store.provider_apps()))
 
     def close(self):
         if self._owned_engine is not None:
@@ -511,7 +489,7 @@ class ConnectionService:
                 words = {row.app: (row.state, _iso(row.state_at)) for row in session.scalars(select(ProviderAppRow).where(ProviderAppRow.state_at.is_not(None)))}
                 in_use = {app: self.store.app_for_sign_in(session, self._siblings[app][0], session.get(ConnectionClientRow, app)) for app in apps}
         slack = {}
-        if channel_catalog.SLACK_APP_READY and self.store.sessions is not None:
+        if self.store.sessions is not None:
             from app.channels.slack_app_state import operator_facts
 
             slack = operator_facts(self.store.sessions)
@@ -775,7 +753,7 @@ class ConnectionService:
 
     def _channels_of(self, catalogue):
         """The chat apps of the installed pack, or of a candidate."""
-        return self.channels if catalogue is self.catalog else load_channels(catalogue.report.source, self.channel_verification)
+        return self.channels if catalogue is self.catalog else load_channels(catalogue.report.source, self.channel_verification, self.chat_app_missing)
 
     def channel_report(self, catalogue):
         from deerflow.persistence.channel_connections import ChannelConnectionRow
@@ -969,7 +947,7 @@ def build_service(config, *, environ=None, sessions=None, catalog=None, read_ext
     return ConnectionService(
         ConnectionStore(sessions, cipher, catalog or configured_service_catalog(config, verification=verification)),
         verification=verification,
-        return_address=_return_address(getattr(settings, "public_base_url", None)),
+        return_address=return_address(getattr(settings, "public_base_url", None)),
         secret=secret,
         read_extensions=read_extensions or _raw_extensions,
         owned_engine=owned_engine,
@@ -980,4 +958,5 @@ def build_service(config, *, environ=None, sessions=None, catalog=None, read_ext
         channel_verification=getattr(getattr(config, "product_pack", None), "channel_verification", False) is True,
         model_verification=getattr(getattr(config, "product_pack", None), "model_verification", False) is True,
         sign_in_settings=SignInServiceSettings.from_environ(env),
+        chat_app_missing=missing_for_chat_app(config, env),
     )
