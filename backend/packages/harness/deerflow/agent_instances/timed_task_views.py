@@ -8,7 +8,7 @@ a synth, so that the reader sees their name as it is today.
 
 from dataclasses import dataclass, field
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentDenied
@@ -24,6 +24,8 @@ from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, SYNT
 
 # States in which the task's owner has to do something before it goes on.
 WAITS = frozenset({"question", "answered", "changes", "review"})
+# States of a piece in which no other time starts.
+HOLD = frozenset({"working", "question", "answered", "changes"})
 _ORDERS = ("decide", "changes_requested", "edit", "reopen", "reconcile_mandate")
 
 
@@ -99,6 +101,33 @@ async def _newest(session, task_ids, *where) -> dict[str, tuple]:
     return {row.task_id: (row, beside) for row, beside in await session.execute(query)}
 
 
+def _came_to_something():
+    """A time that takes the place of the one before: it is over and was not skipped, nor ended before anything began."""
+    time, piece, work, attempt, question = ScheduledTaskRunRow, ScheduledTaskPieceRow, AgentWorkRow, AgentWorkAttemptRow, HumanInputRequestRow
+    working = select(attempt.id).where(attempt.work_id == piece.work_id, attempt.status.in_(UNRESOLVED)).correlate(piece).exists()
+    reported = select(work.id).where(work.id == piece.work_id, work.outcome_id.is_not(None)).correlate(piece).exists()
+    asked = select(question.id).where(question.work_id == piece.work_id, question.state != "closed").correlate(piece).exists()
+    over = and_(time.status.not_in((*ACTIVE_RUN_STATUSES, "skipped")), or_(func.coalesce(piece.outcome, "") != "stopped", _started()))
+    # The next poll will end it; what it came to is known already.
+    return or_(over, and_(time.status.in_(ACTIVE_RUN_STATUSES), _started(), ~working, or_(reported, asked)))
+
+
+def _ended_at():
+    """When that was. An earlier piece somebody resumed can end after a later time."""
+    attempt = AgentWorkAttemptRow
+    settled = select(attempt.settled_at).where(attempt.work_id == ScheduledTaskPieceRow.work_id).order_by(attempt.created_at.desc(), attempt.id.desc()).limit(1).correlate(ScheduledTaskPieceRow).scalar_subquery()
+    return func.coalesce(settled, ScheduledTaskRunRow.finished_at, ScheduledTaskRunRow.created_at)
+
+
+async def _came_last(session, task_ids) -> dict[str, tuple]:
+    """Of each task the time that ended last of those that came to something: what waits for its owner, if anything does."""
+    time, piece = ScheduledTaskRunRow, ScheduledTaskPieceRow
+    place = func.row_number().over(partition_by=piece.task_id, order_by=(_ended_at().desc(), time.occurrence_seq.desc()))
+    ranked = select(time.id, place.label("place")).join(piece, piece.occurrence_id == time.id).where(piece.task_id.in_(task_ids), _came_to_something()).subquery()
+    query = select(time, piece).join(piece, piece.occurrence_id == time.id).join(ranked, (ranked.c.id == time.id) & (ranked.c.place == 1))
+    return {row.task_id: (row, beside) for row, beside in await session.execute(query)}
+
+
 def _time(row, beside, pieces) -> dict:
     piece = pieces.get(beside.work_id)
     skipped = {"reason": beside.outcome, "count": beside.skipped, "first_at": _date(beside.first_at), "last_at": _date(beside.last_at), "work_id": beside.held_by} if row.status == "skipped" else None
@@ -130,20 +159,20 @@ def _acts(task, synth, state) -> list[str]:
         acts.append("pause")
     elif task.status == "paused" and not date_used_up(task):
         acts.append("resume")
-    if synth.status == "active" and state not in WAITS - {"review"} | {"working", "waiting"}:
+    if synth.status == "active" and state not in HOLD | {"waiting"}:
         acts.append("run")
     return acts
 
 
-def _row(task, details, synth, newest, started, pieces, reader: str) -> dict:
-    last = _time(*newest, pieces) if newest is not None else None
-    before = _time(*started, pieces) if started is not None else None
-    # Where nothing began at the newest time, what counts is how the piece before stands.
-    shown = before if last is None or last["state"] in {"skipped", "stopped"} else last
-    state = shown["state"] if shown is not None else None
-    if state == "waiting":
-        # Until it starts, the piece before is still the one to be seen.
-        shown = before
+def _row(task, details, synth, newest, started, came, pieces, reader: str) -> dict:
+    last, piece, ended = (_time(*found, pieces) if found is not None else None for found in (newest, started, came))
+    if piece is not None and (piece["state"] in HOLD or piece["id"] == last["id"]):
+        # Also when a later time could not start: the task waits for this piece.
+        state = piece["state"]
+    elif last is not None and last["state"] == "waiting":
+        state = "waiting"
+    else:
+        state = (ended or piece or {}).get("state")
     withdrawn = {"by": details.withdrawn_by, "at": _date(details.withdrawn_at)} if details.withdrawn_at is not None else None
     return {
         "id": task.id,
@@ -161,7 +190,8 @@ def _row(task, details, synth, newest, started, pieces, reader: str) -> dict:
         "state": state,
         "waits_for": synth.owner_id if state in WAITS and withdrawn is None else None,
         "last": last,
-        "key": shown["key"] if shown is not None else None,
+        # What Attention names for this task, so that opening the page ends that waiting.
+        "key": ended["key"] if ended is not None else None,
         "work_id": started[1].work_id if started is not None else None,
         "acts": _acts(task, synth, state) if synth.owner_id == reader else [],
     }
@@ -176,8 +206,9 @@ async def _rows(session, reader: str, *where) -> list[dict]:
         return []
     newest = await _newest(session, task_ids)
     started = await _newest(session, task_ids, _started())
-    pieces = await _pieces(session, [beside.work_id for _time_row, beside in [*newest.values(), *started.values()]])
-    return [_row(row, given, of, newest.get(row.id), started.get(row.id), pieces, reader) for row, given, of in found]
+    came = await _came_last(session, task_ids)
+    pieces = await _pieces(session, [beside.work_id for _time_row, beside in [*newest.values(), *started.values(), *came.values()]])
+    return [_row(row, given, of, newest.get(row.id), started.get(row.id), came.get(row.id), pieces, reader) for row, given, of in found]
 
 
 async def of_person(session, user_id: str) -> list[dict]:

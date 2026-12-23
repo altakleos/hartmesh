@@ -48,27 +48,34 @@ class HumanInput:
         """A question goes to whoever owns the synth when it is read; everyone with access reads it."""
         read = await session.get(HumanInputReadRow, (row.id, actor.subject_id))
         recovers = can_write and await agent_access.owner(session, parent.id, actor.subject_id)
+        return await self.work._redact(session, actor, parent, self._values(parent, work, row, recovers=recovers, read_revision=read.revision if read else 0))
+
+    def _values(self, parent, work, row, *, recovers, read_revision):
+        """All of a question; its sources are still to be redacted."""
         answers = bool(recovers and row.state != "closed" and self._source_current(row, work))
         values = {c.name: _date(v) if isinstance(v, datetime) else v for c in row.__table__.columns if c.name != "recipient_id" and (v := getattr(row, c.name)) is not None}
-        return await self.work._redact(
-            session,
-            actor,
-            parent,
-            {
-                **values,
-                **self._earlier_fields(parent, answers),
-                "closed_reason": row.closed_reason,
-                "instance_name": parent.name,
-                "work_objective": work.objective,
-                "read_revision": read.revision if read else 0,
-                "can_recover_response": bool(recovers),
-                "can_recover_management": bool(recovers),
-                "can_answer": answers,
-                "can_decide": answers,
-                "execution_available": False,
-                "assessment_available": False,
-            },
-        )
+        return {
+            **values,
+            **self._earlier_fields(parent, answers),
+            "closed_reason": row.closed_reason,
+            "instance_name": parent.name,
+            "work_objective": work.objective,
+            "read_revision": read_revision,
+            "can_recover_response": bool(recovers),
+            "can_recover_management": bool(recovers),
+            "can_answer": answers,
+            "can_decide": answers,
+            "execution_available": False,
+            "assessment_available": False,
+        }
+
+    async def without_sources(self, session, actor, found, *, can_write):
+        """These rows of ``visible`` as a list shows them, in one query for all. Each names its files where it is read alone."""
+        read = HumanInputReadRow
+        reads = select(read.request_id, read.revision).where(read.actor_id == actor.subject_id, read.request_id.in_([row.id for row, *_ in found]))
+        seen = {request_id: revision for request_id, revision in await session.execute(reads)}
+        values = [self._values(parent, work, row, recovers=can_write and parent.owner_id == actor.subject_id, read_revision=seen.get(row.id, 0)) for row, parent, work in found]
+        return [{key: kept for key, kept in value.items() if key != "sources"} for value in values]
 
     @staticmethod
     def _earlier_fields(parent, answers):

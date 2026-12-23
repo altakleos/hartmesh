@@ -128,7 +128,6 @@ async def list_tasks_of_a_synth(instance_id: str, request: Request, state: Liter
 
 @lists.get("/api/attention")
 @require_permission("agents", "read")
-@with_sources
 async def list_attention(request: Request, view: Literal["pending", "answered", "all"] = "pending", limit: int = Query(50, ge=1, le=100), cursor: str | None = Query(None, max_length=200)):
     """Questions, results and failed times in one order. ``/api/human-input`` goes on with the questions alone."""
     attention = Attention(AgentWork(await _service(request)))

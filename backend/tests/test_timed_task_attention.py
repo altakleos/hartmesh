@@ -145,6 +145,62 @@ async def test_while_the_next_time_only_waits_the_piece_before_is_what_is_opened
     assert await waits() == []
 
 
+async def a_file_is_gone(company):
+    await company.write(ScheduledTaskDetailsRow, sources=[source(company.instance.home_id, "library/gone.txt")])
+
+
+@pytest.mark.parametrize("before", ["nothing", "an opened result"])
+@pytest.mark.parametrize("then", ["skipped", "queued"])
+async def test_the_page_names_what_waits_also_when_a_later_time_made_nothing(company, works, read, waits, opened, monkeypatch, before, then):
+    await company.give()
+    if before == "an opened result":
+        await company.poll()
+        await reports(works[0])
+        await company.poll()
+        await opened((await read(f"{TASKS}/weekly"))["key"])
+        await company.come_due()
+    await a_file_is_gone(company)
+    await company.poll()
+    if then == "skipped":
+        await status_of(company, "suspended")
+    else:
+        await company.write(ScheduledTaskDetailsRow, sources=[])
+        _no_room(company, monkeypatch, *[ResidentBusy("Analyst")] * 4)
+    await company.come_due()
+    await company.poll()
+    assert (await company.history())[-1][0].status == then
+
+    (entry,) = (await read(ATTENTION))["entries"]
+    task = await read(f"{TASKS}/weekly")
+    assert (entry["state"], task["key"]) == ("could_not_start", entry["key"])
+    assert (await opened(task["key"])).json()["waits"] is False
+    assert await waits() == []
+
+
+@pytest.mark.parametrize("ends", ["result", "question"])
+async def test_a_piece_resumed_after_a_time_that_did_not_start_takes_its_place(company, works, read, waits, ends):
+    await company.give()
+    await company.poll()
+    await works[0].end("error")
+    await company.poll()
+    await a_file_is_gone(company)
+    await company.come_due()
+    await company.poll()
+    assert await waits() == [("unfinished", "could_not_start")]
+
+    await resume(works[0])
+    task = await read(f"{TASKS}/weekly")
+    assert (task["state"], "run" in task["acts"]) == ("working", False)
+    if ends == "result":
+        await reports(works[1])
+    else:
+        await works[1].report(**QUESTION)
+        await works[1].end()
+    assert await waits() == ([("result", "result")] if ends == "result" else [("request", None)])
+    task = await read(f"{TASKS}/weekly")
+    assert (task["state"], task["waits_for"], "run" in task["acts"]) == (ends, None if ends == "result" else "alice", ends == "result")
+
+
 # ── What makes an entry ───────────────────────────────────────────────────
 
 
@@ -359,7 +415,7 @@ async def questions(company, moments):
             written
             | {"id": work_id, "objective": "Look", "success_criteria": "", "definition_revision": synth.definition_revision, "status": "blocked", "blocker": blocker, "priority": "normal", "review_required": False, "review_state": "none"}
         )
-        words = {"question": "Which?", "reason": "Unknown", "expected_response": "A name", "choices": [], "sources": []}
+        words = {"question": "Which?", "reason": "Unknown", "expected_response": "A name", "choices": [], "sources": [source(synth.home_id, f"library/{basis_id}.txt")]}
         requests.append(written | words | {"id": operation(), "source_kind": "work", "work_id": work_id, "basis_id": basis_id, "basis_revision": 1, "request_revision": 1, "purpose": "information", "state": "pending"})
     async with company.sf() as session, session.begin():
         await session.execute(insert(AgentWorkRow), works)
@@ -440,12 +496,19 @@ async def test_it_takes_the_same_few_queries_for_many_tasks(company, read):
         return len(asked), page
 
     company.tasks.max_active_tasks_per_user = 500
+    now = datetime.now(UTC)
     await many(company, 200, 10)
     await long_ago(company)
-    for view, shown in (("pending", 100), ("all", 100)):
-        count, page = await queries(f"{ATTENTION}?view={view}&limit=100")
-        assert (len(page["entries"]), page["counts"]["pending"]) == (shown, 200)
-        assert count <= 14, view
+    await questions(company, [now])
+    few = {}
+    for asked, expected in ((0, 201), (60, 261)):
+        if asked:
+            await questions(company, [now + timedelta(seconds=number) for number in range(asked)])
+        for view in ("pending", "all"):
+            count, page = await queries(f"{ATTENTION}?view={view}&limit=100")
+            assert (len(page["entries"]), page["counts"]["pending"]) == (100, expected)
+            assert sum(entry["kind"] == "request" for entry in page["entries"]) == 1 + asked
+            assert count == few.setdefault(view, count) <= 16, view
 
 
 async def test_closed_neither_address_exists(company, read, opened, monkeypatch):

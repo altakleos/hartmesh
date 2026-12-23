@@ -1,8 +1,8 @@
 """What waits for a person, from two sources in one order: questions of their synths, and what their tasks at set times came to.
 
 A question is a stored request. A result or a failed time is none: nobody has
-to answer it, so it is read from the task's newest time and waits until its
-owner opened it. Opening names what was shown, so that what came
+to answer it, so it is read from the task's times and the last one waits until
+its owner opened it. Opening names what was shown, so that what came
 later is not taken for seen.
 """
 
@@ -12,19 +12,19 @@ from heapq import merge
 from hmac import compare_digest
 from itertools import islice
 
-from sqlalchemy import and_, false, func, or_, select, true
+from sqlalchemy import and_, false, or_, select, true
 
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.human_input import HumanInput
-from deerflow.agent_instances.timed_task_views import _newest, _pieces, _started, _time
-from deerflow.agent_instances.work import UNRESOLVED, AgentWork, _date
+from deerflow.agent_instances.timed_task_views import _came_last, _came_to_something, _ended_at, _pieces, _time
+from deerflow.agent_instances.work import AgentWork, _date
 from deerflow.agent_instances.work_states import InvalidPosition, _sign
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
-from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
+from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
-from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, SYNTH_CONTEXT_MODE, ScheduledTaskRow
+from deerflow.persistence.scheduled_tasks.model import SYNTH_CONTEXT_MODE, ScheduledTaskRow
 
 UNFINISHED = frozenset({"error", "time_limit", "no_report", "paused", "could_not_start", "waited_too_long", "synth_paused"})
 _REQUEST, _TIME = "request", "time"
@@ -74,17 +74,6 @@ class _Position:
         return or_(at < self.at, and_(at == self.at, same))
 
 
-def _came_to_something():
-    """A time that takes the place of the one before: it is over and was not skipped, nor ended before anything began."""
-    time, piece, work, attempt, question = ScheduledTaskRunRow, ScheduledTaskPieceRow, AgentWorkRow, AgentWorkAttemptRow, HumanInputRequestRow
-    working = select(attempt.id).where(attempt.work_id == piece.work_id, attempt.status.in_(UNRESOLVED)).correlate(piece).exists()
-    reported = select(work.id).where(work.id == piece.work_id, work.outcome_id.is_not(None)).correlate(piece).exists()
-    asked = select(question.id).where(question.work_id == piece.work_id, question.state != "closed").correlate(piece).exists()
-    over = and_(time.status.not_in((*ACTIVE_RUN_STATUSES, "skipped")), or_(func.coalesce(piece.outcome, "") != "stopped", _started()))
-    # The next poll will end it; what it came to is known already.
-    return or_(over, and_(time.status.in_(ACTIVE_RUN_STATUSES), _started(), ~working, or_(reported, asked)))
-
-
 def _entry(task, synth, time, beside, pieces) -> tuple[_Entry, datetime] | None:
     """The entry of a time and when what it tells of began, if it makes one."""
     seen, piece = _time(time, beside, pieces), pieces.get(beside.work_id)
@@ -119,14 +108,14 @@ def _owned(user_id: str, *columns):
 
 
 async def _waiting_times(session, user_id: str, *where) -> list[_Entry]:
-    """For each task what its newest time came to, unless its owner opened that or it began for another owner."""
+    """For each task what it came to last, unless its owner opened that or it began for another owner."""
     found = {task.id: (task, details, synth) for task, details, synth in await session.execute(_owned(user_id).where(*where))}
     if not found:
         return []
-    newest = await _newest(session, list(found), _came_to_something())
-    pieces = await _pieces(session, [beside.work_id for _row, beside in newest.values()])
+    came = await _came_last(session, list(found))
+    pieces = await _pieces(session, [beside.work_id for _row, beside in came.values()])
     entries = []
-    for task_id, (time, beside) in newest.items():
+    for task_id, (time, beside) in came.items():
         task, details, synth = found[task_id]
         entry, began = _entry(task, synth, time, beside, pieces) or (None, None)
         if entry is not None and entry.value["key"] != details.opened_key and began >= _utc(details.results_from):
@@ -145,8 +134,7 @@ class Attention:
         async with self._sf() as session:
             waiting = {"pending": await _waiting_times(session, actor.subject_id), "answered": []}
             still = {entry.value["key"] for entry in waiting["pending"]}
-            for row, parent, work in (await session.execute(self.requests.visible(actor).where(HumanInputRequestRow.state != "closed"))).all():
-                entry, bucket = await self._request(session, actor, row, parent, work, can_write)
+            for entry, bucket in await self._questions(session, actor, self.requests.visible(actor).where(HumanInputRequestRow.state != "closed"), can_write):
                 if bucket is not None:
                     waiting[bucket].append(entry)
             counts = {name: len(entries) for name, entries in waiting.items()}
@@ -159,10 +147,15 @@ class Attention:
         shown = [entry.value | {"waits": entry.value["key"] in still} if entry.source == _TIME else entry.value for entry in page[:limit]]
         return {"entries": shown, "counts": counts, "next_cursor": _Position.write(scope, page[limit - 1]) if len(page) > limit else None}
 
-    async def _request(self, session, actor, row, parent, work, can_write) -> tuple[_Entry, str | None]:
-        value = await self.requests._project(session, actor, parent, work, row, can_write=can_write)
-        at = _utc(row.updated_at)
-        return _Entry(_REQUEST, row.id, at, {"kind": "request", "key": row.id, "at": _date(at), "request": HumanInput.public(value)}), HumanInput._bucket(value, row)
+    async def _questions(self, session, actor, query, can_write) -> list[tuple[_Entry, str | None]]:
+        """An entry for each question of the query, and the list it waits on. Many take no more queries than one."""
+        found = (await session.execute(query)).all()
+        entries = []
+        for (row, *_beside), value in zip(found, await self.requests.without_sources(session, actor, found, can_write=can_write), strict=True):
+            at = _utc(row.updated_at)
+            entry = _Entry(_REQUEST, row.id, at, {"kind": "request", "key": row.id, "at": _date(at), "request": HumanInput.public(value)})
+            entries.append((entry, HumanInput._bucket(value, row)))
+        return entries
 
     async def _everything(self, session, actor, limit: int, position: _Position | None, can_write: bool) -> list[_Entry]:
         """Both sources as the database orders them. Only between the two is compared here: its order of ids can be another than ours."""
@@ -170,17 +163,14 @@ class Attention:
         query = self.requests.visible(actor)
         if position is not None:
             query = query.where(position.before(_REQUEST, row.updated_at, row.id))
-        found = (await session.execute(query.limit(limit))).all()
-        requests = [(await self._request(session, actor, *each, can_write))[0] for each in found]
+        requests = [entry for entry, _bucket in await self._questions(session, actor, query.limit(limit), can_write)]
         times = await self._times(session, actor.subject_id, limit, position)
         return list(islice(merge(requests, times, key=lambda entry: (entry.at, entry.source), reverse=True), limit))
 
     async def _times(self, session, user_id: str, limit: int, position: _Position | None) -> list[_Entry]:
         """Every time that came to something since the synth is this person's."""
         time, beside, work, details = ScheduledTaskRunRow, ScheduledTaskPieceRow, AgentWorkRow, ScheduledTaskDetailsRow
-        attempt = AgentWorkAttemptRow
-        settled = select(attempt.settled_at).where(attempt.work_id == beside.work_id).order_by(attempt.created_at.desc(), attempt.id.desc()).limit(1).correlate(beside).scalar_subquery()
-        at = func.coalesce(settled, time.finished_at, time.created_at)
+        at = _ended_at()
         query = _owned(user_id, time, beside, at).join(beside, beside.task_id == ScheduledTaskRow.id).join(time, time.id == beside.occurrence_id).outerjoin(work, work.id == beside.work_id)
         query = query.where(_came_to_something(), at >= details.results_from, or_(work.id.is_(None), and_(work.status == "completed", ~work.review_required), work.status.in_(("open", "blocked"))))
         entries: list[_Entry] = []
