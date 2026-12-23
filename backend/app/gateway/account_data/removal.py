@@ -24,8 +24,8 @@ import sqlalchemy as sa
 
 from app.gateway.account_data.chats import UNPROVED, ChatRemains, Outcome, Proof, _contents_are_shared, delete_chat, delete_rowless_chat, whose
 from app.gateway.account_data.delete import _remove_connections, cancel_and_forget
-from app.gateway.account_data.register import Gone, Whose
-from app.gateway.account_data.selection import allowed, in_chats_of_nobody, leads_to_chats, leads_to_rowless_chats, left, left_behind, names_of_chats, statements, still_shared, with_what_hangs_on
+from app.gateway.account_data.register import FOLDERS, Gone, Whose
+from app.gateway.account_data.selection import allowed, deleted_accounts, in_chats_of_nobody, leads_to_chats, leads_to_rowless_chats, left, left_behind, names_of_chats, statements, still_shared, with_what_hangs_on
 from app.gateway.auth.account_work import BECAUSE, Claim, Open
 from app.gateway.auth.credential_file import _CREDENTIAL_FILENAME
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import retrieval_index_directory
@@ -54,6 +54,8 @@ _REFUSED = "the memory service refused to delete"
 # How long whoever deletes an account has for asking the services themselves.
 ASKED_FIRST_SECONDS = 30.0
 STEPS = ("connections", "chat_apps", "chats", "memory", "files", "contents", "space", "rows")
+# Where the register has folders of a person's conversations, one for each.
+_OF_CHATS = tuple(folder.path.removesuffix("/{thread}") for folder in FOLDERS if folder.whose is Whose.CHAT and "{person}" in folder.path and folder.path.endswith("/{thread}"))
 # How many conversations one statement names.
 AT_ONCE = 500
 # A lease that still runs is work that has not stopped, so the last look waits for it.
@@ -106,6 +108,10 @@ class Removal:
         """Accounts whose removal had ended and that have something to remove again: a conversation they shared is gone since."""
         there = await _tables(session)
         found = {str(account_id) for name, question in left_behind() if name in there for account_id in await session.scalars(question)}
+        # Whoever only added files to it has no row that says so.
+        folders = await run_file_io(_folders_of, sorted(set(await session.scalars(deleted_accounts())) - found))
+        used = await _still_used(session, {thread_id for _account, ids in folders for thread_id in ids})
+        found |= {account_id for account_id, ids in folders if not ids & used}
         return sorted(found - set(await session.scalars(sa.select(AccountWorkRow.account_id).where(AccountWorkRow.account_id.in_(found)))))
 
     # --- what the person has ------------------------------------------------------------
@@ -241,7 +247,9 @@ class Removal:
         account_id = mine.account_id
         found = await self._waiting_files(account_id)
         folders = await run_file_io(_chat_folders, account_id)
-        kept = await self._still_used(account_id, {thread_id for _path, ids in folders for thread_id in ids}) | self._unfinished[account_id]
+        async with self._sf() as session:
+            used = await _still_used(session, {thread_id for _path, ids in folders for thread_id in ids}, AgentConversationParticipantRow.user_id != account_id)
+        kept = used | self._unfinished[account_id]
         address = await run_file_io(_address_of_first_password)
         async with self._sf() as session:
             nobody = address is not None and await session.scalar(sa.select(UserRow.id).where(sa.func.lower(UserRow.email) == address.lower())) is None
@@ -258,16 +266,6 @@ class Removal:
         if progress := await run_file_io(_progress_files):
             found[_PROGRESS] = progress
         return {"contents": sum(found.values()), **{f"contents{BECAUSE}{reason}": number for reason, number in found.items()}} if found else {}
-
-    async def _still_used(self, account_id: str, thread_ids: set[str]) -> set[str]:
-        """The conversations that still exist, or that somebody else is in: their files stay where they are."""
-        person, listed, used = AgentConversationParticipantRow, sorted(thread_ids), set()
-        async with self._sf() as session:
-            for start in range(0, len(listed), AT_ONCE):
-                some = listed[start : start + AT_ONCE]
-                used |= set(await session.scalars(sa.select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id.in_(some))))
-                used |= set(await session.scalars(still_shared(person.thread_id.in_(some), person.user_id != account_id)))
-        return used
 
     async def _waiting_files(self, account_id: str) -> int:
         """Files of messages the person never sent, also in a conversation that stays."""
@@ -330,6 +328,16 @@ async def _tables(session) -> set[str]:
     return await (await session.connection()).run_sync(lambda connection: set(sa.inspect(connection).get_table_names()))
 
 
+async def _still_used(session, thread_ids: set[str], *others) -> set[str]:
+    """The conversations that still exist, or that somebody among *others* is in: their files stay where they are."""
+    listed, used = sorted(thread_ids), set()
+    for start in range(0, len(listed), AT_ONCE):
+        some = listed[start : start + AT_ONCE]
+        used |= set(await session.scalars(sa.select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id.in_(some))))
+        used |= set(await session.scalars(still_shared(AgentConversationParticipantRow.thread_id.in_(some), *others)))
+    return used
+
+
 def _private_synths(account_id: str) -> sa.Select:
     """The person's private synths that were deleted with the account; the rows stay, without a name."""
     synth = AgentInstanceRow
@@ -341,8 +349,8 @@ def _private_synths(account_id: str) -> sa.Select:
 
 def _chat_folders(account_id: str) -> list[tuple[Path, set[str]]]:
     """The folders of conversations among the person's own, with the ids each name can stand for."""
-    paths, folders = get_paths(), []
-    for parent in (paths.user_dir(account_id) / "threads", paths.base_dir / "chat-runtime" / account_id):
+    base, folders = get_paths().base_dir, []
+    for parent in (base / path.format(person=account_id) for path in _OF_CHATS):
         if parent.is_symlink() or not parent.is_dir():
             continue
         for path in parent.iterdir():
@@ -353,6 +361,10 @@ def _chat_folders(account_id: str) -> list[tuple[Path, set[str]]]:
                 pass
             folders.append((path, ids))
     return folders
+
+
+def _folders_of(account_ids: list[str]) -> list[tuple[str, set[str]]]:
+    return [(account_id, ids) for account_id in account_ids for _path, ids in _chat_folders(account_id)]
 
 
 def _messages_that_wait(account_id: str) -> list[tuple[str, dict]]:

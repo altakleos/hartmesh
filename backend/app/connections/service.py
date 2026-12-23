@@ -799,9 +799,11 @@ class ConnectionService:
         orphans = self._pack_orphans(catalogue, snap)
         moved = self._pack_moved(catalogue, snap)
         names = self.read_extensions().get("mcpServers", {})
+        choices = [{"id": entry.id, "sorted": entry.actions.sorted} for entry in sorted(catalogue.valid_entries(), key=lambda item: item.id) if entry.actions]
         return {
             **self._pack_identity(catalogue),
             **self._sign_in_service(catalogue),
+            **({"choices": choices} if choices else {}),
             "offered": [{"id": entry.id, "verified": entry.verified} for entry in sorted(catalogue.entries(), key=lambda item: item.id)],
             "awaiting": sorted(entry.id for entry in catalogue.valid_entries() if not entry.verified),
             "left_out": [{"file": file, "field": field} for file, field in report.left_out],

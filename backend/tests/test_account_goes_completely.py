@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shutil
 import sqlite3
 import threading
@@ -23,6 +24,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 from langchain_core.messages import AIMessage, HumanMessage
+from sqlalchemy.dialects import postgresql
 from support.account_data import NOW, WORDS
 from test_chat_goes_completely import copies as copies
 from test_chat_goes_completely import gateway
@@ -34,7 +36,7 @@ from app.gateway import left_sessions
 from app.gateway.account_data import chats, removal, selection
 from app.gateway.account_data.chats import ChatRemains
 from app.gateway.account_data.delete import delete_account
-from app.gateway.account_data.register import CHAT, FOLDERS, GOES, LEFTOVER, PERSON, STAYS
+from app.gateway.account_data.register import CHAT, FOLDERS, GOES, LEFTOVER, PERSON, STAYS, Gone, Whose
 from app.gateway.auth import account_work
 from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
@@ -244,7 +246,7 @@ def _check(home, rows, files, rows_after, files_after):
     assert any("users/ann/threads/t-both" in path for path in others)
     assert {path for path in others if files_after.get(path) != files[path]} == set(), "Files of others were touched."
     with sqlite3.connect(home / MEMORY) as memory:
-        assert memory.execute("SELECT scope_user FROM memory_fts").fetchall() == [("ben",)]
+        assert memory.execute("SELECT scope_user FROM memory_fts").fetchall() == [('"ben"',)]
 
 
 def _is_hers(key, row) -> bool:
@@ -516,6 +518,9 @@ async def _copied(made, name, **other):
     table = Base.metadata.tables[name]
     async with made.sf() as session, session.begin():
         hers = dict((await session.execute(sa.select(table).where(table.c.user_id == "ann").limit(1))).mappings().one())
+        if name == "run_events":
+            # The next one after all that are planted, however many tables come to be filled.
+            hers["id"] = await session.scalar(sa.select(sa.func.max(table.c.id))) + 1
         await session.execute(sa.insert(table).values(hers | other))
 
 
@@ -536,7 +541,7 @@ def test_what_an_earlier_deletion_left_of_a_chat_goes_before_what_names_it(copie
         async with company(copies(), tmp_path / "home", monkeypatch) as made:
             await _checkpoint(made.made, "t-half")
             _file(made.home / "users/ann/threads/t-half")
-            await _copied(made.made, named_by, thread_id="t-half", **({"run_id": "r-half", "status": "success"} if named_by == "runs" else {"id": 900}))
+            await _copied(made.made, named_by, thread_id="t-half", **({"run_id": "r-half", "status": "success"} if named_by == "runs" else {}))
             async with made.sf() as session:
                 assert await session.scalar(sa.text(CONTENTS_LEFT))
             await _delete(made)
@@ -569,6 +574,7 @@ OWNERLESS = {
     "her messages": (False, {"run_events": ["ann"], "checkpoints": True}, GOES_TOO),
     "only her folder": (False, {"folder": ["ann"]}, GOES_TOO),
     "only her schedule": (False, {"scheduled_tasks": ["ann"]}, GOES_TOO),
+    "her replies beside empty folders": (False, {"runs": ["ann"], "empty": ["threads", "users/ben/threads"]}, GOES_TOO),
     "her upload to an old chat": (False, {"folder": ["ann"], "runs": [None], "run_events": [None], "checkpoints": True, "threads": True}, KEPT_OPEN),
     "her upload beside a file of nobody": (False, {"folder": ["ann"], "threads": True}, KEPT_OPEN),
     "her upload beside contents": (False, {"folder": ["ann"], "checkpoints": True}, KEPT_OPEN),
@@ -584,29 +590,34 @@ OWNERLESS = {
     "no owner, her long task": (True, {"mcp_tasks": ["ann"]}, KEPT_OPEN),
     "no owner, her folder": (True, {"folder": ["ann"]}, KEPT_OPEN),
     "no owner, what she read": (True, {"runs": [None], "checkpoints": True, "thread_read_markers": ["ann"]}, NOT_OURS),
+    "no owner, an empty folder of hers": (True, {"runs": [None], "empty": ["users/ann/threads"]}, NOT_OURS),
     "nobody is named": (False, {"runs": [None], "checkpoints": True, "threads": True}, NOT_OURS),
     "Ben is named": (False, {"runs": ["ben"], "checkpoints": True, "folder": ["ben"]}, NOT_OURS),
 }
-_KEYS = {"runs": "run_id", "run_events": "id", "scheduled_tasks": "id", "mcp_tasks": "id"}
+_KEYS = {"runs": "run_id", "scheduled_tasks": "id", "mcp_tasks": "id"}
 
 
 async def _ownerless(made, chat, own_row, holds, number):
     if own_row:
         await _copied(made, "threads_meta", thread_id=chat, user_id=None)
     for place, whose in holds.items():
+        if place == "empty":
+            continue
         for person in whose if isinstance(whose, list) else ():
             number += 1
             if place == "folder":
                 _file(made.home / f"users/{person}/threads/{chat}")
                 continue
             column = "last_thread_id" if place == "scheduled_tasks" else "thread_id"
-            key = {_KEYS[place]: number if place == "run_events" else f"made-{number}"} if place in _KEYS else {}
+            key = {_KEYS[place]: f"made-{number}"} if place in _KEYS else {}
             more = {"runs": {"status": "success"}, "run_events": {"seq": number}, "mcp_tasks": {"remote_task_id": f"made-{number}"}}.get(place, {})
             await _copied(made, place, **key, **more, **{column: chat, "user_id": person})
     if "checkpoints" in holds:
         await _checkpoint(made, chat)
     if "threads" in holds:
         _file(made.home / "threads" / chat)
+    for parent in holds.get("empty", ()):
+        (made.home / parent / chat / "user-data/uploads").mkdir(parents=True)
 
 
 @pytest.mark.parametrize("becomes", [GOES_TOO, KEPT_OPEN, NOT_OURS])
@@ -641,6 +652,8 @@ def test_a_chat_without_an_owner_goes_only_where_it_is_proved_to_be_hers(copies,
             hers = {key for keys in before.values() for key in keys if key[0] == "thread_read_markers"}
             wanted = {cases[chat][0]: set() if becomes == GOES_TOO else keys - hers for chat, keys in before.items()}
             assert {cases[chat][0]: await of(chat) for chat in cases} == wanted
+            if becomes == GOES_TOO:
+                assert not [path for chat in cases for path in made.home.glob(f"threads/{chat}")]
 
     asyncio.run(body())
 
@@ -751,6 +764,60 @@ def test_what_kept_a_shared_chat_together_goes_when_its_last_person_ends_it(copi
             assert not (made.home / "users/ann").exists() and not (made.home / "chat-runtime/ann").exists()
             async with made.sf() as session:
                 assert not await session.scalar(sa.text("SELECT count(*) FROM checkpoints WHERE thread_id = 't-both'"))
+
+    asyncio.run(body())
+
+
+def test_no_question_reads_a_whole_list_again_for_each_row():
+    """PostgreSQL does that for NOT IN with a query once the list is long, and the look for what is left never ends."""
+    gone = Gone("ann", thread_ids=("t",), synth_ids=("s",), space_ids=("p",), rowless=("r",))
+    asked = [query for _name, query in (*selection.left_behind(), *selection.statements(gone, "postgresql"), *selection.left(gone, "postgresql"), *selection.names_of_chats(gone), *selection.in_chats_of_nobody("ann"))]
+    asked += [statement for _name, _found_by, statement in selection.chat_statements(gone)] + [selection.allowed(whose, gone) for whose in (Whose.CHAT, Whose.SYNTH, Whose.SPACE, Whose.RECLAIMED)]
+    said = [str(query.compile(dialect=postgresql.dialect())) for query in asked]
+    assert len(said) > 100 and "NOT (EXISTS" in said[0]
+    assert [text for text in said if re.search(r"NOT IN\s*\(\s*SELECT", text)] == []
+
+
+def test_a_null_neither_hides_what_is_absent_nor_counts_as_absent():
+    with sa.create_engine("sqlite://").begin() as database:
+        for name, values in (("wanted", "(1), (2), (NULL)"), ("listed", "(1), (NULL)")):
+            database.execute(sa.text(f"CREATE TABLE {name} (id INTEGER)"))
+            database.execute(sa.text(f"INSERT INTO {name} VALUES {values}"))
+        listed = sa.table("listed", sa.column("id"))
+        # The same name in both, as with the ids of conversations.
+        absent = sa.select(sa.column("id")).select_from(sa.table("wanted")).where(selection._absent(sa.column("id"), sa.select(listed.c.id)))
+        assert database.scalars(absent).all() == [2]
+
+
+@pytest.mark.parametrize("restarted", [False, True], ids=["the same process", "after a restart"])
+@pytest.mark.parametrize("place", removal._OF_CHATS)
+def test_files_alone_in_a_shared_chat_go_when_its_last_person_ends_it(copies, tmp_path, monkeypatch, place, restarted):
+    """She only added a file, so no row of hers names the chat."""
+
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            for name, entry in ENTRIES.items():
+                for column in (column for column, whose in entry.found.items() if whose is LEFTOVER):
+                    await made.made.write(f"DELETE FROM {name} WHERE thread_id = 't-both' AND {column} = 'ann'")
+            for other in removal._OF_CHATS:
+                shutil.rmtree(made.home / other.format(person="ann") / "t-both", ignore_errors=True)
+            file = made.home / place.format(person="ann") / "t-both" / "hers.txt"
+            file.parent.mkdir(parents=True)
+            file.write_text(OWN)
+            await _delete(made)
+            await made.made.write("DELETE FROM storage_space_backings")
+            await made.finish()
+            await made.work.begin_again()
+            assert await made.standing() is None and file.exists(), "Ben is still in it."
+            await _chat_is_deleted(made)
+            if restarted:
+                made.restart()
+            await made.work.begin_again()
+            assert await made.standing() is not None, "Nothing says that her files are still there."
+            await _nobody_waits(made)
+            assert not file.exists() and not (made.home / "users/ann").exists() and not (made.home / "chat-runtime/ann").exists()
+            await made.work.begin_again()
+            assert await made.standing() is None
 
     asyncio.run(body())
 
