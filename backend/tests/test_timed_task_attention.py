@@ -1,11 +1,12 @@
 """What waits for a person: the questions of their synths, and what the tasks at set times came to."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
-from sqlalchemy import event, insert
+from sqlalchemy import event, insert, text
 from test_agent_instances import instances as instances
 from test_agent_work_records import work as work
 from test_synth_worker import _no_room
@@ -509,6 +510,52 @@ async def test_it_takes_the_same_few_queries_for_many_tasks(company, read):
             assert (len(page["entries"]), page["counts"]["pending"]) == (100, expected)
             assert sum(entry["kind"] == "request" for entry in page["entries"]) == 1 + asked
             assert count == few.setdefault(view, count) <= 16, view
+
+
+async def rows_read(company, read, path):
+    """What the queries behind this answer cost: rows PostgreSQL went through, or steps SQLite took."""
+    engine, asked = company.sf.kw["bind"], []
+
+    def keep(_connection, _cursor, statement, parameters, *_rest):
+        if "scheduled_task_pieces" in statement:
+            asked.append((statement, parameters))
+
+    event.listen(engine.sync_engine, "before_cursor_execute", keep)
+    try:
+        page = await read(path)
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", keep)
+
+    def went_through(node):
+        seen = node["Actual Rows"] + node.get("Rows Removed by Filter", 0) + node.get("Rows Removed by Join Filter", 0)
+        return seen * node["Actual Loops"] + sum(went_through(under) for under in node.get("Plans", ()))
+
+    cost = 0
+    async with engine.connect() as connection:
+        for statement, parameters in asked:
+            if engine.dialect.name == "postgresql":
+                plan = (await connection.exec_driver_sql("EXPLAIN (ANALYZE, FORMAT JSON) " + statement, parameters)).scalar_one()
+                cost += went_through((json.loads(plan) if isinstance(plan, str) else plan)[0]["Plan"])
+                continue
+            steps = []
+            sqlite = (await connection.get_raw_connection()).driver_connection
+            await sqlite.set_progress_handler(lambda: steps.append(1) and 0, 100)
+            await connection.exec_driver_sql(statement, parameters)
+            await sqlite.set_progress_handler(None, 0)
+            cost += len(steps)
+    return page, cost
+
+
+@pytest.mark.parametrize("view", ["pending", "all"])
+async def test_a_long_history_costs_no_more_than_a_short_one(company, read, view):
+    await many(company, 2, 1500)
+    await long_ago(company)
+    if company.sf.kw["bind"].dialect.name == "postgresql":
+        async with company.sf() as session, session.begin():
+            await session.execute(text("ANALYZE"))
+    page, cost = await rows_read(company, read, f"{ATTENTION}?view={view}&limit=5")
+    assert ([entry["result"] for entry in page["entries"]][:2], page["counts"]["pending"]) == (["Report 1500"] * 2, 2)
+    assert cost < {"pending": 60, "all": 2500}[view]
 
 
 async def test_closed_neither_address_exists(company, read, opened, monkeypatch):

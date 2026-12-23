@@ -399,7 +399,7 @@ TABLES: tuple[Table, ...] = (
         "What one run of such a task was for the synth.",
         found={"occurrence_id": "scheduled_task_runs.id", "task_id": "scheduled_tasks.id"},
         people="pressed_by detail",
-        plain="occurrence_id task_id work_id repeats due_at activation_id starts held_by held_on skipped first_at last_at limit_at limit_seconds outcome",
+        plain="occurrence_id task_id work_id repeats due_at activation_id starts held_by held_on skipped first_at last_at limit_at limit_seconds outcome ended_at",
         after=("service_connections",),
     ),
     Table(

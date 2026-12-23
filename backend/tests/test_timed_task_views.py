@@ -261,7 +261,7 @@ async def many(company, tasks, times):
                     "created_at": at,
                 }
             )
-            rows[ScheduledTaskPieceRow].append({"occurrence_id": time_id, "task_id": f"task-{number}", "work_id": work_id, "repeats": True, "due_at": at, "activation_id": start_id, "outcome": "result"})
+            rows[ScheduledTaskPieceRow].append({"occurrence_id": time_id, "task_id": f"task-{number}", "work_id": work_id, "repeats": True, "due_at": at, "activation_id": start_id, "outcome": "result", "ended_at": at})
     async with company.sf() as session, session.begin():
         for table, values in rows.items():
             await session.execute(insert(table), values)

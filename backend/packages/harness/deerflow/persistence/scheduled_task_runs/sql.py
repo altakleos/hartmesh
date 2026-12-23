@@ -478,7 +478,7 @@ class ScheduledTaskRunRepository:
             piece.held_by, piece.held_on = held.by, held.on
             piece.skipped, piece.first_at, piece.last_at = (piece.skipped or 0) + 1, piece.first_at or due_at, due_at
             return
-        row.status, piece.outcome = "failed", "synth_paused"
+        row.status, piece.outcome, piece.ended_at = "failed", "synth_paused", now
         if not is_trial(task, row):
             task.status, task.next_run_at, _ = after_nothing_started(task, now=now)
             task.last_error, task.updated_at = held.reason, datetime.now(UTC)
@@ -1049,6 +1049,7 @@ class ScheduledTaskRunRepository:
             attempt = select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.work_id == piece.work_id).limit(1)
             started = piece.work_id is not None and await session.scalar(attempt) is not None
             piece.outcome, piece.detail = "error" if started else outcome, detail
+            piece.ended_at = piece.ended_at or row.finished_at
 
     async def fail_launching_run(
         self,

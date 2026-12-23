@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from deerflow.persistence.base import Base
@@ -78,9 +78,11 @@ class ScheduledTaskPieceRow(Base):
     """
 
     __tablename__ = "scheduled_task_pieces"
+    # Finds what a task came to last without its whole history.
+    __table_args__ = (Index("ix_scheduled_task_pieces_task_id_ended_at", "task_id", "ended_at"),)
 
     occurrence_id: Mapped[str] = mapped_column(String(64), ForeignKey("scheduled_task_runs.id", ondelete="CASCADE"), primary_key=True)
-    task_id: Mapped[str] = mapped_column(String(64), ForeignKey("scheduled_tasks.id", ondelete="CASCADE"), index=True)
+    task_id: Mapped[str] = mapped_column(String(64), ForeignKey("scheduled_tasks.id", ondelete="CASCADE"))
     # The assignment made for this time; NULL while nothing was made.
     work_id: Mapped[str | None] = mapped_column(String(32), unique=True, nullable=True)
     # Whether the task came again when this was made; it holds for the assignment's life.
@@ -104,6 +106,9 @@ class ScheduledTaskPieceRow(Base):
     limit_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # How it ended. ``paused`` is written before that, with the end of the attempt.
     outcome: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    # When its work ended last, also after somebody resumed it, or when it
+    # failed without any. NULL: skipped, or taken back before anything began.
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Which file is missing, or which refusal it was as its code.
     detail: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
 

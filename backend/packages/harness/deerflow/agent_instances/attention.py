@@ -12,19 +12,19 @@ from heapq import merge
 from hmac import compare_digest
 from itertools import islice
 
-from sqlalchemy import and_, false, or_, select, true
+from sqlalchemy import and_, false, func, or_, select, true
+from sqlalchemy.orm import aliased
 
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.human_input import HumanInput
-from deerflow.agent_instances.timed_task_views import _came_last, _came_to_something, _ended_at, _pieces, _time
+from deerflow.agent_instances.timed_task_views import _came_last, _pieces, _time
 from deerflow.agent_instances.work import AgentWork, _date
 from deerflow.agent_instances.work_states import InvalidPosition, _sign
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
-from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
-from deerflow.persistence.scheduled_tasks.model import SYNTH_CONTEXT_MODE, ScheduledTaskRow
+from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, SYNTH_CONTEXT_MODE, ScheduledTaskRow
 
 UNFINISHED = frozenset({"error", "time_limit", "no_report", "paused", "could_not_start", "waited_too_long", "synth_paused"})
 _REQUEST, _TIME = "request", "time"
@@ -84,8 +84,11 @@ def _entry(task, synth, time, beside, pieces) -> tuple[_Entry, datetime] | None:
     else:
         # A question or a review is a request, which stands for itself.
         return None
+    if time.status == "skipped" or (time.status in ACTIVE_RUN_STATUSES and (piece is None or piece.work.outcome_id is None)):
+        # Its end is not read yet: only a report is certain already.
+        return None
     attempt = piece.attempt if piece is not None else None
-    at = _utc((attempt.settled_at if attempt is not None else None) or time.finished_at or time.created_at)
+    at = _utc(beside.ended_at)
     value = {
         "kind": kind,
         "key": seen["key"],
@@ -169,22 +172,27 @@ class Attention:
 
     async def _times(self, session, user_id: str, limit: int, position: _Position | None) -> list[_Entry]:
         """Every time that came to something since the synth is this person's."""
-        time, beside, work, details = ScheduledTaskRunRow, ScheduledTaskPieceRow, AgentWorkRow, ScheduledTaskDetailsRow
-        at = _ended_at()
-        query = _owned(user_id, time, beside, at).join(beside, beside.task_id == ScheduledTaskRow.id).join(time, time.id == beside.occurrence_id).outerjoin(work, work.id == beside.work_id)
-        query = query.where(_came_to_something(), at >= details.results_from, or_(work.id.is_(None), and_(work.status == "completed", ~work.review_required), work.status.in_(("open", "blocked"))))
+        time, beside, details, older = ScheduledTaskRunRow, ScheduledTaskPieceRow, ScheduledTaskDetailsRow, aliased(ScheduledTaskPieceRow)
         entries: list[_Entry] = []
         batch = max(limit, _BATCH)
+
+        def behind(row):
+            return true() if position is None else position.before(_TIME, row.ended_at, row.occurrence_id)
+
         while len(entries) < limit:
-            page = query if position is None else query.where(position.before(_TIME, at, time.id))
-            rows = (await session.execute(page.order_by(at.desc(), time.id.desc()).limit(batch))).all()
-            pieces = await _pieces(session, [piece.work_id for *_rest, piece, _at in rows])
-            made = (_entry(task, synth, row, piece, pieces) for task, _details, synth, row, piece, _at in rows)
+            # No task gives more than a batch, however long its history is.
+            enough = select(older.ended_at).where(older.task_id == ScheduledTaskRow.id, older.ended_at.is_not(None), behind(older))
+            enough = enough.order_by(older.ended_at.desc()).offset(batch - 1).limit(1).correlate(ScheduledTaskRow).scalar_subquery()
+            query = _owned(user_id, beside).join(beside, and_(beside.task_id == ScheduledTaskRow.id, beside.ended_at >= func.coalesce(enough, details.results_from)))
+            query = query.where(beside.ended_at >= details.results_from, behind(beside)).order_by(beside.ended_at.desc(), beside.occurrence_id.desc())
+            rows = (await session.execute(query.limit(batch))).all()
+            times = {row.id: row for row in await session.scalars(select(time).where(time.id.in_([piece.occurrence_id for *_rest, piece in rows])))}
+            pieces = await _pieces(session, [piece.work_id for *_rest, piece in rows])
+            made = (_entry(task, synth, times[piece.occurrence_id], piece, pieces) for task, _details, synth, piece in rows)
             entries += [entry for entry, _began in filter(None, made)]
             if len(rows) < batch:
                 break
-            *_rest, last, _piece, moment = rows[-1]
-            position = _Position(_utc(moment), _TIME, last.id)
+            position = _Position(_utc(rows[-1][-1].ended_at), _TIME, rows[-1][-1].occurrence_id)
         return entries[:limit]
 
     async def opened(self, *, actor, task_id: str, key: str) -> dict:

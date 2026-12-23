@@ -373,6 +373,7 @@ class WorkExecution:
                     if await timed_tasks.settles(session, attempt, parent):
                         contained_reason = TIME_LIMIT
                     attempt.status, attempt.settled_at, attempt.contained_reason = "failed", now, contained_reason
+                    await timed_tasks.note_end(session, attempt)
                     self._advance(row)
                     session.add(
                         AgentWorkEventRow(
@@ -709,6 +710,7 @@ class WorkExecution:
                         # The limit was written first, so it decides whatever the run made of its stop.
                         attempt.status, attempt.contained_reason = "failed", TIME_LIMIT
                     attempt.settled_at = datetime.now(UTC)
+                    await timed_tasks.note_end(session, attempt)
                     promote = attempt.status == "succeeded" and attempt.candidate and row.status == "open"
                     if promote:
                         try:

@@ -351,11 +351,13 @@ class TimedPieces:
             return None
         if attempt is None:
             piece.outcome, time.status, time.error, time.finished_at = "error", "failed", "attempt-missing", now
+            piece.ended_at = piece.ended_at or now
             return None
         started_at = attempt.created_at.replace(tzinfo=attempt.created_at.tzinfo or UTC)
         too_long = None
         if given_up:
             piece.outcome, time.status, time.error, time.finished_at = "paused", "failed", "provider_paused", now
+            piece.ended_at = piece.ended_at or now
         elif attempt.status in UNRESOLVED:
             # It may work, also when it is uncertain or its run is not known
             # yet, so the time keeps its place.
@@ -370,6 +372,7 @@ class TimedPieces:
             time.status = _ENDS.get(piece.outcome, "failed")
             time.error = None if time.status == "success" else attempt.contained_reason or piece.outcome
             time.finished_at = attempt.settled_at or now
+            piece.ended_at = piece.ended_at or time.finished_at
         time.run_id, time.thread_id = attempt.run_id, attempt.thread_id
         time.started_at = time.started_at or started_at
         if attempt.run_id is not None:

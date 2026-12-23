@@ -61,9 +61,10 @@ def upgrade() -> None:
             sa.Column("limit_at", sa.DateTime(timezone=True), nullable=True),
             sa.Column("limit_seconds", sa.Integer(), nullable=True),
             sa.Column("outcome", sa.String(24), nullable=True),
+            sa.Column("ended_at", sa.DateTime(timezone=True), nullable=True),
             sa.Column("detail", sa.JSON(), nullable=True),
         )
-        op.create_index("ix_scheduled_task_pieces_task_id", PIECES, ["task_id"])
+        op.create_index("ix_scheduled_task_pieces_task_id_ended_at", PIECES, ["task_id", "ended_at"])
     if not inspector.has_table(ACTS):
         op.create_table(
             ACTS,

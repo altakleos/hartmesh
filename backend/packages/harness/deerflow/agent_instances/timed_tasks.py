@@ -58,6 +58,13 @@ async def settles(session, attempt: AgentWorkAttemptRow, synth: AgentInstanceRow
     return row.limit_at is not None
 
 
+async def note_end(session, attempt: AgentWorkAttemptRow) -> None:
+    """Keep beside the time when its work ended, also that of an attempt somebody resumed."""
+    if SYNTH_TASKS_READY:
+        piece = ScheduledTaskPieceRow
+        await session.execute(update(piece).where(piece.work_id == attempt.work_id).values(ended_at=attempt.settled_at))
+
+
 async def newest(session, task_id: str) -> str | None:
     """The assignment a task made last, once it was started."""
     piece, time = ScheduledTaskPieceRow, ScheduledTaskRunRow
@@ -87,16 +94,16 @@ async def require_newest(session, work_id: str, *, starts: str | None = None, ch
         return False
     if status == "cancelled":
         raise task_withdrawn()
-    last = await last_made(session, task_id)
-    if last != work_id:
-        because, told = await _stands(session, last) if changes else ("made", "The task has gone on since, so nobody works on this earlier piece any more.")
-        raise Refusal(told, reason="newer-piece", because=because)
     # A repeating task skips the time if this piece waits for a person by
     # then. A task for one time never does, so its next piece comes for certain.
     time = ScheduledTaskRunRow
     coming = select(time.id).join(piece, piece.occurrence_id == time.id).join(ScheduledTaskRow, ScheduledTaskRow.id == time.task_id)
     if await session.scalar(coming.where(time.task_id == task_id, ScheduledTaskRow.schedule_type == "once", piece.work_id.is_(None), time.status.in_(("queued", "launching"))).limit(1)):
         raise Refusal("The task is about to run again. Wait for the new result and go on with that.", reason="piece-working")
+    last = await last_made(session, task_id)
+    if last != work_id:
+        because, told = await _stands(session, last) if changes else ("made", "The task has gone on since, so nobody works on this earlier piece any more.")
+        raise Refusal(told, reason="newer-piece", because=because)
     return True
 
 

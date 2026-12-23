@@ -9,6 +9,7 @@ a synth, so that the reader sees their name as it is today.
 from dataclasses import dataclass, field
 
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.orm import aliased
 
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentDenied
@@ -107,25 +108,22 @@ def _came_to_something():
     working = select(attempt.id).where(attempt.work_id == piece.work_id, attempt.status.in_(UNRESOLVED)).correlate(piece).exists()
     reported = select(work.id).where(work.id == piece.work_id, work.outcome_id.is_not(None)).correlate(piece).exists()
     asked = select(question.id).where(question.work_id == piece.work_id, question.state != "closed").correlate(piece).exists()
-    over = and_(time.status.not_in((*ACTIVE_RUN_STATUSES, "skipped")), or_(func.coalesce(piece.outcome, "") != "stopped", _started()))
-    # The next poll will end it; what it came to is known already.
-    return or_(over, and_(time.status.in_(ACTIVE_RUN_STATUSES), _started(), ~working, or_(reported, asked)))
-
-
-def _ended_at():
-    """When that was. An earlier piece somebody resumed can end after a later time."""
-    attempt = AgentWorkAttemptRow
-    settled = select(attempt.settled_at).where(attempt.work_id == ScheduledTaskPieceRow.work_id).order_by(attempt.created_at.desc(), attempt.id.desc()).limit(1).correlate(ScheduledTaskPieceRow).scalar_subquery()
-    return func.coalesce(settled, ScheduledTaskRunRow.finished_at, ScheduledTaskRunRow.created_at)
+    # The next poll will end an active one; what it came to is known already.
+    return and_(piece.ended_at.is_not(None), or_(time.status.not_in((*ACTIVE_RUN_STATUSES, "skipped")), and_(time.status.in_(ACTIVE_RUN_STATUSES), ~working, or_(reported, asked))))
 
 
 async def _came_last(session, task_ids) -> dict[str, tuple]:
-    """Of each task the time that ended last of those that came to something: what waits for its owner, if anything does."""
-    time, piece = ScheduledTaskRunRow, ScheduledTaskPieceRow
-    place = func.row_number().over(partition_by=piece.task_id, order_by=(_ended_at().desc(), time.occurrence_seq.desc()))
-    ranked = select(time.id, place.label("place")).join(piece, piece.occurrence_id == time.id).where(piece.task_id.in_(task_ids), _came_to_something()).subquery()
-    query = select(time, piece).join(piece, piece.occurrence_id == time.id).join(ranked, (ranked.c.id == time.id) & (ranked.c.place == 1))
-    return {row.task_id: (row, beside) for row, beside in await session.execute(query)}
+    """Of each task the time that ended last of those that came to something: what waits for its owner, if anything does.
+
+    It goes back from the end of each task's history and stops at the first.
+    An earlier piece somebody resumed can end after a later time.
+    """
+    task, time, piece = ScheduledTaskRow, ScheduledTaskRunRow, ScheduledTaskPieceRow
+    found, beside = aliased(time), aliased(piece)
+    last = select(piece.occurrence_id).join(time, time.id == piece.occurrence_id).where(piece.task_id == task.id, _came_to_something())
+    last = last.order_by(piece.ended_at.desc(), time.occurrence_seq.desc()).limit(1).correlate(task).scalar_subquery()
+    query = select(found, beside).select_from(task).join(beside, beside.occurrence_id == last).join(found, found.id == beside.occurrence_id)
+    return {row.task_id: (row, given) for row, given in await session.execute(query.where(task.id.in_(task_ids)))}
 
 
 def _time(row, beside, pieces) -> dict:

@@ -213,6 +213,25 @@ async def test_a_newer_result_that_takes_no_changes_is_to_be_reopened(company, w
     assert (refused["because"], refused["detail"]) == ("done", "A newer result has come since. Reopen that one if it has to change.")
 
 
+@pytest.mark.parametrize("second", ["reported", "asked"])
+async def test_a_piece_about_to_run_comes_before_what_the_newer_one_did(company, works, act, wish, monkeypatch, second):
+    await company.once()
+    await company.poll()
+    await reports(works[0])
+    await company.poll()
+    assert (await act("run", "once")).status_code == 200
+    await company.poll()
+    await (reports(works[1]) if second == "reported" else _asked(works[1]))
+    await company.poll()
+    now = datetime.now(UTC)
+    await company.write(ScheduledTaskRow, status="enabled", next_run_at=now, schedule_spec={"run_at": now.isoformat()})
+    _no_room(company, monkeypatch, ResidentBusy("Analyst"))
+    await company.poll()
+    assert [time.status for time, _ in await company.history("once")][2:] == ["queued"]
+    refused = await wish(works[0])
+    assert (said(refused), refused.json()["detail"]) == ((409, "piece-working"), AGAIN)
+
+
 async def _decides(work):
     row, current = await question_of(work), await work.now()
     basis = {"id": row.id, "revision": row.revision, "request_revision": row.request_revision, "response_ids": []}
