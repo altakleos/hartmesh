@@ -37,7 +37,6 @@ TABLES = (ChannelAppTokenRow, ChannelConnectionRow, ChannelCredentialRow, Channe
 MARK = "made-up-token"
 OWN = {"enabled": True, "bot_token": f"xoxb-own-{MARK}", "app_token": f"xapp-own-{MARK}"}
 KEPT = {"bot_token": OWN["bot_token"], "app_token": OWN["app_token"]}
-LATER = datetime.now(UTC) + timedelta(minutes=10)
 
 
 def bot(team="T1", number=1):
@@ -103,7 +102,7 @@ class Company:
         self.put(ChannelConnectionRow(id=name, owner_user_id=name, provider=provider, status=status, external_account_id="U" + name, workspace_id=team))
 
     def code(self, owner, code, provider="slack"):
-        self.put(ChannelOAuthStateRow(state_hash=self.repo.hash_state(code), owner_user_id=owner, provider=provider, expires_at=LATER))
+        self.put(ChannelOAuthStateRow(state_hash=self.repo.hash_state(code), owner_user_id=owner, provider=provider, expires_at=datetime.now(UTC) + timedelta(minutes=10)))
 
     def switch(self, on, actor="dan"):
         self.put(ChannelSwitchRow(provider="slack", switched_on=on, actor=actor, changed_at=datetime.now(UTC)))

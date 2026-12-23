@@ -12,7 +12,8 @@ Whether a token was lost is read from the sign-ins (``possible_loss``), never
 remembered: a state that was used up is committed before the exchange, and its
 outcome together with the token. ``_settle`` alone reads it, for the person who
 comes back, for the operator, and at each round of ``service_status.poll``.
-Every token that is stored repairs what was lost before.
+A token that is stored later settles it, but may be for another workspace: the
+operator is told of that too.
 """
 
 import asyncio
@@ -28,12 +29,13 @@ from typing import Any
 from urllib.parse import urlencode
 from uuid import uuid4
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import and_, delete, or_, select, update
 
 from app.channels import slack_app_changes as changes
 from app.channels.brand import channel_product
 from app.channels.runtime_config_store import SqlChannelRuntimeConfigStore
 from app.channels.slack_app import SlackApp
+from app.channels.slack_app_state import workspace_told
 from app.connections import service_status
 from app.connections.authority import lock_company_administrator
 from app.connections.sign_in import _hash, _now, _safe_text, _verifier_variable, _write
@@ -46,13 +48,11 @@ from deerflow.persistence.channel_app_tokens import ASKED, LEAVING, ChannelAppTo
 from deerflow.persistence.channel_connections.sql import active_accounts
 from deerflow.persistence.channel_runtime_configs.switches import hold_app
 from deerflow.persistence.service_connections.model import ServiceSignInRow
-from deerflow.persistence.service_connections.sql import CHAT_SIGN_IN, EXCHANGE_LOST, ServiceConnectionRepository, past_sign_ins, possible_loss
+from deerflow.persistence.service_connections.sql import CHAT_SIGN_IN, CODE_WAITS, EXCHANGE_LOST, STORED_SINCE, ServiceConnectionRepository, end_lost_exchanges, past_sign_ins, possible_loss, under_way
 from deerflow.utils.file_io import await_drained
 
 APP = changes.PROVIDER
 SIGN_IN = CHAT_SIGN_IN + APP
-# Longer than an exchange takes. Whoever began it is gone by then, and so is the answer.
-EXCHANGE_OVER = timedelta(minutes=1)
 _ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _TOKEN = re.compile(r"[!-~]{1,4096}")
 _OUTCOMES = {"access_denied": "declined", "approval_pending": "approval"}
@@ -63,8 +63,8 @@ _REFUSALS = {
     (409, "workspace_taken"): "workspace-taken",
     (409, "organisation_not_supported"): "organisation",
 }
-# The detail of a possible loss, where a token was stored since.
-REPAIRED = "repaired"
+# The detail of a loss that the operator was told of after a token was stored.
+TOLD = "told"
 
 
 @dataclass(frozen=True)
@@ -108,6 +108,8 @@ class _Way:
 class _Exchange:
     url: str
     form: dict[str, str] = field(repr=False)
+    # The code is not sent before ``_goes_on`` says so.
+    waits: bool = False
 
 
 def _page(outcome):
@@ -145,28 +147,36 @@ def _stopped(service, session):
 
 
 def _settle(session):
-    """Read whether a token may be lost. An exchange that is over without an outcome lost it.
+    """Read whether a token may be lost, and after which losses one was stored, by its workspace.
 
     The app is held, so nothing is stored or taken for it meanwhile.
     """
     hold_app(session, APP)
+    end_lost_exchanges(session, _now())
     row = ServiceSignInRow
-    over = update(row).where(possible_loss(), row.service_id == SIGN_IN, row.outcome.is_(None), row.consumed_at < _now() - EXCHANGE_OVER)
-    # One that was repaired already has a detail, and its person is told all the same.
-    repaired = update(row).where(row.service_id == SIGN_IN, row.outcome.is_(None), row.outcome_detail == REPAIRED, row.consumed_at < _now() - EXCHANGE_OVER)
-    for ended in (over, repaired):
-        session.execute(ended.values(outcome=EXCHANGE_LOST, outcome_at=row.consumed_at).execution_options(synchronize_session=False))
-    return session.scalar(select(row.state_hash).where(possible_loss(), row.outcome == EXCHANGE_LOST).limit(1)) is not None
+    since = and_(row.service_id == SIGN_IN, row.outcome == EXCHANGE_LOST, row.outcome_detail.startswith(STORED_SINCE))
+    teams = sorted({detail.removeprefix(STORED_SINCE) for detail in session.scalars(select(row.outcome_detail).where(since))})
+    if teams:
+        session.execute(update(row).where(since).values(outcome_detail=TOLD).execution_options(synchronize_session=False))
+    return session.scalar(select(row.state_hash).where(possible_loss(), row.outcome == EXCHANGE_LOST).limit(1)) is not None, teams
 
 
 def _tell_losses(service):
     with service.store.transaction(write=True) as session:
-        lost = _settle(session)
+        lost, since = _settle(session)
+        # Within the transaction: a line that is told twice is better than none.
+        for team in since:
+            service_status.logger.warning(
+                "connections: chat app %s: an answer of the sign-in service was lost before a token for workspace %s was stored; "
+                "if that answer was for another workspace, the provider's app may still be there without a token here, and adding it there again repairs that",
+                APP,
+                team,
+            )
     tell_operator(
         f"{SIGN_IN} lost",
         lost,
-        f"connections: chat app {APP}: the provider's app may be in a workspace without this installation having its token, because an answer of the sign-in service was lost or could not be stored; adding it again repairs that",
-        f"connections: chat app {APP}: this installation has stored a token of the provider's app since the last one was lost",
+        f"connections: chat app {APP}: the provider's app may be in a workspace without this installation having its token, because an answer of the sign-in service was lost or could not be stored; adding it there again repairs that",
+        f"connections: chat app {APP}: no lost answer of the sign-in service is open any more: a token was stored since, or a month has passed",
     )
 
 
@@ -242,8 +252,12 @@ async def start(service, slack, *, user):
 
 
 def _take(service, slack, hashed, user, administrator, parameters):
-    """Use the state up. What may still be exchanged, or the page of what it came to."""
+    """Use the state up. What may still be exchanged, or the page of what it came to.
+
+    From here on no request to take the app out begins.
+    """
     with service.store.transaction(write=True) as session:
+        hold_app(session, APP)
         administrator = lock_company_administrator(session, user) and administrator
         row = session.get(ServiceSignInRow, hashed, with_for_update=True)
         if row is None or row.consumed_at is not None or row.outcome is not None:
@@ -270,7 +284,10 @@ def _take(service, slack, hashed, user, administrator, parameters):
         if not parameters.get("code") or verifier is None or client.client_id != row.client_id:
             return stop("state-invalid")
         form = {"grant_type": "authorization_code", "code": parameters["code"], "redirect_uri": service.return_address, "code_verifier": verifier.key, "client_id": client.client_id, "client_secret": client.secret}
-        return _Exchange(way.token_endpoint, form)
+        # One that has begun may be for this workspace, and would take out what is added now.
+        if waits := changes.leaves_now(session):
+            row.outcome_detail = CODE_WAITS
+        return _Exchange(way.token_endpoint, form, waits)
 
 
 def _bot(body):
@@ -314,9 +331,15 @@ def _place(store, session, bot):
     return ("other-workspace", asked.user_id) if asked else (None, None)
 
 
-def _settle_with_token(session, hashed, outcome):
-    """The app has a token now. What was lost before is repaired, and this sign-in is over."""
-    session.execute(update(ServiceSignInRow).where(possible_loss(), ServiceSignInRow.state_hash != hashed).values(outcome_detail=REPAIRED).execution_options(synchronize_session=False))
+def _settle_with_token(session, hashed, outcome, team):
+    """The app has a token for this workspace now, and this sign-in is over.
+
+    Nobody knows which workspace an answer that was lost before was for, so the
+    operator is still told. An exchange that is under way is not lost yet.
+    """
+    end_lost_exchanges(session, _now())
+    lost = and_(possible_loss(), ServiceSignInRow.outcome == EXCHANGE_LOST, ServiceSignInRow.state_hash != hashed)
+    session.execute(update(ServiceSignInRow).where(lost).values(outcome_detail=STORED_SINCE + team).execution_options(synchronize_session=False))
     _write_outcome(session, hashed, outcome)
 
 
@@ -334,7 +357,7 @@ class _WithOutcome:
         with self._store.changing(provider) as session:
             yield session
             session.flush()
-            _settle_with_token(session, self._hashed, _place(self._store, session, self._bot)[0])
+            _settle_with_token(session, self._hashed, _place(self._store, session, self._bot)[0], self._bot.team_id)
 
 
 def _let_leave(store, bot, user, hashed, refused):
@@ -346,7 +369,7 @@ def _let_leave(store, bot, user, hashed, refused):
     with store.changing(APP) as session:
         place, asked = _place(store, session, bot)
         outcome = refused or ("sign-in-unreachable" if place is None or asked not in (None, user) else place)
-        _settle_with_token(session, hashed, outcome)
+        _settle_with_token(session, hashed, outcome, bot.team_id)
         if place:
             return outcome
         session.execute(delete(ChannelAppTokenRow).where(ChannelAppTokenRow.provider == APP, ChannelAppTokenRow.team_id == bot.team_id))
@@ -379,6 +402,21 @@ def _record(service, hashed, outcome):
         _write_outcome(session, hashed, outcome)
 
 
+def _goes_on(service, hashed):
+    """Whether the code that waits may be sent now; None while it has to wait.
+
+    From then on a token may be lost. False where the sign-in is over, or gone
+    with its account: nothing holds back a request to leave any more.
+    """
+    row = ServiceSignInRow
+    with service.store.transaction(write=True) as session:
+        hold_app(session, APP)
+        if changes.leaves_now(session):
+            return None
+        waiting = update(row).where(row.state_hash == hashed, row.outcome_detail == CODE_WAITS, under_way(_now()))
+        return session.execute(waiting.values(outcome_detail=None).execution_options(synchronize_session=False)).rowcount == 1
+
+
 async def come_back(service, slack, hashed, *, user, administrator, parameters):
     """The path to go on to. The state is the person's own: the caller has looked."""
     result = await _write(_take, service, slack, hashed, user, administrator, parameters)
@@ -386,7 +424,10 @@ async def come_back(service, slack, hashed, *, user, administrator, parameters):
         return result
 
     async def finish():
-        outcome = await _ask_for_token(result)
+        goes_on = True
+        while result.waits and (goes_on := await asyncio.to_thread(_goes_on, service, hashed)) is None:
+            await asyncio.sleep(changes.LOOK_AGAIN_SECONDS)
+        outcome = await _ask_for_token(result) if goes_on else "sign-in-unreachable"
         stored = await asyncio.to_thread(_keep, slack, outcome, user, hashed) if isinstance(outcome, changes.NewBot) else None
         try:
             if stored is None:
@@ -414,7 +455,7 @@ def _question(service, user):
         until = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=UTC)
         if until <= _now():
             return None, row.id
-        return {"id": row.id, "workspace": row.team_name or row.team_id, "expires_at": until.isoformat()}, None
+        return {"id": row.id, "workspace": workspace_told(row.team_id, row.team_name), "expires_at": until.isoformat()}, None
 
 
 async def _open_question(service, slack, user):

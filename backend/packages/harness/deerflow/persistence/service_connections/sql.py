@@ -29,31 +29,54 @@ _OUTCOME_LIFETIME = timedelta(minutes=10)
 CHAT_SIGN_IN = "chat:"
 # Outcome of such a sign-in whose exchange ended without a token, although the app may have been added.
 EXCHANGE_LOST = "exchange-lost"
+# Then its detail names the workspace that a token was stored for since, until the operator was told.
+STORED_SINCE = "since:"
+# Its detail before the code was sent, while a request to take the app out of a workspace may still be under way.
+CODE_WAITS = "waiting"
 _LOSS_KEPT = timedelta(days=30)
+# Longer than an exchange takes. Whoever began it is gone by then, and so is the answer.
+EXCHANGE_OVER = timedelta(minutes=1)
 
 
 def possible_loss():
-    """The sign-ins of a chat app whose exchange began and left no token, as far as is known.
-
-    A detail says that a token was stored for the app since then.
-    """
+    """The sign-ins of a chat app whose exchange began and left no token, as far as is known."""
     row = ServiceSignInRow
     return and_(row.service_id.startswith(CHAT_SIGN_IN), row.consumed_at.is_not(None), row.outcome_detail.is_(None), or_(row.outcome.is_(None), row.outcome == EXCHANGE_LOST))
 
 
+def _untold():
+    """True or false for every row, never NULL: the opposite of NULL is NULL too, and would clear nothing away."""
+    row = ServiceSignInRow
+    return or_(possible_loss(), and_(row.outcome.is_not(None), row.outcome_detail.is_not(None), row.outcome == EXCHANGE_LOST, row.outcome_detail.startswith(STORED_SINCE)))
+
+
+def under_way(now: datetime):
+    """An exchange that may still get its answer. Never NULL, as in ``_untold``."""
+    row = ServiceSignInRow
+    return and_(row.outcome.is_(None), row.consumed_at.is_not(None), row.consumed_at >= now - EXCHANGE_OVER)
+
+
+def end_lost_exchanges(session: Session, now: datetime) -> None:
+    """An exchange that is over without an outcome lost its answer. Where the code still waited, nothing was asked."""
+    row = ServiceSignInRow
+    for which, outcome in ((possible_loss(), EXCHANGE_LOST), (row.outcome_detail == CODE_WAITS, "sign-in-unreachable")):
+        over = update(row).where(which, row.outcome.is_(None), not_(under_way(now)))
+        session.execute(over.values(outcome=outcome, outcome_at=row.consumed_at, outcome_detail=None).execution_options(synchronize_session=False))
+
+
 def past_sign_ins(now: datetime):
-    """What is cleared away after a day. A possible loss stays until a token is stored."""
-    return and_(ServiceSignInRow.expires_at < now - timedelta(days=1), not_(possible_loss()))
+    """What is cleared away after a day. A loss stays until the operator was told and a token is stored."""
+    return and_(ServiceSignInRow.expires_at < now - timedelta(days=1), not_(_untold()))
 
 
 def old_losses(now: datetime):
-    """What the operator had a month to read of. Clear it only at a start, when no line about it is open."""
-    return and_(possible_loss(), ServiceSignInRow.outcome == EXCHANGE_LOST, ServiceSignInRow.expires_at < now - _LOSS_KEPT)
+    """What the operator had a month to read of. Clear it only at a start, and never what may still be told."""
+    return and_(_untold(), ServiceSignInRow.outcome == EXCHANGE_LOST, ServiceSignInRow.expires_at < now - _LOSS_KEPT)
 
 
 def released_sign_ins(user_id: str):
-    """What goes with an account. A possible loss is the company's."""
-    return and_(ServiceSignInRow.user_id == user_id, not_(possible_loss()))
+    """What goes with an account. A loss is the company's."""
+    return and_(ServiceSignInRow.user_id == user_id, not_(_untold()))
 
 
 class ServiceConnectionRepository:

@@ -17,6 +17,7 @@ from support.slack_app_company import KEPT, OWN
 from support.slack_app_company import company as company
 
 from app.channels import slack_app_changes as changes
+from app.channels import slack_app_state
 from app.channels.runtime_config_store import ChannelRuntimeConfigStore, SqlChannelRuntimeConfigStore
 from app.connections import chat_sign_in, service_status
 from deerflow.config import channel_catalog
@@ -89,7 +90,7 @@ async def test_it_takes_over_from_the_companys_own_app(adding):
     url = await adding.start()
     assert adding.company.block == OWN, "Until the return the old app runs."
     await adding.come_back(await adding.allow(url))
-    assert adding.company.block["kept"] == KEPT and adding.company.accounts == {"ana", "ben"}
+    assert adding.company.block["kept"] == KEPT | {"team_id": "T1"} and adding.company.accounts == {"ana", "ben"}
 
 
 async def test_keys_of_the_configuration_file_are_kept_too(adding):
@@ -389,7 +390,13 @@ def _lost(here, caplog):
 
 
 def _over(caplog):
-    return sum("stored a token of the provider's app since" in record.getMessage() for record in caplog.records)
+    return sum("no lost answer of the sign-in service is open any more" in record.getMessage() for record in caplog.records)
+
+
+def _since(here, caplog):
+    """The losses after which a token was stored, by the workspace it is for."""
+    lines = {line: times for line, times in here.lines(caplog).items() if "if that answer was for another workspace" in line}
+    return {line.split("a token for workspace ")[1].split()[0]: times for line, times in lines.items()}
 
 
 async def _crash(here, monkeypatch, person="dora"):
@@ -471,20 +478,94 @@ async def test_a_loss_outlives_the_person_and_goes_after_a_month(adding, monkeyp
     assert len(adding.sign_ins()) == 1
 
 
-async def test_what_was_repaired_before_anybody_read_it_is_not_told(adding, monkeypatch, caplog):
+@pytest.mark.parametrize("team", ["T1", "T2"])
+async def test_a_loss_nobody_read_before_a_token_was_stored_is_told_all_the_same(adding, monkeypatch, caplog, team):
+    """Which workspace the lost answer was for is not known, so no token is said to repair it."""
     await _crash(adding, monkeypatch)
     adding.company.change(ServiceSignInRow, consumed_at=datetime.now(UTC) - timedelta(minutes=2))
-    await adding.come_back(await adding.allow(await adding.start()))
-    assert (await adding.returned())["returned"] == {"outcome": "added"}
+    adding.signer.workspace = {"id": team, "name": team}
+    await adding.come_back(await adding.allow(await adding.start("dan")), "dan")
+    assert (await adding.returned("dan"))["returned"] == {"outcome": "added"}
+    for _ in range(2):
+        await _round(adding, monkeypatch)
+    assert (_lost(adding, caplog), _since(adding, caplog)) == (0, {team: 1})
+    # Told once is enough, also for another process and after a restart.
+    service_credentials._told.clear()
     await _round(adding, monkeypatch)
-    assert _lost(adding, caplog) == 0
+    assert (_lost(adding, caplog), _since(adding, caplog)) == (0, {team: 1})
+    assert (await adding.returned())["returned"] == {"outcome": "sign-in-unreachable"}, "Its person reads it too."
     # The next real loss is told.
     adding.signer.lost.add("authorization_code")
     await adding.come_back(await adding.allow(await adding.start()))
     assert _lost(adding, caplog) == 1
 
 
-async def test_a_question_and_a_leaving_token_repair_it_too(adding, monkeypatch, caplog):
+async def test_a_token_stored_while_another_exchange_runs_says_nothing_of_it(adding, monkeypatch, caplog):
+    """The first process dies only after the other one has stored its token."""
+    back = await adding.allow(await adding.start())
+    ask = chat_sign_in._ask_for_token
+
+    async def dies(exchange):
+        monkeypatch.setattr(chat_sign_in, "_ask_for_token", ask)
+        assert await adding.add("T2", person="dan") == ("added", None)
+        raise SystemError
+
+    monkeypatch.setattr(chat_sign_in, "_ask_for_token", dies)
+    await adding.ask("GET", "/api/connections/callback", params=back)
+    _later(adding, minutes=2)
+    await _round(adding, monkeypatch)
+    assert (_lost(adding, caplog), _since(adding, caplog), _over(caplog)) == (1, {}, 0)
+
+
+async def test_a_loss_that_is_not_told_yet_is_not_cleared_away(adding, monkeypatch, caplog):
+    """The process ends between storing the token and the line, and the next one comes days later."""
+    await _crash(adding, monkeypatch)
+    _later(adding, minutes=2)
+    with monkeypatch.context() as patch:
+        patch.setattr(chat_sign_in, "_tell_losses", lambda *args: None)
+        await adding.come_back(await adding.allow(await adding.start()))
+    _later(adding, days=3)
+    adding.company.change(ServiceSignInRow, user_id="gone")
+    with adding.company.sessions.begin() as session:
+        session.execute(sa.delete(ServiceSignInRow).where(released_sign_ins("gone")))
+    adding.service.store.sweep()
+    await _round(adding, monkeypatch)
+    assert _since(adding, caplog) == {"T1": 1}
+    adding.service.store.sweep()
+    assert adding.sign_ins() == []
+
+
+async def test_a_month_that_is_over_is_not_called_a_token(adding, monkeypatch, caplog):
+    """One process told it and another one, that starts, has cleared it away."""
+    await _crash(adding, monkeypatch)
+    _later(adding, days=31)
+    await _round(adding, monkeypatch)
+    adding.service.store.sweep()
+    assert adding.sign_ins() == []
+    await _round(adding, monkeypatch)
+    [line] = [record.getMessage() for record in caplog.records if "no lost answer" in record.getMessage()]
+    assert "a token was stored since, or a month has passed" in line and _since(adding, caplog) == {}
+
+
+async def test_a_crash_is_not_kept_for_ever_where_the_app_is_not_offered_any_more(adding, monkeypatch, caplog):
+    await _crash(adding, monkeypatch)
+    adding.install(settings={})
+    await _round(adding, monkeypatch)
+    _later(adding, days=2)
+    adding.service.store.sweep()
+    assert [row.outcome for row in adding.sign_ins()] == ["exchange-lost"], "It is over, and the app may be offered again."
+    _later(adding, days=31)
+    adding.service.store.sweep()
+    assert adding.sign_ins() == [] and _lost(adding, caplog) == 0
+
+
+async def test_an_exchange_under_way_is_not_ended_by_a_start(adding, monkeypatch):
+    await _crash(adding, monkeypatch)
+    adding.service.store.sweep()
+    assert [row.outcome for row in adding.sign_ins()] == [None]
+
+
+async def test_a_question_and_a_leaving_token_count_too(adding, monkeypatch, caplog):
     _own_in_use(adding, "ana")
     for number in (1, 2):
         adding.signer.lost.add("authorization_code")
@@ -613,7 +694,7 @@ async def test_a_commit_whose_answer_is_lost_counts(adding, monkeypatch, account
     outcome, question = await adding.add("T2")
     purposes = [purpose for purpose, _, _ in adding.company.tokens]
     if accounts:
-        assert outcome == "other-workspace" and question["workspace"] == "Workspace T2" and purposes == ["asked"]
+        assert outcome == "other-workspace" and question["workspace"]["id"] == "T2" and purposes == ["asked"]
     else:
         assert outcome == "added" and adding.company.block["team_id"] == "T2" and purposes == []
 
@@ -685,7 +766,7 @@ async def _asked(here, team="T2", person="dora"):
 async def test_another_workspace_asks_first_and_use_changes(adding):
     before = adding.company.contents()
     question = await _asked(adding)
-    assert question["workspace"] == "Workspace T2" and adding.company.block == OWN and adding.company.accounts == {"ana"}
+    assert question["workspace"] == {"id": "T2", "name": "Workspace T2"} and adding.company.block == OWN and adding.company.accounts == {"ana"}
     assert before["channel_app_tokens"] == [] and adding.channels.followed == []
     until = datetime.fromisoformat(question["expires_at"]) - datetime.now(UTC)
     assert timedelta(minutes=59) < until <= timedelta(hours=1)
@@ -694,12 +775,27 @@ async def test_another_workspace_asks_first_and_use_changes(adding):
 
     used = await adding.ask("PUT", SLACK, **_use(question["id"]))
     assert (used.status_code, used.json()) == (200, {"outcome": "added"})
-    assert (adding.company.block["team_id"], adding.company.block["bot_token"], adding.company.block["kept"]) == ("T2", adding.bots[0], KEPT)
+    assert (adding.company.block["team_id"], adding.company.block["bot_token"], adding.company.block["kept"]) == ("T2", adding.bots[0], KEPT | {"team_id": "T1"})
     assert adding.company.accounts == set() and adding.company.tokens == []
     assert adding.channels.followed == [("slack", adding.company.block)]
     assert await adding.returned() == NOTHING
     again = await adding.ask("PUT", SLACK, **_use(question["id"]))
     assert (again.status_code, again.json()["reason"]) == (409, "app-changed")
+
+
+async def test_two_workspaces_of_one_name_are_told_apart(adding):
+    """The page finds out by the ID whether the one it asked about is used now."""
+
+    def used():
+        return slack_app_state.read_state(adding.service.channels, adding.company.store).shared_app(adding.service.channels, own_in_use=False)["workspace"]
+
+    first = changes.add(adding.company.store, changes.NewBot("made-up-token", "T1", "Workspace T2", "BT1"), "dora")
+    adding.company.account("ana")
+    outcome, question = await adding.add("T2")
+    assert (first.outcome, outcome) == ("added", "other-workspace")
+    assert (used(), question["workspace"]) == ({"id": "T1", "name": "Workspace T2"}, {"id": "T2", "name": "Workspace T2"})
+    assert (await adding.ask("PUT", SLACK, **_use(question["id"]))).status_code == 200
+    assert used() == question["workspace"]
 
 
 async def test_cancel_leaves_everything_and_the_new_app_leaves(adding):
@@ -753,7 +849,7 @@ async def test_nobody_gives_up_a_working_app_for_one_that_has_ended(adding):
     assert (await adding.ask("PUT", SLACK, **_use(question["id"]))).status_code == 200, "Stopped is for new ones only."
 
 
-@pytest.mark.parametrize("body", [{}, {"use": "own"}, {"use": "held"}, {"use": "held", "id": ""}, {"use": "held", "id": "x", "token": "y"}, {"use": "held", "id": 5}])
+@pytest.mark.parametrize("body", [{}, {"use": "provider"}, {"use": "held"}, {"use": "held", "id": ""}, {"use": "held", "id": "x", "token": "y"}, {"use": "held", "id": 5}])
 async def test_an_answer_that_is_none(adding, body):
     refused = await adding.ask("PUT", SLACK, json=body)
     assert (refused.status_code, refused.json()) == (422, {"detail": "Invalid connection settings."})
@@ -810,7 +906,7 @@ async def test_the_closed_addresses_are_not_in_the_schema(adding, monkeypatch):
         adding.app.openapi_schema = None
         return {path for path in adding.app.openapi()["paths"] if path.startswith(SLACK)}
 
-    assert paths() == {SLACK, SLACK + "/sign-in", SLACK + "/return", SLACK + "/held/{held_id}"}
+    assert paths() == {SLACK, SLACK + "/sign-in", SLACK + "/return", SLACK + "/kept", SLACK + "/held/{held_id}"}
     monkeypatch.setattr(channel_catalog, "SLACK_APP_READY", False)
     assert paths() == set()
 
