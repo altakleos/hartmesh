@@ -171,6 +171,7 @@ LOCKS = (
     ("what is held", r"^(DELETE FROM|INSERT INTO) (identity_holds|account_returned_work)"),
     ("access tokens", r"^UPDATE personal_access_tokens"),
     ("password links", r"^(UPDATE|INSERT INTO) password_links|FROM password_links.* FOR "),
+    ("administrator sources", r"^(INSERT INTO|DELETE FROM) administrator_sources"),
     ("work", r"^UPDATE (subagent_batch|runs|telegram_bot_links)|FROM (subagent_batch\w*|runs|telegram_bot_links).* FOR "),
     ("what is left to do", r"^(DELETE FROM|INSERT INTO|UPDATE) account_work|FROM account_work.* FOR "),
 )
@@ -404,10 +405,10 @@ async def test_a_password_sign_in_does_not_wait_for_the_installation(installatio
 
 WRITES = re.compile(
     r"DisabledIdentityRow\(issuer|RoleLimitRow\(issuer|delete\((DisabledIdentityRow|RoleLimitRow|UserRow)\)|session\.delete\(existing\)"
-    r"|system_role\s*=\s*(role|user\.system_role|self\.)|stamp\[\"system_role\"\]|existing\.role = |released_at = "
+    r"|settle_role\(|existing\.role = |released_at = "
 )
 #: Work in the transaction of whoever calls them; each caller takes the lock.
-BORROWED = {"_lower_to", "_user_to_row", "_row_to_user"}
+BORROWED = {"_lower_to", "settle_role"}
 
 
 def test_every_writer_of_a_role_a_refusal_or_a_limit_takes_the_lock():

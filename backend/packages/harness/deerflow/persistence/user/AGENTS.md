@@ -64,7 +64,7 @@ administrator, Space roles, identity, `disabled_identities` and `role_limits`,
 connect codes, person keys, Spaces by id, conversations (`threads_meta`),
 `users` by id, synths by id, a person's own connections and their grants,
 `scheduled_tasks` by id, `channel_connections` by id, hold records, access
-tokens, `password_links`. Schedules
+tokens, `password_links`, `administrator_sources`. Schedules
 come before the connections because a schedule's notice holds its schedule and
 then takes a bot's link, and whoever holds a link takes its connection. That holds
 only as long as a conversation with a synth has no schedule of its own. For the
@@ -154,6 +154,13 @@ password: whether, and that it is still the same, is decided under the lock.
 
 A new access token outlives its session, so creating one holds the `users` row
 (`hold_account`) and resolves the session again before it stores anything.
+
+`account_rules.settle_role` is the only writer of `users.system_role` and of
+`administrator_sources`, which says where an administrator's role comes from:
+`provider`, `here` or `start`. Any source makes an administrator; a limit ends them
+all, and lifting it gives none back. An earlier Gateway writes the role alone: the
+next write brings the sources into line with it.
+`tests/test_administrator_sources.py` finds a second writer.
 
 `installation_facts.administrator_existed` closes `/initialize` for good. Every
 write that stores or takes away the administrator role calls

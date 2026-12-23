@@ -9,15 +9,17 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import case, delete, func, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
-from deerflow.persistence.user.access import ROLES, DisabledIdentityRow, RoleLimitRow, issuer_key, limited_role, local_account
+from deerflow.persistence.user.access import LIMIT_ROLES, ROLES, DisabledIdentityRow, RoleLimitRow, issuer_key, limited_role, local_account
+from deerflow.persistence.user.administrator_source import PROVIDER, START, AdministratorSourceRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.utils.file_io import run_file_io
 
@@ -108,6 +110,57 @@ class Refusals:
             if subject == row.oauth_id and (not row.oauth_issuer or issuer == issuer_key(row.oauth_issuer)):
                 role = limited_role(role, limit)
         return role
+
+
+def _within_limit(role: str, row: UserRow) -> Any:
+    """``role``, held at the limit of the row being written, as one SQL expression.
+
+    Evaluated in the write itself, because a Gateway of an earlier release may
+    set a limit without the installation's lock. A row with no recorded issuer
+    matches on its subject alone, failing closed like every other read.
+    """
+    if local_account(row):
+        return literal(role)
+    limit = select(func.min(RoleLimitRow.role)).where(RoleLimitRow.subject == UserRow.oauth_id)
+    if row.oauth_issuer:
+        limit = limit.where(RoleLimitRow.issuer == issuer_key(row.oauth_issuer))
+    held = limit.scalar_subquery()
+    # A limit this code does not know holds the lowest role, as every read does.
+    return case((held.is_(None), literal(role)), *((held == ceiling, literal(limited_role(role, ceiling))) for ceiling in LIMIT_ROLES), else_=literal(ROLES[0]))
+
+
+async def settle_role(session: AsyncSession, account_id: str, *, says: str | None = None) -> str:
+    """Store the role of an account as its sources and its limit make it, and return it.
+
+    The only writer of ``users.system_role`` and of ``administrator_sources``.
+    ``says`` is the role that the account's own origin gives it now: the
+    company's sign-in, or the first set-up. An administrator is whoever has any
+    source, and a limit ends them all: lifting it gives nothing back. The caller
+    holds the installation's lock, on PostgreSQL also the identity's and the row.
+    """
+    row = await session.get(UserRow, account_id, populate_existing=True)
+    recorded = set(await session.scalars(select(AdministratorSourceRow.source).where(AdministratorSourceRow.account_id == account_id)))
+    origin, sources = START if local_account(row) else PROVIDER, set(recorded)
+    # A Gateway of an earlier release writes the role alone, and what it wrote counts.
+    if row.system_role != "admin":
+        sources.discard(PROVIDER)
+    elif not sources:
+        sources.add(origin)
+    if says == "admin":
+        sources.add(origin)
+    elif says is not None:
+        sources.discard(origin)
+    lower = says or row.system_role
+    role = "admin" if sources else lower if lower != "admin" else ROLES[0]
+    write = update(UserRow).where(UserRow.id == account_id).values(system_role=_within_limit(role, row))
+    stored = await session.scalar(write.returning(UserRow.system_role).execution_options(synchronize_session=False))
+    if stored != "admin":
+        sources.clear()
+    if ended := recorded - sources:
+        await session.execute(delete(AdministratorSourceRow).where(AdministratorSourceRow.account_id == account_id, AdministratorSourceRow.source.in_(ended)))
+    session.add_all([AdministratorSourceRow(account_id=account_id, source=source, at=datetime.now(UTC)) for source in sources - recorded])
+    await session.flush()
+    return stored
 
 
 def administrators(rows: Iterable[UserRow], ways: SignInWays, refusals: Refusals) -> list[UserRow]:

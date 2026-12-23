@@ -12,6 +12,7 @@ from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.user.access import AccountActRow, DisabledIdentityRow, IdentityHoldRow, InstallationFactRow, RoleLimitRow
+from deerflow.persistence.user.administrator_source import AdministratorSourceRow
 from deerflow.persistence.user.model import UserPreferenceRow, UserRow
 from deerflow.persistence.user.password_link import PasswordLinkRow
 
@@ -22,7 +23,7 @@ async def seated_accounts(tmp_path, request):
         async with sf.kw["bind"].begin() as connection:
             await connection.run_sync(UserRow.__table__.create)
             await connection.run_sync(UserPreferenceRow.__table__.create)
-            for row in (PasswordLinkRow, AccountActRow, InstallationFactRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow):
+            for row in (AdministratorSourceRow, PasswordLinkRow, AccountActRow, InstallationFactRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow):
                 await connection.run_sync(row.__table__.create)
             await create_synth_tables(connection)
         yield SQLiteUserRepository(sf), sf, files, catalog
@@ -146,6 +147,7 @@ async def test_borrowed_allowance_works_with_one_database_connection(seated_acco
         async with engine.begin() as connection:
             await connection.run_sync(UserRow.__table__.create)
             await connection.run_sync(InstallationFactRow.__table__.create)
+            await connection.run_sync(AdministratorSourceRow.__table__.create)
     sf = async_sessionmaker(engine, expire_on_commit=False)
     repo = SQLiteUserRepository(sf)
     config = StorageSpacesConfig(enabled=True, inventory_path=str(tmp_path / "unused.json"), plan=StoragePlan(users=1, user_gib=1, synths=0, synth_gib=1, company_gib=1))
