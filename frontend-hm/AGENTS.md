@@ -26,7 +26,8 @@ Offline logout expires session cookies through a frontend POST.
 ## Project Overview
 
 `/workspace/synths` lists synths under Mine and Shared with me; `/workspace/synths/company`
-is the administrator's page. `/workspace/instances` owns a synth's four tabs; the former
+is the administrator's page, and `/workspace/synths/copy` makes a shared copy of a private one
+while Gateway reports `synth_start`. `/workspace/instances` owns a synth's four tabs; the former
 addresses redirect. Apply current access and provider ceilings, account/role caches and
 retired-action fences. Retry exact intents; 202 is pending.
 Viewer-scoped `/api/search` is cancellable; demos filter locally. Synth previews use area URLs. Keep audited writes, hash checks and unique conflict copies.

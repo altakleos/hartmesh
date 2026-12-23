@@ -24,6 +24,13 @@ test("remembers the exact creation body under its account's key", () => {
   expect(readCreation("alice")).toEqual(request);
   expect(readCreation("bob")).toBeNull();
 });
+test("remembers what a shared copy is made from", () => {
+  const copy = { ...request, settings: undefined, copy_of: "b".repeat(32) };
+  rememberCreation("alice", copy);
+  expect(readCreation("alice")).toEqual(copy);
+  rememberCreation("alice", { ...copy, copy_of: "Researcher" });
+  expect(readCreation("alice")).toBeNull();
+});
 test("matches the unfinished entry by name", () => {
   expect(matchesCreation(request, { name: "Researcher" })).toBe(true);
   expect(matchesCreation(request, { name: "Another" })).toBe(false);

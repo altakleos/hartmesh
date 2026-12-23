@@ -11,6 +11,10 @@ const creation = z
     sharing: z.enum(["private", "shared"]),
     brief: z.string().max(65_536),
     settings: z.record(z.string(), z.unknown()).optional(),
+    copy_of: z
+      .string()
+      .regex(/^[0-9a-f]{32}$/)
+      .optional(),
   })
   .strict();
 

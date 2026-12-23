@@ -659,6 +659,7 @@ export default function ChatPage() {
                     kind={people.kind}
                     requesterId={people.requesterId}
                     refreshPeople={() => void people.refresh()}
+                    refreshSynth={() => void resident.refresh()}
                     reader={withdrawn ? undefined : reader}
                     refreshFiles={() => void resident.refresh()}
                     batchNoticeContainer={batchNoticeContainer}

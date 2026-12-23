@@ -1,3 +1,4 @@
+import { ADDED_SENTENCE } from "@/core/agent-instances/added-sentence";
 import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
 import { chatModelsEn } from "./chat-models-en";
@@ -801,8 +802,7 @@ export function createEnUS(product: string): Translations {
           },
           permanent: "You cannot change this later.",
         },
-        briefSuggestion:
-          "Keep to yourself what a person tells you about themselves or about a colleague, unless they would clearly expect you to pass it on.",
+        briefSuggestion: ADDED_SENTENCE["en-US"],
         briefSuggestionHelp:
           "The first sentence is a suggestion: keep it, change it or delete it. The synth follows what its brief says about what to keep to itself. It is an instruction, not a lock.",
         filesNote:
@@ -816,6 +816,7 @@ export function createEnUS(product: string): Translations {
           `${name} was created. A first conversation could not be opened; press New conversation to try again.`,
       },
       page: {
+        makeCopy: "Make a shared copy",
         youOwn: "You own this synth",
         pausedTitle: (name) => `${name} is paused.`,
         pausedOwnerHelp:
@@ -2766,6 +2767,7 @@ export function createEnUS(product: string): Translations {
       peopleControl: (n) => `People in this conversation: ${n}`,
       peopleCount: (n) => (n === 1 ? "1 person" : `${n} people`),
       openSynth: (name) => `Open ${name}'s page`,
+      shareSynth: (name) => `Share ${name}`,
       synthFiles: "This conversation's files",
       leave: "Remove from my list…",
       you: "(you)",

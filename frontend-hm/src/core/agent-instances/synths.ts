@@ -1,4 +1,5 @@
 import { getBackendBaseURL } from "@/core/config";
+import type { Localized } from "@/core/connections/types";
 import type { ExecutionReason } from "@/core/features/api";
 
 import { instanceBaseURL, request, write } from "./api";
@@ -62,7 +63,14 @@ export interface SynthDetail extends SynthView {
     execution: "ready" | "unavailable";
     reason: ExecutionReason | null;
   };
+  /** What its work is best done with. Only its owner receives this. */
+  job?: { needs: SynthNeed[]; first: Localized | null } | null;
 }
+
+export type SynthNeed =
+  | { file: Localized; for: "message" | "library" }
+  | { service: string }
+  | { time: string };
 
 export interface SynthCounts {
   allowed: number;
@@ -90,6 +98,8 @@ export interface CreateSynth {
   sharing: Sharing;
   brief: string;
   settings?: Record<string, unknown>;
+  /** The person's private synth this is a shared copy of. */
+  copy_of?: string;
 }
 
 export interface SynthDefinition {

@@ -1,0 +1,53 @@
+"use client";
+
+import { UserRoundPlus, Users } from "lucide-react";
+import { useId } from "react";
+
+import { NoPlaceNotice } from "@/components/workspace/instances/no-place-notice";
+import { useSharedCopy } from "@/components/workspace/instances/use-shared-copy";
+import { mayCopy } from "@/core/agent-instances/copies";
+import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
+import { useI18n } from "@/core/i18n/hooks";
+
+import { ConversationActionRow } from "./conversation-action-row";
+
+/** The menu's way to let colleagues use this synth: share it, or make a shared copy of a private one. */
+export function SynthSharingRow({
+  synth,
+  share,
+  go,
+}: {
+  synth: SynthDetail;
+  share: () => void;
+  go: (destination: string) => void;
+}) {
+  const { t } = useI18n();
+  const copy = useSharedCopy();
+  const reason = useId();
+  if (!copy.offered || !isOwner(synth)) return null;
+  if (mayCopy(synth))
+    return (
+      <>
+        <ConversationActionRow
+          icon={<Users />}
+          aria-describedby={copy.noPlace ? reason : undefined}
+          onClick={() => copy.start(synth.id, go)}
+        >
+          {t.synths.page.makeCopy}
+        </ConversationActionRow>
+        {copy.noPlace && (
+          <NoPlaceNotice id={reason} sentences={copy.noPlace} className="p-3" />
+        )}
+      </>
+    );
+  if (
+    synth.sharing !== "shared" ||
+    (synth.status !== "active" && synth.status !== "suspended")
+  )
+    return null;
+  return (
+    <ConversationActionRow icon={<UserRoundPlus />} onClick={share}>
+      {t.chatHeader.shareSynth(synth.name)}
+    </ConversationActionRow>
+  );
+}

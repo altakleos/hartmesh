@@ -36,12 +36,18 @@ export function CreationFailureNotice({
   providerName,
   supportURL,
   pageNotice,
+  because,
+  kept,
 }: {
   failure: CreationFailure;
   name: string;
   providerName?: string | null;
   supportURL?: string | null;
   pageNotice?: RefObject<HTMLDivElement | null>;
+  /** What the page itself knows to be in the way of this creation. */
+  because?: string | null;
+  /** How long the page keeps what was typed, where it says more than the usual sentence. */
+  kept?: string;
 }) {
   const { t } = useI18n();
   const { user } = useAuth();
@@ -71,7 +77,7 @@ export function CreationFailureNotice({
       ? [copy.lost(name)]
       : pageNotice && !administrator && error?.reason === "synth-none-free"
         ? [t.synths.list.noStorageMember]
-        : (reasons ?? [copy.failed(name)]);
+        : (reasons ?? [because ?? copy.failed(name)]);
   const support = administrator &&
     (error?.reason === "synth-limit" ||
       error?.reason === "synth-none-free") && (
@@ -101,7 +107,7 @@ export function CreationFailureNotice({
         {(final ? sentences : sentences.slice(1)).map((sentence) => (
           <span key={sentence}> {sentence}</span>
         ))}
-        {final && <span> {copy.kept}</span>}
+        {final && <span> {kept ?? copy.kept}</span>}
       </p>
       {support}
     </>
@@ -128,7 +134,7 @@ export function CreationFailureNotice({
           <p className="font-semibold">{copy.refused(name)}</p>
         )}
         {details}
-        {final && executionNotice && <p>{copy.kept}</p>}
+        {final && executionNotice && <p>{kept ?? copy.kept}</p>}
       </div>
     </div>
   );

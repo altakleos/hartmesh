@@ -668,6 +668,7 @@ export interface Translations {
       noConversation: (name: string) => string;
     };
     page: {
+      makeCopy: string;
       youOwn: string;
       pausedTitle: (name: string) => string;
       pausedOwnerHelp: string;
@@ -2116,6 +2117,7 @@ export interface Translations {
     peopleControl: (n: number) => string;
     peopleCount: (n: number) => string;
     openSynth: (name: string) => string;
+    shareSynth: (name: string) => string;
     synthFiles: string;
     leave: string;
     you: string;
