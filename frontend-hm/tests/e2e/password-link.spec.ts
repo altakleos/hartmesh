@@ -1,3 +1,6 @@
+import { createServer } from "node:http";
+import { type AddressInfo } from "node:net";
+
 import { expect, test, type Page, type Request } from "@playwright/test";
 
 const KEY = "Aa1Bb2Cc3Dd4Ee5Ff6Gg7H";
@@ -144,6 +147,40 @@ test(
     // what the document brings here.
     expect(html.indexOf("self.__next_f")).toBeGreaterThan(taken);
     expect(html.indexOf("<body")).toBeGreaterThan(taken);
+  },
+);
+
+test(
+  "no other site can put the page into one of its own",
+  { tag: "@phone" },
+  async ({ page, baseURL }) => {
+    const heard = await listen(page);
+    await answer(page, "links/check", () => works());
+    // It could cover the address and leave only the field to be seen.
+    const site = createServer((_, response) => {
+      response.setHeader("Content-Type", "text/html");
+      response.end(`<iframe src="${baseURL}/start#${KEY}"></iframe>`);
+    });
+    await new Promise<void>((resolve) =>
+      site.listen(0, "127.0.0.1", () => resolve()),
+    );
+    try {
+      const asked = page.waitForResponse(`${baseURL}/start`);
+      const { port } = site.address() as AddressInfo;
+      await page.goto(`http://127.0.0.1:${port}/`);
+      const headers = (await asked).headers();
+      expect(headers["content-security-policy"]).toBe("frame-ancestors 'none'");
+      expect(headers["x-frame-options"]).toBe("DENY");
+      // Time enough for the page to start, had it been let in.
+      await page.waitForTimeout(1500);
+      expect(heard.posts()).toEqual([]);
+      await expect(
+        page.frameLocator("iframe").locator("input, h1, h2"),
+      ).toHaveCount(0);
+    } finally {
+      site.closeAllConnections();
+      site.close();
+    }
   },
 );
 

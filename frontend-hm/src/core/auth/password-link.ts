@@ -35,11 +35,16 @@ export function passwordLinkScript() {
 }
 
 let held: string | null = null;
+// Whether a password was tried at the sign-in for this key without success.
+let tried = false;
 
 /** The key of the link that was opened last. */
 export function currentKey(): string | null {
   const link = window.passwordLink;
-  if (link?.key) held = link.key;
+  if (link?.key && link.key !== held) {
+    held = link.key;
+    tried = false;
+  }
   if (link) {
     delete link.key;
     // Going back over a second link then stays on this page.
@@ -68,7 +73,7 @@ export type Look =
 
 export type Problem = "tooShort" | "tooCommon" | "notSaved" | "tooMany";
 /** What was typed, while nobody knows whether it was saved. */
-export type Sent = { address: string; password: string; refused?: boolean };
+export type Sent = { address: string; password: string };
 export type Outcome =
   | { signedIn: true }
   | { problem: Problem; look?: Look }
@@ -76,38 +81,50 @@ export type Outcome =
 
 type Answer = { status: number; code?: string; data?: unknown };
 
-/** Undefined when no answer came. The reason is dropped: nobody may print it. */
-async function post(
+/**
+ * Undefined when no answer came. The reason is dropped: nobody may print it.
+ * Throws once ``signal`` is aborted, so that nothing more is sent either.
+ */
+async function send(
   path: string,
-  body: object | URLSearchParams | undefined,
+  init: RequestInit,
+  signal: AbortSignal,
   timeout = AUTH_REQUEST_TIMEOUT_MS,
 ): Promise<Answer | undefined> {
+  let answer: Answer | undefined;
   try {
-    const form = body instanceof URLSearchParams;
     const response = await fetch(`/api/v1/auth/${path}`, {
-      method: "POST",
-      headers:
-        body && !form ? { "Content-Type": "application/json" } : undefined,
-      body: form ? body : body && JSON.stringify(body),
+      ...init,
       cache: "no-store",
       credentials: "include",
-      signal: AbortSignal.timeout(timeout),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
     });
     const data: unknown = await response.json().catch(() => undefined);
     const refusal = refusalSchema.safeParse(data);
-    return {
-      status: response.status,
-      code: refusal.data?.detail.code,
-      data,
-    };
+    answer = { status: response.status, code: refusal.data?.detail.code, data };
   } catch {
-    return undefined;
+    // Answered below.
   }
+  signal.throwIfAborted();
+  return answer;
 }
 
+const json = (body: object): RequestInit => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
 /** Whose link it is. Without a key only whether there are links at all. */
-export async function look(key: string | null): Promise<Look> {
-  const answer = await post("links/check", key === null ? {} : { key });
+export async function look(
+  key: string | null,
+  signal: AbortSignal,
+): Promise<Look> {
+  const answer = await send(
+    "links/check",
+    json(key === null ? {} : { key }),
+    signal,
+  );
   if (answer?.status === 404) return { at: "missing" };
   if (key === null) return { at: "noKey" };
   const found =
@@ -129,12 +146,14 @@ const opensNothing = (answer?: Answer) =>
 
 export async function choose(
   key: string,
-  { address, password }: Sent,
+  sent: Sent,
   rememberMe: boolean,
+  signal: AbortSignal,
 ): Promise<Outcome> {
-  const answer = await post(
+  const answer = await send(
     "links/choose",
-    { key, password, remember_me: rememberMe },
+    json({ key, password: sent.password, remember_me: rememberMe }),
+    signal,
     CHOOSE_TIMEOUT_MS,
   );
   if (answer?.status === 200) return { signedIn: true };
@@ -149,57 +168,83 @@ export async function choose(
     case "sign_on_required":
       return { look: { at: "dead" } };
     case "signed_in_as_other":
-      return { look: await look(key) };
+      return { look: await look(key, signal) };
   }
   if (answer?.status === 404) return { look: { at: "missing" } };
   if (answer?.status === 429) return { problem: "tooMany" };
-  const sent = { address, password };
+  const ask = () => settle(key, sent, rememberMe, signal);
   // A server that says it is busy has most likely saved nothing.
-  if (answer?.code === "busy") return settle(key, sent, rememberMe);
-  return signIn(sent, rememberMe, () => settle(key, sent, rememberMe));
+  if (answer?.code === "busy" || tried) return ask();
+  return signIn(sent, rememberMe, signal, ask);
 }
 
+/** One try for each link: a wrong one brings the account closer to its lock. */
 async function signIn(
   sent: Sent,
   rememberMe: boolean,
+  signal: AbortSignal,
   otherwise: () => Promise<Outcome>,
 ): Promise<Outcome> {
-  const answer = await post(
+  tried = true;
+  const answer = await send(
     "login/local",
-    new URLSearchParams({
-      username: sent.address,
-      password: sent.password,
-      remember_me: String(rememberMe),
-    }),
+    {
+      method: "POST",
+      body: new URLSearchParams({
+        username: sent.address,
+        password: sent.password,
+        remember_me: String(rememberMe),
+      }),
+    },
+    signal,
     CHOOSE_TIMEOUT_MS,
   );
   if (answer?.status === 200) return { signedIn: true };
-  if (answer?.status === 429)
+  if (answer?.status === 429) {
+    // Turned away before anybody looked at the password.
+    tried = false;
     return { look: { at: "tooMany" }, unsettled: sent };
+  }
   if (!answer || answer.status >= 500)
     return { look: { at: "unreachable" }, unsettled: sent };
-  sent.refused = true;
   return otherwise();
 }
 
 /**
  * Find out whether a password was saved whose answer never came. A link that
- * still works says no; one that is used up is worth a try with the password,
- * unless that try was made before.
+ * still works says no; one that is used up is worth the one try.
  */
 export async function settle(
   key: string,
   sent: Sent,
   rememberMe: boolean,
+  signal: AbortSignal,
 ): Promise<Outcome> {
-  const now = await look(key);
+  const now = await look(key, signal);
   if (now.at === "choose") return { problem: "notSaved", look: now };
   if (now.at === "unreachable" || now.at === "tooMany")
     return { look: now, unsettled: sent };
-  if (now.at !== "dead" || sent.refused) return { look: now };
-  return signIn(sent, rememberMe, () => Promise.resolve({ look: now }));
+  if (now.at !== "dead" || tried) return { look: now };
+  return signIn(sent, rememberMe, signal, () => Promise.resolve({ look: now }));
 }
 
-export async function signOut(): Promise<boolean> {
-  return (await post("logout", undefined))?.status === 200;
+export async function signOut(signal: AbortSignal): Promise<boolean> {
+  return (await send("logout", { method: "POST" }, signal))?.status === 200;
+}
+
+const personSchema = z.object({
+  name: z.string().nullish(),
+  email: z.string(),
+});
+
+/** Null also when nobody can tell. */
+export async function whoIsSignedIn(
+  signal: AbortSignal,
+): Promise<string | null> {
+  const answer = await send("me", {}, signal);
+  const person =
+    answer?.status === 200
+      ? personSchema.safeParse(answer.data).data
+      : undefined;
+  return person ? (person.name ?? person.email) : null;
 }

@@ -20,6 +20,7 @@ import {
   look,
   settle,
   signOut,
+  whoIsSignedIn,
   type Look,
   type Outcome,
   type Problem,
@@ -31,6 +32,8 @@ import {
 } from "@/core/auth/remember-login";
 import { clearChatCodes } from "@/core/channels/code-store";
 import { useI18n } from "@/core/i18n/hooks";
+
+type Question = (signal: AbortSignal) => Promise<Outcome>;
 
 /** ``signedIn`` is who the server found signed in when it made the page. */
 export function StartPage({ signedIn }: { signedIn: string | null }) {
@@ -44,15 +47,27 @@ export function StartPage({ signedIn }: { signedIn: string | null }) {
   const [problem, setProblem] = useState<Problem | "empty" | null>(null);
   const [busy, setBusy] = useState(false);
   const field = useRef<HTMLInputElement>(null);
-  // Only the latest question may change the page.
-  const turn = useRef(0);
+  // Only the latest question may go on and change the page.
+  const asking = useRef<AbortController>(undefined);
+  const told = useRef(false);
   const unsettled = useRef<Sent | null>(null);
 
-  const ask = useCallback(async (question: () => Promise<Outcome>) => {
-    const mine = ++turn.current;
+  const ask = useCallback(async (question: Question) => {
+    asking.current?.abort();
+    const { signal } = (asking.current = new AbortController());
     setBusy(true);
-    const outcome = await question();
-    if (mine !== turn.current) return;
+    let outcome: Outcome;
+    try {
+      outcome = await question(signal);
+      // Until then it is as the server said when it made the page.
+      if (told.current && "look" in outcome && outcome.look?.at === "dead")
+        setPerson(await whoIsSignedIn(signal));
+    } catch (error) {
+      if (signal.aborted) return;
+      throw error;
+    }
+    if (signal.aborted) return;
+    told.current = true;
     if ("signedIn" in outcome) {
       const { address } = unsettled.current!;
       const { rememberMe } = loadRememberLoginPreference();
@@ -79,21 +94,22 @@ export function StartPage({ signedIn }: { signedIn: string | null }) {
 
   const lookAgain = useCallback(
     () =>
-      ask(async () => {
+      ask(async (signal) => {
         const key = currentKey();
         return key && unsettled.current
           ? settle(
               key,
               unsettled.current,
               loadRememberLoginPreference().rememberMe,
+              signal,
             )
-          : { look: await look(key) };
+          : { look: await look(key, signal) };
       }),
     [ask],
   );
 
   useEffect(() => {
-    const questions = turn;
+    const latest = asking;
     const another = () => {
       if (!window.passwordLink?.key) return;
       unsettled.current = null;
@@ -108,7 +124,7 @@ export function StartPage({ signedIn }: { signedIn: string | null }) {
     window.addEventListener("pageshow", restored);
     void lookAgain();
     return () => {
-      questions.current += 1;
+      latest.current?.abort();
       window.removeEventListener("hashchange", another);
       window.removeEventListener("pageshow", restored);
     };
@@ -191,9 +207,9 @@ export function StartPage({ signedIn }: { signedIn: string | null }) {
           <p>{copy.otherHint}</p>
           {primary(t.workspace.logout, () => {
             clearChatCodes();
-            void ask(async () => ({
-              look: (await signOut())
-                ? await look(currentKey())
+            void ask(async (signal) => ({
+              look: (await signOut(signal))
+                ? await look(currentKey(), signal)
                 : { at: "unreachable" },
             }));
           })}
@@ -216,7 +232,9 @@ export function StartPage({ signedIn }: { signedIn: string | null }) {
     }
     const sent = { address, password };
     unsettled.current = sent;
-    void ask(() => choose(key, sent, loadRememberLoginPreference().rememberMe));
+    void ask((signal) =>
+      choose(key, sent, loadRememberLoginPreference().rememberMe, signal),
+    );
   };
   const problems = {
     empty: t.login.passwordRequired,

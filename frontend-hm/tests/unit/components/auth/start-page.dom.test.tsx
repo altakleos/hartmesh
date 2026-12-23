@@ -26,6 +26,7 @@ const CHECK = "/api/v1/auth/links/check";
 const CHOOSE = "/api/v1/auth/links/choose";
 const SIGN_IN = "/api/v1/auth/login/local";
 const SIGN_OUT = "/api/v1/auth/logout";
+const ME = "/api/v1/auth/me";
 
 type Answer = [status: number, body?: unknown] | "lost";
 const refused = (status: number, code: string): Answer => [
@@ -247,6 +248,18 @@ describe("somebody else is signed in", () => {
     expect(sessionStorage.getItem("pendingChatCodes")).toBeNull();
   });
 
+  it("names nobody any longer when the link died while signing out", async () => {
+    server({ [CHECK]: [beside] });
+    open(KEY, "Ben Berg");
+    await heading("This link is for somebody else");
+    server({ [SIGN_OUT]: [[200]], [CHECK]: [dead], [ME]: [[401]] });
+    fireEvent.click(button("Sign out"));
+    await heading("This link no longer works");
+    screen.getByText("Sign in, or ask an administrator for a new one.");
+    screen.getByRole("link", { name: "Sign in" });
+    expect(paths()).toEqual([SIGN_OUT, CHECK, ME]);
+  });
+
   it("uses the address of somebody without a name", async () => {
     server({
       [CHECK]: [
@@ -387,20 +400,45 @@ describe("the answer to choosing is lost", () => {
   });
 
   it.each([
-    [works(), "Your password could not be saved. Try again."],
-    [dead, "This link no longer works"],
-  ])("looks at the link once that is refused", async (now, told) => {
+    [works(), "Your password could not be saved. Try again.", []],
+    [dead, "This link no longer works", [ME]],
+  ])("looks at the link once that is refused", async (now, told, more) => {
     await lose({
       [SIGN_IN]: [refused(401, "invalid_credentials")],
       [CHECK]: [now],
     });
     await screen.findByText(told);
-    expect(paths()).toEqual([CHOOSE, SIGN_IN, CHECK]);
+    expect(paths()).toEqual([CHOOSE, SIGN_IN, CHECK, ...more]);
   });
 
-  it("looks first when the second answer is lost too, and then signs in", async () => {
+  it("asks who is signed in when that answer is lost too", async () => {
     await lose({ [SIGN_IN]: ["lost"] });
     await heading("HartMesh cannot reach its server.");
+    server({
+      [CHECK]: [dead],
+      [ME]: [[200, { name: null, email: "ana@example.com" }]],
+    });
+    fireEvent.click(button("Try again"));
+    await heading("This link no longer works");
+    screen.getByText("You are signed in as ana@example.com.");
+    expect(paths()).toEqual([CHECK, ME]);
+  });
+
+  it("tries no other password once one try may have been wrong", async () => {
+    await lose({ [SIGN_IN]: ["lost"] });
+    await heading("HartMesh cannot reach its server.");
+    server({ [CHECK]: [works()] });
+    fireEvent.click(button("Try again"));
+    await screen.findByText("Your password could not be saved. Try again.");
+    server({ [CHOOSE]: ["lost"], [CHECK]: [dead] });
+    await choose("another-long-one");
+    await heading("This link no longer works");
+    expect(paths()).toEqual([CHOOSE, CHECK, ME]);
+  });
+
+  it("signs in later when it had to wait and nothing was tried", async () => {
+    await lose({ [SIGN_IN]: [[429]] });
+    await screen.findByText("Too many tries.");
     server({ [CHECK]: [dead], [SIGN_IN]: [[200]] });
     fireEvent.click(button("Try again"));
     await waitFor(() => expect(replace).toHaveBeenCalled());
@@ -416,7 +454,7 @@ describe("the answer to choosing is lost", () => {
     server({ [CHECK]: [dead] });
     fireEvent.click(button("Try again"));
     await heading("This link no longer works");
-    expect(paths()).toEqual([CHECK]);
+    expect(paths()).toEqual([CHECK, ME]);
   });
 
   it("does not call the link dead while signing in has to wait", async () => {
@@ -457,16 +495,56 @@ describe("the page stays open", () => {
     open();
     await heading("Set up your account");
     let late: (answer: Response) => void = () => undefined;
-    rs.mocked(fetch).mockImplementationOnce(
-      () => new Promise((resolve) => (late = resolve)),
-    );
+    let sending: AbortSignal | null | undefined;
+    rs.mocked(fetch).mockImplementationOnce((_, init) => {
+      sending = init?.signal;
+      return new Promise((resolve) => (late = resolve));
+    });
     await choose();
     server({ [CHECK]: [works({ kind: "new", address: "dora@example.com" })] });
     act(() => press("Another1Key2Of3Dora4567"));
     await heading("Choose a new password");
+    expect(sending?.aborted).toBe(true);
     await act(async () => late(new Response("{}", { status: 410 })));
     screen.getByRole("heading", { name: "Choose a new password" });
     expect(field().value).toBe("");
+  });
+
+  it.each(["choosing", "signing in"])(
+    "drops the first link and its password when a second comes while %s",
+    async (step) => {
+      server({ [CHECK]: [works()], [CHOOSE]: ["lost"] });
+      open();
+      await heading("Set up your account");
+      let lose: (error: Error) => void = () => undefined;
+      const answer = rs.mocked(fetch).getMockImplementation()!;
+      const last = step === "choosing" ? CHOOSE : SIGN_IN;
+      rs.mocked(fetch).mockImplementation((path, init) =>
+        path === last
+          ? new Promise((_, reject) => (lose = reject))
+          : answer(path, init),
+      );
+      await choose();
+      await act(async () => undefined);
+      server({ [CHECK]: [works({ address: "dora@example.com" })] });
+      act(() => press("Another1Key2Of3Dora4567"));
+      await screen.findByText("dora@example.com");
+      rs.mocked(fetch).mockImplementation(answer);
+      await act(async () => lose(new TypeError("connection lost")));
+      expect(paths()).toEqual([CHECK]);
+      expect(screen.queryByRole("alert")).toBeNull();
+    },
+  );
+
+  it("does not try the password of the first link for the second", async () => {
+    server({ [CHECK]: [works()], [CHOOSE]: ["lost"], [SIGN_IN]: ["lost"] });
+    open();
+    await choose();
+    await heading("HartMesh cannot reach its server.");
+    server({ [CHECK]: [dead] });
+    act(() => press("Another1Key2Of3Dora4567"));
+    await heading("This link no longer works");
+    expect(paths()).toEqual([CHECK, ME]);
   });
 
   it("leaves the way to the content alone", async () => {
