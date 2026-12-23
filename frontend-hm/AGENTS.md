@@ -137,6 +137,8 @@ Rstest has node and happy-dom projects in `rstest.config.ts`. Pure logic uses
 `*.test.ts(x)`; React hooks/components use `*.dom.test.ts(x)`. Keep effect,
 cleanup and store-order tests under real React rather than mocking React.
 Only DOM tests pay the document environment's higher runtime cost.
+Their `findBy*` and `waitFor` return after pending passive effects have run
+(`tests/unit/helpers/effects-have-run.ts`).
 Content/state DOM suites may mock decorative `FlipDisplay` with
 `tests/unit/helpers/flip-display.tsx` (keeps children, classes and keyed
 remounts): Happy DOM 21 rejects a cancelled animation's `finished` promise.
