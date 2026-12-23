@@ -264,6 +264,57 @@ export const connectionsEn = {
     off: "Switch off",
     switchingOff: "Switching off…",
   },
+  /** The provider's app, as administrators see it under Services. */
+  app: {
+    ready: "Ready to use. People just sign in with {vendor}.",
+    trouble: "Trouble signing in?",
+    useOwn: "Use your own {vendor} app instead",
+    back: "Back to the simple way",
+    simpler: "There is a simpler way",
+    simplerBody: "People just sign in with {vendor}.",
+    everyoneStays: "Everyone stays connected.",
+    switch: "Switch",
+    switching: "Switching…",
+    switched: "Done. People now just sign in with {vendor}.",
+    useOld: "Use your old {vendor} app again",
+    usingOld: "Done. People sign in with your own {vendor} app again.",
+    oldUsers: "{n} connections still use your old {vendor} app.",
+    oldUser: "1 connection still uses your old {vendor} app.",
+    oldUnused: "Nobody uses your old {vendor} app any more.",
+    remove: "Remove the old app",
+    removeTitle: "Remove your old {vendor} app?",
+    removeSeveral:
+      "{n} connections still use it. They stop within about an hour, and each person signs in again.",
+    removeOne:
+      "1 connection still uses it. It stops within about an hour, and its person signs in again.",
+    removeNone: "Nobody uses it any more.",
+    removeConfirm: "Remove",
+    removed: "Your old {vendor} app is removed.",
+    rowState: {
+      stopped: 'New sign-ins are stopped for now. Open "Details".',
+      ended: 'Nobody can use it right now. Open "Details".',
+    },
+    state: {
+      stopped:
+        "New sign-ins are stopped for now. Whoever is connected stays connected. Ask {provider} when it comes back.",
+      ended:
+        "Not available right now. Every connection is kept. Ask {provider} when it comes back.",
+    },
+    private: "Private {vendor} accounts",
+    privateOff: "Only work accounts can connect.",
+    privateOn: "Any {vendor} account can connect.",
+    privateTitle: "Allow only work accounts?",
+    privateSeveral:
+      "{n} private {vendor} accounts are connected. They stop working at once. They are kept: allowing private accounts again brings them back.",
+    privateOne:
+      "1 private {vendor} account is connected. It stops working at once. It is kept: allowing private accounts again brings it back.",
+    privateConfirm: "Allow only work accounts",
+    failed: "Could not save the change. Try again.",
+    notAvailable:
+      "Signing in to {vendor} isn't available right now. Ask {provider}.",
+    backInUse:
+      "People sign in with your own {vendor} app again, so it was not removed.",
+  },
   setup: {
     introNoGuide:
       "This is done once for your company. {service} needs an app (an OAuth client) made in your company's own {vendor} account. When you make it, give it the return address below as its redirect address. Then paste the client ID and the client secret it gives you.",

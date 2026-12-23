@@ -8,6 +8,8 @@ import type {
   Connection,
   Connections,
   ConnectionState,
+  PrivateAccounts,
+  ProviderApp,
   Scope,
   ServiceView,
 } from "./types";
@@ -94,5 +96,31 @@ export const saveClient = (
     secret ? { client_id: id, client_secret: secret } : { client_id: id },
     signal,
   );
-export const removeClient = (key: string, signal: AbortSignal) =>
-  request(client(key), { method: "DELETE", signal });
+/** `kept`: only as an old app, and not if it came back into use meanwhile. */
+export const removeClient = (key: string, signal: AbortSignal, kept = false) =>
+  request(client(key) + (kept ? "?kept=true" : ""), {
+    method: "DELETE",
+    signal,
+  });
+export const chooseApp = (
+  key: string,
+  use: ProviderApp["in_use"],
+  signal: AbortSignal,
+) =>
+  write<{ app: ProviderApp | null }>(
+    client(key) + "/app",
+    "PUT",
+    { use },
+    signal,
+  );
+export const allowPrivateAccounts = (
+  key: string,
+  allowed: boolean,
+  signal: AbortSignal,
+) =>
+  write<{ private_accounts: PrivateAccounts | null }>(
+    client(key) + "/private-accounts",
+    "PUT",
+    { allowed },
+    signal,
+  );

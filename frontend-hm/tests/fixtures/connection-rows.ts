@@ -1,6 +1,7 @@
 import type {
   Connection,
   Connections,
+  ProviderApp,
   ServiceView,
 } from "@/core/connections/types";
 
@@ -40,6 +41,40 @@ export function adminService(
     connection_count: count,
     ...changes,
   } as ServiceView;
+}
+
+/** A service where the provider offers its app: in use, open and tested, unless told otherwise. */
+export function appService(
+  id: string,
+  count: number,
+  app: Partial<ProviderApp> = {},
+  changes: Partial<ServiceView> = {},
+): ServiceView {
+  const row = adminService(id, count, changes);
+  const all: ProviderApp = {
+    in_use: "provider",
+    state: "open",
+    tested: true,
+    trouble: {
+      en: "Your {vendor} administrator can allow {product} under Apps. Set it to **Trusted**.",
+      zh: "{vendor} 管理员可在 Apps 中允许 {product}，并设为 **Trusted**。",
+    },
+    own_app: app.in_use === "own",
+    own_connections: 0,
+    private_accounts: { allowed: false, number: 0, by: null, at: null },
+    ...app,
+  };
+  return {
+    ...row,
+    ...(all.in_use === "provider" && { sign_in_state: all.state }),
+    setup: {
+      ...row.setup!,
+      ...(all.own_app
+        ? { client_id: "saved-id" }
+        : { set_by: null, set_at: null }),
+      app: all,
+    },
+  };
 }
 
 /** The same service as everybody else's answer carries it. */

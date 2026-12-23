@@ -250,6 +250,54 @@ export const connectionsZh = {
     off: "关闭",
     switchingOff: "正在关闭…",
   },
+  /** The provider's app, as administrators see it under Services. */
+  app: {
+    ready: "可以使用。大家只需使用 {vendor} 登录。",
+    trouble: "登录遇到问题？",
+    useOwn: "改用自己的 {vendor} 应用",
+    back: "返回简单方式",
+    simpler: "有更简单的方式",
+    simplerBody: "大家只需使用 {vendor} 登录。",
+    everyoneStays: "所有人保持连接。",
+    switch: "切换",
+    switching: "正在切换…",
+    switched: "已完成。现在大家只需使用 {vendor} 登录。",
+    useOld: "重新使用旧的 {vendor} 应用",
+    usingOld: "已完成。大家重新使用自己的 {vendor} 应用登录。",
+    oldUsers: "仍有 {n} 个连接在使用旧的 {vendor} 应用。",
+    oldUser: "仍有 1 个连接在使用旧的 {vendor} 应用。",
+    oldUnused: "已经没有人使用旧的 {vendor} 应用。",
+    remove: "移除旧应用",
+    removeTitle: "移除旧的 {vendor} 应用？",
+    removeSeveral:
+      "仍有 {n} 个连接在使用它。它们会在约一小时内停止，每个人需要重新登录。",
+    removeOne:
+      "仍有 1 个连接在使用它。它会在约一小时内停止，使用者需要重新登录。",
+    removeNone: "已经没有人使用它。",
+    removeConfirm: "移除",
+    removed: "旧的 {vendor} 应用已移除。",
+    rowState: {
+      stopped: "目前暂停新的登录。请打开“详情”。",
+      ended: "目前无人可以使用。请打开“详情”。",
+    },
+    state: {
+      stopped:
+        "目前暂停新的登录。已连接的人保持连接。请向 {provider} 询问何时恢复。",
+      ended: "目前不可用。所有连接都会保留。请向 {provider} 询问何时恢复。",
+    },
+    private: "私人 {vendor} 账号",
+    privateOff: "只有工作账号可以连接。",
+    privateOn: "任何 {vendor} 账号都可以连接。",
+    privateTitle: "只允许工作账号？",
+    privateSeveral:
+      "已连接 {n} 个私人 {vendor} 账号。它们会立即停止工作。连接会保留：重新允许私人账号后即可恢复。",
+    privateOne:
+      "已连接 1 个私人 {vendor} 账号。它会立即停止工作。连接会保留：重新允许私人账号后即可恢复。",
+    privateConfirm: "只允许工作账号",
+    failed: "无法保存更改。请重试。",
+    notAvailable: "目前无法登录 {vendor}。请联系 {provider}。",
+    backInUse: "大家重新使用自己的 {vendor} 应用登录，因此未移除。",
+  },
   setup: {
     introNoGuide:
       "公司只需设置一次。{service} 需要在公司自己的 {vendor} 账户中创建一个应用（OAuth 客户端）。创建时，请将下方的返回地址设为重定向地址，然后粘贴获得的客户端 ID 和密钥。",

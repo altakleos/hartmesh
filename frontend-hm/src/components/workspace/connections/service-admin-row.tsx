@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -8,6 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { dateText } from "@/core/agent-instances/dates";
 import {
+  allowPrivateAccounts,
+  chooseApp,
   removeClient,
   saveClient,
   switchService,
@@ -20,13 +22,24 @@ import { entryText, fillEntry } from "@/core/connections/presentation";
 import type {
   ClientSetup,
   Connections,
+  ProviderApp,
   ServiceView,
 } from "@/core/connections/types";
 
 import { LowRow } from "../settings/low-row";
+import { closeSettingsLayers } from "../settings/settings-dialog-store";
 
 import { EntryStep, guideLink } from "./entry-step";
 import { ActionDialog, ServiceTile } from "./parts";
+import {
+  AppDetails,
+  isDone,
+  PrivateAccountsQuestion,
+  RemoveAppQuestion,
+  SimplerWay,
+  TextButton,
+  type AppAct,
+} from "./provider-app";
 
 export function ServiceAdminRow({
   row,
@@ -44,7 +57,23 @@ export function ServiceAdminRow({
   const { copy, t, language, locale, fmt } = useConnectionCopy(row.name);
   const { busy, run, error, setError } = useConnectionAction(row.name, true);
   const setup = row.setup;
-  const [dialog, setDialog] = useState<"setup" | "off" | "remove" | null>(null);
+  const [dialog, setDialog] = useState<
+    "details" | "setup" | "off" | "remove" | null
+  >(null);
+  const app = setup?.app;
+  /** People sign in with the provider's app. */
+  const simple = app?.in_use === "provider";
+  // What the list last said of it. Details keeps that until it is closed.
+  const [shown, setShown] = useState(app);
+  if (app && shown !== app && (simple || dialog !== "details")) setShown(app);
+  /** What a window about the app asks, over it: "remove-old" is about a kept one. */
+  const [question, setQuestion] = useState<
+    "remove" | "remove-old" | "private" | null
+  >(null);
+  /** What was last done about the app, for its refusal and for a lost answer. */
+  const [act, setAct] = useState<AppAct | null>(null);
+  const removeRef = useRef<HTMLButtonElement>(null);
+  const privateRef = useRef<HTMLButtonElement>(null);
   const [id, setID] = useState("");
   const [secret, setSecret] = useState("");
   /** Where the switch was last asked to go. */
@@ -78,7 +107,7 @@ export function ServiceAdminRow({
     services: args.services,
   };
   const stepValues = { ...noteValues, scopes: args.scopes };
-  const saved = !!setup && setup.state !== "needed";
+  const saved = app ? app.own_app : !!setup && setup.state !== "needed";
   const requiresSecret =
     !saved ||
     id !== setup?.client_id ||
@@ -129,6 +158,8 @@ export function ServiceAdminRow({
     setup?.state === "service-moved"
   )
     warning = copy.services.setup[setup.state];
+  else if (simple && app.state !== "open")
+    warning = copy.app.rowState[app.state];
   const whoAndWhen = (
     who: string | null | undefined,
     when: string | null | undefined,
@@ -158,9 +189,17 @@ export function ServiceAdminRow({
   );
   function close() {
     setDialog(null);
+    setQuestion(null);
     setID("");
     setSecret("");
+    setAct(null);
     setError("");
+  }
+  /** Nothing that was refused before is part of a new question. */
+  function ask(next: typeof question) {
+    setAct(null);
+    setError("");
+    setQuestion(next);
   }
   const change = (enabled: boolean) => {
     setWanted(enabled);
@@ -199,10 +238,126 @@ export function ServiceAdminRow({
                   : "being-set-up"
                 : item.status,
             setup: { ...item.setup, ...changes },
+            ...("app" in changes && {
+              sign_in_state:
+                changes.app?.in_use === "provider"
+                  ? changes.app.state
+                  : undefined,
+            }),
           }
         : item,
     ),
   });
+  const withApp = (data: Connections, next: ProviderApp | null | undefined) =>
+    withSetup(data, { state: "ready", app: next });
+  const about = { services: args.services, vendor: args.vendor };
+  /** Says what was done about the app, and returns to the row, or to the switch. */
+  function finish(done: AppAct) {
+    if (done === "allow" || done === "restrict") {
+      ask(null);
+      return;
+    }
+    const text = {
+      switch: copy.app.switched,
+      "use-old": copy.app.usingOld,
+      "use-new": copy.setup.saved,
+      remove: copy.app.removed,
+    }[done];
+    notify(fmt(text, about));
+    closeSettingsLayers(close);
+  }
+  const notAvailable = fmt(copy.app.notAvailable, about);
+  const backInUse = fmt(copy.app.backInUse, about);
+  function changeApp<T>(
+    next: AppAct,
+    work: (signal: AbortSignal) => Promise<T>,
+    update: (data: Connections, answer: T) => Connections,
+  ) {
+    setAct(next);
+    void run(work, () => finish(next), {
+      update,
+      name: args.vendor,
+      failed: copy.app.failed,
+      said: {
+        "sign-in-stopped": notAvailable,
+        "app-not-offered": next === "switch" ? notAvailable : copy.app.failed,
+        "app-in-use": backInUse,
+        "setup-needed": copy.app.failed,
+      },
+    });
+  }
+  const putInUse = (use: ProviderApp["in_use"]) =>
+    setup &&
+    changeApp(
+      use === "own" ? "use-old" : "switch",
+      (signal) => chooseApp(setup.client_key, use, signal),
+      (data, answer) => withApp(data, answer.app && { ...app, ...answer.app }),
+    );
+  const setPrivate = (allowed: boolean) =>
+    setup &&
+    app &&
+    changeApp(
+      allowed ? "allow" : "restrict",
+      (signal) => allowPrivateAccounts(setup.client_key, allowed, signal),
+      (data, answer) =>
+        withApp(data, { ...app, private_accounts: answer.private_accounts }),
+    );
+  // An answer can be lost although the change was made, somebody else can be
+  // first, and what Details says can be over.
+  const reached = !!error && !!act && isDone(act, app, setup?.client_id === id);
+  // What a question says holds only while people can sign in again.
+  if (question && app?.state !== "open" && !busy && !reached) setQuestion(null);
+  const outdated = dialog === "details" && !simple && (!act || !!error);
+  const over = !busy && (reached ? act : outdated ? "outdated" : null);
+  const settle = useEffectEvent((what: AppAct | "outdated") => {
+    if (what !== "outdated") {
+      finish(what);
+      return;
+    }
+    // Each window clears the refusal as it closes. The row then has it.
+    const refused = error;
+    if (!refused && question === "remove-old" && app) notify(backInUse);
+    closeSettingsLayers(() => {
+      close();
+      setError(refused);
+    });
+  });
+  useEffect(() => {
+    if (!over) return;
+    // The focus needs the links of the list as it is now.
+    const timer = setTimeout(() => settle(over));
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- an effect event is no dependency
+  }, [over]);
+  /** The same question for a kept app and for one that the provider's replaces. */
+  const removesApp = app?.state === "open";
+  // A refusal stays in its card, also when the list then takes the app away.
+  const card =
+    !simple && (app?.state === "open" || (act === "switch" && !!error));
+  const asked = question &&
+    app && {
+      app,
+      vendor: args.vendor,
+      busy,
+      error,
+      onClose: () => ask(null),
+    };
+  const removed: Partial<ClientSetup> = {
+    client_id: null,
+    set_by: null,
+    set_at: null,
+    ...(app
+      ? {
+          state: "ready",
+          app: {
+            ...app,
+            in_use: "provider",
+            own_app: false,
+            own_connections: 0,
+          },
+        }
+      : { state: "needed" }),
+  };
   const returnAddress = (
     <div className="space-y-2">
       <label className="grid gap-1">
@@ -255,17 +410,20 @@ export function ServiceAdminRow({
           setup?.client === "provided"
             ? [
                 {
-                  label: saved
-                    ? copy.services.setup.change
-                    : copy.services.setup.open,
+                  label: simple
+                    ? copy.sheets.details
+                    : saved
+                      ? copy.services.setup.change
+                      : copy.services.setup.open,
                   held: busy,
                   onClick: (button) => {
                     opener.current = button;
                     setWanted(null);
+                    setAct(null);
                     setError("");
                     setID(setup.client_id ?? "");
                     setSecret("");
-                    setDialog("setup");
+                    setDialog(simple ? "details" : "setup");
                   },
                 },
               ]
@@ -323,139 +481,247 @@ export function ServiceAdminRow({
           )}
         </ActionDialog>
       )}
-      {dialog === "setup" && setup && (
+      {(dialog === "setup" || dialog === "details") && setup && (
         <ActionDialog
-          title={fmt(copy.setup.title, args)}
-          confirm={copy.setup.save}
+          view={dialog === "details" ? `details-${shown?.state}` : dialog}
+          title={
+            dialog === "details" ? args.services : fmt(copy.setup.title, args)
+          }
+          confirm={dialog === "details" ? copy.sheets.done : copy.setup.save}
+          pending={act && act !== "use-new" ? copy.setup.save : undefined}
           disabled={!address}
           busy={busy}
           returnFocus={opener}
           topOnPhone
+          atTitle={!!app}
           onClose={close}
-          onConfirm={() => {
-            if (!secret && requiresSecret) {
-              setError(copy.setup.secretNeeded);
-              return;
-            }
-            void run(
-              (signal) => saveClient(setup.client_key, id, secret, signal),
-              () => {
-                close();
-                notify(fmt(copy.setup.saved, args));
-              },
-              {
-                setup: true,
-                update: (data, answer) =>
-                  withSetup(data, { ...answer, state: "ready" }),
-              },
-            );
-          }}
+          onConfirm={
+            dialog === "details"
+              ? undefined
+              : () => {
+                  setAct(simple ? "use-new" : null);
+                  if (!secret && requiresSecret) {
+                    setError(copy.setup.secretNeeded);
+                    return;
+                  }
+                  void run(
+                    (signal) =>
+                      saveClient(setup.client_key, id, secret, signal),
+                    () => {
+                      close();
+                      notify(fmt(copy.setup.saved, args));
+                    },
+                    {
+                      setup: true,
+                      update: (data, answer) =>
+                        withSetup(data, {
+                          ...answer,
+                          state: "ready",
+                          ...(app && {
+                            app: { ...app, in_use: "own", own_app: true },
+                          }),
+                        }),
+                    },
+                  );
+                }
+          }
         >
-          {sharedWith.length > 0 && (
-            <p className="[overflow-wrap:anywhere]">
-              {fmt(copy.services.setup.shared, {
-                services: list.format(sharedWith),
-              })}
-            </p>
-          )}
-          <p>{fmt(guide ? copy.setup.intro : copy.setup.introNoGuide, args)}</p>
-          {(setUpBy || switchedOn) && (
-            <p className="text-muted-foreground text-sm">
-              {[setUpBy, switchedOn]
-                .filter(Boolean)
-                .join(locale === "zh-CN" ? "" : " ")}
-            </p>
-          )}
-          {!guide && args.scopes && (
-            <p className="[overflow-wrap:anywhere]">
-              {fmt(copy.setup.scopesNoGuide, args)}
-            </p>
-          )}
-          {steps.length > 0 && (
-            <ol className="list-decimal space-y-3 pl-6">
-              {steps.map((step, index) => {
-                const href = step.link && guideLink(step.link);
-                return (
-                  <li
-                    key={index}
-                    className="space-y-2 [overflow-wrap:anywhere]"
-                  >
-                    <p>
-                      <EntryStep
-                        text={entryText(step.text, language) ?? ""}
-                        values={stepValues}
-                      />
-                    </p>
-                    {step.link && (
-                      <p>
-                        {href ? (
-                          <a
-                            href={href}
-                            aria-label={fmt(copy.setup.linkNewTab, {
-                              address: step.link.replace(/^https:\/\//i, ""),
-                            })}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            referrerPolicy="no-referrer"
-                            className="control-target text-primary inline-flex items-center underline"
-                          >
-                            {step.link.replace(/^https:\/\//i, "")}
-                          </a>
-                        ) : (
-                          step.link
+          {dialog === "details" ? (
+            shown && (
+              <AppDetails
+                app={shown}
+                vendor={args.vendor}
+                services={args.services}
+                busy={busy}
+                error={{ act, text: question ? "" : error }}
+                removeRef={removeRef}
+                privateRef={privateRef}
+                onPrivate={(allowed) => {
+                  if (!allowed && shown.private_accounts?.number)
+                    ask("private");
+                  else setPrivate(allowed);
+                }}
+                onUseOwn={() => {
+                  setAct(null);
+                  setError("");
+                  setDialog("setup");
+                }}
+                onUseOld={() => putInUse("own")}
+                onRemove={() => ask("remove-old")}
+              />
+            )
+          ) : (
+            <>
+              {simple && (
+                <TextButton
+                  held={busy}
+                  onClick={() => {
+                    setAct(null);
+                    setError("");
+                    setDialog("details");
+                  }}
+                >
+                  {copy.app.back}
+                </TextButton>
+              )}
+              {card && shown && (
+                <SimplerWay
+                  app={shown}
+                  vendor={args.vendor}
+                  busy={busy}
+                  switching={busy && act === "switch"}
+                  error={act === "switch" ? error : ""}
+                  onSwitch={() => putInUse("provider")}
+                />
+              )}
+              {sharedWith.length > 0 && (
+                <p className="[overflow-wrap:anywhere]">
+                  {fmt(copy.services.setup.shared, {
+                    services: list.format(sharedWith),
+                  })}
+                </p>
+              )}
+              <p>
+                {fmt(guide ? copy.setup.intro : copy.setup.introNoGuide, args)}
+              </p>
+              {(setUpBy || switchedOn) && (
+                <p className="text-muted-foreground text-sm">
+                  {[setUpBy, switchedOn]
+                    .filter(Boolean)
+                    .join(locale === "zh-CN" ? "" : " ")}
+                </p>
+              )}
+              {!guide && args.scopes && (
+                <p className="[overflow-wrap:anywhere]">
+                  {fmt(copy.setup.scopesNoGuide, args)}
+                </p>
+              )}
+              {steps.length > 0 && (
+                <ol className="list-decimal space-y-3 pl-6">
+                  {steps.map((step, index) => {
+                    const href = step.link && guideLink(step.link);
+                    return (
+                      <li
+                        key={index}
+                        className="space-y-2 [overflow-wrap:anywhere]"
+                      >
+                        <p>
+                          <EntryStep
+                            text={entryText(step.text, language) ?? ""}
+                            values={stepValues}
+                          />
+                        </p>
+                        {step.link && (
+                          <p>
+                            {href ? (
+                              <a
+                                href={href}
+                                aria-label={fmt(copy.setup.linkNewTab, {
+                                  address: step.link.replace(
+                                    /^https:\/\//i,
+                                    "",
+                                  ),
+                                })}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                referrerPolicy="no-referrer"
+                                className="control-target text-primary inline-flex items-center underline"
+                              >
+                                {step.link.replace(/^https:\/\//i, "")}
+                              </a>
+                            ) : (
+                              step.link
+                            )}
+                          </p>
                         )}
-                      </p>
-                    )}
-                    {step.return_address && returnAddress}
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-          {note && (
-            <p className="[overflow-wrap:anywhere]">
-              {fillEntry(note, noteValues)}
-            </p>
-          )}
-          <p>{fmt(copy.setup.wait, args)}</p>
-          {addressStep < 0 && returnAddress}
-          <label className="grid gap-1">
-            {copy.setup.clientId}
-            <Input
-              required
-              autoComplete="off"
-              value={id}
-              onChange={(e) => setID(e.target.value)}
-            />
-          </label>
-          <label className="grid gap-1">
-            {copy.setup.clientSecret}
-            <Input
-              type="password"
-              autoComplete="new-password"
-              value={secret}
-              onChange={(e) => setSecret(e.target.value)}
-            />
-          </label>
-          <p>
-            {requiresSecret ? copy.setup.secretHelp : copy.setup.secretSaved}
-          </p>
-          {error && <p role="alert">{error}</p>}
-          {saved && (
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={busy}
-              onClick={() => {
-                setSecret("");
-                setError("");
-                setDialog("remove");
-              }}
-            >
-              {copy.setup.remove}
-            </Button>
+                        {step.return_address && returnAddress}
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+              {note && (
+                <p className="[overflow-wrap:anywhere]">
+                  {fillEntry(note, noteValues)}
+                </p>
+              )}
+              <p>{fmt(copy.setup.wait, args)}</p>
+              {addressStep < 0 && returnAddress}
+              <label className="grid gap-1">
+                {copy.setup.clientId}
+                <Input
+                  required
+                  autoComplete="off"
+                  value={id}
+                  onChange={(e) => setID(e.target.value)}
+                />
+              </label>
+              <label className="grid gap-1">
+                {copy.setup.clientSecret}
+                <Input
+                  type="password"
+                  autoComplete="new-password"
+                  value={secret}
+                  onChange={(e) => setSecret(e.target.value)}
+                />
+              </label>
+              <p>
+                {requiresSecret
+                  ? copy.setup.secretHelp
+                  : copy.setup.secretSaved}
+              </p>
+              {error && !question && act !== "switch" && (
+                <p role="alert">{error}</p>
+              )}
+              {saved && !simple && (
+                <Button
+                  ref={removeRef}
+                  type="button"
+                  variant="destructive"
+                  disabled={busy}
+                  onClick={() => {
+                    if (removesApp) {
+                      ask("remove");
+                      return;
+                    }
+                    setError("");
+                    setSecret("");
+                    setDialog("remove");
+                  }}
+                >
+                  {copy.setup.remove}
+                </Button>
+              )}
+            </>
           )}
         </ActionDialog>
+      )}
+      {asked && question !== "private" && (
+        <RemoveAppQuestion
+          {...asked}
+          returnFocus={removeRef}
+          onConfirm={() =>
+            setup &&
+            changeApp(
+              "remove",
+              // As it was asked: the server refuses a kept one that is in use.
+              (signal) =>
+                removeClient(
+                  setup.client_key,
+                  signal,
+                  question === "remove-old",
+                ),
+              (data) => withSetup(data, removed),
+            )
+          }
+        />
+      )}
+      {asked && question === "private" && (
+        <PrivateAccountsQuestion
+          {...asked}
+          returnFocus={privateRef}
+          onConfirm={() => setPrivate(false)}
+        />
       )}
       {dialog === "remove" && setup && (
         <ActionDialog
@@ -468,15 +734,7 @@ export function ServiceAdminRow({
             void run(
               (signal) => removeClient(setup.client_key, signal),
               close,
-              {
-                update: (data) =>
-                  withSetup(data, {
-                    state: "needed",
-                    client_id: null,
-                    set_by: null,
-                    set_at: null,
-                  }),
-              },
+              { update: (data) => withSetup(data, removed) },
             )
           }
         >

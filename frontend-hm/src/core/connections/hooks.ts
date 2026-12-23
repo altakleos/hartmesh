@@ -103,6 +103,12 @@ export function useConnectionAction(service: string, admin: boolean) {
       setup?: boolean;
       /** Puts the answer into the list. Nothing then waits for the next read. */
       update?: (data: Connections, value: T) => Connections;
+      /** What a refusal of this act says, by its reason, where that is more than elsewhere. */
+      said?: Record<string, string>;
+      /** What a fault without a reason says. */
+      failed?: string;
+      /** The {name} in a refusal, where it is not the service. */
+      name?: string;
     },
   ) {
     if (owner.current) return;
@@ -126,11 +132,17 @@ export function useConnectionAction(service: string, admin: boolean) {
       if (!abort.signal.aborted) {
         const e = err instanceof InstanceApiError ? err : null;
         let text =
-          options?.setup && e?.reason === "setup-needed"
+          valueIn(options?.said ?? {}, e?.reason) ??
+          (options?.setup && e?.reason === "setup-needed"
             ? copy.setup.secretNeeded
-            : refusal(copy, e?.reason, admin, e?.extra);
+            : !e?.reason && options?.failed
+              ? options.failed
+              : refusal(copy, e?.reason, admin, e?.extra));
         text = fmt(text, {
-          name: typeof e?.extra.name === "string" ? e.extra.name : service,
+          name:
+            typeof e?.extra.name === "string"
+              ? e.extra.name
+              : (options?.name ?? service),
         });
         if (
           admin &&
