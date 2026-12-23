@@ -28,6 +28,8 @@ from app.gateway.account_data.register import Gone, Whose
 from app.gateway.account_data.selection import allowed, in_chats_of_nobody, leads_to_chats, leads_to_rowless_chats, left, left_behind, names_of_chats, statements, still_shared, with_what_hangs_on
 from app.gateway.auth.account_work import BECAUSE, Claim, Open
 from app.gateway.auth.credential_file import _CREDENTIAL_FILENAME
+from deerflow.agents.memory.backends.deermem.deermem.core.paths import retrieval_index_directory
+from deerflow.agents.memory.backends.deermem.deermem.core.retrieval import forget_user
 from deerflow.agents.memory.manager import get_memory_manager, resolve_deermem_storage_path
 from deerflow.config.memory_config import get_memory_config
 from deerflow.config.paths import get_paths
@@ -48,6 +50,7 @@ logger = logging.getLogger(__name__)
 _STILL_WORKS = "work in it that may not have ended"
 _BY_CONTENT = "pictures and long answers are kept by content, and nothing says whose they are"
 _PROGRESS = "a memory service keeps how far it read each conversation, and nothing says whose that was"
+_REFUSED = "the memory service refused to delete"
 # How long whoever deletes an account has for asking the services themselves.
 ASKED_FIRST_SECONDS = 30.0
 STEPS = ("connections", "chat_apps", "chats", "memory", "files", "contents", "space", "rows")
@@ -218,12 +221,18 @@ class Removal:
 
     async def _memory(self, mine: Claim) -> dict[str, int]:
         account_id = mine.account_id
+        try:
+            # Whatever memory service is in use now. A write that was let in before may still come into it, so every look asks.
+            found = await run_file_io(_forget_in_index, account_id)
+        except Exception as error:  # noqa: BLE001 - whatever refuses, the work stays open and says so
+            logger.warning("The index of memories keeps what it holds of account %s (%s)", account_id, type(error).__name__)
+            return {"memory": 1, f"memory{BECAUSE}{_REFUSED}": 1}
         if account_id in self._forgotten and not await run_file_io((get_paths().user_dir(account_id) / "memory.json").exists):
-            return {}
-        if not await run_file_io(_forget_memory, account_id):
-            return {"memory": 1, f"memory{BECAUSE}the memory service can't delete": 1}
+            return {"memory": found}
+        if (reason := await run_file_io(_forget_memory, account_id)) is not None:
+            return {"memory": 1, f"memory{BECAUSE}{reason}": 1}
         self._forgotten.add(account_id)
-        return {}
+        return {"memory": found}
 
     async def _files(self, mine: Claim) -> int:
         account_id = mine.account_id
@@ -356,14 +365,23 @@ def _messages_that_wait(account_id: str) -> list[tuple[str, dict]]:
     return found
 
 
-def _forget_memory(account_id: str) -> bool:
-    """The memory in use also keeps an index, or everything, outside the person's folder. False when it can't delete."""
+def _forget_memory(account_id: str) -> str | None:
+    """Ask the memory in use, which may keep things outside the person's folder; why it did not, or None."""
     try:
         get_memory_manager().clear_memory(user_id=account_id)
     except NotImplementedError:
         logger.warning("The memory service keeps what it holds of account %s: it can't delete it", account_id)
-        return False
-    return True
+        return "the memory service can't delete"
+    except Exception as error:  # noqa: BLE001 - a refusal is never taken for a deletion
+        logger.warning("The memory service keeps what it holds of account %s (%s)", account_id, type(error).__name__)
+        return _REFUSED
+    return None
+
+
+def _forget_in_index(account_id: str) -> int:
+    config = get_memory_config().backend_config or {}
+    folders = {retrieval_index_directory(root, path) for root, path in ((resolve_deermem_storage_path(config), config.get("retrieval_index_path")), (str(get_paths().base_dir), None))}
+    return sum(forget_user(folder, account_id) for folder in folders if folder is not None)
 
 
 def _progress_files() -> int:

@@ -165,13 +165,14 @@ def test_invalid_encoding_honors_write_policy(monkeypatch: pytest.MonkeyPatch, c
                 return manager.add("thread-1", [HumanMessage(content="synthetic memory")], user_id="u1")
             return manager.clear_memory(user_id="u1")
 
-        if write_policy == "raise":
+        # Nobody is told that a deletion is done when mem0 did not confirm it.
+        if write_policy == "raise" or operation == "clear_memory":
             with pytest.raises(MemoryManagerError) as caught:
                 write()
             assert isinstance(caught.value.__cause__, Mem0APIError)
             assert isinstance(caught.value.__cause__.__cause__, UnicodeDecodeError)
         else:
-            assert write() == (None if operation == "add" else {"facts": []})
+            assert write() is None
             assert "dropping update" in caplog.text
     assert len(requests) == 1
     assert requests[0].method == ("POST" if operation == "add" else "DELETE")
@@ -287,13 +288,14 @@ def test_deep_json_honors_write_policy(monkeypatch: pytest.MonkeyPatch, caplog: 
                 return manager.add("thread-1", [HumanMessage(content="synthetic memory")], user_id="u1")
             return manager.clear_memory(user_id="u1")
 
-        if write_policy == "raise":
+        # Nobody is told that a deletion is done when mem0 did not confirm it.
+        if write_policy == "raise" or operation == "clear_memory":
             with pytest.raises(MemoryManagerError) as caught:
                 write()
             assert isinstance(caught.value.__cause__, Mem0APIError)
             assert isinstance(caught.value.__cause__.__cause__, RecursionError)
         else:
-            assert write() == (None if operation == "add" else {"facts": []})
+            assert write() is None
             assert "dropping update" in caplog.text
     assert len(requests) == 1
 

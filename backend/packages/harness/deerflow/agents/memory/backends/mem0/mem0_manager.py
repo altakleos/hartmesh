@@ -185,6 +185,13 @@ class Mem0Manager(MemoryManager):
                 return
             raise MemoryManagerError(f"mem0 write failed: {e}") from e
 
+    def _delete_all(self, user_id: str | None, agent_name: str | None) -> None:
+        """Whatever ``write_policy`` says: whoever asks for a deletion is never told it is done when mem0 refused it."""
+        try:
+            self._client.delete_all_memories(user_id=user_id, agent_id=agent_name, run_id=None)
+        except Mem0APIError as e:
+            raise MemoryManagerError(f"mem0 did not delete the memory: {e}") from e
+
     # ── Tier 1: write ────────────────────────────────────────────────────
     def add(
         self,
@@ -387,7 +394,7 @@ class Mem0Manager(MemoryManager):
         an explicit agent clears only that agent's bucket."""
         if not user_id and not agent_name:
             return {"facts": []}
-        self._write_or_drop(lambda: self._client.delete_all_memories(user_id=user_id, agent_id=agent_name, run_id=None))
+        self._delete_all(user_id, agent_name)
         return {"facts": []}
 
     def delete_memory(
@@ -398,4 +405,4 @@ class Mem0Manager(MemoryManager):
     ) -> None:
         if not user_id and not agent_name:
             return None
-        self._write_or_drop(lambda: self._client.delete_all_memories(user_id=user_id, agent_id=agent_name, run_id=None))
+        self._delete_all(user_id, agent_name)

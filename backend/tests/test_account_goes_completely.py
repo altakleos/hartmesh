@@ -16,8 +16,10 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from langchain_core.messages import AIMessage, HumanMessage
@@ -38,9 +40,14 @@ from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from app.gateway.routers.threads import delete_thread_remains
 from deerflow.agent_instances import conversation_people
-from deerflow.agents.memory import manager
+from deerflow.agents.memory import backends, manager
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryOwnerGone
+from deerflow.agents.memory.backends.honcho.honcho_manager import HonchoMemoryManager
+from deerflow.agents.memory.backends.mem0 import mem0_manager
+from deerflow.agents.memory.backends.mem0.client import Mem0Client
+from deerflow.agents.memory.backends.noop.noop_manager import NoopMemoryManager
+from deerflow.agents.memory.backends.openviking.openviking_manager import OpenVikingMemoryManager
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence import engine
 from deerflow.persistence.base import Base
@@ -93,7 +100,7 @@ def _plant(home, *, contents):
     index.parent.mkdir(parents=True)
     with sqlite3.connect(index) as memory:
         memory.execute("CREATE VIRTUAL TABLE memory_fts USING fts5(doc_id, content, scope_user, scope_agent)")
-        memory.executemany("INSERT INTO memory_fts VALUES (?, ?, ?, 'helper')", [("1", OWN, "ann"), ("2", "words of Ben", "ben")])
+        memory.executemany("INSERT INTO memory_fts VALUES (?, ?, ?, 'helper')", [("1", OWN, '"ann"'), ("2", "words of Ben", '"ben"')])
 
 
 class _Memory:
@@ -104,8 +111,6 @@ class _Memory:
 
     def clear_memory(self, *, user_id, agent_name=None):
         self.cleared.append(user_id)
-        with sqlite3.connect(self.home / MEMORY) as memory:
-            memory.execute("DELETE FROM memory_fts WHERE scope_user = ?", (user_id,))
 
 
 class Company:
@@ -804,23 +809,77 @@ def test_what_a_colleague_adds_to_a_shared_chat_while_her_files_go_stays(copies,
     asyncio.run(body())
 
 
-def test_a_memory_service_that_can_not_delete_is_not_called_done(copies, tmp_path, monkeypatch):
+def _mem0(_made, monkeypatch):
+    monkeypatch.setenv("MEM0_API_KEY", "synthetic-key")
+    refuses = httpx.MockTransport(lambda _request: httpx.Response(503))
+    monkeypatch.setattr(mem0_manager, "Mem0Client", lambda **options: Mem0Client(**options, transport=refuses))
+    # A failed write is only noted by default; a deletion is none.
+    return mem0_manager.Mem0Manager.from_config({"startup_policy": "tolerate"})
+
+
+def _locked_index(made, _monkeypatch):
+    """The files can go, but somebody else is writing in the index."""
+    made.writer = sqlite3.connect(made.home / MEMORY, isolation_level=None)
+    made.writer.execute("BEGIN IMMEDIATE")
+    return made.memory
+
+
+CANT, REFUSED = "the memory service can't delete", "the memory service refused to delete"
+# Every memory service there is, refusing or without a way to delete; one that keeps nothing has nothing to refuse.
+REFUSALS = {
+    "mem0": (_mem0, REFUSED),
+    "deermem": (_locked_index, REFUSED),
+    "honcho": (lambda _made, _patch: HonchoMemoryManager.__new__(HonchoMemoryManager), CANT),
+    "openviking": (lambda _made, _patch: OpenVikingMemoryManager.__new__(OpenVikingMemoryManager), CANT),
+    "noop": (lambda _made, _patch: NoopMemoryManager(), None),
+}
+
+
+def test_every_memory_service_is_among_those_that_refuse():
+    assert {folder.name for folder in Path(backends.__file__).parent.iterdir() if (folder / "__init__.py").exists()} == set(REFUSALS)
+
+
+@pytest.mark.parametrize("service", list(REFUSALS))
+def test_a_memory_service_that_does_not_delete_is_not_called_done(copies, tmp_path, monkeypatch, service):
     async def body():
         async with company(copies(), tmp_path / "home", monkeypatch) as made:
-
-            def unsupported(**_kwargs):
-                raise NotImplementedError
-
-            made.memory.clear_memory = unsupported
+            make, reason = REFUSALS[service]
+            in_use = make(made, monkeypatch)
+            monkeypatch.setattr(removal, "get_memory_manager", lambda: in_use)
             await _delete(made)
             await made.space_is_reclaimed()
+            if reason is None:
+                return await made.finish()
             for _ in range(3):
                 await made.look()
+                made.restart()
             async with made.sf() as session:
                 said = (await account_work.removing(session))["ann"]
-            assert said["left"] == {"memory": 1} and list(said["because"]) == ["the memory service can't delete"]
+            assert said["left"] == {"memory": 1} and list(said["because"]) == [reason]
 
     asyncio.run(body())
+
+
+def test_what_the_file_memory_indexed_goes_whatever_memory_is_in_use_now(copies, tmp_path, monkeypatch):
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            monkeypatch.setattr(removal, "get_memory_manager", lambda: NoopMemoryManager())
+            await _delete(made)
+            await made.space_is_reclaimed()
+            await made.finish()
+            with sqlite3.connect(made.home / MEMORY) as index:
+                assert index.execute("SELECT scope_user FROM memory_fts").fetchall() == [('"ben"',)]
+
+    asyncio.run(body())
+
+
+def test_a_memory_is_asked_for_again_under_its_lock(tmp_path):
+    """The account may be deleted while the writer waits for the lock."""
+    asked = []
+    memory = DeerMem.from_config({"storage_path": str(tmp_path)}, may_write=lambda user_id: asked.append(user_id) or len(asked) == 1)
+    with pytest.raises(MemoryOwnerGone):
+        memory.create_fact("Likes tea.", user_id="ann", agent_name="helper")
+    assert asked == ["ann", "ann"] and not list(tmp_path.rglob("memory.json")) and not list(tmp_path.rglob("*.md"))
 
 
 # --- not reached yet: each of these fails on purpose ------------------------------------------
