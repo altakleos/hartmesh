@@ -12,7 +12,7 @@ import logging
 import os
 import threading
 import time
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -826,6 +826,27 @@ async def test_stopping_leaves_nothing_behind(company, monkeypatch, moment):
         return [thread for thread in set(threading.enumerate()) - threads if not thread.name.startswith("asyncio_") and "process_request" not in thread.name and "aiosqlite" not in repr(thread)]
 
     await wait_until(lambda: not left(), timeout=WAIT)
+
+
+async def test_a_stop_ends_the_line_although_a_library_lost_its_cancellation(company, monkeypatch):
+    """The HTTP client ends its own attempts to connect by cancelling, and can take a stop's for one of those."""
+    asked, given = asyncio.Event(), LineService.new_address
+
+    async def loses_it(service):
+        asked.set()
+        with suppress(asyncio.CancelledError):
+            await asyncio.sleep(60)
+        return await given(service)
+
+    monkeypatch.setattr(LineService, "new_address", loses_it)
+    service = await company.start(wait=False)
+    await asyncio.wait_for(asked.wait(), WAIT)
+    await wait_until(lambda: company.channel, timeout=WAIT)
+    channel = company.channel
+    await service.stop()
+    assert channel._lines == [] and channel.line_down_since is None
+    for line in company.line.lines:
+        await asyncio.wait_for(line.wait_closed(), WAIT)
 
 
 async def test_no_token_secret_address_or_text_is_logged(company, monkeypatch, caplog):
