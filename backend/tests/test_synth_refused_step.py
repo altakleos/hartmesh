@@ -297,6 +297,8 @@ async def test_the_log_names_each_difference_once(garden, caplog):
         await issued(c)
         unsorted, gone = lines(caplog)
         assert "sample-mail" in unsorted and UNSORTED in unsorted and ORDINARY not in unsorted
+        # Another account of the same service may still have it.
+        assert "one account's list lacks" in gone and "no longer" not in gone
         assert CRITICAL in gone and ORDINARY not in gone and "ana" not in gone + unsorted
         for _ in range(2):
             service_connections._cache.clear()

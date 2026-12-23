@@ -538,7 +538,7 @@ def _tell_differences(definition, names, marks):
     """The log names each tool once, until the next start."""
     found = compare_tools(definition, names, marks) or {}
     service = definition.service_connection["service_id"]
-    for kind, text in (("tools_unsorted", "offers tools that the pack does not sort, so they count as critical"), ("tools_gone", "no longer offers tools that the pack sorts")):
+    for kind, text in (("tools_unsorted", "offers tools that the pack does not sort, so they count as critical"), ("tools_gone", "one account's list lacks tools that the pack sorts")):
         with _cache_lock:
             shown = _shown.setdefault((service, kind), set())
             new = [name for name in found.get(kind, ()) if name not in shown][: max(0, _SHOWN_MOST - len(shown))]
@@ -546,7 +546,7 @@ def _tell_differences(definition, names, marks):
         if new:
             named = [name for name in new if len(name) <= 128 and TOOL_NAME.fullmatch(name)][:_NAMES_IN_A_LINE]
             more = len(new) - len(named)
-            logger.warning("connections: %s %s: %s", service, text, ", ".join(named) + (f"{' and ' if named else ''}{more} more" if more else ""))
+            logger.warning("connections: %s: %s: %s", service, text, ", ".join(named) + (f"{' and ' if named else ''}{more} more" if more else ""))
 
 
 def include_service_tool(definition, original_name, tool):

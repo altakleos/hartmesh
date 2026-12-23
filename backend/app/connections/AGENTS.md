@@ -158,6 +158,6 @@ anything that would ask for approval, and the model writes on. A made-up name fr
 anywhere else still stops the run. The synth learns the choice's name and the tools it lacks from
 the inventory note, which only the model is sent. Never put the choice into a stored
 refusal or event: others in the conversation read those. The log names each tool once
-per start that the pack does not sort or the service no longer offers; the check in
+per start that the pack does not sort or that an account's list lacks; the check in
 verification mode returns both, and tools whose own marks do not fit their list. The
 marks decide nothing (`test_synth_refused_step.py`).
