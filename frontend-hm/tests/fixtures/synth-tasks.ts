@@ -11,6 +11,7 @@ export const SYNTH = "a".repeat(32);
 
 export function questionEntry(
   overrides: Parameters<typeof inputRequest>[0] = {},
+  task_id: string | null = null,
 ): QuestionEntry {
   const { sources, ...request } = inputRequest({
     instance_id: SYNTH,
@@ -19,7 +20,13 @@ export function questionEntry(
     ...overrides,
   });
   void sources; // This list does not send them.
-  return { kind: "request", key: request.id, at: request.updated_at, request };
+  return {
+    kind: "request",
+    key: request.id,
+    at: request.updated_at,
+    task_id,
+    request,
+  };
 }
 
 export function taskEntry(overrides: Partial<TaskEntry> = {}): TaskEntry {

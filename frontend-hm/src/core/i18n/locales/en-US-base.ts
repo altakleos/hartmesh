@@ -40,6 +40,7 @@ export function createEnUS(product: string): Translations {
       emptyEverything: "No questions or results yet.",
       emptyTasksHelp: "Questions and results of your synths appear here.",
       navWaiting: (pending) => `${pending} waiting for you`,
+      menuWaiting: (pending) => `Open the menu, ${pending} waiting for you`,
       opened: "opened",
       notStarted: (day) => `It did not start ${day}.`,
       pausedThen: (day, name) =>

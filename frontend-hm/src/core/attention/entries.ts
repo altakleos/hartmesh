@@ -17,6 +17,8 @@ export interface QuestionEntry {
   kind: "request";
   key: string;
   at: string;
+  /** The task whose work asks it, if one does. */
+  task_id: string | null;
   request: AttentionQuestion;
 }
 /** What a task of a synth came to. It waits until its owner opened it. */
@@ -120,7 +122,7 @@ export async function stopWaiting(client: QueryClient, key: string) {
 /** Whether both stand for the same task: a newer result, or the question it asks now. */
 function follows(entry: AttentionEntry, before: TaskEntry) {
   return entry.kind === "request"
-    ? entry.request.work_id === before.work_id
+    ? entry.task_id === before.task.id
     : entry.task.id === before.task.id;
 }
 

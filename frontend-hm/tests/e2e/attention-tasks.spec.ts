@@ -11,7 +11,7 @@ test("an opened result stays at its place and leaves the number @phone", async (
   await expect(rows).toHaveCount(3);
   if (page.viewportSize()!.width < 1024)
     await expect(
-      page.getByRole("button", { name: "Open the menu 3 waiting for you" }),
+      page.getByRole("button", { name: "Open the menu, 3 waiting for you" }),
     ).toBeVisible();
   const before = await rows.evaluateAll((all) =>
     all.map((row) => row.getAttribute("data-input-row")),

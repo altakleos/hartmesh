@@ -72,7 +72,7 @@ function SidebarProvider({
   children,
   ...props
 }: React.ComponentProps<"div"> & {
-  /** Shown on the button of a menu that lies hidden over the page; its text is added to the button's name. */
+  /** Shown on the button of a menu that lies hidden over the page; its text is then the button's name. */
   mark?: React.ReactNode;
   defaultOpen?: boolean;
   open?: boolean;
@@ -324,8 +324,7 @@ function SidebarTrigger({
           ? (copy?.hideMenu ?? "Hide the menu")
           : (copy?.openMenu ?? "Open the menu")
       }
-      id={marked ? `${id}button` : undefined}
-      aria-labelledby={marked ? `${id}button ${id}` : undefined}
+      aria-labelledby={marked ? id : undefined}
       className={cn("relative size-9", className)}
       onClick={(event) => {
         onClick?.(event);

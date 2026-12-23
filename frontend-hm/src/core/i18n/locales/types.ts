@@ -56,6 +56,7 @@ export interface Translations {
     emptyEverything: string;
     emptyTasksHelp: string;
     navWaiting: (pending: number) => string;
+    menuWaiting: (pending: number) => string;
     opened: string;
     notStarted: (day: string) => string;
     pausedThen: (day: string, name: string) => string;

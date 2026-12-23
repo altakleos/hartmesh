@@ -40,6 +40,7 @@ export function createZhCN(product: string): Translations {
       emptyEverything: "暂无问题或结果。",
       emptyTasksHelp: "你的 Synth 提出的问题和给出的结果会显示在这里。",
       navWaiting: (pending) => `${pending} 条等你处理`,
+      menuWaiting: (pending) => `打开菜单，${pending} 条等你处理`,
       opened: "已打开",
       notStarted: (day) => `${day}未能开始。`,
       pausedThen: (day, name) =>

@@ -401,6 +401,17 @@ async def test_a_new_owner_gets_the_open_question(company, works, waits):
     assert (await waits(by=BOB), await waits()) == ([("request", None)], [])
 
 
+async def test_a_question_names_the_task_it_belongs_to(company, works, read):
+    await company.give()
+    await company.poll()
+    await works[0].report(**QUESTION)
+    await works[0].end()
+    await questions(company, [datetime.now(UTC) - timedelta(days=1)])
+    for view in ("pending", "all"):
+        entries = (await read(f"{ATTENTION}?view={view}"))["entries"]
+        assert [entry["task_id"] for entry in entries] == ["weekly", None]
+
+
 # ── Pages and counts over both ────────────────────────────────────────────
 
 
@@ -509,7 +520,7 @@ async def test_it_takes_the_same_few_queries_for_many_tasks(company, read):
             count, page = await queries(f"{ATTENTION}?view={view}&limit=100")
             assert (len(page["entries"]), page["counts"]["pending"]) == (100, expected)
             assert sum(entry["kind"] == "request" for entry in page["entries"]) == 1 + asked
-            assert count == few.setdefault(view, count) <= 16, view
+            assert count == few.setdefault(view, count) <= 20, view
 
 
 async def rows_read(company, read, path):
@@ -546,13 +557,21 @@ async def rows_read(company, read, path):
     return page, cost
 
 
+@pytest.mark.parametrize("statistics", ["", "ANALYZE scheduled_task_pieces, scheduled_task_runs", "ANALYZE"])
 @pytest.mark.parametrize("view", ["pending", "all"])
-async def test_a_long_history_costs_no_more_than_a_short_one(company, read, view):
-    await many(company, 2, 1500)
-    await long_ago(company)
+async def test_a_long_history_costs_no_more_than_a_short_one(company, read, view, statistics):
+    """PostgreSQL knows nothing of a table that was just made or upgraded, and at times only something of the big ones."""
+    if company.sf.kw["bind"].dialect.name == "sqlite" and statistics:
+        pytest.skip("SQLite plans without them")
     if company.sf.kw["bind"].dialect.name == "postgresql":
         async with company.sf() as session, session.begin():
-            await session.execute(text("ANALYZE"))
+            for table in ("scheduled_task_pieces", "scheduled_task_runs", "scheduled_tasks", "scheduled_task_details"):
+                await session.execute(text(f"ALTER TABLE {table} SET (autovacuum_enabled = false)"))
+    await many(company, 2, 1500)
+    await long_ago(company)
+    if statistics:
+        async with company.sf() as session, session.begin():
+            await session.execute(text(statistics))
     page, cost = await rows_read(company, read, f"{ATTENTION}?view={view}&limit=5")
     assert ([entry["result"] for entry in page["entries"]][:2], page["counts"]["pending"]) == (["Report 1500"] * 2, 2)
     assert cost < {"pending": 60, "all": 2500}[view]

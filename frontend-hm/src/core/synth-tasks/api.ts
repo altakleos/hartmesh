@@ -35,14 +35,14 @@ export async function getTime(
   time: string,
   signal?: AbortSignal,
 ) {
+  const only = new URLSearchParams({ time });
   const [task, { times }] = await Promise.all([
     request<SynthTask>(base(taskId), { signal }),
-    request<{ times: TaskTime[] }>(`${base(taskId)}/earlier?limit=100`, {
+    request<{ times: TaskTime[] }>(`${base(taskId)}/earlier?${only}`, {
       signal,
     }),
   ]);
-  const found = times.find((row) => row.id === time);
-  return found ? { task, time: found } : null;
+  return times[0] ? { task, time: times[0] } : null;
 }
 
 export function markOpened(task: string, key: string) {

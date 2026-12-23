@@ -153,10 +153,12 @@ class Attention:
     async def _questions(self, session, actor, query, can_write) -> list[tuple[_Entry, str | None]]:
         """An entry for each question of the query, and the list it waits on. Many take no more queries than one."""
         found = (await session.execute(query)).all()
+        piece = ScheduledTaskPieceRow
+        tasks = dict((await session.execute(select(piece.work_id, piece.task_id).where(piece.work_id.in_([row.work_id for row, *_beside in found])))).tuples().all())
         entries = []
         for (row, *_beside), value in zip(found, await self.requests.without_sources(session, actor, found, can_write=can_write), strict=True):
             at = _utc(row.updated_at)
-            entry = _Entry(_REQUEST, row.id, at, {"kind": "request", "key": row.id, "at": _date(at), "request": HumanInput.public(value)})
+            entry = _Entry(_REQUEST, row.id, at, {"kind": "request", "key": row.id, "at": _date(at), "task_id": tasks.get(row.work_id), "request": HumanInput.public(value)})
             entries.append((entry, HumanInput._bucket(value, row)))
         return entries
 
@@ -172,7 +174,7 @@ class Attention:
 
     async def _times(self, session, user_id: str, limit: int, position: _Position | None) -> list[_Entry]:
         """Every time that came to something since the synth is this person's."""
-        time, beside, details, older = ScheduledTaskRunRow, ScheduledTaskPieceRow, ScheduledTaskDetailsRow, aliased(ScheduledTaskPieceRow)
+        time, details, older = ScheduledTaskRunRow, ScheduledTaskDetailsRow, aliased(ScheduledTaskPieceRow)
         entries: list[_Entry] = []
         batch = max(limit, _BATCH)
 
@@ -181,10 +183,16 @@ class Attention:
 
         while len(entries) < limit:
             # No task gives more than a batch, however long its history is.
-            enough = select(older.ended_at).where(older.task_id == ScheduledTaskRow.id, older.ended_at.is_not(None), behind(older))
-            enough = enough.order_by(older.ended_at.desc()).offset(batch - 1).limit(1).correlate(ScheduledTaskRow).scalar_subquery()
-            query = _owned(user_id, beside).join(beside, and_(beside.task_id == ScheduledTaskRow.id, beside.ended_at >= func.coalesce(enough, details.results_from)))
-            query = query.where(beside.ended_at >= details.results_from, behind(beside)).order_by(beside.ended_at.desc(), beside.occurrence_id.desc())
+            last = select(older).where(older.task_id == ScheduledTaskRow.id, older.ended_at >= details.results_from, behind(older)).order_by(older.ended_at.desc())
+            if session.get_bind().dialect.name == "postgresql":
+                # Once for each task, also while the server has no statistics to plan with.
+                beside = aliased(ScheduledTaskPieceRow, last.order_by(older.occurrence_id.desc()).limit(batch).correlate(ScheduledTaskRow, details).lateral())
+                query = _owned(user_id, beside).join(beside, true())
+            else:
+                enough = last.with_only_columns(older.ended_at).offset(batch - 1).limit(1).correlate(ScheduledTaskRow, details).scalar_subquery()
+                beside = ScheduledTaskPieceRow
+                query = _owned(user_id, beside).join(beside, and_(beside.task_id == ScheduledTaskRow.id, beside.ended_at >= func.coalesce(enough, details.results_from), behind(beside)))
+            query = query.order_by(beside.ended_at.desc(), beside.occurrence_id.desc())
             rows = (await session.execute(query.limit(batch))).all()
             times = {row.id: row for row in await session.scalars(select(time).where(time.id.in_([piece.occurrence_id for *_rest, piece in rows])))}
             pieces = await _pieces(session, [piece.work_id for *_rest, piece in rows])

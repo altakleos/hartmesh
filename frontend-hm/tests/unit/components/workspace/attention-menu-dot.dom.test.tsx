@@ -91,14 +91,14 @@ afterEach(() => {
 });
 
 it.each([
-  [false, "Open the menu", "3 waiting for you", "Hide the menu"],
-  [true, zhCN.sidebar.openMenu, "3 条等你处理", zhCN.sidebar.hideMenu],
+  [false, "Open the menu, 3 waiting for you", "Hide the menu"],
+  [true, "打开菜单，3 条等你处理", zhCN.sidebar.hideMenu],
 ] as const)(
   "marks and names the button of a hidden menu while something waits (Chinese: %s)",
-  async (zh, name, told, hide) => {
+  async (zh, name, hide) => {
     show(zh);
     await waitFor(() => expect(dot()).toBeTruthy());
-    screen.getByRole("button", { name: `${name} ${told}` });
+    screen.getByRole("button", { name });
     // The open menu has the number itself.
     fireEvent.click(button());
     expect(dot()).toBeNull();

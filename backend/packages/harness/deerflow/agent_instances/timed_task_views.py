@@ -9,7 +9,6 @@ a synth, so that the reader sees their name as it is today.
 from dataclasses import dataclass, field
 
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm import aliased
 
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentDenied
@@ -119,11 +118,12 @@ async def _came_last(session, task_ids) -> dict[str, tuple]:
     An earlier piece somebody resumed can end after a later time.
     """
     task, time, piece = ScheduledTaskRow, ScheduledTaskRunRow, ScheduledTaskPieceRow
-    found, beside = aliased(time), aliased(piece)
     last = select(piece.occurrence_id).join(time, time.id == piece.occurrence_id).where(piece.task_id == task.id, _came_to_something())
     last = last.order_by(piece.ended_at.desc(), time.occurrence_seq.desc()).limit(1).correlate(task).scalar_subquery()
-    query = select(found, beside).select_from(task).join(beside, beside.occurrence_id == last).join(found, found.id == beside.occurrence_id)
-    return {row.task_id: (row, given) for row, given in await session.execute(query.where(task.id.in_(task_ids)))}
+    # Read by their ids: joined to the search, PostgreSQL without statistics goes through every time.
+    found = [time_id for time_id in await session.scalars(select(last).select_from(task).where(task.id.in_(task_ids))) if time_id is not None]
+    query = select(time, piece).join(piece, piece.occurrence_id == time.id).where(time.id.in_(found))
+    return {row.task_id: (row, beside) for row, beside in await session.execute(query)}
 
 
 def _time(row, beside, pieces) -> dict:
@@ -249,14 +249,16 @@ class TimedTaskViews:
         piece = await self.work.get(actor=actor, instance_id=parent.id, work_id=row["work_id"], web_detail=True) if row["work_id"] is not None else None
         return row | words | {"piece": piece}
 
-    async def earlier(self, *, actor, task_id: str, limit: int = 20, cursor: str | None = None) -> dict:
-        """The times before the newest piece and those that made none, newest first."""
+    async def earlier(self, *, actor, task_id: str, limit: int = 20, cursor: str | None = None, time_id: str | None = None) -> dict:
+        """The times before the newest piece and those that made none, newest first; or only the one with this id."""
         time, beside, at = ScheduledTaskRunRow, ScheduledTaskPieceRow, _at()
         scope = (actor.subject_id, task_id, "earlier")
         async with self._sf() as session:
             await self._visible(session, actor, task_id)
             newest = await timed_tasks.newest(session, task_id)
             query = select(time, beside, at).join(beside, beside.occurrence_id == time.id).where(time.task_id == task_id, time.status.not_in(ACTIVE_RUN_STATUSES), or_(beside.work_id.is_(None), beside.work_id != (newest or "")))
+            if time_id is not None:
+                query = query.where(time.id == time_id)
             if cursor is not None:
                 query = query.where(_before(scope, cursor, at, time.id))
             found = (await session.execute(query.order_by(at.desc(), time.id.desc()).limit(limit + 1))).all()

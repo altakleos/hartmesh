@@ -19,16 +19,20 @@ export function AttentionDot() {
     tasks && agents.known && agents.enabled && !agents.isLoading,
   );
   const waiting = isError ? 0 : (data?.pages[0]?.counts.pending ?? 0);
-  return waiting > 0 ? (
+  return (
     <>
-      <span
-        data-mark="attention"
-        aria-hidden
-        className="bg-primary absolute top-1/2 left-1/2 -mt-3 ml-1.5 size-2 rounded-full"
-      />
-      <span className="sr-only">{t.attention.navWaiting(waiting)}</span>
+      {waiting > 0 && (
+        <span
+          data-mark="attention"
+          aria-hidden
+          className="bg-primary absolute top-1/2 left-1/2 -mt-3 ml-1.5 size-2 rounded-full"
+        />
+      )}
+      <span className="sr-only">
+        {waiting > 0 ? t.attention.menuWaiting(waiting) : t.sidebar.openMenu}
+      </span>
     </>
-  ) : null;
+  );
 }
 
 export function AttentionNav({ enabled = true }: { enabled?: boolean }) {

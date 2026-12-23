@@ -94,9 +94,10 @@ async def get_synth_task(task_id: str, request: Request):
 
 @router.get("/{task_id}/earlier")
 @require_permission("agents", "read")
-async def list_earlier_times(task_id: str, request: Request, limit: int = Query(20, ge=1, le=100), cursor: str | None = Query(None, max_length=200)):
+async def list_earlier_times(task_id: str, request: Request, limit: int = Query(20, ge=1, le=100), cursor: str | None = Query(None, max_length=200), time: str | None = Query(None, min_length=1, max_length=64)):
+    """Its earlier times in pages, or with ``time`` that one alone."""
     try:
-        return await TimedTaskViews(AgentWork(await _service(request))).earlier(actor=await _actor(request), task_id=task_id, limit=limit, cursor=cursor)
+        return await TimedTaskViews(AgentWork(await _service(request))).earlier(actor=await _actor(request), task_id=task_id, limit=limit, cursor=cursor, time_id=time)
     except InvalidPosition as exc:
         raise HTTPException(422, "Invalid position") from exc
 

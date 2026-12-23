@@ -45,7 +45,7 @@ import { WorkPanel } from "@/components/workspace/instances/work-panel";
 import type { WorkRecord } from "@/core/agent-instances/api";
 import type { AttentionEntry } from "@/core/attention/entries";
 import { useAgentInstances } from "@/core/features";
-import type { SynthTask } from "@/core/synth-tasks/api";
+import type { SynthTask, TaskTime } from "@/core/synth-tasks/api";
 
 import { workInstance, workRecord } from "../../../fixtures/agent-work";
 import {
@@ -88,7 +88,7 @@ const server = {
   entries: [] as AttentionEntry[],
   tasks: [] as SynthTask[],
   works: {} as Record<string, WorkRecord>,
-  earlier: [] as object[],
+  earlier: [] as TaskTime[],
   opened: [] as string[],
   commands: [] as Record<string, unknown>[],
   asked: [] as string[],
@@ -98,6 +98,7 @@ const server = {
   failOpened: 0,
   hold: undefined as Promise<void> | undefined,
   holdTasks: undefined as Promise<void> | undefined,
+  holdLists: undefined as Promise<void> | undefined,
 };
 function gate() {
   let open = () => undefined as void;
@@ -133,11 +134,13 @@ async function gateway(input: RequestInfo | URL, init?: RequestInit) {
     const all = newestFirst(server.entries);
     const shown =
       view === "all" ? all : view === "pending" ? all.filter(waits) : [];
-    return answer({
+    const page = answer({
       entries: shown.slice(start, start + 50),
       counts: { pending: all.filter(waits).length, answered: 0 },
       next_cursor: shown.length > start + 50 ? String(start + 50) : null,
     });
+    await server.holdLists;
+    return page;
   }
   if (path.endsWith("/opened")) {
     const { key } = JSON.parse(init?.body as string) as { key: string };
@@ -151,8 +154,15 @@ async function gateway(input: RequestInfo | URL, init?: RequestInit) {
     );
     return answer({ id: "count", waits: false });
   }
-  if (path.endsWith("/earlier"))
-    return answer({ times: server.earlier, next_cursor: null });
+  if (path.endsWith("/earlier")) {
+    const time = url.searchParams.get("time");
+    return answer({
+      times: server.earlier
+        .filter(({ id }) => !time || id === time)
+        .slice(0, Number(url.searchParams.get("limit") ?? 20)),
+      next_cursor: null,
+    });
+  }
   if (path.includes("/api/synth-tasks/")) return answer(server.tasks[0]);
   if (path.endsWith("/tasks")) {
     await server.holdTasks;
@@ -272,6 +282,7 @@ beforeEach(() => {
     failOpened: 0,
     hold: undefined,
     holdTasks: undefined,
+    holdLists: undefined,
   });
 });
 afterEach(() => {
@@ -354,6 +365,46 @@ it("puts a newer result in the place of the one that was opened", async () => {
   await act(() => client.invalidateQueries({ queryKey: ["attention"] }));
   await waitFor(() => expect(rows()).toEqual(["n2", "b1", "a1"]));
   expect(screen.getByRole("tab", { name: "Waiting for you 3" })).toBeTruthy();
+});
+
+it("puts the question of a newer piece in the place of the result that was opened", async () => {
+  const { client } = start();
+  fireEvent.click(await row(/New result/));
+  await waitFor(() => expect(server.opened).toEqual([RESULT]));
+  // The server names one entry for each task, and now that is the question.
+  server.entries = [
+    ...server.entries.filter(({ key }) => key !== RESULT),
+    questionEntry(
+      {
+        id: "q9",
+        question: "Which shelf?",
+        updated_at: ago(0),
+        work_id: "7".repeat(32),
+      },
+      "count",
+    ),
+  ];
+  await act(() => client.invalidateQueries({ queryKey: ["attention"] }));
+  await waitFor(() => expect(rows()).toContain("q9"));
+  expect(rows()).not.toContain(RESULT);
+});
+
+it("is not counted again by a read that was already under way", async () => {
+  const { client } = start();
+  const entry = await row(/New result/);
+  const [holdLists, late] = gate();
+  const [hold, confirm] = gate();
+  Object.assign(server, { holdLists, hold });
+  const before = server.asked.length;
+  act(() => void client.invalidateQueries({ queryKey: ["attention"] }));
+  await waitFor(() => expect(server.asked.length).toBeGreaterThan(before));
+  fireEvent.click(entry);
+  await screen.findByRole("tab", { name: "Waiting for you 2" });
+  await late();
+  await act(() => new Promise<void>((done) => setTimeout(done, 20)));
+  expect(screen.getByRole("tab", { name: "Waiting for you 2" })).toBeTruthy();
+  expect(screen.getByLabelText("2 waiting for you")).toBeTruthy();
+  await confirm();
 });
 
 it("keeps the entry of a page that was opened by its address", async () => {
@@ -444,7 +495,13 @@ it.each([
         result: null,
       }),
     ];
-    server.earlier = [{ id: "time-1", key: "time-1", at: ago(1), state }];
+    // More came after it than one page holds.
+    server.earlier = Array.from({ length: 101 }, (_, i) => ({
+      id: `time-${101 - i}`,
+      key: `time-${101 - i}`,
+      at: ago(i === 100 ? 1 : 0),
+      state,
+    }));
     start();
     fireEvent.click(await row(/Did not finish/));
     const heading = await screen.findByRole("heading", {

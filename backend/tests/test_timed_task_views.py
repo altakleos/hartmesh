@@ -292,6 +292,14 @@ async def test_earlier_times_come_in_pages_without_gaps(company, read, ask):
     assert (await ask("GET", path + "?cursor=x")).status_code == 422
 
 
+async def test_one_time_is_found_by_its_id_however_old_it_is(company, read, ask):
+    await many(company, 2, 130)
+    oldest = await read(f"{TASKS}/task-0/earlier?time=time-0-0001", by=BOB)
+    assert ([time["id"] for time in oldest["times"]], oldest["next_cursor"]) == (["time-0-0001"], None)
+    assert (await read(f"{TASKS}/task-0/earlier?time=time-1-0001"))["times"] == [], "the time of another task"
+    assert (await ask("GET", f"{TASKS}/task-0/earlier?time=")).status_code == 422
+
+
 async def test_ten_skips_are_one_earlier_time(company, works, read):
     await company.give()
     await company.poll()
