@@ -29,13 +29,15 @@ from test_chat_goes_completely import lived_in_sqlite as lived_in_sqlite
 from test_personal_data_register import ENTRIES, NOT_FILLED
 
 from app.gateway import left_sessions
-from app.gateway.account_data import chats, removal
+from app.gateway.account_data import chats, removal, selection
 from app.gateway.account_data.chats import ChatRemains
 from app.gateway.account_data.delete import delete_account
-from app.gateway.account_data.register import CHAT, FOLDERS, GOES, PERSON, STAYS
+from app.gateway.account_data.register import CHAT, FOLDERS, GOES, LEFTOVER, PERSON, STAYS
 from app.gateway.auth import account_work
 from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
+from app.gateway.routers.threads import delete_thread_remains
+from deerflow.agent_instances import conversation_people
 from deerflow.agents.memory import manager
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryOwnerGone
@@ -47,7 +49,9 @@ from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 from deerflow.persistence.subagent_batches import SubagentBatchItemRow, SubagentBatchRow
+from deerflow.persistence.thread_meta import ThreadMetaRepository
 from deerflow.persistence.user.access import DisabledIdentityRow
+from deerflow.runtime import ThreadOperationKind
 
 ADDRESS, NAME = "ann@example.com", "Ann Leaver-Smith"
 OWN = "words only Ann wrote"
@@ -619,6 +623,79 @@ def test_a_chat_a_colleague_is_in_stays_whole_also_while_the_colleague_is_off(co
             assert {key for key in shared if rows_after.get(key) != rows[key]} == set()
             theirs = {path for path in files if "t-both" in path and ".queued-uploads" not in path}
             assert theirs and {path for path in theirs if files_after.get(path) != files[path]} == set()
+
+    asyncio.run(body())
+
+
+async def _nobody_waits(made):
+    """Look until no account has anything left to do, long after every process had its turn."""
+    for _ in range(10):
+        await made.made.write("UPDATE account_work SET lease_expires_at = 0, asked_at = 1")
+        await made.work.look()
+        async with made.sf() as session:
+            waits = (await session.execute(sa.text("SELECT account_id, detail FROM account_work"))).all()
+        if not waits:
+            return
+    raise AssertionError(f"It never ends: {waits}")
+
+
+async def _chat_is_deleted(made, *, died=False):
+    """What "Delete chat" does for Ben, the only one left in it."""
+    async with made.made.app.state.run_manager.reserve_thread_operation("t-both", kind=ThreadOperationKind.delete, user_id=None):
+        await ThreadMetaRepository(made.sf).delete("t-both", user_id=None, admission=lambda session: conversation_people.ends(session, "t-both"))
+        if not died:
+            await delete_thread_remains(SimpleNamespace(app=made.made.app), "t-both")
+
+
+@pytest.mark.parametrize("ends", ["the other account goes too", "the other one deletes it", "that process dies"])
+def test_what_kept_a_shared_chat_together_goes_when_its_last_person_ends_it(copies, tmp_path, monkeypatch, ends):
+    """A row that stayed for the sake of somebody else has to go once nobody else is there, however the chat ends."""
+
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            await _delete(made)
+            await made.made.write("DELETE FROM storage_space_backings")
+            await made.finish()
+
+            async def hers():
+                rows, files = await made.made.seen()
+                # A shared synth stays, and with it what is found by the synth.
+                named = {key[0] for key, row in rows.items() if '"t-both"' in row.values() and '"ann"' in row.values() and selection._in_chats(ENTRIES[key[0]])}
+                return named, {path for path in files if "t-both" in path and "/ann/" in f"/{path}"}
+
+            waits_for_others = {name for name, entry in ENTRIES.items() if LEFTOVER in entry.found.values()}
+            named, files = await hers()
+            assert named >= waits_for_others and files
+            if ends == "the other account goes too":
+                # Nothing works for him any more, nothing links the Space of his own here, and the made-up history of the other one has the numbers that come next.
+                await made.made.write("UPDATE storage_spaces SET status = 'deleted' WHERE id = 'u-ben'")
+                await made.made.write("DELETE FROM extension_execution_leases")
+                await made.made.write("UPDATE storage_space_events SET generation = generation + 1000 WHERE space_id = 'p-ben'")
+                async with made.sf.begin() as session:
+                    session.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject="ben", disabled_at=NOW))
+                await delete_account(made.users, "ben", actor=OPERATOR, allow_no_administrator=True)
+                await made.made.write("DELETE FROM storage_space_backings")
+            else:
+                await _chat_is_deleted(made, died=ends == "that process dies")
+            made.restart()
+            await made.work.begin_again()
+            await _nobody_waits(made)
+            assert await hers() == (set(), set())
+            assert not (made.home / "users/ann").exists() and not (made.home / "chat-runtime/ann").exists()
+            async with made.sf() as session:
+                assert not await session.scalar(sa.text("SELECT count(*) FROM checkpoints WHERE thread_id = 't-both'"))
+
+    asyncio.run(body())
+
+
+def test_of_an_account_a_release_before_let_go_nothing_is_begun_when_a_shared_chat_ends(copies, tmp_path, monkeypatch):
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            await made.made.write("UPDATE users SET released_at = created_at WHERE id = 'ann'")
+            await _chat_is_deleted(made)
+            await made.work.begin_again()
+            async with made.sf() as session:
+                assert not await session.scalar(sa.text("SELECT count(*) FROM account_work"))
 
     asyncio.run(body())
 

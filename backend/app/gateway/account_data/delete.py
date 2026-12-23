@@ -265,9 +265,11 @@ async def delete_account(
             address = current.email
             current.released_at = now
             current.token_version += 1
-            account_acts.record(session, account_acts.DELETED, actor=actor, account_id=account_id, identity=identity, at=now, act_id=asked.act_id if asked is not None else None)
             if space is not None and space.status != "deleted":
                 _mark_deleted(session, space, account_id)
+        if first or await account_acts.last(session, account_id, account_acts.DELETED) is None:
+            # An account an earlier release let go is deleted only now that somebody asks for it.
+            account_acts.record(session, account_acts.DELETED, actor=actor, account_id=account_id, identity=identity, at=now, act_id=asked.act_id if asked is not None else None)
         await _delete_synths(session, deleted, spaces, account_id, now)
         counts: dict[str, Any] = {
             "synths": {

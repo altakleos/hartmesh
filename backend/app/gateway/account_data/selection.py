@@ -12,6 +12,7 @@ import sqlalchemy as sa
 
 import deerflow.persistence.models  # noqa: F401 -- fills Base.metadata
 from app.gateway.account_data.register import ALL_OTHERS, TABLES, Decision, Gone, Table, Whose
+from app.gateway.auth.account_acts import DELETED
 from deerflow.agent_instances.conversation_people import here
 from deerflow.agent_instances.ownership import person_key
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
@@ -19,12 +20,13 @@ from deerflow.persistence.agent_instances.proposals import AgentProposalRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.channel_connections.model import ChannelOAuthStateRow
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.service_connections.model import ServiceSignInRow
 from deerflow.persistence.service_connections.sql import released_sign_ins
 from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
-from deerflow.persistence.user.access import AccountWorkRow
+from deerflow.persistence.user.access import AccountActRow, AccountWorkRow
 from deerflow.persistence.user.model import UserRow
 
 _ENTRIES = {table.name: table for table in TABLES}
@@ -38,6 +40,33 @@ def _in_it(*who) -> sa.Select:
     """The conversations somebody is in now, by the product's own rule."""
     row = AgentConversationParticipantRow
     return _ids(row.thread_id, *here(row.thread_id)[1:], *who)
+
+
+def still_shared(*who) -> sa.Select:
+    """Conversations whose own row may be missing, but that somebody is in and that still hold a reply.
+
+    Before ``conversation_people.ends``, whoever deleted one was left in it. Such a
+    one holds none any more, and nobody keeps it.
+    """
+    return _in_it(AgentConversationParticipantRow.thread_id.in_(_ids(RunRow.thread_id, RunRow.operation_kind == "run")), *who)
+
+
+def _ended(thread, *others) -> tuple[sa.ColumnElement[bool], ...]:
+    """That a conversation is gone and nobody among *others* still has it."""
+    return thread.not_in(_ids(ThreadMetaRow.thread_id)), thread.not_in(still_shared(*others))
+
+
+def left_behind() -> Iterator[tuple[str, sa.Select]]:
+    """Deleted accounts that still have rows of a conversation that ended later, by table.
+
+    The rows stayed because somebody else was in it. Only accounts whose deletion is
+    recorded: one that an earlier release let go keeps what it has until it is asked for.
+    """
+    deleted = _ids(AccountActRow.account_id, AccountActRow.act == DELETED, AccountActRow.changed, AccountActRow.account_id.in_(_ids(UserRow.id, UserRow.released_at.is_not(None))))
+    for table in TABLES:
+        for column in (column for column, whose in table.found.items() if whose is Whose.LEFTOVER):
+            here = sa.column(column)
+            yield table.name, sa.select(here).select_from(sa.table(table.name)).where(here.in_(deleted), *_ended(sa.column("thread_id"))).distinct()
 
 
 def allowed(whose: Whose, gone: Gone) -> sa.Select:
@@ -164,8 +193,7 @@ def rows(table: Table, gone: Gone, *, of_chats: bool = False) -> sa.ColumnElemen
             matches.append(here == gone.account_id)
         elif whose is Whose.LEFTOVER:
             thread = sa.column("thread_id")
-            others = _in_it(AgentConversationParticipantRow.user_id != gone.account_id)
-            matches.append(sa.and_(here == gone.account_id, thread.not_in(_ids(ThreadMetaRow.thread_id)), thread.not_in(others), thread.in_(list(gone.thread_ids)) if of_chats else sa.true()))
+            matches.append(sa.and_(here == gone.account_id, *_ended(thread, AgentConversationParticipantRow.user_id != gone.account_id), thread.in_(list(gone.thread_ids)) if of_chats else sa.true()))
         elif isinstance(whose, Whose):
             matches.append(here.in_(allowed(whose, gone)))
         else:

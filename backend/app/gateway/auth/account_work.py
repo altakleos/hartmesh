@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -79,6 +80,8 @@ SANDBOX_SECONDS = 30.0
 SPACE_SECONDS = 5.0
 #: How many accounts one process works on at a time.
 AT_A_TIME = 4
+# How often it is asked whether deleted accounts have something to remove again.
+LEFT_BEHIND_SECONDS = 60.0
 
 #: What an ended occurrence and an ended job say.
 OCCURRENCE_ENDED = "the owner's account was turned off"
@@ -465,9 +468,13 @@ class AccountWork:
             await self.repair()
         except Exception:
             logger.warning("Failed to look for what an earlier release left without a record", exc_info=True)
+        looked = None
         while not self._stopping:
             self._wake.clear()
             try:
+                if looked is None or time.monotonic() - looked >= LEFT_BEHIND_SECONDS:
+                    looked = time.monotonic()
+                    await self.begin_again()
                 await self._begin_due()
                 if self._here is not None:
                     await self._here.look(set(self._working))
@@ -483,6 +490,22 @@ class AccountWork:
         for issuer, subject, _at in await self._reach.users.list_disabled_identities():
             if any(account.released_at is None for account in await self._reach.users.list_users_by_identity(issuer, subject)):
                 await self._reach.users.hold_again(issuer, subject)
+
+    async def begin_again(self) -> None:
+        """Go on with deleted accounts that have something to remove again; see ``Removal.left_behind``."""
+        if self._removal is None:
+            return
+        try:
+            async with self._reach.sf() as session:
+                if not await self._removal.left_behind(session):
+                    return
+            async with self._reach.sf() as session, session.begin():
+                await self._reach.users.serialize_accounts(session)
+                await begin(session, await self._removal.left_behind(session), DELETING)
+        except Exception:
+            logger.warning("Failed to look for what deleted accounts have to remove again", exc_info=True)
+        else:
+            self.wake()
 
     async def look(self) -> None:
         """One look at everything that is due, waited for."""
@@ -509,6 +532,9 @@ class AccountWork:
                 return
             async with _renewed(self._reach.sf, [mine]):
                 left = await self._look_at(mine)
+            if left is not None and mine.kind == DELETING and not any(item.number for item in left):
+                # What stayed of people deleted before, only because this one was still there.
+                await self.begin_again()
             if left is not None:
                 await report(self._reach.sf, mine, left)
         except Exception:

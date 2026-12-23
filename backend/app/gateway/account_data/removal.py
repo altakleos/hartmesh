@@ -25,7 +25,7 @@ import sqlalchemy as sa
 from app.gateway.account_data.chats import ChatRemains, Outcome, _contents_are_shared, delete_chat, delete_rowless_chat
 from app.gateway.account_data.delete import _remove_connections, cancel_and_forget
 from app.gateway.account_data.register import Gone, Whose
-from app.gateway.account_data.selection import _in_it, allowed, leads_to_chats, leads_to_rowless_chats, left, names_of_chats, statements, with_what_hangs_on
+from app.gateway.account_data.selection import allowed, leads_to_chats, leads_to_rowless_chats, left, left_behind, names_of_chats, statements, still_shared, with_what_hangs_on
 from app.gateway.auth.account_work import BECAUSE, Claim, Open
 from app.gateway.auth.credential_file import _CREDENTIAL_FILENAME
 from deerflow.agents.memory.manager import get_memory_manager, resolve_deermem_storage_path
@@ -100,6 +100,12 @@ class Removal:
             self._unfinished.pop(account_id, None)
         return found
 
+    async def left_behind(self, session) -> list[str]:
+        """Accounts whose removal had ended and that have something to remove again: a conversation they shared is gone since."""
+        there = await _tables(session)
+        found = {str(account_id) for name, question in left_behind() if name in there for account_id in await session.scalars(question)}
+        return sorted(found - set(await session.scalars(sa.select(AccountWorkRow.account_id).where(AccountWorkRow.account_id.in_(found)))))
+
     # --- what the person has ------------------------------------------------------------
 
     async def _named(self, account_id: str) -> list[str]:
@@ -125,7 +131,7 @@ class Removal:
                 some = named[start : start + AT_ONCE]
                 may_go = set(await session.scalars(allowed(Whose.CHAT, Gone(account_id, thread_ids=some, synth_ids=synths))))
                 there = set(await session.scalars(sa.select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id.in_(some))))
-                there |= set(await session.scalars(_in_it(AgentConversationParticipantRow.user_id != account_id, AgentConversationParticipantRow.thread_id.in_(some))))
+                there |= set(await session.scalars(still_shared(AgentConversationParticipantRow.user_id != account_id, AgentConversationParticipantRow.thread_id.in_(some))))
                 theirs |= {thread_id: thread_id not in may_go for thread_id in some if thread_id in may_go or thread_id not in there}
         return theirs
 
@@ -246,7 +252,7 @@ class Removal:
             for start in range(0, len(listed), AT_ONCE):
                 some = listed[start : start + AT_ONCE]
                 used |= set(await session.scalars(sa.select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id.in_(some))))
-                used |= set(await session.scalars(sa.select(person.thread_id).where(person.thread_id.in_(some), person.user_id != account_id, person.left_at.is_(None))))
+                used |= set(await session.scalars(still_shared(person.thread_id.in_(some), person.user_id != account_id)))
         return used
 
     async def _waiting_files(self, account_id: str) -> int:
