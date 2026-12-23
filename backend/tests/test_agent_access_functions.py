@@ -241,6 +241,8 @@ WRITERS = {
     # The changes of owner, and what an administrator counts and a person has not seen.
     "packages/harness/deerflow/agent_instances/ownership.py",
     "packages/harness/deerflow/agent_instances/company.py",
+    # Which synths nobody but a deleted person uses.
+    "app/gateway/account_data/selection.py",
 }
 
 

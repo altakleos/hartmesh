@@ -3,10 +3,13 @@
 import { useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { useAppearance } from "@/core/appearance/context";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 import { isLocale } from "@/core/i18n/locale";
+import { useTokenCountsOffered } from "@/core/models/token-counts";
+import { useLocalSettings } from "@/core/settings";
 
 import { ThemeChooser, ThemePreview } from "./theme-chooser";
 
@@ -34,6 +37,10 @@ export function AppearanceSettingsPage() {
   const copy = t.settings.appearance;
   const modeGroup = useId();
   const language = useId();
+  const tokenCounts = useId();
+  const tokenCountsHint = useId();
+  const tokenCountsOffered = useTokenCountsOffered();
+  const [{ tokenUsage }, setLocalSettings] = useLocalSettings();
 
   return (
     <section className="space-y-5">
@@ -142,6 +149,32 @@ export function AppearanceSettingsPage() {
       <p className="text-muted-foreground text-sm">
         {enabled ? copy.syncHint : copy.browserHint}
       </p>
+      {/* Last, so that its arrival with the answer moves nothing. */}
+      {tokenCountsOffered && (
+        <div className="space-y-2 border-t pt-4">
+          <div className="flex items-center gap-3">
+            <label
+              htmlFor={tokenCounts}
+              className="min-w-0 flex-1 text-sm font-semibold [overflow-wrap:anywhere]"
+            >
+              {copy.tokenCounts}
+            </label>
+            <Switch
+              id={tokenCounts}
+              aria-describedby={tokenCountsHint}
+              checked={tokenUsage.inlineMode !== "off"}
+              onCheckedChange={(shown) =>
+                setLocalSettings("tokenUsage", {
+                  inlineMode: shown ? "per_turn" : "off",
+                })
+              }
+            />
+          </div>
+          <p id={tokenCountsHint} className="text-muted-foreground text-sm">
+            {t.settings.notification.browserHint}
+          </p>
+        </div>
+      )}
     </section>
   );
 }

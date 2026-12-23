@@ -33,9 +33,11 @@ async def make_instances(tmp_path, request, monkeypatch):
     async for files, sf, catalog in make_storage_fixture(tmp_path, request):
         async with sf.kw["bind"].begin() as connection:
             # A full Home names its owner.
+            from deerflow.persistence.user.access import HeldConnectionGrantRow
             from deerflow.persistence.user.model import UserRow
 
             models = (
+                HeldConnectionGrantRow,
                 AgentDefinitionRevisionRow,
                 AgentInstanceRow,
                 AgentInstanceGrantRow,

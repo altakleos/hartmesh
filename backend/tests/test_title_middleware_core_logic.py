@@ -829,6 +829,17 @@ class TestTitleMiddlewareCoreLogic:
         result = middleware._parse_title(raw)
         assert result == ""
 
+    @pytest.mark.parametrize(
+        ("raw", "title"),
+        [
+            ("<think>The user wants a day for", ""),
+            ("Visit on Tuesday<think>or is it", "Visit on Tuesday"),
+            ("Explain the `<think>` tag", "Explain the `<think>` tag"),
+        ],
+    )
+    def test_parse_title_leaves_out_reasoning_that_was_cut_off(self, raw, title):
+        assert TitleMiddleware()._parse_title(raw) == title
+
     def test_build_title_prompt_strips_assistant_think_tags(self):
         """<think> blocks in assistant messages are stripped before being included in the title prompt."""
         _set_test_title_config(enabled=True)

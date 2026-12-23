@@ -18,7 +18,7 @@ from deerflow.persistence.scheduled_task_runs import ScheduledTaskAdmissionRejec
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks import ScheduledTaskLimitsExhausted, ScheduledTaskQuotaExceeded, ScheduledTaskRepository
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
-from deerflow.persistence.scheduled_tasks.sql import ActiveScheduledTaskMutationConflict
+from deerflow.persistence.scheduled_tasks.sql import ActiveScheduledTaskMutationConflict, hold_active_tasks
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
 NOW = datetime(2026, 10, 3, 8, tzinfo=UTC)
@@ -140,7 +140,8 @@ async def test_system_restoration_preserves_the_next_run_even_at_the_owner_limit
     async with database(tmp_path, backend=database_backend) as (sf, _tasks, _runs):
         limited = ScheduledTaskRepository(sf, max_active_tasks_per_user=1)
         await task(limited, "held")
-        assert await limited.hold("held", user_id="owner", now=NOW)
+        async with sf() as session, session.begin():
+            assert [row.id for row in await hold_active_tasks(session, ["owner"], now=NOW)] == ["held"]
         await task(limited, "replacement", origin_thread_id=None)
         assert await limited.restore_held("held", user_id="owner", now=NOW) == "restored"
         restored = await limited.get("held", user_id="owner")

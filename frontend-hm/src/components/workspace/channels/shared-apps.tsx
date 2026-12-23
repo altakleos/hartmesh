@@ -28,6 +28,7 @@ import { telegramPaused } from "@/core/telegram-bots/rows";
 import { openChatApp, replaceChatApp } from "../settings/settings-dialog-store";
 import type { useSettingsChannels } from "../settings/use-settings-channels";
 
+import { SlackSetup } from "./add-slack";
 import { AppReady } from "./app-ready";
 import { AppSetup } from "./app-setup";
 import { PictureContext } from "./channel-provider-icon";
@@ -83,6 +84,11 @@ function Apps({
   const [tickets, setTickets] = useState(() => loadTickets(owner));
   const [first = "", second, third] = app?.split("/") ?? [];
   const [removed, setRemoved] = useState<Removed>();
+  // What the list says of an app ends where a page of an app is opened.
+  const opened = !!third;
+  useEffect(() => {
+    if (opened) setRemoved(undefined);
+  }, [opened]);
   const company = admin && first === "company";
   const group = groups.get(first);
   const provider = group?.provider;
@@ -118,12 +124,13 @@ function Apps({
     return true;
   };
   const companyPage = () => {
-    if (third !== "setup" && third !== "ready") return null;
+    const setup = third === "setup" || third === "own";
+    if (!setup && third !== "ready") return null;
     const target = groups.get(second ?? "");
     const p = target?.provider;
     const shown =
       p && second !== "telegram" && p.connected_count !== undefined
-        ? third === "setup"
+        ? setup
           ? !p.withdrawn
           : isOn(p)
         : false;
@@ -140,14 +147,24 @@ function Apps({
       ) : (
         <ToList />
       );
-    return third === "setup" ? (
-      <AppSetup
-        key={p!.provider}
-        p={p!}
-        focusTitle={focusTitle}
-        forget={() => change(p!.provider)}
-        removed={() => setRemoved({ id: p!.provider, name: p!.display_name })}
-      />
+    const pages = {
+      p: p!,
+      focusTitle,
+      forget: () => change(p!.provider),
+      removed: (how?: Removed["how"]) =>
+        setRemoved({
+          id: p!.provider,
+          name: p!.display_name,
+          how,
+          accounts: !!p!.connected_count,
+        }),
+    };
+    return setup ? (
+      second === "slack" ? (
+        <SlackSetup {...pages} own={third === "own"} />
+      ) : (
+        <AppSetup key={p!.provider} {...pages} />
+      )
     ) : (
       <AppReady
         p={p!}

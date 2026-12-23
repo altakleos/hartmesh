@@ -164,7 +164,6 @@ for (const delegated of [false, true]) {
       route.fulfill({
         json: {
           agents_api: { enabled: false },
-          ui: { profile: "developer", starters: [] },
           customer_administration: { local_mcp_management: delegated },
         },
       }),
@@ -219,7 +218,6 @@ test("closes local management after effective discovery becomes unavailable", as
       await route.fulfill({
         json: {
           agents_api: { enabled: false },
-          ui: { profile: "developer", starters: [] },
           customer_administration: { local_mcp_management: true },
         },
       });

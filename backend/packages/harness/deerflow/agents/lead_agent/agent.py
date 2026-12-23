@@ -934,7 +934,9 @@ def _load_enabled_available_skills(
 def _reconnect_prompt(user_id: str) -> str:
     from deerflow.agent_instances.contract import Refusal
     from deerflow.mcp.service_connections import connections_not_available, needing_reconnect
+    from deerflow.mcp.service_tools import take_unreached
 
+    unreached = take_unreached()
     try:
         connections = needing_reconnect(user_id)
         kept, private, ask = connections_not_available(user_id)
@@ -955,6 +957,16 @@ def _reconnect_prompt(user_id: str) -> str:
         prompt += (
             f"\n\n<private_accounts_not_allowed>\nNothing uses these connections. They are kept and give you no tools in this run:\n{named}\n"
             "If the person asks for something one of them would give, tell them what stands beside it.\n</private_accounts_not_allowed>"
+        )
+    # What was stored since it was tried says more.
+    stored = {(name, scope) for name, scope, *_ in (*kept, *private, *connections)}
+    if unreached := [item for item in unreached if item not in stored]:
+        named = "\n".join(f"- {name} ({whose[scope]})" for name, scope in unreached)
+        prompt += (
+            f"\n\n<connections_not_reachable>\nThese services cannot be reached right now. Their connections are kept and give you no tools in this run:\n{named}\n"
+            "If the person asks for something one of them would give, say that the service cannot be reached right now, that it works again by itself, and that they can ask again in a few minutes. "
+            "Its tools can come back only with their next message. Do not tell them to reconnect it or to sign in. "
+            "Do not use another account in its place, such as the company's account instead of the person's own, without saying so.\n</connections_not_reachable>"
         )
     if not connections:
         return prompt

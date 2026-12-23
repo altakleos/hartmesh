@@ -4,6 +4,7 @@ Tenant branding/provider/starters are generic. Skills own additional resources;
 never enumerate report profiles in the Gateway or Compose diagnostics. Business
 starter defaults cover documents/spreadsheets; providers select domain starters
 explicitly through `ui.starters` or tenant `starters.json`, including empty overrides.
+Ask `ui.technical_screens` AND administrator, never `ui.profile`, whether a person is shown them.
 
 `Paths.resolve_virtual_path(follow_symlinks=False)` confines paths lexically for
 descriptor readers. Keep that path until the no-follow open; the default retains

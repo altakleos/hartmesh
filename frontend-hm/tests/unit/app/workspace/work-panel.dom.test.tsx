@@ -216,6 +216,19 @@ it.each([
   expect(screen.queryByText(next_action)).toBeNull();
 });
 
+it("an assignment without a finish line shows no heading for it", async () => {
+  const { brief, doneWhen } = assignmentPagesTranslations("en-US");
+  for (const success_criteria of ["Explain the gaps", ""]) {
+    current(record({ success_criteria }));
+    const view = show();
+    await open();
+    await screen.findByText(brief);
+    expect(screen.queryByText(doneWhen) !== null).toBe(!!success_criteria);
+    view.unmount();
+    window.history.replaceState(null, "", location.pathname);
+  }
+});
+
 it("only the owner decides, accepts, reopens and asks for changes", async () => {
   const submitted = record({
     status: "submitted",

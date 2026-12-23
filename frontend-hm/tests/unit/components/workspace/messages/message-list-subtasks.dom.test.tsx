@@ -67,6 +67,9 @@ rs.mock("@/components/workspace/messages/message-list-item", () => ({
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "reader" } }),
 }));
+rs.mock("@/core/features/hooks", () => ({
+  useWorkspacePresentation: () => ({ technicalScreens: true }),
+}));
 
 afterEach(() => {
   cleanup();

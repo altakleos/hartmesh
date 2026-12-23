@@ -5,16 +5,27 @@ their reflected tables, so the rows have the shape that release left.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from threading import Event
 
 import pytest
 import sqlalchemy as sa
 from alembic import command
+from support.provider_app import WRAPPING, write_pack
+from support.provider_app_company import RETURN, company, open_database
+from support.service_endpoint_stub import Grant
+from test_agent_execution_runtime import execution
 from test_migration_0059_synths import EARLIER, Seed
 from test_migration_0059_synths import template as template
+from test_provider_app_ended import synth as synth
 
+from app.connections.app_choice import use_app
+from app.connections.cipher import connections_cipher
+from deerflow.mcp.service_catalog import load_service_pack
+from deerflow.mcp.service_host_binding import client_hosts, connection_hosts
 from deerflow.persistence import models  # noqa: F401 -- register the application schema
 from deerflow.persistence.base import Base
+from deerflow.persistence.service_connections.model import SynthConnectionGrantRow
 
 PREVIOUS = "0079_batch_item_backoff"
 REVISION = "0080_provider_apps"
@@ -54,6 +65,115 @@ def before(template):
     seed.add("synth_connection_grants", agent_instance_id="synth", connection_id="of-ana", user_id="ana", granted_at=EARLIER)
     seed.flush()
     return database
+
+
+@pytest.fixture
+def in_use(template, tmp_path):
+    """Ana, Ben and the company connected with an own app at the release before, and Ana's synth uses hers. Updated since."""
+    database = template.copy()
+    database.upgrade(PREVIOUS)
+    entry = load_service_pack(write_pack(tmp_path / "pack")).entry("fern-mail")
+    wrap = connections_cipher(WRAPPING).wrap
+    seed = Seed(database)
+    for person, role in (("ana", "user"), ("ben", "user"), ("dora", "admin")):
+        seed.add("users", id=person, email=f"{person}@example.test", system_role=role)
+    seed.add("connection_services", service_id="fern-mail", enabled=True, enabled_by="dora")
+    seed.add(
+        "connection_clients",
+        client_key="fennel",
+        client_id="fennel-app",
+        client_secret_enc=wrap("connection-client:fennel:secret", "fennel-app-secret"),
+        source="provided",
+        redirect_uri=RETURN,
+        set_by="dora",
+        issued_hosts=client_hosts(entry),
+    )
+    for person in ("ana", "ben", None):
+        name = person or "company"
+        seed.add(
+            "service_connections",
+            id=f"of-{name}",
+            service_id="fern-mail",
+            scope="personal" if person else "company",
+            owner_user_id=person,
+            method="sign-in",
+            client_id="fennel-app",
+            connected_by=person or "dora",
+            state="connected",
+            issued_hosts=connection_hosts(entry),
+            access_token_enc=wrap(f"service-connection:of-{name}:access", f"access-of-{name}"),
+            refresh_token_enc=wrap(f"service-connection:of-{name}:refresh", f"renewal-of-{name}"),
+        )
+    synth = execution().instance
+    seed.add("storage_spaces", id="b" * 32, backing_handle="c" * 32, name="Home", mode="native", status="active", custody_kind="company")
+    seed.add("agent_definition_revisions", revision="first", owner_id="ana", config={}, soul="")
+    seed.add(
+        "agent_instances",
+        id=synth.id,
+        principal_id=synth.principal.subject_id,
+        name="Helper",
+        creator_id="ana",
+        owner_id="ana",
+        creation_id="synth",
+        creation_request={},
+        definition_revision="first",
+        home_id="b" * 32,
+        status="active",
+        sharing="private",
+        generation=1,
+        owner_set_how="created",
+    )
+    seed.add("synth_connection_grants", agent_instance_id=synth.id, connection_id="of-ana", user_id="ana", granted_at=EARLIER)
+    seed.flush()
+    database.upgrade("head")
+    url = sa.make_url(database.url).set(drivername="sqlite" if database.backend == "sqlite" else "postgresql+psycopg")
+    if ssl := url.query.get("ssl"):  # asyncpg's name for what psycopg calls sslmode
+        url = url.difference_update_query(["ssl"]).update_query_dict({"sslmode": ssl})
+    engine = open_database(url)
+    yield engine
+    engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_company_of_the_release_before_is_updated_and_then_switches(in_use, synth, tmp_path, monkeypatch):
+    with contextmanager(company.__wrapped__)(in_use, tmp_path, monkeypatch) as make:
+        here = make()
+        holders = ("ana", "ben", None)
+        for holder in holders:
+            name = holder or "company"
+            here.vendor.authority.access[f"access-of-{name}"] = here.vendor.authority.refresh[f"renewal-of-{name}"] = Grant("fennel-app", None)
+        ids = {holder: here.row(holder).id for holder in holders}
+        here_synth = synth(here, stored=True)
+        tools, names = await here_synth.issue()
+        assert names == [("fern-mail", True), ("my_fern-mail", True)]
+
+        def app():
+            shown = here.view("dora")["setup"]["app"]
+            return shown["in_use"], shown["own_app"], shown["own_connections"]
+
+        async def everybody_goes_on():
+            for holder in holders:
+                here.end_access(holder)
+                assert await here.call(holder) is None
+            for tool in tools:
+                assert (await here_synth.call(tool))[0] is None
+
+        # The update alone changes nothing for anybody.
+        assert app() == ("own", True, 3) and "other_app" not in here.view("ana")["personal"]
+        await everybody_goes_on()
+        await use_app(here.service, here.key, "provider", "dora")
+        assert app() == ("provider", True, 3) and here.view("ana")["personal"]["other_app"] is True
+        await everybody_goes_on()
+        assert here.signer.requests_to("/fennel/token") == [], "Everybody renews with the old app."
+
+        assert await here.connect("ana") == "reconnected"
+        assert app() == ("provider", True, 2)
+        await everybody_goes_on()
+        assert [form["grant_type"] for form in here.signer.requests_to("/fennel/token")] == ["authorization_code", "refresh_token"]
+        assert {holder: here.row(holder).id for holder in holders} == ids
+        assert [here.row(holder).client_origin for holder in holders] == ["provider", "own", "own"]
+        with here.sessions() as session:
+            assert session.scalars(sa.select(SynthConnectionGrantRow.connection_id)).all() == ["of-ana"]
 
 
 def _layout(database):

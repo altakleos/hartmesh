@@ -1,7 +1,11 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 
 import { mockLangGraphAPI } from "./utils/mock-api";
-import { pressControl, expectPressableTarget } from "./utils/pressable-target";
+import {
+  expectPressableTarget,
+  pressConfirm,
+  pressControl,
+} from "./utils/pressable-target";
 const url = "/workspace/chats/new?settings=channels";
 const code = "Ab_-0123456789abcdefgh";
 function account(id = "first", name = "Morgan Lee") {
@@ -249,7 +253,7 @@ for (const zh of [false, true]) {
     });
     await pressControl(page, remove);
     const reads = s.reads;
-    await pressControl(
+    await pressConfirm(
       page,
       question.getByRole("button", { name: disconnect, exact: true }),
     );
@@ -349,7 +353,7 @@ for (const zh of [false, true]) {
     await expect(
       page.getByText(/all 4 connected accounts|已连接的 4 个账号/),
     ).toBeVisible();
-    await pressControl(page, button(remove));
+    await pressConfirm(page, button(remove));
     await expect(
       page.getByText(
         zh
@@ -526,7 +530,10 @@ test("@workspace-smoke a withdrawn app only offers to remove a personal link", a
   const remove = () =>
     panel.last().getByRole("button", { name: "Disconnect", exact: true });
   await pressControl(page, remove());
-  await pressControl(page, remove());
+  await expect(
+    page.getByRole("dialog", { name: "Disconnect this Slack account?" }),
+  ).toBeVisible();
+  await pressConfirm(page, remove());
   await expect(panel.getByText("Morgan Lee is disconnected.")).toBeVisible();
   await expect(remove()).toHaveCount(0);
 });
@@ -548,7 +555,7 @@ test("@workspace-smoke a refused removal of the keys rechecks the count before a
   );
   await pressControl(page, button());
   await expect(dialog.getByText(/all 4 connected accounts/)).toBeVisible();
-  await pressControl(page, button());
+  await pressConfirm(page, button());
   await expect(dialog.getByText(/could not be removed/)).toBeVisible();
   await expect(dialog.getByText(/all 3 connected accounts/)).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Try again" })).toBeVisible();

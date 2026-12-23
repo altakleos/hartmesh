@@ -17,6 +17,10 @@ class EndpointAddressRefused(ValueError):
     """The HTTP transport rejected the address under its endpoint policy."""
 
 
+class NotAnMcpMessage(ValueError):
+    """An answer of another kind, such as a page, with the status of a good one."""
+
+
 def discovery_failure(error: Exception) -> DiscoveryReason:
     from deerflow.mcp.oauth import McpOAuthReauthorizationRequired
     from deerflow.mcp.tasks.runtime import McpTaskConfigurationError
@@ -58,7 +62,7 @@ async def _check_mcp_response(response: httpx.Response) -> None:
     except (ValueError, httpx.RequestNotRead):
         return
     if isinstance(message, dict) and "id" in message and message.get("method") in ("initialize", "tools/list"):
-        raise ValueError("The response is not an MCP message")
+        raise NotAnMcpMessage("The response is not an MCP message")
 
 
 @contextmanager

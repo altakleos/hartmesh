@@ -32,7 +32,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -355,6 +355,10 @@ class SqlChannelRuntimeConfigStore:
         with self._repo.begin() as session:
             hold_app(session, provider)
             yield session
+
+    def reading(self) -> AbstractContextManager[Session]:
+        """One transaction that changes nothing and waits for no change."""
+        return self._repo.begin()
 
     def read_in(self, session: Session, provider: str) -> dict[str, Any] | None:
         row = self._repo.get_in_session(session, provider)

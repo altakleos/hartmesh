@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { type ComponentProps, useState } from "react";
 
 import { ComposerOptions } from "@/components/workspace/chats/composer-options";
@@ -87,13 +87,13 @@ test("staff choose the existing three levels of effort without advanced settings
   renderSynth(<Harness />);
   expect(
     screen.getByRole("button", {
-      name: "Options for this message. Answering: Careful",
+      name: "Options for this message. Thinking: Normal",
     }).textContent,
-  ).toBe("Careful");
+  ).toBe("");
   openOptions();
   for (const [name, mode, effort] of [
     ["Quick", "flash", "minimal"],
-    ["Careful", "pro", "medium"],
+    ["Normal", "pro", "medium"],
     ["Thorough", "ultra", "high"],
   ]) {
     fireEvent.click(
@@ -133,7 +133,7 @@ test("two choices use display names and administrators keep advanced reasoning s
 });
 
 for (const admin of [false, true]) {
-  test(`a single one-way model leaves wording available for ${admin ? "admins" : "staff"}`, () => {
+  test(`a single one-way model leaves wording available for ${admin ? "admins" : "staff"}`, async () => {
     const polish = rs.fn();
     renderSynth(
       <OptionsHarness models={[oneWay]} admin={admin} onPolish={polish} />,
@@ -141,14 +141,14 @@ for (const admin of [false, true]) {
     const trigger = screen.getByRole("button", {
       name: "Options for this message",
     });
-    expect(trigger.textContent).toBe("Options");
+    expect(trigger.textContent).toBe("");
     fireEvent.click(trigger);
     expect(
-      screen.queryByRole("group", { name: "How carefully to answer" }),
+      screen.queryByRole("group", { name: "How long it thinks" }),
     ).toBeNull();
     expect(screen.queryAllByRole("radio")).toHaveLength(0);
     expect(screen.queryByRole("combobox")).toBeNull();
-    expect(screen.queryByText(/answers one way/)).toBeNull();
+    expect(screen.queryByText(/can't choose/)).toBeNull();
     expect(screen.queryByRole("heading", { name: "More settings" })).toBeNull();
     fireEvent.click(
       screen.getByRole("button", { name: "Improve the wording of my message" }),
@@ -165,7 +165,7 @@ test("changing model updates the answer choices and the model description in pla
   const dialog = screen.getByRole("dialog");
   const model = screen.getByRole("combobox", { name: "Model" });
   const description =
-    "General model answers one way. For a careful or thorough answer, choose another model.";
+    "With General model you can't choose how long it thinks. To choose, take another model.";
   model.focus();
 
   expect(screen.getAllByRole("radio")).toHaveLength(3);
@@ -198,7 +198,7 @@ test("two one-way models need no description", () => {
       .getByRole("combobox", { name: "Model" })
       .hasAttribute("aria-describedby"),
   ).toBe(false);
-  expect(screen.queryByText(/answers one way/)).toBeNull();
+  expect(screen.queryByText(/can't choose/)).toBeNull();
 });
 
 test("administrators still get effort when it is the only advanced setting", () => {
@@ -357,7 +357,7 @@ describe("model marks", () => {
       .map((id) => document.getElementById(id)?.textContent);
     expect(described).toEqual([
       "General model is not answering now. Another model answers.",
-      "General model answers one way. For a careful or thorough answer, choose another model.",
+      "With General model you can't choose how long it thinks. To choose, take another model.",
     ]);
   });
 
@@ -367,4 +367,81 @@ describe("model marks", () => {
     openOptions();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["models"] });
   });
+});
+
+describe("the button beside Send", () => {
+  const texts = {
+    "en-US": {
+      name: (setting: string) =>
+        `Options for this message. Thinking: ${setting}`,
+      oneWay: "Options for this message",
+      group: "How long it thinks",
+      normal: "Normal",
+      quick: "Quick",
+      thorough: "Thorough",
+      reasoning: "Reasoning",
+      old: /careful/i,
+    },
+    "zh-CN": {
+      name: (setting: string) => `此消息的选项。思考时间：${setting}`,
+      oneWay: "此消息的选项",
+      group: "思考多久",
+      normal: "标准",
+      quick: "快速",
+      thorough: "深入",
+      reasoning: "思考",
+      old: /仔细/,
+    },
+  };
+
+  for (const locale of ["en-US", "zh-CN"] as const) {
+    const text = texts[locale];
+    for (const [mode, admin, setting, word] of [
+      ["pro", false, text.normal, ""],
+      ["thinking", false, text.normal, ""],
+      ["flash", false, text.quick, text.quick],
+      ["ultra", true, text.thorough, text.thorough],
+      ["thinking", true, text.reasoning, text.reasoning],
+    ] as const) {
+      test(`${locale}: ${mode} shows ${word || "no word"} to ${admin ? "admins" : "staff"}`, async () => {
+        // A locale that is not loaded yet suspends the first render.
+        await act(async () => {
+          renderSynth(
+            <ComposerOptions
+              selectedMode={mode}
+              selectedModel={thinking}
+              models={[thinking]}
+              onMode={() => undefined}
+              onModel={() => undefined}
+              admin={admin}
+              minimumEffort
+              polishDisabled={false}
+              canUndoPolish={false}
+              onPolish={() => undefined}
+              onUndoPolish={() => undefined}
+            />,
+            locale,
+          );
+        });
+        const trigger = screen.getByRole("button", {
+          name: text.name(setting),
+        });
+        expect(trigger.textContent).toBe(word);
+        // The sliders, and the arrow only beside a word.
+        expect(trigger.querySelectorAll("svg")).toHaveLength(word ? 2 : 1);
+        fireEvent.click(trigger);
+        expect(screen.getByRole("group", { name: text.group })).toBeDefined();
+        expect(screen.getByRole("dialog").textContent).not.toMatch(text.old);
+      });
+    }
+
+    test(`${locale}: a model that thinks one way has the icon alone`, async () => {
+      await act(async () => {
+        renderSynth(<OptionsHarness models={[oneWay]} />, locale);
+      });
+      const trigger = screen.getByRole("button", { name: text.oneWay });
+      expect(trigger.textContent).toBe("");
+      expect(trigger.querySelectorAll("svg")).toHaveLength(1);
+    });
+  }
 });

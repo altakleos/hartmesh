@@ -89,9 +89,10 @@ NO_BRANDING = {"company_name": None, "colors": {"primary": None, "secondary": No
 
 
 def _default_ui_payload() -> dict:
-    """What a deployment that configured no presentation reports."""
+    """What a deployment that configured no presentation reports to somebody who is no administrator."""
     return {
-        "profile": "developer",
+        "profile": "business",
+        "technical_screens": False,
         "starters": [{"id": starter.id, "title": starter.title, "prompt": starter.prompt} for starter in UiConfig().starters],
     }
 
@@ -548,10 +549,12 @@ def test_features_reports_the_workspace_profile_and_its_starters() -> None:
 
 
 def test_features_reports_a_developer_deployment_with_an_empty_grid() -> None:
-    # What an untouched install serves: every screen offered, and the Home it
-    # already had. The helper supplies `UiConfig()`, the same value the
+    # What an untouched install serves an administrator: every screen, and the
+    # Home it already had. The helper supplies `UiConfig()`, the same value the
     # `AppConfig` default factory builds.
-    with TestClient(_app_with_config(agents_api_enabled=True)) as client:
+    app = _app_with_config(agents_api_enabled=True)
+    _features_reader(app).system_role = "admin"
+    with TestClient(app) as client:
         payload = client.get("/api/features").json()
 
     assert payload["ui"]["profile"] == "developer"

@@ -18,6 +18,8 @@ export interface Connection {
   state: ConnectionState;
   /** Made with another app than new sign-ins use. Signing in again changes that. */
   other_app?: boolean;
+  /** That app is gone, so the connection stops by itself within the hour. */
+  app_removed?: boolean;
   state_reason:
     | "app-unavailable"
     | "private-not-allowed"
@@ -122,7 +124,10 @@ export interface ServiceView extends ServiceMark {
   enabled_by?: string | null;
   enabled_at?: string | null;
   personal: Connection | null;
-  company: Connection | Pick<Connection, "state" | "other_app"> | null;
+  company:
+    | Connection
+    | Pick<Connection, "state" | "other_app" | "app_removed">
+    | null;
 }
 export interface Connections {
   catalogue?: "ready" | "none" | "unreadable" | null;

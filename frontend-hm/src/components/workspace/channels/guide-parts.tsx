@@ -74,7 +74,7 @@ export function Copyable({
 
 export const BOX = "bg-muted rounded-xl p-3";
 
-function scrollerOf(element: HTMLElement) {
+export function scrollerOf(element: HTMLElement) {
   for (let at = element.parentElement; at; at = at.parentElement)
     if (/auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
   return null;

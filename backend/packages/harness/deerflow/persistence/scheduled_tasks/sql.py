@@ -17,7 +17,7 @@ from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_task_runs.notices import WebNoticeObserver, changes_failure_mark, observe_web_notice, record_failure, record_pause
 from deerflow.persistence.scheduled_task_runs.projection import account_launch, can_project, keeps_pause, run_metadata_links_occurrence, run_metadata_matches_occurrence
 from deerflow.persistence.scheduled_task_runs.retirement import EXECUTION_RETIREMENT_PENDING, holds_occurrence, retirement_pending
-from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, ONCE_TASK_STATUS_BY_RUN_STATUS, TERMINAL_RUN_STATUSES, TERMINAL_TASK_STATUSES, ScheduledTaskRow
+from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, ONCE_TASK_STATUS_BY_RUN_STATUS, RUN_CONTEXT_MODES, TERMINAL_RUN_STATUSES, TERMINAL_TASK_STATUSES, ScheduledTaskRow, occurrence_is_of
 from deerflow.runtime.events.terminal import RecoveryTerminalPublisher, RecoveryTerminalTarget
 from deerflow.scheduler.host_notes import RUN_ERROR_END_REACHED, RUN_ERROR_INTERRUPTED
 from deerflow.scheduler.schedules import UNSCHEDULABLE_ERROR_PREFIX, canonical_once_run_at
@@ -64,6 +64,25 @@ class ScheduledTaskLimitsExhausted(ValueError):
 ACTIVE_TASK_STATUSES: frozenset[str] = frozenset({"enabled", "running"})
 
 
+async def hold_active_tasks(session: AsyncSession, user_ids: Collection[str], *, now: datetime) -> list[ScheduledTaskRow]:
+    """Pause every active task of these owners because their accounts are turned off; returns them, locked by id.
+
+    Unlike the owner's own pause, a hold does not wait for an occurrence
+    already launching or running: the owner's run is being cancelled, and
+    the bookkeeping after it leaves the pause in place (``keeps_pause``).
+    A claim not yet turned into an occurrence is dropped, so it cannot
+    queue one. The caller's transaction is the writer on SQLite.
+    """
+    query = select(ScheduledTaskRow).where(ScheduledTaskRow.user_id.in_(user_ids), ScheduledTaskRow.status.in_(ACTIVE_TASK_STATUSES))
+    tasks = list((await session.scalars(query.order_by(ScheduledTaskRow.id).with_for_update().execution_options(populate_existing=True))).all())
+    for task in tasks:
+        task.status = "paused"
+        task.lease_owner = None
+        task.lease_expires_at = None
+        task.updated_at = now
+    return tasks
+
+
 class ActiveScheduledTaskMutationConflict(Exception):
     """A user mutation raced an admitted scheduled-task occurrence."""
 
@@ -108,6 +127,8 @@ def _coerce_datetime(value: datetime | str | None) -> datetime | None:
 
 
 class ScheduledTaskRepository:
+    """Scheduled tasks. ``kinds`` means here what it means in ``ScheduledTaskRunRepository``."""
+
     def __init__(
         self,
         session_factory: async_sessionmaker[AsyncSession],
@@ -479,6 +500,7 @@ class ScheduledTaskRepository:
         lease_owner: str,
         lease_seconds: int,
         limit: int,
+        kinds: Collection[str] = RUN_CONTEXT_MODES,
     ) -> list[dict[str, Any]]:
         lease_expires_at = now + timedelta(seconds=lease_seconds)
         async with self._sf() as session:
@@ -495,23 +517,17 @@ class ScheduledTaskRepository:
                 .where(
                     ScheduledTaskRow.next_run_at.is_not(None),
                     ScheduledTaskRow.next_run_at <= now,
+                    ScheduledTaskRow.context_mode.in_(kinds),
                     ~active_run_for_task,
+                    # A due task in "running" with no live lease and no active
+                    # occurrence runs nowhere: the claiming process died before
+                    # dispatch. It must stay reclaimable or the task is dead
+                    # forever. Without any lease, an older version's failed
+                    # manual start dropped the claim.
+                    ScheduledTaskRow.status.in_(("enabled", "running")),
                     or_(
-                        and_(
-                            ScheduledTaskRow.status == "enabled",
-                            or_(
-                                ScheduledTaskRow.lease_expires_at.is_(None),
-                                ScheduledTaskRow.lease_expires_at < now,
-                            ),
-                        ),
-                        # A task stuck in "running" with an expired lease means the
-                        # claiming process died between claim and dispatch; it must
-                        # stay reclaimable or the task is dead forever.
-                        and_(
-                            ScheduledTaskRow.status == "running",
-                            ScheduledTaskRow.lease_expires_at.is_not(None),
-                            ScheduledTaskRow.lease_expires_at < now,
-                        ),
+                        ScheduledTaskRow.lease_expires_at.is_(None),
+                        ScheduledTaskRow.lease_expires_at < now,
                     ),
                 )
                 .order_by(ScheduledTaskRow.next_run_at.asc(), ScheduledTaskRow.id.asc())
@@ -725,7 +741,7 @@ class ScheduledTaskRepository:
             row.last_thread_id = last_thread_id
             if should_increment_run_count:
                 row.run_count += 1
-            if occurrence is None:
+            if occurrence is None and expected_lease_owner is not None:
                 row.lease_owner = None
                 row.lease_expires_at = None
             # else: a launch write never owns the parent lease. Scheduled
@@ -754,27 +770,6 @@ class ScheduledTaskRepository:
         if value.tzinfo is None or value.utcoffset() is None:
             value = value.replace(tzinfo=UTC)
         return value.astimezone(UTC)
-
-    async def hold(self, task_id: str, *, user_id: str, now: datetime) -> bool:
-        """Pause an active task of ``user_id`` because its owner was turned off; False when it was not active.
-
-        Unlike the owner's own pause, a hold does not wait for an occurrence
-        already launching or running: the owner's run is being cancelled, and
-        the bookkeeping after it leaves the pause in place (``keeps_pause``).
-        A claim not yet turned into an occurrence is dropped, so it cannot
-        queue one.
-        """
-        async with self._sf() as session:
-            task = await self._lock_task(session, task_id)
-            if task is None or task.user_id != user_id or task.status not in ACTIVE_TASK_STATUSES:
-                await session.rollback()
-                return False
-            task.status = "paused"
-            task.lease_owner = None
-            task.lease_expires_at = None
-            task.updated_at = now
-            await session.commit()
-            return True
 
     async def end_queued_occurrences(self, user_ids: list[str], *, error: str, now: datetime) -> int:
         """End every occurrence of these users' tasks still waiting to launch, manual triggers included; returns how many.
@@ -819,32 +814,32 @@ class ScheduledTaskRepository:
             stmt = select(func.count()).select_from(ScheduledTaskRunRow).join(ScheduledTaskRow, ScheduledTaskRow.id == ScheduledTaskRunRow.task_id).where(ScheduledTaskRow.user_id.in_(user_ids), ScheduledTaskRunRow.status == "launching")
             return int((await session.execute(stmt)).scalar_one())
 
-    async def restore_held(self, task_id: str, *, user_id: str, now: datetime) -> str:
+    async def restore_held(self, task_id: str, *, user_id: str, now: datetime, session: AsyncSession | None = None) -> str:
         """Resume a task a hold paused, at its next occurrence after ``now``.
 
         Returns ``restored``; ``time_passed`` for a ``once`` task whose time
         went by during the hold, which stays paused; ``changed_since`` for a
         task no longer paused; ``gone`` for one deleted or not ``user_id``'s.
+        In the caller's transaction when it lends its ``session``.
         """
-        async with self._sf() as session:
-            task = await self._lock_task(session, task_id)
-            if task is None or task.user_id != user_id:
-                await session.rollback()
-                return "gone"
-            if task.status != "paused":
-                await session.rollback()
-                return "changed_since"
-            upcoming = compute_next_run_at(task.schedule_type, task.schedule_spec, task.timezone, now=now)
-            if upcoming is None:
-                await session.rollback()
-                return "time_passed"
-            task.status = "enabled"
-            task.next_run_at = upcoming
-            task.lease_owner = None
-            task.lease_expires_at = None
-            task.updated_at = now
-            await session.commit()
-            return "restored"
+        if session is None:
+            async with self._sf() as own, own.begin():
+                return await self.restore_held(task_id, user_id=user_id, now=now, session=own)
+        task = await self._lock_task(session, task_id)
+        if task is None or task.user_id != user_id:
+            return "gone"
+        if task.status != "paused":
+            return "changed_since"
+        upcoming = compute_next_run_at(task.schedule_type, task.schedule_spec, task.timezone, now=now)
+        if upcoming is None:
+            return "time_passed"
+        task.status = "enabled"
+        task.next_run_at = upcoming
+        task.lease_owner = None
+        task.lease_expires_at = None
+        task.updated_at = now
+        await session.flush()
+        return "restored"
 
     async def complete_run(
         self,
@@ -900,7 +895,7 @@ class ScheduledTaskRepository:
             await session.commit()
             return accepted
 
-    async def reconcile_terminal_runs(self, *, now: datetime, limit: int = 100, skip_task_run_ids: Collection[str] = frozenset()) -> int:
+    async def reconcile_terminal_runs(self, *, now: datetime, limit: int = 100, skip_task_run_ids: Collection[str] = frozenset(), kinds: Collection[str] = RUN_CONTEXT_MODES) -> int:
         """Finalize running occurrences whose durable run already finished.
 
         A completion hook can fail after the durable run committed its terminal
@@ -930,6 +925,7 @@ class ScheduledTaskRepository:
                             ScheduledTaskRunRow.run_id.is_not(None),
                             RunRow.status.in_(tuple(_TERMINAL_DURABLE_RUN_STATUSES)),
                             RunRow.operation_kind == "run",
+                            occurrence_is_of(ScheduledTaskRunRow, kinds),
                         )
                         .order_by(ScheduledTaskRunRow.created_at.asc(), ScheduledTaskRunRow.id.asc())
                         .limit(limit)
@@ -1210,7 +1206,7 @@ class ScheduledTaskRepository:
         task_row.updated_at = now
         return True
 
-    async def cancel_stuck_once_tasks(self, *, error: str) -> int:
+    async def cancel_stuck_once_tasks(self, *, error: str, kinds: Collection[str] = RUN_CONTEXT_MODES) -> int:
         """Reconcile ``once`` tasks orphaned in ``running`` by a process crash.
 
         A launched ``once`` task stays ``running`` until the in-process
@@ -1234,6 +1230,9 @@ class ScheduledTaskRepository:
             ScheduledTaskRow.schedule_type == "once",
             ScheduledTaskRow.status == "running",
             ScheduledTaskRow.lease_expires_at.is_(None),
+            # Launching clears the date; one still set is left to claim_due_tasks.
+            ScheduledTaskRow.next_run_at.is_(None),
+            ScheduledTaskRow.context_mode.in_(kinds),
         )
         async with self._sf() as session:
             task_ids = list((await session.execute(stmt)).scalars())
@@ -1310,6 +1309,7 @@ class ScheduledTaskRepository:
         error: str,
         now: datetime,
         lease_grace_seconds: int = 10,
+        kinds: Collection[str] = RUN_CONTEXT_MODES,
     ) -> int:
         """Cancel once tasks only after their underlying run is no longer live."""
         recovery_targets: list[RecoveryTerminalTarget] = []
@@ -1319,6 +1319,7 @@ class ScheduledTaskRepository:
                 now=now,
                 lease_grace_seconds=lease_grace_seconds,
                 recovery_targets=recovery_targets,
+                kinds=kinds,
             )
         finally:
             if self._recovery_terminal_publisher is not None:
@@ -1339,12 +1340,16 @@ class ScheduledTaskRepository:
         now: datetime,
         lease_grace_seconds: int,
         recovery_targets: list[RecoveryTerminalTarget],
+        kinds: Collection[str],
     ) -> int:
         async with self._sf() as session:
             result = await session.execute(
                 select(ScheduledTaskRow.id).where(
                     ScheduledTaskRow.schedule_type == "once",
                     ScheduledTaskRow.status == "running",
+                    # Claimed but never launched: claim_due_tasks takes it again.
+                    ScheduledTaskRow.next_run_at.is_(None),
+                    ScheduledTaskRow.context_mode.in_(kinds),
                 )
             )
             task_ids = list(result.scalars())

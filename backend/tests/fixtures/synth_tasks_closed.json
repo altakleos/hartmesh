@@ -1,0 +1,1088 @@
+{
+ "assignment routes": {
+  "changed": [
+   200,
+   {
+    "assignment_revision": 2,
+    "attempt": null,
+    "availability": "explicit_activation",
+    "blocker": null,
+    "created_at": "<moment>",
+    "creator_id": "alice",
+    "current_contents": "not_checked",
+    "definition_revision": "<digest>",
+    "due_at": null,
+    "execution_available": true,
+    "human_input_request_id": null,
+    "id": "<id 2>",
+    "instance_id": "<id 3>",
+    "needs_mandate_reconciliation": false,
+    "next_action": "",
+    "objective": "Review the guide",
+    "outcome": null,
+    "priority": "normal",
+    "progress": "",
+    "responsibility": null,
+    "review": null,
+    "review_required": true,
+    "review_state": "none",
+    "revision": 2,
+    "sources": [],
+    "status": "open",
+    "success_criteria": "List every gap",
+    "suggestion": null,
+    "updated_at": "<moment>",
+    "work_enabled": true
+   }
+  ],
+  "changed to a number": [
+   422,
+   {
+    "detail": [
+     {
+      "input": 7,
+      "loc": [
+       "body",
+       "success_criteria"
+      ],
+      "msg": "Input should be a valid string",
+      "type": "string_type"
+     }
+    ]
+   }
+  ],
+  "changed to blank": [
+   422,
+   {
+    "detail": [
+     {
+      "ctx": {
+       "min_length": 1
+      },
+      "input": " \n ",
+      "loc": [
+       "body",
+       "success_criteria"
+      ],
+      "msg": "String should have at least 1 character",
+      "type": "string_too_short"
+     }
+    ]
+   }
+  ],
+  "changed to empty": [
+   422,
+   {
+    "detail": [
+     {
+      "ctx": {
+       "min_length": 1
+      },
+      "input": "",
+      "loc": [
+       "body",
+       "success_criteria"
+      ],
+      "msg": "String should have at least 1 character",
+      "type": "string_too_short"
+     }
+    ]
+   }
+  ],
+  "changed to null": [
+   422,
+   {
+    "detail": [
+     {
+      "ctx": {
+       "error": {}
+      },
+      "input": {
+       "action": "edit",
+       "expected_assignment_revision": 1,
+       "expected_revision": 1,
+       "operation_id": "<id 4>",
+       "success_criteria": null
+      },
+      "loc": [
+       "body"
+      ],
+      "msg": "Value error, success_criteria cannot be null",
+      "type": "value_error"
+     }
+    ]
+   }
+  ],
+  "changed to too long": [
+   422,
+   {
+    "detail": [
+     {
+      "ctx": {
+       "max_length": 4096
+      },
+      "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "loc": [
+       "body",
+       "success_criteria"
+      ],
+      "msg": "String should have at most 4096 characters",
+      "type": "string_too_long"
+     }
+    ]
+   }
+  ],
+  "description": {
+   "DelegateWork": {
+    "additionalProperties": false,
+    "properties": {
+     "conversation_files": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ConversationFiles"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "due_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Due At"
+     },
+     "objective": {
+      "maxLength": 4096,
+      "minLength": 1,
+      "title": "Objective",
+      "type": "string"
+     },
+     "operation_id": {
+      "pattern": "^[0-9a-f]{32}$",
+      "title": "Operation Id",
+      "type": "string"
+     },
+     "priority": {
+      "anyOf": [
+       {
+        "enum": [
+         "low",
+         "normal",
+         "high",
+         "urgent"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Priority"
+     },
+     "responsibility": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Responsibility"
+     },
+     "review_required": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Review Required"
+     },
+     "sources": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/WorkSource"
+        },
+        "maxItems": 16,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sources"
+     },
+     "success_criteria": {
+      "maxLength": 4096,
+      "minLength": 1,
+      "title": "Success Criteria",
+      "type": "string"
+     }
+    },
+    "required": [
+     "objective",
+     "success_criteria",
+     "operation_id"
+    ],
+    "title": "DelegateWork",
+    "type": "object"
+   },
+   "WorkCommand": {
+    "additionalProperties": false,
+    "properties": {
+     "acknowledge_unchecked_sources": {
+      "default": false,
+      "title": "Acknowledge Unchecked Sources",
+      "type": "boolean"
+     },
+     "action": {
+      "enum": [
+       "edit",
+       "cancel",
+       "stop",
+       "reopen",
+       "changes_requested",
+       "reconcile_mandate",
+       "reconcile_attempt",
+       "accept",
+       "input",
+       "decide"
+      ],
+      "title": "Action",
+      "type": "string"
+     },
+     "attempt_id": {
+      "anyOf": [
+       {
+        "pattern": "^[0-9a-f]{32}$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Attempt Id"
+     },
+     "basis": {
+      "anyOf": [
+       {
+        "const": "outcome_statement",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Basis"
+     },
+     "blocker_id": {
+      "anyOf": [
+       {
+        "pattern": "^[0-9a-f]{32}$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Blocker Id"
+     },
+     "blocker_revision": {
+      "anyOf": [
+       {
+        "maximum": 2147483647.0,
+        "minimum": 1.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Blocker Revision"
+     },
+     "containment_operation_id": {
+      "anyOf": [
+       {
+        "pattern": "^[0-9a-f]{32}$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Containment Operation Id"
+     },
+     "due_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Due At"
+     },
+     "evidence_revision": {
+      "anyOf": [
+       {
+        "maximum": 2147483647.0,
+        "minimum": 1.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Evidence Revision"
+     },
+     "expected_assignment_revision": {
+      "maximum": 2147483647.0,
+      "minimum": 1.0,
+      "title": "Expected Assignment Revision",
+      "type": "integer"
+     },
+     "expected_revision": {
+      "maximum": 2147483647.0,
+      "minimum": 1.0,
+      "title": "Expected Revision",
+      "type": "integer"
+     },
+     "note": {
+      "anyOf": [
+       {
+        "maxLength": 4096,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Note"
+     },
+     "objective": {
+      "anyOf": [
+       {
+        "maxLength": 4096,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Objective"
+     },
+     "operation_id": {
+      "pattern": "^[0-9a-f]{32}$",
+      "title": "Operation Id",
+      "type": "string"
+     },
+     "outcome_id": {
+      "anyOf": [
+       {
+        "pattern": "^[0-9a-f]{32}$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Outcome Id"
+     },
+     "priority": {
+      "anyOf": [
+       {
+        "enum": [
+         "low",
+         "normal",
+         "high",
+         "urgent"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Priority"
+     },
+     "request_basis": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RequestBasis"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "responsibility": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Responsibility"
+     },
+     "review_required": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Review Required"
+     },
+     "sources": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/WorkSource"
+        },
+        "maxItems": 16,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sources"
+     },
+     "success_criteria": {
+      "anyOf": [
+       {
+        "maxLength": 4096,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Success Criteria"
+     }
+    },
+    "required": [
+     "operation_id",
+     "expected_revision",
+     "expected_assignment_revision",
+     "action"
+    ],
+    "title": "WorkCommand",
+    "type": "object"
+   },
+   "paths": [
+    "/api/agent-instances",
+    "/api/agent-instances/company",
+    "/api/agent-instances/company/owner",
+    "/api/agent-instances/conversations/{thread_id}/instance",
+    "/api/agent-instances/notices",
+    "/api/agent-instances/notices/seen",
+    "/api/agent-instances/roles",
+    "/api/agent-instances/sharing",
+    "/api/agent-instances/{instance_id}",
+    "/api/agent-instances/{instance_id}/connections",
+    "/api/agent-instances/{instance_id}/connections/{connection_id}",
+    "/api/agent-instances/{instance_id}/conversations",
+    "/api/agent-instances/{instance_id}/conversations/{thread_id}/participants",
+    "/api/agent-instances/{instance_id}/conversations/{thread_id}/participants/leave",
+    "/api/agent-instances/{instance_id}/definition",
+    "/api/agent-instances/{instance_id}/lifecycle",
+    "/api/agent-instances/{instance_id}/lifecycle/abandon",
+    "/api/agent-instances/{instance_id}/memory",
+    "/api/agent-instances/{instance_id}/memory/export",
+    "/api/agent-instances/{instance_id}/memory/facts",
+    "/api/agent-instances/{instance_id}/memory/facts/{fact_id}",
+    "/api/agent-instances/{instance_id}/memory/import",
+    "/api/agent-instances/{instance_id}/memory/profile",
+    "/api/agent-instances/{instance_id}/my-connections",
+    "/api/agent-instances/{instance_id}/my-connections/{service_id}",
+    "/api/agent-instances/{instance_id}/owner",
+    "/api/agent-instances/{instance_id}/sharing",
+    "/api/agent-instances/{instance_id}/sharing/{user_id}",
+    "/api/agent-instances/{instance_id}/work",
+    "/api/agent-instances/{instance_id}/work/{work_id}",
+    "/api/agent-instances/{instance_id}/work/{work_id}/activate",
+    "/api/agent-instances/{instance_id}/work/{work_id}/commands",
+    "/api/agent-instances/{instance_id}/work/{work_id}/history"
+   ]
+  },
+  "history": [
+   200,
+   {
+    "events": [
+     {
+      "action": "edit",
+      "actor_id": "alice",
+      "actor_kind": "human",
+      "assignment_revision": 2,
+      "created_at": "<moment>",
+      "id": "<id 5>",
+      "note": null,
+      "record": {
+       "assignment_revision": 2,
+       "attempt": null,
+       "availability": "explicit_activation",
+       "blocker": null,
+       "created_at": "<moment>",
+       "creator_id": "alice",
+       "current_contents": "not_checked",
+       "definition_revision": "<digest>",
+       "due_at": null,
+       "execution_available": true,
+       "human_input_request_id": null,
+       "id": "<id 2>",
+       "instance_id": "<id 3>",
+       "needs_mandate_reconciliation": false,
+       "next_action": "",
+       "objective": "Review the guide",
+       "outcome": null,
+       "priority": "normal",
+       "progress": "",
+       "responsibility": null,
+       "review": null,
+       "review_required": true,
+       "review_state": "none",
+       "revision": 2,
+       "sources": [],
+       "status": "open",
+       "success_criteria": "List every gap",
+       "suggestion": null,
+       "updated_at": "<moment>",
+       "work_enabled": true
+      },
+      "report": null,
+      "revision": 2
+     },
+     {
+      "action": "delegate",
+      "actor_id": "alice",
+      "actor_kind": "human",
+      "assignment_revision": 1,
+      "created_at": "<moment>",
+      "id": "<id 6>",
+      "note": null,
+      "record": {
+       "assignment_revision": 1,
+       "attempt": null,
+       "availability": "explicit_activation",
+       "blocker": null,
+       "created_at": "<moment>",
+       "creator_id": "alice",
+       "current_contents": "not_checked",
+       "definition_revision": "<digest>",
+       "due_at": null,
+       "execution_available": true,
+       "human_input_request_id": null,
+       "id": "<id 2>",
+       "instance_id": "<id 3>",
+       "needs_mandate_reconciliation": false,
+       "next_action": "",
+       "objective": "Review the guide",
+       "outcome": null,
+       "priority": "normal",
+       "progress": "",
+       "responsibility": null,
+       "review": null,
+       "review_required": true,
+       "review_state": "none",
+       "revision": 1,
+       "sources": [],
+       "status": "open",
+       "success_criteria": "List the gaps",
+       "suggestion": null,
+       "updated_at": "<moment>",
+       "work_enabled": true
+      },
+      "report": null,
+      "revision": 1
+     }
+    ]
+   }
+  ],
+  "list": [
+   200,
+   {
+    "availability": "explicit_activation",
+    "execution_available": true,
+    "work": [
+     {
+      "assignment_revision": 2,
+      "attempt": null,
+      "availability": "explicit_activation",
+      "blocker": null,
+      "created_at": "<moment>",
+      "creator_id": "alice",
+      "current_contents": "not_checked",
+      "definition_revision": "<digest>",
+      "due_at": null,
+      "execution_available": true,
+      "human_input_request_id": null,
+      "id": "<id 2>",
+      "instance_id": "<id 3>",
+      "needs_mandate_reconciliation": false,
+      "next_action": "",
+      "objective": "Review the guide",
+      "outcome": null,
+      "priority": "normal",
+      "progress": "",
+      "responsibility": null,
+      "review": null,
+      "review_required": true,
+      "review_state": "none",
+      "revision": 2,
+      "sources": [],
+      "status": "open",
+      "success_criteria": "List every gap",
+      "suggestion": null,
+      "updated_at": "<moment>",
+      "work_enabled": true
+     }
+    ],
+    "work_capacity": {
+     "in_use": 0,
+     "max": 2,
+     "running": []
+    }
+   }
+  ],
+  "made": [
+   201,
+   {
+    "assignment_revision": 1,
+    "attempt": null,
+    "availability": "explicit_activation",
+    "blocker": null,
+    "created_at": "<moment>",
+    "creator_id": "alice",
+    "current_contents": "not_checked",
+    "definition_revision": "<digest>",
+    "due_at": null,
+    "execution_available": true,
+    "human_input_request_id": null,
+    "id": "<id 2>",
+    "instance_id": "<id 3>",
+    "needs_mandate_reconciliation": false,
+    "next_action": "",
+    "objective": "Review the guide",
+    "outcome": null,
+    "priority": "normal",
+    "progress": "",
+    "responsibility": null,
+    "review": null,
+    "review_required": true,
+    "review_state": "none",
+    "revision": 1,
+    "sources": [],
+    "status": "open",
+    "success_criteria": "List the gaps",
+    "suggestion": null,
+    "updated_at": "<moment>",
+    "work_enabled": true
+   }
+  ],
+  "made with it a number": [
+   422,
+   {
+    "detail": [
+     {
+      "input": 7,
+      "loc": [
+       "body",
+       "success_criteria"
+      ],
+      "msg": "Input should be a valid string",
+      "type": "string_type"
+     }
+    ]
+   }
+  ],
+  "made with it blank": [
+   422,
+   {
+    "detail": [
+     {
+      "ctx": {
+       "min_length": 1
+      },
+      "input": " \n ",
+      "loc": [
+       "body",
+       "success_criteria"
+      ],
+      "msg": "String should have at least 1 character",
+      "type": "string_too_short"
+     }
+    ]
+   }
+  ],
+  "made with it empty": [
+   422,
+   {
+    "detail": [
+     {
+      "ctx": {
+       "min_length": 1
+      },
+      "input": "",
+      "loc": [
+       "body",
+       "success_criteria"
+      ],
+      "msg": "String should have at least 1 character",
+      "type": "string_too_short"
+     }
+    ]
+   }
+  ],
+  "made with it null": [
+   422,
+   {
+    "detail": [
+     {
+      "input": null,
+      "loc": [
+       "body",
+       "success_criteria"
+      ],
+      "msg": "Input should be a valid string",
+      "type": "string_type"
+     }
+    ]
+   }
+  ],
+  "made with it too long": [
+   422,
+   {
+    "detail": [
+     {
+      "ctx": {
+       "max_length": 4096
+      },
+      "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "loc": [
+       "body",
+       "success_criteria"
+      ],
+      "msg": "String should have at most 4096 characters",
+      "type": "string_too_long"
+     }
+    ]
+   }
+  ],
+  "made without the field": [
+   422,
+   {
+    "detail": [
+     {
+      "input": {
+       "objective": "Review the guide",
+       "operation_id": "<id 1>"
+      },
+      "loc": [
+       "body",
+       "success_criteria"
+      ],
+      "msg": "Field required",
+      "type": "missing"
+     }
+    ]
+   }
+  ],
+  "read": [
+   200,
+   {
+    "assignment_revision": 2,
+    "attempt": null,
+    "availability": "explicit_activation",
+    "blocker": null,
+    "brief_changed_at": null,
+    "created_at": "<moment>",
+    "creator_id": "alice",
+    "current_contents": "not_checked",
+    "definition_revision": "<digest>",
+    "due_at": null,
+    "execution_available": true,
+    "human_input_request_id": null,
+    "id": "<id 2>",
+    "instance_id": "<id 3>",
+    "needs_mandate_reconciliation": false,
+    "next_action": "",
+    "objective": "Review the guide",
+    "outcome": null,
+    "priority": "normal",
+    "progress": "",
+    "responsibility": null,
+    "review": null,
+    "review_required": true,
+    "review_state": "none",
+    "revision": 2,
+    "sources": [],
+    "status": "open",
+    "success_criteria": "List every gap",
+    "suggestion": null,
+    "updated_at": "<moment>",
+    "work_enabled": true
+   }
+  ]
+ },
+ "telegram en": {
+  "commands": {
+   "custom_agent": [
+    [
+     "new",
+     "Start a new conversation"
+    ],
+    [
+     "stop",
+     "Stop the current answer"
+    ],
+    [
+     "help",
+     "What this chat can do"
+    ]
+   ],
+   "instance": [
+    [
+     "work",
+     "What Maya is working on"
+    ],
+    [
+     "assign",
+     "Hand over a piece of work"
+    ],
+    [
+     "new",
+     "Start a new conversation"
+    ],
+    [
+     "stop",
+     "Stop what is in progress"
+    ],
+    [
+     "settings",
+     "Messages, quiet hours, summary, language"
+    ],
+    [
+     "help",
+     "What this chat can do"
+    ]
+   ],
+   "lead_agent": [
+    [
+     "synths",
+     "Your synths and those shared with you"
+    ],
+    [
+     "new",
+     "Start a new conversation"
+    ],
+    [
+     "stop",
+     "Stop the current answer"
+    ],
+    [
+     "settings",
+     "Messages, quiet hours, summary, language"
+    ],
+    [
+     "help",
+     "What this chat can do"
+    ]
+   ]
+  },
+  "detail": {
+   "buttons": [
+    [
+     "work_change",
+     "work_withdraw"
+    ]
+   ],
+   "texts": [
+    "\"Review the &lt;guide&gt;\"\nNot started.\nLatest: Reading\nDone when: List\nthe gaps\nGiven by Kim, 2026-01-02."
+   ]
+  },
+  "edit card": {
+   "buttons": [
+    [
+     "work_change_save"
+    ],
+    [
+     "assign_edit",
+     "assign_discard"
+    ]
+   ],
+   "texts": [
+    "Changing this assignment for Maya. Tap Edit and say what should be different.\nDo: Review the &lt;guide&gt;\nDone when: List\nthe gaps"
+   ]
+  },
+  "edit question": {
+   "buttons": [],
+   "texts": [
+    "Do: Review the &lt;guide&gt;\nDone when: List\nthe gaps\n\nWhat should be different? Write it in your own words."
+   ]
+  },
+  "new card": {
+   "buttons": [
+    [
+     "assign_start",
+     "assign_save"
+    ],
+    [
+     "assign_edit",
+     "assign_discard"
+    ]
+   ],
+   "texts": [
+    "New assignment for Maya\nDo: Review the &lt;guide&gt;\nDone when: List\nthe gaps\nOnly Maya's owner can set a due date, so the deadline stays in the text."
+   ]
+  },
+  "proposed": {
+   "buttons": [],
+   "texts": [
+    "Proposed: a new assignment\nDo: Review the &lt;guide&gt;\nDone when: List\nthe gaps\nNot started."
+   ]
+  }
+ },
+ "telegram zh-CN": {
+  "commands": {
+   "custom_agent": [
+    [
+     "new",
+     "开始新对话"
+    ],
+    [
+     "stop",
+     "停止当前回答"
+    ],
+    [
+     "help",
+     "此聊天能做什么"
+    ]
+   ],
+   "instance": [
+    [
+     "work",
+     "查看 Maya 正在做的工作"
+    ],
+    [
+     "assign",
+     "交付一项工作"
+    ],
+    [
+     "new",
+     "开始新对话"
+    ],
+    [
+     "stop",
+     "停止正在进行的工作"
+    ],
+    [
+     "settings",
+     "消息、免打扰、摘要和语言"
+    ],
+    [
+     "help",
+     "此聊天能做什么"
+    ]
+   ],
+   "lead_agent": [
+    [
+     "synths",
+     "你的 Synth 和共享给你的 Synth"
+    ],
+    [
+     "new",
+     "开始新对话"
+    ],
+    [
+     "stop",
+     "停止当前回答"
+    ],
+    [
+     "settings",
+     "消息、免打扰、摘要和语言"
+    ],
+    [
+     "help",
+     "此聊天能做什么"
+    ]
+   ]
+  },
+  "detail": {
+   "buttons": [
+    [
+     "work_change",
+     "work_withdraw"
+    ]
+   ],
+   "texts": [
+    "“Review the &lt;guide&gt;”\n尚未开始。\n最新进展：Reading\n完成标准：List\nthe gaps\n由Kim于2026-01-02安排。"
+   ]
+  },
+  "edit card": {
+   "buttons": [
+    [
+     "work_change_save"
+    ],
+    [
+     "assign_edit",
+     "assign_discard"
+    ]
+   ],
+   "texts": [
+    "正在修改给Maya的任务。点击“编辑”，说明需要怎样修改。\n要做的事：Review the &lt;guide&gt;\n完成标准：List\nthe gaps"
+   ]
+  },
+  "edit question": {
+   "buttons": [],
+   "texts": [
+    "要做的事：Review the &lt;guide&gt;\n完成标准：List\nthe gaps\n\n需要怎样修改？请用自己的话描述。"
+   ]
+  },
+  "new card": {
+   "buttons": [
+    [
+     "assign_start",
+     "assign_save"
+    ],
+    [
+     "assign_edit",
+     "assign_discard"
+    ]
+   ],
+   "texts": [
+    "给Maya的新任务\n要做的事：Review the &lt;guide&gt;\n完成标准：List\nthe gaps\n只有 Maya 的所有者可以设置截止日期，因此截止时间保留在文字中。"
+   ]
+  },
+  "proposed": {
+   "buttons": [],
+   "texts": [
+    "提议：一项新任务\n要做：Review the &lt;guide&gt;\n完成标准：List\nthe gaps\n尚未开始。"
+   ]
+  }
+ }
+}

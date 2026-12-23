@@ -81,6 +81,10 @@ export function signInAgain(
     return "again";
   return refused ? "workAccount" : null;
 }
+/** The connection still works, and stops by itself: its app was removed. */
+export const stopsSoon = (
+  connection: Pick<Connection, "state" | "app_removed">,
+) => connection.state === "connected" && !!connection.app_removed;
 /** Whose account a person signs in with. */
 export const vendorOf = (service: Pick<ServiceView, "name" | "shared">) =>
   service.shared?.vendor ?? service.name;

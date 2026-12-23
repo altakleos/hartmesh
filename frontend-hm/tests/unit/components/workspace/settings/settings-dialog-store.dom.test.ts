@@ -34,12 +34,12 @@ test("starts closed", () => {
 });
 
 test("opens the named section and writes the address", () => {
-  openSettingsDialog("integrations");
+  openSettingsDialog("subagents");
   expect(getSettingsDialogSnapshot()).toMatchObject({
     open: true,
-    section: "integrations",
+    section: "subagents",
   });
-  expect(window.location.search).toBe("?settings=integrations");
+  expect(window.location.search).toBe("?settings=subagents");
 });
 
 test("closing an address opened directly removes just its Settings parameters", () => {
@@ -57,8 +57,8 @@ test("closing an address opened directly removes just its Settings parameters", 
 test("notifies subscribers only when navigation changes", () => {
   const listener = rs.fn();
   const unsubscribe = subscribeSettingsDialog(listener);
-  openSettingsDialog("integrations");
-  openSettingsDialog("integrations");
+  openSettingsDialog("subagents");
+  openSettingsDialog("subagents");
   expect(listener).toHaveBeenCalledTimes(1);
   openSettingsDialog("memory");
   expect(listener).toHaveBeenCalledTimes(2);
@@ -67,13 +67,14 @@ test("notifies subscribers only when navigation changes", () => {
   expect(listener).toHaveBeenCalledTimes(2);
 });
 
-test("resolves a legacy providerKeys URL to aiModels", () => {
-  window.history.replaceState(null, "", "/?settings=providerKeys");
+test.each([
+  ["providerKeys", "aiModels"],
+  ["tools", "connections"],
+  ["integrations", "connections"],
+])("an old address of %s opens %s", (address, section) => {
+  window.history.replaceState(null, "", `/?settings=${address}`);
   syncSettingsLocation();
-  expect(getSettingsDialogSnapshot()).toMatchObject({
-    open: true,
-    section: "aiModels",
-  });
+  expect(getSettingsDialogSnapshot()).toMatchObject({ open: true, section });
 });
 
 test("a wait to leave ends with the page", () => {

@@ -1750,15 +1750,18 @@ def validate_resolved_session_user(user, payload) -> AuthErrorCode | None:
     Returns the failure code, or ``None`` when the session is valid —
     callers map it to their own exception surface.
     """
-    if user.token_version != payload.ver:
-        return AuthErrorCode.TOKEN_INVALID
     # HartMesh's account model (decision c): identity-keyed disable and the
     # sign-on-only inert state, never a users-row flag.
     from app.gateway.auth.mode import ACCOUNT_DISABLED, account_refusal
 
     refusal = account_refusal(user)
+    # Turning an account off also raises its token_version, so this comes
+    # first or the person never learns why. The token is signed and names this
+    # account, so the answer tells nobody else anything.
     if refusal == ACCOUNT_DISABLED:
         return AuthErrorCode.ACCOUNT_DISABLED
+    if user.token_version != payload.ver:
+        return AuthErrorCode.TOKEN_INVALID
     if refusal is not None:
         return AuthErrorCode.SIGN_ON_REQUIRED
     return None

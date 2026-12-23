@@ -61,8 +61,12 @@ transaction, on both databases; password rehashing, local sign-in stamps and
 ending sessions do not. Order: Space allocation, installation, first
 administrator, Space roles, identity, `disabled_identities` and `role_limits`,
 connect codes, person keys, Spaces by id, conversations (`threads_meta`),
-`users` by id, synths by id, then grants, `channel_connections` by id and
-schedules. This is the one order for everybody, also where no account changes; a
+`users` by id, synths by id, a person's own connections and their grants,
+`scheduled_tasks` by id, `channel_connections` by id, hold records. Schedules
+come before the connections because a schedule's notice holds its schedule and
+then takes a bot's link, and whoever holds a link takes its connection. For the
+same reason connecting a bot takes the owner's `users` row before the link, and
+the refusal never waits for a link or for a bot's connect code. This is the one order for everybody, also where no account changes; a
 path may leave steps out, never go back. Whoever looks at a second Space after a
 synth, as an import does at its source, names it in `read_later`, so it is locked
 with the Home. The row of an ordinary chat a file is
@@ -80,6 +84,18 @@ to finish their set-up count instead. Turning off, limiting and releasing
 refuse to take the last one; a sign-in whose claim would, stores the rest and
 leaves the role. A route that acts for an administrator passes
 `require_acting_administrator` as `admit`, so the caller is asked again there.
+
+What has to come back is recorded in the transaction that turns the account off
+(`app/gateway/auth/account_holds.py`): schedules and chat apps in
+`identity_holds`, the person's connections switched on for synths in
+`held_connection_grants`. Never hold something in a step of its own: a command that
+dies in between would lose it. `hold_again` holds what a request let in before the
+refusal made, and does nothing once the person is on. Turning on returns the
+connections in its own transaction; each schedule and chat app returns under
+`while_on`, with its record removed there. Whoever takes a person out of a synth or
+deletes one removes the held grant too, after the live one.
+`account_returned_work` counts what really came back, by the act that turned the
+account on; nothing tells the person yet, `told_at` is for that.
 
 `installation_facts.administrator_existed` closes `/initialize` for good. Every
 write that stores or takes away the administrator role calls

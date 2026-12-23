@@ -1,4 +1,4 @@
-import { ChevronDown, Sparkles, Undo2 } from "lucide-react";
+import { ChevronDown, Settings2, Sparkles, Undo2 } from "lucide-react";
 import { useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { Tooltip } from "@/components/workspace/tooltip";
 import { useI18n } from "@/core/i18n/hooks";
 import { useRefreshModels } from "@/core/models/hooks";
 import { modelOptionLabel, notAnsweringLine } from "@/core/models/pick";
@@ -90,30 +91,51 @@ export function ComposerOptions({
   };
   const choices = [
     { value: "flash", name: copy.quick, help: copy.quickHelp },
-    { value: "pro", name: copy.careful, help: copy.carefulHelp },
+    { value: "pro", name: copy.normal, help: copy.normalHelp },
     { value: "ultra", name: copy.thorough, help: copy.thoroughHelp },
   ] as const;
   const current =
     choices.find(({ value }) => value === selectedMode)?.name ??
-    (admin ? t.inputBox.reasoningMode : copy.careful);
+    (admin ? t.inputBox.reasoningMode : copy.normal);
+  // The usual setting goes without a word: only a choice away from it is named.
+  const named =
+    canThink &&
+    selectedMode !== "pro" &&
+    (admin || selectedMode !== "thinking");
   const selectClass =
     "bg-surface border-input mt-1 block min-h-11 w-full rounded-lg border px-2";
 
   return (
     <Dialog open={open} onOpenChange={openChange}>
-      <DialogTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          className={cn("min-h-11 gap-1 px-2", !canThink && "has-[>svg]:px-2")}
-          aria-label={canThink ? copy.answering(current) : copy.options}
-          disabled={disabled}
-          data-testid="composer-options"
-        >
-          {canThink ? current : copy.optionsShort}
-          <ChevronDown />
-        </Button>
-      </DialogTrigger>
+      <Tooltip content={copy.options}>
+        <DialogTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            className="min-h-11 min-w-11 gap-1 px-1.5 has-[>svg]:px-1.5 @max-[16rem]/bar:h-[44px] @max-[16rem]/bar:min-h-[44px] @max-[16rem]/bar:min-w-[44px] @max-[16rem]/bar:gap-[4px] @max-[16rem]/bar:px-[2px]!"
+            aria-label={canThink ? copy.answering(current) : copy.options}
+            disabled={disabled}
+            data-testid="composer-options"
+            data-named={named ? selectedMode : undefined}
+            // The hint repeats the name, so a screen reader hears it once.
+            aria-describedby={undefined}
+            onFocus={(event) => {
+              // Focus handed back after a pointer press brings up no hint.
+              if (!event.currentTarget.matches(":focus-visible"))
+                event.preventDefault();
+            }}
+          >
+            {/* Where room is short the icons stop growing with the text. */}
+            <Settings2 className="size-5 @max-[16rem]/bar:size-[20px]" />
+            {named && (
+              <>
+                <span>{current}</span>
+                <ChevronDown className="@max-[16rem]/bar:size-[16px]" />
+              </>
+            )}
+          </Button>
+        </DialogTrigger>
+      </Tooltip>
       <DialogContent aria-describedby={undefined} className="gap-3 text-sm">
         <DialogHeader>
           <DialogTitle>{copy.options}</DialogTitle>

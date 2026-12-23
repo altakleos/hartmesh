@@ -108,7 +108,7 @@ async def _reader(request: Request, config: AppConfig) -> tuple[bool, str | None
 class TokenUsageResponse(BaseModel):
     """Token usage display configuration."""
 
-    enabled: bool = Field(default=False, description="Whether token usage display is enabled")
+    enabled: bool = Field(default=False, description="Whether this person is shown token counts: tokens are counted, the technical screens are on, and the person is an administrator")
 
 
 class ModelsListResponse(BaseModel):
@@ -244,7 +244,7 @@ async def list_models(
     models = [_model_response(model, config, admin=admin, default=default) for model in visible_models]
     return ModelsListResponse(
         models=models,
-        token_usage=TokenUsageResponse(enabled=config.token_usage.enabled),
+        token_usage=TokenUsageResponse(enabled=admin and config.ui.technical_screens and config.token_usage.enabled),
     )
 
 

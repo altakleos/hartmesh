@@ -45,6 +45,7 @@ rs.mock("@tanstack/react-query", () => ({
       : undefined,
     isError: aboutState.error,
   }),
+  useQueryClient: () => ({}),
 }));
 rs.mock("@/components/ui/sidebar", () => ({
   useSidebar: () => ({ state: "expanded" }),
@@ -322,7 +323,7 @@ test("an unavailable features response does not reveal the default About panel",
       <AboutSettingsPage />
     </RuntimeProductProvider>,
   );
-  expect(screen.getByRole("status").textContent).toBe(
+  expect(screen.getByRole("alert").textContent).toContain(
     "Gateway is temporarily unavailable.",
   );
   expect(screen.queryByText(APP_VERSION, { exact: true })).toBeNull();

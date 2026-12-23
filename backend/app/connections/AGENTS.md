@@ -11,9 +11,10 @@ values and expired sign-ins after migrations. Compute attention for the caller:
 each faulty service once, by name, and only what that person can repair.
 New company address definitions reserve catalogue IDs and the `my_` prefix.
 
-The provider's app (`shared`, `sign_in_service.py`) stays closed by
-`PROVIDER_APPS_READY`. `tests/test_provider_app_as_before.py` compares whole
-recorded answers: only the operator may read more.
+The provider's app (`shared`, `sign_in_service.py`) is offered once the pack has
+its test day and the service's address, and the settings its ID and secret.
+`tests/test_provider_app_as_before.py` compares whole recorded answers: while one
+is missing, only the operator may read more.
 A connection and a pending sign-in remember their app in `client_origin`. Ask
 `catalog.entry(service_id, origin)` for addresses and `store.registration` for
 ID and secret; `connection_clients` holds the company's own apps only. Lock the
@@ -22,7 +23,9 @@ person, then `hold_client`, then the connection.
 chooses it in `app_choice.py`; saving an own app chooses that one. Every decision
 about a client takes `hold_client`. A switch touches no connection and removes no
 app. Removing the own app beside the provider's ends its access within the hour
-(`end_client_access`); `kept` refuses one that is in use. From the sign-in
+(`end_client_access`); `kept` refuses one that is in use. Until then the
+connection reads `app_removed` and counts for attention, and afterwards
+`needs-reconnect`, also when nobody used it; both are worked out when read. From the sign-in
 service only `invalid_grant` (`sign_in_service_refuses`) means that signing in
 again helps. Every other fault is `sign-in-unreachable`: nothing is stored or
 marked. The company's own app keeps its older rules.
@@ -42,10 +45,35 @@ an `id_token` without the pack's `work_account_claim` is a private account.
 refused account's name goes only to the person who signed in, a connected one's
 only to its owner and administrators, and never into a conversation that others
 may read (`synth_reader`).
+`chat_sign_in.py` adds the provider's Slack app by the same callback. Its pending
+sign-ins have the service ID `chat:slack`: `_consume` hands them over, and
+`take_outcome` leaves them to `GET /api/channels/slack/app/return`. Ask whatever
+can refuse before the code is exchanged, since from then on the app is in the
+workspace. After that never drop a token: use it, or keep it as `leaving`, and
+commit the outcome with it. A used-up state that led to no token is a possible
+loss (`possible_loss`); only `_settle` reads it, also at each round of
+`service_status.poll`. Nobody knows its workspace, so a token stored later
+settles it only after a line that says so. Delete sign-ins through
+`past_sign_ins`, which spares what was not told. Administrators only, read anew
+in each transaction. Routes that leave an app also work once it is not offered.
+`ChannelCatalog.shared_offered` alone decides that: the pack's day (or
+verification) and permissions, the service's address, and all that
+`config/sign_in_service.py` finds missing: ID, secret, keys, public host, database.
+`chat_leaving.py` takes that app out of workspaces: Disconnect at once, before
+anything is deleted, and `leaving` tokens in a loop of its own, which claims a
+row (`tried_at`), asks without a transaction and forgets the token only after
+the service's 204; every other answer means "not done". Any step may be the
+process's last. Such a request and an exchange never overlap: each is claimed
+under the app's lock, looks for the other and waits outside the transaction.
+Going back to the own app ends accounts of any other workspace, or all where its
+workspace is not known; `back_keeps_accounts` says so before. What administrators and
+the operator are told comes from `app/channels/slack_app_state.py`, which reads
+the database only, so that every process says the same.
 Tell operators through `tell_operator`: one line when a fault begins, one when
 it is over. Tests use `company` and `says` from
 `tests/support/provider_app_company.py`, with a sign-in service on loopback;
-say there what happened, not which answer to give.
+say there what happened, not which answer to give. The browser tests get the same
+company from `support/provider_app_gateway.py`.
 
 The public GET callback resolves the session cookie and redirects with a return
 marker. The signed-in person reads the recorded outcome through the private

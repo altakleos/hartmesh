@@ -1,4 +1,7 @@
 {
   "format": 2,
-  "revision": "fixture-1"
+  "revision": "fixture-1",
+  "sign_in_service": {
+    "address": "https://sign-in.example.com"
+  }
 }

@@ -150,7 +150,9 @@ def _postgres(template: Database | None = None):
         patched.syspath_prepend(str(BACKEND / "extensions/sources/hartmesh-message-search"))
         try:
             here = server.set(database=name)
-            yield Database("postgresql", here.render_as_string(hide_password=False), here.set(drivername="postgresql").render_as_string(hide_password=False))
+            # The second driver reads the address as the server gave it: it knows "sslmode", not "ssl".
+            plain = sa.engine.make_url(uri).set(drivername="postgresql", database=name)
+            yield Database("postgresql", here.render_as_string(hide_password=False), plain.render_as_string(hide_password=False))
         finally:
             admin(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
@@ -364,6 +366,10 @@ ROWS = (
     ("disabled_identities", {"issuer": "a", "subject": "ann"}, False),
     ("account_acts", {"id": "1", "account_id": "ann", "actor_id": "ben"}, False),
     ("account_acts", {"id": "2", "account_id": "ben", "actor_id": "ann"}, False),
+    ("held_connection_grants", {"instance_id": "s-team", "connection_id": "c-ann", "account_id": "ann"}, True),
+    ("held_connection_grants", {"instance_id": "s-team", "connection_id": "c-ben", "account_id": "ben"}, False),
+    ("account_returned_work", {"act_id": "1", "account_id": "ann"}, True),
+    ("account_returned_work", {"act_id": "2", "account_id": "ben"}, False),
 )
 
 
@@ -691,12 +697,15 @@ def home(tmp_path_factory):
         patched.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(home / "extensions_config.json"))
         patched.setenv("OPENAI_API_KEY", "not-used")
         patched.delenv("DEER_FLOW_CREDENTIALS_KEY", raising=False)
+        # An earlier test leaves the secret it made in the environment; then no file is written.
+        patched.delenv("AUTH_JWT_SECRET", raising=False)
         patched.setenv("OPENAI_API_BASE", "http://127.0.0.1:9")
+        from app.gateway.auth import config as auth_config
         from deerflow.config import app_config, paths
         from deerflow.config.credentials_key import reset_credentials_cipher
         from deerflow.persistence import engine
 
-        for module, name in ((app_config, "_app_config"), (app_config, "_app_config_path"), (app_config, "_app_config_mtime"), (paths, "_paths_singleton"), (engine, "_engine"), (engine, "_session_factory")):
+        for module, name in ((auth_config, "_auth_config"), (app_config, "_app_config"), (app_config, "_app_config_path"), (app_config, "_app_config_mtime"), (paths, "_paths_singleton"), (engine, "_engine"), (engine, "_session_factory")):
             patched.setattr(module, name, None, raising=False)
         app_config.get_app_config().database.sqlite_dir = str(home / "db")
         reset_credentials_cipher()

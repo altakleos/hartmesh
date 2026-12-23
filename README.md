@@ -87,6 +87,11 @@ opens your data download. Notifications reflects this browser’s
 permission. About shows a copyable version and includes provider support for
 administrators.
 
+While the [technical screens](deploy/compose/README.md#technical-screens) are on,
+About tells administrators so. They see token counts under answers and on
+subtasks, and can turn them off for themselves under Appearance, in this browser.
+The address of a Settings page that a person isn't offered says so.
+
 This distribution builds its authenticated workspace from `frontend-hm/`.
 The sibling `frontend/` is the pinned upstream reference. HartMesh's routes and
 selected UI features are listed in the [frontend scope guide](docs/FRONTEND_ISOLATION.md#product-scope);
@@ -2272,6 +2277,13 @@ switch it on. **Details** on its row opens **Check** and **Disconnect**.
 During company setup, the title and the Cancel and Save buttons stay in view as
 the guide and fields scroll; with a very long title, they scroll too.
 
+Where your provider has an app of its own at a vendor, nobody sets one up: an
+administrator switches the service on, and people sign in with the vendor.
+**Details** then holds the choice of an app of your own and, where the provider
+tells them apart, whether private accounts may connect. A company that has its
+own app keeps it until an administrator presses **Switch**. Everyone stays
+connected and signs in again when it suits them.
+
 In an ordinary chat, HartMesh can suggest connecting a service that would help
 with your request. **Connect** opens personal sign-in and returns you to the
 conversation. Ask again to use the connection. **Not now** dismisses that offer.
@@ -2290,7 +2302,11 @@ target sizes as other workspace controls.
 Tool steps mark explicit execution failures. Scheduled-task steps show completed
 operations only after a valid response, rather than when the request is issued.
 
-In the chat UI, enable **Token Usage → Debug** to inspect generic/MCP tool calls.
+The model's reasoning stays closed above its answer until you open it. One you
+opened stays open until you close it or load the page again.
+
+HartMesh's web client has no debug display of tokens. In the upstream web client
+(`frontend/`), enable **Token Usage → Debug** to inspect generic/MCP tool calls.
 Each **Tool details** panel starts collapsed and shows the tool name, call ID,
 input, and received result or explicit error. Large previews are truncated;
 fields whose names exceed the remaining preview budget are omitted rather than renamed.
@@ -2448,6 +2464,7 @@ The report identifies incompatible model options before an administrator adds cr
 The same command lists [web search descriptions](deploy/compose/README.md#search-catalogue) and flags invalid files.
 
 Install the [connection catalogue](deploy/compose/README.md#connections-by-sign-in) in `operator/product/connections/` together with the matching release. Restore both together on rollback.
+A pack can also offer [the provider's own app at a vendor](deploy/compose/README.md#the-providers-apps); `cn pack` says what an installation still needs for it.
 
 The [search catalogue](deploy/compose/README.md#search-catalogue) describes the nine search integrations shipped in the Compose bundle. Reading a description runs no search and sends no key.
 
@@ -3136,6 +3153,11 @@ bots above. The Compose bundle keeps it closed and refuses to render it.
 
 **Slack Setup**
 
+Where your service provider has a Slack app of its own, an administrator needs
+none of these steps: Settings > Channels > Apps for the company > Set up >
+**Add to Slack**. See [the provider's Slack app](deploy/compose/README.md#the-providers-slack-app).
+Otherwise:
+
 1. Create a Slack App at [api.slack.com/apps](https://api.slack.com/apps) → Create New App → From scratch.
 2. Under **OAuth & Permissions**, add Bot Token Scopes: `app_mentions:read`, `chat:write`, `im:history`, `im:read`, `im:write`, `files:write`.
 3. Enable **Socket Mode** → generate an App-Level Token (`xapp-…`) with `connections:write` scope.
@@ -3728,7 +3750,9 @@ secret directories are restricted to `0700`, regular credential files to
 On Windows, waiting for another process's integration file lock retries for up
 to 15 minutes; other file-lock errors are reported immediately.
 
-After installation, users can click **Connect Lark** to open a browser
+HartMesh's web client (`frontend-hm/`) offers no page for this integration; the
+Gateway's `/api/integrations/lark` routes remain. In a client with the page:
+after installation, users can click **Connect Lark** to open a browser
 authorization link; no terminal authorization is required. The same UI can
 request additional permission domains such as Calendar, Docs, or Drive, or a
 specific OAuth scope reported by `lark-cli`. A cheap status refresh only
@@ -4884,7 +4908,7 @@ Terminal cleanup releases the run journal and its message-sequence callback even
 
 The factory still does not load YAML or create SQL infrastructure: the caller supplies the config snapshot, repository, and lifecycle. Because it accepts a caller-owned `system_prompt`, direct integrations also own any model-visible wording about those limits; the default middleware enforces the runtime limits regardless. The factory does not mount the Gateway owner-scoped HTTP routes or Web UI, so direct applications must expose their own result API/UI if they need those surfaces. For ordinary delegation only, `SubagentRuntime(...)` needs no asynchronous startup.
 
-Administrators can add, edit, disable, and delete reusable worker definitions from **Settings → Subagents**. Built-in and `config.yaml` definitions remain visible there as read-only entries. The default Lead Agent can use every enabled runtime sub-agent; each page-created Custom Agent can instead allow all, none, or a selected set. That selection is enforced both in the model-visible directory and by the server-side `task` tool. Managed definitions are deployment-wide in this version and follow `agent_storage.backend`: atomic files for a local deployment or the shared application database for multiple instances.
+Administrators can add, edit, disable, and delete reusable worker definitions from **Settings → Subagents**. The page is one of the technical screens, which `ui.profile: business` hides; the definitions go on working. An installation from `deploy/compose` hides them unless [its operator switches them on](deploy/compose/README.md#technical-screens). Built-in and `config.yaml` definitions remain visible there as read-only entries. The default Lead Agent can use every enabled runtime sub-agent; each page-created Custom Agent can instead allow all, none, or a selected set. That selection is enforced both in the model-visible directory and by the server-side `task` tool. Managed definitions are deployment-wide in this version and follow `agent_storage.backend`: atomic files for a local deployment or the shared application database for multiple instances.
 
 Native workers support per-subagent `thinking_enabled` and `reasoning_effort` through YAML configuration and the managed-subagent API. Unconfigured workers keep the existing thinking-off request; the selected model's required-thinking policy, supported effort values and aliases still apply. These settings do not inherit the lead agent's thinking preferences.
 

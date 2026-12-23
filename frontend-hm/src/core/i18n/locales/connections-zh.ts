@@ -1,4 +1,7 @@
-import { connectionRefusalsZh } from "./connection-refusals";
+import {
+  connectionRefusalsZh,
+  signInAgainRefusalsZh,
+} from "./connection-refusals";
 
 const companyActs =
   "所有者为其开启此连接的每个 Synth 都会以此账号行事，即使无人在场也是如此。";
@@ -51,6 +54,7 @@ export const connectionsZh = {
     },
   },
   refusals: connectionRefusalsZh,
+  againRefusals: signInAgainRefusalsZh,
   suggest: {
     line: "建议连接 {service}",
     title: "连接 {service}？",
@@ -178,6 +182,12 @@ export const connectionsZh = {
       "{name} 有了新的登录方式。你的连接仍可使用。方便时请重新登录，其他都不变。",
     movedCompany:
       "{name} 有了新的登录方式。此连接仍可使用。方便时请用公司账号重新登录，其他都不变。",
+    /** The old app was removed. */
+    stops: "即将停止。请重新登录",
+    stopping:
+      "{name} 的登录方式已更改。此连接会在约一小时内停止。请重新登录，其他都不变。",
+    stoppingCompany:
+      "{name} 的登录方式已更改。此连接会在约一小时内停止。请用公司账号重新登录，其他都不变。",
     state: {
       "app-unavailable": "目前不可用",
       "private-not-allowed": "不允许使用私人账号",
@@ -306,6 +316,8 @@ export const connectionsZh = {
     removeOne:
       "仍有 1 个连接在使用它。它会在约一小时内停止，使用者需要重新登录。",
     removeNone: "已经没有人使用它。",
+    /** Ends the question at "Remove setup", where the old app is in use. */
+    removeThen: "之后，大家只需使用 {vendor} 登录。",
     removeConfirm: "移除",
     removed: "旧的 {vendor} 应用已移除。",
     rowState: {
@@ -367,6 +379,7 @@ export const connectionsZh = {
     reconnected: "{service} 已重新连接，原先使用它的一切都已恢复。",
     askAgain: "请重新提出你的问题以使用它。",
     failed: "{service} 未连接。",
+    still: "没有任何更改。{name} 仍保持连接。",
     serviceSaid: "{service} 返回的信息：{detail}",
   },
   card: {

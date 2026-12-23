@@ -19,7 +19,6 @@ from sqlalchemy.orm import Session
 from deerflow.agent_instances.contract import KEPT_REASONS
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
-from deerflow.mcp import service_catalog
 from deerflow.mcp.headers import apply_header_overrides, illegal_header_value_reason
 from deerflow.mcp.service_catalog import ServiceCatalog
 from deerflow.mcp.service_host_binding import connection_hosts, hosts_changed
@@ -87,6 +86,10 @@ _GUIDANCE = {
 _SIGN_IN_LATER = (
     "{service} isn't available right now, so nothing uses this connection. It is kept, and needs a new sign-in once {service} is available again. Ask {ask}. Do not tell the person to reconnect it or to sign in now: that would not help."
 )
+
+
+# Why no tools are listed though the connection is in order: it passes by itself, and nobody can do anything.
+PASSING_REASONS = frozenset({"sign-in-unreachable", "unreachable", "busy", "timeout"})
 
 
 def app_unavailable(row, service, ask):
@@ -174,6 +177,31 @@ def _discovery_reason(exc):
     return discovery_failure(exc)
 
 
+def _contains(exc, kind):
+    return any(_contains(child, kind) for child in exc.exceptions) if isinstance(exc, BaseExceptionGroup) else isinstance(exc, kind)
+
+
+def _answered_before(definition):
+    """Whether anybody here has used this service: then a page in place of an answer is a fault that passes."""
+    used = select(ServiceConnectionRow.id).where(ServiceConnectionRow.service_id == definition.service_connection["service_id"], ServiceConnectionRow.last_ok_at.is_not(None))
+    try:
+        with definition.store_for_use().transaction() as db:
+            return db.scalar(used.limit(1)) is not None
+    except Exception:
+        return False  # The other connections of the run must not go with this one.
+
+
+async def _listing_failure(exc, definition, *, listed_before):
+    """Why no tools could be listed. A lost answer and a busy service pass by themselves, like one that is not reached."""
+    from deerflow.mcp.discovery_errors import NotAnMcpMessage
+
+    status = http_status_of(exc)
+    passes = status in (408, 429) if status is not None else _contains(exc, httpx.RemoteProtocolError)
+    if not passes and status is None and _contains(exc, NotAnMcpMessage):
+        passes = listed_before or await asyncio.to_thread(_answered_before, definition)
+    return "unreachable" if passes else _discovery_reason(exc)
+
+
 def account_active(db, owner):
     if owner is None:
         return True
@@ -218,8 +246,6 @@ def app_reason(origin, state, *, own_in_use):
     """
     if origin == "own" or state in ("open", "stopped"):
         return None
-    if not service_catalog.PROVIDER_APPS_READY:
-        return "no-longer-offered"
     return "needs-reconnect" if own_in_use else "app-unavailable"
 
 
@@ -482,6 +508,7 @@ async def discover_service_connection(name, *, expected_definition, fresh=False)
 
     if not isinstance(expected_definition, StoredConnectionDefinition) or expected_definition._generation != _generation:
         return CompanyServerTools(reason="changed")
+    cached = None
     try:
         async with asyncio.timeout(DISCOVERY_SECONDS):
             data = expected_definition.service_connection
@@ -522,7 +549,7 @@ async def discover_service_connection(name, *, expected_definition, fresh=False)
         exc.__context__ = exc.__cause__ = None
         return CompanyServerTools(reason=exc.reason, unavailable=exc.with_traceback(None))
     except Exception as exc:
-        return CompanyServerTools(reason=_discovery_reason(exc))
+        return CompanyServerTools(reason=await _listing_failure(exc, expected_definition, listed_before=cached is not None))
 
 
 async def probe_service_key(service_id, values):
@@ -645,7 +672,7 @@ def connections_not_available(owner_user_id):
     """The ones only the provider can help with now, whether each needs a new sign-in afterwards; the private accounts
     that are not allowed, with what this person reads about each; and whom this person asks about the first."""
     store = get_connection_store()
-    if store is None or store.cipher is None or not service_catalog.PROVIDER_APPS_READY:
+    if store is None or store.cipher is None:
         return [], [], None
     with store.transaction() as db:
         unavailable, private = [], []

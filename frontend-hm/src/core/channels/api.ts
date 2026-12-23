@@ -183,6 +183,22 @@ export async function configureChannelProvider(
       response.status,
     );
   }
+  if (response.status === 409) {
+    const body = (await response
+      .clone()
+      .json()
+      .catch(() => null)) as {
+      reason?: unknown;
+    } | null;
+    if (body?.reason === "way-not-offered")
+      throw new GatewayApiError(
+        "Could not save channel settings",
+        "way-not-offered",
+        "",
+        {},
+        409,
+      );
+  }
   if (!response.ok) {
     await throwGatewayApiError(
       response,

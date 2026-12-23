@@ -22,7 +22,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "default", system_role: mock.role } }),
 }));
 rs.mock("@/core/features", () => ({
-  useDeveloperSurfacesVisible: () => false,
+  useBranding: () => ({ providerName: null }),
   useWorkspacePresentation: () => ({
     isLoading: useSyncExternalStore(
       (redraw) => {

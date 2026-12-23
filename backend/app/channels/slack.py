@@ -38,7 +38,6 @@ from app.channels.message_bus import (
 from app.channels.slack_app import SlackApp
 from app.channels.slack_intake import NotTakenIn
 from app.channels.slack_line import SILENT, InstallationRefused, NoWorkspace, SlackLine, TokenUnknown, ask_slack, tell_trouble
-from deerflow.config import channel_catalog
 from deerflow.uploads.manager import is_upload_staging_file, normalize_filename
 from deerflow.utils.file_io import await_drained
 
@@ -406,6 +405,11 @@ class SlackChannel(Channel):
     async def _close_socket_client(self, socket_client: Any, connect_future: asyncio.Future[None] | None) -> None:
         if connect_future is not None:
             await asyncio.shield(connect_future)
+        # The SDK's ``close()`` leaves its reader's thread behind. With both told, it ends by itself.
+        reader, session = (getattr(socket_client, name, None) for name in ("current_session_runner", "current_session_state"))
+        if reader is not None and session is not None:
+            reader.event.set()
+            session.terminated = True
         await asyncio.to_thread(socket_client.close)
         if self._socket_client is socket_client:
             self._socket_client = None
@@ -416,7 +420,7 @@ class SlackChannel(Channel):
 
     async def _start_with_line(self) -> None:
         token, service = self.config.get("bot_token"), self.config.get("line_service")
-        if not channel_catalog.SLACK_APP_READY or service is None or not SlackApp.of(self.config).set_up:
+        if service is None or not SlackApp.of(self.config).set_up:
             logger.info("[Slack] the provider's app cannot be used now")
             return
         if not token:  # Slack has taken it out of the workspace, and it was not added again.

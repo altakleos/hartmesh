@@ -22,7 +22,7 @@ def test_example_pack_and_digest(pack):
     assert catalogue.report.state == "ready"
     assert catalogue.report.revision == "fixture-1"
     assert [entry.id for entry in catalogue.entries()] == ["sample-mail"]
-    assert len(catalogue.valid_entries()) == 8
+    assert len(catalogue.valid_entries()) == 9
     assert catalogue.report.problems == (
         "product pack: 1 file is not part of the pack",
         "product pack: connections/clients/sample-board.json: guide: missing for a client set up by hand",
@@ -132,7 +132,7 @@ def test_extra_display_client_step_index_and_language_keys_are_counted(pack):
     ):
         edit(pack, filename, fields, "private test value")
     catalogue = load_service_pack(pack, verification=True)
-    assert len(catalogue.entries()) == 8
+    assert len(catalogue.entries()) == 9
     assert catalogue.client_display("sample-suite").guide.steps[0].link.startswith("https://")
     ignored = [line for line in catalogue.report.problems if line.endswith("1 field this release does not know was ignored")]
     assert len(ignored) == 5
@@ -186,7 +186,7 @@ def test_bad_link_is_the_only_part_of_the_step_dropped(pack, link):
 def test_bad_optional_help_keeps_entries_and_other_texts(pack, where, fields, value, notice):
     edit(pack, where, fields, value)
     catalogue = load_service_pack(pack, verification=True)
-    assert len(catalogue.entries()) == 8
+    assert len(catalogue.entries()) == 9
     assert catalogue.client_display("sample-suite").guide is not None
     assert any(line.startswith(f"product pack: {where}: {notice};") for line in catalogue.report.problems)
     assert str(value) not in str(catalogue.report.problems)

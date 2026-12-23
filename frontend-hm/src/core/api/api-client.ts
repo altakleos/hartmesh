@@ -211,9 +211,10 @@ async function shouldSkipReconnect(
   client: LangGraphClient,
   threadId: string,
   runId: string,
+  signal: AbortSignal | undefined,
 ): Promise<boolean> {
   try {
-    const run = await client.runs.get(threadId, runId);
+    const run = await client.runs.get(threadId, runId, { signal });
     return TERMINAL_RUN_STATUSES.has(run.status);
   } catch {
     return false;
@@ -230,6 +231,39 @@ export async function cancelActiveThreadRun(threadId: string): Promise<void> {
   // drain before the composer accepts a follow-up; otherwise admission is 409.
   await getAPIClient().runs.cancel(threadId, runId, true);
   clearReconnectRun(threadId, runId);
+}
+
+/**
+ * Ends a run stream the moment it is stopped. The SDK's and this client's
+ * waits before another try do not watch the signal, and the chat counts as
+ * running until the stream has ended.
+ */
+async function* endOnAbort(
+  stream: AsyncGenerator<StreamPart>,
+  signal: AbortSignal | undefined,
+): AsyncGenerator<StreamPart> {
+  let fail: (error: Error) => void = () => undefined;
+  const stop = () =>
+    fail(new DOMException("AbortError: stopped", "AbortError"));
+  signal?.addEventListener("abort", stop);
+  try {
+    while (true) {
+      const entry = await new Promise<IteratorResult<StreamPart>>(
+        (resolve, reject) => {
+          fail = reject;
+          if (signal?.aborted) stop();
+          else stream.next().then(resolve, reject);
+        },
+      );
+      if (entry.done) return;
+      yield entry.value;
+    }
+  } finally {
+    signal?.removeEventListener("abort", stop);
+    // A pending wait finishes first, so do not await it. The stopped stream
+    // then closes at its next step.
+    void stream.return(undefined).catch(() => undefined);
+  }
 }
 
 async function* recoverStreamReplayGaps({
@@ -279,7 +313,6 @@ async function* recoverStreamReplayGaps({
       if (
         !threadId ||
         !runId ||
-        signal?.aborted ||
         !(error instanceof Error) ||
         !(
           /Unable to connect|Failed to fetch|Load failed|NetworkError|network error|terminated/i.test(
@@ -297,7 +330,6 @@ async function* recoverStreamReplayGaps({
       await new Promise((resolve) =>
         setTimeout(resolve, 250 * transportAttempts),
       );
-      if (signal?.aborted) throw error;
       stream = resume(runId, cursor);
       continue;
     }
@@ -332,6 +364,8 @@ async function* recoverStreamReplayGaps({
       .catch((error: unknown) => {
         throw new StreamReplayGapError(gap, recoveryAttempts, error);
       });
+    // A stopped run must not come back as the one to rejoin.
+    if (signal?.aborted) return;
     if (durableState.values != null) {
       yield { event: "values", data: durableState.values };
     }
@@ -375,18 +409,16 @@ async function fetchWithThreadReadRetry(
     // Its history lookup is a read even though it posts a checkpoint filter.
     const signal =
       init?.signal ?? (input instanceof Request ? input.signal : undefined);
-    if (!(error instanceof TypeError) && !signal?.aborted) throw error;
+    if (signal?.aborted) {
+      // The SDK recognizes an abort only by this message prefix. With the
+      // browser's own text it repeats the stopped request for 15 to 30 seconds,
+      // and the chat counts as running until it gives up.
+      throw new DOMException("AbortError: request stopped", "AbortError");
+    }
+    if (!(error instanceof TypeError)) throw error;
     const path = new URL(input instanceof Request ? input.url : input).pathname;
     const method =
       init?.method ?? (input instanceof Request ? input.method : "GET");
-    if (signal?.aborted && method === "POST" && path.endsWith("/runs/stream")) {
-      // The SDK's admission retry recognizes this abort by its message prefix.
-      throw new DOMException(
-        "AbortError: run submission stopped",
-        "AbortError",
-      );
-    }
-    if (!(error instanceof TypeError) || signal?.aborted) throw error;
     if (method === "POST" && path.endsWith("/runs/stream")) {
       // The write may have reached the Gateway. Use the SDK's terminal
       // network-error path on browsers that report transport errors differently.
@@ -506,7 +538,7 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
       yield* handleInactiveRunStream({
         threadId,
         expectedRunId: () => runId,
-        stream: recoveredStream,
+        stream: endOnAbort(recoveredStream, sanitizedPayload?.signal),
       });
     } catch (error) {
       submissionFailed(payload?.metadata ?? payload?.input, error);
@@ -533,12 +565,16 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
     }
   }) as typeof client.runs.cancel;
 
-  client.runs.joinStream = async function* (threadId, runId, options) {
+  const joinRun = async function* (threadId, runId, options) {
     // Short-circuit reconnects to runs that have already finished: otherwise a
     // reload after the backend's stream bridge is reaped blocks forever on a
     // drained condition variable, pinning ``isLoading`` true so the first
     // post-reload message is routed to ``stop`` instead of ``submit``.
-    if (threadId && (await shouldSkipReconnect(client, threadId, runId))) {
+    const signal = options instanceof AbortSignal ? options : options?.signal;
+    if (
+      threadId &&
+      (await shouldSkipReconnect(client, threadId, runId, signal))
+    ) {
       clearReconnectRun(threadId, runId);
       return;
     }
@@ -551,10 +587,7 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
         threadId,
         expectedRunId: () => runId,
         initialStream: originalJoinStream(threadId, runId, sanitizedOptions),
-        signal:
-          sanitizedOptions instanceof AbortSignal
-            ? sanitizedOptions
-            : sanitizedOptions?.signal,
+        signal,
         resume: (resolvedRunId, lastEventId) =>
           originalJoinStream(threadId, resolvedRunId, {
             ...sanitizedOptions,
@@ -563,6 +596,11 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
       }),
     });
   } as typeof client.runs.joinStream;
+  client.runs.joinStream = ((threadId, runId, options) =>
+    endOnAbort(
+      joinRun(threadId, runId, options),
+      options instanceof AbortSignal ? options : options?.signal,
+    )) as typeof client.runs.joinStream;
 
   return client;
 }

@@ -21,11 +21,12 @@ import sqlalchemy as sa
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from support.provider_app import SHARED
-from support.provider_app_company import BOTH_DATABASES, own_app
+from support.provider_app_company import BOTH_DATABASES, as_person, own_app
 from support.provider_app_company import company as company
 from support.provider_app_company import database as database
 from support.service_endpoint_stub import Reply
 from support.sign_in_service_stub import refusal
+from test_lead_agent_model_resolution import model_control_assembly as model_control_assembly
 from test_provider_app_ended import RECONNECT, _asked, _chat, _inventory, _state
 from test_provider_app_ended import synth as synth
 from test_provider_app_switch import _switch
@@ -39,12 +40,15 @@ from app.gateway.routers import connections as router
 from deerflow.agent_instances import connection_tools, connections
 from deerflow.agent_instances.contract import Refusal
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, ConnectionOrigin
-from deerflow.mcp import service_catalog, service_connections
+from deerflow.agents.lead_agent import agent as lead_agent
+from deerflow.config.agents_config import AgentConfig
+from deerflow.mcp import service_connections
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow, SynthConnectionGrantRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import PrincipalRef
+from deerflow.tools.tools import get_available_tools
 
 pytestmark = pytest.mark.asyncio
 WORK = {"email": "ana@example.test", "org": "example.test"}
@@ -322,13 +326,11 @@ async def test_an_administrator_moves_the_switch_in_the_browser(company, browser
     assert (refused.status_code, refused.json()["reason"]) == (403, "not-administrator")
     assert _shown(here)["allowed"] is True
 
-    # No release offers it yet, so it is as if the address were not there.
-    role.return_value = True
-    monkeypatch.setattr(service_catalog, "PROVIDER_APPS_READY", False)
-    for administrator in (True, False):
-        role.return_value = administrator
-        closed = await asyncio.to_thread(client.put, path, json={"allowed": False})
-        assert (closed.status_code, closed.json()) == (404, {"detail": "Not Found"}), "The same for everybody."
+    # Where the pack has no app any more there is nothing to decide, and the decision is kept.
+    here = company(shared=None)
+    client, _ = browser(here)
+    gone = await asyncio.to_thread(client.put, path, json={"allowed": False})
+    assert (gone.status_code, gone.json()["reason"]) == (409, "app-not-offered")
     assert "app" not in here.view("dora")["setup"]
     with here.sessions() as session:
         assert session.get(ProviderAppRow, "fennel").private_allowed is True
@@ -376,6 +378,42 @@ async def test_switched_off_nothing_uses_a_private_account_and_switched_on_every
     assert [(row["id"], row["connected_at"], row["state"]) for row in _stored(here)] == [(row["id"], row["connected_at"], "connected") for row in before]
     tools, prompt = await asyncio.to_thread(_chat, "ana")
     assert {name.partition("_")[0] for name in tools} == {"fern-mail", "my"} and prompt == ""
+
+
+@BOTH_DATABASES
+async def test_a_custom_agent_stops_using_a_private_account_while_it_runs_and_the_next_run_says_why(company, database, model_control_assembly, monkeypatch, tmp_path):
+    file = tmp_path / "extensions.json"
+    file.write_text('{"mcpServers":{}}', encoding="utf-8")
+    monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(file))
+    # The assembly below stands in for the model, not for the tools that a run is given.
+    monkeypatch.setattr("deerflow.tools.get_available_tools", get_available_tools)
+    monkeypatch.setattr(lead_agent, "load_agent_config", lambda *args, **kwargs: AgentConfig(name="researcher"))
+    config, *_ = model_control_assembly
+    here = company()
+    _allow(here, True)
+    await _sign_in(here, "ana", PRIVATE)
+
+    def run():
+        with as_person("ana"):
+            built = lead_agent._make_lead_agent({"context": {"user_id": "ana", "agent_name": "researcher"}}, app_config=config)
+        return [tool for tool in built["tools"] if "fern-mail" in tool.name], built["system_prompt"]
+
+    tools, prompt = await asyncio.to_thread(run)
+    assert tools and PRIVATE_NAME not in prompt
+    assert await here.use(tools[0], "ana") is None
+
+    _allow(here, False)
+    asked = _asked(here)
+    refused = await here.use(tools[0], "ana")
+    assert (refused.reason, refused.tool_artifact) == (NOT_ALLOWED, None) and RECONNECT not in refused.guidance
+    left, prompt = await asyncio.to_thread(run)
+    assert left == [] and f"{PRIVATE_NAME} is a private Fennel account" in prompt and RECONNECT not in prompt
+    assert _asked(here) == asked, "Nothing is sent."
+
+    _allow(here, True)
+    assert await here.use(tools[0], "ana") is None
+    again, prompt = await asyncio.to_thread(run)
+    assert [tool.name for tool in again] == [tool.name for tool in tools] and PRIVATE_NAME not in prompt
 
 
 async def test_each_person_reads_what_they_can_do(company):

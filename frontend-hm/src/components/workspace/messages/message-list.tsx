@@ -15,6 +15,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type MouseEvent,
   type ReactNode,
 } from "react";
@@ -83,11 +84,6 @@ import { readServiceQuestionCard } from "@/core/messages/service-question";
 import { getToolCalls, readToolCallList } from "@/core/messages/tool-calls";
 import { runningToolStepHeading } from "@/core/messages/tool-step";
 import {
-  buildTokenDebugSteps,
-  type TokenDebugStep,
-  type TokenUsageInlineMode,
-} from "@/core/messages/usage-model";
-import {
   areStreamMetadataSnapshotsEqual,
   extractContentFromMessage,
   extractPresentFilesFromMessage,
@@ -110,6 +106,7 @@ import {
 } from "@/core/messages/utils";
 import { getWorkspaceChangeAnchorGroupIndices } from "@/core/messages/workspace-change-anchor";
 import { scheduledOrigin } from "@/core/scheduled-tasks/origin";
+import type { TokenUsageInlineMode } from "@/core/settings/local";
 import {
   buildMessageSidecarContext,
   type SidecarContext,
@@ -162,10 +159,8 @@ import {
 import { MarkdownContent } from "./markdown-content";
 import { MessageGroup } from "./message-group";
 import { MessageListItem } from "./message-list-item";
-import {
-  MessageTokenUsageDebugList,
-  MessageTokenUsageList,
-} from "./message-token-usage";
+import { MessageTokenUsageList } from "./message-token-usage";
+import { OpenReasoningProvider } from "./reasoning-disclosure";
 import { ReplyActions } from "./reply-actions";
 import { ReplyStatus } from "./reply-status";
 import { RunActivity, RunDuration } from "./run-duration";
@@ -183,7 +178,6 @@ import {
 } from "./virtual-message-list";
 import { WebPageLinks } from "./web-page-links";
 
-const EMPTY_TOKEN_DEBUG_STEPS: TokenDebugStep[] = [];
 const EMPTY_ARTIFACT_PATHS: readonly string[] = [];
 
 type SettledStreamMetadataState = {
@@ -396,7 +390,15 @@ export function LoadMoreHistoryIndicator({
 const NO_NOTICES: readonly ConversationNotice[] = [];
 const NO_TIMES: ReadonlyMap<string, number> = new Map();
 
-export function MessageList({
+export function MessageList(props: ComponentProps<typeof MessageListContent>) {
+  return (
+    <OpenReasoningProvider>
+      <MessageListContent {...props} />
+    </OpenReasoningProvider>
+  );
+}
+
+function MessageListContent({
   sentTurn,
   firstSynthOffer,
   showPackageOrigins = false,
@@ -844,49 +846,6 @@ export function MessageList({
       return next ?? current;
     });
   }, [groupedMessages, runTurnResultsByGroupIndex, threadId]);
-  const tokenDebugSteps = useMemo(
-    () =>
-      tokenUsageInlineMode === "step_debug"
-        ? buildTokenDebugSteps(messages, t)
-        : EMPTY_TOKEN_DEBUG_STEPS,
-    [messages, t, tokenUsageInlineMode],
-  );
-  const showTokenDebugSummaries = tokenUsageInlineMode === "step_debug";
-  const tokenDebugStepsByMessageId = useMemo(() => {
-    const stepsByMessageId = new Map<string, TokenDebugStep[]>();
-    for (const step of tokenDebugSteps) {
-      const messageId = step.messageId;
-      if (!messageId) {
-        continue;
-      }
-      const steps = stepsByMessageId.get(messageId);
-      if (steps) {
-        steps.push(step);
-      } else {
-        stepsByMessageId.set(messageId, [step]);
-      }
-    }
-    return stepsByMessageId;
-  }, [tokenDebugSteps]);
-  const getTokenDebugStepsForMessages = useCallback(
-    (groupMessages: Message[]) => {
-      if (!showTokenDebugSummaries) {
-        return EMPTY_TOKEN_DEBUG_STEPS;
-      }
-      const steps: TokenDebugStep[] = [];
-      for (const message of groupMessages) {
-        if (!message.id) {
-          continue;
-        }
-        const matched = tokenDebugStepsByMessageId.get(message.id);
-        if (matched) {
-          steps.push(...matched);
-        }
-      }
-      return steps;
-    },
-    [showTokenDebugSummaries, tokenDebugStepsByMessageId],
-  );
   const [settledStreamMetadataState, setSettledStreamMetadataState] =
     useState<SettledStreamMetadataState>();
   useEffect(() => {
@@ -1478,54 +1437,15 @@ export function MessageList({
       : undefined;
 
   const renderTokenUsage = useCallback(
-    ({
-      messages,
-      turnUsageMessages,
-      inlineDebug = true,
-      debugMessageIds,
-    }: {
-      messages: Message[];
-      turnUsageMessages?: Message[] | null;
-      inlineDebug?: boolean;
-      debugMessageIds?: string[];
-    }) => {
-      if (tokenUsageInlineMode === "per_turn") {
-        return (
-          <MessageTokenUsageList
-            enabled={true}
-            isLoading={thread.isLoading}
-            messages={turnUsageMessages ?? []}
-          />
-        );
-      }
-
-      if (showTokenDebugSummaries && inlineDebug) {
-        const messageIds = new Set(
-          debugMessageIds ??
-            messages
-              .filter((message) => message.type === "ai")
-              .map((message) => message.id)
-              .filter((id): id is string => typeof id === "string"),
-        );
-        return (
-          <MessageTokenUsageDebugList
-            enabled={true}
-            isLoading={thread.isLoading}
-            steps={tokenDebugSteps.filter((step) =>
-              messageIds.has(step.messageId),
-            )}
-          />
-        );
-      }
-
-      return null;
-    },
-    [
-      showTokenDebugSummaries,
-      thread.isLoading,
-      tokenDebugSteps,
-      tokenUsageInlineMode,
-    ],
+    (turnUsageMessages?: Message[] | null) =>
+      tokenUsageInlineMode === "per_turn" ? (
+        <MessageTokenUsageList
+          enabled={true}
+          isLoading={thread.isLoading}
+          messages={turnUsageMessages ?? []}
+        />
+      ) : null,
+    [thread.isLoading, tokenUsageInlineMode],
   );
 
   const artifactPaths = useStableArtifactPaths(
@@ -1890,10 +1810,7 @@ export function MessageList({
                       ) ||
                         reportFileGroups.has(groupIndex)) &&
                       renderPresentedFiles(group, groupIndex)}
-                    {renderTokenUsage({
-                      messages: group.messages,
-                      turnUsageMessages,
-                    })}
+                    {renderTokenUsage(turnUsageMessages)}
                     {group.type === "assistant" &&
                       (!showReplyDetails ||
                         groupIndex < latestHumanGroupIndex) &&
@@ -1983,10 +1900,7 @@ export function MessageList({
                             : undefined
                         }
                       />
-                      {renderTokenUsage({
-                        messages: group.messages,
-                        turnUsageMessages,
-                      })}
+                      {renderTokenUsage(turnUsageMessages)}
                     </div>,
                   );
                 }
@@ -2003,10 +1917,7 @@ export function MessageList({
                         content={extractContentFromMessage(message)}
                         isLoading={thread.isLoading}
                       />
-                      {renderTokenUsage({
-                        messages: group.messages,
-                        turnUsageMessages,
-                      })}
+                      {renderTokenUsage(turnUsageMessages)}
                     </div>,
                   );
                 }
@@ -2039,10 +1950,7 @@ export function MessageList({
                     ? extractContentFromMessage(message)
                     : undefined;
                 const moved = deferredFileGroups.moved.has(groupIndex);
-                const usage = renderTokenUsage({
-                  messages: group.messages,
-                  turnUsageMessages,
-                });
+                const usage = renderTokenUsage(turnUsageMessages);
                 return withRunDuration(
                   group,
                   groupIndex,
@@ -2121,7 +2029,6 @@ export function MessageList({
                 }
 
                 const results: React.ReactNode[] = [];
-                const subagentDebugMessageIds: string[] = [];
                 if (tasks.size > 0) {
                   results.push(
                     <div
@@ -2144,14 +2051,8 @@ export function MessageList({
                         messages={[message]}
                         isLoading={groupIsLoading}
                         deferBrowserPreviews={thread.isLoading}
-                        tokenDebugSteps={getTokenDebugStepsForMessages([
-                          message,
-                        ])}
-                        showTokenDebugSummaries={showTokenDebugSummaries}
                       />,
                     );
-                  } else if (message.id) {
-                    subagentDebugMessageIds.push(message.id);
                   }
                   const taskIds = getToolCalls(message).flatMap((toolCall) =>
                     toolCall.name === "task" && toolCall.id
@@ -2180,11 +2081,7 @@ export function MessageList({
                   groupIndex,
                   <div className="relative z-1 flex flex-col gap-2">
                     {results}
-                    {renderTokenUsage({
-                      messages: group.messages,
-                      turnUsageMessages,
-                      debugMessageIds: subagentDebugMessageIds,
-                    })}
+                    {renderTokenUsage(turnUsageMessages)}
                   </div>,
                 );
               }
@@ -2198,16 +2095,8 @@ export function MessageList({
                     isLoading={groupIsLoading}
                     deferBrowserPreviews={thread.isLoading}
                     threadId={threadId}
-                    tokenDebugSteps={getTokenDebugStepsForMessages(
-                      group.messages,
-                    )}
-                    showTokenDebugSummaries={showTokenDebugSummaries}
                   />
-                  {renderTokenUsage({
-                    messages: group.messages,
-                    turnUsageMessages,
-                    inlineDebug: false,
-                  })}
+                  {renderTokenUsage(turnUsageMessages)}
                 </div>,
               );
             }}

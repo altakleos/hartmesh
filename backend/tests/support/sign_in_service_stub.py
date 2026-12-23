@@ -8,11 +8,16 @@ maker, or ``declines``. Nothing here contacts another address.
 - ``POST /{app}/token`` exchanges a code and renews, with ID and secret in the form.
 - ``GET /status`` tells one word for each app, with ID and secret as HTTP Basic.
 - ``POST /slack/connections`` names the address of a new line, if ``line`` is one.
+- ``DELETE /{app}/workspaces/{team}`` takes a chat app out, with its token as JSON.
 
 What goes wrong is said as what happened, not as an answer: ``maker`` is how
 the maker of the app behaves, and an app is ``open``, ``stopped`` or ``ended``.
 ``slow`` and ``lost`` delay an answer or drop it after the work is done.
 ``answer`` breaks the promise on purpose with a scripted answer.
+
+A chat app is added to a ``workspace`` instead. Its token does not run out, and
+the first installation that adds it there has the workspace (``workspaces``).
+``awaits_approval``: the person may not add it before somebody allows it.
 
 ``authority`` holds the accesses given out, so that the service whose tools are
 called can be told which ones are good.
@@ -46,6 +51,7 @@ def _b64url(value: bytes) -> str:
 class App:
     state: str = "open"
     scopes: tuple[str, ...] | None = None  # The ones it may ask for; ``None`` is any.
+    chat: bool = False
 
 
 @dataclass(frozen=True)
@@ -62,6 +68,7 @@ class _Code:
     person: dict[str, str] | None
     scope: str | None
     made_at: float
+    workspace: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -87,6 +94,10 @@ class SignInServiceStub(EndpointStub):
         self.authority = authority if authority is not None else ServiceAuthority()
         self.person: dict[str, str] | None = {"email": "ana@example.test", "org": "example.test"}  # The claims of the ``id_token``; ``None`` gives none.
         self.declines = False
+        self.awaits_approval = False
+        self.workspace: dict[str, str] | None = {"id": "T1", "name": "Workspace T1"}  # The one the person picks; ``None`` is a whole organisation.
+        self.workspaces: dict[str, str] = {}  # The installation that has each workspace.
+        self.left: list[str] = []  # The workspaces a chat app was taken out of, in order.
         self.takes = 0  # Seconds the person spends at the maker; no test waits for them.
         self.maker = "works"  # Or ``refuses the person``, ``refuses the app``, ``fails``.
         self.expires_in: int | None = 3600
@@ -152,8 +163,10 @@ class SignInServiceStub(EndpointStub):
             return Reply(400, "This sign-in took too long. Start again.")
         if self.declines:
             return back(error="access_denied")
+        if self.awaits_approval:
+            return back(error="approval_pending")
         code = self._made("code")
-        self._codes[code] = _Code(form["client_id"], app, form["code_challenge"], self.person, form.get("scope"), self.now())
+        self._codes[code] = _Code(form["client_id"], app, form["code_challenge"], self.person, form.get("scope"), self.now(), self.workspace)
         return back(code=code)
 
     def _made(self, kind: str) -> str:
@@ -184,7 +197,17 @@ class SignInServiceStub(EndpointStub):
         if self.maker != "works":
             # The maker refuses the app itself, fails or says nothing that can be read. None of it is the person's fault.
             return UNAVAILABLE
+        if self.apps[app].chat:
+            return self._add(given)
         return self._issue(_Access(given.installation, app, given.person, given.scope), renewed=form.get("refresh_token"))
+
+    def _add(self, given: _Code) -> Reply:
+        if given.workspace is None:
+            return refusal(409, "organisation_not_supported")
+        team = given.workspace["id"]
+        if self.workspaces.setdefault(team, given.installation) != given.installation:
+            return refusal(409, "workspace_taken")
+        return Reply(200, {"access_token": self._made("xoxb"), "token_type": "Bearer", "scope": given.scope, "team": given.workspace, "bot_user_id": f"B{team}"})
 
     def _issue(self, access: _Access, *, renewed: str | None) -> Reply:
         token = self._made("access")
@@ -203,6 +226,19 @@ class SignInServiceStub(EndpointStub):
             answer["id_token"] = f"{_b64url(b'{}')}.{_b64url(json.dumps(access.person).encode())}."
             self.issued.append(answer["id_token"])
         return Reply(200, answer)
+
+    def _leave(self, team: str, authorization: str | None, body: bytes) -> Reply:
+        """Done before is done too. The maker does not say which of its tokens it had known."""
+        given = _basic(authorization)
+        if len(given) != 2 or not self._installation(*given):
+            return refusal(401, "invalid_client")
+        if self.workspaces.get(team, given[0]) != given[0]:
+            return refusal(409, "workspace_taken")
+        if self.maker != "works" or not json.loads(body)["token"]:
+            return UNAVAILABLE
+        self.workspaces.pop(team, None)
+        self.left.append(team)
+        return Reply(204)
 
     def _status(self, authorization: str | None) -> Reply:
         given = _basic(authorization)
@@ -264,6 +300,16 @@ class SignInServiceStub(EndpointStub):
                     with stub.authority.lock:
                         reply = stub._token(app, form)
                 self._answer(reply, kind)
+
+            def do_DELETE(self) -> None:  # noqa: N802 - http.server naming
+                body, (app, _, team) = self._record(), urlsplit(self.path).path.strip("/").partition("/workspaces/")
+                if app not in stub.apps or not stub.apps[app].chat or not team:
+                    self._send(404)
+                    return
+                stub._closing.wait(stub.slow.get("before leaving", 0))  # The maker has not been asked yet.
+                with stub.authority.lock:
+                    reply = stub.answer.get("leave") or stub._leave(team, self.headers.get("Authorization"), body)
+                self._answer(reply, "leave")
 
         return Handler
 

@@ -1,4 +1,7 @@
-import { connectionRefusalsEn } from "./connection-refusals";
+import {
+  connectionRefusalsEn,
+  signInAgainRefusalsEn,
+} from "./connection-refusals";
 
 const companyActs =
   "Every synth whose owner switches it on acts as this account, also when nobody is watching.";
@@ -55,6 +58,7 @@ export const connectionsEn = {
     },
   },
   refusals: connectionRefusalsEn,
+  againRefusals: signInAgainRefusalsEn,
   suggest: {
     line: "Suggested connecting {service}",
     title: "Connect {service}?",
@@ -190,6 +194,12 @@ export const connectionsEn = {
       "{name} has a new sign-in. Yours still works. Sign in again when it suits you; nothing else changes.",
     movedCompany:
       "{name} has a new sign-in. This connection still works. Sign in again with the company's account when it suits you; nothing else changes.",
+    /** The old app was removed. */
+    stops: "Stops soon. Sign in again",
+    stopping:
+      "The sign-in of {name} was changed. This connection stops within about an hour. Sign in again; nothing else changes.",
+    stoppingCompany:
+      "The sign-in of {name} was changed. This connection stops within about an hour. Sign in again with the company's account; nothing else changes.",
     state: {
       "app-unavailable": "Not available right now",
       "private-not-allowed": "Private accounts are not allowed",
@@ -323,6 +333,8 @@ export const connectionsEn = {
     removeOne:
       "1 connection still uses it. It stops within about an hour, and its person signs in again.",
     removeNone: "Nobody uses it any more.",
+    /** Ends the question at "Remove setup", where the old app is in use. */
+    removeThen: "After that, people just sign in with {vendor}.",
     removeConfirm: "Remove",
     removed: "Your old {vendor} app is removed.",
     rowState: {
@@ -389,6 +401,7 @@ export const connectionsEn = {
       "{service} is connected again. Everything that used it works again.",
     askAgain: "Ask your question again to use it.",
     failed: "{service} was not connected.",
+    still: "Nothing was changed. {name} is still connected.",
     serviceSaid: "{service} said: {detail}",
   },
   card: {

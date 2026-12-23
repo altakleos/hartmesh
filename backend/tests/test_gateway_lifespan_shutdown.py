@@ -896,6 +896,37 @@ def test_lifespan_closes_pooled_mcp_sessions_on_shutdown():
     asyncio.run(scenario())
 
 
+def test_lifespan_lets_an_app_leave_its_workspaces_only_once_the_key_is_there():
+    """The tokens that wait are encrypted, and a store resolved without the key would stay the process's own."""
+    from app.gateway.app import lifespan
+    from app.gateway.routers import channel_connections
+
+    async def scenario():
+        app = FastAPI()
+        startup_config = MagicMock(tenant_bundle=TenantBundleConfig(), ui=UiConfig(), storage_spaces=StorageSpacesConfig(), log_level="INFO")
+        startup_config.memory.enabled = False
+        startup_config.memory.shutdown_flush_timeout_seconds = 5.0
+        cipher, store, given = object(), object(), []
+
+        def resolve(_config, *, cipher):
+            return (store, cipher)
+
+        with ExitStack() as stack:
+            for patcher in _gateway_lifespan_patches(startup_config):
+                stack.enter_context(patcher)
+            stack.enter_context(patch("app.gateway.app._load_credentials_cipher", AsyncMock(return_value=cipher)))
+            stack.enter_context(patch("app.connections.chat_leaving.watch_leaving", lambda service, open_store: given.append((service, open_store, getattr(app.state, "credentials_cipher", None)))))
+            stack.enter_context(patch("app.channels.service.get_channel_service", return_value=None))
+            stack.enter_context(patch.object(channel_connections, "resolve_runtime_config_store", resolve))
+            stack.enter_context(patch.object(channel_connections, "_get_app_config", lambda: startup_config))
+            async with lifespan(app):
+                [(service, open_store, key)] = given
+                assert service is app.state.connection_service and key is cipher
+                assert await open_store() == (store, cipher)
+
+    asyncio.run(scenario())
+
+
 def test_lifespan_continues_when_mcp_close_fails():
     """A failing MCP close must not abort the remaining shutdown hooks.
 

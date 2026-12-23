@@ -42,9 +42,9 @@ import {
 } from "@/core/messages/human-input";
 import { readerTextOfMessage } from "@/core/messages/model-failure";
 import { isHiddenFromUIMessage } from "@/core/messages/utils";
-import { useModels } from "@/core/models/hooks";
+import { useTokenCounts } from "@/core/models/token-counts";
 import { useNotification } from "@/core/notification/hooks";
-import { useLocalSettings, useThreadSettings } from "@/core/settings";
+import { useThreadSettings } from "@/core/settings";
 import { useThreadMetadata, useThreadStream } from "@/core/threads/hooks";
 import { pathOfThread } from "@/core/threads/utils";
 import { env } from "@/env";
@@ -72,9 +72,8 @@ export default function AgentChatPage() {
   // it can flip immediately on submit without triggering eager history loads.
   const [isWelcomeMode, setIsWelcomeMode] = useState(isNewThread);
   const [settings, setSettings] = useThreadSettings(threadId);
-  const [localSettings] = useLocalSettings();
   const { enabled: browserControlEnabled } = useBrowserControlEnabled();
-  const { tokenUsageEnabled } = useModels();
+  const tokenUsageInlineMode = useTokenCounts();
   const threadMetadata = useThreadMetadata(threadId, {
     enabled: !isNewThread && !isMock,
     isMock,
@@ -229,9 +228,6 @@ export default function AgentChatPage() {
     [editAndRegenerateMessage, threadId],
   );
 
-  const tokenUsageInlineMode = tokenUsageEnabled
-    ? localSettings.tokenUsage.inlineMode
-    : "off";
   const hasTodos = (thread.values.todos?.length ?? 0) > 0;
   const agentBrowserEnabled =
     agent !== null &&
