@@ -30,11 +30,16 @@ def process(run: Path, stem: str, cases: list[tuple[str, str, str, float]], *, c
     (directory / f"{stem}.xml").write_text(f"<testsuites><testsuite>{body}</testsuite></testsuites>", encoding="utf-8")
 
 
+# What pytest's JUnit report calls each node id, written out so a wrong mapping shows.
+REPORTED = {
+    f"{ALPHA}::test_plain": ("tests.test_alpha", "test_plain"),
+    f"{ALPHA}::TestKind::test_case[a::b.c]": ("tests.test_alpha.TestKind", "test_case[a::b.c]"),
+    f"{ALPHA}::test_new_name": ("tests.test_alpha", "test_new_name"),
+}
+
+
 def case(node: str, seconds: float) -> tuple[str, str, str, float]:
-    address, bracket, params = node.partition("[")
-    path, *names = address.split("::")
-    classname = ".".join([path.removesuffix(".py").replace("/", "."), *names[:-1]])
-    return node, classname, names[-1] + bracket + params, seconds
+    return node, *REPORTED[node], seconds
 
 
 def test_each_test_gets_the_mean_of_the_runs_that_ran_it(tmp_path: Path) -> None:
