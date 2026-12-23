@@ -16,7 +16,7 @@ from deerflow.agent_instances.contract import Refusal
 from deerflow.mcp.service_catalog import ServiceCatalog
 from deerflow.mcp.service_host_binding import address_hosts, client_hosts, connection_hosts
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
-from deerflow.persistence.service_connections.sql import ServiceConnectionRepository, old_losses, past_sign_ins
+from deerflow.persistence.service_connections.sql import ServiceConnectionRepository, end_lost_exchanges, old_losses, past_sign_ins
 
 
 class ConnectionRefusal(Refusal):
@@ -212,6 +212,8 @@ class ConnectionStore:
         with self.transaction(write=True) as session:
             now = datetime.now(UTC)
             session.execute(delete(ServiceSignInRow).where(or_(past_sign_ins(now), old_losses(now))))
+            # After the clearing: nobody was told of these yet, and nobody asks where the app is not offered any more.
+            end_lost_exchanges(session, now)
             ServiceConnectionRepository(session).forget_accounts(datetime.now(UTC))
         if self.cipher is None:
             return 0

@@ -36,7 +36,7 @@ class ChannelRuntimeConfigRow(Base):
     config_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
     disconnected: Mapped[bool] = mapped_column(Boolean, nullable=False)
     version: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    # Epoch seconds of the last save, for operators; nothing compares it.
+    # Epoch seconds of the last save. Accounts connected before it may be of the app whose keys it replaced.
     updated_at: Mapped[float] = mapped_column(Double, nullable=False)
 
     __table_args__ = (PrimaryKeyConstraint("provider", name="pk_channel_runtime_configs"),)
