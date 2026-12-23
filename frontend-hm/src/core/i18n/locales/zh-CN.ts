@@ -3290,6 +3290,23 @@ export function createZhCN(product: string): Translations {
         "请联系你所在公司的管理员。",
       ],
     },
+    passwordLink: {
+      setUpTitle: "设置你的账号",
+      newPasswordTitle: "设置新密码",
+      signInAs: ["你使用 ", " 登录。"],
+      choose: "设置密码",
+      save: "保存并登录",
+      notSaved: "无法保存你的密码，请重试。",
+      otherTitle: "此链接是给其他人的",
+      otherBody: (address, person) =>
+        `此链接发给 ${address}。你在此浏览器中以 ${person} 的身份登录。`,
+      otherHint: "如果这是你的链接，请先退出登录。之后链接仍然有效。",
+      deadTitle: "此链接已失效",
+      deadBody: "请登录，或联系管理员获取新链接。",
+      signedInAs: (person) => `你当前以 ${person} 的身份登录。`,
+      open: `打开 ${product}`,
+      noKey: "请重新打开消息中的链接。",
+    },
     telegramBots: {
       policy: {
         heading: "Telegram",
