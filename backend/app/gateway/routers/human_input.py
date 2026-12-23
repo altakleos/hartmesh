@@ -2,18 +2,19 @@
 
 from typing import Literal
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from app.gateway.authz import require_permission
 from app.gateway.routers.agent_instances import InstanceRoute, _service
 from app.gateway.routers.spaces import _actor
+from app.gateway.storable_text import storable_text
 from app.gateway.stored_sources import with_sources
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import CreateRequest, RequestCommand, Respond
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import Revision, StrictModel
 
-router = APIRouter(prefix="/api", tags=["human-input"], route_class=InstanceRoute)
+router = APIRouter(prefix="/api", tags=["human-input"], route_class=InstanceRoute, dependencies=[Depends(storable_text)])
 
 
 async def service(request):

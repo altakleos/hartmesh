@@ -52,6 +52,7 @@ from app.gateway.auth.session_cookie_state import SKIP_AUTH_CSRF_COOKIE_STATE_AT
 from app.gateway.auth.user_provisioning import get_or_provision_oidc_user
 from app.gateway.csrf_middleware import CSRF_COOKIE_NAME, _request_origin, auth_csrf_cookie_settings, generate_csrf_token, is_secure_request
 from app.gateway.deps import get_current_user_from_request, get_local_provider, require_admin_user
+from app.gateway.storable_text import storable_text
 from app.gateway.storage_spaces import assign_created_account
 from app.gateway.utils import constant_time_equals, sanitize_log_param
 from deerflow.config.auth_config import OIDCAuthConfig, OIDCProviderConfig
@@ -843,7 +844,7 @@ def _pat_summary(record: dict) -> PATSummaryResponse:
     )
 
 
-@router.post("/pats", status_code=status.HTTP_201_CREATED, response_model=PATCreatedResponse, dependencies=[Depends(require_session_source)])
+@router.post("/pats", status_code=status.HTTP_201_CREATED, response_model=PATCreatedResponse, dependencies=[Depends(require_session_source), Depends(storable_text)])
 async def create_pat(request: Request, body: PATCreateRequest):
     """Create a personal access token for the session user.
 

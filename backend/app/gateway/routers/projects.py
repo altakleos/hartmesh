@@ -12,6 +12,7 @@ from app.gateway.authz import require_permission
 from app.gateway.deps import get_config, get_project_repo, get_thread_store
 from app.gateway.persistent_writes import run_drained_write
 from app.gateway.project_rules import ProjectRuleSources, can_read_rule_sources, visible_rule_quotes
+from app.gateway.storable_text import storable_text
 from app.gateway.storage_features import current_feature_service, storage_feature
 from deerflow.config.app_config import AppConfig, get_app_config
 from deerflow.config.projects_config import ProjectsConfig
@@ -20,11 +21,12 @@ from deerflow.projects.memory import MAX_FACT_LENGTH, MAX_FACTS, get_project_mem
 from deerflow.projects.rules import RULE_PROPOSALS, RULE_VERSIONS, ordinary_project_facts
 from deerflow.runtime.secret_context import redact_metadata_secrets
 from deerflow.runtime.user_context import get_effective_user_id
+from deerflow.utils.storable_text import without_nul
 from deerflow.utils.thread_id import ThreadId
 from deerflow.utils.time import coerce_iso
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/projects", tags=["projects"])
+router = APIRouter(prefix="/api/projects", tags=["projects"], dependencies=[Depends(storable_text)])
 
 ProjectStatus = Literal["active", "archived"]
 
@@ -295,7 +297,7 @@ async def update_project_rule(project_id: str, fact_id: str, body: TrackProjectR
                 proposal = snapshot.get(RULE_PROPOSALS, {}).get(body.proposal_id)
                 old = snapshot.get(RULE_VERSIONS, {}).get(fact_id)
                 if proposal is not None:
-                    if (proposal["fact_id"], proposal["source_thread_id"], proposal["source_quote"]) != (fact_id, body.source_thread_id, body.source_quote):
+                    if (proposal["fact_id"], proposal["source_thread_id"], without_nul(proposal["source_quote"])) != (fact_id, body.source_thread_id, body.source_quote):
                         raise ValueError("The rule change does not match its source.")
                     if not await _visible_active_rule(sources, old):
                         raise HTTPException(status_code=404, detail="Project rule evidence not found")

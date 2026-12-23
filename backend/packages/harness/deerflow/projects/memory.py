@@ -26,6 +26,7 @@ from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.projects import rule_proposals
 from deerflow.projects.rule_proposals import with_project_memory as with_project_memory
 from deerflow.projects.rules import DISMISSED_RULE_PROPOSALS, RULE_PROPOSALS, RULE_VERSIONS, RuleEvidence, ordinary_project_facts, thread_version
+from deerflow.utils.storable_text import without_nul
 
 MAX_FACTS = 30
 MAX_BYTES = 2048
@@ -204,7 +205,7 @@ class ProjectMemoryRepository:
             fact = next((f for f in ordinary if f["id"] == fact_id), None)
             if fact is None:
                 return None
-            if expected_instructions is not None and row.instructions != expected_instructions:
+            if expected_instructions is not None and without_nul(row.instructions) != without_nul(expected_instructions):
                 raise ValueError("Project instructions changed. Reload before promoting this memory.")
             instructions = "\n".join(filter(None, [row.instructions.rstrip(), "- " + fact["content"]]))
             if len(instructions.encode("utf-8")) > max_bytes:
@@ -287,7 +288,7 @@ class ProjectMemoryRepository:
                     or len(proposal["source_quote"]) != evidence["length"]
                     or hashlib.sha256(proposal["source_quote"].encode()).hexdigest() != evidence["digest"]
                     or successor_id is not None
-                    or (submitted_text is not None and submitted_text not in proposal["source_quote"])
+                    or (submitted_text is not None and submitted_text not in without_nul(proposal["source_quote"]))
                 ):
                     raise ValueError("The rule change does not match its source.")
             if previous:

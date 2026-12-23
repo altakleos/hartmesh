@@ -1,5 +1,8 @@
 # Gateway routers
 
+Routes that store a person's text take `Depends(storable_text)`: it drops NUL and
+answers 422 to half a surrogate. Compare with older rows through `without_nul`.
+
 Scan admitted directories. Virtual groups need a visible file. Report truncation.
 Shared loads proof and attribution under its read lock. A selected personal
 delete compares the revision at unlink.
