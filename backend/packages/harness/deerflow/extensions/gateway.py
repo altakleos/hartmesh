@@ -52,6 +52,8 @@ _HOST_PUBLIC_EXACT_PATHS = frozenset(
         "/api/v1/auth/setup-status",
         "/api/v1/auth/initialize",
         "/api/v1/auth/providers",
+        "/api/v1/auth/links/check",
+        "/api/v1/auth/links/choose",
         "/api/v1/auth/product",
         "/api/v1/auth/product-identity",
     }

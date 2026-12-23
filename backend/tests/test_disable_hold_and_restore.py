@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from support.account_installation import unasked
 
 os.environ.setdefault("AUTH_JWT_SECRET", "test-secret-key-disable-hold-restore-min-32-chars")
 
@@ -449,7 +450,8 @@ async def test_what_was_made_since_the_refusal_is_held_by_a_rerun_when_the_secon
     late = []
 
     async def _unavailable(*args, **kwargs):
-        late.append(await _schedule(stores, str(account.id)))
+        with unasked():
+            late.append(await _schedule(stores, str(account.id)))
         raise ConnectionError("the database went away")
 
     monkeypatch.setattr(stores.users, "hold_again", _unavailable)

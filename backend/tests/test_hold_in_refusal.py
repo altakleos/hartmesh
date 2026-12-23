@@ -16,7 +16,7 @@ import pytest_asyncio
 from _telegram_repository_test_support import add_link, bind_link, code_of, welcome
 from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
-from support.account_installation import ISSUER
+from support.account_installation import ISSUER, unasked
 from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
@@ -140,17 +140,19 @@ async def test_a_hold_that_can_t_be_written_takes_the_whole_refusal_back(install
 async def test_a_second_refusal_keeps_the_first_record_and_adds_what_is_new(pat):
     first = await pat.schedule()
     await pat.off()
-    second = await pat.schedule()
+    with unasked():
+        second = await pat.schedule()
     change = await pat.off()
     assert change.held.schedules == ((second, pat.id),)
     assert await pat.recorded() == {("schedule", first), ("schedule", second)}
 
 
-async def test_the_second_look_holds_what_a_request_let_in_before_still_made(pat, monkeypatch):
+async def test_the_second_look_holds_what_a_gateway_of_a_release_before_still_made(pat, monkeypatch):
     late = []
 
     async def meanwhile(*_args, **_kwargs):
-        late.append(await pat.schedule())
+        with unasked():
+            late.append(await pat.schedule())
 
     monkeypatch.setattr(pat.command, "_disable_reach", _after(pat.command._disable_reach, meanwhile))
     document = await pat.command.run("disable", issuer=ISSUER, subject=SUBJECT)
@@ -213,7 +215,115 @@ async def test_what_came_back_is_counted_once_for_the_act_that_brought_it(instal
     assert len(await installation.rows("account_returned_work")) == 1, "nothing came back, and nothing is said"
 
 
+# -- A restore that ended early, and what the person did since ----------------
+
+
+async def _change(pat, task, *what):
+    for one in what:
+        if one == "pause":
+            assert await pat.schedules.pause_with_queue_cancellation(task, user_id=pat.id, error="paused", now=datetime.now(UTC)) == "paused"
+        else:
+            assert await pat.schedules.update(task, user_id=pat.id, updates={"resume": {"status": "enabled"}, "off": {"status": "paused"}, "edit": {"title": "Mine"}}[one])
+
+
+@pytest.mark.parametrize("did", [("resume", "pause"), ("resume", "off"), ("pause",), ("off",), ("edit", "pause")], ids="-".join)
+async def test_whether_a_schedule_runs_is_the_persons_to_say_and_wins_over_a_later_restore(installation, pat, did):
+    theirs, untouched = await pat.schedule(), await pat.schedule()
+    await pat.off()
+    await pat.on(restore_held=True)  # and the command ends before it restores anything
+    await _change(pat, theirs, *did)
+    assert await pat.recorded() == {("schedule", untouched)}
+
+    document = await pat.command.run("enable", issuer=ISSUER, subject=SUBJECT, restore_held=True)
+    assert document["restored"]["schedules"] == [untouched]
+    assert [await pat.schedule_status(task) for task in (theirs, untouched)] == ["paused", "enabled"]
+
+
+async def test_a_new_title_says_nothing_of_whether_the_schedule_comes_back(pat):
+    weekly = await pat.schedule()
+    await pat.off()
+    await pat.on(restore_held=True)
+    await _change(pat, weekly, "edit")
+    assert await pat.recorded() == {("schedule", weekly)}
+    document = await pat.command.run("enable", issuer=ISSUER, subject=SUBJECT, restore_held=True)
+    assert document["restored"]["schedules"] == [weekly]
+
+
+async def test_a_pause_between_the_list_and_the_restore_wins(pat, monkeypatch):
+    weekly = await pat.schedule()
+    await pat.off()
+    listed = pat.users.list_holds
+
+    async def and_then_the_person(*args):
+        record = await listed(*args)
+        if record and await pat.schedule_status(weekly) == "paused":
+            await _change(pat, weekly, "resume", "pause")
+        return record
+
+    await pat.on(restore_held=True)
+    monkeypatch.setattr(pat.users, "list_holds", and_then_the_person)
+    document = await pat.command.run("enable", issuer=ISSUER, subject=SUBJECT, restore_held=True)
+    assert [(entry["id"], entry["reason"]) for entry in document["stayed_off"]] == [(weekly, "changed_since")]
+    assert await pat.schedule_status(weekly) == "paused"
+
+
+async def test_a_schedule_the_person_resumed_is_held_and_comes_back_after_the_next_refusal(pat):
+    weekly = await pat.schedule()
+    await pat.off()
+    await pat.on(restore_held=True)
+    await _change(pat, weekly, "resume")
+    await pat.off()
+    assert await pat.recorded() == {("schedule", weekly)}
+    document = await pat.command.run("enable", issuer=ISSUER, subject=SUBJECT, restore_held=True)
+    assert document["restored"]["schedules"] == [weekly]
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["disconnected", "connected-and-disconnected"])
+async def test_a_chat_app_and_a_bot_the_person_disconnected_since_stay_disconnected(pat, again):
+    chat, bot = await pat.chat(), await pat.bot()
+    await pat.off()
+    await _supervisor_holds(pat, bot)
+    await pat.on(restore_held=True)
+    if again:
+        assert await pat.chat() == chat
+    assert await pat.connections.disconnect_connection(connection_id=chat, owner_user_id=pat.id)
+    await pat.links.disconnect_all(pat.id, actor_id=pat.id)
+
+    document = await pat.command.run("enable", issuer=ISSUER, subject=SUBJECT, restore_held=True)
+    assert document["restored"] == {"schedules": [], "channel_bindings": [], "telegram_bots": 0}
+    assert [await pat.chat_status(binding) for binding in (chat, bot.connection_id)] == ["revoked", "revoked"]
+
+
 # -- The bots' supervisor, and a bot being connected ------------------------
+
+
+async def _as_an_earlier_release_wrote_it(installation):
+    """Its supervisor did not say what the connection had been."""
+    await installation.write("UPDATE telegram_bot_link_events SET detail = '{}' WHERE action = 'hold'")
+
+
+async def test_a_bot_an_earlier_release_stopped_without_a_record_is_found_while_the_account_is_off(installation, pat):
+    bot = await pat.bot()
+    await pat.off()
+    await _supervisor_holds(pat, bot)
+    await _as_an_earlier_release_wrote_it(installation)
+    await installation.write("DELETE FROM identity_holds")
+
+    await pat.users.hold_again(ISSUER, SUBJECT)
+    assert await pat.recorded() == {("channel_binding", bot.connection_id)}
+
+
+async def test_a_bot_an_earlier_refusal_left_off_is_not_taken_for_one_that_was_lost(installation, pat):
+    bot = await pat.bot()
+    await pat.off()
+    await _supervisor_holds(pat, bot)
+    await pat.on(discard_holds=True)
+    await _as_an_earlier_release_wrote_it(installation)
+    await installation.write("DELETE FROM account_acts")  # which it did not have either
+
+    await pat.off()
+    await pat.users.hold_again(ISSUER, SUBJECT)
+    assert await pat.recorded() == set()
 
 
 async def test_a_bot_its_supervisor_stopped_first_is_recorded_too(pat):

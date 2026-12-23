@@ -1,7 +1,9 @@
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { writeTextToClipboard } from "@/core/clipboard";
+import { firstName, lastDayText } from "@/core/people/accounts";
+import type { MadeLink } from "@/core/people/links";
 
 import { backFromChatApp } from "../settings-dialog-store";
 
@@ -21,20 +23,65 @@ export function MessagePage({
 }) {
   const { copy, t } = usePeopleCopy();
   const product = t.pages.appName;
-  const text = copy.message.text(
-    product,
-    window.location.origin,
-    signIn && t.login.continueWith(signIn),
+  return (
+    <Message
+      explains={copy.message.explains(product)}
+      text={copy.message.text(
+        product,
+        window.location.origin,
+        signIn && t.login.continueWith(signIn),
+      )}
+    />
   );
+}
+
+/** The only time a link is seen. */
+export function LinkMessage({ link }: { link: MadeLink }) {
+  const { copy, t, locale } = usePeopleCopy();
+  const { person, kind } = link;
+  const product = t.pages.appName;
+  const { origin } = window.location;
+  return (
+    <Message
+      explains={copy.message.explainsFor(firstName(person), product)}
+      text={copy.message.withLink({
+        kind,
+        name: person.name && firstName(person),
+        product,
+        link: `${origin}/start#${link.key}`,
+        date: lastDayText(link.lastDay, locale),
+        address: origin,
+        email: person.email,
+      })}
+    >
+      <p className="text-muted-foreground max-w-xl">
+        {copy.message.onlyNow}
+        {link.another && (locale === "zh-CN" ? "" : " ") + copy.message.another}
+      </p>
+    </Message>
+  );
+}
+
+function Message({
+  explains,
+  text,
+  children,
+}: {
+  explains: string;
+  text: string;
+  children?: ReactNode;
+}) {
+  const { copy, t } = usePeopleCopy();
   const [sends, setSends] = useState(canSend);
   const [copied, setCopied] = useState<boolean | null>(null);
   const copyButton = useRef<HTMLButtonElement>(null);
   return (
     <div className="flex flex-1 flex-col gap-4 text-sm">
-      <p>{copy.message.explains(product)}</p>
+      <p>{explains}</p>
       <p className="bg-accent max-w-xl rounded-[var(--card-radius)] p-4 whitespace-pre-wrap">
         {text}
       </p>
+      {children}
       <div className="mt-auto grid gap-3 md:max-w-60 [&>button]:h-auto [&>button]:whitespace-normal">
         {copied === false && (
           <p role="alert" className="text-bad">

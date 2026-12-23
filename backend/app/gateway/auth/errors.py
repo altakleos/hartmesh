@@ -34,6 +34,13 @@ class AuthErrorCode(StrEnum):
     # administrator adding the person): until the person chooses their own,
     # the one thing any credential of it may do is complete that setup.
     SETUP_REQUIRED = "setup_required"
+    # A link to choose a password ended this session, and it still works. Said
+    # only to a signed cookie of that account.
+    NEW_LINK = "new_link"
+
+
+#: The words for ``NEW_LINK``, wherever a session is refused.
+NEW_LINK_MESSAGE = "You were signed out because a new link was made for you."
 
 
 class TokenError(StrEnum):

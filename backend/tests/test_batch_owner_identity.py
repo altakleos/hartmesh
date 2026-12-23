@@ -16,18 +16,19 @@ from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from app.subagent_batches.identity import resolve_batch_principal
 from deerflow.persistence.user.access import AccountActRow, DisabledIdentityRow, InstallationFactRow, RoleLimitRow
 from deerflow.persistence.user.model import UserRow
+from deerflow.persistence.user.password_link import PasswordLinkRow
 
 
 @pytest_asyncio.fixture
 async def accounts(tmp_path, monkeypatch):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/users.db")
     async with engine.begin() as connection:
-        await connection.run_sync(lambda sync: UserRow.metadata.create_all(sync, tables=[row.__table__ for row in (UserRow, AccountActRow, InstallationFactRow, DisabledIdentityRow, RoleLimitRow)]))
+        await connection.run_sync(lambda sync: UserRow.metadata.create_all(sync, tables=[row.__table__ for row in (UserRow, PasswordLinkRow, AccountActRow, InstallationFactRow, DisabledIdentityRow, RoleLimitRow)]))
         await create_synth_tables(connection)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     repo = SQLiteUserRepository(sessions)
     owner = await repo.create_user(User(email="owner@example.com", system_role="admin", oauth_provider="oidc", oauth_issuer="https://identity.example.test", oauth_id="current"))
-    await repo.create_user(User(email="root@example.com", system_role="admin"))
+    await repo.create_user(User(email="root@example.com", system_role="admin", password_hash="fixture-hash"))
     monkeypatch.setenv("DEER_FLOW_AUTH_DISABLED", "0")
     monkeypatch.setattr("app.gateway.auth.mode.sign_on_only", lambda: False)
     try:

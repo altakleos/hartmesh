@@ -422,12 +422,12 @@ async def test_stale_retry_returns_conflict_and_only_fresh_retry_launches_again(
         before.update(await item_state(api.repo._sf, item["id"]))
         assert before["status"] == "failed" and before["error"] == "new execution failure"
 
-    stale = SubagentBatchRepository(lambda: RetrySession(api.repo._sf(), after_read=advance_winner))
+    stale = SubagentBatchRepository(lambda: RetrySession(api.repo._sf(), before_lock=advance_winner))
     monkeypatch.setattr(api.app.state, "subagent_batch_repo", stale)
-    response = await api.client.post(url)
+    response = await api.client.post(url, json={"retry_token": old_failure["retry_token"]})
     assert response.status_code == 409
-    assert response.json()["detail"] == "Only failed items of a batch that is not cancelled can be retried. An interrupted item also needs its retry token and a confirmation"
-    # A later request can also come from a tab that still shows the first failure.
+    assert response.json()["detail"]["code"] == "batch_item_retry_conflict"
+    # So is one that comes later from a tab that still shows the first failure.
     assert (await api.client.post(url, json={"retry_token": old_failure["retry_token"]})).status_code == 409
     assert await item_state(api.repo._sf, item["id"]) == before
     assert api.starts == 1

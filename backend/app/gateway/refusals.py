@@ -3,7 +3,9 @@
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from app.gateway.auth.errors import AuthErrorCode, AuthErrorResponse
 from deerflow.agent_instances.contract import NotOwner, Refusal
+from deerflow.persistence.user.access import AccountIsOff
 
 UNAVAILABLE = {"detail": "This synth is not available.", "reason": "unavailable"}
 
@@ -21,6 +23,11 @@ def unavailable_response() -> JSONResponse:
 
 async def unavailable_handler(request: Request, exc: SynthUnavailable) -> JSONResponse:
     return unavailable_response()
+
+
+async def off_handler(request: Request, exc: AccountIsOff) -> JSONResponse:
+    """The account was turned off after this request was let in; it hears what its next one would."""
+    return JSONResponse(status_code=401, content={"detail": AuthErrorResponse(code=AuthErrorCode.ACCOUNT_DISABLED, message="Account disabled").model_dump(mode="json")})
 
 
 async def _owner_label(owner_id: str) -> str | None:

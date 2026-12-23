@@ -25,7 +25,7 @@ async def store(request, tmp_path):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'runs.sqlite'}")
     try:
         async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all, tables=[RunRow.__table__, RunChangeClockRow.__table__, CompletedRunSnapshotRow.__table__, RunModelAnswerRow.__table__])
+            await connection.run_sync(Base.metadata.create_all, tables=[RunRow.metadata.tables["users"], RunRow.__table__, RunChangeClockRow.__table__, CompletedRunSnapshotRow.__table__, RunModelAnswerRow.__table__])
         yield RunRepository(async_sessionmaker(engine, expire_on_commit=False))
     finally:
         await engine.dispose()

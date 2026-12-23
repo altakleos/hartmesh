@@ -155,12 +155,19 @@ async def get_or_provision_oidc_user(
         # the address is something the provider says about them, and a company
         # that corrects it there must not have to correct it here too.
         held, was = existing.email, existing.system_role
-        follows = await _address_that_follows(provider_id, provider_config, identity, existing, local_provider)
+        # Somebody let in again has an account before they ever came in to it.
+        # They are asked what anybody new is, and their role is read even
+        # where the address is the one the account was given.
+        first = getattr(existing, "sign_ins_recorded", False) and existing.last_sign_in_at is None
+        if first:
+            follows = await _address_of_somebody_new(provider_id, provider_config, identity, local_provider, account=existing)
+        else:
+            follows = await _address_that_follows(provider_id, provider_config, identity, existing, local_provider)
         existing.last_sign_in_at = now
         existing.display_name = display_name
 
         def settle(address: str | None, *, regrade: bool) -> None:
-            """Put the account on *address* (or back on the one it held) and read its role from there."""
+            """Put the account on *address* (or leave it on the one it held) and read its role from there."""
             existing.email = address if address is not None else held
             if not (provider_config.access_roles or regrade):
                 # Without the claim mapping the administrators' list decides,
@@ -189,57 +196,37 @@ async def get_or_provision_oidc_user(
         settle(follows, regrade=follows is not None)
         # A targeted write: never the whole row, so a token_version read a
         # moment ago cannot land back over an end-sessions that ran meanwhile.
-        followed = await _record_live_sign_in(local_provider, existing, provider_config, identity, email=follows)
+        followed = await _record_live_sign_in(local_provider, existing, provider_config, identity, email=follows, **({"only_with_email": True} if first else {}))
+        if first and not followed:
+            # Taken since it was asked. The person never had the address the account waits with.
+            await _address_of_somebody_new(provider_id, provider_config, identity, local_provider, account=existing)
+            raise _not_now()
         if follows is not None and not followed:
             # Another account took the address between the holder check and
             # this write. The contract is the same as finding it there in the
             # first place: the person still signs in as the account they are,
-            # keeping the address it had -- and the role read from that one.
+            # keeping the address and the role it had. That is what was stored.
             logger.warning(
                 "OIDC sign-in: the address now asserted for subject %s of provider %s at issuer %s was taken between the check and the write; the account keeps the one it has",
                 identity.subject,
                 provider_id,
                 provider_config.issuer,
             )
-            # Back to the address the account holds, and the role that one earns.
-            settle(None, regrade=True)
-            await _record_live_sign_in(local_provider, existing, provider_config, identity)
+            existing.email = held
+            if not provider_config.access_roles:
+                existing.system_role = was
         if was == "admin" != existing.system_role:
             # The write leaves the last administrator the role; say what it stored.
             stored = await local_provider.get_user(str(existing.id))
             existing.system_role = stored.system_role if stored is not None else existing.system_role
+        if first and app is not None:
+            from app.gateway.storage_spaces import assign_created_account
+
+            await assign_created_account(app, existing)
         return {"user": existing, "created": False}
 
-    # 2. Verified email requirement
-    if provider_config.require_verified_email and not identity.email_verified:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=("Your email could not be verified by the identity provider. Please contact your administrator."),
-        )
-
-    email = asserted_email(identity)
-    if email is None:
-        # No address at all is the degenerate form of an address no account
-        # can hold, and reads the same way to the person. It used to fall to
-        # the status map and tell them SSO was not allowed for their account,
-        # which said their account was the problem when they have none.
-        logger.warning("OIDC sign-in refused: no usable email address was asserted for subject %s at issuer %s", identity.subject, provider_config.issuer)
-        raise EmailUnusable()
-
-    # 3. Domain restriction
-    if not domain_is_allowed(provider_config, email):
-        raise AccessRefused(code=WRONG_ACCOUNT_CODE, message="Your email domain is not allowed. Please use an approved email address.")
-
-    # 4. Block if an account already owns this email. We never auto-link an
-    # SSO identity onto a pre-existing account, since that would let an SSO
-    # login take over an account that happens to share the email. Which
-    # account holds it decides what the person is told: a password account of
-    # their own is theirs to sign in with, and a provider account of another
-    # subject is not, so telling them to use a password there would be false.
-    holder = await local_provider.get_user_by_email(email)
-
-    if holder is not None:
-        raise _address_held(holder, provider_id, provider_config, identity)
+    # 2. to 4.
+    email = await _address_of_somebody_new(provider_id, provider_config, identity, local_provider)
 
     # 5. Auto-create
     if not provider_config.auto_create_users:
@@ -299,6 +286,47 @@ async def get_or_provision_oidc_user(
     return {"user": user, "created": True}
 
 
+async def _address_of_somebody_new(provider_id: str, provider_config: OIDCProviderConfig, identity: OIDCIdentity, local_provider: LocalAuthProvider, *, account: User | None = None) -> str:
+    """The address for a first sign-in, or its refusal. ``account`` is one that waits for this person already."""
+    # 2. Verified email requirement
+    if provider_config.require_verified_email and not identity.email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=("Your email could not be verified by the identity provider. Please contact your administrator."),
+        )
+
+    email = asserted_email(identity)
+    if email is None:
+        # No address at all is the degenerate form of an address no account
+        # can hold, and reads the same way to the person. It used to fall to
+        # the status map and tell them SSO was not allowed for their account,
+        # which said their account was the problem when they have none.
+        logger.warning("OIDC sign-in refused: no usable email address was asserted for subject %s at issuer %s", identity.subject, provider_config.issuer)
+        raise EmailUnusable()
+
+    # 3. Domain restriction
+    if not domain_is_allowed(provider_config, email):
+        raise AccessRefused(code=WRONG_ACCOUNT_CODE, message="Your email domain is not allowed. Please use an approved email address.")
+
+    # 4. Block if an account already owns this email. We never auto-link an
+    # SSO identity onto a pre-existing account, since that would let an SSO
+    # login take over an account that happens to share the email. Which
+    # account holds it decides what the person is told: a password account of
+    # their own is theirs to sign in with, and a provider account of another
+    # subject is not, so telling them to use a password there would be false.
+    holder = await local_provider.get_user_by_email(email)
+    if account is not None:
+        # Nothing validates the address when it is stored in a row that is there.
+        if not holds_as_an_account(email):
+            raise EmailUnusable()
+        if holder is not None and str(holder.id) == str(account.id):
+            return email
+
+    if holder is not None:
+        raise _address_held(holder, provider_id, provider_config, identity)
+    return email
+
+
 def _address_held(holder: User | None, provider_id: str, provider_config: OIDCProviderConfig, identity: OIDCIdentity) -> HTTPException:
     """The refusal for an address that an account holds already.
 
@@ -330,7 +358,8 @@ async def _require_current_account(user, provider_config, identity):
 
 async def _record_live_sign_in(provider, user, config, identity, **values):
     try:
-        return await provider.record_sign_in(user, **values)
+        # Without a claim that says it, a role comes with a new address only.
+        return await provider.record_sign_in(user, role_of_email=not config.access_roles, **values)
     except ReleasedAccount:
         raise refuse_turned_off(config, identity) from None
     except (SQLAlchemyError, OSError) as exc:

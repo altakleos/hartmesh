@@ -190,7 +190,7 @@ const RETURNED = {
   connections: 3,
 };
 /** The account of the reader was turned on again. */
-async function returned(page: Page, zh = false) {
+async function returned(page: Page, zh = false, used = false) {
   const state = { read: [] as unknown[], waiting: true };
   mockLangGraphAPI(page, { threads: [] });
   await page.addInitScript(
@@ -202,6 +202,7 @@ async function returned(page: Page, zh = false) {
       json: {
         agents_api: { enabled: true },
         ...(state.waiting && { returned_work: true }),
+        ...(used && { password_links: { news: true } }),
       },
     }),
   );
@@ -234,6 +235,63 @@ test("@workspace-smoke says once what works again", async ({ page }) => {
   await expect(page.getByRole("textbox").first()).toBeVisible();
   await expect(notice).toHaveCount(0);
 });
+
+/** Two chosen passwords to be told of, each with who made the link. */
+const USED = [1, 2].map((n) => ({
+  id: `link-${n}`,
+  kind: "new",
+  made_by: { kind: "person", name: "Ana Prado" },
+  made_at: `2026-12-1${n}T09:00:00Z`,
+  state: "used",
+  used_at: `2026-12-1${n}T16:20:00Z`,
+  notice: true,
+}));
+for (const [width, height] of [
+  [320, 568],
+  [360, 640],
+] as const)
+  test(`@workspace-smoke shows one notice at a time above the message box at ${width}x${height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await returned(page, false, true);
+    let told = false;
+    await page.route("**/api/v1/auth/my-links**", (route) => {
+      told ||= route.request().method() === "POST";
+      return route.fulfill({
+        json: { links: USED.map((link) => ({ ...link, notice: !told })) },
+      });
+    });
+    await page.goto("/workspace/chats/new");
+    const work = page
+      .getByRole("status")
+      .filter({ hasText: "Your account is on again." });
+    const link = page.getByRole("status").filter({ hasText: "Ana Prado" });
+    const content = page.locator("#workspace-content");
+    /** Down to its last row, where "Send" is. */
+    const boxIsWhole = async () => {
+      await expect(content.getByRole("textbox").first()).toBeInViewport({
+        ratio: 1,
+      });
+      await expect(content.locator("form button[type=submit]")).toBeInViewport({
+        ratio: 1,
+      });
+    };
+
+    await expect(work).toBeVisible();
+    await expect(link).toHaveCount(0);
+    await boxIsWhole();
+    await pressControl(page, button(work, "OK"));
+    await expect(link).toBeVisible();
+    await expect(work).toHaveCount(0);
+    await expect(content).toBeFocused();
+    await boxIsWhole();
+    // Two of them scroll within the notice.
+    await button(link, "OK").scrollIntoViewIfNeeded();
+    await pressControl(page, button(link, "OK"));
+    await expect(link).toHaveCount(0);
+    await expect(content).toBeFocused();
+  });
 
 const LONG = "Maximiliane-Charlotte Wolfeschlegelsteinhausenbergerdorff-Ng";
 for (const zh of [false, true]) {

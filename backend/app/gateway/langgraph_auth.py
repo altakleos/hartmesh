@@ -20,10 +20,10 @@ from uuid import uuid4
 from langgraph_sdk import Auth
 from starlette.exceptions import HTTPException
 
-from app.gateway.auth.errors import AuthErrorCode, TokenError
+from app.gateway.auth.errors import NEW_LINK_MESSAGE, AuthErrorCode, TokenError
 from app.gateway.auth.jwt import decode_token
 from app.gateway.auth_disabled import AUTH_DISABLED_USER_ID, is_auth_disabled
-from app.gateway.deps import get_local_provider, validate_resolved_session_user
+from app.gateway.deps import ended_by_a_link, get_local_provider, validate_resolved_session_user
 from app.gateway.utils import constant_time_equals
 from deerflow.mcp_scope import (
     THREAD_INCARNATION_CONTEXT_KEY,
@@ -286,7 +286,7 @@ async def authenticate(request):
     if validate_resolved_session_user(user, payload) is AuthErrorCode.TOKEN_INVALID:
         raise Auth.exceptions.HTTPException(
             status_code=401,
-            detail="Token revoked (password changed)",
+            detail=NEW_LINK_MESSAGE if await ended_by_a_link(user, payload) else "Token revoked (password changed)",
         )
     from fastapi import HTTPException
 

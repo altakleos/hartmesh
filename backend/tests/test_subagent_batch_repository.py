@@ -441,8 +441,8 @@ async def test_retry_item_does_not_reopen_cancelled_batch(tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_retry_item_does_not_reopen_batch_cancelled_after_its_read(tmp_path) -> None:
-    # SQLite ignores FOR UPDATE, so the cancel can commit after retry_item has
-    # read the batch as running. (On PostgreSQL the row lock blocks the cancel.)
+    # The person still sees the batch running and the item failed, and the cancel
+    # commits just before the retry gets the write lock.
     repo = await _repo(tmp_path)
     await _create(repo, count=3, max_live=3, max_running=3, max_attempts=1)
     now = datetime.now(UTC)
@@ -450,11 +450,32 @@ async def test_retry_item_does_not_reopen_batch_cancelled_after_its_read(tmp_pat
     batch = await repo.get_batch("batch-1", user_id="user-1")
     assert batch is not None and batch["status"] == "running"
     sessions = get_session_factory()
-    racing = SubagentBatchRepository(lambda: RetrySession(sessions(), lambda: repo.cancel_batch("batch-1", user_id="user-1")))
+    racing = SubagentBatchRepository(lambda: RetrySession(sessions(), before_lock=lambda: repo.cancel_batch("batch-1", user_id="user-1")))
 
     assert await racing.retry_item("batch-1", failed["id"], user_id="user-1") is None
 
     await _assert_cancel_kept(repo, failed, now + timedelta(seconds=1))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch_repository", ["sqlite", "postgres"], indirect=True)
+async def test_a_cancel_during_a_retry_waits_for_it_and_then_ends_what_it_reopened(batch_repository) -> None:
+    repo = batch_repository
+    await _create(repo, count=3, max_live=3, max_running=3, max_attempts=1)
+    now = datetime.now(UTC)
+    failed = await _fail_first_item(repo, now)
+    cancels = []
+
+    async def cancel_begins():
+        cancels.append(asyncio.create_task(repo.cancel_batch("batch-1", user_id="user-1")))
+        done, _ = await asyncio.wait(cancels, timeout=0.3)
+        assert not done, "it came between the read and the write"
+
+    racing = SubagentBatchRepository(lambda: RetrySession(repo._sf(), after_read=cancel_begins))
+    assert (await racing.retry_item("batch-1", failed["id"], user_id="user-1"))["status"] == "pending"
+    assert (await asyncio.wait_for(cancels[0], 10))["status"] == "cancelled"
+    assert (await item_state(repo._sf, failed["id"]))["status"] == "cancelled"
+    assert await repo.claim_items(now=now + timedelta(seconds=1), lease_owner="worker-2", lease_seconds=60, limit=10) == []
 
 
 @pytest.mark.asyncio
@@ -644,6 +665,7 @@ async def test_stale_retry_preserves_new_attempt_and_continuation(batch_reposito
     failure_time = datetime.now(UTC)
     item = await _fail_first_item(repo, failure_time)
     original = await item_state(repo._sf, item["id"])
+    (seen,) = await repo.list_items("batch-1", user_id="user-1", include_retry_token=True)
     assert len(await repo.claim_continuations(now=datetime.now(UTC), lease_owner="old-followup", lease_seconds=30)) == 1
     sessions = repo._sf
     before = {}
@@ -667,8 +689,9 @@ async def test_stale_retry_preserves_new_attempt_and_continuation(batch_reposito
         async with sessions() as session:
             before["fence"] = dict((await session.execute(select(ExtensionExecutionLeaseRow.__table__))).mappings().one())
 
-    stale = SubagentBatchRepository(lambda: RetrySession(sessions(), after_read=advance_winner))
-    assert await stale.retry_item("batch-1", item["id"], user_id="user-1") is None
+    stale = SubagentBatchRepository(lambda: RetrySession(sessions(), before_lock=advance_winner))
+    # It names the failure the person saw; a new one at the same moment is not that one.
+    assert await stale.retry_item("batch-1", item["id"], user_id="user-1", retry_token=seen["retry_token"]) is None
     assert before["item"]["status"] == winner_status
     assert await item_state(sessions, item["id"]) == before["item"]
     assert await repo.get_batch("batch-1", user_id="user-1") == before["batch"]
@@ -727,7 +750,7 @@ async def test_retry_of_another_item_preserves_running_sibling(batch_repository)
         assert await repo.mark_item_running(first["id"], lease_owner="winner", now=datetime.now(UTC))
         before.update(await item_state(repo._sf, first["id"]))
 
-    delayed = SubagentBatchRepository(lambda: RetrySession(repo._sf(), after_read=start_sibling))
+    delayed = SubagentBatchRepository(lambda: RetrySession(repo._sf(), before_lock=start_sibling))
     assert (await delayed.retry_item("batch-1", second["id"], user_id="user-1"))["status"] == "pending"
     assert before["status"] == "running"
     assert await item_state(repo._sf, first["id"]) == before
@@ -752,7 +775,8 @@ async def test_retry_serializes_at_parent_before_reading_item(batch_repository, 
 
     async def get(session, entity, ident, **kwargs):
         nonlocal peer_pid
-        if peer.get() and kwargs.get("with_for_update"):
+        # Both hold the account, shared; only the batch keeps them apart.
+        if peer.get() and entity in (SubagentBatchRow, SubagentBatchItemRow) and kwargs.get("with_for_update"):
             lock_order.append(entity)
             if entity is SubagentBatchRow:
                 peer_pid = await session.scalar(text("SELECT pg_backend_pid()"))
@@ -771,7 +795,7 @@ async def test_retry_serializes_at_parent_before_reading_item(batch_repository, 
         async with asyncio.timeout(10):
             while True:
                 async with repo._sf() as session:
-                    waiting = await session.scalar(text("SELECT count(*) FROM pg_stat_activity WHERE pid=:pid AND wait_event_type='Lock'"), {"pid": peer_pid})
+                    waiting = await session.scalar(text("SELECT count(*) FROM pg_stat_activity WHERE pid=:pid AND wait_event_type='Lock' AND query LIKE 'SELECT subagent_batches.%'"), {"pid": peer_pid})
                 if waiting:
                     break
                 await asyncio.sleep(0.01)

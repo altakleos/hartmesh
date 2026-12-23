@@ -32,7 +32,7 @@ from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 
 COURIER = "courier"
 RUN = "fresh_thread_per_run"
-TABLES = [ScheduledTaskRow.__table__, ScheduledTaskRunRow.__table__, RunRow.__table__, RunChangeClockRow.__table__]
+TABLES = [ScheduledTaskRow.__table__, ScheduledTaskRunRow.__table__, RunRow.__table__, RunChangeClockRow.__table__, Base.metadata.tables["users"]]
 
 
 def _asyncpg_url(url: str) -> str:

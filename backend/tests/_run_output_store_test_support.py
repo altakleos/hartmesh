@@ -40,7 +40,7 @@ async def output_store(tmp_path, request):
     async with engine.begin() as connection:
         if request.param == "sqlite":
             await connection.execute(text("BEGIN"))
-        await connection.run_sync(lambda conn: RunRow.metadata.create_all(conn, tables=[RunRow.__table__, RunChangeClockRow.__table__, CompletedRunSnapshotRow.__table__]))
+        await connection.run_sync(lambda conn: RunRow.metadata.create_all(conn, tables=[RunRow.metadata.tables["users"], RunRow.__table__, RunChangeClockRow.__table__, CompletedRunSnapshotRow.__table__]))
     sf = async_sessionmaker(engine, expire_on_commit=False)
     try:
         yield SimpleNamespace(repository=RunRepository(sf), sf=sf, engine=engine, dialect=request.param)

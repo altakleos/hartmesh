@@ -41,7 +41,7 @@ async def pooled_database(request, tmp_path):
         async with engine.begin() as connection:
             if schema:
                 await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-            await connection.run_sync(lambda c: RunRow.metadata.create_all(c, tables=[RunRow.__table__, RunChangeClockRow.__table__, RunEventRow.__table__, RunEventThreadSeqRow.__table__]))
+            await connection.run_sync(lambda c: RunRow.metadata.create_all(c, tables=[RunRow.metadata.tables["users"], RunRow.__table__, RunChangeClockRow.__table__, RunEventRow.__table__, RunEventThreadSeqRow.__table__]))
         # Separate factories sharing an engine are still the same connection pool.
         run_store = RunRepository(async_sessionmaker(engine, expire_on_commit=False))
         events = DbRunEventStore(async_sessionmaker(engine, expire_on_commit=False))

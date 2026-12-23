@@ -55,6 +55,8 @@ from app.gateway.routers import (
     mcp_tasks,
     memory,
     models,
+    password_links,
+    people,
     personal_mcp,
     plugins,
     product,
@@ -1244,10 +1246,19 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 # No export is prepared here, but one an earlier single-process run left still goes.
                 remove_left_exports(get_paths())
 
+            from app.gateway.account_ends import account_work_of
+
+            app.state.account_work = account_work_of(app)
+            if app.state.account_work is not None:
+                await app.state.account_work.start()
+
             try:
                 async with queued_upload_cleanup_lifetime(app):
                     yield
             finally:
+                # First: it reaches the stores and services that stop after it.
+                if app.state.account_work is not None:
+                    await app.state.account_work.stop()
                 # Before the database closes: a company key's tests not yet saved are not saved.
                 from app.gateway.routers import company_model_keys
 
@@ -1469,11 +1480,13 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     )
 
     # Auth: reject unauthenticated requests to non-public paths (fail-closed safety net)
-    from app.gateway.refusals import SynthUnavailable, refusal_handler, unavailable_handler
+    from app.gateway.refusals import SynthUnavailable, off_handler, refusal_handler, unavailable_handler
     from deerflow.agent_instances.contract import Refusal
+    from deerflow.persistence.user.access import AccountIsOff
 
     app.add_exception_handler(Refusal, refusal_handler)
     app.add_exception_handler(SynthUnavailable, unavailable_handler)
+    app.add_exception_handler(AccountIsOff, off_handler)
 
     @app.middleware("http")
     async def bind_customer_policy(request: Request, call_next):
@@ -1674,7 +1687,7 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     app.include_router(console.router)
 
     # Upstream's admin_users router is deliberately not mounted (decision c):
-    # HartMesh's identity-keyed account disable is not reachable over HTTP.
+    # an administrator turns accounts off and on at /api/v1/people.
 
     # MCP API is mounted at /api/mcp
     app.include_router(capabilities.router)
@@ -1780,7 +1793,12 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     app.include_router(plugins.router)
 
     # Auth API is mounted at /api/v1/auth
+    # Before the route of the same address that it takes the place of once the page "People" is there.
+    app.include_router(people.adding)
     app.include_router(auth.router)
+    app.include_router(people.router)
+    app.include_router(password_links.router)
+    app.include_router(password_links.my_links)
     app.include_router(user_preferences.router)
     app.include_router(telegram_bots_router)
     app.include_router(im_notification_preferences.router)

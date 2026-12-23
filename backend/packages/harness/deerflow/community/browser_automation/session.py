@@ -1111,12 +1111,17 @@ class BrowserSessionManager:
             return False
         try:
             await session.close()
-        except Exception:
+        except BaseException:  # also whoever no longer waits for it
             with self._lock:  # Still known, so it can be closed again, unless a newer one took its place.
                 if key not in self._sessions:
                     self._sessions[key], self._last_used[key] = session, last_used or 0.0
             raise
         return True
+
+    def threads(self) -> list[str]:
+        """The conversations that have a browser open here."""
+        with self._lock:
+            return list(self._sessions)
 
     async def close_all_sessions(self) -> int:
         with self._lock:

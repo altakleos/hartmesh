@@ -36,7 +36,7 @@ async def repositories(tmp_path):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'activity.db'}")
     try:
         async with engine.begin() as conn:
-            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[m.__table__ for m in (RunRow, RunChangeClockRow, ThreadReadMarkerRow, ThreadReadVersionRow)]))
+            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Base.metadata.tables["users"], *(m.__table__ for m in (RunRow, RunChangeClockRow, ThreadReadMarkerRow, ThreadReadVersionRow))]))
         sf = async_sessionmaker(engine, expire_on_commit=False)
         yield RunRepository(sf), ThreadReadRepository(sf)
     finally:

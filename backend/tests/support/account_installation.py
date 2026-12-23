@@ -10,6 +10,7 @@ import shutil
 import uuid
 from contextlib import contextmanager
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -120,13 +121,13 @@ async def installation(database_options, monkeypatch):
 
     @contextmanager
     def failing(*parts):
-        """The database refuses every statement that holds all of these words."""
+        """The database refuses every statement that holds all of these words. As in life, the error says what was to be stored."""
         met = []
 
-        def refuse(_connection, _cursor, statement, *_rest):
+        def refuse(_connection, _cursor, statement, parameters, *_rest):
             if all(part in statement for part in parts):
                 met.append(statement)
-                raise OperationalError(statement, {}, Exception("the disk is full"))
+                raise OperationalError(statement, parameters, Exception("the disk is full"))
 
         event.listen(get_engine().sync_engine, "before_cursor_execute", refuse)
         try:
@@ -138,6 +139,24 @@ async def installation(database_options, monkeypatch):
         yield SimpleNamespace(users=users, provider=provider, sf=get_session_factory(), engine=get_engine(), app=app, browser=browser, rows=rows, write=write, failing=failing)
     finally:
         await close_engine()
+
+
+@contextmanager
+def unasked():
+    """Stores work as a Gateway of a release before does, which never asked whether the account is on."""
+
+    async def on(*_args):
+        return True
+
+    with (
+        patch("deerflow.persistence.run.sql.hold_account", on),
+        patch("deerflow.persistence.subagent_batches.sql.hold_account", on),
+        patch("deerflow.persistence.subagent_batches.sql.account_stays_on", on),
+        patch("deerflow.persistence.mcp_tasks.sql.account_stays_on", on),
+        patch("deerflow.persistence.scheduled_tasks.sql.account_stays_on", on),
+        patch("deerflow.persistence.scheduled_task_runs.sql.account_stays_on", on),
+    ):
+        yield
 
 
 async def sign_in(browser, email, password=PASSWORD):

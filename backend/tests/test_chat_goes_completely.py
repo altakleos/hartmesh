@@ -942,6 +942,24 @@ def test_a_large_job_that_was_cancelled_is_waited_for_until_its_workers_have_end
     asyncio.run(body())
 
 
+@pytest.mark.parametrize("chat", ["t-ann", "t-own"])
+def test_a_part_that_said_it_has_ended_is_not_waited_for(copies, tmp_path, monkeypatch, chat):
+    async def body():
+        async with gateway(copies(), tmp_path / "home", monkeypatch) as made:
+            now = datetime.now(UTC)
+            async with made.sf() as session, session.begin():
+                parts = (await session.scalars(sa.select(SubagentBatchItemRow).where(SubagentBatchItemRow.batch_id.in_(sa.select(SubagentBatchRow.id).where(SubagentBatchRow.thread_id == chat))))).all()
+                for part in parts:
+                    part.status, part.started_at, part.cancel_requested_at = "cancelled", now, now
+                    part.stop_owner, part.stop_started_at, part.stop_due_at = "worker", now, now + timedelta(seconds=180)
+            assert parts and await made.delete(chat) is Outcome.LATER
+            for part in parts:
+                await made.app.state.subagent_batch_repo.confirm_item_stopped(part.id, stop_owner="worker", now=now)
+            assert await made.delete(chat) is Outcome.GONE
+
+    asyncio.run(body())
+
+
 def _stored(made, moment):
     return moment.replace(tzinfo=None).isoformat(sep=" ") if made.sf.kw["bind"].dialect.name == "sqlite" else moment
 

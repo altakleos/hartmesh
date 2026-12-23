@@ -40,7 +40,17 @@ async def seed_db():
             await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
             await conn.run_sync(
                 lambda c: RunRow.metadata.create_all(
-                    c, tables=[RunRow.__table__, RunChangeClockRow.__table__, CompletedRunSnapshotRow.__table__, RunProducerPolicyRow.__table__, RunEventRow.__table__, RunEventThreadSeqRow.__table__, ThreadMetaRow.__table__]
+                    c,
+                    tables=[
+                        RunRow.metadata.tables["users"],
+                        RunRow.__table__,
+                        RunChangeClockRow.__table__,
+                        CompletedRunSnapshotRow.__table__,
+                        RunProducerPolicyRow.__table__,
+                        RunEventRow.__table__,
+                        RunEventThreadSeqRow.__table__,
+                        ThreadMetaRow.__table__,
+                    ],
                 )
             )
             await conn.execute(text("INSERT INTO run_producer_policy(id,strict) VALUES (1,true)"))

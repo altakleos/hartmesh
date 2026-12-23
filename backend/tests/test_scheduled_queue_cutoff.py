@@ -34,7 +34,7 @@ async def test_age_cutoff_admits_only_expired_idle_blockers(tmp_path, backend, b
         async with engine.begin() as connection:
             if schema:
                 await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-            await connection.run_sync(lambda sync: ScheduledTaskRow.metadata.create_all(sync, tables=[ScheduledTaskRow.__table__, ScheduledTaskRunRow.__table__]))
+            await connection.run_sync(lambda sync: ScheduledTaskRow.metadata.create_all(sync, tables=[ScheduledTaskRow.metadata.tables["users"], ScheduledTaskRow.__table__, ScheduledTaskRunRow.__table__]))
         factory = async_sessionmaker(engine, expire_on_commit=False)
         async with factory() as session:
             for name in ("old", "fresh"):
@@ -96,7 +96,7 @@ async def test_late_launch_keeps_its_budget_until_exact_worker_retirement(backen
         async with engine.begin() as connection:
             if schema:
                 await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-            await connection.run_sync(lambda sync: ScheduledTaskRow.metadata.create_all(sync, tables=[ScheduledTaskRow.__table__, ScheduledTaskRunRow.__table__, RunRow.__table__]))
+            await connection.run_sync(lambda sync: ScheduledTaskRow.metadata.create_all(sync, tables=[ScheduledTaskRow.metadata.tables["users"], ScheduledTaskRow.__table__, ScheduledTaskRunRow.__table__, RunRow.__table__]))
         factory = async_sessionmaker(engine, expire_on_commit=False)
         async with factory() as session:
             for name in ("task", "independent"):

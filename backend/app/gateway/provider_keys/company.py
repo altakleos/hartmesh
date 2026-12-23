@@ -17,6 +17,7 @@ from deerflow.config.app_config import get_app_config
 from deerflow.config.model_provider_catalog import load_providers
 from deerflow.persistence.company_models import CompanyKey, CompanyModelCheck, CompanyModelEvent, CompanyModelKey, CompanyMovedModel, CompanySearchKey
 from deerflow.persistence.readers import reader_session
+from deerflow.persistence.user.directory import shown_name
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +28,12 @@ LABEL = b"hartmesh-company-models/v1"
 class Actor:
     id: str
     label: str
+
+    @classmethod
+    def of(cls, user) -> "Actor":
+        """Under the name others see, else the address."""
+        email = getattr(user, "email", None) or ""
+        return cls(str(user.id), shown_name(getattr(user, "display_name", None), email) or email or str(user.id))
 
 
 class Conflict(Exception):

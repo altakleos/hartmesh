@@ -24,7 +24,7 @@ async def database(tmp_path, *, run_ownership_config=None):
     engine = create_async_engine(f"sqlite+aiosqlite:///{path}", connect_args={"timeout": 0.01})
     try:
         async with engine.begin() as conn:
-            await conn.run_sync(lambda c: RunRow.metadata.create_all(c, tables=[RunRow.__table__, RunChangeClockRow.__table__, CompletedRunSnapshotRow.__table__]))
+            await conn.run_sync(lambda c: RunRow.metadata.create_all(c, tables=[RunRow.metadata.tables["users"], RunRow.__table__, RunChangeClockRow.__table__, CompletedRunSnapshotRow.__table__]))
         repository = RunRepository(async_sessionmaker(engine, expire_on_commit=False))
         manager = RunManager(
             store=repository,

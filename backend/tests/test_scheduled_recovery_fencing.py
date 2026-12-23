@@ -19,6 +19,7 @@ from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_task_runs.sql import ScheduledTaskRunRepository
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 from deerflow.persistence.scheduled_tasks.sql import ScheduledTaskRepository
+from deerflow.persistence.user.access import IdentityHoldRow
 from deerflow.runtime.events.store.db import DbRunEventStore
 from deerflow.runtime.events.terminal import RecoveryTerminalPublisher, RecoveryTerminalTargetConsumed, TerminalEventConfirmation
 
@@ -38,6 +39,7 @@ async def recovery_db(request):
                 lambda c: RunRow.metadata.create_all(
                     c,
                     tables=[
+                        RunRow.metadata.tables["users"],
                         RunRow.__table__,
                         RunChangeClockRow.__table__,
                         CompletedRunSnapshotRow.__table__,
@@ -45,6 +47,7 @@ async def recovery_db(request):
                         RunEventRow.__table__,
                         RunEventThreadSeqRow.__table__,
                         ScheduledTaskRow.__table__,
+                        IdentityHoldRow.__table__,
                         ScheduledTaskRunRow.__table__,
                     ],
                 )

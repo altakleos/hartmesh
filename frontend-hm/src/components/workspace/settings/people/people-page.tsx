@@ -18,14 +18,29 @@ import { ProviderSupportLink } from "@/components/workspace/instances/execution-
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useSeats } from "@/core/features";
 import { useAccounts } from "@/core/people/account-hooks";
-import { type Accounts, fullName, inOrder } from "@/core/people/accounts";
+import {
+  type Account,
+  type Accounts,
+  firstName,
+  fullName,
+  inOrder,
+} from "@/core/people/accounts";
+import type { MadeLink } from "@/core/people/links";
 
 import { AddPersonSection } from "../add-person-section";
-import { backFromChatApp, openChatApp } from "../settings-dialog-store";
+import {
+  backFromChatApp,
+  closeSettingsLayers,
+  LINK_PAGE,
+  openChatApp,
+  openLinkPage,
+} from "../settings-dialog-store";
 
+import { AddPage } from "./add-page";
 import { TIGHT, usePeopleCopy } from "./copy";
 import { DeletedPeople } from "./deleted-people";
-import { MessagePage } from "./message-page";
+import { LinkMessage, MessagePage } from "./message-page";
+import { needsNoQuestion, NewLinkQuestion } from "./new-link";
 import { PersonDetails } from "./person-details";
 import { PersonRow } from "./person-row";
 
@@ -33,10 +48,12 @@ import { PersonRow } from "./person-row";
 const MANY = 20;
 
 type PageProps = {
-  /** "add" or "message" while Settings shows that page instead. */
+  /** "add", "message" or `LINK_PAGE` while Settings shows that page instead. */
   page?: string;
   title: RefObject<HTMLHeadingElement | null>;
   focusSection: (section: "account") => void;
+  /** The title of a page that Settings has none for. */
+  onTitle?: (title?: string) => void;
 };
 
 /** Whether the message for a new person leads anywhere now. */
@@ -50,9 +67,52 @@ export function PeoplePage(props: PageProps) {
   return <Page key={user.id} {...props} />;
 }
 
-function Page({ page, title, focusSection }: PageProps) {
+/**
+ * The link that was just made, only while its page is shown. A new one opens
+ * that page once the windows above the list have closed. One of a row can come
+ * late: it waits while somebody new is being typed in, and after their link.
+ */
+function useMadeLink(page: string | undefined, busy: boolean, barred: boolean) {
+  const [links, setLinks] = useState<MadeLink[]>([]);
+  const [opened, setOpened] = useState(false);
+  const link = links[0] ?? null;
+  if (link && barred) setLinks([]);
+  else if (opened && page !== LINK_PAGE) {
+    setLinks(links.slice(1));
+    setOpened(false);
+  } else if (link && !opened && page === LINK_PAGE) setOpened(true);
+  const waits =
+    link !== null &&
+    !opened &&
+    !busy &&
+    (page !== "add" || link.kind === "first");
+  useEffect(() => {
+    if (waits) closeSettingsLayers(openLinkPage);
+  }, [waits]);
+  useEffect(() => {
+    // A browser can keep the page as it is, and show it to somebody later.
+    const drop = () => setLinks([]);
+    window.addEventListener("pagehide", drop);
+    return () => window.removeEventListener("pagehide", drop);
+  }, []);
+  const add = (made: MadeLink) => setLinks((before) => [made, ...before]);
+  return [link, add] as const;
+}
+
+function Page({ page, title, focusSection, onTitle }: PageProps) {
   const accounts = useAccounts();
+  const { copy } = usePeopleCopy();
   const { data, barred } = accounts;
+  const [link, showLink] = useMadeLink(page, accounts.busy, barred);
+  /** Whose Details the list opens with, and whose row was used last. */
+  const [detailsOf, setDetailsOf] = useState<string | null>(null);
+  const lookedAt = useRef("");
+  if (page === LINK_PAGE && detailsOf) setDetailsOf(null);
+  const linkOf = page === LINK_PAGE && link?.person.id;
+  useEffect(() => {
+    // Whose row has the focus when the page is left.
+    if (linkOf) lookedAt.current = linkOf;
+  }, [linkOf]);
   const pageButtons = useRef<Record<string, HTMLButtonElement | null>>({});
   const shown = useRef(page);
   useEffect(() => {
@@ -62,14 +122,47 @@ function Page({ page, title, focusSection }: PageProps) {
       });
     shown.current = page;
   }, [page, title]);
-  // Its address can be opened where nobody gets in that way.
-  const astray = page === "message" && !!data && !offersMessage(data);
+  const adds = page === "add" && data?.links === true;
+  const heading =
+    page === LINK_PAGE && link
+      ? copy.message.titleFor(firstName(link.person))
+      : adds
+        ? copy.add.title
+        : undefined;
+  useEffect(() => {
+    onTitle?.(heading);
+    return () => onTitle?.(undefined);
+  }, [heading, onTitle]);
+  // Its address can be opened where nobody gets in that way, and the entry of
+  // a link stays in the history when the link is gone.
+  const astray =
+    page === LINK_PAGE
+      ? !link
+      : !!data &&
+        ((page === "message" && !offersMessage(data)) ||
+          (adds && !data.begin.password));
   useEffect(() => {
     if (astray) backFromChatApp();
   }, [astray]);
-  if (page === "add") return <AddPersonSection titled />;
   if (barred || astray) return null;
-  if (page && data?.begin.company)
+  if (page === LINK_PAGE && link) return <LinkMessage link={link} />;
+  if (page === "add" && data)
+    return data.links ? (
+      <AddPage
+        data={data}
+        acts={accounts}
+        onMade={showLink}
+        onDetails={(id) => {
+          setDetailsOf(id);
+          backFromChatApp();
+        }}
+      />
+    ) : (
+      <div>
+        <AddPersonSection titled />
+      </div>
+    );
+  if (page === "message" && data?.begin.company)
     return <MessagePage signIn={data.begin.company.name} />;
   return (
     <div className="space-y-4 text-sm">
@@ -81,6 +174,10 @@ function Page({ page, title, focusSection }: PageProps) {
           title={title}
           pageButtons={pageButtons}
           focusSection={focusSection}
+          detailsOf={detailsOf}
+          setDetailsOf={setDetailsOf}
+          lookedAt={lookedAt}
+          onLink={showLink}
         />
       )}
     </div>
@@ -178,7 +275,7 @@ function Top({
             className="h-auto max-w-full whitespace-normal"
             onClick={() => openChatApp("add", "people")}
           >
-            {t.settings.account.addPersonTitle}
+            {data.links ? copy.add.title : t.settings.account.addPersonTitle}
           </Button>
         )}
       </div>
@@ -205,18 +302,24 @@ function List({
   title,
   pageButtons,
   focusSection,
+  detailsOf: openId,
+  setDetailsOf: setOpenId,
+  lookedAt,
+  onLink,
 }: {
   data: Accounts;
   acts: ReturnType<typeof useAccounts>;
   pageButtons: PageButtons;
-} & Omit<PageProps, "page">) {
+  detailsOf: string | null;
+  setDetailsOf: (id: string | null) => void;
+  /** The row of whoever was looked at can be gone when the window closes. */
+  lookedAt: RefObject<string>;
+  onLink: (link: MadeLink) => void;
+} & Omit<PageProps, "page" | "onTitle">) {
   const { copy, locale } = usePeopleCopy();
   const fieldId = useId();
   const [sought, setSought] = useState("");
-  const [openId, setOpenId] = useState<string | null>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
-  // The row of whoever was looked at can be gone when the window closes.
-  const lookedAt = useRef<string>("");
   const said = useRef<HTMLParagraphElement>(null);
   const [opener] = useState(() => ({
     get current(): HTMLElement | null {
@@ -235,7 +338,38 @@ function List({
       .includes(words),
   );
   const person = people.find(({ id }) => id === openId);
-  if (openId && !person) setOpenId(null);
+  const isGone = openId !== null && !person;
+  useEffect(() => {
+    if (isGone) setOpenId(null);
+  }, [isGone, setOpenId]);
+
+  const [asked, setAsked] = useState<string | null>(null);
+  const [making, setMaking] = useState<string | null>(null);
+  const { problem } = acts;
+  // Pressed in a row, and the Gateway wants one's own password all the same.
+  const wants =
+    problem?.act === "link" && problem.kind === "own_password_required"
+      ? problem.id
+      : null;
+  if (wants && !openId && asked !== wants) setAsked(wants);
+  const askedOf = people.find(
+    ({ id, may }) => id === asked && may.includes("new_link"),
+  );
+  if (asked && !askedOf) setAsked(null);
+  async function newLink(row: Account) {
+    lookedAt.current = row.id;
+    acts.forget();
+    if (!needsNoQuestion(row)) return setAsked(row.id);
+    setMaking(row.id);
+    const link = await acts.newLink(row);
+    if (link) onLink(link);
+  }
+  const linkButtons = useRef(new Map<string, HTMLButtonElement>());
+  const [askedFrom] = useState(() => ({
+    get current(): HTMLElement | null {
+      return linkButtons.current.get(lookedAt.current) ?? opener.current;
+    },
+  }));
 
   const { told } = acts;
   useEffect(() => {
@@ -297,6 +431,15 @@ function List({
           <PersonRow
             key={row.id}
             person={row}
+            acts={acts}
+            making={acts.busy && making === row.id}
+            newLink={() => void newLink(row)}
+            linkRef={(element) => {
+              if (element) linkButtons.current.set(row.id, element);
+              else linkButtons.current.delete(row.id);
+              if (row.id === lookedAt.current)
+                pageButtons.current[LINK_PAGE] = element;
+            }}
             open={() => {
               lookedAt.current = row.id;
               acts.forget();
@@ -305,6 +448,12 @@ function List({
             buttonRef={(element) => {
               if (element) buttons.current.set(row.id, element);
               else buttons.current.delete(row.id);
+              // Its row offers no link while the list is older than that.
+              if (
+                row.id === lookedAt.current &&
+                !linkButtons.current.has(row.id)
+              )
+                pageButtons.current[LINK_PAGE] = element;
             }}
           />
         ))}
@@ -325,6 +474,16 @@ function List({
           fallback={opener}
         />
       )}
+      {askedOf && (
+        <NewLinkQuestion
+          key={askedOf.id}
+          person={askedOf}
+          acts={acts}
+          returnFocus={askedFrom}
+          onClose={() => setAsked(null)}
+          onMade={onLink}
+        />
+      )}
       {person && (
         <PersonDetails
           key={person.id}
@@ -337,6 +496,7 @@ function List({
             setOpenId(null);
           }}
           focusSection={focusSection}
+          onLink={onLink}
         />
       )}
     </>

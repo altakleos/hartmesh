@@ -58,7 +58,7 @@ from mcp import ClientSession
 from mcp.shared.exceptions import McpError
 from mcp.types import CONNECTION_CLOSED
 
-from deerflow.mcp_scope import mcp_scope_belongs_to_thread, mcp_scope_thread
+from deerflow.mcp_scope import mcp_scope_belongs_to_thread, mcp_scope_owner, mcp_scope_thread
 
 logger = logging.getLogger(__name__)
 
@@ -949,6 +949,18 @@ class MCPSessionPool:
             entries = [self._entries.pop(k) for k in keys]
             inflight_keys = [k for k in self._inflight if mcp_scope_belongs_to_thread(k[1], user_id=user_id, thread_id=thread_id)]
             inflight = [self._inflight.pop(k) for k in inflight_keys]
+        await self._close_owners(entries, inflight)
+
+    def owners(self) -> set[str]:
+        """The people whose sessions are kept here, or are being opened."""
+        with self._lock:
+            return {owner for key in (*self._entries, *self._inflight) if (owner := mcp_scope_owner(key[1])) is not None}
+
+    async def close_for_owners(self, user_ids: Collection[str]) -> None:
+        """Close every session of these people, in every conversation."""
+        with self._lock:
+            entries = [self._entries.pop(key) for key in list(self._entries) if mcp_scope_owner(key[1]) in user_ids]
+            inflight = [self._inflight.pop(key) for key in list(self._inflight) if mcp_scope_owner(key[1]) in user_ids]
         await self._close_owners(entries, inflight)
 
     async def close_session(

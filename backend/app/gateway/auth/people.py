@@ -8,7 +8,7 @@ from pydantic import AfterValidator
 
 from app.gateway.auth.mode import account_refusal, local_registration_open
 from app.gateway.deps import get_user_repo
-from deerflow.persistence.user.directory import folded_text
+from deerflow.persistence.user.directory import folded_text, shown_name
 from deerflow.spaces.contract import PrincipalRef
 from deerflow.utils.file_io import run_file_io
 
@@ -47,7 +47,7 @@ async def lookup_people(*, query: str | None, ids: list[str] | None, limit: int)
             identity = str(user.id)
             if identity in seen or user.released_at is not None or (ids is None and not live):
                 continue
-            person = {"id": identity, "email": user.email, "name": user.display_name, "active": live}
+            person = {"id": identity, "email": user.email, "name": shown_name(user.display_name, user.email), "active": live}
             seen.add(identity)
             if ids is not None or exact:
                 people.append(person)

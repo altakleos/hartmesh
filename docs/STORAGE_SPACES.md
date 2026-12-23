@@ -968,7 +968,9 @@ cleanup. Released accounts cannot be enabled or reclaim their email through stal
 credential writes. Enablement changes an entire provider identity: if any covered
 account was released, it refuses before changing disablement or held work.
 The existing `released` operator field still denotes email release; `released_at`
-distinguishes a seat release.
+distinguishes a seat release. When a person of the company's sign-in is let in
+again, `list` shows two accounts: the new one with their subject, and the old one,
+still released, with the subject `released:ACCOUNT_UUID` and no `released_from`.
 
 Each command changes the synths of the account in its own transaction, and decides
 by whether a synth is private or shared, never by who it is shared with now:

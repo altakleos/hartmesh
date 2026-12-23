@@ -636,9 +636,9 @@ async def test_delete_cannot_skip_unfinished_work_when_workspace_was_already_clo
     from app.gateway.agent_operator_contract import CommandRefused
 
     agent = await create(operator)
+    await operator.runs.put("live", thread_id="live", user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, lease_expires_at=(datetime.now(UTC) + timedelta(minutes=2)).isoformat())
     async with operator.fixture.sf() as session, session.begin():
         (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = datetime.now(UTC)
-    await operator.runs.put("live", thread_id="live", user_id=str(operator.fixture.owner.id), status="running", metadata={"agent_instance_id": agent.id}, lease_expires_at=(datetime.now(UTC) + timedelta(minutes=2)).isoformat())
     if end_running_work:
         document = await operator.run("delete", instance_id=agent.id, end_running_work=True, wait_seconds=0)
         assert document["returncode"] == 2 and document["verdict"] == "workspace_closed" and document["runs_unconfirmed"] == ["live"]

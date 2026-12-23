@@ -24,7 +24,7 @@ from sqlalchemy import case, delete, func, literal, or_, select, text, tuple_, u
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
 
-from app.gateway.auth import account_acts, account_holds, account_rules
+from app.gateway.auth import account_acts, account_holds, account_rules, account_work
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.base import UserNotFoundError, UserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
@@ -37,6 +37,8 @@ from deerflow.utils.file_io import await_drained
 
 #: How long a write made while somebody signs in waits for a lock.
 SIGN_IN_WAIT_MS = 1000
+#: The same for an administrator who presses a button: the page asks after ten seconds what became of it.
+ASKED_WAIT_MS = 8000
 
 logger = logging.getLogger(__name__)
 
@@ -190,7 +192,10 @@ class IdentityChange:
     owner_again: int = 0
     grants_again: int = 0
     sessions_ended: frozenset[str] = frozenset()
+    tokens_revoked: int = 0
     held: account_holds.Held = account_holds.Held()
+    #: What the caller that named itself as ``holder`` now has to work on.
+    work: tuple[account_work.Claim, ...] = ()
 
     def __bool__(self) -> bool:
         return self.changed
@@ -202,6 +207,11 @@ class SQLiteUserRepository(UserRepository):
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._sf = session_factory
         self.seats_allowed: Callable[[AsyncSession], Awaitable[int]] | None = None
+
+    @property
+    def sessions(self) -> async_sessionmaker[AsyncSession]:
+        """The database these accounts are in, for what is done to them in transactions of its own."""
+        return self._sf
 
     # ── Converters ────────────────────────────────────────────────────
 
@@ -306,7 +316,7 @@ class SQLiteUserRepository(UserRepository):
 
     # ── CRUD ──────────────────────────────────────────────────────────
 
-    async def create_user(self, user: User, *, added_by: account_acts.Actor | None = None, admit: Admission | None = None) -> User:
+    async def create_user(self, user: User, *, added_by: account_acts.Actor | None = None, admit: Admission | None = None, then: Admission | None = None) -> User:
         """Insert a new user. Raises ``ValueError`` on any uniqueness
         violation -- duplicate email, a duplicate (provider, oauth_id) pair
         for an OAuth-linked account, or a duplicate id -- with a message
@@ -319,16 +329,33 @@ class SQLiteUserRepository(UserRepository):
 
         ``added_by`` names who added the person; without it they came by themselves.
         ``admit`` asks under the installation's lock whether they still may.
+        ``then`` belongs to the account's making: without it there is no account.
         """
-        async with self._impatient_session() if user.last_sign_in_at is not None else self._sf() as session:
+        wait_ms = SIGN_IN_WAIT_MS if user.last_sign_in_at is not None else ASKED_WAIT_MS if then is not None else None
+        async with self._impatient_session(wait_ms) if wait_ms is not None else self._sf() as session:
             await self.serialize_accounts(session)
             if admit is not None:
                 await admit(session)
             await self._insert_user(session, user)
             if added_by is not None:
                 account_acts.record(session, account_acts.ADDED, actor=added_by, account_id=user.id, identity=account_acts.local_identity(user.id))
+            if then is not None:
+                await then(session)
             await session.commit()
         return user
+
+    async def rename(self, account_id: str, name: str | None, *, actor: account_acts.Actor, asked: account_acts.Asked, admit: Admission) -> None:
+        """Give an account a name that is clean already, or none. The act says that it was done, never the name."""
+        async with self.acting_session(asked) as session:
+            await self.serialize_accounts(session)
+            await admit(session)
+            row = await session.get(UserRow, account_id, with_for_update=True, populate_existing=True)
+            if row is None or row.released_at is not None:
+                raise UserNotFoundError(account_id)
+            changed = row.display_name != name
+            row.display_name, row.display_name_search = name, normalize_display_name(name) if name is not None else None
+            account_acts.record(session, account_acts.RENAMED, actor=actor, account_id=account_id, identity=account_acts.local_identity(account_id), act_id=asked.act_id, changed=changed)
+            await session.commit()
 
     async def _insert_user(self, session: AsyncSession, user: User, *, first_admin: bool = False) -> User:
         """Pre-check the email and flush *user*; the caller owns the transaction.
@@ -467,6 +494,15 @@ class SQLiteUserRepository(UserRepository):
         """Read current account access and hold the account through the caller's write."""
         return await self._load(session, await session.get(UserRow, user_id, populate_existing=True, with_for_update=True))
 
+    async def hold_account(self, session: AsyncSession, user_id: str) -> User | None:
+        """Keep one account as it is until the caller's transaction ends, for a write that depends on it.
+
+        Where only one can write at a time, that right is taken before the account is read.
+        """
+        if session.get_bind().dialect.name == "sqlite":
+            await self.serialize_accounts(session)
+        return await self.get_user_for_update(session, user_id)
+
     async def get_user_by_id(self, user_id: str, *, session: AsyncSession | None = None) -> User | None:
         if session is not None:
             if not session.in_transaction() or not session.is_active:
@@ -589,11 +625,21 @@ class SQLiteUserRepository(UserRepository):
             values["email_released_from"] = case((changed, None), else_=UserRow.email_released_from)
         if needs_setup is not None:
             values["needs_setup"] = needs_setup
+        from app.gateway.auth import password_links
+
         async with self._sf() as session:
             await self.serialize_accounts(session)
             try:
                 row = (await session.execute(stmt.values(**values).returning(UserRow))).scalar_one_or_none()
                 result = await self._load(session, row)
+                if row is not None:
+                    # An open link means that there is no password. Only an operator's reset can meet one.
+                    await password_links.end(session, user_id, actor=account_acts.OPERATOR)
+                    # Only a reset asks for a set-up, and only ``/setup`` finishes one.
+                    if needs_setup:
+                        await password_links.note_reset(session, user_id, session_version=row.token_version)
+                    elif needs_setup is False:
+                        await password_links.note_set_up(session, user_id)
                 await session.commit()
             except IntegrityError as exc:
                 await session.rollback()
@@ -719,11 +765,23 @@ class SQLiteUserRepository(UserRepository):
             await session.commit()
             return bool(result.rowcount)
 
-    async def record_sign_in(self, user_id: str, *, system_role: str, oauth_issuer: str | None, last_sign_in_at: datetime, email: str | None = None, display_name: str | None = None) -> bool:
+    async def record_sign_in(
+        self,
+        user_id: str,
+        *,
+        system_role: str,
+        oauth_issuer: str | None,
+        last_sign_in_at: datetime,
+        email: str | None = None,
+        display_name: str | None = None,
+        role_of_email: bool = False,
+        only_with_email: bool = False,
+    ) -> bool:
         """What a provider sign-in writes to an existing account, and nothing else.
 
         Returns whether the address followed: ``False`` when none was offered,
         and when one was but another account holds it by the time of the write.
+        ``only_with_email`` then writes nothing at all.
 
         A targeted update rather than ``update_user``: the sign-in must not
         carry a ``token_version`` it read a moment ago back over an
@@ -746,6 +804,10 @@ class SQLiteUserRepository(UserRepository):
         sign-in that read the claim before the deployer's limit committed
         stores the limit if the limit is there when the write runs.
 
+        ``role_of_email`` says that ``system_role`` belongs to ``email``: it is
+        stored together with that address or not at all, and the account keeps
+        the role it has.
+
         A sign-in that says less never takes the last administrator's role:
         they keep it until a sign-in after somebody else has it too.
         """
@@ -756,24 +818,25 @@ class SQLiteUserRepository(UserRepository):
             "display_name_search": normalize_display_name(display_name) if display_name is not None else None,
         }
 
-        async def hold(session: AsyncSession) -> None:
+        async def hold(session: AsyncSession, *, follows: bool) -> None:
             await self.serialize_accounts(session)
             subject, stored_role = (await session.execute(select(UserRow.oauth_id, UserRow.system_role).where(UserRow.id == user_id))).one_or_none() or (None, None)
+            role = system_role if follows or not role_of_email else stored_role or system_role
             if oauth_issuer and subject:
                 await self._hold_identity(session, oauth_issuer, subject)
             # Also when this sign-in takes the role away: they were one until now.
-            if "admin" in (system_role, stored_role):
+            if "admin" in (role, stored_role):
                 await account_acts.note_administrator(session)
             current = await session.get(UserRow, user_id, populate_existing=True, with_for_update=True)
             if current is not None and current.released_at is not None:
                 raise ReleasedAccount(user_id)
-            stays = stored_role == "admin" != system_role and await account_rules.leaves_nobody(session, {user_id})
+            stays = stored_role == "admin" != role and await account_rules.leaves_nobody(session, {user_id})
             if stays:
-                logger.warning("The sign-in of account %s says %s; it keeps the administrator role, because it is the last administrator here", user_id, system_role)
-            stamp["system_role"] = self._role_within_limit("admin" if stays else system_role, oauth_issuer)
+                logger.warning("The sign-in of account %s says %s; it keeps the administrator role, because it is the last administrator here", user_id, role)
+            stamp["system_role"] = self._role_within_limit("admin" if stays else role, oauth_issuer)
 
         async with self._impatient_session() as session:
-            await hold(session)
+            await hold(session, follows=email is not None)
             if email is not None:
                 try:
                     await session.execute(update(UserRow).where(UserRow.id == user_id).values(**stamp, email=_normalize_email(email), email_released_from=None))
@@ -787,7 +850,9 @@ class SQLiteUserRepository(UserRepository):
                     # optional, and the address not following is the same
                     # outcome the caller already has a path for.
                     await session.rollback()
-                    await hold(session)
+                    if only_with_email:
+                        return False
+                    await hold(session, follows=False)
             await session.execute(update(UserRow).where(UserRow.id == user_id).values(**stamp))
             await session.commit()
             return False
@@ -809,9 +874,13 @@ class SQLiteUserRepository(UserRepository):
             return await account_rules.leaves_nobody(session, {user_id})
 
     async def record_local_sign_in(self, user_id: str, *, token_version: int) -> bool:
-        """:meth:`stamp_sign_in` in a transaction of its own."""
+        """:meth:`stamp_sign_in` in a transaction of its own, with what the person is to be told of now."""
+        from app.gateway.auth import password_links
+
         async with self._impatient_session() as session:
             recorded = await self.stamp_sign_in(session, user_id, token_version=token_version)
+            if recorded:
+                await password_links.notice_at_sign_in(session, user_id)
             await session.commit()
             return recorded
 
@@ -863,7 +932,7 @@ class SQLiteUserRepository(UserRepository):
         async with self._sf() as session:
             await self.serialize_accounts(session)
             row = await session.get(UserRow, user_id)
-            if row is None or row.email_released_from is not None:
+            if row is None or row.released_at is not None or row.email_released_from is not None:
                 return None
             held = row.email
             result = await session.execute(
@@ -908,21 +977,33 @@ class SQLiteUserRepository(UserRepository):
         async with self._sf() as session:
             return await session.scalar(stmt) is not None
 
-    async def disable_identity(self, issuer: str, subject: str, *, actor: account_acts.Actor, admit: Admission | None = None, allow_no_administrator: bool = False) -> IdentityChange:
-        """Refuse the identity, end its sessions, hold what runs for it and remove its shared synth ownership atomically.
+    def acting_session(self, asked: account_acts.Asked | None):
+        """For an act; with less patience for a lock when somebody waits at a page."""
+        return self._impatient_session(ASKED_WAIT_MS) if asked is not None else self._sf()
+
+    async def disable_identity(
+        self, issuer: str, subject: str, *, actor: account_acts.Actor, admit: Admission | None = None, allow_no_administrator: bool = False, holder: str | None = None, asked: account_acts.Asked | None = None
+    ) -> IdentityChange:
+        """Refuse the identity, end its sessions and tokens, hold what runs for it and remove its shared synth ownership atomically.
 
         What has to come back is recorded here, so that nothing is lost however
         the caller ends. A repeated refusal still ends every covered account's
-        sessions, holds what it finds, and is no further act.
+        sessions, holds what it finds, and is no further act. What is running
+        is ended by the server after this (``account_work``), with a new limit
+        when the refusal is repeated; a caller that gives ``holder`` does it itself.
         ``admit`` asks under the installation's lock whether the actor still
         may. The last administrator is refused unless ``allow_no_administrator``,
-        and nobody turns off the account they act with.
+        and nobody turns off the account they act with. Somebody who ``asked``
+        on a page waits less for a lock, is remembered also when nothing
+        changed, and repeats a refusal only where that can help.
         """
         # Read here only: the offline account commands import this module and need no synth until now.
+        from app.gateway.auth import password_links
         from deerflow.agent_instances import ownership
+        from deerflow.persistence.personal_access_tokens.sql import revoke_all
 
         key = issuer_key(issuer)
-        async with self._sf() as session:
+        async with self.acting_session(asked) as session:
             await self.serialize_accounts(session)
             if admit is not None:
                 await admit(session)
@@ -938,20 +1019,32 @@ class SQLiteUserRepository(UserRepository):
                 raise account_rules.OwnAccount()
             if not allow_no_administrator:
                 await account_rules.refuse_last(session, ids)
-            for row in covered:
-                row.token_version += 1
             now = datetime.now(UTC)
             recorded = await session.get(DisabledIdentityRow, (key, subject)) is None
+            if asked is not None and not recorded:
+                account_acts.record(session, account_acts.TURNED_OFF, actor=actor, account_id=asked.account_id, identity=(key, subject), at=now, act_id=asked.act_id, changed=False)
+                work = (await account_work.standing(session, [asked.account_id])).get(asked.account_id)
+                if work is None or not work["can_retry"]:
+                    await session.commit()
+                    return IdentityChange(False)
+            for row in covered:
+                row.token_version += 1
             if recorded:
                 session.add(DisabledIdentityRow(issuer=key, subject=subject, disabled_at=now))
                 for account_id in ids or [None]:
-                    account_acts.record(session, account_acts.TURNED_OFF, actor=actor, account_id=account_id, identity=(key, subject), at=now)
+                    account_acts.record(session, account_acts.TURNED_OFF, actor=actor, account_id=account_id, identity=(key, subject), at=now, act_id=asked.id_for(account_id) if asked is not None else None)
                 await session.flush()
             # A first sign-in that would add an account takes the identity's lock too.
             lost = await ownership.accounts_turned_off(session, ids, now=now, identity=(key, subject))
             held = await account_holds.hold(session, key, subject, ids, now=now, connect_codes=codes)
+            tokens_revoked = 0
+            for account_id in ids:
+                tokens_revoked += await revoke_all(session, account_id, now=now)
+                # For good: somebody who is on again gets a new one.
+                await password_links.end(session, account_id, actor=actor, now=now)
+            work = await account_work.begin(session, ids, account_work.STOPPING, holder=holder)
             await session.commit()
-            return IdentityChange(recorded, ownerless=lost.ownerless, operations_abandoned=lost.operations_abandoned, sessions_ended=frozenset(ids), held=held)
+            return IdentityChange(recorded, ownerless=lost.ownerless, operations_abandoned=lost.operations_abandoned, sessions_ended=frozenset(ids), tokens_revoked=tokens_revoked, held=held, work=work)
 
     async def hold_again(self, issuer: str, subject: str) -> account_holds.Held | None:
         """Hold what a request let in before the refusal still made; None, and nothing held, once the identity is on again."""
@@ -980,17 +1073,21 @@ class SQLiteUserRepository(UserRepository):
             yield session
             await session.commit()
 
-    async def enable_identity(self, issuer: str, subject: str, *, actor: account_acts.Actor, account_id=None, discard_holds=False, restore_held=False, admit: Admission | None = None) -> IdentityChange:
+    async def enable_identity(
+        self, issuer: str, subject: str, *, actor: account_acts.Actor, account_id=None, discard_holds=False, restore_held=False, admit: Admission | None = None, holder: str | None = None, asked: account_acts.Asked | None = None
+    ) -> IdentityChange:
         """Withdraw the refusal, and in the same transaction give the accounts that are on again the synths still waiting for them.
 
         With ``restore_held`` the connections they had switched on for synths
-        return here too, as far as they still may; the caller turns the rest of
-        the record on afterwards, under ``while_on``. ``discard_holds`` forgets
-        all of it. False when there was no refusal.
+        return here too, as far as they still may; the server turns the rest of
+        the record on afterwards (``account_work``), or the caller that gives
+        ``holder``. ``discard_holds`` forgets all of it. Nothing of theirs is
+        ended any more. False when there was no refusal. ``asked`` as in
+        ``disable_identity``.
         """
         from deerflow.agent_instances import ownership
 
-        async with self._sf() as session:
+        async with self.acting_session(asked) as session:
             key = issuer_key(issuer)
             await self.serialize_accounts(session)
             if admit is not None:
@@ -1017,8 +1114,10 @@ class SQLiteUserRepository(UserRepository):
             if existing is not None:
                 await session.delete(existing)
                 for covered_id in [row.id for row in covered] or [None]:
-                    account_acts.record(session, account_acts.TURNED_ON, actor=actor, account_id=covered_id, identity=(key, subject))
+                    account_acts.record(session, account_acts.TURNED_ON, actor=actor, account_id=covered_id, identity=(key, subject), act_id=asked.id_for(covered_id) if asked is not None else None)
                 await session.flush()
+            elif asked is not None:
+                account_acts.record(session, account_acts.TURNED_ON, actor=actor, account_id=asked.account_id, identity=(key, subject), act_id=asked.act_id, changed=False)
             # Read under the keys: an account linked before its issuer was recorded
             # may still be off through another identity.
             on = [row.id for row in covered if await disabled_at(session, row) is None]
@@ -1029,8 +1128,11 @@ class SQLiteUserRepository(UserRepository):
             grants = await account_holds.return_grants(session, on) if waited_for else {}
             for account in on:
                 await account_holds.came_back(session, account, {account_holds.SYNTHS: synths.get(account, 0), account_holds.CONNECTIONS: grants.get(account, 0)})
+            waiting = set(await session.scalars(select(IdentityHoldRow.user_id).where(IdentityHoldRow.issuer == key, IdentityHoldRow.subject == subject, IdentityHoldRow.user_id.in_(on)))) if restore_held else set()
+            await account_work.nothing_left(session, [account for account in on if account not in waiting])
+            work = await account_work.begin(session, sorted(waiting), account_work.RESTORING, holder=holder)
             await session.commit()
-            return IdentityChange(existing is not None, owner_again=sum(synths.values()), grants_again=sum(grants.values()))
+            return IdentityChange(existing is not None, owner_again=sum(synths.values()), grants_again=sum(grants.values()), work=work)
 
     async def list_refused_user_ids(self) -> set[str]:
         """Every account a recorded refusal covers, in one read.

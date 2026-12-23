@@ -46,6 +46,7 @@ from app.gateway.internal_auth import (
     get_trusted_internal_owner_user_id,
 )
 from app.gateway.knowledge_scope_admission import admit_message_knowledge_scope
+from app.gateway.open_streams import OpenStream
 from app.gateway.refusals import SynthUnavailable
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.run_origin import INTERFACE_REQUEST, REPLY_DESTINATION, resolve_request_origin, stamp_reply_destination
@@ -4377,9 +4378,11 @@ async def sse_consumer(
     disconnect_observed = False
     expired_heartbeat_seen = False
     stream_entry_seen = False
+    reader = OpenStream(getattr(getattr(getattr(request, "state", None), "user", None), "id", ""))
     try:
         async for entry in bridge.subscribe(record.run_id, last_event_id=last_event_id):
-            if await request.is_disconnected():
+            # Turned off meanwhile: seen at the next entry, a heartbeat at the latest.
+            if reader.ended or await request.is_disconnected():
                 disconnect_observed = True
                 break
 
@@ -4436,6 +4439,7 @@ async def sse_consumer(
         disconnect_observed = True
         raise
     finally:
+        reader.over()
         # store_only records are cross-worker observation handles. An explicit
         # cancel-then-stream action has already persisted its request before
         # subscribing; a plain join disconnect must not invent a new

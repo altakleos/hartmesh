@@ -13,6 +13,7 @@ from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.user.access import AccountActRow, DisabledIdentityRow, IdentityHoldRow, InstallationFactRow, RoleLimitRow
 from deerflow.persistence.user.model import UserPreferenceRow, UserRow
+from deerflow.persistence.user.password_link import PasswordLinkRow
 
 
 @pytest_asyncio.fixture(params=["sqlite", "postgres"])
@@ -21,7 +22,7 @@ async def seated_accounts(tmp_path, request):
         async with sf.kw["bind"].begin() as connection:
             await connection.run_sync(UserRow.__table__.create)
             await connection.run_sync(UserPreferenceRow.__table__.create)
-            for row in (AccountActRow, InstallationFactRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow):
+            for row in (PasswordLinkRow, AccountActRow, InstallationFactRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow):
                 await connection.run_sync(row.__table__.create)
             await create_synth_tables(connection)
         yield SQLiteUserRepository(sf), sf, files, catalog

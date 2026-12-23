@@ -25,7 +25,7 @@ import json
 import logging
 import shutil
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from types import SimpleNamespace
@@ -45,6 +45,7 @@ from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.subagent_batches.model import SubagentBatchItemRow, SubagentBatchRow
 from deerflow.persistence.subagent_batches.sql import BATCH_ACTIVE_STATUSES
+from deerflow.persistence.subagent_batches.stops import stop_unconfirmed
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.runtime import ConflictError, ThreadOperationKind
 from deerflow.runtime.checkpointer.seed import delete_thread_checkpoints
@@ -60,10 +61,6 @@ _LATE_LINES, _ROW, _WAS_IN_IT = "scheduled_task_events", "threads_meta", "agent_
 
 # Nothing in the product hands a conversation on while it is reserved. If it ever happens, what is left stays, and that is told.
 _TAKEN = {"the decision": RuntimeError("The conversation is no longer only this person's")}
-
-
-# The most a job's ``lease_seconds`` may be, and a minute for a worker that can no longer renew it.
-_LONGEST_LEASE = timedelta(seconds=3600 + 60)
 
 
 class Outcome(StrEnum):
@@ -239,14 +236,8 @@ async def _works(session, thread_id) -> bool:
 
 
 def _may_still_write(now: datetime) -> sa.ColumnElement[bool]:
-    """Parts of a large job somebody may still work on.
-
-    Cancelling clears the lease at once and does not say when the worker has ended, so
-    such a part counts until the longest lease there can be has passed.
-    """
-    item = SubagentBatchItemRow
-    cancelled = sa.and_(item.status == "cancelled", item.started_at.is_not(None), item.cancel_requested_at > now - _LONGEST_LEASE)
-    return sa.or_(item.status.in_(("leased", "running")), cancelled)
+    """Parts of a large job somebody may still work on, also after they were cancelled."""
+    return sa.or_(SubagentBatchItemRow.status.in_(("leased", "running")), stop_unconfirmed(now))
 
 
 async def _left(app, sf, thread_id: str, reservation: str) -> dict[str, Exception]:

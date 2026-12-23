@@ -31,6 +31,7 @@ from deerflow.mcp.service_questions import ANSWER_TEXT
 from deerflow.persistence.engine import get_session_factory
 from deerflow.persistence.service_questions import ServiceQuestionClaim, ServiceQuestionRepository
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.persistence.user.directory import shown_name
 from deerflow.persistence.user.model import UserRow
 from deerflow.utils.thread_id import ThreadId
 
@@ -152,7 +153,7 @@ async def read_service_question(thread_id: ThreadId, request_id: str, request: R
             return {"state": "ended"}
         async with get_session_factory()() as session:
             person = await session.get(UserRow, row["requester_id"])
-        name = (person.display_name or person.email) if person is not None else None
+        name = (shown_name(person.display_name, person.email) or person.email) if person is not None else None
         return {"state": "waiting", "vendor": row["vendor"], "waiting_for": name}
     administrator = await is_admin_user(request)
     view: dict[str, Any] = {"request_id": row["id"], "state": row["state"], "vendor": row["vendor"], "service_id": row["service_id"], "scope": row["scope"], "round": row["round"], "administrator": administrator, "outcome": _outcome(row)}

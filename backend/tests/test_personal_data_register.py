@@ -370,6 +370,10 @@ ROWS = (
     ("held_connection_grants", {"instance_id": "s-team", "connection_id": "c-ben", "account_id": "ben"}, False),
     ("account_returned_work", {"act_id": "1", "account_id": "ann"}, True),
     ("account_returned_work", {"act_id": "2", "account_id": "ben"}, False),
+    ("account_work", {"account_id": "ann"}, True),
+    ("account_work", {"account_id": "ben"}, False),
+    ("password_links", {"id": "1", "account_id": "ann", "made_by_id": "ben"}, True),
+    ("password_links", {"id": "2", "account_id": "ben", "made_by_id": "ann"}, False),
 )
 
 
@@ -464,10 +468,21 @@ def test_a_deletion_leaves_nothing_of_the_person_and_everything_of_the_others(da
     assert added[0] == "agent_definition_revisions" and WORDS not in str(after[added])
 
 
-@pytest.mark.parametrize("names", [("synth_connection_grants", "held_connection_grants"), ("scheduled_tasks", "telegram_bot_links", "channel_connections", "identity_holds")])
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("synth_connection_grants", "held_connection_grants", "service_connections", "identity_holds"),
+        ("service_connections", "scheduled_tasks", "telegram_bot_links", "channel_connections", "identity_holds"),
+        ("service_connections", "scheduled_tasks", "channel_connections", "account_returned_work"),
+        ("service_connections", "scheduled_tasks", "channel_connections", "identity_holds", "personal_access_tokens", "password_links"),
+        ("account_returned_work", "password_links"),
+    ],
+)
 def test_what_an_account_that_is_off_waits_for_goes_in_the_order_everybody_keeps(names):
     """``persistence/user/AGENTS.md`` gives it. In another one a deletion and whoever keeps it could wait for each other."""
-    assert [table.name for table in order() if table.name in names] == list(names)
+    going = [table.name for table in order()]
+    assert [name for name in going if name in names] == list(names)
+    assert going[-1] == "account_work"
 
 
 def test_what_others_joined_in_the_meantime_stays(database):

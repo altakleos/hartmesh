@@ -615,6 +615,18 @@ class LocalSandboxProvider(SandboxProvider):
         # to allow sandbox reuse across multiple turns in a thread.
         pass
 
+    def stop_for_user(self, user_id: str) -> int:
+        """End the person's commands still running here; there is no container that could outlive them.
+
+        A program that an earlier command left in the background of the host is
+        not found: only an installation that allows bash on its host can have one.
+        """
+        with self._lock:
+            theirs = [sandbox for (owner, _thread), sandbox in self._thread_sandboxes.items() if owner == user_id]
+        for sandbox in theirs:
+            sandbox.abort_running_commands()
+        return 0
+
     def reset(self) -> None:
         """Drop all cached LocalSandbox instances.
 

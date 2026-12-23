@@ -21,6 +21,7 @@ from deerflow.persistence.subagent_batches.model import SubagentBatchDependencyR
 from deerflow.persistence.subagent_batches.public import bound_followup_projection
 from deerflow.persistence.subagent_batches.scope import known_scope_candidate, ordinary_batch, startup_lock_budget
 from deerflow.persistence.subagent_batches.stops import ended_before_cancel, grace_after, later, stop_unconfirmed, superseded_due
+from deerflow.persistence.user.access import AccountIsOff, account_stays_on, hold_account
 from deerflow.runtime.runs.schemas import GOAL_RUN_HARD_STOP_REASONS, MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.subagents.acceptance_checks import AcceptanceVerdict, parse_file_criterion, validate_acceptance_verdict
 from deerflow.subagents.batch_dependencies import batch_dependencies
@@ -463,6 +464,10 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                     previous = await reserve_submission(session, batch)
                     if previous is not None:
                         return await self._submission_receipt(session, previous, thread_id=thread_id, digest=digest)
+                    # Held already, after the conversation.
+                    on = await account_stays_on(session, user_id)
+                else:
+                    on = await hold_account(session, user_id)
                 session.add(batch)
                 # The models intentionally do not declare an ORM relationship;
                 # flush the parent explicitly so SQLite's immediate FK check
@@ -474,6 +479,8 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                 for table, values in ((SubagentBatchItemRow.__table__, rows), (SubagentBatchDependencyRow.__table__, edges)):
                     for start in range(0, len(values), _ITEM_INSERT_CHUNK):
                         await session.execute(table.insert(), values[start : start + _ITEM_INSERT_CHUNK])
+                if not on:
+                    raise AccountIsOff("This account is off")
                 await session.commit()
             except IntegrityError:
                 await session.rollback()
@@ -1341,7 +1348,8 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
     async def _set_control(self, batch_id: str, *, user_id: str, action: str, reason: str = "Cancelled by user", teardown: bool = False, only_open: bool = False) -> dict[str, Any] | None:
         now = datetime.now(UTC)
         async with self._sf() as session:
-            if (only_open or action in ("pause", "resume")) and session.get_bind().dialect.name == "sqlite":
+            on = action != "resume" or await hold_account(session, user_id)
+            if (only_open or action == "pause") and session.get_bind().dialect.name == "sqlite":
                 await session.execute(text("BEGIN IMMEDIATE"))
             batch = await session.get(SubagentBatchRow, batch_id, with_for_update=True)
             if batch is None or batch.user_id != user_id:
@@ -1363,6 +1371,8 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             if action == "pause" and batch.status in ("queued", "running"):
                 batch.status = "paused"
             elif action == "resume" and batch.status == "paused":
+                if not on:
+                    raise AccountIsOff("This account is off")
                 batch.execution_spec = _without_provider_outage(batch.execution_spec)
                 await self._refresh_batch_status(session, batch, now=now, resuming=True)
             elif action == "cancel":
@@ -1375,6 +1385,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
     async def retry_item(self, batch_id: str, item_id: str, *, user_id: str, retry_token: str | None = None, confirm_interruption: bool = False) -> dict[str, Any] | None:
         now = datetime.now(UTC)
         async with self._sf() as session:
+            on = await hold_account(session, user_id)
             batch = await session.get(SubagentBatchRow, batch_id, with_for_update=True)
             if batch is None or batch.user_id != user_id:
                 return None
@@ -1445,5 +1456,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                 batch.status = "queued"
                 batch.completed_at = None
                 batch.updated_at = now
+            if not on:
+                raise AccountIsOff("This account is off")
             await session.commit()
             return self._item_dict(item)

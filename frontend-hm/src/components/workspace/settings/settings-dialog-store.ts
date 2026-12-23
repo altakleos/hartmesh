@@ -9,6 +9,11 @@ export type SettingsLocation = SettingsSectionId | "list";
 const CONNECTIONS_PAGES = ["services", "company", "address"] as const;
 export type ConnectionsPage = (typeof CONNECTIONS_PAGES)[number];
 const PEOPLE_PAGES = ["add", "message"] as const;
+/**
+ * Shows a link that nobody can see again. No address leads to it: only its
+ * entry in the history says so, without the link.
+ */
+export const LINK_PAGE = "link";
 /** What each section calls the page inside it in the address. */
 const PAGE_NAMES: Partial<Record<SettingsLocation, string>> = {
   channels: "chat_app",
@@ -30,6 +35,8 @@ type SettingsHistory = {
   /** The windows that were under this page when it was opened. */
   appLayers?: number;
   layers?: string[];
+  /** It is the entry of `LINK_PAGE`. */
+  link?: boolean;
 };
 
 /** Pages with this prefix are drawn from history, so their entries stay open. */
@@ -93,7 +100,8 @@ function write(
   // Each section with pages inside it names the open one in the address.
   const page = location && PAGE_NAMES[location];
   for (const name of Object.values(PAGE_NAMES))
-    if (app && name === page) url.searchParams.set(name, app);
+    if (app && app !== LINK_PAGE && name === page)
+      url.searchParams.set(name, app);
     else url.searchParams.delete(name);
   if (location) {
     url.searchParams.set("settings", location);
@@ -104,7 +112,11 @@ function write(
   }
   // Let the App Router wrap native history and update its search-param hooks.
   // Its private history state is copied by the App Router itself.
-  window.history[method](marker ? { [KEY]: marker } : null, "", url);
+  window.history[method](
+    marker ? { [KEY]: { ...marker, link: app === LINK_PAGE } } : null,
+    "",
+    url,
+  );
   syncSettingsLocation();
 }
 
@@ -158,7 +170,8 @@ export function syncSettingsLocation() {
       : raw === "connections"
         ? CONNECTIONS_PAGES.find((id) => id === search.get("connections_page"))
         : raw === "people"
-          ? PEOPLE_PAGES.find((id) => id === search.get("people_page"))
+          ? (PEOPLE_PAGES.find((id) => id === search.get("people_page")) ??
+            (settingsHistory()?.link ? LINK_PAGE : undefined))
           : undefined;
   if (
     snapshot.open === open &&
@@ -278,6 +291,16 @@ export function openChatApp(
 /** Another page in the place of this one, so that Back does not return here. */
 export function replaceChatApp(app: string) {
   write("replaceState", "channels", settingsHistory(), app);
+}
+/** In the place of an open page of People, or else above the list. */
+export function openLinkPage() {
+  if (!snapshot.app) return openChatApp(LINK_PAGE, "people");
+  write(
+    "replaceState",
+    "people",
+    settingsHistory() ?? { depth: 0, fromLink: true },
+    LINK_PAGE,
+  );
 }
 /** One step back from the page of an app, or of a list of connections. */
 export function backFromChatApp() {

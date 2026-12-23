@@ -338,6 +338,7 @@ async def _contender_engines(count: int):
                 lambda sync: Base.metadata.create_all(
                     sync,
                     tables=[
+                        Base.metadata.tables["users"],
                         ScheduledTaskRow.__table__,
                         ScheduledTaskRunRow.__table__,
                         RunRow.__table__,

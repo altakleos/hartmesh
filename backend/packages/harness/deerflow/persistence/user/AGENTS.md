@@ -63,24 +63,29 @@ ending sessions do not. Order: Space allocation, installation, first
 administrator, Space roles, identity, `disabled_identities` and `role_limits`,
 connect codes, person keys, Spaces by id, conversations (`threads_meta`),
 `users` by id, synths by id, a person's own connections and their grants,
-`scheduled_tasks` by id, `channel_connections` by id, hold records. Schedules
+`scheduled_tasks` by id, `channel_connections` by id, hold records, access
+tokens, `password_links`. Schedules
 come before the connections because a schedule's notice holds its schedule and
-then takes a bot's link, and whoever holds a link takes its connection. For the
+then takes a bot's link, and whoever holds a link takes its connection. That holds
+only as long as a conversation with a synth has no schedule of its own. For the
 same reason connecting a bot takes the owner's `users` row before the link, and
 the refusal never waits for a link or for a bot's connect code. This is the one order for everybody, also where no account changes; a
 path may leave steps out, never go back. Whoever looks at a second Space after a
 synth, as an import does at its source, names it in `read_later`, so it is locked
 with the Home. The row of an ordinary chat a file is
 imported from may come last: who holds one waits for no synth. Never take the
-installation's lock while holding one of the later ones, and never take a row of
-large jobs, runs or Telegram links while holding a `users` row, except the source
-run of a large job. Delete files outside it.
+installation's lock while holding one of the later ones. Whoever changes an account
+takes no row of large jobs, runs or Telegram links with it. Whoever stores work takes the
+account first, shared, and only after a conversation: before the run clock,
+occurrences, runs and jobs. The other way round everything stands still: the
+recovery of schedules holds a schedule in one transaction and waits for the clock
+in another, and PostgreSQL sees no circle there. Delete files outside the lock.
 `tests/test_account_lock.py` records the order, `tests/test_account_lock_forced.py`
-forces who meets whom.
+forces who meets whom, `tests/test_account_before_work_forced.py` for stored work.
 
 `app/gateway/auth/account_rules.py` decides under that lock. An able
-administrator has the role after the limit, is on, not released, past set-up and
-has a way to sign in that is configured here. While none is, those who only have
+administrator has the role after the limit, is on, not released, past set-up, has
+a password unless the account is a company one (`able`) and has a way to sign in that is configured here. While none is, those who only have
 to finish their set-up count instead. Turning off, limiting and releasing
 refuse to take the last one; a sign-in whose claim would, stores the rest and
 leaves the role. A route that acts for an administrator passes
@@ -97,6 +102,65 @@ connections in its own transaction; each schedule and chat app returns under
 deletes one removes the held grant too, after the live one.
 `account_returned_work` counts what really came back, by the act that turned the
 account on; nothing tells the person yet, `told_at` is for that.
+Whether a held schedule runs is the person's to say: a write that changes its
+status while the account is on calls `_decided_by_the_person`, any other edit does
+not, and a restore whose record is gone is rolled back. A chat app needs none:
+only a refusal leaves it `held`.
+
+Nothing begins for an account that is off, also not for a request that was let in
+before. Whoever stores something that runs calls `hold_account` (`access.py`) as the
+first thing in that transaction and raises `AccountIsOff` when it would store; a path
+that holds the conversation or the SQLite write lock already calls `account_stays_on`.
+If the owner is not known yet, read it unlocked, as an occurrence does. A task that
+already runs on another server is stored with its cancel request instead. A new kind of work needs this and a case in both
+`tests/test_account_off_starts_nothing.py` and `tests/test_account_before_work_forced.py`.
+
+What still has to end or come back is one `account_work` row, written last in the
+transaction that turns the account off, on, or deletes it. `app/gateway/auth/account_work.py`
+does the work, in the commands and in every Gateway's loop, and is the only writer.
+A step lists first, then asks `still_mine`, then ends by id: never end by owner,
+or turning on in between loses what the person just started. No step takes an
+account's row together with a run, a job or a bot's link. A new kind of work gets a step
+there, its counts in `detail`, and `until` only where its end is certain, and a
+line in `_everything_left`: the row goes only when that one statement finds nothing.
+A provider that can't tell whether a sandbox has ended leaves the row unconfirmed. What
+only one process holds (streams, exports, tool sessions, browsers) ends in
+`app/gateway/account_ends.py`, by asking whose account is off, each in a task of
+its own: one that hangs may hold up neither the loop nor another account. A
+browser or a tool session that never closes is only asked again and logged; the final
+statement can't see it, so the row may go while one is still open in its process.
+`account_acts.changed` is false for a request that changed nothing; `last` skips it.
+
+Whoever had a company account that was deleted is refused at the sign-in until
+`app/gateway/account_data/let_in.py` makes them another. The deleted row then has
+`given_up_subject` and a refusal for it; whoever lists the deleted leaves it out.
+Where a row without an issuer could be one of several people, nothing is done. The
+new account is checked at its first sign-in like a new person, and stays as it was
+when that is refused, also when somebody else takes the address at that moment.
+
+The page "People" calls the same functions with `asked` (`account_acts.Asked`): the
+press is kept under its id, also when it changed nothing, and is answered again
+instead of done again. Its list (`app/gateway/auth/people_list.py`) is one read
+transaction with a fixed number of queries; a rule over many accounts reads
+`account_rules.Refusals` once, never one account at a time.
+
+`password_links` holds the links with which people choose a password; only
+`app/gateway/auth/password_links.py` writes it. An open link means its account has
+no password hash and no pending set-up. Only the key's hash is stored, and emptied
+when the link is used or ended. One conditional write on `users`, under the lock,
+decides whether a key still opens; put anything new that ends a link in
+`_can_be_used`, which also decides whether an ended session is told `new_link`.
+`notice_due` is news for the person: a password sign-in sets it for used links nobody
+was told of, but not the first one; using a link sets it on every other recent one.
+Never log a key, and never hash a password while the lock is held. Turning an
+account off and any password set without the link end it for good. `reset_admin` adds
+a row `reset` without a key; `/setup` uses it up, and turning the account off leaves
+it, as it leaves the one-time password. The page "People" and `accounts new-link`
+make the links. For an administrator's account the page asks for the caller's own
+password: whether, and that it is still the same, is decided under the lock.
+
+A new access token outlives its session, so creating one holds the `users` row
+(`hold_account`) and resolves the session again before it stores anything.
 
 `installation_facts.administrator_existed` closes `/initialize` for good. Every
 write that stores or takes away the administrator role calls

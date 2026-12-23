@@ -25,6 +25,7 @@ from deerflow.mcp.user_config import load_user_mcp_config, user_mcp_config_path
 from deerflow.mcp.user_tools import _guard, _load
 from deerflow.persistence.user.access import AccountActRow, DisabledIdentityRow, IdentityHoldRow, InstallationFactRow, RoleLimitRow
 from deerflow.persistence.user.model import UserRow
+from deerflow.persistence.user.password_link import PasswordLinkRow
 from deerflow.runtime.user_context import reset_current_user, set_current_user
 
 
@@ -32,7 +33,7 @@ from deerflow.runtime.user_context import reset_current_user, set_current_user
 async def accounts(tmp_path, monkeypatch):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/users.db")
     async with engine.begin() as connection:
-        for row in (UserRow, AccountActRow, InstallationFactRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow):
+        for row in (UserRow, PasswordLinkRow, AccountActRow, InstallationFactRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow):
             await connection.run_sync(row.__table__.create)
         await create_synth_tables(connection)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -40,7 +41,7 @@ async def accounts(tmp_path, monkeypatch):
     user = await repository.create_user(User(email="admin@example.com", system_role="admin"))
     # A second admin so the revocation test's demote path cannot trip the
     # last-admin lockout guard (demoting the only remaining admin raises).
-    await repository.create_user(User(email="second-admin@example.com", system_role="admin"))
+    await repository.create_user(User(email="second-admin@example.com", system_role="admin", password_hash="fixture-hash"))
     monkeypatch.setattr(gateway_access, "get_local_provider", lambda: LocalAuthProvider(repository))
     monkeypatch.delenv("DEER_FLOW_AUTH_DISABLED", raising=False)
     monkeypatch.setattr("deerflow.mcp.user_config.get_paths", lambda: Paths(base_dir=tmp_path))
