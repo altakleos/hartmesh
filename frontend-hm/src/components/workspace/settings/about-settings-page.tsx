@@ -6,17 +6,25 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { writeTextToClipboard } from "@/core/clipboard";
-import { selectAboutMarkdown, useBranding, useFeatures } from "@/core/features";
+import {
+  selectAboutMarkdown,
+  useBranding,
+  useFeatures,
+  useWorkspacePresentation,
+} from "@/core/features";
 import { useProductName } from "@/core/i18n/context";
 import { useI18n } from "@/core/i18n/hooks";
 import { SafeStreamdown } from "@/core/streamdown/components";
 import { streamdownPluginsWithoutRawHtml } from "@/core/streamdown/plugins";
 import { APP_VERSION } from "@/version";
 
-export function AboutSettingsPage() {
+import { SettingsPageLoading, SettingsPageUnread } from "./settings-page-state";
+
+export function AboutSettingsPage({ focusTitle }: { focusTitle?: () => void }) {
   const { user } = useAuth();
   const { isLoading, providerName, supportURL } = useBranding();
   const { data: about, isError } = useFeatures(selectAboutMarkdown);
+  const { technicalScreens } = useWorkspacePresentation();
   const { t } = useI18n();
   const copy = t.settings.about;
   const productName = useProductName();
@@ -40,13 +48,12 @@ export function AboutSettingsPage() {
     timer.current = setTimeout(() => setCopyStatus(null), 2200);
   }
 
-  if (!user || about === undefined || isLoading) {
-    return (
-      <p role="status" className="text-muted-foreground text-sm">
-        {isError ? t.workspace.gatewayUnavailable : t.common.loading}
-      </p>
+  if (!user || about === undefined || isLoading)
+    return isError ? (
+      <SettingsPageUnread focusTitle={focusTitle} />
+    ) : (
+      <SettingsPageLoading />
     );
-  }
 
   const provider = administrator ? providerName : null;
   return (
@@ -54,6 +61,7 @@ export function AboutSettingsPage() {
       <h3 className="font-serif text-2xl font-semibold">{productName}</h3>
       {provider && <p className="text-sm">{copy.providedBy(provider)}</p>}
       {!administrator && <p className="text-sm">{copy.askAdministrator}</p>}
+      {technicalScreens && <p className="text-sm">{copy.technicalScreens}</p>}
       {provider && supportURL && (
         <a
           href={supportURL}

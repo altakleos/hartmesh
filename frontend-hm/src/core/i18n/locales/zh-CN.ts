@@ -1304,7 +1304,6 @@ export function createZhCN(product: string): Translations {
 
     // Welcome
     welcome: {
-      description: `欢迎使用 ${product}。通过内置和自定义的 Skills，\n${product} 可以帮你搜索网络、分析数据，还能为你生成幻灯片、\n图片、视频、播客及网页等，几乎可以做任何事情。`,
       createYourOwnSkill: "创建你自己的 Agent SKill",
       createYourOwnSkillDescription: `创建你的 Agent Skill 来释放 ${product} 的潜力。通过自定义技能，${product}\n可以帮你搜索网络、分析数据，还能为你生成幻灯片、\n网页等作品，几乎可以做任何事情。`,
     },
@@ -2309,7 +2308,8 @@ export function createZhCN(product: string): Translations {
       gatewayUnavailableRetrying: "正在后台重试…",
       connectionUnreachable: `${product} 无法连接到服务器。你现在执行的操作可能无法保存或发送。正在重试…`,
       connectionRestored: "已重新连接。",
-      modelLoadFailed:
+      modelLoadFailed: "模型列表加载失败，模型选择可能暂时不可用。",
+      modelLoadFailedWithCounts:
         "模型列表加载失败，模型选择和 Token 用量信息可能暂时不可用。",
       modelLoadRetry: "重试",
       modelLoadRetrying: "正在重试…",
@@ -2840,7 +2840,6 @@ export function createZhCN(product: string): Translations {
         account: "账号",
         appearance: "外观",
         channels: "渠道",
-        integrations: "集成",
         memory: "记忆",
         tools: "工具",
         subagents: "子智能体",
@@ -2875,6 +2874,9 @@ export function createZhCN(product: string): Translations {
         versionAndSupport: "版本与支持",
         advanced: "适合进阶使用",
         seats: (n: number, m: number) => `已使用 ${n} 个席位，共 ${m} 个`,
+        notSwitchedOn: (provider) =>
+          `此页面未对你的公司开启。请联系${provider ? ` ${provider}` : "你的服务提供方"}。`,
+        notAvailable: "你无法使用此页面。请联系管理员。",
       },
       customAgents: {
         body: "自定义智能体是一组保存好的指令、模型和工具，供你自己的对话使用。它没有自己的文件或记忆，只有你能使用。大多数人只需要 Synth。",
@@ -2976,8 +2978,10 @@ export function createZhCN(product: string): Translations {
         dark: "深色",
         languageTitle: "语言",
         browserHint: "浅色或深色外观和语言设置都保存在此浏览器中。",
+        tokenCounts: "在回答下方显示 Token 用量",
       },
       about: {
+        technicalScreens: "技术界面已开启。",
         askAdministrator: "如果有问题或缺少内容，请询问管理员。",
         providedBy: (provider) => `由 ${provider} 为您的公司提供。`,
         support: "服务和支持",

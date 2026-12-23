@@ -22,6 +22,7 @@ import { ShineBorder } from "@/components/ui/shine-border";
 import { useI18n } from "@/core/i18n/hooks";
 import { hasToolCalls } from "@/core/messages/utils";
 import { useModels } from "@/core/models/hooks";
+import { useTokenCounts } from "@/core/models/token-counts";
 import {
   streamdownPluginsWithoutRawHtml,
   streamdownWordAnimation,
@@ -86,13 +87,14 @@ export function SubtaskCard({
     : live && (eventRunId || isLoading)
       ? computeNextSubtask(live, stored, { stepSource: "history" }).next
       : stored;
-  const { models, tokenUsageEnabled } = useModels();
+  const { models } = useModels();
+  const showsTokens = useTokenCounts() !== "off";
   const updateSubtask = useUpdateSubtask();
   const modelLabel = resolveSubtaskModelLabel(task.modelName, models);
-  const tokenLabel = tokenUsageEnabled
+  const tokenLabel = showsTokens
     ? formatSubtaskTokenUsage(task.usage)
     : undefined;
-  const runtimeUsageLabel = tokenUsageEnabled
+  const runtimeUsageLabel = showsTokens
     ? tokenLabel
       ? `${tokenLabel} ${t.tokenUsage.label}`
       : task.status === "in_progress"

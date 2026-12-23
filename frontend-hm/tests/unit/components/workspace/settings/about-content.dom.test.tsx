@@ -14,6 +14,8 @@ import { APP_VERSION } from "@/version";
 
 let role: "admin" | "user" | null = "user";
 let provider: string | null = "Example Hosting";
+let technicalScreens = false;
+let unread = false;
 const markdown = "Only the company administrator should read this.";
 const copyText = rs.fn(async (_text: string) => true);
 rs.mock("@/core/clipboard", () => ({
@@ -25,12 +27,20 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 }));
 rs.mock("@/core/features", () => ({
   selectAboutMarkdown: rs.fn(),
-  useFeatures: () => ({ data: markdown, isError: false }),
+  useFeatures: () => ({
+    data: unread ? undefined : markdown,
+    isError: unread,
+  }),
   useBranding: () => ({
     providerName: provider,
     supportURL: "https://support.example.test/",
     isLoading: false,
   }),
+  useWorkspacePresentation: () => ({ technicalScreens }),
+}));
+const refetch = rs.fn(async () => undefined);
+rs.mock("@/core/features/hooks", () => ({
+  useRefreshFeatures: () => () => refetch(),
 }));
 
 function about(name = "Example Product") {
@@ -66,6 +76,29 @@ test("About shows the product and version to a member without provider attributi
   fireEvent.click(screen.getByRole("button", { name: "Copy" }));
   await waitFor(() => expect(copyText).toHaveBeenCalledWith(APP_VERSION));
   expect(screen.getByRole("status").textContent).toBe("Copied");
+});
+
+test("About says that the technical screens are on, and nothing when they are off", () => {
+  role = "admin";
+  const { rerender } = render(about());
+  expect(screen.queryByText(/technical screens/i)).toBeNull();
+  technicalScreens = true;
+  rerender(about());
+  expect(
+    screen.getByText("The technical screens are switched on."),
+  ).toBeTruthy();
+  technicalScreens = false;
+});
+
+test("About can be asked for again when it could not be read", () => {
+  unread = true;
+  render(about());
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Gateway is temporarily unavailable.",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(refetch).toHaveBeenCalledTimes(1);
+  unread = false;
 });
 
 test("a product name is rendered as plain text", () => {

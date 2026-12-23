@@ -117,13 +117,6 @@ export function WorkspaceNavChatList() {
               : undefined
           }
         />
-        {spacesVisible && (
-          <Entry
-            href="/workspace/spaces"
-            label={t.storageSpaces.title}
-            icon={FolderIcon}
-          />
-        )}
         <Entry
           href="/workspace/files"
           label={t.sidebar.files}
@@ -135,6 +128,14 @@ export function WorkspaceNavChatList() {
           icon={CalendarClock}
           mark={scheduledTaskNoticeMark(taskNotices ?? [], t)}
         />
+        {/* Last, so that its arrival with the answer moves nothing. */}
+        {spacesVisible && (
+          <Entry
+            href="/workspace/spaces"
+            label={t.storageSpaces.title}
+            icon={FolderIcon}
+          />
+        )}
       </SidebarMenu>
     </SidebarGroup>
   );

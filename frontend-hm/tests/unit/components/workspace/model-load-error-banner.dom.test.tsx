@@ -13,18 +13,17 @@ rs.mock("@/core/models/api", () => ({
   loadModels: rs.fn(),
 }));
 
+const seen = rs.hoisted(() => ({ locale: "en-US", technicalScreens: false }));
 rs.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({
-    locale: "en-US",
-    t: {
-      workspace: {
-        modelLoadFailed:
-          "Models couldn't be loaded. Model selection and token usage may be unavailable.",
-        modelLoadRetry: "Retry",
-        modelLoadRetrying: "Retrying…",
-      },
-    },
+    locale: seen.locale,
+    t: seen.locale === "en-US" ? enUS : zhCN,
     changeLocale: rs.fn(),
+  }),
+}));
+rs.mock("@/core/features/hooks", () => ({
+  useWorkspacePresentation: () => ({
+    technicalScreens: seen.technicalScreens,
   }),
 }));
 
@@ -36,6 +35,8 @@ import { ModelLoadErrorBanner } from "@/components/workspace/model-load-error-ba
 import { UnauthorizedError } from "@/core/api/errors";
 import { useAuth } from "@/core/auth/AuthProvider";
 import type { User } from "@/core/auth/types";
+import { enUS } from "@/core/i18n/locales/en-US";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
 import { loadModels } from "@/core/models/api";
 import { MODELS_QUERY_KEY, useModels } from "@/core/models/hooks";
 import type { ModelsResponse } from "@/core/models/types";
@@ -174,6 +175,43 @@ describe("ModelLoadErrorBanner", () => {
     });
     expect(mockedLoadModels).toHaveBeenCalledTimes(3);
   });
+
+  it.each([
+    [
+      "en-US",
+      false,
+      "Models couldn't be loaded. Model selection may be unavailable.",
+    ],
+    [
+      "en-US",
+      true,
+      "Models couldn't be loaded. Model selection and token usage may be unavailable.",
+    ],
+    ["zh-CN", false, "模型列表加载失败，模型选择可能暂时不可用。"],
+    [
+      "zh-CN",
+      true,
+      "模型列表加载失败，模型选择和 Token 用量信息可能暂时不可用。",
+    ],
+  ])(
+    "speaks of token usage only to those who see it: %s, %s",
+    async (locale, technicalScreens, sentence) => {
+      Object.assign(seen, { locale, technicalScreens });
+      mockedLoadModels.mockRejectedValue(new Error("Gateway returned 503"));
+      const { QueryWrapper } = createWrapper();
+      render(
+        <>
+          <ModelLoadErrorBanner />
+          <ModelConsumer />
+        </>,
+        { wrapper: QueryWrapper },
+      );
+      expect((await screen.findByRole("alert")).textContent).toContain(
+        sentence,
+      );
+      Object.assign(seen, { locale: "en-US", technicalScreens: false });
+    },
+  );
 
   it("does not duplicate the login redirect with a model warning", async () => {
     mockedLoadModels.mockRejectedValueOnce(new UnauthorizedError());

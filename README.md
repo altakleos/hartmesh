@@ -87,6 +87,11 @@ opens your data download. Notifications reflects this browser’s
 permission. About shows a copyable version and includes provider support for
 administrators.
 
+While the [technical screens](deploy/compose/README.md#technical-screens) are on,
+About tells administrators so. They see token counts under answers and on
+subtasks, and can turn them off for themselves under Appearance, in this browser.
+The address of a Settings page that a person isn't offered says so.
+
 This distribution builds its authenticated workspace from `frontend-hm/`.
 The sibling `frontend/` is the pinned upstream reference. HartMesh's routes and
 selected UI features are listed in the [frontend scope guide](docs/FRONTEND_ISOLATION.md#product-scope);
@@ -3741,7 +3746,9 @@ secret directories are restricted to `0700`, regular credential files to
 On Windows, waiting for another process's integration file lock retries for up
 to 15 minutes; other file-lock errors are reported immediately.
 
-After installation, users can click **Connect Lark** to open a browser
+HartMesh's web client (`frontend-hm/`) offers no page for this integration; the
+Gateway's `/api/integrations/lark` routes remain. In a client with the page:
+after installation, users can click **Connect Lark** to open a browser
 authorization link; no terminal authorization is required. The same UI can
 request additional permission domains such as Calendar, Docs, or Drive, or a
 specific OAuth scope reported by `lark-cli`. A cheap status refresh only

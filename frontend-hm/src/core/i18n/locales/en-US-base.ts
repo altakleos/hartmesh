@@ -1391,8 +1391,6 @@ export function createEnUS(product: string): Translations {
 
     // Welcome
     welcome: {
-      description: `Welcome to ${product}. With built-in and custom skills, ${product} helps you search on the web, analyze data, and generate artifacts like slides, web pages and do almost anything.`,
-
       createYourOwnSkill: "Create Your Own Skill",
       createYourOwnSkillDescription: `Create your own skill to release the power of ${product}. With customized skills,\n${product} can help you search on the web, analyze data, and generate\n artifacts like slides, web pages and do almost anything.`,
     },
@@ -2532,6 +2530,8 @@ export function createEnUS(product: string): Translations {
       connectionUnreachable: `${product} cannot reach its server. What you do now may not be saved or sent. Trying again…`,
       connectionRestored: "Connected again.",
       modelLoadFailed:
+        "Models couldn't be loaded. Model selection may be unavailable.",
+      modelLoadFailedWithCounts:
         "Models couldn't be loaded. Model selection and token usage may be unavailable.",
       modelLoadRetry: "Retry",
       modelLoadRetrying: "Retrying…",
@@ -3093,7 +3093,6 @@ export function createEnUS(product: string): Translations {
         account: "Account",
         appearance: "Appearance",
         channels: "Channels",
-        integrations: "Integrations",
         memory: "Memory",
         tools: "Tools",
         subagents: "Subagents",
@@ -3130,6 +3129,10 @@ export function createEnUS(product: string): Translations {
         versionAndSupport: "Version and support",
         advanced: "For advanced use",
         seats: (n: number, m: number) => `${n} of ${m} seats in use`,
+        notSwitchedOn: (provider) =>
+          `This page is not switched on for your company. Ask ${provider ?? "your provider"}.`,
+        notAvailable:
+          "This page is not available to you. Ask an administrator.",
       },
       customAgents: {
         body: "A custom agent is a saved set of instructions, a model and tools for your own chats. It has no files or memory of its own, and only you use it. Most people need only synths.",
@@ -3234,8 +3237,10 @@ export function createEnUS(product: string): Translations {
         languageTitle: "Language",
         browserHint:
           "Light or dark, and the language, are kept in this browser.",
+        tokenCounts: "Token counts under answers",
       },
       about: {
+        technicalScreens: "The technical screens are switched on.",
         askAdministrator:
           "If something is wrong or missing, ask an administrator.",
         providedBy: (provider) => `Provided to your company by ${provider}.`,
