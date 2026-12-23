@@ -385,9 +385,7 @@ def synth(monkeypatch, tmp_path):
     monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(file))
     monkeypatch.setattr(connection_tools, "connections_enabled", lambda: True)
 
-    def make(here, kind="message"):
-        bound = replace(execution(), connection_origin=ConnectionOrigin(kind), requester=PrincipalRef("human", "ana"))
-        monkeypatch.setattr(type(bound), "validate", AsyncMock())
+    def store(here, bound):
         now = datetime.now(UTC)
         with here.sessions.begin() as session:
             for row in (SpaceRow, AgentDefinitionRevisionRow, AgentInstanceRow, SynthConnectionGrantRow):
@@ -416,6 +414,13 @@ def synth(monkeypatch, tmp_path):
             )
             session.flush()
             session.add(SynthConnectionGrantRow(agent_instance_id=bound.instance.id, connection_id=here.row("ana").id, user_id="ana", granted_at=now))
+
+    def make(here, kind="message", *, stored=False):
+        """``stored``: the synth and ana's switch are in the database already."""
+        bound = replace(execution(), connection_origin=ConnectionOrigin(kind), requester=PrincipalRef("human", "ana"))
+        monkeypatch.setattr(type(bound), "validate", AsyncMock())
+        if not stored:
+            store(here, bound)
         [listed] = connections.list_connections(bound.instance.id, manager=True)
         connections.change_grant(bound.instance.id, listed["id"], "ana", give=True)
         events = []

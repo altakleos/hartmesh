@@ -32,6 +32,77 @@ export const sideways = (list: Locator) =>
     ),
   );
 
+/** Looks at what is open at each size, with ordinary and with large text, on one page. */
+export async function atEverySize(
+  page: Page,
+  look: (touch: boolean) => Promise<void>,
+) {
+  for (const [width, height] of SIZES) {
+    await page.setViewportSize({ width, height });
+    for (const text of ["", "200%"]) {
+      await page.evaluate((size) => {
+        document.documentElement.style.setProperty(
+          "font-size",
+          size,
+          "important",
+        );
+      }, text);
+      await expect
+        .poll(() => page.evaluate(() => innerWidth), `${width} px, ${text}`)
+        .toBe(width);
+      await look(width < 768);
+    }
+  }
+}
+
+/** With the focus on a link, one frame lies around its words, and on none of the state before it. */
+export async function expectClearFrame(link: Locator) {
+  await link.focus();
+  const { framed, struck } = await link.evaluate((control) => {
+    const letters = (part: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(part);
+      return range.getBoundingClientRect();
+    };
+    const words = letters(control);
+    const state = letters(control.parentElement!.previousElementSibling!);
+    const box = control.getBoundingClientRect();
+    // The control draws the frame itself, or with a part that lies in it.
+    const frames = ["", "::after"].flatMap((part) => {
+      const style = getComputedStyle(control, part);
+      if (style.outlineStyle === "none") return [];
+      const out =
+        parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      const inside = (edge: string) => (part && parseFloat(edge)) || 0;
+      return [
+        {
+          left: box.left + inside(style.left) - out,
+          right: box.right - inside(style.right) + out,
+          top: box.top + inside(style.top) - out,
+          bottom: box.bottom - inside(style.bottom) + out,
+        },
+      ];
+    });
+    return {
+      framed: frames.filter(
+        ({ left, right, top, bottom }) =>
+          left < words.left &&
+          right > words.right &&
+          top < words.top &&
+          bottom > words.bottom,
+      ).length,
+      struck: frames.filter(
+        ({ left, right, top, bottom }) =>
+          left < state.right &&
+          right > state.left &&
+          top < state.bottom &&
+          bottom > state.top,
+      ).length,
+    };
+  });
+  expect({ framed, struck }).toEqual({ framed: 1, struck: 0 });
+}
+
 /** One row holds its form: nothing under the picture, nothing cut off, every act in reach. */
 export async function expectLowRow(row: Locator, touch: boolean) {
   await row.scrollIntoViewIfNeeded();

@@ -105,10 +105,12 @@ export function LowRow({
                           : undefined),
                       className: cn(
                         "control-target text-xs underline underline-offset-2",
-                        // The padding is what the row takes back, also from
-                        // a text of several lines.
+                        // The row takes 6 pixels of the padding back, also
+                        // from a text of several lines. So the target reaches
+                        // over the state above it, and the frame of the focus
+                        // stands inside it, around the words.
                         linkSubject &&
-                          "text-primary py-[6px] text-left font-medium",
+                          "text-primary py-[8px] text-left font-medium outline-none! after:pointer-events-none after:absolute after:inset-x-0 after:inset-y-[10px] after:outline-offset-2 after:outline-(--action) focus-visible:after:outline-2",
                         link.held && "text-muted-foreground cursor-default",
                       ),
                     };

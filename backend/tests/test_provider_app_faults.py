@@ -40,6 +40,7 @@ ANSWERS = {
     "the app is not known": (refusal(401, "invalid_client"), ("client-replaced", True), None),
     "the app is not known, as 400": (refusal(400, "invalid_client"), ("client-replaced", True), None),
     "another 400": (refusal(400, "invalid_request"), ("renewal-refused", False), None),
+    "the word of who declined": (refusal(400, "access_denied"), ("renewal-refused", False), None),
     "a 400 without a word": (Reply(400), ("renewal-refused", False), None),
     "a 401 without a word": (Reply(401), ("renewal-refused", False), None),
     "403 with the word of a refusal": (refusal(403, "invalid_grant"), (None, False), None),

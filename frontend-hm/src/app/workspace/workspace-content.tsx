@@ -81,13 +81,15 @@ export async function WorkspaceContent({
                     </SidebarProvider>
                   </div>
                 </ScheduledTaskNotices>
+                {/* Before those that can say something as they are mounted:
+                    what is said before it listens is never shown. */}
+                <Toaster />
                 <CommandPalette />
                 <SettingsDialogHost />
                 <TelegramSetupHost />
                 <WorkspaceSettingsDeepLink />
                 <WorkspaceConnectionReturn />
                 <SlackReturn />
-                <Toaster />
               </WorkspaceDialogHistory>
             </ChannelPictures>
           </HomeFileTransferProvider>
