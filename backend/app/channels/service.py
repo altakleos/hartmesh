@@ -30,10 +30,12 @@ from app.channels.runtime_config_store import (
     resolve_runtime_config_store,
     runtime_channel_disconnected,
 )
-from app.channels.slack_app import SlackApp
+from app.channels.slack_app import SlackApp, provider_app_in_play
+from app.channels.slack_app_changes import mark_removed
 from app.channels.slack_intake import SlackIntake
 from app.channels.slack_line import LineService
 from app.channels.store import ChannelStore, SqlChannelStore, resolve_channel_store
+from deerflow.agent_instances.contract import Refusal
 from deerflow.config.channel_leader_lease_config import CHANNEL_LEADER_LEASE_FIELD, CHANNEL_LEADER_LEASE_KEY, ChannelLeaderLeaseConfig, channel_leader_lease_config
 from deerflow.config.ui_config import product_name
 from deerflow.persistence.channel_runtime_configs import switches
@@ -266,6 +268,7 @@ class ChannelService:
         from app.channels.dedupe_store import make_inbound_dedupe_store
 
         catalog = getattr(getattr(app_config, "channel_connections", None), "_catalog", None)
+        self._catalog = catalog
         self.catalog_apps = frozenset(catalog.offered) if catalog else None
         self.manager = ChannelManager(
             catalog_apps=self.catalog_apps or frozenset(),
@@ -320,6 +323,9 @@ class ChannelService:
         # provider -> runtime config version this instance has applied; the
         # lease supervisor compares it with the store to apply peers' saves.
         self._runtime_config_versions: dict[str, int] = {}
+        # The transport last started for a provider, and the config it runs on.
+        self._runs_on: dict[str, tuple[Channel, dict[str, Any]]] = {}
+        self._follow_task: asyncio.Task | None = None
 
     @classmethod
     def from_app_config(
@@ -472,8 +478,7 @@ class ChannelService:
         return state is not None and not state.switched_on
 
     async def _read_switches(self, sessions: Any) -> dict[str, switches.ChannelSwitch]:
-        timeout = self._leadership.operation_timeout if self._leadership else _SWITCH_READ_TIMEOUT_SECONDS
-        return await asyncio.wait_for(switches.current(sessions), timeout=timeout)
+        return await asyncio.wait_for(switches.current(sessions), timeout=self._read_timeout)
 
     def _publish_switch(self, name: str, state: switches.ChannelSwitch | None) -> None:
         if state is None:
@@ -519,6 +524,10 @@ class ChannelService:
                 await self.refresh_switch(wait=False)
             except Exception:
                 logger.exception("Could not synchronize chat app switches")
+            # With leases the supervisor's round does this. Beside the loop, so
+            # that a slow start does not delay a switch.
+            if self._leadership is None and (self._provider_slack_in_play() or self._outdated("slack")):
+                self._follow_slack_soon()
 
     async def refresh_switch(self, provider: str | None = None, *, wait: bool = True) -> None:
         sessions = getattr(self._connection_repo, "session_factory", None)
@@ -919,6 +928,7 @@ class ChannelService:
                     await QQChannel(self.bus, config).check_credentials()
                 except QQAPIError:
                     return False
+            in_play = name == "slack" and self._provider_slack_in_play()
             previous = self._config.get(name)
             was_refused = name in self._refused_apps
             self._refused_apps.discard(name)
@@ -962,6 +972,11 @@ class ChannelService:
                             restore()
                             if channel := self._channels.get(name):
                                 await self._stop_and_discard_channel(name, channel)
+                        elif in_play:
+                            # What is stored runs again: the provider's app, or the earlier keys.
+                            restore()
+                            self._checked_slack_login = None
+                            await self._restart_channel_locked(name, reload_config=False)
                         raise
                 if new_keys:
                     self._new_keys.discard(name)
@@ -984,10 +999,11 @@ class ChannelService:
         """Remove runtime config for a channel and stop it if currently running."""
         await self._interrupt_app(name)
         async with self._channel_lock(name):
+            in_play = name == "slack" and self._provider_slack_in_play()
             self._refused_apps.discard(name)
             self._bump_config_epoch(name)
             try:
-                self._config.pop(name, None)
+                previous = self._config.pop(name, None)
                 channel = self._channels.get(name)
                 if channel is not None:
                     # A failed stop stays tracked and must not publish a removal.
@@ -1000,7 +1016,15 @@ class ChannelService:
                 # Keep local readiness and restart serialized through the commit.
                 # A peer taking the lease after release must see the tombstone.
                 if persist is not None:
-                    await persist()
+                    try:
+                        await persist()
+                    except Exception as exc:
+                        if previous is not None and (in_play or isinstance(exc, Refusal)):
+                            # Nothing was removed: what is stored by now runs again.
+                            self._config[name] = previous
+                            await self._restart_channel_locked(name)
+                            self._watch_app(name)
+                        raise
                 self.manager.app_switches.pop(name, None)
                 await self._release_idle_lease(name)
                 logger.info("Channel stopped and removed")
@@ -1066,6 +1090,8 @@ class ChannelService:
         if name == "feishu" and self._connections_configured and self._connection_repo is None:
             logger.error("Feishu requires an available connection repository when channel connections are enabled")
             return False
+        if name == "slack" and SlackApp.of(config).removed:
+            return False
 
         definition = get_channel_definition(name)
         if definition is None:
@@ -1104,7 +1130,7 @@ class ChannelService:
 
         channel: Channel | None = None
         try:
-            config = dict(config)
+            block, config = config, dict(config)
             config["channel_store"] = self.store
             # What a channel calls the product where a platform wants a name
             # (DingTalk's message title); fixed for the channel's lifetime.
@@ -1148,6 +1174,7 @@ class ChannelService:
             if isinstance(channel, Channel):
                 channel.set_switch(None if name in self._new_keys else self.manager.app_switches.get(name))
             self._channels[name] = channel
+            self._runs_on[name] = channel, block
             await channel.start()
             if name == "slack" and hasattr(type(channel), "wait_for_start"):
                 await channel.wait_for_start()
@@ -1200,7 +1227,10 @@ class ChannelService:
         if self._paused(name):
             return False
         config = self._config.get(name)
-        return isinstance(config, dict) and bool(config.get("enabled", False))
+        if not isinstance(config, dict) or not config.get("enabled", False):
+            return False
+        # Slack took the app out of the workspace: there is nothing to connect with.
+        return not (name == "slack" and SlackApp.of(config).removed)
 
     def _transport_running(self, name: str) -> bool:
         channel = self._channels.get(name)
@@ -1218,10 +1248,8 @@ class ChannelService:
 
     async def _store_slack_removal(self, added: str) -> None:
         """Slack has taken the provider's app out of its workspace. Nothing changes if it was added again since."""
-        # Comes with changing between the two apps; until then the provider's is closed.
-        from app.channels.slack_app_changes import mark_removed
-
         await asyncio.to_thread(mark_removed, self._runtime_config_store, added)
+        self._follow_slack_soon()
 
     async def _claim_transport(self, name: str) -> bool:
         """True when this instance may start ``name``'s transport, taking its lease if it is free."""
@@ -1288,7 +1316,7 @@ class ChannelService:
         self._supervisor_task = asyncio.create_task(self._supervise(), name="channel-leader-lease")
 
     async def _stop_supervisor(self) -> None:
-        tasks = [task for task in (self._supervisor_task, self._switch_task, *self._switch_actions.values(), *self._lease_actions.values()) if task is not None]
+        tasks = [task for task in (self._supervisor_task, self._switch_task, self._follow_task, *self._switch_actions.values(), *self._lease_actions.values()) if task is not None]
         self._supervisor_task = None
         self._switch_task = None
         await _cancel_and_wait(tasks)
@@ -1339,7 +1367,7 @@ class ChannelService:
             # config outranks a plain start of the same provider this round,
             # while a fail-closed stop below still preempts it.
             for name, version in sorted(versions.items()):
-                if self._arbitrated(name) and self._runtime_config_versions.get(name) != version:
+                if self._arbitrated(name) and not self._goes_by(name, version):
                     self._schedule_lease_action(name, lambda name=name, version=version: self._apply_runtime_config(name, version), preempt=False)
         for name, decision in zip(ordered, decisions):
             if isinstance(decision, BaseException):
@@ -1387,7 +1415,50 @@ class ChannelService:
         store = self._runtime_config_store
         if store is None:
             return {}
-        return await asyncio.wait_for(asyncio.to_thread(store.versions), timeout=self._leadership.operation_timeout)
+        return await asyncio.wait_for(asyncio.to_thread(store.versions), timeout=self._read_timeout)
+
+    @property
+    def _read_timeout(self) -> float:
+        return self._leadership.operation_timeout if self._leadership else _SWITCH_READ_TIMEOUT_SECONDS
+
+    def _provider_slack_in_play(self) -> bool:
+        return provider_app_in_play(self._catalog, self._config.get("slack"))
+
+    def _outdated(self, name: str) -> bool:
+        """Whether a transport is still here that was started on another config, as after a stop that failed or was cancelled."""
+        channel, block = self._runs_on.get(name, (None, None))
+        return channel is not None and self._channels.get(name) is channel and block != self._config.get(name)
+
+    def _goes_by(self, name: str, version: int) -> bool:
+        """Whether this instance has applied ``version``, and runs nothing else, such as keys that were refused when they were saved."""
+        return self._runtime_config_versions.get(name) == version and not self._outdated(name)
+
+    def _follow_slack_soon(self) -> None:
+        """Beside whoever asks: the loop, or the transport that this may stop."""
+        if self._running and (self._follow_task is None or self._follow_task.done()):
+            self._follow_task = asyncio.create_task(self.follow_config("slack"), name="channel-config-slack")
+
+    async def follow_config(self, name: str) -> bool:
+        """Run what is stored for ``name``: stop the app that runs, then start the other one.
+
+        Call it after a change was committed. It never raises; what fails here
+        is done by the next round, on each instance. With leases only the
+        holder starts the app. True once this instance goes by the stored block.
+        """
+        if not self._running:
+            return False
+        try:
+            version = (await self._read_runtime_config_versions()).get(name)
+            if version is None:
+                return False
+            if not self._goes_by(name, version):
+                await self._apply_runtime_config(name, version)
+            # After the block, so that a switch that came on does not start the app before.
+            await self.refresh_switch(name)
+        except Exception as exc:
+            logger.warning("Could not apply the stored settings of channel %s; retrying: %s", name, type(exc).__name__)
+            return False
+        return self._goes_by(name, version)
 
     async def _apply_runtime_config(self, name: str, version: int) -> None:
         """Apply the runtime config of ``name`` as saved on any instance, then record ``version``.
@@ -1400,7 +1471,8 @@ class ChannelService:
         round. Without a lease here only the cached config changes, so the
         next lease round competes for the provider (or leaves it) on current
         credentials. A read that races a local reconfiguration is dropped
-        unrecorded, and so is a failed one: the next round retries.
+        unrecorded, and so is a failed one or a transport that did not stop:
+        the next round retries. Without leases this instance is the holder.
         """
         if not self._running:
             return
@@ -1413,7 +1485,7 @@ class ChannelService:
             if config is not None and current is None and runtime_channel_disconnected(config):
                 config = None  # a disconnect this instance already applied by never loading the provider
             started = False
-            if config != current:
+            if config != current or self._outdated(name):
                 self._refused_apps.discard(name)
                 self._bump_config_epoch(name)
                 try:
@@ -1429,15 +1501,19 @@ class ChannelService:
                             await self._restart_channel_locked(name, reload_config=False)
                         else:
                             await self._stop_and_discard_channel(name, channel)
-                    elif self._wants_transport(name) and self._leadership.has_record(name):
+                        if self._channels.get(name) is channel:
+                            return  # It may still be connected on the old config: the next round stops it.
+                    elif self._wants_transport(name) and (self._leadership is None or self._leadership.has_record(name)):
                         await self._restart_channel_locked(name, reload_config=False)
-                        started = True
+                        started = self._leadership is not None
                     if name not in self._channels:
                         await self._release_idle_lease(name)
                 finally:
                     self._bump_config_epoch(name)
                 logger.info("Applied runtime config version %d of channel %s", version, name)
             self._runtime_config_versions[name] = version
+            if self._leadership is None:
+                self._watch_app(name)
         if started:
             # Same retry bookkeeping as a start from the lease round.
             self._record_lease_start(name, ok=self._transport_running(name) or not self._wants_transport(name))

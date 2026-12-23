@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import Boolean, DateTime, String, delete, select, text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from deerflow.persistence.base import Base
 from deerflow.persistence.channel_connections.model import ChannelOAuthStateRow
@@ -46,11 +46,15 @@ async def current(sessions) -> dict[str, ChannelSwitch]:
         return {row.provider: _snapshot(row) for row in await db.scalars(select(ChannelSwitchRow))}
 
 
-async def lock_app(db, provider: str) -> None:
+def hold_app(db: Session, provider: str) -> None:
     """Become the only writer of the app's keys, switch and codes. Take this before any row lock."""
     if db.get_bind().dialect.name == "sqlite":
-        await db.execute(text("UPDATE channel_switches SET switched_on=switched_on WHERE 0"))
-    await db.run_sync(lock_runtime_provider, provider)
+        db.execute(text("UPDATE channel_switches SET switched_on=switched_on WHERE 0"))
+    lock_runtime_provider(db, provider)
+
+
+async def lock_app(db, provider: str) -> None:
+    await db.run_sync(hold_app, provider)
 
 
 def _store(db, row: ChannelSwitchRow | None, provider: str, enabled: bool, actor: str) -> ChannelSwitchRow:
@@ -65,9 +69,13 @@ def _store(db, row: ChannelSwitchRow | None, provider: str, enabled: bool, actor
     return row
 
 
+def switch_on(db: Session, provider: str, actor: str) -> None:
+    """Record who brought an app without usable keys into service, beside the keys. Needs ``hold_app``."""
+    _store(db, db.get(ChannelSwitchRow, provider), provider, True, actor)
+
+
 async def switch_on_with_new_keys(db, provider: str, actor: str) -> None:
-    """Record who brought an app without usable keys into service, beside the keys. Needs ``lock_app``."""
-    _store(db, await db.get(ChannelSwitchRow, provider), provider, True, actor)
+    await db.run_sync(switch_on, provider, actor)
 
 
 async def set_switch(sessions, provider: str, enabled: bool, actor: str, *, configured: bool = False) -> ChannelSwitch | None:

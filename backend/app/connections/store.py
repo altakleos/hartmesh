@@ -81,6 +81,10 @@ class ConnectionStore:
         """The client keys whose provider's app this installation can use; none while they are closed."""
         return sorted({entry.client_key for entry in self.catalog.entries() if self._provider_app(entry)})
 
+    def offers_chat_app(self, channels, name: str) -> bool:
+        """Whether the pack gives the provider's app for this chat service, and the address, ID and secret to add it with are there."""
+        return channels.shared_offered(name) and self.registration(None, name, "provider") is not None
+
     def provider_app_state(self, session, entry) -> str | None:
         """The sign-in service's last word on the provider's app, ``open`` until it says one. None where the app is not there."""
         if not self._provider_app(entry):

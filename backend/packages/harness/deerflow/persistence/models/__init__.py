@@ -29,6 +29,7 @@ from deerflow.persistence.agent_instances.model import (
 from deerflow.persistence.agent_instances.proposals import AgentProposalRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.agents.model import AgentRow
+from deerflow.persistence.channel_app_tokens.model import ChannelAppTokenRow
 from deerflow.persistence.channel_connections.model import (
     ChannelConnectionRow,
     ChannelConversationRow,
@@ -114,6 +115,7 @@ __all__ = [
     "SynthLibraryEntryRow",
     "ExtensionExecutionLeaseRow",
     "AgentRow",
+    "ChannelAppTokenRow",
     "ChannelConnectionRow",
     "ChannelConversationRow",
     "ChannelCredentialRow",

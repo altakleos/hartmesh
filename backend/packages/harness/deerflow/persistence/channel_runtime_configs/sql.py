@@ -61,6 +61,15 @@ class SqlChannelRuntimeConfigRepository:
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
         self._sf = session_factory
 
+    def begin(self):
+        """A transaction for a change that touches more than one provider's row."""
+        return self._sf.begin()
+
+    @staticmethod
+    def get_in_session(session: Session, provider: str) -> StoredChannelRuntimeConfig | None:
+        row = session.get(ChannelRuntimeConfigRow, provider, populate_existing=True)
+        return _stored(row) if row is not None else None
+
     def list_all(self) -> list[StoredChannelRuntimeConfig]:
         with self._sf() as session:
             rows = session.scalars(select(ChannelRuntimeConfigRow).order_by(ChannelRuntimeConfigRow.provider)).all()

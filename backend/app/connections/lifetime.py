@@ -37,7 +37,7 @@ async def _forget_accounts(service):
 
 def watch_sign_in_service(service):
     """Begin to ask the sign-in service, once the tables are there. Nobody waits for it, and the lifetime ends it."""
-    if service.store.sessions is not None and service.store.provider_apps():
+    if service.store.sessions is not None and service.provider_apps():
         service.tasks.append(asyncio.create_task(service_status.poll(service)))
 
 

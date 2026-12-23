@@ -29,7 +29,8 @@ marked. The company's own app keeps its older rules.
 `service_status.ask` keeps the service's word on each app (`open`, `stopped`,
 `ended`) in `provider_apps`: at the start, every five minutes and before a
 sign-in, never inside a transaction. No answer leaves the last word; an app
-missing from an answer is ended. `store.provider_app_state` reads it. Work out
+missing from an answer is ended. Slack's word is under `slack`, the company's
+choice under `chat:slack`. `store.provider_app_state` reads the word. Work out
 `app-unavailable` (`app_reason`) when reading and never store it, so that an
 open app needs no repair. Say "needs reconnecting" only where a sign-in with
 the app that `app_for_sign_in` names can be done now.
