@@ -225,6 +225,81 @@ test("@workspace-smoke corrects a name", async ({ page }) => {
   await expect(names(page).filter({ hasText: "Blake Moor" })).toBeVisible();
 });
 
+for (const { size, scale, name, code, words } of [
+  {
+    size: [320, 720],
+    scale: "200%",
+    name: true,
+    code: "not_understood",
+    words: "A name can't be an email address.",
+  },
+  {
+    size: [360, 380],
+    scale: "100%",
+    name: false,
+    code: "own_password_wrong",
+    words: "That is not your password.",
+  },
+  {
+    size: [360, 380],
+    scale: "100%",
+    name: false,
+    code: "too_many_tries",
+    words: "Too many tries. Wait a few minutes, then try again.",
+  },
+] as const)
+  test(`@workspace-smoke brings a refusal into view: ${code}`, async ({
+    page,
+  }) => {
+    const person = { ...on(), own_password: true };
+    const state = await people(page, accounts([reader(), person]));
+    const before = state.view;
+    state.onAct = async (route) => {
+      state.view = before;
+      await route.fulfill({
+        status: name ? 422 : code === "too_many_tries" ? 429 : 403,
+        json: { detail: { code } },
+      });
+      return true;
+    };
+    await page.setViewportSize({ width: size[0], height: size[1] });
+    await openPeople(page);
+    await page.evaluate((value) => {
+      document.documentElement.style.setProperty(
+        "font-size",
+        value,
+        "important",
+      );
+    }, scale);
+    await button(page, "Details: Blake Rivers").click();
+    await settled(page.getByRole("dialog"));
+    await drawn(page);
+    await button(page, name ? "Change name" : "New link").click();
+    const field = page.getByLabel(name ? "Name" : "Your own password", {
+      exact: true,
+    });
+    await expect(field).toBeFocused();
+    await settled(page.getByRole("dialog").last());
+    // The second time it is the same one again.
+    for (const typed of ["one@example.com", "two@example.com"]) {
+      await field.fill(typed);
+      await field.press("Enter");
+      await expect(alert(page)).toHaveText(words);
+      await drawn(page);
+      await expect(alert(page)).toBeInViewport({ ratio: 1 });
+      // Nothing of the window lies over it.
+      expect(
+        await alert(page).evaluate((element) => {
+          const { left, top, bottom } = element.getBoundingClientRect();
+          return [top + 3, bottom - 3].every((y) =>
+            element.contains(document.elementFromPoint(left + 3, y)),
+          );
+        }),
+      ).toBe(true);
+      await expect(field).toBeFocused();
+    }
+  });
+
 const LONG = "Maximiliane-Charlotte Wolfeschlegelsteinhausenbergerdorff-Ng";
 const EMAIL = `${"m".repeat(48)}@example.com`;
 for (const zh of [false, true]) {

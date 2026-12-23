@@ -81,7 +81,8 @@ export function useAccounts() {
     tells: Told | null;
     lost?: boolean;
   }>(null);
-  // Whose only link so far was lost with its answer, so nobody sent it.
+  // The addresses whose only link so far was lost with its answer, so nobody
+  // sent it.
   const neverSeen = useRef(new Set<string>());
   const uncertain = problem?.kind === "unsaved" || problem?.kind === "unread";
   const query = useQuery({
@@ -222,19 +223,35 @@ export function useAccounts() {
     return made;
   }
   const add = (email: string, name: string) =>
-    forLink(() => addPerson(email, name), { id: "", act: "add" });
+    forLink(
+      async () => {
+        const address = email.trim().toLowerCase();
+        const known = query.data?.people.some(
+          (row) => row.email.toLowerCase() === address,
+        );
+        const sent = await addPerson(email, name);
+        // It can still arrive when nobody could say what became of it.
+        if (sent.kind === "made") neverSeen.current.delete(address);
+        else if (sent.kind !== "refused" && !known)
+          neverSeen.current.add(address);
+        return sent;
+      },
+      { id: "", act: "add" },
+    );
   async function newLink(person: Account, ownPassword?: string) {
     const { id, state } = person;
+    const address = person.email.toLowerCase();
     const made = await forLink(
       async () => {
         const sent = await makeLink(person, crypto.randomUUID(), ownPassword);
-        if (sent.kind === "unseen" && !person.link) neverSeen.current.add(id);
+        if (sent.kind === "unseen" && !person.link)
+          neverSeen.current.add(address);
         return sent;
       },
       { id, act: "link", state, linkAt: person.link?.at ?? null },
     );
     if (!made) return null;
-    const unsent = neverSeen.current.delete(id);
+    const unsent = neverSeen.current.delete(address);
     return { ...made, another: made.another && !unsent };
   }
 

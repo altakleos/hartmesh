@@ -8,6 +8,7 @@ import { type Account, firstName, fullName } from "@/core/people/accounts";
 import type { MadeLink } from "@/core/people/links";
 
 import { usePeopleCopy } from "./copy";
+import { Refusal } from "./refusal";
 
 export type LinkActs = Pick<
   ReturnType<typeof useAccounts>,
@@ -139,11 +140,7 @@ export function NewLinkQuestion({
           </div>
         </>
       )}
-      {error && (
-        <p id={`${id}-error`} role="alert" className="text-bad">
-          {error}
-        </p>
-      )}
+      {error && <Refusal id={`${id}-error`}>{error}</Refusal>}
     </ActionDialog>
   );
 }

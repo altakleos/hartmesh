@@ -69,41 +69,50 @@ export function PeoplePage(props: PageProps) {
 
 /**
  * The link that was just made, only while its page is shown. A new one opens
- * that page once the windows above the list have closed.
+ * that page once the windows above the list have closed. One of a row can come
+ * late: it waits while somebody new is being typed in, and after their link.
  */
 function useMadeLink(page: string | undefined, busy: boolean, barred: boolean) {
-  const [link, setLink] = useState<MadeLink | null>(null);
+  const [links, setLinks] = useState<MadeLink[]>([]);
   const [opened, setOpened] = useState(false);
-  if (link && (barred || (opened && page !== LINK_PAGE))) setLink(null);
-  const opens = link !== null && (opened || page === LINK_PAGE);
-  if (opens !== opened) setOpened(opens);
-  const waits = link !== null && !opened && !busy;
+  const link = links[0] ?? null;
+  if (link && barred) setLinks([]);
+  else if (opened && page !== LINK_PAGE) {
+    setLinks(links.slice(1));
+    setOpened(false);
+  } else if (link && !opened && page === LINK_PAGE) setOpened(true);
+  const waits =
+    link !== null &&
+    !opened &&
+    !busy &&
+    (page !== "add" || link.kind === "first");
   useEffect(() => {
     if (waits) closeSettingsLayers(openLinkPage);
   }, [waits]);
   useEffect(() => {
     // A browser can keep the page as it is, and show it to somebody later.
-    const drop = () => setLink(null);
+    const drop = () => setLinks([]);
     window.addEventListener("pagehide", drop);
     return () => window.removeEventListener("pagehide", drop);
   }, []);
-  return [link, setLink] as const;
+  const add = (made: MadeLink) => setLinks((before) => [made, ...before]);
+  return [link, add] as const;
 }
 
 function Page({ page, title, focusSection, onTitle }: PageProps) {
   const accounts = useAccounts();
   const { copy } = usePeopleCopy();
   const { data, barred } = accounts;
-  const [link, setLink] = useMadeLink(page, accounts.busy, barred);
+  const [link, showLink] = useMadeLink(page, accounts.busy, barred);
   /** Whose Details the list opens with, and whose row was used last. */
   const [detailsOf, setDetailsOf] = useState<string | null>(null);
   const lookedAt = useRef("");
   if (page === LINK_PAGE && detailsOf) setDetailsOf(null);
-  const showLink = (made: MadeLink) => {
-    // Whose row has the focus when the page of the link is left.
-    lookedAt.current = made.person.id;
-    setLink(made);
-  };
+  const linkOf = page === LINK_PAGE && link?.person.id;
+  useEffect(() => {
+    // Whose row has the focus when the page is left.
+    if (linkOf) lookedAt.current = linkOf;
+  }, [linkOf]);
   const pageButtons = useRef<Record<string, HTMLButtonElement | null>>({});
   const shown = useRef(page);
   useEffect(() => {

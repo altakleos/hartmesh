@@ -445,6 +445,73 @@ describe("a new link", () => {
   });
 });
 
+describe("a refusal", () => {
+  const brought: string[] = [];
+  beforeEach(() => {
+    brought.length = 0;
+    rs.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
+      this: Element,
+    ) {
+      brought.push(this.textContent);
+    });
+  });
+  /** Until nothing more is asked for in the frames that follow. */
+  const frames = () =>
+    act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  const times = (words: string) =>
+    brought.filter((text) => text === words).length;
+
+  it("comes into view each time, and leaves the field its focus", async () => {
+    const words = "That is not your password.";
+    show(accounts([reader(), linked({}, { own_password: true })]));
+    await press("New link for Blake Rivers");
+    await screen.findByLabelText("Your own password");
+    type("Your own password", "wrong");
+    answer = refuses(403, "own_password_wrong");
+    for (const time of [1, 2]) {
+      field("Your own password").focus();
+      await press("Make new link");
+      await within(screen.getByRole("dialog")).findByText(words);
+      await frames();
+      expect(times(words)).toBe(time);
+      // The field was brought there before it, and not after.
+      expect(brought.at(-1)).toBe(words);
+      expect(document.activeElement).toBe(field("Your own password"));
+    }
+  });
+  it("comes into view under a name", async () => {
+    show(accounts([reader(), linked()]));
+    const details = await open("Blake Rivers");
+    fireEvent.click(within(details).getByText("Change name"));
+    await screen.findByLabelText("Name");
+    type("Name", "blake@example.com");
+    answer = refuses(422, "not_understood");
+    await press("Save");
+    await screen.findByText("A name can't be an email address.");
+    await frames();
+    expect(times("A name can't be an email address.")).toBe(1);
+  });
+  it("comes into view on the page for somebody new, also where nothing was sent", async () => {
+    show(accounts([reader()]), { page: "add" });
+    await screen.findByLabelText("Their email address");
+    await frames();
+    expect(brought).toEqual([]);
+    for (const time of [1, 2]) {
+      await press("Add person");
+      await frames();
+      expect(times((await screen.findByRole("alert")).textContent)).toBe(time);
+    }
+    expect(posts).toEqual([]);
+    type("Their email address", "casey@example.com");
+    answer = refuses(400, "email_already_exists");
+    await press("Add person");
+    const here = "casey@example.com is here already.";
+    await screen.findByText(here);
+    await frames();
+    expect(times(here)).toBe(1);
+  });
+});
+
 describe("the key of a link", () => {
   const everywhere = () =>
     [
@@ -644,6 +711,64 @@ describe("adding a person", () => {
     await send();
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe("casey@example.com is here already.Details");
+    // Nobody has the link that went with the answer.
+    fireEvent.click(within(alert).getByRole("button"));
+    const details = await screen.findByRole("dialog");
+    answer = made(true);
+    fireEvent.click(within(details).getByText("New link"));
+    await message();
+    expect(document.body.textContent).not.toContain("you sent before");
+  });
+  it("keeps what is typed when the link of a row comes late", async () => {
+    show(accounts([reader(), linked()]));
+    let arrive = () => undefined as void;
+    answer = () =>
+      new Promise((resolve) => {
+        arrive = () => void made()().then(resolve);
+      });
+    await press("New link for Blake Rivers");
+    await press("Add a person");
+    await screen.findByLabelText("Their email address");
+    type("Their email address", "casey@example.com");
+    await act(async () => arrive());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(field("Their email address").value).toBe("casey@example.com");
+    // The new person's link first, then the one that waited.
+    answer = added;
+    await send();
+    expect(await message()).toContain("casey@example.com");
+    expect(document.body.textContent).not.toContain("blake.rivers@");
+    await back();
+    await waitFor(() =>
+      expect(document.body.textContent).toContain(
+        "sign in at http://localhost with blake.rivers@example.com".replace(
+          "http://localhost",
+          window.location.origin,
+        ),
+      ),
+    );
+    await back();
+    await row("Blake Rivers");
+    expect(document.documentElement.outerHTML).not.toContain(KEY);
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(
+        "New link for Blake Rivers",
+      ),
+    );
+  });
+  it("shows a late link once the page is left without a word", async () => {
+    show(accounts([reader(), linked()]));
+    let arrive = () => undefined as void;
+    answer = () =>
+      new Promise((resolve) => {
+        arrive = () => void made()().then(resolve);
+      });
+    await press("New link for Blake Rivers");
+    await press("Add a person");
+    await screen.findByLabelText("Their email address");
+    await act(async () => arrive());
+    await back();
+    expect(await message()).toContain(KEY);
   });
   it("is the released form while the Gateway makes no links", async () => {
     page([fromOlderGateway(reader())]);

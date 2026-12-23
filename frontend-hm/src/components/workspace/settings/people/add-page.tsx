@@ -11,6 +11,7 @@ import type { MadeLink } from "@/core/people/links";
 
 import { NAME_LENGTH } from "./change-name";
 import { TIGHT, usePeopleCopy } from "./copy";
+import { ComesIntoView, Refusal } from "./refusal";
 
 /** An address and a name; the account and its link follow. */
 export function AddPage({
@@ -33,6 +34,7 @@ export function AddPage({
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [unsent, setUnsent] = useState("");
+  const [tries, setTries] = useState(0);
   const field = useRef<HTMLInputElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
   const { busy, forget } = acts;
@@ -79,6 +81,7 @@ export function AddPage({
         ? ""
         : copy.add.noAddress;
     setUnsent(wrong);
+    setTries(tries + 1);
     if (wrong) field.current?.focus();
     else void acts.add(typed, name).then((link) => link && onMade(link));
   }
@@ -108,9 +111,10 @@ export function AddPage({
             onChange={(event) => change(setEmail)(event.target.value)}
           />
           {wrongAddress && (
-            <p id={`${id}-email-error`} role="alert" className="text-bad">
+            // The same one again stays, but is said anew.
+            <Refusal key={tries} id={`${id}-email-error`}>
               {wrongAddress}
-            </p>
+            </Refusal>
           )}
         </div>
         <div className="space-y-1.5">
@@ -131,48 +135,44 @@ export function AddPage({
           <p id={`${id}-hint`} className="text-muted-foreground">
             {copy.add.nameHint}
           </p>
-          {wrongName && (
-            <p role="alert" className="text-bad">
-              {wrongName}
-            </p>
-          )}
+          {wrongName && <Refusal>{wrongName}</Refusal>}
         </div>
         {here && (
-          <StatusBlock
-            kind="incomplete"
-            className={TIGHT}
-            role="alert"
-            title={copy.add.here(typed)}
-            action={
-              person && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  aria-label={copy.detailsOf(fullName(person))}
-                  onClick={() => onDetails(person.id)}
-                >
-                  {copy.details}
-                </Button>
-              )
-            }
-          >
-            {person?.state === "off" && <p>{copy.add.off(person.name)}</p>}
-          </StatusBlock>
+          <ComesIntoView when={kind}>
+            <StatusBlock
+              kind="incomplete"
+              className={TIGHT}
+              role="alert"
+              title={copy.add.here(typed)}
+              action={
+                person && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    aria-label={copy.detailsOf(fullName(person))}
+                    onClick={() => onDetails(person.id)}
+                  >
+                    {copy.details}
+                  </Button>
+                )
+              }
+            >
+              {person?.state === "off" && <p>{copy.add.off(person.name)}</p>}
+            </StatusBlock>
+          </ComesIntoView>
         )}
         {full && (
-          <div className="space-y-2">
-            <p role="alert">{copy.full(seats?.allowed ?? 0, provider)}</p>
-            <ProviderSupportLink
-              provider={providerName}
-              supportURL={supportURL}
-            />
-          </div>
+          <ComesIntoView when={kind}>
+            <div className="space-y-2">
+              <p role="alert">{copy.full(seats?.allowed ?? 0, provider)}</p>
+              <ProviderSupportLink
+                provider={providerName}
+                supportURL={supportURL}
+              />
+            </div>
+          </ComesIntoView>
         )}
-        {failed && (
-          <p role="alert" className="text-bad">
-            {failed}
-          </p>
-        )}
+        {failed && <Refusal>{failed}</Refusal>}
       </div>
       <div className="mt-auto grid md:max-w-60">
         <WaitingButton

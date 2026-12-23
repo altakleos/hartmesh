@@ -41,6 +41,7 @@ import {
   NewLinkQuestion,
   useLinkProblem,
 } from "./new-link";
+import { Refusal } from "./refusal";
 
 /** What is known about somebody, one sentence for each fact. */
 function useFacts(person: Account, seats: boolean) {
@@ -391,11 +392,7 @@ export function PersonDetails({
               {busy && pressed === "link" ? t.common.loading : copy.link.button}
             </WaitingButton>
           )}
-          {problemHere && (
-            <p role="alert" className="text-bad text-sm">
-              {problemHere}
-            </p>
-          )}
+          {problemHere && <Refusal className="text-sm">{problemHere}</Refusal>}
           {person.may.includes("turn_on") && (
             <WaitingButton
               busy={busy && pressed === "turn_on"}
@@ -480,9 +477,7 @@ export function PersonDetails({
               </p>
             )}
             {problem && (
-              <p role="alert" className="text-bad">
-                {problemWith("turn_off", copy.refused.off)}
-              </p>
+              <Refusal>{problemWith("turn_off", copy.refused.off)}</Refusal>
             )}
           </ActionDialog>
         )}
@@ -509,11 +504,7 @@ export function PersonDetails({
                 <p>{copy.delete.stays(name)}</p>
               </>
             )}
-            {deleteProblem && (
-              <p role="alert" className="text-bad">
-                {deleteProblem}
-              </p>
-            )}
+            {deleteProblem && <Refusal>{deleteProblem}</Refusal>}
           </ActionDialog>
         )}
       </DialogContent>

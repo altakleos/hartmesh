@@ -5,6 +5,7 @@ import { ActionDialog } from "@/components/workspace/connections/parts";
 import type { Account } from "@/core/people/accounts";
 
 import { usePeopleCopy } from "./copy";
+import { Refusal } from "./refusal";
 
 /** What the Gateway keeps of a name. */
 export const NAME_LENGTH = 200;
@@ -68,11 +69,7 @@ export function ChangeName({
           {copy.name.hint}
         </p>
       </div>
-      {error && (
-        <p role="alert" className="text-bad">
-          {error}
-        </p>
-      )}
+      {error && <Refusal>{error}</Refusal>}
     </ActionDialog>
   );
 }
