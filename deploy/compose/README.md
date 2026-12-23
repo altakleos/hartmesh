@@ -112,7 +112,7 @@ get explicit `environment:` entries and never see a provider key.
 | `HARTMESH_AGENT_CONNECTIONS` | Bundles with this switch accept `on` (default) or `off`. It controls all service connection calls by synths. [Operation and rollback](#agent-connection-grants). |
 | `SANDBOX_READY_TIMEOUT` | The cold-start readiness budget, `sandbox.ready_timeout` in the rendered `config.yaml`: whole seconds from 60 to 600. Absent -- which is what every existing tenant `.env` is -- the template's 120 applies. Anything else (zero, a negative or fractional number, text, a value outside the range) refuses to render and the Gateway does not start, so no value can turn the deadline off (§ "Sandbox readiness budget"). |
 | `SANDBOX_CAPACITY_WAIT_TIMEOUT` | How long an acquisition waits for one of the two sandbox slots when both are in active use and nothing is parked to evict, `sandbox.capacity_wait_timeout` in the rendered `config.yaml`: whole seconds from 0 to 60, where 0 refuses at once. Absent, the template's 5 applies. Anything else refuses to render, so no value makes the wait unbounded (§ "Memory budget"). |
-| `HARTMESH_SIGN_ON_ADMINS` | Sign-on only. Comma-separated email addresses that become the provider's `admin_emails`: an address on it is created as `admin` at its first sign-in, every other address as `user`. Absent, the deployment has **no administrator** (§ "Sign-in"). |
+| `HARTMESH_SIGN_ON_ADMINS` | Sign-on only. Comma-separated email addresses that become the provider's `admin_emails`, looked up at every sign-in, which gives the role or ends it (§ "The list of administrators"). Absent, a new deployment has **no administrator** (§ "Sign-in"). |
 | `HARTMESH_SIGN_ON_SCOPES` | Sign-on only. Extra scopes to request, separated by spaces or commas, appended to the default `openid email profile`; some providers emit a claim only when its scope is asked for. Absent, the default three. |
 | `HARTMESH_SIGN_ON_CLIENT_AUTH` | Sign-on only. How the Gateway authenticates at the token endpoint: `client_secret_post` (absent) or `client_secret_basic`. The deployer registers the client to match. |
 | `HARTMESH_SIGN_ON_NAME` | Sign-on only. The label on the sign-in button ("Continue with …"), at most 64 printable characters. Absent, `Single sign-on`. |
@@ -198,9 +198,10 @@ provider is the one way in:
 - **Accounts** are created at a person's first sign-in and a verified email
   is required (the product's defaults). An address on
   `HARTMESH_SIGN_ON_ADMINS` is created as `admin`, any other as `user`.
-  First-admin initialization is closed in this mode, so that list is the only
-  way a sign-on-only deployment gets an administrator: **a deployment without
-  it has no administrator.** What each role may do is unchanged: an administrator holds
+  First-admin initialization is closed in this mode, so a sign-on-only
+  deployment gets its first administrator from that list, from the claim or from
+  `accounts make-administrator`: **without any of them it has no
+  administrator.** What each role may do is unchanged: an administrator holds
   the developer screens and the administrative routes (lockouts, skill
   install, MCP and integration configuration, sharing removal); a `user`
   runs ordinary chats with every tool and the sandbox.
@@ -296,11 +297,26 @@ leftover local-password account is cleared the way this guide's sign-on-only
 section already describes; an address held by someone who still works there
 is a duplicate to fix at the provider, not here.
 
-Where no role mapping is configured, the administrators' list is read from
-the address the sign-in settles on, so a changed address can promote or
-demote in the same sign-in. Where the stored address is left alone, the role
-is too, also when another account takes the new address during the sign-in.
-That is why the domain rule above is not
+**The list of administrators.** Where no role mapping is configured, every
+sign-in looks up `HARTMESH_SIGN_ON_ADMINS`, with the address the account has
+after it. Where the stored address is left alone, also because another account
+took the new one during the sign-in, the stored one is looked up.
+
+- A new entry gives the role, and a removed one ends it, both when that person
+  signs in again. A role given on the page **People** or with
+  `accounts make-administrator` outlasts a removed entry. Use `limit-role` where
+  you can't wait for the sign-in.
+- With no entry at all, sign-ins leave every role alone, and administrators can
+  end the ones that an earlier list gave. The first new entry puts the list back
+  into effect.
+- A sign-in never demotes the last administrator who can sign in. The Gateway
+  logs a warning instead.
+- **Check the list before you upgrade.** Earlier releases read it for a new
+  account or a changed address only, so an old list may lack people who are
+  administrators today. The upgrade changes no role, but their next sign-in
+  would. Add them, or remove every entry.
+
+That a changed address can promote or demote is why the domain rule above is not
 optional: without it, acquiring an address on the administrators' list would
 be a promotion the domain list exists to prevent.
 
@@ -404,8 +420,9 @@ HARTMESH_SIGN_ON_ROLES=admin=admin,member=user
   (a value without a role, or a role for a value that does not admit,
   refuses to render), it needs the admission claim, and it replaces
   `HARTMESH_SIGN_ON_ADMINS`: setting both refuses to render. Without the
-  mapping, roles come from the administrators' list at account creation, as
-  before.
+  mapping, roles come from the administrators' list and from what administrators
+  decide in the product. With it, only the provider can change a
+  role: the page **People** and `accounts make-administrator` refuse to.
 - **A half-set pair** -- the claim without values, values without the claim,
   or the mapping without the claim -- refuses to render and names the keys.
   Values and role entries are separated by commas only (a value may contain
@@ -625,9 +642,9 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   it changes nothing (`"changed": false`) and signs nobody out, and the flag
   finds nothing above the limit to cancel. `lift-role-limit` withdraws the
   limit and changes nothing else: the stored role stays where the limit held
-  it until a sign-in reads the role again -- the next sign-in where roles
-  follow the claim, and where they come from `admin_emails` instead, only a
-  sign-in that changes the account's address. Personal access tokens never
+  it until a sign-in reads the role again from the claim or from `admin_emails`,
+  or until somebody makes the person an administrator again. What an administrator
+  decided before the limit does not come back. Personal access tokens never
   reach an administrator route, whether or not a limit holds. Restoring a
   database backup taken before a limit was set drops that limit with it;
   re-apply your record afterwards, as after any restore.
@@ -636,7 +653,8 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   who is turned on, past their set-up and able to sign in the way this
   deployment is configured: `"error": "last_administrator"`, a `note`, exit
   **1**, nothing changed. With `--subjects` only the entry that would take the
-  last one is refused. Make someone else an administrator first, or pass
+  last one is refused. Make someone else an administrator first
+  (`make-administrator`, or on the page **People**), or pass
   `--allow-no-administrator` to do it all the same. Two commands at the same
   moment cannot take one administrator each. A sign-in whose claim no longer
   says `admin` does not take the role from the last administrator either: it
@@ -996,6 +1014,7 @@ that you turned off. A role limit is yours alone.
 | `accounts enable --restore-held` | Like **Turn on again**. Without `--restore-held` everything held stays off and its record is discarded. |
 | `accounts release-seat` | Like **Delete account**, for an account that is off. Final. |
 | `accounts new-link` | Like **New link**. Local passwords only. |
+| `accounts make-administrator` | Like **Make administrator**, and it works before a first sign-in too. |
 | `add_user` | A new account with a one-time password (§ "Adding a person"). |
 | `reset_admin` | A one-time password for an account whose person is locked out. |
 
@@ -1025,6 +1044,37 @@ also works for the only administrator. With an `error`, exit **1**, no link was 
 an account of the company sign-in, one that is turned off or deleted, and on a
 sign-on-only installation. When the error says that the link could not be stored,
 run the command again; a second link ends the first.
+
+#### `make-administrator`
+
+It gives the role to an account you name, for instance when nobody is left who can
+open **People**. Local and company accounts both work:
+
+```bash
+accounts make-administrator --email pat@example.com
+```
+
+```json
+{"command": "make-administrator", "identity": {"kind": "local", "id": "…", "email": "pat@example.com"}, "verdict": "made", "changed": true, "link_ended": false, "account": {"…": "…"}, "note": "…", "returncode": 0}
+```
+
+The role holds at once, and open sessions go on. The page **People** names the
+provider as the one who gave it. Administrators can end it there, but not while
+`HARTMESH_SIGN_ON_ADMINS` has the address as well; `note` tells which case it is.
+Removing the address from that setting does not end it. A repeated call changes
+nothing and answers `already`.
+
+An unused link is ended, because it was handed out for an ordinary account. Then
+`link_ended` is `true`: run `accounts new-link` next, or the person can't get in.
+
+An `error` with exit **1** means that nothing changed. The account is turned off,
+deleted or under a role limit, it can't sign in here, or its role comes from the
+claim. If the error says that the role could not be stored, run the command again.
+
+In `accounts list`, `administrator_sources` tells where the role comes from:
+`provider` (the list), `claim`, `here` (decided by an administrator or with this
+command) or `start`. `by` says who decided, and `at` is `null` where the day was not
+recorded. The list is empty for everybody else.
 
 #### `reset_admin`
 
@@ -3374,6 +3424,7 @@ backend working directory; it does not synchronize or install packages.
 | `accounts release-seat --email ADDRESS` | **Delete a turned-off account for good**, with the person's conversations, files, memory, projects, scheduled tasks, connections and private synths. It asks nothing before it begins and cannot be undone. Shared synths stay, without an owner. What stays is listed in § "Seats, and the account of a person who has left". |
 | `accounts release-seat --id ACCOUNT_UUID` | The same by the stable ID, and the way to try again. **On an account that an earlier version released, it deletes what that version kept.** |
 | `accounts new-link --email ADDRESS` | End the password, sessions and access tokens of a password account and print a link to choose a new password (§ "`new-link`"). |
+| `accounts make-administrator --email ADDRESS` | Give the administrator role to an account, also when no administrator can sign in (§ "`make-administrator`"). |
 
 Each invocation emits the account tool's own JSON document. `release-seat`
 refuses an enabled account with `error: not_disabled` and exit 1. Exit 2 with

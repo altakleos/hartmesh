@@ -18,6 +18,37 @@ Deleting an account is the only thing that frees its seat.
 You can't turn off or delete your own account, nor that of the last
 administrator who can sign in.
 
+## Administrators
+
+Have at least two, so that one can help when the other can't sign in. If you are
+alone in the role, your own Details remind you.
+
+Open somebody's Details and press **Make administrator**. The button is there once
+the person has signed in, while their account is on and no link waits for them. They can use **People** right
+away, without signing in again. **No longer an administrator** ends the role just as
+fast. Chats, files and synths stay with the person, and so does work in progress,
+except a large job, which stops. If you have a password, you are asked for it both
+times. Your own role is for another administrator to change, and the last
+administrator always stays one.
+
+The line in Details depends on who gave the role:
+
+| In Details | Meaning | Who can end it |
+| --- | --- | --- |
+| "made by", a name and a date | An administrator or the provider pressed the button or ran the command | Any other administrator |
+| "since the start" | The person set up the installation, or had the role before sources were recorded | Any other administrator |
+| "set by" the provider | The address is on a list in the settings of the server | Whoever runs the server |
+| The provider decides | The company account carries the role | Whoever looks after the company accounts |
+
+The list matters only with the company account, each time a person signs in. A new
+entry gives the role then, and a removed one ends it. Two groups keep it all the
+same: people whom an administrator has also given the role, and the last
+administrator. If the settings have no list any more, its administrators stay, read
+"since the start", and can be changed on this page.
+
+Whoever runs the server can also hold somebody at a lower role. Details then show
+the reason instead of the button.
+
 ## Add a person
 
 How somebody gets an account depends on how people sign in here.
@@ -162,5 +193,6 @@ With the company account, somebody whose account was deleted stays out, even
 though the sign-in provider still knows them. They are listed under **Deleted**
 with their name and address, which are kept for this.
 **Let in again** allows them to sign in. They start with a new, empty account
-that takes a seat and has their name; nothing else of the old one returns. It is refused while no seat is
+that takes a seat and has their name; nothing else of the old one returns. If they were an
+administrator, only the company's sign-in can bring that back by itself. It is refused while no seat is
 free or while another account has their address.
