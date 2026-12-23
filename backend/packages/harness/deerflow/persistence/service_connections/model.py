@@ -85,7 +85,7 @@ class ServiceConnectionRow(Base):
     refresh_lease_owner: Mapped[str | None] = mapped_column(String(36))
     refresh_lease_until: Mapped[float | None] = mapped_column(Double)
     issued_hosts: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
-    # The app it was made with and renews with: the company's ``own`` or the ``provider``'s.
+    # Whose app holds this access, also for its renewal: the company's ``own`` or the ``provider``'s.
     client_origin: Mapped[str] = mapped_column(String(16), server_default="own")
     # Judged at each sign-in with the provider's app; empty means never judged.
     private_account: Mapped[bool | None] = mapped_column(Boolean)
