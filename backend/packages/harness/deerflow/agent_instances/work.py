@@ -144,6 +144,7 @@ class AgentWork:
             if current_attempt:
                 attempt = (await session.execute(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == snapshot["id"]).order_by(AgentWorkAttemptRow.created_at.desc(), AgentWorkAttemptRow.id.desc()).limit(1))).scalar_one_or_none()
         from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
+        from deerflow.persistence.run.model import RunRow
 
         live_request = await session.scalar(select(HumanInputRequestRow.id).where(HumanInputRequestRow.work_id == snapshot["id"], HumanInputRequestRow.state != "closed")) if current_attempt else None
         suggestion = (
@@ -185,6 +186,12 @@ class AgentWork:
             if attempt
             else None,
         )
+        if attempt is not None and attempt.status == "failed" and attempt.run_id is not None and attempt.contained_reason is None:
+            # Only the run's owner may read the run, and everybody who reads
+            # the assignment is told that the steps ran out. No other reason.
+            reason = await session.scalar(select(RunRow.stop_reason).where(RunRow.run_id == attempt.run_id, RunRow.thread_id == attempt.thread_id))
+            if reason == "recursion_capped":
+                value["attempt"]["stop_reason"] = reason
         return self._execution_projection(value, execution_state)
 
     @staticmethod

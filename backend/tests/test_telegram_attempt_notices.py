@@ -1,5 +1,7 @@
 """Attempt notifications use the exact settlement and its recorded run."""
 
+from uuid import uuid4
+
 import pytest
 from _telegram_repository_test_support import db as db
 from sqlalchemy import select
@@ -9,10 +11,12 @@ from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
 from app.telegram_bots.producer import _item
+from deerflow.agent_instances.work_execution_contract import ReportWork
+from deerflow.persistence.agent_instances.model import AgentLifecycleRow
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 
 
-async def ended(e, kind, *, reason=None, contained_reason="run-orphaned"):
+async def ended(e, kind, *, reason=None, contained_reason="run-orphaned", asks=False):
     from test_telegram_work_event_intents import activate, setup
 
     from deerflow.persistence.models.run_event import RunEventRow
@@ -32,7 +36,6 @@ async def ended(e, kind, *, reason=None, contained_reason="run-orphaned"):
         attachment_id = None
         if contained_reason == "operator":
             from datetime import UTC, datetime
-            from uuid import uuid4
 
             from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
             from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow
@@ -62,6 +65,11 @@ async def ended(e, kind, *, reason=None, contained_reason="run-orphaned"):
                 (await writer.get(AgentWorkAttemptRow, scope.attempt_id)).attachment_id = attachment_id
         assert await scope.service.settle_contained(instance_id=e.instance.id, host_id="fixture-host", reason=contained_reason, attachment_id=attachment_id, live_run_ids=frozenset()) == [scope.attempt_id]
     else:
+        if asks:
+            current = (await scope.context(execution))["work"]
+            await scope.report(
+                execution, ReportWork(operation_id=uuid4().hex, expected_revision=current["revision"], action="request_input", statement="Which source?", purpose="information", reason="Need context", expected_response="A guide")
+            )
         await scope.finish(execution, run, settled=True)
     await worker.tick()
     async with e.db.sessions() as reader:
@@ -138,6 +146,87 @@ async def test_failed_notice_uses_exact_recorded_run_reason(work_delivery, reaso
     text = [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"][0].parameters["text"]
     assert text.startswith("Failed:" if reason == "unrecognized" else "Did not start:")
     assert "unrecognized" not in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("manager", [False, True])
+async def test_step_limit_notice_says_so_to_the_owner_and_to_a_colleague(work_delivery, manager):
+    e = work_delivery
+    item = await ended(e, "attempt.failed", reason="recursion_capped")
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "owner" if manager else "shared")
+    await prepare(e, item=item)
+    message(e.channel.bot.request, identity=2831)
+    assert await e.sender.tick() == 1
+    await e.sender.drain()
+    assert not e.dispatch_errors, e.dispatch_errors
+    call = [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"][0]
+    edit = ", or edit the assignment to ask for less" if manager else ""
+    assert call.parameters["text"].startswith("Failed: ")
+    assert (f"Fixture employee stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files. Press Resume to go on{edit}.") in call.parameters["text"].replace("&#x27;", "'")
+    assert "error" not in call.parameters["text"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("locale", ["en-US", "zh-CN"])
+@pytest.mark.parametrize("why", ["question-pending", "lifecycle-pending"])
+async def test_step_limit_notice_names_no_button_it_does_not_carry(work_delivery, why, locale):
+    from deerflow.persistence.telegram_bots.model import TelegramPersonSettingsRow
+
+    e = work_delivery
+    e.live.config.model_extra["telegram_bots"] = {"public_base_url": "https://app.example.test"}
+    item = await ended(e, "attempt.failed", reason="recursion_capped", asks=why == "question-pending")
+    async with e.db.sessions.begin() as writer:
+        (await writer.get(TelegramPersonSettingsRow, e.link.owner_user_id)).locale = locale
+        for row in await writer.scalars(select(TelegramOutboxRow).where(TelegramOutboxRow.id != item.id)):
+            row.state = "sent"
+        if why == "lifecycle-pending":
+            writer.add(
+                AgentLifecycleRow(
+                    instance_id=e.instance.id,
+                    operation_id=uuid4().hex,
+                    actor_id=e.actor.subject_id,
+                    generation=1,
+                    home_generation=1,
+                    home_id=e.instance.home_id,
+                    request={},
+                    attachment_ids=[],
+                    phase="pending",
+                    prior_status="active",
+                )
+            )
+    await prepare(e, item=item)
+    message(e.channel.bot.request, identity=2841)
+    assert await e.sender.tick() == 1
+    await e.sender.drain()
+    assert not e.dispatch_errors, e.dispatch_errors
+    call = [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"][0]
+    buttons = [button for row in call.parameters["reply_markup"]["inline_keyboard"] for button in row]
+    assert not {"Resume", "继续"} & {button["text"] for button in buttons}
+    end = {"en-US": "What it did so far is in its files.", "zh-CN": "已完成的内容保留在它的文件中。"}[locale]
+    assert call.parameters["text"].replace("&#x27;", "'").endswith(end), call.parameters["text"]
+
+
+@pytest.mark.parametrize("locale,sentence", [("en-US", "The work ended with an error."), ("zh-CN", "工作因错误而结束。")])
+def test_a_step_limit_notice_stored_before_the_sentence_keeps_its_wording(locale, sentence):
+    from app.telegram_bots.attempt_text import attempt_html
+
+    stored = {"name": "Hazel", "objective": "Compare the lists", "reason": "recursion_capped", "reader_is_manager": True}
+    assert sentence in attempt_html("attempt.failed", stored, locale)
+
+
+@pytest.mark.parametrize(
+    "manager,sentence",
+    [
+        (True, "Hazel 尚未完成就停止了：它已用完一项工作允许的步骤数。已完成的内容保留在它的文件中。点击“继续”继续，或编辑任务以减少工作内容。"),
+        (False, "Hazel 尚未完成就停止了：它已用完一项工作允许的步骤数。已完成的内容保留在它的文件中。点击“继续”继续。"),
+    ],
+)
+def test_step_limit_notice_in_chinese(manager, sentence):
+    from app.telegram_bots.attempt_text import attempt_html
+
+    values = {"name": "Hazel", "objective": "比较价目表", "reason": "recursion_capped", "step_limit": True, "resume_offered": True, "reader_is_manager": manager}
+    assert sentence in attempt_html("attempt.failed", values, "zh-CN")
 
 
 @pytest.mark.asyncio

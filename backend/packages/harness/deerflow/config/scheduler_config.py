@@ -37,7 +37,7 @@ class SchedulerConfig(BaseModel):
         default=1000,
         ge=1,
         description=(
-            "LangGraph recursion_limit for scheduler-launched runs. Read at dispatch "
+            "LangGraph recursion_limit for scheduler-launched runs and assignments. Read at dispatch "
             "time (not captured into ScheduledTaskService). The default matches the "
             "web UI's interactive budget (1000) so scheduled and interactive runs "
             "behave identically out of the box. Values above "

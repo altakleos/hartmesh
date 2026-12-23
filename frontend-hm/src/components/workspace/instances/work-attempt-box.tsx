@@ -219,7 +219,9 @@ function AttemptBox({
   const cause = workStopCause(attempt?.id ?? "", history.data?.events ?? []);
   const actor = usePersonName("actor" in cause ? cause.actor : "", true);
   const reason =
-    ended.data?.stop_reason ?? (attempt?.did_not_start ? "busy" : null);
+    attempt?.stop_reason ??
+    ended.data?.stop_reason ??
+    (attempt?.did_not_start ? "busy" : null);
   const label = uncertainEnding
     ? "succeeded"
     : workAttemptLabel(record, reason);
@@ -340,6 +342,10 @@ function AttemptBox({
         break;
       case "storage-busy":
         ending = t.agentInstances.filesBusy(name);
+        break;
+      case "recursion_capped":
+        // `manager` is who may edit the assignment.
+        ending = copy.attempt.stepLimit(name, action, manager);
         break;
       default:
         ending = (

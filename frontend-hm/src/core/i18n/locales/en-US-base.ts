@@ -233,6 +233,8 @@ export function createEnUS(product: string): Translations {
           `${name} is starting for other work. Press ${action} again in a moment.`,
         startFailed: (name, action, support) =>
           `${name}'s workspace could not start, so no work was done. Press ${action} to try again; if this keeps happening, ask ${support}.`,
+        stepLimit: (name, action, mayEdit) =>
+          `${name} stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files. Press ${action} to go on${mayEdit ? ", or edit the assignment to ask for less" : ""}.`,
       },
       workLimit: {
         one: "Another assignment is running, and only one can run at a time here. You can start this one when the other finishes.",

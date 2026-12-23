@@ -194,7 +194,7 @@ async def test_consumer_work_resumes_in_its_conversation_after_the_services_reop
     row = await service.work.command(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"], request=command(row, "edit", objective=objective, success_criteria=criteria))
     async with sf.kw["bind"].begin() as conn:
         for model in (RunRow, RunChangeClockRow):
-            await conn.run_sync(model.__table__.create)
+            await conn.run_sync(model.__table__.create, checkfirst=True)
     from sqlalchemy import select
 
     from deerflow.persistence.spaces.files import SpaceBackingRow

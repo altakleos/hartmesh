@@ -1645,7 +1645,7 @@ def _resolve_max_recursion_limit() -> int:
 
 
 def _resolve_scheduler_recursion_limit() -> int:
-    """Resolve the scheduled-run recursion_limit from ``AppConfig.scheduler``.
+    """Resolve the recursion_limit of scheduled runs and assignments from ``AppConfig.scheduler``.
 
     Falls back to ``_DEFAULT_RECURSION_LIMIT`` when the app config cannot be
     loaded so a missing ``config.yaml`` in tests still launches with the server
@@ -1667,7 +1667,7 @@ def _resolve_scheduler_recursion_limit() -> int:
         max_limit = _resolve_max_recursion_limit()
         if raw > max_limit:
             logger.warning(
-                "scheduler.recursion_limit %d exceeds max_recursion_limit %d; clamped to %d for scheduled runs",
+                "scheduler.recursion_limit %d exceeds max_recursion_limit %d; clamped to %d for scheduled runs and assignments",
                 raw,
                 max_limit,
                 max_limit,
@@ -1675,7 +1675,7 @@ def _resolve_scheduler_recursion_limit() -> int:
         return min(raw, max_limit)
     except Exception:
         logger.warning(
-            "failed to load app config; falling back to recursion_limit=%d for scheduled runs",
+            "failed to load app config; falling back to recursion_limit=%d for scheduled runs and assignments",
             _DEFAULT_RECURSION_LIMIT,
         )
         return _DEFAULT_RECURSION_LIMIT

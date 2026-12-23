@@ -19,20 +19,31 @@ def detail_dates(detail, clock):
     return format_work_dates(detail.record, clock.settings, zone=clock.zone)
 
 
+def _detail_controls(source, basis, link):
+    """The assignment preview and the buttons a notice carries from it."""
+    from app.telegram_bots.work_view_sources import present_view
+
+    detail = present_view(replace(source, key="view.detail", values=source.work["detail_dates"]), basis, link)
+    allowed = {"work_start", "work_change"} if source.key == "attempt.no_result" and basis.get("manager_navigation") == 1 else {"work_start"}
+    controls = tuple(tuple(button for button in line if button.get("kind") in allowed) for line in detail.keyboard)
+    return detail, tuple(line for line in controls if line)
+
+
+def offers_resume(source, basis, link):
+    """Whether this notice carries the Resume button a sentence may name."""
+    return "detail" in source.work and bool(_detail_controls(source, basis, link)[1])
+
+
 def present_news_detail(source, basis, link, view):
     """Rendering reuse does not change the event carrier's source identity."""
     from app.telegram_bots.split import split_html, visible_text
-    from app.telegram_bots.work_view_sources import present_view
     from app.telegram_bots.work_views import WorkViewPresentation
 
     if basis["concealed"] or source.key not in ACTION_NEWS_KEYS or "detail" not in source.work:
         return view
     if source.key == "request.answered" and source.values.get("open_assignment") is not True:
         return view
-    detail = present_view(replace(source, key="view.detail", values=source.work["detail_dates"]), basis, link)
-    allowed = {"work_start", "work_change"} if source.key == "attempt.no_result" and basis.get("manager_navigation") == 1 else {"work_start"}
-    controls = tuple(tuple(button for button in line if button.get("kind") in allowed) for line in detail.keyboard)
-    controls = tuple(line for line in controls if line)
+    detail, controls = _detail_controls(source, basis, link)
     if not controls:
         return view
     html = "\n\n".join("".join(part["html"] for part in presentation.parts) for presentation in (view, detail))

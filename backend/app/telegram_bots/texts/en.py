@@ -214,6 +214,11 @@ TEXTS: dict[str, str] = {
     "attempt.failed.files-full_ask": "{name}'s files are full, so {name} cannot start. On the web, delete a conversation's files or a conversation only you are in, or ask {owner} to remove files from the library.",
     "attempt.failed.storage-busy": "{name}'s files were being changed at that moment and could not be used.",
     "attempt.failed.other": 'Failed: "{objective}"\nThe work ended with an error. Work so far is kept.',
+    "attempt.failed.step_limit": (
+        'Failed: "{objective}"\n{name} stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files. Press Resume to go on, or edit the assignment to ask for less.'
+    ),
+    "attempt.failed.step_limit_ask": 'Failed: "{objective}"\n{name} stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files. Press Resume to go on.',
+    "attempt.failed.step_limit_stopped": 'Failed: "{objective}"\n{name} stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files.',
     "attempt.no_result": (
         'Ended without a result: "{objective}"\n{name} stopped without reporting a result or asking a question. '
         "What {name} wrote last is in the assignment's conversation on the web. If {name} asked something there, change the assignment to say it, then resume."

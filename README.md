@@ -6104,7 +6104,7 @@ strict. This policy also applies when conversation schedule tools are disabled;
 it does not authorize sensitive actions or substitute for user authorization.
 
 
-Scheduled runs use `scheduler.recursion_limit` in `config.yaml` (default `1000`, matching the web UI's interactive budget). Values above `max_recursion_limit` are clamped. This field is read at dispatch, so the next scheduled run picks it up without a Gateway restart.
+Scheduled runs and assignments use `scheduler.recursion_limit` in `config.yaml` (default `1000`, matching the web UI's interactive budget). Values above `max_recursion_limit` are clamped. This field is read when the run starts, so the next one picks it up without a Gateway restart. An assignment that uses it up stays open, and its page says so.
 
 When a scheduled occurrence reaches its configured time limit, its failed outcome
 and timeout explanation remain in the history even if the worker reports a late
