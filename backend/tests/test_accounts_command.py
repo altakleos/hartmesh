@@ -258,6 +258,7 @@ async def test_release_email_frees_the_address_and_keeps_everything_else(stores)
     """The remedy for an address held by an account nobody can use any more."""
     users, tokens, schedules = stores
     account = await _seed(users, tokens, schedules, _provider_account(role="admin"))
+    await users.create_user(_provider_account("owner@example.com", "sub-owner", role="admin"))
     command = AccountsCommand(users, tokens=tokens, schedules=schedules)
     await command.run("disable", issuer=ISSUER, subject="sub-pat")
 

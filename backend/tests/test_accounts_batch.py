@@ -477,6 +477,7 @@ async def test_enable_refuses_a_subject_that_names_two_accounts_and_isolates_a_f
 
 @pytest.mark.anyio
 async def test_limit_role_takes_many_identities_and_waits_once_for_the_runs_above_it(stores) -> None:
+    await stores.users.create_user(_account("sub-owner", role="admin"))
     first = await stores.users.create_user(_account("sub-a", role="admin"))
     second = await stores.users.create_user(_account("sub-b", role="admin"))
     runs = [await _seed_run(stores, str(account.id), role="admin") for account in (first, second)]
@@ -498,6 +499,7 @@ async def test_limit_role_takes_many_identities_and_waits_once_for_the_runs_abov
 
 @pytest.mark.anyio
 async def test_each_limit_role_entry_carries_its_own_runs_and_exit_status(stores) -> None:
+    await stores.users.create_user(_account("sub-owner", role="admin"))
     first = await stores.users.create_user(_account("sub-a", role="admin"))
     await stores.users.create_user(_account("sub-b", role="admin"))
     run_id = await _seed_run(stores, str(first.id), role="admin")
@@ -530,6 +532,7 @@ async def test_a_failure_lifting_one_limit_does_not_stop_the_others(stores, monk
 
 @pytest.mark.anyio
 async def test_a_fault_listing_one_identity_s_runs_above_the_limit_is_that_identity_s_alone(stores, monkeypatch: pytest.MonkeyPatch) -> None:
+    await stores.users.create_user(_account("sub-owner", role="admin"))
     broken = await stores.users.create_user(_account("sub-a", role="admin"))
     fine = await stores.users.create_user(_account("sub-b", role="admin"))
     run_id = await _seed_run(stores, str(fine.id), role="admin")
@@ -551,14 +554,14 @@ async def test_a_fault_listing_one_identity_s_runs_above_the_limit_is_that_ident
 
 @pytest.mark.anyio
 async def test_the_last_administrator_is_refused_and_the_others_are_still_limited(stores) -> None:
-    """With local passwords on, no limit may leave the deployment without an administrator."""
+    """No limit may leave the deployment without an administrator."""
     first = await stores.users.create_user(_account("sub-a", role="admin"))
     second = await stores.users.create_user(_account("sub-b", role="admin"))
 
-    document = await _command(stores, setup_opens_without_admin=True).run("limit-role", issuer=ISSUER, subjects=["sub-a", "sub-b"])
+    document = await _command(stores).run("limit-role", issuer=ISSUER, subjects=["sub-a", "sub-b"])
 
     assert _entry(document, "sub-a")["verdict"] == "limited"
-    assert "no administrator" in _entry(document, "sub-b")["error"] and _entry(document, "sub-b")["verdict"] == "refused" and _entry(document, "sub-b")["returncode"] == 1
+    assert _entry(document, "sub-b")["error"] == "last_administrator" and "--allow-no-administrator" in _entry(document, "sub-b")["note"] and _entry(document, "sub-b")["verdict"] == "refused" and _entry(document, "sub-b")["returncode"] == 1
     assert (await stores.users.get_user_by_id(str(first.id))).system_role == "user"
     assert (await stores.users.get_user_by_id(str(second.id))).system_role == "admin"
     assert document["returncode"] == 1

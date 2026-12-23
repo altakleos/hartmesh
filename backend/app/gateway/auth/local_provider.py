@@ -1,7 +1,9 @@
 """Local email/password authentication provider."""
 
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from typing import Any
 
 from app.gateway.auth.account_acts import Actor
 from app.gateway.auth.models import User
@@ -73,7 +75,17 @@ class LocalAuthProvider(AuthProvider):
         """Get user by ID."""
         return await self._repo.get_user_by_id(user_id)
 
-    async def create_user(self, email: str, password: str | None = None, system_role: str = "user", needs_setup: bool = False, *, signing_in: bool = False, added_by: Actor | None = None) -> User:
+    async def create_user(
+        self,
+        email: str,
+        password: str | None = None,
+        system_role: str = "user",
+        needs_setup: bool = False,
+        *,
+        signing_in: bool = False,
+        added_by: Actor | None = None,
+        admit: Callable[[Any], Awaitable[object]] | None = None,
+    ) -> User:
         """Create a new local user.
 
         Args:
@@ -83,6 +95,7 @@ class LocalAuthProvider(AuthProvider):
             needs_setup: If True, user must complete setup on first login
             signing_in: The person gets a session with the account: recorded as their first sign-in
             added_by: Who added the person; None when they came by themselves
+            admit: Asks in the creating transaction whether they still may
 
         Returns:
             Created User instance
@@ -95,7 +108,7 @@ class LocalAuthProvider(AuthProvider):
             needs_setup=needs_setup,
             last_sign_in_at=datetime.now(UTC) if signing_in else None,
         )
-        return await self._repo.create_user(user, added_by=added_by)
+        return await self._repo.create_user(user, added_by=added_by, admit=admit)
 
     async def create_first_admin(self, email: str, password: str) -> User | None:
         """Create the first admin account and record its sign-in, or return None if an admin has ever existed.
@@ -117,6 +130,10 @@ class LocalAuthProvider(AuthProvider):
     async def record_local_sign_in(self, user: User) -> bool:
         """Record a password sign-in before its session is given; False when the account changed since *user* was read."""
         return await self._repo.record_local_sign_in(str(user.id), token_version=user.token_version)
+
+    async def is_last_administrator(self, user: User) -> bool:
+        """Whether nobody else could administer without this account."""
+        return await self._repo.is_last_administrator(str(user.id))
 
     async def let_in_unrecorded(self, user: User, cause: Exception) -> User | None:
         """The account as it is stored, when its sign-in could not be written and it may be let in all the same.

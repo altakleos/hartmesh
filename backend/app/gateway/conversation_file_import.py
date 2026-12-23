@@ -23,6 +23,7 @@ from app.gateway.routers.spaces import _ERRORS, _actor, _http_error
 from app.gateway.storage_features import storage_feature
 from deerflow.config.paths import get_paths
 from deerflow.features.paths import FeaturePaths
+from deerflow.features.resources import StorageFeatureLinkRow
 from deerflow.files.store import SafeFileAccessUnavailable, StoreError, normalize_relative_path, open_regular_source
 from deerflow.persistence.agent_instances.model import AgentConversationRow
 from deerflow.persistence.shared_publications.model import SharedPublicationRow
@@ -138,6 +139,8 @@ class CapturedUpload:
 class CapturedFile(CapturedUpload):
     recheck: Callable[[], Awaitable[None]]
     admit_home_publication: Callable[[AsyncSession], Awaitable[None]]
+    # What ``admit_home_publication`` locks of Spaces: whoever calls it locks these with the Home, before the conversation.
+    source_spaces: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -167,12 +170,20 @@ class _SourceRole:
             raise HTTPException(403, "The source is unavailable for export")
         return cls(files, actor, namespace, key, observed)
 
+    @property
+    def space_id(self):
+        return self.observed[0][0]
+
     async def recheck(self, session=None):
         try:
             if session is None:
                 current = await _snapshot(self.files, self.actor, self.namespace, self.key, required=Permission.READ | Permission.EXPORT)
             else:
                 await self.files.registry._actor(self.actor, session=session)
+                # Its Space is locked already. Another one that has the role now is not, and is refused unlocked.
+                link = await session.get(StorageFeatureLinkRow, (self.namespace, self.key), populate_existing=True, with_for_update={"read": True})
+                if link is None or link.space_id != self.space_id:
+                    raise HTTPException(403, "The source is unavailable for export")
                 current = await _snapshot_in_session(session, self.files, self.actor, self.namespace, self.key, required=Permission.READ | Permission.EXPORT, lock=True)
         except InvalidPrincipal as exc:
             raise _http_error(exc) from None
@@ -180,6 +191,10 @@ class _SourceRole:
             raise HTTPException(403, "The source is unavailable for export") from None
         if current != self.observed:
             raise HTTPException(403, "The source is unavailable for export")
+
+
+def _spaces(role):
+    return () if role is None else (role.space_id,)
 
 
 def _missing():
@@ -379,7 +394,7 @@ async def _shared_capture(request: Request, source: SharedPublicationSource, max
             raise HTTPException(403, "A Home import requires the company's current Shared grant")
         await role.recheck(session)
 
-    return CapturedFile(PurePosixPath(row["path"]).name, content, digest, recheck, admit)
+    return CapturedFile(PurePosixPath(row["path"]).name, content, digest, recheck, admit, _spaces(role))
 
 
 async def capture_source(request, source, *, maximum_bytes: int, home_destination=None, acknowledge_disclosure=False):
@@ -438,7 +453,7 @@ async def _personal_capture(request: Request, source: MyFileSource, maximum_byte
         if role is not None:
             await role.recheck(session)
 
-    return CapturedFile(PurePosixPath(relative).name, payload, await run_file_io(lambda: hashlib.sha256(payload).hexdigest()), recheck, admit)
+    return CapturedFile(PurePosixPath(relative).name, payload, await run_file_io(lambda: hashlib.sha256(payload).hexdigest()), recheck, admit, _spaces(role))
 
 
 @require_permission("agents", "read")
@@ -503,4 +518,4 @@ async def _conversation_capture(request: Request, source: ConversationSource, ma
         await role.recheck(session)
 
     await recheck()
-    return CapturedFile(PurePosixPath(source.path).name, payload, await run_file_io(lambda: hashlib.sha256(payload).hexdigest()), recheck, admit)
+    return CapturedFile(PurePosixPath(source.path).name, payload, await run_file_io(lambda: hashlib.sha256(payload).hexdigest()), recheck, admit, _spaces(role))

@@ -194,6 +194,7 @@ async def test_a_role_the_company_changed_is_never_higher_than_what_is_stored_an
     await _account(installation, "signed in before", "company")
     if change == "takes":
         await installation.write("UPDATE users SET system_role = 'admin'")
+        await installation.provider.create_user("second@example.com", PASSWORD, system_role="admin")
     async with _obstacle(installation, "refuses writes"):
         if change == "gives":
             person = (await get_or_provision_oidc_user("sso", config, identity, installation.provider))["user"]
@@ -204,6 +205,15 @@ async def test_a_role_the_company_changed_is_never_higher_than_what_is_stored_an
             assert refused.value.status_code == 503
     after = (await get_or_provision_oidc_user("sso", config, identity, installation.provider))["user"]
     assert after.system_role == ("admin" if change == "gives" else "user") and after.email == "new@example.com"
+
+
+async def test_the_last_administrator_whose_claim_was_withdrawn_gets_in_as_when_it_can_be_stored(installation, monkeypatch):
+    mapping = {"access_claim": "groups", "access_values": ["boss", "staff"], "access_roles": {"boss": "admin", "staff": "user"}}
+    config, identity = _company(monkeypatch, groups=["staff"], config=mapping)
+    await _account(installation, "signed in before", "company")
+    await installation.write("UPDATE users SET system_role = 'admin'")
+    async with _obstacle(installation, "refuses writes"):
+        assert (await get_or_provision_oidc_user("sso", config, identity, installation.provider))["user"].system_role == "admin"
 
 
 async def test_an_old_password_hash_does_not_wait_longer(installation, monkeypatch):

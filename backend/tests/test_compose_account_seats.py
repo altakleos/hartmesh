@@ -102,9 +102,9 @@ async def test_seat_write_lock_is_reacquired_after_rollback_on_same_session(seat
     event.listen(engine.sync_engine, "before_cursor_execute", executed)
     try:
         async with sf() as session:
-            await repo.serialize_seats(session)
+            await repo.serialize_accounts(session)
             await session.rollback()
-            await repo.serialize_seats(session)
+            await repo.serialize_accounts(session)
             assert len(statements) == 2
             await session.rollback()
     finally:

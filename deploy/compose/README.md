@@ -393,7 +393,10 @@ HARTMESH_SIGN_ON_ROLES=admin=admin,member=user
 - **Role.** With `HARTMESH_SIGN_ON_ROLES` set, each admitting value carries
   `admin` or `user`, and the role is re-read and written to the account at
   every sign-in, in both directions; `admin` wins when a token carries
-  several. Every request reads the account's role afresh, so once the
+  several. One exception: the last administrator who can sign in keeps the
+  role when the claim no longer says `admin`, until somebody else has it and
+  they sign in again. To take it all the same, run `limit-role --role user
+  --allow-no-administrator` for them (below). Every request reads the account's role afresh, so once the
   demotion is written no open session of that account is an administrator
   any more, in any browser. The mapping covers every admitting value exactly
   (a value without a role, or a role for a value that does not admit,
@@ -580,11 +583,25 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   it until a sign-in reads the role again -- the next sign-in where roles
   follow the claim, and where they come from `admin_emails` instead, only a
   sign-in that changes the account's address. Personal access tokens never
-  reach an administrator route, whether or not a limit holds. With local
-  passwords on it refuses to limit the **last administrator**: nobody could
-  administer the installation then. Restoring a
+  reach an administrator route, whether or not a limit holds. Restoring a
   database backup taken before a limit was set drops that limit with it;
   re-apply your record afterwards, as after any restore.
+- **The last administrator stays.** `disable`, `limit-role` and
+  `release-seat` refuse to leave the installation without an administrator
+  who is turned on, past their set-up and able to sign in the way this
+  deployment is configured: `"error": "last_administrator"`, a `note`, exit
+  **1**, nothing changed. With `--subjects` only the entry that would take the
+  last one is refused. Make someone else an administrator first, or pass
+  `--allow-no-administrator` to do it all the same. Two commands at the same
+  moment cannot take one administrator each. A sign-in whose claim no longer
+  says `admin` does not take the role from the last administrator either: it
+  is logged as a warning, and the first sign-in after somebody else has the
+  role lowers it. While none of them is past their set-up, the last one who
+  still has to finish it stays too. A Gateway of an earlier release that runs
+  beside a new one on PostgreSQL knows nothing of this: it can turn off or
+  lower the last administrator. Stop it first; if it happened, `enable` or
+  `lift-role-limit` brings one back, and where roles follow the claim, a
+  sign-in whose claim says `admin`.
 - The `disable` and role-limit documents say **when each surface
   stopped**: `started_at` (UTC), `elapsed_ms` for the whole command, and
   under `surfaces` one entry per surface with its `action`, its `count`,

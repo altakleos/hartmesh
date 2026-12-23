@@ -10,6 +10,7 @@ from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
 
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.models import User
 from deerflow.persistence.user.model import UserRow
@@ -36,16 +37,19 @@ async def _end(installation, person, how):
     users = installation.users
     command = AccountsCommand(users, tokens=None, schedules=None)
     if how in ("off", "deleted"):
-        await command.run("disable", email=person.email)
+        await command.run("disable", email=person.email, allow_no_administrator=True)
     if how == "deleted":
-        assert (await command.run("release-seat", email=person.email))["returncode"] == 0
+        assert (await command.run("release-seat", email=person.email, allow_no_administrator=True))["returncode"] == 0
     if how == "limited":
-        await users.limit_role(ISSUER, person.oauth_id, "user")
+        await users.limit_role(ISSUER, person.oauth_id, "user", allow_no_administrator=True)
     if how == "limit lifted":
-        await users.limit_role(ISSUER, person.oauth_id, "user")
+        await users.limit_role(ISSUER, person.oauth_id, "user", allow_no_administrator=True)
         await users.lift_role_limit(ISSUER, person.oauth_id)
     if how == "role taken by the company":
+        # Not the last administrator while signing in, but the other one is gone since.
+        deputy = await users.create_user(_company("deputy@example.com"))
         await users.record_sign_in(str(person.id), system_role="user", oauth_issuer=ISSUER, last_sign_in_at=person.created_at)
+        await users.disable_identity(ISSUER, deputy.oauth_id, actor=OPERATOR, allow_no_administrator=True)
 
 
 ENDS = ["on", "off", "deleted", "limited", "limit lifted", "role taken by the company"]

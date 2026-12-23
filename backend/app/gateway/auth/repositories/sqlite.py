@@ -13,6 +13,7 @@ construct this after ``init_engine_from_config()`` has run.
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -23,7 +24,7 @@ from sqlalchemy import case, delete, func, literal, or_, select, text, tuple_, u
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
 
-from app.gateway.auth import account_acts
+from app.gateway.auth import account_acts, account_rules
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.base import UserNotFoundError, UserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
@@ -36,6 +37,11 @@ from deerflow.utils.file_io import await_drained
 
 #: How long a write made while somebody signs in waits for a lock.
 SIGN_IN_WAIT_MS = 1000
+
+logger = logging.getLogger(__name__)
+
+#: Asks, under the installation's lock, whether the caller still may; raises when not.
+type Admission = Callable[[AsyncSession], Awaitable[object]]
 
 # ``email`` is ``mapped_column(unique=True, index=True)``, which SQLAlchemy
 # (and 0001_baseline) realise as a single UNIQUE INDEX -- not a named UNIQUE
@@ -156,7 +162,6 @@ def _normalize_email(email: str) -> str:
 # Fixed 63-bit key for pg_advisory_xact_lock(bigint); scopes the first-admin
 # claim without colliding with other advisory-lock users in this database.
 _FIRST_ADMIN_LOCK_KEY = int.from_bytes(hashlib.sha256(b"deerflow:auth:first-admin-claim").digest()[:8], "big") & 0x7FFFFFFFFFFFFFFF
-_ROLE_MUTATION_LOCK_KEY = int.from_bytes(hashlib.sha256(b"deerflow:auth:role-mutation").digest()[:8], "big") & 0x7FFFFFFFFFFFFFFF
 
 
 class NoSeatLeft(Exception):
@@ -299,7 +304,7 @@ class SQLiteUserRepository(UserRepository):
 
     # ── CRUD ──────────────────────────────────────────────────────────
 
-    async def create_user(self, user: User, *, added_by: account_acts.Actor | None = None) -> User:
+    async def create_user(self, user: User, *, added_by: account_acts.Actor | None = None, admit: Admission | None = None) -> User:
         """Insert a new user. Raises ``ValueError`` on any uniqueness
         violation -- duplicate email, a duplicate (provider, oauth_id) pair
         for an OAuth-linked account, or a duplicate id -- with a message
@@ -311,8 +316,12 @@ class SQLiteUserRepository(UserRepository):
         the returned ``User`` reflects the stored form.
 
         ``added_by`` names who added the person; without it they came by themselves.
+        ``admit`` asks under the installation's lock whether they still may.
         """
         async with self._impatient_session() if user.last_sign_in_at is not None else self._sf() as session:
+            await self.serialize_accounts(session)
+            if admit is not None:
+                await admit(session)
             await self._insert_user(session, user)
             if added_by is not None:
                 account_acts.record(session, account_acts.ADDED, actor=added_by, account_id=user.id, identity=account_acts.local_identity(user.id))
@@ -326,8 +335,7 @@ class SQLiteUserRepository(UserRepository):
         report the same uniqueness conflicts as ``ValueError``.
         """
         user.email = _normalize_email(user.email)
-        if self.seats_allowed is not None:
-            await self.serialize_seats(session)
+        await self.serialize_accounts(session)
         # Preserve duplicate-email classification even when the deployment is full.
         existing = select(UserRow.id).where(func.lower(UserRow.email) == user.email).limit(1)
         if await session.scalar(existing) is not None:
@@ -393,8 +401,14 @@ class SQLiteUserRepository(UserRepository):
         return user
 
     @staticmethod
-    async def serialize_seats(session: AsyncSession) -> None:
-        """Order insert/release counts in their own transaction, before identity locks."""
+    async def serialize_accounts(session: AsyncSession) -> None:
+        """The installation's lock: one change of accounts, roles, refusals or limits at a time, until the transaction ends.
+
+        Taken first, before the identity and every row; only the allocation of
+        Spaces comes before it. It may be taken again in one transaction. The
+        key is the one earlier releases order their seats by, so a command of
+        theirs and this Gateway still exclude each other there.
+        """
         dialect = session.get_bind().dialect.name
         if dialect == "sqlite":
             if not session.in_transaction() or session.info.get("account_write_locked") is not session.get_transaction():
@@ -403,17 +417,15 @@ class SQLiteUserRepository(UserRepository):
         elif dialect == "postgresql":
             await session.execute(text("SELECT pg_advisory_xact_lock(hashtext('account-seats'))"))
         else:
-            raise RuntimeError(f"Cannot serialize account seats for SQL dialect {dialect!r}")
+            raise RuntimeError(f"Cannot serialize accounts for SQL dialect {dialect!r}")
 
-    @staticmethod
-    async def _serialize_first_admin_claim(session: AsyncSession) -> None:
+    @classmethod
+    async def _serialize_first_admin_claim(cls, session: AsyncSession) -> None:
         """Serialize concurrent first-admin claims before the count is read.
 
-        SQLite takes the database write lock up front (``BEGIN IMMEDIATE``),
-        the idiom the project repositories use for read-then-write
-        transactions. Postgres has no row to lock — the table is empty on a
-        first boot — so it takes a transaction-scoped advisory lock on a
-        fixed key, the way the channel OAuth scope cap does.
+        The installation's lock comes first and orders everything here. On
+        Postgres the claim's own fixed key follows, because a Gateway of an
+        earlier release takes that one alone.
 
         A dialect with neither strategy raises: this is the point that makes
         :meth:`create_first_admin` atomic, and falling through would leave a
@@ -422,13 +434,11 @@ class SQLiteUserRepository(UserRepository):
         is a guard for a future backend, not a reachable path.
         """
         dialect = session.get_bind().dialect.name
-        if dialect == "sqlite":
-            await session.execute(text("BEGIN IMMEDIATE"))
-            session.info["account_write_locked"] = session.get_transaction()
-        elif dialect == "postgresql":
-            await session.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"), {"lock_key": _FIRST_ADMIN_LOCK_KEY})
-        else:
+        if dialect not in ("sqlite", "postgresql"):
             raise RuntimeError(f"Cannot serialize the first-admin claim: no locking strategy for SQL dialect {dialect!r}")
+        await cls.serialize_accounts(session)
+        if dialect == "postgresql":
+            await session.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"), {"lock_key": _FIRST_ADMIN_LOCK_KEY})
 
     async def create_first_admin(self, user: User) -> User | None:
         """Insert *user* as the first admin, or return None if one has ever existed.
@@ -476,27 +486,9 @@ class SQLiteUserRepository(UserRepository):
             result = await session.execute(stmt)
             return await self._load(session, result.scalars().first())
 
-    @staticmethod
-    async def _serialize_account_role_mutation(session: AsyncSession) -> None:
-        """Serialize role mutations before the admin count is read.
-
-        Distinct lock key from the first-admin claim: different invariant,
-        so no cross-coupling — but the same dialect strategy (see
-        ``_serialize_first_admin_claim``). A dialect with neither strategy
-        raises rather than silently falling back to check-then-act.
-        """
-        dialect = session.get_bind().dialect.name
-        if dialect == "sqlite":
-            await session.execute(text("BEGIN IMMEDIATE"))
-        elif dialect == "postgresql":
-            await session.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"), {"lock_key": _ROLE_MUTATION_LOCK_KEY})
-        else:
-            raise RuntimeError(f"no role-mutation serialization strategy for dialect {dialect!r}")
-
     async def update_user(self, user: User) -> User:
         async with self._sf() as session:
-            if session.get_bind().dialect.name == "sqlite":
-                await self.serialize_seats(session)
+            await self.serialize_accounts(session)
             row = await session.get(UserRow, str(user.id), with_for_update=True)
             if row is None:
                 # Hard fail on concurrent delete: callers (reset_admin,
@@ -596,6 +588,7 @@ class SQLiteUserRepository(UserRepository):
         if needs_setup is not None:
             values["needs_setup"] = needs_setup
         async with self._sf() as session:
+            await self.serialize_accounts(session)
             try:
                 row = (await session.execute(stmt.values(**values).returning(UserRow))).scalar_one_or_none()
                 result = await self._load(session, row)
@@ -735,9 +728,11 @@ class SQLiteUserRepository(UserRepository):
         role limit, read inside this statement rather than before it: a
         sign-in that read the claim before the deployer's limit committed
         stores the limit if the limit is there when the write runs.
+
+        A sign-in that says less never takes the last administrator's role:
+        they keep it until a sign-in after somebody else has it too.
         """
         stamp: dict[str, object] = {
-            "system_role": self._role_within_limit(system_role, oauth_issuer),
             "oauth_issuer": oauth_issuer,
             "last_sign_in_at": last_sign_in_at,
             "display_name": display_name,
@@ -745,8 +740,7 @@ class SQLiteUserRepository(UserRepository):
         }
 
         async def hold(session: AsyncSession) -> None:
-            if session.get_bind().dialect.name == "sqlite":
-                await self.serialize_seats(session)
+            await self.serialize_accounts(session)
             subject, stored_role = (await session.execute(select(UserRow.oauth_id, UserRow.system_role).where(UserRow.id == user_id))).one_or_none() or (None, None)
             if oauth_issuer and subject:
                 await self._hold_identity(session, oauth_issuer, subject)
@@ -756,6 +750,10 @@ class SQLiteUserRepository(UserRepository):
             current = await session.get(UserRow, user_id, populate_existing=True, with_for_update=True)
             if current is not None and current.released_at is not None:
                 raise ReleasedAccount(user_id)
+            stays = stored_role == "admin" != system_role and await account_rules.leaves_nobody(session, {user_id})
+            if stays:
+                logger.warning("The sign-in of account %s says %s; it keeps the administrator role, because it is the last administrator here", user_id, system_role)
+            stamp["system_role"] = self._role_within_limit("admin" if stays else system_role, oauth_issuer)
 
         async with self._impatient_session() as session:
             await hold(session)
@@ -787,6 +785,11 @@ class SQLiteUserRepository(UserRepository):
         """
         stmt = update(UserRow).where(UserRow.id == user_id, UserRow.released_at.is_(None), UserRow.token_version == token_version)
         return bool((await session.execute(stmt.values(last_sign_in_at=datetime.now(UTC)))).rowcount)
+
+    async def is_last_administrator(self, user_id: str) -> bool:
+        """Whether nobody else could administer without this account. Only read: it takes no lock."""
+        async with self._sf() as session:
+            return await account_rules.leaves_nobody(session, {user_id})
 
     async def record_local_sign_in(self, user_id: str, *, token_version: int) -> bool:
         """:meth:`stamp_sign_in` in a transaction of its own."""
@@ -841,6 +844,7 @@ class SQLiteUserRepository(UserRepository):
         to end would simply come back.
         """
         async with self._sf() as session:
+            await self.serialize_accounts(session)
             row = await session.get(UserRow, user_id)
             if row is None or row.email_released_from is not None:
                 return None
@@ -887,23 +891,32 @@ class SQLiteUserRepository(UserRepository):
         async with self._sf() as session:
             return await session.scalar(stmt) is not None
 
-    async def disable_identity(self, issuer: str, subject: str, *, actor: account_acts.Actor) -> IdentityChange:
+    async def disable_identity(self, issuer: str, subject: str, *, actor: account_acts.Actor, admit: Admission | None = None, allow_no_administrator: bool = False) -> IdentityChange:
         """Refuse the identity, end its sessions and remove its shared synth ownership atomically.
 
         A repeated refusal still ends every covered account's sessions, and is no further act.
+        ``admit`` asks under the installation's lock whether the actor still
+        may. The last administrator is refused unless ``allow_no_administrator``,
+        and nobody turns off the account they act with.
         """
         # Read here only: the offline account commands import this module and need no synth until now.
         from deerflow.agent_instances import ownership
 
         key = issuer_key(issuer)
         async with self._sf() as session:
-            if session.get_bind().dialect.name == "sqlite":
-                await self.serialize_seats(session)
+            await self.serialize_accounts(session)
+            if admit is not None:
+                await admit(session)
             await self._hold_identity(session, key, subject)
+            await ownership.hold_people(session, [row.id for row in await self._covered_rows(session, key, subject)])
             # An interrupted command may never reach the separate code sweeps.
             # Invalidate even an in-flight issuance before an enable can follow.
             covered = await self._covered_rows(session, key, subject, lock=True)
             ids = [row.id for row in covered]
+            if actor.id in ids:
+                raise account_rules.OwnAccount()
+            if not allow_no_administrator:
+                await account_rules.refuse_last(session, ids)
             for row in covered:
                 row.token_version += 1
             now = datetime.now(UTC)
@@ -918,7 +931,7 @@ class SQLiteUserRepository(UserRepository):
             await session.commit()
             return IdentityChange(recorded, ownerless=lost.ownerless, operations_abandoned=lost.operations_abandoned, sessions_ended=frozenset(ids))
 
-    async def enable_identity(self, issuer: str, subject: str, *, actor: account_acts.Actor, account_id=None, discard_holds=False) -> IdentityChange:
+    async def enable_identity(self, issuer: str, subject: str, *, actor: account_acts.Actor, account_id=None, discard_holds=False, admit: Admission | None = None) -> IdentityChange:
         """Withdraw the refusal, and in the same transaction give the accounts that are on again the synths still waiting for them.
 
         False when there was no refusal.
@@ -927,17 +940,19 @@ class SQLiteUserRepository(UserRepository):
 
         async with self._sf() as session:
             key = issuer_key(issuer)
-            if session.get_bind().dialect.name == "sqlite":
-                await self.serialize_seats(session)
+            await self.serialize_accounts(session)
+            if admit is not None:
+                await admit(session)
             await self._hold_identity(session, key, subject)
             existing = await session.get(DisabledIdentityRow, (key, subject), with_for_update=True)
+            owners = [row.id for row in await self._covered_rows(session, key, subject)]
             if existing is not None:
                 # Legacy codes and replay receipts carry no session version. Take
                 # their locks before the user rows, in the same order as confirmation.
-                owners = [row.id for row in await self._covered_rows(session, key, subject)]
                 await retire_personal_binding_attempts(session, owners)
+            await ownership.hold_people(session, owners)
             covered = await self._covered_rows(session, key, subject, lock=True)
-            if existing is not None and owners != [row.id for row in covered]:
+            if owners != [row.id for row in covered]:
                 raise UserNotFoundError("The accounts covered by this identity changed during enable")
             targets = [row for row in covered if account_id is None or row.id == account_id]
             if account_id is not None and not targets:
@@ -954,7 +969,6 @@ class SQLiteUserRepository(UserRepository):
                 for covered_id in [row.id for row in covered] or [None]:
                     account_acts.record(session, account_acts.TURNED_ON, actor=actor, account_id=covered_id, identity=(key, subject))
                 await session.flush()
-            await ownership.hold_people(session, [row.id for row in covered])
             # Read under the keys: an account linked before its issuer was recorded
             # may still be off through another identity.
             on = [row.id for row in covered if await disabled_at(session, row) is None]
@@ -1075,7 +1089,7 @@ class SQLiteUserRepository(UserRepository):
             row = await session.get(RoleLimitRow, (issuer_key(issuer), subject))
             return None if row is None else (row.role, _aware(row.limited_at))  # type: ignore[return-value]
 
-    async def limit_role(self, issuer: str, subject: str, role: str) -> tuple[bool, int, int]:
+    async def limit_role(self, issuer: str, subject: str, role: str, *, allow_no_administrator: bool = False) -> tuple[bool, int, int]:
         """Hold the identity at ``role``, and lower every covered account's stored role in the same transaction.
 
         Returns whether the limit is new (or changed), how many stored roles
@@ -1084,13 +1098,16 @@ class SQLiteUserRepository(UserRepository):
         counted. When either changed anything, every covered account's
         sessions end in that same transaction, so a command that dies after
         the commit cannot leave them open while every later pass reads no
-        change.
+        change. The last administrator is refused unless ``allow_no_administrator``.
         """
         if role not in LIMIT_ROLES:
             raise ValueError(f"a role limit holds an identity below its highest role; one of {', '.join(LIMIT_ROLES)}")
         key = issuer_key(issuer)
         async with self._sf() as session:
+            await self.serialize_accounts(session)
             await self._hold_identity(session, key, subject)
+            if not allow_no_administrator:
+                await account_rules.refuse_last(session, [row.id for row in await self._covered_rows(session, key, subject)])
             existing = await session.get(RoleLimitRow, (key, subject))
             recorded = existing is None or existing.role != role
             if existing is None:
@@ -1101,10 +1118,11 @@ class SQLiteUserRepository(UserRepository):
             try:
                 await session.flush()
             except IntegrityError:
-                # Lost a race with another limit of the same identity: the
-                # limit is recorded either way; lower under it all the same.
+                # Lost a race with another limit of the same identity, set by
+                # an earlier release: it is recorded either way; lower under it.
                 await session.rollback()
                 recorded = False
+                await self.serialize_accounts(session)
                 await self._hold_identity(session, key, subject)
             lowered = await self._lower_to(session, key, subject, role)
             ended = 0
@@ -1125,6 +1143,7 @@ class SQLiteUserRepository(UserRepository):
         """
         key = issuer_key(issuer)
         async with self._sf() as session:
+            await self.serialize_accounts(session)
             await self._hold_identity(session, key, subject)
             existing = await session.get(RoleLimitRow, (key, subject))
             if existing is None:
