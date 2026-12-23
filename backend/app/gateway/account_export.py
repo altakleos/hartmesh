@@ -84,7 +84,7 @@ from sqlalchemy import select
 
 from app.gateway import transcript
 from app.gateway.artifact_archive import ArtifactArchiveError, copy_file, reserved_dir_names, unsafe_entry_parts
-from deerflow.agent_instances import agent_access, timed_tasks
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.config import agents_config
 from deerflow.config.account_export_config import AccountExportConfig
@@ -1229,7 +1229,7 @@ class AccountExportService:
         repo = getattr(self._app.state, "scheduled_task_repo", None)
         if repo is None:
             return None
-        rows = await (repo.list_by_user_with_synths if timed_tasks.SYNTH_TASKS_READY else repo.list_by_user)(user_id)
+        rows = await repo.list_by_user_with_synths(user_id)
         return [{key: row.get(key) for key in SCHEDULE_FIELDS if key in row} for row in rows]
 
     @staticmethod

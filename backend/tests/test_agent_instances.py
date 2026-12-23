@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
-from _storage_spaces_test_support import ALICE, BOB, make_storage_fixture, operation
+from _storage_spaces_test_support import ALICE, BOB, make_storage_fixture, operation, task_tables
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from test_service_connection_runtime import installation as installation
@@ -49,6 +49,7 @@ async def make_instances(tmp_path, request, monkeypatch):
                 UserRow,
                 ServiceConnectionRow,
                 SynthConnectionGrantRow,
+                *task_tables(),
             )
             await connection.run_sync(Base.metadata.create_all, tables=[row.__table__ for row in models])
         human = files.registry._resolver._human

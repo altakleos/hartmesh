@@ -2,7 +2,8 @@
 
 Read ``SYNTH_TASKS_READY`` through this module at the moment of use, never by
 name at import. Closed, every released answer and text stays as it was; until
-then ``GET /api/features`` says nothing of them.
+then ``GET /api/features`` says nothing of them. It stops making, starting and
+showing them, nothing else.
 """
 
 from datetime import UTC, datetime
@@ -110,6 +111,8 @@ async def holds_back(session, task_id: str, *, besides: str | None = None) -> He
 #
 # Each runs in the transaction that changes the synth, which holds the synth's
 # row: a time that enters the queue or a start comes wholly before or after.
+# None of it asks ``SYNTH_TASKS_READY``: a task made while that was open has to
+# leave with its synth or its person after it was closed again.
 
 
 async def _lock_tasks(session, instance_ids) -> list[ScheduledTaskRow]:
@@ -133,8 +136,6 @@ async def _end_what_waits(session, task_ids, *, now) -> None:
 
 async def pass_on(session, instance_id: str, owner_id: str | None, *, now) -> None:
     """Give the synth's tasks to its new owner, or to nobody, paused for that person to look at."""
-    if not SYNTH_TASKS_READY:
-        return
     nobody = "synth:" + instance_id
     tasks = await _lock_tasks(session, [instance_id])
     await _end_what_waits(session, [task.id for task in tasks], now=now)
@@ -151,23 +152,19 @@ async def pass_on(session, instance_id: str, owner_id: str | None, *, now) -> No
 
 async def owner_away(session, instance_ids, *, now) -> None:
     """Note that these synths have no owner now. Turning the account off holds the tasks themselves."""
-    if SYNTH_TASKS_READY:
-        details = ScheduledTaskDetailsRow
-        going = select(ScheduledTaskRow.id).where(ScheduledTaskRow.status.not_in(TERMINAL_TASK_STATUSES))
-        noted = update(details).where(details.instance_id.in_(instance_ids), details.off_reason.is_(None), details.task_id.in_(going))
-        await session.execute(noted.values(off_reason=NO_OWNER, off_at=now))
+    details = ScheduledTaskDetailsRow
+    going = select(ScheduledTaskRow.id).where(ScheduledTaskRow.status.not_in(TERMINAL_TASK_STATUSES))
+    noted = update(details).where(details.instance_id.in_(instance_ids), details.off_reason.is_(None), details.task_id.in_(going))
+    await session.execute(noted.values(off_reason=NO_OWNER, off_at=now))
 
 
 async def owner_back(session, instance_id: str) -> None:
-    if SYNTH_TASKS_READY:
-        details = ScheduledTaskDetailsRow
-        await session.execute(update(details).where(details.instance_id == instance_id, details.off_reason == NO_OWNER).values(off_reason=None, off_at=None))
+    details = ScheduledTaskDetailsRow
+    await session.execute(update(details).where(details.instance_id == instance_id, details.off_reason == NO_OWNER).values(off_reason=None, off_at=None))
 
 
 async def forget(session, instance_ids) -> None:
     """Remove the tasks of deleted synths with their times. The assignments these made stay as every other."""
-    if not SYNTH_TASKS_READY:
-        return
     task_ids = [task.id for task in await _lock_tasks(session, instance_ids)]
     await session.execute(delete(ScheduledTaskRunRow).where(ScheduledTaskRunRow.task_id.in_(task_ids)))
     await session.execute(delete(ScheduledTaskRow).where(ScheduledTaskRow.id.in_(task_ids)))
@@ -175,8 +172,6 @@ async def forget(session, instance_ids) -> None:
 
 async def forget_person(session, user_id: str) -> None:
     """Take a deleted person's id out of what stands beside the tasks that stay."""
-    if not SYNTH_TASKS_READY:
-        return
     details, piece = ScheduledTaskDetailsRow, ScheduledTaskPieceRow
     pressed = select(piece.occurrence_id).where(piece.pressed_by == user_id).order_by(piece.occurrence_id).with_for_update()
     await session.execute(update(piece).where(piece.occurrence_id.in_(list(await session.scalars(pressed)))).values(pressed_by=None))

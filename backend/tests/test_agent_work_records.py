@@ -22,7 +22,7 @@ async def work(instances):
     async with sf.kw["bind"].begin() as connection:
         await connection.run_sync(StorageFeatureLinkRow.__table__.create, checkfirst=True)
         await connection.run_sync(lambda c: AgentWorkRow.__table__.create(c, checkfirst=True))
-        await connection.run_sync(lambda c: AgentWorkAttemptRow.__table__.create(c))
+        await connection.run_sync(lambda c: AgentWorkAttemptRow.__table__.create(c, checkfirst=True))
         await connection.run_sync(lambda c: AgentWorkEventRow.__table__.create(c))
         for model in (HumanInputRequestRow, HumanInputResponseRow, HumanInputEventRow, HumanInputReadRow):
             await connection.run_sync(model.__table__.create)

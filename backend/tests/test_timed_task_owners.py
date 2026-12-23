@@ -34,7 +34,7 @@ from deerflow.agent_instances.ownership import forget, hand_over
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentMemoryRow, SynthLibraryEntryRow
-from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
+from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 from deerflow.persistence.scheduled_task_details import NewTaskDetails, ScheduledTaskDetailsRepository
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskActRow, ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_details.sql import keep_act
@@ -310,9 +310,6 @@ class Accounts:
 async def accounts(bare_world, monkeypatch):  # noqa: F811 (fixture)
     from app.gateway.auth.models import User
 
-    async with bare_world.sf.kw["bind"].begin() as connection:
-        for table in (AgentWorkRow, AgentWorkAttemptRow, *TABLES):
-            await connection.run_sync(table.__table__.create, checkfirst=True)
     monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", True)
     found = Accounts(bare_world)
     found.administrator = str((await bare_world.repo.create_user(User(email="admin@example.com", password_hash="fixture", system_role="admin"))).id)
@@ -426,15 +423,39 @@ async def test_the_download_names_the_synth_of_each_task(accounts):
     assert "user_id" not in task
 
 
-async def test_closed_nothing_of_it_is_touched(accounts, monkeypatch):
-    world = accounts.world
-    synth = await world.synth("shared", world.peer)
+# ── Closed again after somebody made a task ───────────────────────────────
+
+
+@pytest_asyncio.fixture
+async def closed_again(accounts, monkeypatch):
+    """Both kinds of synth have a task, and the gate that let them be made is shut."""
+    accounts.private, accounts.shared = [await accounts.world.synth(sharing) for sharing in ("private", "shared")]
+    await accounts.give("private", accounts.private, waiting=True)
+    await accounts.give("shared", accounts.shared, waiting=True)
     monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", False)
+    return accounts
 
-    async def never(*_args, **_kwargs):
-        raise AssertionError("a table of tasks was read")
 
-    monkeypatch.setattr(timed_tasks, "_lock_tasks", never)
-    await accounts.assign(synth, world.peer)
+async def test_closed_again_a_shared_synths_task_outlives_the_account(closed_again):
+    world = closed_again.world
     await world.disable()
     await world.release()
+    assert await closed_again.tasks.get_internal("private") is None
+    assert await closed_again.state("shared") == ("synth:" + closed_again.shared.id, "paused", "no_owner", None)
+    assert await closed_again.names(world.owner) == []
+
+
+async def test_closed_again_a_task_still_changes_hands(closed_again):
+    world = closed_again.world
+    await world.disable()
+    assert await closed_again.state("shared") == (world.owner, "paused", "no_owner", None)
+    await world.enable()
+    assert await closed_again.state("shared") == (world.owner, "paused", None, None)
+    await closed_again.assign(closed_again.shared, world.peer)
+    assert await closed_again.state("shared") == (world.peer, "paused", "new_owner", world.owner)
+
+
+async def test_closed_again_the_download_still_has_them(closed_again):
+    exports = AccountExportService.__new__(AccountExportService)
+    exports._app = SimpleNamespace(state=SimpleNamespace(scheduled_task_repo=closed_again.tasks))
+    assert {task["id"] for task in await exports._schedules(closed_again.world.owner)} == {"private", "shared"}
