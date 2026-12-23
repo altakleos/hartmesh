@@ -673,7 +673,11 @@ async def test_repeated_cancellation_of_a_waiting_acquisition_leaves_nothing_beh
     the deployment is busy would slowly consume its budget.
     """
     provider, backend = _make_provider(tmp_path, monkeypatch, replicas=2)
-    provider._config["capacity_wait_timeout"] = 30
+    aio = _aio_mod()
+    # The product's default. A cancelled acquisition is drained, so each of the
+    # three ends only when this has run out; a wait that ran out before the
+    # cancellation would raise a refusal instead and fail here.
+    provider._config["capacity_wait_timeout"] = aio.DEFAULT_CAPACITY_WAIT_TIMEOUT
     first = await provider.acquire_async("thread-a", user_id=USER)
     await provider.acquire_async("thread-b", user_id=USER)
 
