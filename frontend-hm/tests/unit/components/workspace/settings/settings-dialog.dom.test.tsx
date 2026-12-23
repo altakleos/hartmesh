@@ -203,6 +203,7 @@ describe("SettingsDialog", () => {
       sections.subagents,
       sections.customAgents,
       sections.people,
+      sections.peopleList,
       enUS.aiModels.section,
     ]) {
       expect(names).not.toContain(hidden);
