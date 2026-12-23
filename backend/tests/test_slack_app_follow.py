@@ -212,6 +212,84 @@ async def test_the_regular_look_at_the_switches_does_not_stop_an_app_that_was_ju
         await service.stop()
 
 
+@pytest.mark.parametrize("then", ["on", "off"])
+@pytest.mark.parametrize("way", ["the provider's app added", "own keys while it is switched on", "own keys for an app that is gone", "the same with leases"])
+async def test_looks_at_the_switches_leave_an_app_alone_that_takes_long_to_start(offered, monkeypatch, way, then):
+    """One look falls before the start and one into it. Only a switch that is off by then ends the app."""
+    leases, gone = "leases" in way, "added" not in way and "switched" not in way
+    if "switched" in way:
+        await offered.own()
+        await set_switch(offered.env.sessions, "slack", False, WHO, configured=True)
+    if gone:
+        await offered.do(changes.add, bot())
+        offered.withdraw()
+    service = offered.instance("A") if leases else offered.single()
+    before, starts, go_on, connected = (asyncio.Event() for _ in range(4))
+    may_start, start = service._may_start, Line.start
+
+    async def held(name):
+        before.set()
+        await go_on.wait()
+        return await may_start(name)
+
+    async def slow(line):
+        starts.set()
+        await connected.wait()
+        await start(line)
+
+    async def signed_in(config):
+        before.set()
+        await go_on.wait()
+        return "bot", None, "wss://example.invalid"
+
+    async def rounds():
+        await _round(service)  # Reads what was saved. The next one takes the lease and starts.
+        await _round(service)
+
+    async def look():
+        await service._heed_slack_word()
+        await service.refresh_switch(wait=False)
+        await asyncio.sleep(0.05)
+
+    await service.start()
+    service._switch_task.cancel()  # Nobody looks but this test.
+    try:
+        monkeypatch.setattr(Line, "start", slow)
+        if "switched" in way:
+            monkeypatch.setattr("app.channels.slack.check_sign_in", signed_in)
+            starting = asyncio.create_task(service.configure_channel("slack", dict(OWN)))
+            await before.wait()
+            await set_switch(offered.env.sessions, "slack", True, WHO, configured=True)
+        else:
+            monkeypatch.setattr(service, "_may_start", held)
+            await (asyncio.to_thread(changes.save_own, offered.store, dict(OWN), WHO) if gone else offered.do(changes.add, bot()))
+            starting = asyncio.create_task(rounds() if leases else service.follow_config("slack"))
+        await asyncio.wait_for(before.wait(), 10)
+        if not leases:  # There it puts the start off to the next round.
+            await look()
+        go_on.set()
+        await asyncio.wait_for(starts.wait(), 10)
+        app = service._channels["slack"]
+        await look()
+        if then == "off":
+            await set_switch(offered.env.sessions, "slack", False, WHO, configured=True)
+        await look()
+        connected.set()
+        await asyncio.gather(starting, *service._switch_actions.values(), return_exceptions=True)
+        await _until(lambda: service._transport_running("slack") is (then == "on"))
+        token = OWN["bot_token"] if gone or "switched" in way else bot().token
+        if then == "on":
+            assert (Line.events, service._channels.get("slack") is app, app.retired) == ([("start", token)], True, False)
+        else:
+            assert app.retired and "slack" not in service._channels
+            assert Line.events[-1] != ("start", token)
+        assert not service._switch_pending
+    finally:
+        go_on.set()
+        connected.set()
+        await service.stop()
+
+
 async def test_a_change_while_slack_is_off_starts_nothing_until_it_is_on(offered):
     await offered.own()
     await set_switch(offered.env.sessions, "slack", False, WHO, configured=True)

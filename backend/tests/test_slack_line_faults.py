@@ -523,6 +523,52 @@ async def test_a_line_does_not_end_because_something_is_sent_while_it_is_read(tm
         await wait_until(lambda: not _line_threads(), timeout=WAIT)
 
 
+@pytest.mark.parametrize("first", ["recv", "send"])
+async def test_a_step_on_the_socket_waits_for_the_one_under_way(tmp_path, monkeypatch, first):
+    """The first step is held in the middle, until the other has had time to fall into it."""
+    under_way, go_on, steps = threading.Event(), threading.Event(), []
+
+    def watched(name, step):
+        def one(sock, *arguments):
+            held = armed and name == first and not under_way.is_set()
+            if held:
+                under_way.set()
+                go_on.wait(WAIT)
+            if under_way.is_set():
+                steps.append(name)
+            return step(sock, *arguments)
+
+        return one
+
+    armed = False
+    for name in ("recv", "send"):
+        monkeypatch.setattr(ssl.SSLSocket, name, watched(name, getattr(ssl.SSLSocket, name)))
+    async with LineStub({ID: SECRET}, tmp_path) as stub:
+        _route(monkeypatch, stub)
+        line = await _dialled(stub)
+        heard = []
+        line._hear = lambda _, envelope: heard.append(envelope["type"])
+        assert await line.greeted()
+        await asyncio.sleep(0.2)
+        armed = True
+        event, confirming = stub.line.send(json.dumps({"type": "event"})), lambda: asyncio.create_task(asyncio.to_thread(line.confirm, "envelope"))
+        if first == "recv":
+            await event
+            await asyncio.to_thread(under_way.wait, WAIT)
+            sent = confirming()
+        else:
+            sent = confirming()
+            await asyncio.to_thread(under_way.wait, WAIT)
+            await event
+        await asyncio.sleep(0.3)
+        between = list(steps)
+        go_on.set()
+        await sent
+        await wait_until(lambda: "event" in heard, timeout=WAIT)
+        await asyncio.to_thread(line.close)
+        assert between == [] and steps[0] == first
+
+
 async def test_every_step_of_closing_is_tried(tmp_path, monkeypatch):
     async with LineStub({ID: SECRET}, tmp_path) as stub:
         _route(monkeypatch, stub)
