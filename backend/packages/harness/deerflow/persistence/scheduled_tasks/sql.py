@@ -318,6 +318,31 @@ class ScheduledTaskRepository:
             await session.refresh(row)
             return self._row_to_dict(row)
 
+    async def made_before(self, request: dict[str, Any], *, session: AsyncSession | None = None) -> dict[str, Any] | None:
+        """The task this request of a person made. ``request`` is what ``first_answer`` takes; other content is refused there."""
+        from deerflow.persistence.scheduled_task_details.sql import first_answer
+
+        if session is None:
+            async with self._sf() as session:
+                return await self.made_before(request, session=session)
+        made = await first_answer(session, **request)
+        row = await session.get(ScheduledTaskRow, made["id"]) if made is not None else None
+        return self._row_to_dict(row) if row is not None else None
+
+    async def create_once(self, request: dict[str, Any], *, task_id: str, user_id: str, **task: Any) -> dict[str, Any]:
+        """``create``, unless the same request has made its task already."""
+        from deerflow.persistence.scheduled_task_details.sql import keep_act
+
+        async with self._sf() as session:
+            # Under this lock two of them come one after the other.
+            await self._serialize_owner_quota(session, user_id)
+            made = await self.made_before(request, session=session)
+            if made is None:
+                made = await self.create(task_id=task_id, user_id=user_id, session=session, **task)
+                await keep_act(session, **request, task_id=task_id, result={"id": task_id})
+                await session.commit()
+            return made
+
     @staticmethod
     def _is_theirs(task: ScheduledTaskRow | None, user_id: str, kinds: Collection[str] = RUN_CONTEXT_MODES) -> bool:
         return task is not None and task.user_id == user_id and shown_to(kinds, task.context_mode)

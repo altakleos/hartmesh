@@ -418,7 +418,7 @@ merges questions with results and failed times, which wait until the owner opens
 `task_name` alone names a task from its words. `POST …/work/start` (`make_and_start`) derives its
 start from the Work, so a repeat finds both; once the Work exists, a refusal is in the answer.
 The assistant's tasks: an empty title names one after its words, `done_when` is no goal; both
-stand in `ScheduledTaskDetailsRow`, and a task without a row has a name of its own.
+stand in `ScheduledTaskDetailsRow`, and a task without a row has a name of its own. An `operation_id` makes one task (`create_once`).
 
 `AgentConversations.assignment` finds or starts an assignment's one conversation
 (kind `assignment`, no participant); `activate_work` runs every attempt there after

@@ -1,8 +1,10 @@
 """The assistant's own tasks: when one is done, and a name that comes from its words."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 import pytest_asyncio
@@ -14,7 +16,7 @@ from app.gateway.routers import scheduled_tasks
 from app.scheduler.workers import RunWorker
 from deerflow.agent_instances import timed_tasks
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceRow
-from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow
+from deerflow.persistence.scheduled_task_details.model import ScheduledTaskActRow, ScheduledTaskDetailsRow
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 from deerflow.persistence.spaces.model import SpaceRow
 
@@ -160,15 +162,16 @@ async def test_the_download_has_when_it_is_done(page):
     assert all("synth" not in row for row in rows.values()) and "done_when" not in rows["Tea"]
 
 
-async def test_a_chat_that_changes_the_words_changes_the_name(page, monkeypatch):
+async def in_chat(page, monkeypatch, *tasks):
+    """The chat these tasks were made in, as its agent reaches them."""
     from app.gateway import scheduled_task_access as access
 
     monkeypatch.setattr(access._SchedulerCapability, "_require", AsyncMock())
     monkeypatch.setattr(access, "get_config", lambda: SimpleNamespace(scheduler=SimpleNamespace(min_once_delay_seconds=60)))
-    task = await make(page)
     async with page.stores.sf() as session, session.begin():
-        (await session.get(ScheduledTaskRow, task["id"])).origin_thread_id = CHAT
-    chat = access._SchedulerCapability(
+        for task in tasks:
+            (await session.get(ScheduledTaskRow, task["id"])).origin_thread_id = CHAT
+    return access._SchedulerCapability(
         mode="interactive",
         _origin_thread_id=CHAT,
         _run_id="now",
@@ -183,6 +186,11 @@ async def test_a_chat_that_changes_the_words_changes_the_name(page, monkeypatch)
         _thread_store=None,
         _service=None,
     )
+
+
+async def test_a_chat_that_changes_the_words_changes_the_name(page, monkeypatch):
+    task = await make(page)
+    chat = await in_chat(page, monkeypatch, task)
     answer = await chat.manage(action="update", request={"task_id": task["id"], "prompt": "Send reminders. Be kind."})
     assert answer["task"]["title"] == "Send reminders", answer
 
@@ -193,13 +201,91 @@ async def test_closed_nothing_of_it_is_taken_or_shown(page, monkeypatch):
     for nothing in ({}, {"title": ""}):
         assert (await page.client.post(TASKS, json=given(**nothing))).status_code == 422
     # A released Gateway reads past what it does not know, of whatever kind.
-    made = await make(page, title="Tea", done_when=7)
+    made = await make(page, title="Tea", done_when=7, operation_id=7)
     assert not {"done_when", "own_name"} & made.keys()
     assert not {"done_when", "own_name"} & (await change(page, made["id"], done_when="One page")).keys()
     assert (await page.client.patch(f"{TASKS}/{made['id']}", json={"title": ""})).status_code == 422
     assert not {"done_when", "own_name"} & (await page.client.get(TASKS)).json()[0].keys()
     assert [row.task_id for row in await beside(page.stores)] == [kept["id"]]
     assert (await launched(page.stores, kept["id"]))["prompt"] == WORDS
+
+
+# ── One request makes one task ────────────────────────────────────────────
+
+
+async def tasks_of(page) -> list[str]:
+    return [task["id"] for task in (await page.client.get(TASKS)).json()]
+
+
+async def test_a_request_sent_again_finds_the_task_it_made(page):
+    same = {"operation_id": uuid4().hex, "done_when": "One page"}
+    first = await make(page, **same)
+    # What became of the task meanwhile is what the second answer shows.
+    await change(page, first["id"], title="Tea")
+    again = await make(page, **same)
+    assert (again["id"], again["title"], again["done_when"]) == (first["id"], "Tea", "One page")
+    assert await tasks_of(page) == [first["id"]]
+    assert (await make(page, operation_id=uuid4().hex, done_when="One page"))["id"] != first["id"]
+
+
+async def test_it_is_found_although_it_could_not_be_made_any_more(page, monkeypatch):
+    when = {"schedule_type": "once", "schedule_spec": {"run_at": (datetime.now(UTC) + timedelta(days=2)).isoformat()}}
+    same = {"operation_id": uuid4().hex, **when}
+    first = await make(page, **same)
+    page.stores.tasks.max_active_tasks_per_user = 1
+    monkeypatch.setattr(scheduled_tasks, "is_scheduler_running", lambda _request: False)
+    assert (await make(page, **same))["id"] == first["id"]
+
+
+async def test_two_at_once_make_one_task(page, monkeypatch):
+    """Both looked and found nothing before either wrote."""
+    page.stores.tasks.max_active_tasks_per_user = 1
+    looked, whole = asyncio.Barrier(2), scheduled_tasks.validate_scheduled_task_create
+
+    async def together(*args, **kwargs):
+        await looked.wait()
+        return await whole(*args, **kwargs)
+
+    monkeypatch.setattr(scheduled_tasks, "validate_scheduled_task_create", together)
+    same = {"operation_id": uuid4().hex}
+    first, second = await asyncio.gather(make(page, **same), make(page, **same))
+    assert first["id"] == second["id"]
+    assert await tasks_of(page) == [first["id"]]
+
+
+@pytest.mark.parametrize("other", [{"prompt": "Pay the rent."}, {"done_when": "Two pages"}, {"title": "Tea"}, {"timezone": "Europe/Berlin"}])
+async def test_the_same_request_with_other_content_is_refused(page, other):
+    same = {"operation_id": uuid4().hex, "done_when": "One page"}
+    first = await make(page, **same)
+    refused = await page.client.post(TASKS, json=given(**{**same, **other}))
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "invalid_request")
+    assert await tasks_of(page) == [first["id"]]
+
+
+async def test_the_same_request_of_two_people_makes_two_tasks(page, monkeypatch):
+    same = {"operation_id": uuid4().hex}
+    first = await make(page, **same)
+    monkeypatch.setattr(scheduled_tasks, "get_optional_user_from_request", AsyncMock(return_value=SimpleNamespace(id="somebody-else")))
+    assert (await make(page, **same))["id"] != first["id"]
+
+
+async def test_a_request_without_an_identity_makes_a_task_each_time(page):
+    assert (await make(page))["id"] != (await make(page))["id"]
+    async with page.stores.sf() as session:
+        assert list(await session.scalars(select(ScheduledTaskActRow))) == []
+    assert (await page.client.post(TASKS, json=given(operation_id="no"))).status_code == 422
+
+
+async def test_a_chat_that_changes_the_words_is_shown_when_it_is_done(page, monkeypatch):
+    task = await make(page, done_when="One page")
+    plain = await make(page, title="Tea")
+    chat = await in_chat(page, monkeypatch, task, plain)
+    listed = {row["id"]: row for row in (await chat.manage(action="list", request={}))["tasks"]}
+    assert listed[task["id"]]["done_when"] == "One page" and "done_when" not in listed[plain["id"]]
+    answer = await chat.manage(action="update", request={"task_id": task["id"], "prompt": "Send reminders. Be kind."})
+    assert answer["task"]["done_when"] == "One page", answer
+    monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", False)
+    assert all("done_when" not in row for row in (await chat.manage(action="list", request={}))["tasks"])
 
 
 async def test_a_task_that_comes_once_keeps_both(page):

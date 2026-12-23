@@ -4,7 +4,8 @@ import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from functools import partial
+from typing import Annotated, Any, ClassVar
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -28,8 +29,10 @@ from app.gateway.scheduled_task_errors import active_occurrence_error, active_oc
 from app.gateway.scheduled_task_validation import expected_schedule_for_update, prepare_resume_updates, validate_scheduled_task_create, validate_scheduled_task_update
 from app.scheduler.service import TASK_CHANGED_ERROR
 from deerflow.agent_instances import timed_tasks
+from deerflow.agent_instances.contract import AgentConflict
 from deerflow.agent_instances.task_name import task_name
-from deerflow.agent_instances.work_contract import may_be_empty
+from deerflow.agent_instances.work_contract import Key, may_be_empty
+from deerflow.agent_instances.work_files import derived
 from deerflow.config.agents_config import AGENT_NAME_PATTERN, load_agent_config
 from deerflow.persistence.scheduled_task_details import NewTaskDetails, ScheduledTaskDetailsRepository
 from deerflow.persistence.scheduled_tasks import ActiveScheduledTaskMutationConflict, ScheduledTaskQuotaExceeded
@@ -164,6 +167,7 @@ Title = Annotated[str, Field(min_length=1), WrapValidator(may_be_empty)]
 
 
 class _WithDoneWhen(BaseModel):
+    _NEW: ClassVar[frozenset[str]] = frozenset({"done_when"})
     # What the person says of when the work is done; the work starts with it, and no goal is judged by it.
     done_when: str | None = None
 
@@ -172,7 +176,7 @@ class _WithDoneWhen(BaseModel):
     def _not_known_while_closed(cls, sent: Any) -> Any:
         if timed_tasks.SYNTH_TASKS_READY or not isinstance(sent, dict):
             return sent
-        return {key: value for key, value in sent.items() if key != "done_when"}
+        return {key: value for key, value in sent.items() if key not in cls._NEW}
 
     @field_validator("done_when")
     @classmethod
@@ -183,11 +187,15 @@ class _WithDoneWhen(BaseModel):
     def __get_pydantic_json_schema__(cls, core_schema, handler):
         described = handler(core_schema)
         if not timed_tasks.SYNTH_TASKS_READY:
-            handler.resolve_ref_schema(described)["properties"].pop("done_when")
+            for name in cls._NEW:
+                handler.resolve_ref_schema(described)["properties"].pop(name)
         return described
 
 
 class ScheduledTaskCreateRequest(_WithDoneWhen):
+    _NEW: ClassVar[frozenset[str]] = frozenset({"done_when", "operation_id"})
+    # Sent again with the same one, the request finds the task it made.
+    operation_id: Key | None = None
     # Types only: value rules (max_runs >= 1, lengths, end-time rules) raise
     # coded errors from the shared validation, never a FastAPI list detail.
     thread_id: ThreadId | None = None
@@ -329,6 +337,18 @@ async def acknowledge_scheduled_task_notice(task_id: str, request: Request, body
     await get_scheduled_task_repo(request).acknowledge_web_notice(str(user.id), task_id, body.notice_id)
 
 
+def _asked(body: ScheduledTaskCreateRequest, user_id: str) -> dict[str, Any] | None:
+    """What is kept of a request that names itself: the person's own, whatever another one calls theirs."""
+    if body.operation_id is None:
+        return None
+    sent = body.model_dump(mode="json", exclude_unset=True)
+    return {"instance_id": "assistant", "operation_id": derived("assistant-task", user_id, body.operation_id), "actor_id": user_id, "action": "make", "request": sent}
+
+
+def _other_content() -> HTTPException:
+    return scheduler_error(409, "invalid_request", "This request already made a task, with other content.")
+
+
 @router.post("/scheduled-tasks")
 @require_permission("threads", "write")
 @require_permission("runs", "create")
@@ -340,6 +360,13 @@ async def create_scheduled_task(request: Request, body: ScheduledTaskCreateReque
     user = await get_optional_user_from_request(request)
     if user is None:
         raise _authentication_required()
+    asked = _asked(body, str(user.id))
+    try:
+        made = await repo.made_before(asked) if asked is not None else None
+    except AgentConflict as exc:
+        raise _other_content() from exc
+    if made is not None:
+        return await _task_response(request, repo, made)
     if body.context_mode == "reuse_thread" and body.thread_id:
         # Before the shared validator's access check: a conversation-bound
         # thread has no legacy adapter and must say so, not read as missing.
@@ -363,13 +390,16 @@ async def create_scheduled_task(request: Request, body: ScheduledTaskCreateReque
             "scheduler_not_running",
             "The scheduler is not running in this Gateway process, so a new task would not run on schedule. Check the scheduler configuration and Gateway logs.",
         )
+    create = repo.create if asked is None else partial(repo.create_once, asked)
     try:
-        created = await repo.create(
+        created = await create(
             task_id=f"task-{uuid.uuid4().hex}",
             user_id=str(user.id),
             details=NewTaskDetails(given_by=str(user.id), own_name=body._own_name, done_when=body.done_when) if body.done_when or not body._own_name else None,
             **definition,
         )
+    except AgentConflict as exc:
+        raise _other_content() from exc
     except ValueError as exc:
         raise repository_error(exc) from exc
     return await _task_response(request, repo, created)
