@@ -17,7 +17,9 @@ from test_telegram_work_file_exports import work_exports as work_exports
 from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
+from app.telegram_bots.render import render_plain
 from app.telegram_bots.task_changes import TaskChanges
+from app.telegram_bots.texts import catalog
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskPieceRow
@@ -255,8 +257,24 @@ async def test_a_second_press_on_the_result_asks_again_and_takes_one_answer(chat
 
 SINCE = [
     ("succeeded", "A newer result has come since. Ask for changes to that one.", "之后已有更新的结果。请对最新的结果提出修改。"),
-    ("running", "The task has gone on since and is being worked on. Wait for the new result.", "该任务之后已再次执行，目前正在处理中。请等待新的结果。"),
+    ("running", "The task has started again since and is being worked on. Wait for the new result.", "任务之后又执行了，目前正在处理。请等待新的结果。"),
 ]
+
+
+def test_the_words_for_an_earlier_result_and_for_what_is_not_typed():
+    """In English a chat says "start" where the page says "run"."""
+    said = {
+        "newer.done": ("A newer result has come since. Reopen that one if it has to change.", "之后已有更新的结果。如需修改，请重新打开最新的结果。"),
+        "newer.question": ("The task has started again since and asks a question. Answer that one first.", "任务之后又执行了，并提出了一个问题。请先回答那个问题。"),
+        "newer.resume": ("The task has started again since and waits for “Resume”. Go on with the newer one.", "任务之后又执行了，正在等待“恢复执行”。请从较新的一次继续。"),
+        "newer.unfinished": ("The task has started again since and did not finish. Resume that one, or start the task again.", "任务之后又执行了，但未完成。请恢复那一次，或重新执行任务。"),
+        "newer.stopped": ("The task has started again since and was stopped. Start it again if you still need a result.", "任务之后又执行了，但已停止。如果仍需要结果，请重新执行。"),
+        "newer.coming": ("The task is about to start again. Wait for the new result.", "任务即将再次执行。请等待新的结果。"),
+        "changes_typed": ("Type what should change, or open the result in Example.", "请输入需要修改的内容，或在 Example 中打开结果。"),
+    }
+    for key, words in said.items():
+        assert tuple(render_plain("task." + key, locale, product="Example") for locale in ("en", "zh-CN")) == words
+    assert not [key for key, text in catalog("en").items() if key.startswith("task.") and "piece" in text]
 
 
 @pytest.mark.asyncio
@@ -335,7 +353,7 @@ async def test_what_is_not_typed_is_told_so_and_the_prompt_stays_open(chat, kind
     prompt = await chat.services.prompts.current(chat.e.link, chat.e.link.chat_id, None)
     assert await chat.e.channel.handle_update(chat.update(reply_to=prompt.message_id if reply else None, **OTHER[kind]))
     await chat.e.channel._drain_ingress()
-    assert await chat.texts() == ["Changes can only be typed here. Type what should change, or open the result in HartMesh."]
+    assert await chat.texts() == ["Type what should change, or open the result in HartMesh."]
     assert (await chat.services.prompts.current(chat.e.link, chat.e.link.chat_id, None)).id == prompt.id
     await chat.say()
     assert NOTE.split("<")[0] in (await chat.texts())[-1]

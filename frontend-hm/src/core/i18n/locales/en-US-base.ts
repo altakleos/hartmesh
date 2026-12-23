@@ -1214,19 +1214,19 @@ export function createEnUS(product: string): Translations {
           result: "A newer result has come since. Ask for changes to that one.",
           done: "A newer result has come since. Reopen that one if it has to change.",
           working:
-            "The task has gone on since and is being worked on. Wait for the new result.",
+            "The task has run again since and is being worked on. Wait for the new result.",
           question:
-            "The task has gone on since and asks a question now. Answer that one.",
+            "The task has run again since and asks a question. Answer that one first.",
           resume:
-            "The task has gone on since, and its newer piece waits to be resumed. Go on with that one.",
+            "The task has run again since and waits for “Resume”. Go on with the newer one.",
           stopped:
-            "The task has gone on since and was stopped. Run it again if you still need a result.",
+            "The task has run again since and was stopped. Run it again if you still need a result.",
           unfinished:
-            "The task has gone on since and did not finish. Resume its newer piece or run the task again.",
-          made: "The task has gone on since, so nobody works on this earlier piece any more.",
+            "The task has run again since and did not finish. Resume that one, or run the task again.",
+          made: "The task has run again since, so nobody works on this earlier one any more.",
         },
         "piece-working":
-          "The task is about to run again. Wait for the new result and go on with that.",
+          "The task is about to run again. Wait for the new result.",
         "not-in-folder": (file) =>
           `${file} is not in this conversation's files or in the library, so it cannot be shown or saved here.`,
         "files-full": {

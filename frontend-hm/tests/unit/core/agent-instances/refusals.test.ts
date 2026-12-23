@@ -67,8 +67,12 @@ describe("refusal sentences name only what their reader can do", () => {
     for (const t of [enUS, zhCN])
       expect(new Set(stands.map((because) => told(because, t))).size).toBe(8);
     expect(told("working")).toBe(
-      "The task has gone on since and is being worked on. Wait for the new result.",
+      "The task has run again since and is being worked on. Wait for the new result.",
     );
+    expect(told("resume", zhCN)).toBe(
+      "任务之后又执行了，正在等待“恢复执行”。请从较新的一次继续。",
+    );
+    for (const because of stands) expect(told(because)).not.toMatch(/piece/);
     for (const unknown of [undefined, "later", "toString", 3])
       expect(told(unknown)).toBe(told("made"));
   });

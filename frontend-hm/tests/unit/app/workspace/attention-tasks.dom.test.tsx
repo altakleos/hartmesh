@@ -623,12 +623,12 @@ it.each([
   [
     "newer-piece",
     "question",
-    "The task has gone on since and asks a question now. Answer that one.",
+    "The task has run again since and asks a question. Answer that one first.",
   ],
   [
     "piece-working",
     "",
-    "The task is about to run again. Wait for the new result and go on with that.",
+    "The task is about to run again. Wait for the new result.",
   ],
 ])(
   "keeps what was typed and says why it is refused: %s %s",

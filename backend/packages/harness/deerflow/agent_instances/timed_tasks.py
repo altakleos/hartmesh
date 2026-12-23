@@ -99,10 +99,10 @@ async def require_newest(session, work_id: str, *, starts: str | None = None, ch
     time = ScheduledTaskRunRow
     coming = select(time.id).join(piece, piece.occurrence_id == time.id).join(ScheduledTaskRow, ScheduledTaskRow.id == time.task_id)
     if await session.scalar(coming.where(time.task_id == task_id, ScheduledTaskRow.schedule_type == "once", piece.work_id.is_(None), time.status.in_(("queued", "launching"))).limit(1)):
-        raise Refusal("The task is about to run again. Wait for the new result and go on with that.", reason="piece-working")
+        raise Refusal("The task is about to run again. Wait for the new result.", reason="piece-working")
     last = await last_made(session, task_id)
     if last != work_id:
-        because, told = await _stands(session, last) if changes else ("made", "The task has gone on since, so nobody works on this earlier piece any more.")
+        because, told = await _stands(session, last) if changes else ("made", "The task has run again since, so nobody works on this earlier one any more.")
         raise Refusal(told, reason="newer-piece", because=because)
     return True
 
@@ -110,11 +110,11 @@ async def require_newest(session, work_id: str, *, starts: str | None = None, ch
 _SINCE = {
     "result": "A newer result has come since. Ask for changes to that one.",
     "done": "A newer result has come since. Reopen that one if it has to change.",
-    "working": "The task has gone on since and is being worked on. Wait for the new result.",
-    "question": "The task has gone on since and asks a question now. Answer that one.",
-    "resume": "The task has gone on since, and its newer piece waits to be resumed. Go on with that one.",
-    "stopped": "The task has gone on since and was stopped. Run it again if you still need a result.",
-    "unfinished": "The task has gone on since and did not finish. Resume its newer piece or run the task again.",
+    "working": "The task has run again since and is being worked on. Wait for the new result.",
+    "question": "The task has run again since and asks a question. Answer that one first.",
+    "resume": "The task has run again since and waits for “Resume”. Go on with the newer one.",
+    "stopped": "The task has run again since and was stopped. Run it again if you still need a result.",
+    "unfinished": "The task has run again since and did not finish. Resume that one, or run the task again.",
 }
 
 

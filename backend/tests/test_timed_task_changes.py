@@ -34,8 +34,8 @@ from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 
 pytestmark = pytest.mark.asyncio
 NEWER = "A newer result has come since. Ask for changes to that one."
-WORKING = "The task has gone on since and is being worked on. Wait for the new result."
-AGAIN = "The task is about to run again. Wait for the new result and go on with that."
+WORKING = "The task has run again since and is being worked on. Wait for the new result."
+AGAIN = "The task is about to run again. Wait for the new result."
 
 
 @pytest.fixture
@@ -175,11 +175,11 @@ async def _cancelled(work):
     await work.order("cancel")
 
 
-WAITS_FOR_RESUME = "The task has gone on since, and its newer piece waits to be resumed. Go on with that one."
-FAILED = "The task has gone on since and did not finish. Resume its newer piece or run the task again."
-STOPPED = "The task has gone on since and was stopped. Run it again if you still need a result."
+WAITS_FOR_RESUME = "The task has run again since and waits for “Resume”. Go on with the newer one."
+FAILED = "The task has run again since and did not finish. Resume that one, or run the task again."
+STOPPED = "The task has run again since and was stopped. Run it again if you still need a result."
 SINCE = {
-    "it asks": (_asked, "question", "The task has gone on since and asks a question now. Answer that one."),
+    "it asks": (_asked, "question", "The task has run again since and asks a question. Answer that one first."),
     "it was answered": (_answered, "resume", WAITS_FOR_RESUME),
     "changes are wanted": (_changes, "resume", WAITS_FOR_RESUME),
     "it failed": (_failed, "unfinished", FAILED),
@@ -272,7 +272,7 @@ async def test_nothing_is_taken_for_a_piece_nobody_can_resume(company, works, wa
     do = {"answer": answer, "not known": lambda work: answer(work, "cannot_provide"), "decide": _decides, "ask": _asks_itself}[way]
     with pytest.raises(Refusal) as refused:
         await do(works[0])
-    gone = ("newer-piece", "The task has gone on since, so nobody works on this earlier piece any more.")
+    gone = ("newer-piece", "The task has run again since, so nobody works on this earlier one any more.")
     assert (refused.value.reason, str(refused.value)) == (gone if moment == "it was made" else ("piece-working", AGAIN))
     assert (await works[0].now(), len(await company.rows(HumanInputResponseRow))) == (before, events)
     # A question that takes no answer does not wait for one.
