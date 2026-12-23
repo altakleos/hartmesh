@@ -231,7 +231,8 @@ const pages = {
   subagents: sections.subagents,
   customAgents: sections.customAgents,
   skills: sections.skills,
-  people: sections.people,
+  // Seats are the administrators' business.
+  people: sections.peopleList,
   aiModels: enUS.aiModels.section,
 } as const;
 
@@ -357,7 +358,31 @@ describe("the section for people", () => {
     },
   );
 
-  it.each([undefined, {}, { people: false }, { people: { page: true } }])(
+  it("shows neither the list nor the form before the server has said which", () => {
+    Object.assign(presentation, {
+      administrator: true,
+      isLoading: true,
+      unread: true,
+    });
+    renderDialog("people");
+    expect(screen.getByRole("status").textContent).toBe("Loading...");
+    expect(tabNames()).toContain("People");
+    cleanup();
+    presentation.isLoading = false;
+    renderDialog("people");
+    expect(screen.getByRole("alert").textContent).toContain(
+      enUS.workspace.gatewayUnavailable,
+    );
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.queryByText("Only the form")).toBeNull();
+    cleanup();
+    // An answer from before the last failed read is still an answer.
+    presentation.features = { people: true };
+    renderDialog("people");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([{}, { people: false }, { people: { page: true } }])(
     "keeps its name and its form while the server offers no list: %j",
     async (features) => {
       presentation.administrator = true;

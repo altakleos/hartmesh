@@ -162,5 +162,5 @@ With the company account, somebody whose account was deleted stays out, even
 though the sign-in provider still knows them. They are listed under **Deleted**
 with their name and address, which are kept for this.
 **Let in again** allows them to sign in. They start with a new, empty account
-that takes a seat; nothing of the old one returns. It is refused while no seat is
+that takes a seat and has their name; nothing else of the old one returns. It is refused while no seat is
 free or while another account has their address.

@@ -96,6 +96,7 @@ async def test_the_sign_in_opens_the_new_account_and_the_deleted_row_stays_as_it
     new = await _row(installation, done.account_id)
     assert (new["oauth_provider"], new["oauth_id"], new["oauth_issuer"], new["email"], new["system_role"]) == ("sso", SUBJECT, ISSUER, ADDRESS, "user")
     assert new["sign_ins_recorded"] and new["last_sign_in_at"] is None and new["released_at"] is None and new["password_hash"] is None
+    assert (new["display_name"], new["display_name_search"]) == ("Toni Example", "toni example"), "as the list of the deleted named them"
     before = await _row(installation, old)
     assert before["oauth_id"] == given_up_subject(old) == f"released:{old}"
     assert before["released_at"] is not None and before["email"] == released_email_for(old)
