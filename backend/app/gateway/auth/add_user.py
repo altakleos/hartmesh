@@ -30,6 +30,7 @@ from typing import Any, NoReturn
 
 from pydantic import EmailStr, TypeAdapter, ValidationError
 
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.local_accounts import AddAccountRefused, add_local_account, refuse_unless_local_passwords
 
 COMMAND = "add-user"
@@ -74,7 +75,7 @@ async def _run(email: str) -> dict[str, Any]:
             raise CommandError("failed", "persistence engine not available (check config.database)")
         repository = SQLiteUserRepository(session_factory)
         await install_operator_seats(repository, config.storage_spaces)
-        added = await add_local_account(LocalAuthProvider(repository), email)
+        added = await add_local_account(LocalAuthProvider(repository), email, added_by=OPERATOR)
     finally:
         await close_engine()
     return {

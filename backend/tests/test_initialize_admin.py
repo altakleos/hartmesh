@@ -229,10 +229,10 @@ async def test_setup_status_single_flight_per_ip(monkeypatch):
         def __init__(self):
             self.calls = 0
 
-        async def count_admin_users(self):
+        async def administrator_has_existed(self):
             self.calls += 1
             await asyncio.sleep(0.05)
-            return 0
+            return False
 
     provider = _Provider()
     monkeypatch.setattr("app.gateway.routers.auth.get_local_provider", lambda: provider)

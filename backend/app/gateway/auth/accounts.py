@@ -135,8 +135,8 @@ this deployment has (``role_read_by``). A re-run with nothing to lower
 changes nothing (``changed`` is false) and signs nobody out, and work the
 person starts afterwards is not above the limit, so a deployer may re-apply
 its record every pass, with or without the flag. With
-local passwords on it refuses to limit the last administrator, because a
-deployment with none offers first-boot setup to whoever reaches it first.
+local passwords on it refuses to limit the last administrator, because
+nobody could administer the installation then.
 Durable native batches recheck their saved role against the current account
 on their own: a demotion cancels those items even without the flag.
 
@@ -221,6 +221,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+from app.gateway.auth import account_acts
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import ReleasedAccount, SQLiteUserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
@@ -953,7 +954,7 @@ class AccountsCommand:
         return deadline - min(SECOND_LOOK_RESERVE_SECONDS, max(0.0, self._wait_seconds) / 4)
 
     async def _disable_refuse(self, state: _Disabling) -> None:
-        change = await self._users.disable_identity(*state.identity)
+        change = await self._users.disable_identity(*state.identity, actor=account_acts.OPERATOR)
         state.recorded = change.changed
         state.sessions_ended = change.sessions_ended
         state.synths = {"ownerless": change.ownerless, "operations_abandoned": change.operations_abandoned}
@@ -1376,7 +1377,7 @@ class AccountsCommand:
         issuer, subject = identity
         record = await self._users.list_holds(issuer, subject)
         try:
-            withdrawn = await self._users.enable_identity(issuer, subject, account_id=str(account.id) if account is not None else None, discard_holds=not restore_held)
+            withdrawn = await self._users.enable_identity(issuer, subject, actor=account_acts.OPERATOR, account_id=str(account.id) if account is not None else None, discard_holds=not restore_held)
         except ReleasedAccount as exc:
             return {"command": "enable", "error": "released", "id": exc.account_id, "returncode": 1}
         if self._sweeps is not None:
@@ -1554,6 +1555,7 @@ class AccountsCommand:
                 if current.email_released_from is None:
                     current.email_released_from = current.email
                 current.email = released_email_for(account_id)
+                account_acts.record(session, account_acts.DELETED, actor=account_acts.OPERATOR, account_id=account_id, identity=identity, at=now)
                 if space is not None:
                     space.status = "deleted"
                     SpaceRecovery._advance(session, space, PrincipalRef("human", account_id), "delete", {"retained_backups": False, "retained_binding": True, "by": "host", "cause": "seat-released"})
@@ -1719,13 +1721,13 @@ class AccountsCommand:
         issuer, subject = state.identity
         clock = state.clock
         if self._setup_opens_without_admin:
-            # In local mode, a deployment with no administrator offers
-            # first-boot setup to whoever reaches it first. Limiting the last
-            # administrator would open that door to the internet.
+            # In local mode no provider's claim makes another administrator,
+            # and the first set-up never opens again: limiting the last one
+            # would leave nobody who can administer the installation.
             covered = await self._users.list_users_by_identity(issuer, subject)
             held_here = sum(account.system_role == "admin" for account in covered)
             if held_here and await self._users.count_admin_users() <= held_here:
-                raise CommandError("this would leave the deployment with no administrator, and with local passwords on that reopens first-boot setup to whoever reaches it first; make someone else an administrator first")
+                raise CommandError("this would leave the deployment with no administrator, so nobody could administer the installation; make someone else an administrator first")
         recorded, lowered, ended = await self._users.limit_role(issuer, subject, role)
         committed = clock.now_ms()
         # Read after the write: a first sign-in racing the command may have
@@ -2009,7 +2011,7 @@ class AccountsCommand:
 
 
 def deployment_options(config: Any) -> dict[str, Any]:
-    """What the command reads from the deployment it runs in: what reads a run's role, and whether first-boot setup opens without an administrator."""
+    """What the command reads from the deployment it runs in: what reads a run's role, and whether local passwords are on."""
     from app.gateway.auth.mode import sign_on_only
 
     return {"role_readers": run_role_readers(config), "setup_opens_without_admin": not sign_on_only()}

@@ -6,6 +6,7 @@ import pytest
 from test_channel_connect_issuance import _CONNECT
 from test_channel_connect_issuance import stores as stores
 
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.models import User
 from deerflow.persistence.channel_connections import ChannelConnectionRepository, ChannelCredentialCipher
@@ -38,7 +39,7 @@ async def test_interrupted_disable_cannot_restore_a_code_or_replay(stores, legac
     assert (await worker.confirm_binding(**delivered)).replayed
 
     # Stop immediately after recording the refusal, before _disable_reach.
-    await users.disable_identity(_ISSUER, "one")
+    await users.disable_identity(_ISSUER, "one", actor=OPERATOR)
     command = AccountsCommand(users, schedules=None, tokens=None, channel_connections=peer)
     assert (await command.run("enable", email=owner.email))["verdict"] == "enabled"
 
@@ -62,7 +63,7 @@ async def test_interrupted_disable_fences_in_flight_issuance(stores, monkeypatch
         inserted = when.startswith("after_insert")
         if inserted:
             assert await issue(**kwargs)
-        await users.disable_identity(_ISSUER, "one")
+        await users.disable_identity(_ISSUER, "one", actor=OPERATOR)
         if when == "stale_account_write":
             await users.update_user(owner.model_copy(update={"email": "changed@example.com"}))
         if when != "after_insert_still_disabled":
@@ -92,10 +93,10 @@ async def test_enable_retires_only_personal_codes_of_the_refused_identity(stores
     await issuing.create_oauth_state(owner_user_id=str(owner.id), provider="telegram", state="managed", expires_at=expires, metadata={"telegram_bot_link_id": "managed-link"})
     await issuing.create_oauth_state(owner_user_id="unrelated", provider="telegram", state="other", expires_at=expires)
 
-    assert not await users.enable_identity(_ISSUER, "one")
+    assert not await users.enable_identity(_ISSUER, "one", actor=OPERATOR)
     assert await peer.get_pending_binding_metadata(provider="telegram", state=owner.email) == {}
-    assert await users.disable_identity(_ISSUER, "one")
-    assert await users.enable_identity(_ISSUER, "one")
+    assert await users.disable_identity(_ISSUER, "one", actor=OPERATOR)
+    assert await users.enable_identity(_ISSUER, "one", actor=OPERATOR)
     for account in (owner, sibling):
         assert await peer.consume_oauth_state(provider="telegram", state=account.email) is None
         assert (await users.get_user_by_id(str(account.id))).token_version == account.token_version + 1

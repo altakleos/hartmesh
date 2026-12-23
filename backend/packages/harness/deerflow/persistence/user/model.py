@@ -75,9 +75,12 @@ class UserRow(Base):
     # Auth lifecycle flags
     needs_setup: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     token_version: Mapped[int] = mapped_column(nullable=False, default=0)
-    # Stamped at every provider sign-in (0027_account_access); NULL on local
-    # accounts and on provider accounts that have not signed in since.
+    # Stamped before every session: at provider sign-ins since
+    # 0027_account_access, at local ones since 0082_account_acts.
     last_sign_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # True on accounts made since 0082: only there does a missing stamp mean
+    # that nobody has signed in yet. Elsewhere it means unknown.
+    sign_ins_recorded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
 
     # The address this account held before the deployer released it
     # (0027_account_access). NULL on every account whose email is its
@@ -85,6 +88,8 @@ class UserRow(Base):
     # shape of the replacement address to know.
     email_released_from: Mapped[str | None] = mapped_column(String(320), nullable=True)
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The name a deleted provider account is listed by (0082). Nothing writes it yet.
+    released_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
     # Account lifecycle (RFC #4063 / issue #3462 gap 3): an operator-disabled
     # account is rejected at every authentication surface (password login,

@@ -120,7 +120,7 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 | `/api/v1/auth/me` | GET | 获取当前用户信息 |
 | `/api/v1/auth/change-password` | POST | 修改密码 |
 | `/api/v1/auth/setup-status` | GET | 检查 admin 是否存在 |
-| `/api/v1/auth/initialize` | POST | 首次初始化第一个 admin（仅无 admin 时可调用） |
+| `/api/v1/auth/initialize` | POST | 首次初始化第一个 admin（仅在从未有过 admin 时可调用；之后即使 admin 被停用或删除也不会重新开放） |
 
 ## 兼容性
 

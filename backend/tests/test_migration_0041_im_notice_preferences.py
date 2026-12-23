@@ -80,7 +80,8 @@ async def test_im_preferences_upgrade_retry_downgrade_and_schema_parity(tmp_path
         await asyncio.to_thread(command.upgrade, cfg, PREVIOUS)
         async with engine.begin() as connection:
             assert not await connection.run_sync(lambda conn: sa.inspect(conn).has_table(TABLE))
-            await connection.execute(sa.insert(UserRow).values(id="alice", email="alice@example.test"))
+            # Written by hand: the model of today knows columns this layout does not have yet.
+            await connection.execute(sa.text("INSERT INTO users (id,email,system_role,created_at,needs_setup,token_version) VALUES ('alice','alice@example.test','user',CURRENT_TIMESTAMP,false,0)"))
             await connection.execute(sa.insert(UserPreferenceRow).values(user_id="alice", key="notification_enabled", value=False))
 
         await asyncio.to_thread(command.upgrade, cfg, REVISION)

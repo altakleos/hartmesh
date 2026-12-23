@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
 from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.gateway.auth.access import WRONG_ACCOUNT_CODE, AccessRefused, admitted_values, refuse_turned_off, role_for
 from app.gateway.auth.local_provider import LocalAuthProvider
@@ -306,6 +307,9 @@ async def get_or_provision_oidc_user(
             status_code=status.HTTP_409_CONFLICT,
             detail=("An account with this email already exists. Contact your administrator to link it to your SSO account."),
         ) from None
+    except (SQLAlchemyError, OSError) as exc:
+        logger.error("The first sign-in of subject %s at issuer %s was refused: it could not be stored (%s)", identity.subject, provider_config.issuer, type(exc).__name__)
+        raise _not_now() from None
     # The role the account was created with, which a role limit may hold below what was read.
     if app is not None:
         from app.gateway.storage_spaces import assign_created_account
@@ -328,6 +332,27 @@ async def _record_live_sign_in(provider, user, config, identity, **values):
         return await provider.record_sign_in(user, **values)
     except ReleasedAccount:
         raise refuse_turned_off(config, identity) from None
+    except (SQLAlchemyError, OSError) as exc:
+        try:
+            stored = await provider.let_in_unrecorded(user, exc)
+        except (SQLAlchemyError, OSError):
+            stored = None
+        if stored is None:
+            raise _not_now() from None
+        await _require_current_account(stored, config, identity)
+        if stored.system_role == "admin" != user.system_role:
+            # The company takes the role away, and that could not be stored either.
+            logger.error("The sign-in to account %s was refused: its administrator role is withdrawn and that could not be stored", stored.id)
+            raise _not_now() from None
+        # The account as it is: nothing this sign-in says of role, name or address was stored.
+        for field in type(stored).model_fields:
+            setattr(user, field, getattr(stored, field))
+        return True
+
+
+def _not_now() -> HTTPException:
+    """The person reads that the sign-in failed and can try again."""
+    return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="The sign-in could not be recorded. Try again shortly.")
 
 
 async def _address_that_follows(

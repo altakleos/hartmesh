@@ -9,6 +9,7 @@ from _storage_spaces_test_support import create_synth_tables
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from app.subagent_batches.identity import resolve_batch_principal
@@ -16,7 +17,7 @@ from deerflow.config.app_config import get_app_config, reset_app_config
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.config.subagent_batches_config import SubagentBatchesConfig
 from deerflow.config.subagent_runtime_config import SubagentRuntimeConfig
-from deerflow.persistence.user.access import DisabledIdentityRow, RoleLimitRow
+from deerflow.persistence.user.access import AccountActRow, DisabledIdentityRow, InstallationFactRow, RoleLimitRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.subagents.batch_service import SubagentBatchService
 
@@ -34,7 +35,7 @@ async def test_batch_owner_lookup_does_not_block_the_host_loop(tmp_path, monkeyp
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/users.db")
     try:
         async with engine.begin() as connection:
-            await connection.run_sync(lambda sync: UserRow.metadata.create_all(sync, tables=[UserRow.__table__, DisabledIdentityRow.__table__, RoleLimitRow.__table__]))
+            await connection.run_sync(lambda sync: UserRow.metadata.create_all(sync, tables=[row.__table__ for row in (UserRow, AccountActRow, InstallationFactRow, DisabledIdentityRow, RoleLimitRow)]))
             await create_synth_tables(connection)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         repo = SQLiteUserRepository(sessions)
@@ -48,7 +49,7 @@ async def test_batch_owner_lookup_does_not_block_the_host_loop(tmp_path, monkeyp
         resolver = service._bind_principal_resolver({"user_id": str(user.id), "execution_spec": {"user_role": "user"}})
         assert (await resolver()).role == "user"
         if revocation == "disabled":
-            await repo.disable_identity(LOCAL_ACCOUNT_ISSUER, str(user.id))
+            await repo.disable_identity(LOCAL_ACCOUNT_ISSUER, str(user.id), actor=OPERATOR)
         elif revocation == "released":
             async with sessions() as session:
                 await session.execute(update(UserRow).where(UserRow.id == str(user.id)).values(released_at=datetime.now(UTC)))

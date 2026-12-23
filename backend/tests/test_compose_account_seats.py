@@ -7,10 +7,11 @@ import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import create_synth_tables, make_storage_fixture
 
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
-from deerflow.persistence.user.access import DisabledIdentityRow, IdentityHoldRow, RoleLimitRow
+from deerflow.persistence.user.access import AccountActRow, DisabledIdentityRow, IdentityHoldRow, InstallationFactRow, RoleLimitRow
 from deerflow.persistence.user.model import UserPreferenceRow, UserRow
 
 
@@ -20,7 +21,7 @@ async def seated_accounts(tmp_path, request):
         async with sf.kw["bind"].begin() as connection:
             await connection.run_sync(UserRow.__table__.create)
             await connection.run_sync(UserPreferenceRow.__table__.create)
-            for row in (DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow):
+            for row in (AccountActRow, InstallationFactRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow):
                 await connection.run_sync(row.__table__.create)
             await create_synth_tables(connection)
         yield SQLiteUserRepository(sf), sf, files, catalog
@@ -71,7 +72,7 @@ async def test_disabled_account_keeps_seat_released_account_does_not(seated_acco
 
     repo, sf, _files, _catalog = seated_accounts
     held = await repo.create_user(User(email="held@example.com", oauth_provider="sso", oauth_id="held", oauth_issuer="https://identity.example.com"))
-    await repo.disable_identity("https://identity.example.com", "held")
+    await repo.disable_identity("https://identity.example.com", "held", actor=OPERATOR)
 
     async def limit(_session):
         return 1
@@ -143,6 +144,7 @@ async def test_borrowed_allowance_works_with_one_database_connection(seated_acco
         engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/one-connection.db", pool_size=1, max_overflow=0)
         async with engine.begin() as connection:
             await connection.run_sync(UserRow.__table__.create)
+            await connection.run_sync(InstallationFactRow.__table__.create)
     sf = async_sessionmaker(engine, expire_on_commit=False)
     repo = SQLiteUserRepository(sf)
     config = StorageSpacesConfig(enabled=True, inventory_path=str(tmp_path / "unused.json"), plan=StoragePlan(users=1, user_gib=1, synths=0, synth_gib=1, company_gib=1))

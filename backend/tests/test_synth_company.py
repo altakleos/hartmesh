@@ -14,6 +14,7 @@ from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
 from test_synth_account_commands import world as world
 
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.models import User
 from app.gateway.refusals import refusal_handler
 from deerflow.agent_instances.contract import AgentDenied, Refusal
@@ -255,7 +256,7 @@ async def test_the_company_answer_is_of_one_moment_while_a_synth_loses_its_owner
         # Right after the first read of the synths, the owner's account is turned off.
         if waiting[0] and str(statement).lstrip().upper().startswith("SELECT") and "agent_instances" in str(statement):
             waiting[0] = False
-            await world.repo.disable_identity(LOCAL_ACCOUNT_ISSUER, world.owner)
+            await world.repo.disable_identity(LOCAL_ACCOUNT_ISSUER, world.owner, actor=OPERATOR)
         return result
 
     monkeypatch.setattr(AsyncSession, "execute", execute)
@@ -397,5 +398,5 @@ async def test_the_features_answer_says_who_may_give_owners(world, admin):  # no
     assert await _administrator(world.app, admin.id) is True
     for person in (world.peer, "nobody", None):
         assert await _administrator(world.app, person) is False
-    await world.repo.disable_identity(LOCAL_ACCOUNT_ISSUER, admin.id)
+    await world.repo.disable_identity(LOCAL_ACCOUNT_ISSUER, admin.id, actor=OPERATOR)
     assert await _administrator(world.app, admin.id) is False

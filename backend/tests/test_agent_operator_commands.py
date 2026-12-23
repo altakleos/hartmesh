@@ -28,7 +28,7 @@ from deerflow.persistence.service_connections.model import ServiceConnectionRow,
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow, StorageHostReplacementRow
 from deerflow.persistence.spaces.model import SpaceRow
-from deerflow.persistence.user.access import DisabledIdentityRow, RoleLimitRow
+from deerflow.persistence.user.access import AccountActRow, DisabledIdentityRow, InstallationFactRow, RoleLimitRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import PrincipalRef
 
@@ -41,6 +41,8 @@ async def operator(tmp_path, request, monkeypatch):
     async for original, sf, catalog in make_storage_fixture(tmp_path, request):
         tables = [
             UserRow,
+            AccountActRow,
+            InstallationFactRow,
             DisabledIdentityRow,
             RoleLimitRow,
             StorageFeatureLinkRow,
