@@ -30,6 +30,8 @@ import type {
   ChannelConnection,
 } from "@/core/channels/types";
 
+import { ConfirmButton } from "../confirm-button";
+
 import { useAppText } from "./copy";
 
 type Removal = {
@@ -177,7 +179,7 @@ export function RemoveDialog({
     </Button>
   );
   const confirmButton = (
-    <Button
+    <ConfirmButton
       key="confirm"
       className="h-auto whitespace-normal"
       variant="destructive"
@@ -194,7 +196,7 @@ export function RemoveDialog({
           : row
             ? disconnect
             : removeKeys}
-    </Button>
+    </ConfirmButton>
   );
   return (
     <>

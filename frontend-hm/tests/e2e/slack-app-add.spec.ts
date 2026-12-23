@@ -7,7 +7,11 @@ import {
 
 import { account, companyApps, type CompanyApp } from "./utils/company-apps";
 import { settled, sideways, SIZES } from "./utils/low-rows";
-import { expectPressableTarget, pressControl } from "./utils/pressable-target";
+import {
+  expectPressableTarget,
+  pressConfirm,
+  pressControl,
+} from "./utils/pressable-target";
 import { expectUncoveredFocus } from "./utils/uncovered-focus";
 import { expectWholeTitle } from "./utils/whole-title";
 
@@ -21,7 +25,7 @@ const SETUP = `${LIST}/slack/setup`;
 const SLACK = "https://sign-in.example.com/slack/authorize";
 const OFFER = {
   in_use: null as "own" | "provider" | null,
-  workspace: null as string | null,
+  workspace: null as { id: string; name: string } | null,
   state: "open",
   tested: true,
   own_offered: true,
@@ -53,7 +57,10 @@ async function start(page: Page, slack: Slack, zh = false) {
   const server = {
     state,
     returned: null as string | null,
-    question: null as { id: string; workspace: string } | null,
+    question: null as {
+      id: string;
+      workspace: { id: string; name: string };
+    } | null,
     /** Refuses the way to Slack, and "Use", with this. */
     refusal: null as { status: number; reason: string } | null,
     /** Holds the answer of the way to Slack. */
@@ -280,7 +287,10 @@ for (const [width, height] of SIZES)
     }) => {
       await page.setViewportSize({ width, height });
       const server = await start(page, inUse("own"));
-      server.question = { id: "held-1", workspace: "Maple Works" };
+      server.question = {
+        id: "held-1",
+        workspace: { id: "T2", name: "Maple Works" },
+      };
       server.refusal = { status: 502, reason: "sign-in-unreachable" };
       await go(page, SETUP);
       const question = page.getByRole("dialog", { name: "Use another Slack?" });
@@ -295,7 +305,7 @@ for (const [width, height] of SIZES)
       });
       const before = (await use.boundingBox())!;
       for (const acts of [1, 2]) {
-        await pressControl(page, use);
+        await pressConfirm(page, use);
         const alert = question.getByRole("alert");
         await expect(alert).toContainText(
           "If it goes on, tell Harbor Support.",
@@ -366,7 +376,8 @@ for (const [width, height] of SIZES)
       const say = (en: string, cn: string) => (zh ? cn : en);
       await page.setViewportSize({ width, height });
       const server = await start(page, inUse("own"), zh);
-      const asked = { id: "held-1", workspace: "Maple Works and Warehouse" };
+      const name = "Maple Works and Warehouse";
+      const asked = { id: "held-1", workspace: { id: "T2", name } };
       server.question = asked;
       server.returned = "other-workspace";
       await go(page, SETUP + "&channel_return=1");
@@ -374,10 +385,7 @@ for (const [width, height] of SIZES)
         name: say("Use another Slack?", "使用另一个 Slack？"),
       });
       const cancel = button(question, say("Cancel", "取消"));
-      const use = button(
-        question,
-        say(`Use ${asked.workspace}`, `使用 ${asked.workspace}`),
-      );
+      const use = button(question, say(`Use ${name}`, `使用 ${name}`));
       const title = heading(
         page,
         say("Change the Slack keys", "更改 Slack 的密钥"),

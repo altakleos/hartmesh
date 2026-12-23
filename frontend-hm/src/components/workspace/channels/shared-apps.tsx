@@ -84,6 +84,11 @@ function Apps({
   const [tickets, setTickets] = useState(() => loadTickets(owner));
   const [first = "", second, third] = app?.split("/") ?? [];
   const [removed, setRemoved] = useState<Removed>();
+  // What the list says of an app ends where a page of an app is opened.
+  const opened = !!third;
+  useEffect(() => {
+    if (opened) setRemoved(undefined);
+  }, [opened]);
   const company = admin && first === "company";
   const group = groups.get(first);
   const provider = group?.provider;
@@ -146,7 +151,13 @@ function Apps({
       p: p!,
       focusTitle,
       forget: () => change(p!.provider),
-      removed: () => setRemoved({ id: p!.provider, name: p!.display_name }),
+      removed: (how?: Removed["how"]) =>
+        setRemoved({
+          id: p!.provider,
+          name: p!.display_name,
+          how,
+          accounts: !!p!.connected_count,
+        }),
     };
     return setup ? (
       second === "slack" ? (
