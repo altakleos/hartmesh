@@ -11,7 +11,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import or_, select, text, update
+from sqlalchemy import case, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -20,6 +20,9 @@ from deerflow.persistence.channel_leases.sql import db_now
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
 
 _REFRESH_LEASE_SECONDS = 15
+_REMOVED_CLIENT_SECONDS = 3600
+# How far apart the clocks of two processes may be.
+_CLOCKS_DIFFER = timedelta(minutes=1)
 # How long the outcome of a sign-in is told to the person who comes back.
 _OUTCOME_LIFETIME = timedelta(minutes=10)
 
@@ -71,17 +74,17 @@ class ServiceConnectionRepository:
         """Keep the word of the sign-in service unless a later question was answered already.
 
         A word that did not change is written too: its moment keeps the answer
-        to an earlier question from replacing it. A moment still to come is from
-        before the clock was put back, and holds against nothing.
+        to an earlier question from replacing it. A moment that is more than a
+        minute ahead is from before the clock was put back, and holds against nothing.
         """
         row = ProviderAppRow.__table__
         asked_at = asked_at.astimezone(UTC)  # SQLite compares the text it stores.
-        return self._write_app(app, dict(state=state, state_at=asked_at), row.c.state_at.is_(None), row.c.state_at < asked_at, row.c.state_at > datetime.now(UTC))
+        return self._write_app(app, dict(state=state, state_at=asked_at), row.c.state_at.is_(None), row.c.state_at < asked_at, row.c.state_at > datetime.now(UTC) + _CLOCKS_DIFFER)
 
     def asked_since(self, moment: datetime) -> bool:
         """Whether a later question about any app was answered already."""
         row = ProviderAppRow.__table__
-        return self.session.scalar(select(row.c.app).where(row.c.state_at > moment, row.c.state_at <= datetime.now(UTC)).limit(1)) is not None
+        return self.session.scalar(select(row.c.app).where(row.c.state_at > moment, row.c.state_at <= datetime.now(UTC) + _CLOCKS_DIFFER).limit(1)) is not None
 
     def save_connection(
         self,
@@ -228,6 +231,23 @@ class ServiceConnectionRepository:
         row = ConnectionClientRow.__table__
         mark = update(row).where(row.c.client_key == client_key, row.c.client_id == used_client_id, row.c.refused_at.is_(None)).values(refused_at=now)
         return self.session.execute(mark).rowcount == 1
+
+    def end_client_access(self, service_ids: list[str], client_id: str, now: datetime) -> None:
+        """The company's own app of this ID is gone: what was made with it works for an hour at most.
+
+        Without a renewal token nothing would ask for the app again, so that
+        access ends now, and no check brings it back, whatever its state was. A
+        renewal under way loses its lease and saves nothing.
+        """
+        row = ServiceConnectionRow.__table__
+        made = (row.c.service_id.in_(service_ids), row.c.client_id == client_id, row.c.client_origin == "own", row.c.method == "sign-in")
+        # In the order in which a released seat locks them.
+        ids = self.session.scalars(select(row.c.id).where(*made).order_by(row.c.id).with_for_update()).all()
+        until = now.timestamp() + _REMOVED_CLIENT_SECONDS
+        ended = dict(version=row.c.version + 1, refresh_lease_owner=None, refresh_lease_until=None)
+        sooner = case((row.c.access_expires_at < until, row.c.access_expires_at), else_=until)
+        self.session.execute(update(row).where(row.c.id.in_(ids), row.c.refresh_token_enc.is_not(None)).values(**ended, access_expires_at=sooner))
+        self.session.execute(update(row).where(row.c.id.in_(ids), row.c.refresh_token_enc.is_(None)).values(**ended, state="needs-reconnect", state_reason="client-replaced", state_since=now))
 
     def rewrap_client(self, client_key: str, *, expected: str, ciphertext: str) -> bool:
         row = ConnectionClientRow.__table__

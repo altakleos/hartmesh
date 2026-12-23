@@ -95,6 +95,15 @@ def test_a_word_from_before_the_clock_was_put_back_gives_way_to_the_next(apps):
     assert not _write(apps, "record_app_state", "fennel", "ended", now - timedelta(seconds=1))
 
 
+def test_a_clock_that_is_a_little_ahead_does_not_let_an_older_answer_in(apps):
+    """Another process of the Gateway asked later, and its clock is some seconds ahead of this one."""
+    now = datetime.now(UTC)
+    assert _write(apps, "record_app_state", "fennel", "stopped", now + timedelta(seconds=30))
+    assert _write(apps, "asked_since", now)
+    assert not _write(apps, "record_app_state", "fennel", "open", now)
+    assert _app(apps)["state"] == "stopped"
+
+
 def test_two_answers_at_once_leave_the_newer(apps):
     for app in ("fennel", "moss", "reed", "larch"):
         _race(lambda: _write(apps, "record_app_state", app, "ended", NOW), lambda: _write(apps, "record_app_state", app, "open", LATER))

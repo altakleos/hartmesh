@@ -142,6 +142,11 @@ class NeedWord:
     name: str
 
 
+def not_answering(service, name, administrator):
+    more = f" If it goes on, tell {whom_to_ask(service.store, True)}." if administrator else ""
+    return ConnectionRefusal("sign-in-unreachable", f"Signing in to {name} does not work right now, so nothing was changed. Try again in a few minutes.{more}", status=502)
+
+
 def _stopped(service, entry, administrator):
     whom = whom_to_ask(service.store, administrator)
     own = f", or use your own {service.catalog.client_display(entry.client_key).vendor or entry.name} app: under Services, open Details" if administrator else ""
@@ -178,7 +183,7 @@ def _start(service, service_id, scope, user, administrator, return_to, registrat
             session.get(ConnectionClientRow, entry.client_key, populate_existing=True)
         if registration is None and entry.client == "registered" and (row is None or row.redirect_uri != service.return_address or row.refused_at is not None or _registered_connection_moved(session, entry, row, scope, user)):
             return NeedRegistration(entry, row.client_id if row else None)
-        origin = service.store.app_for_sign_in(entry, row)
+        origin = service.store.app_for_sign_in(session, entry, row)
         entry = service.catalog.with_origin(entry, origin)
         client = _client(service, entry, service.store.registration(session, entry.client_key, origin, for_use=True))
         if origin != "own":
@@ -220,8 +225,7 @@ async def start(service, service_id, *, scope, user, administrator, return_to, p
     result = await _write(_start, *args, None)
     if isinstance(result, NeedWord):
         if not await service_status.ask(service):
-            more = f" If it goes on, tell {whom_to_ask(service.store, True)}." if administrator else ""
-            raise ConnectionRefusal("sign-in-unreachable", f"Signing in to {result.name} does not work right now, so nothing was changed. Try again in a few minutes.{more}", status=502)
+            raise not_answering(service, result.name, administrator)
         result = await _write(_start, *args, None, True)
     if not isinstance(result, NeedRegistration):
         return result

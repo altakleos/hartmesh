@@ -14,7 +14,7 @@ from uuid import uuid4
 from sqlalchemy import select, update
 
 from deerflow.mcp.headers import illegal_header_value_reason
-from deerflow.mcp.service_connections import ConnectionNeedsReconnect, ServiceConnectionUnavailable, account_active, app_unusable, credentials_unreadable, http_status_of, key_headers, whom_to_ask
+from deerflow.mcp.service_connections import ConnectionNeedsReconnect, ServiceConnectionUnavailable, account_active, app_unavailable, app_unusable, credentials_unreadable, http_status_of, key_headers, whom_to_ask
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, destination_allowed, hosts_changed
 from deerflow.mcp.service_http import SIGN_IN_ANSWER_BYTES, ServiceTransportError, access_expiry, post_service_json
 from deerflow.mcp.service_questions import catalogue_account
@@ -69,7 +69,7 @@ def _needs(store, db, definition, row, entry, reason=None, user_id=None):
     ask = None
     if entry.client == "provided":
         # Signing in again uses the app in use now, whichever this connection was made with.
-        origin = store.app_for_sign_in(store.catalog.entry(row.service_id, "own"), db.get(ConnectionClientRow, entry.client_key))
+        origin = store.app_for_sign_in(db, store.catalog.entry(row.service_id, "own"), db.get(ConnectionClientRow, entry.client_key))
         entry = store.catalog.entry(row.service_id, origin)
         client = store.registration(db, entry.client_key, origin)
         if origin != "own" and store.provider_app_state(db, entry) != "open":
@@ -104,7 +104,8 @@ def _read(definition, tool, user_id, *, check=False):
             if reason == "needs-reconnect":
                 raise _needs(store, db, definition, row, service, "client-replaced", user_id)
             person = db.get(UserRow, user_id or row.owner_user_id) if user_id or row.owner_user_id else None
-            raise ServiceConnectionUnavailable(reason, service=service.name, ask=whom_to_ask(store, holds_admin_role(db, person)))
+            ask = whom_to_ask(store, holds_admin_role(db, person))
+            raise app_unavailable(row, service.name, ask) if reason == "app-unavailable" else ServiceConnectionUnavailable(reason)
         entry = store.catalog.with_origin(service, row.client_origin)
         if tool is not None:
             allowed = getattr(entry.tools, row.scope)
@@ -117,7 +118,9 @@ def _read(definition, tool, user_id, *, check=False):
             raise _needs(store, db, definition, row, entry, "secret-unreadable", user_id)
         if hosts_changed(row.issued_hosts, connection_hosts(entry)) or not destination_allowed(row.issued_hosts, definition.url):
             raise _needs(store, db, definition, row, entry, "service-moved", user_id)
-        if row.state != "connected" and not check:
+        # The service may still accept access whose app is gone. A check renews it with the app in place, or leaves it ended.
+        ended = row.state_reason == "client-replaced" and secrets[1] is None
+        if row.state != "connected" and (ended or not check):
             raise _needs(store, db, definition, row, entry, user_id=user_id)
         db.refresh(row)
         live_lease = bool(row.refresh_lease_owner and row.refresh_lease_until and row.refresh_lease_until >= db.scalar(select(db_now(db.get_bind().dialect.name))))

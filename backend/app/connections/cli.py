@@ -95,7 +95,7 @@ def _execute(service, options, secret):
             result = service.set_client(options.client_key, options.client_id, secret, actor="host:operator", operator=True)
         else:
             result = service.clear_client(options.client_key, operator=True)
-        note = result["verdict"].replace("_", " ")
+        note = result["verdict"].replace("_", " ") + ("; new sign-ins now use the company's own app" if "in_use" in result else "")
     return {**result, "command": command, "returncode": 0, "note": note}
 
 

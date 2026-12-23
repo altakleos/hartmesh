@@ -66,12 +66,11 @@ async def ask(service) -> bool:
         status, answer = await get_service_json(f"{store.catalog.sign_in_address}/status", auth=(settings.client_id, settings.client_secret), timeout=ASK_SECONDS, limit=SIGN_IN_ANSWER_BYTES)
     except ServiceTransportError:
         status, answer = None, None
-    refused = installation_refused("status", status, answer or {}, accepted=status == 200)
     # An answer without a single word is some other page and says nothing about any app.
     answered = status == 200 and answer is not None and any(word in WORDS for word in answer.values())
     if await await_drained(asyncio.to_thread(_overtaken, store, asked_at)):
         return answered  # Nothing to keep, and no news for the operator.
-    if not refused:
+    if not installation_refused("status", status, answer or {}, accepted=status == 200):
         tell_operator(
             "silent",
             not answered,

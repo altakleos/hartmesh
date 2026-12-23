@@ -87,9 +87,13 @@ class ConnectionStore:
             return None
         return session.scalar(select(ProviderAppRow.state).where(ProviderAppRow.app == entry.client_key)) or "open"
 
-    def app_for_sign_in(self, entry, own: ConnectionClientRow | None) -> str:
-        """Whose app a new sign-in uses: the company's ``own`` if it has one, working or not, else the ``provider``'s if it is offered."""
-        return "provider" if own is None and self._provider_app(entry) else "own"
+    def app_for_sign_in(self, session, entry, own: ConnectionClientRow | None) -> str:
+        """Whose app a new sign-in uses: what an administrator chose, if that app is there, else the company's ``own``, working or not, else the ``provider``'s."""
+        if not self._provider_app(entry):
+            return "own"
+        if own is None:
+            return "provider"
+        return session.scalar(select(ProviderAppRow.in_use).where(ProviderAppRow.app == entry.client_key)) or "own"
 
     @contextmanager
     def transaction(self, *, write: bool = False):

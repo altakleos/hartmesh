@@ -33,7 +33,7 @@ def read_connections(service, user, administrator, *, returned=False):
                 outcome["detail"] = None
             result["returned"] = outcome
     no_secret = service.reason == "no-secret"
-    snapshot = service._snapshot(user, company=administrator or not no_secret)
+    snapshot = service._snapshot(user, company=administrator or not no_secret, administrator=administrator)
     ids = set(snapshot.by_service)
     counts = None
     if administrator and not no_secret:

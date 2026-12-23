@@ -55,20 +55,28 @@ def _lines(caplog, text, level=None):
 
 async def test_the_start_does_not_wait_and_the_word_is_asked_for_again_and_again(company, monkeypatch):
     here = company()
-    here.signer.slow["status"] = 0.5
     here.signer.apps["fennel"].state = "stopped"
-    began = time.monotonic()
-    async with _running(here, monkeypatch, every=0.05):
-        assert here.view("ana")["sign_in_state"] == "open" and time.monotonic() - began < 0.5
-        await _until(lambda: here.word() == "stopped", "The first answer is kept.")
-        assert here.view("ana")["sign_in_state"] == "stopped" and here.word("moss") == "open"
-        here.signer.slow.clear()
+    questions, may_ask, get = [], asyncio.Event(), service_status.get_service_json
+
+    async def when_allowed(*args, **options):
+        questions.append(args)
+        await may_ask.wait()
+        return await get(*args, **options)
+
+    monkeypatch.setattr(service_status, "get_service_json", when_allowed)
+    async with asyncio.timeout(60), _running(here, monkeypatch, every=0.05):
+        await _until(lambda: questions, "The first question is on its way.")
+        assert here.view("ana")["sign_in_state"] == "open", "The Gateway has started, and there is no answer yet."
+        may_ask.set()
+        # The words are kept one app after the other.
+        await _until(lambda: (here.word(), here.word("moss")) == ("stopped", "open"), "The first answer is kept.")
+        assert here.view("ana")["sign_in_state"] == "stopped"
         for word in ("ended", "open"):
             here.signer.apps["fennel"].state = word
             await _until(lambda word=word: here.word() == word, "It is asked again.")
-    asked = _questions(here)
+    asked = len(questions)
     await asyncio.sleep(0.2)
-    assert _questions(here) == asked, "Nothing is asked after the end."
+    assert len(questions) == asked, "Nothing is asked after the end."
 
 
 async def test_it_is_asked_every_five_minutes_with_id_and_secret_in_the_header_only(company, monkeypatch, caplog):
@@ -191,7 +199,7 @@ async def test_an_id_that_only_one_address_refuses_is_one_line_until_both_accept
     assert (len(_lines(caplog, WRONG)), len(_lines(caplog, again))) == (1, 1)
 
 
-@pytest.mark.parametrize("late", [Reply(200, {"moss": "open"}), Reply(200, {"fennel": "paused", "moss": "open"}), UNAVAILABLE], ids=["missing", "unknown", "silent"])
+@pytest.mark.parametrize("late", [Reply(200, {"moss": "open"}), Reply(200, {"fennel": "paused", "moss": "open"}), UNAVAILABLE, refusal(401, "invalid_client")], ids=["missing", "unknown", "silent", "refused"])
 async def test_an_answer_that_was_overtaken_tells_the_operator_nothing(company, caplog, late):
     caplog.set_level(logging.INFO)
     here = company()
