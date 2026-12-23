@@ -3102,6 +3102,7 @@ export function createEnUS(product: string): Translations {
         customAgents: "Custom agents",
         about: "About",
         people: "People and seats",
+        peopleList: "People",
       },
       navigation: {
         sectionsLabel: "Sections of Settings",

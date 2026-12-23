@@ -37,7 +37,12 @@ import {
   useDeveloperSurfacesVisible,
   useWorkspacePresentation,
 } from "@/core/features";
-import { useCustomerAdministration, useTelegram } from "@/core/features/hooks";
+import { selectPeoplePage } from "@/core/features/api";
+import {
+  useCustomerAdministration,
+  useFeatures,
+  useTelegram,
+} from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { useNotification } from "@/core/notification/hooks";
 import { useTelegramBots } from "@/core/telegram-bots/hooks";
@@ -160,6 +165,10 @@ const PeopleSettingsPage = dynamic(
     import("./add-person-section").then((module) => module.AddPersonSection),
   { loading: SettingsPageLoading },
 );
+const PeopleListPage = dynamic(
+  () => import("./people/people-page").then((module) => module.PeoplePage),
+  { loading: SettingsPageLoading },
+);
 const AIModelsPage = dynamic(
   () =>
     import("./ai-models/ai-models-section").then(
@@ -204,6 +213,7 @@ export function SettingsDialog({
   const { localSkillManagement } = useCustomerAdministration();
   const { profile, isLoading: presentationLoading } =
     useWorkspacePresentation();
+  const listsPeople = useFeatures(selectPeoplePage).data === true;
   const channels = useSettingsChannels(
     defaultSection === "channels",
     defaultSection === "channels" ? app : undefined,
@@ -298,7 +308,11 @@ export function SettingsDialog({
   const more = visible.filter(({ id }) => !isRestricted(id));
   const administration = administrator
     ? [
-        { id: "people", label: labels.people, icon: UsersRoundIcon } as const,
+        {
+          id: "people",
+          label: listsPeople ? labels.peopleList : labels.people,
+          icon: UsersRoundIcon,
+        } as const,
         {
           id: "aiModels",
           label: t.aiModels.section,
@@ -317,12 +331,14 @@ export function SettingsDialog({
     active === "connections" && administrator
       ? (app as ConnectionsPage | undefined)
       : undefined;
+  const peoplePage =
+    active === "people" && administrator && listsPeople ? app : undefined;
   const sub =
     active === "channels" &&
     (channels.shared ||
       (telegramOnly && administrator && app?.startsWith("company")))
       ? app
-      : list;
+      : (peoplePage ?? list);
   const aiModels = active === "aiModels" && administrator;
   const aiLayer = useAIModelsLayer(aiModels);
   const [keyTitle, setKeyTitle] = useState<string>();
@@ -344,27 +360,31 @@ export function SettingsDialog({
     <span className="text-muted-foreground text-xs">{positionText}</span>
   ) : null;
   const attention = useAIModelsAttention();
-  const innerTitle = list
-    ? t.connections[list === "address" ? "byAddress" : list].heading
-    : sub
-      ? channelHeading(
-          sub,
-          channels.groups,
-          locale === "zh-CN",
-          administrator,
-          t.pages.appName,
-        )
-      : aiLayer
-        ? isSearchLayer(aiLayer)
-          ? (keyTitle ?? t.aiModels.lead.search)
-          : aiLayer === "detail"
-            ? (keyTitle ?? t.aiModels.lead.keys)
-            : aiLayer === "models" || aiLayer === "replace"
-              ? t.aiModels.company[aiLayer]
-              : aiLayer === "add" || aiLayer === "check" || aiLayer === "choose"
-                ? t.aiModels.noModel.button
-                : t.aiModels.lead[aiLayer]
-        : undefined;
+  const innerTitle = peoplePage
+    ? t.settings.account.addPersonTitle
+    : list
+      ? t.connections[list === "address" ? "byAddress" : list].heading
+      : sub
+        ? channelHeading(
+            sub,
+            channels.groups,
+            locale === "zh-CN",
+            administrator,
+            t.pages.appName,
+          )
+        : aiLayer
+          ? isSearchLayer(aiLayer)
+            ? (keyTitle ?? t.aiModels.lead.search)
+            : aiLayer === "detail"
+              ? (keyTitle ?? t.aiModels.lead.keys)
+              : aiLayer === "models" || aiLayer === "replace"
+                ? t.aiModels.company[aiLayer]
+                : aiLayer === "add" ||
+                    aiLayer === "check" ||
+                    aiLayer === "choose"
+                  ? t.aiModels.noModel.button
+                  : t.aiModels.lead[aiLayer]
+          : undefined;
   // A page of one of the company's apps carries that app's picture.
   const path = sub?.split("/");
   const channel =
@@ -689,9 +709,17 @@ export function SettingsDialog({
                     )}
                     {active === "integrations" && <IntegrationsSettingsPage />}
                     {active === "about" && <AboutSettingsPage />}
-                    {active === "people" && administrator && (
-                      <PeopleSettingsPage />
-                    )}
+                    {active === "people" &&
+                      administrator &&
+                      (listsPeople ? (
+                        <PeopleListPage
+                          page={peoplePage}
+                          title={desktop ? innerRef : titleRef}
+                          focusSection={focusSection}
+                        />
+                      ) : (
+                        <PeopleSettingsPage />
+                      ))}
                     {aiModels && (
                       <AIModelsPage
                         onTitle={setKeyTitle}

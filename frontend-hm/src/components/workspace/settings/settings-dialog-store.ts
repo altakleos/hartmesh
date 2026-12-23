@@ -8,6 +8,13 @@ export type SettingsLocation = SettingsSectionId | "list";
 
 const CONNECTIONS_PAGES = ["services", "company", "address"] as const;
 export type ConnectionsPage = (typeof CONNECTIONS_PAGES)[number];
+const PEOPLE_PAGES = ["add"] as const;
+/** What each section calls the page inside it in the address. */
+const PAGE_NAMES: Partial<Record<SettingsLocation, string>> = {
+  channels: "chat_app",
+  connections: "connections_page",
+  people: "people_page",
+};
 
 type SettingsDialogState = {
   open: boolean;
@@ -84,8 +91,8 @@ function write(
     url.searchParams.delete("telegram_setup");
   }
   // Each section with pages inside it names the open one in the address.
-  const page = location === "connections" ? "connections_page" : "chat_app";
-  for (const name of ["chat_app", "connections_page"])
+  const page = location && PAGE_NAMES[location];
+  for (const name of Object.values(PAGE_NAMES))
     if (app && name === page) url.searchParams.set(name, app);
     else url.searchParams.delete(name);
   if (location) {
@@ -150,7 +157,9 @@ export function syncSettingsLocation() {
           : undefined))
       : raw === "connections"
         ? CONNECTIONS_PAGES.find((id) => id === search.get("connections_page"))
-        : undefined;
+        : raw === "people"
+          ? PEOPLE_PAGES.find((id) => id === search.get("people_page"))
+          : undefined;
   if (
     snapshot.open === open &&
     snapshot.section === section &&
@@ -225,7 +234,11 @@ function entriesOfPage(marker: SettingsHistory, pages = 1) {
 export function selectSettingsSection(section: SettingsSectionId) {
   if (moving) return;
   const marker = settingsHistory() ?? { depth: 0, fromLink: true };
-  if (snapshot.section === "connections" && snapshot.app && marker.appDepth) {
+  if (
+    (snapshot.section === "connections" || snapshot.section === "people") &&
+    snapshot.app &&
+    marker.appDepth
+  ) {
     // Below the page first: replaced where it stands, it would leave two
     // entries that show the same, and one Back that does nothing.
     travel(entriesOfPage(marker, marker.appDepth), () =>
@@ -246,7 +259,7 @@ export function selectSettingsSection(section: SettingsSectionId) {
 
 export function openChatApp(
   app: string,
-  section: "channels" | "connections" = "channels",
+  section: "channels" | "connections" | "people" = "channels",
 ) {
   if (!snapshot.open) openSettingsDialog(section);
   const marker = settingsHistory() ?? { depth: 0, fromLink: true };

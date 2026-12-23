@@ -17,6 +17,8 @@ const presentation = rs.hoisted(() => ({
   isLoading: false,
   localSkillManagement: false,
   agentsKnown: true,
+  user: null as { id: string; system_role: string } | null,
+  features: undefined as Record<string, unknown> | undefined,
 }));
 
 const channels = rs.hoisted(() => ({
@@ -44,8 +46,15 @@ rs.mock("@/components/workspace/settings/account-settings-page", () => ({
   AccountSettingsPage: () => <p>Account settings</p>,
 }));
 
+rs.mock("@/components/workspace/settings/add-person-section", () => ({
+  AddPersonSection: () => <p>Only the form</p>,
+}));
+rs.mock("@/components/workspace/settings/people/people-page", () => ({
+  PeoplePage: ({ page }: { page?: string }) => <p>List, {page ?? "no page"}</p>,
+}));
+
 rs.mock("@/core/auth/AuthProvider", () => ({
-  useAuth: () => ({ user: null }),
+  useAuth: () => ({ user: presentation.user }),
 }));
 rs.mock("@/core/notification/hooks", () => ({
   useNotification: () => ({}),
@@ -61,7 +70,9 @@ rs.mock("@/core/features/hooks", () => ({
     localSkillManagement: presentation.localSkillManagement,
   }),
   useTelegram: () => ({ known: channels.telegramKnown }),
-  useFeatures: () => ({ data: undefined }),
+  useFeatures: (select: (features: unknown) => unknown) => ({
+    data: presentation.features && select(presentation.features),
+  }),
 }));
 
 rs.mock("@/core/telegram-bots/hooks", () => ({
@@ -88,7 +99,7 @@ import { enUS } from "@/core/i18n/locales/en-US";
 
 const { sections } = enUS.settings;
 
-function renderDialog(defaultSection?: "skills" | "appearance") {
+function renderDialog(defaultSection?: "skills" | "appearance" | "people") {
   return render(
     <I18nContext.Provider
       value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
@@ -110,6 +121,8 @@ afterEach(() => {
   presentation.developerSurfacesVisible = true;
   presentation.isLoading = false;
   presentation.localSkillManagement = false;
+  presentation.user = null;
+  presentation.features = undefined;
   channels.telegramKnown = false;
   channels.connections = [];
   channels.accountsLoading = false;
@@ -221,6 +234,37 @@ describe("SettingsDialog", () => {
     renderDialog("skills");
 
     expect(screen.getByRole("status")).toBeTruthy();
+  });
+});
+
+describe("the section for people", () => {
+  it.each([undefined, {}, { people: false }, { people: { page: true } }])(
+    "keeps its name and its form while the server offers no list: %j",
+    async (features) => {
+      presentation.user = { id: "a", system_role: "admin" };
+      presentation.features = features;
+      renderDialog("people");
+      expect(tabNames()).toContain("People and seats");
+      expect(tabNames()).not.toContain("People");
+      expect(await screen.findByText("Only the form")).toBeTruthy();
+    },
+  );
+
+  it("lists the people for an administrator once the server offers it", async () => {
+    presentation.user = { id: "a", system_role: "admin" };
+    presentation.features = { people: true };
+    renderDialog("people");
+    expect(tabNames()).toContain("People");
+    expect(tabNames()).not.toContain("People and seats");
+    expect(await screen.findByText("List, no page")).toBeTruthy();
+  });
+
+  it("is hidden from an ordinary account, even by link", () => {
+    presentation.user = { id: "b", system_role: "user" };
+    presentation.features = { people: true };
+    renderDialog("people");
+    expect(tabNames()).not.toContain("People");
+    expect(screen.queryByText(/^List/)).toBeNull();
   });
 });
 

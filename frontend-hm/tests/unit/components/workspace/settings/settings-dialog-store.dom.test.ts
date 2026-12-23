@@ -6,6 +6,7 @@ import {
   closeSettingsLayers,
   getSettingsDialogSnapshot,
   leaveSettingsThen,
+  openChatApp,
   openSettingsDialog,
   pushSettingsLayer,
   selectSettingsSection,
@@ -52,6 +53,34 @@ test("closing an address opened directly removes just its Settings parameters", 
   setSettingsDialogOpen(false);
   expect(getSettingsDialogSnapshot()).toMatchObject({ open: false });
   expect(window.location.search).toBe("?other=value");
+});
+
+test("the form for a new person has a history entry and a query parameter", async () => {
+  openSettingsDialog("people");
+  openChatApp("add", "people");
+  expect(getSettingsDialogSnapshot()).toMatchObject({
+    section: "people",
+    app: "add",
+  });
+  expect(window.location.search).toBe("?settings=people&people_page=add");
+  const landed = new Promise((resolve) =>
+    window.addEventListener("popstate", resolve, { once: true }),
+  );
+  backFromChatApp();
+  await landed;
+  syncSettingsLocation();
+  expect(window.location.search).toBe("?settings=people");
+  expect(getSettingsDialogSnapshot().app).toBeUndefined();
+});
+
+test.each([
+  ["?settings=people&people_page=add", "add"],
+  ["?settings=people&people_page=other", undefined],
+  ["?settings=connections&people_page=add", undefined],
+])("reads the page of People from %s", (address, app) => {
+  window.history.replaceState(null, "", `/${address}`);
+  syncSettingsLocation();
+  expect(getSettingsDialogSnapshot().app).toBe(app);
 });
 
 test("notifies subscribers only when navigation changes", () => {
