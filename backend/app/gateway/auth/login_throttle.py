@@ -783,6 +783,11 @@ def get_login_throttle_store(local: Any, *, tenant_namespace: Any | None = None)
     return _store
 
 
+def current_login_throttle_store(local: Any) -> LoginThrottleStore:
+    """The store this process counts in already, or the configured one, for whoever has no request."""
+    return _store if _store is not None else get_login_throttle_store(local)
+
+
 def set_login_throttle_store(store: LoginThrottleStore | None, *, signature: tuple[Any, ...] | None = None) -> None:
     """Install a store explicitly (tests, and the shutdown path)."""
     global _store, _store_signature

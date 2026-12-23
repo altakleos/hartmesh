@@ -216,9 +216,9 @@ def test_setup_status_says_only_that_the_deployment_is_sign_on_only(users_db, mo
     assert with_zero_admins == with_accounts_no_admin == with_a_local_admin == constant
 
 
-def test_local_mode_setup_status_is_unchanged_but_names_its_mode(users_db, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_local_mode_setup_status_names_its_mode_and_the_links(users_db, monkeypatch: pytest.MonkeyPatch) -> None:
     client = _client(monkeypatch, _local_config())
-    assert client.get("/api/v1/auth/setup-status").json() == {"needs_setup": True, "registration_enabled": True, "sign_on_only": False}
+    assert client.get("/api/v1/auth/setup-status").json() == {"needs_setup": True, "registration_enabled": True, "sign_on_only": False, "password_links": True}
 
 
 def test_a_provider_account_keeps_its_session_in_sign_on_only_mode(users_db, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -396,7 +396,7 @@ class _Users:
         self.updated.append(user)
         return user
 
-    async def record_sign_in(self, user, *, email: str | None = None) -> bool:
+    async def record_sign_in(self, user, *, email: str | None = None, role_of_email: bool = False) -> bool:
         if email is not None:
             user.email = email
         self.updated.append(user)

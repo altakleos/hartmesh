@@ -202,8 +202,10 @@ async def test_departure_or_disabled_sender_stops_cached_tool(instances, install
     from deerflow.agent_instances.middleware import InstanceAuthorityMiddleware
     from deerflow.mcp.service_connections import get_connection_store, set_connection_store
     from deerflow.persistence.channel_connections.model import ChannelConnectionRow, ChannelOAuthStateRow
+    from deerflow.persistence.personal_access_tokens import PersonalAccessTokenRow
     from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
-    from deerflow.persistence.user.access import AccountActRow, HeldConnectionGrantRow, IdentityHoldRow, RoleLimitRow
+    from deerflow.persistence.user.access import AccountActRow, AccountReturnedWorkRow, AccountWorkRow, HeldConnectionGrantRow, IdentityHoldRow, RoleLimitRow
+    from deerflow.persistence.user.password_link import PasswordLinkRow
 
     env = installation("sample-mail")
     sender = PrincipalRef("human", str(uuid4()))
@@ -224,8 +226,8 @@ async def test_departure_or_disabled_sender_stops_cached_tool(instances, install
     store = ConnectionStore(sessionmaker(engine), env.store.cipher, env.store.catalog)
     try:
         with store.sessions.begin() as db:
-            held = (IdentityHoldRow, HeldConnectionGrantRow, ScheduledTaskRow, ChannelConnectionRow, ChannelOAuthStateRow)
-            for model in (*held, AccountActRow, RoleLimitRow, DisabledIdentityRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, SynthConnectionGrantRow):
+            held = (PersonalAccessTokenRow, IdentityHoldRow, AccountWorkRow, AccountReturnedWorkRow, HeldConnectionGrantRow, ScheduledTaskRow, ChannelConnectionRow, ChannelOAuthStateRow)
+            for model in (*held, PasswordLinkRow, AccountActRow, RoleLimitRow, DisabledIdentityRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, SynthConnectionGrantRow):
                 model.__table__.create(db.connection(), checkfirst=True)
             now = datetime.now(UTC)
             db.add(ConnectionServiceRow(service_id="sample-mail", enabled=True, enabled_by="admin", enabled_at=now))

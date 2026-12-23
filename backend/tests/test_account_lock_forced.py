@@ -27,8 +27,10 @@ from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
 
 from app.gateway import storage_spaces
+from app.gateway.account_data.delete import delete_account
 from app.gateway.account_data.register import Gone
 from app.gateway.account_data.selection import statements
+from app.gateway.auth import account_work
 from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.models import User
@@ -83,6 +85,10 @@ def _after(_connection, _cursor, statement, *_rest):
     if not path.stopped.is_set() and path.stop in (len(path.locks), name):
         path.stopped.set()
         await_only(path.go_on.wait())
+
+
+class _TakenBack(Exception):
+    pass
 
 
 @pytest_asyncio.fixture
@@ -143,6 +149,16 @@ async def world(account_storage, monkeypatch):  # noqa: F811 (shared fixture)
                     await connection.execute(statement)
             await connection.rollback()
 
+    begin = account_work.begin
+
+    async def begins(*args, **options):
+        """The last thing a deletion does; it is taken back there, so that it can be met again."""
+        claims = await begin(*args, **options)
+        if (path := PATH.get()) is not None and path.name == "delete, taken back":
+            raise _TakenBack
+        return claims
+
+    monkeypatch.setattr(account_work, "begin", begins)
     event.listen(engine.sync_engine, "after_cursor_execute", _after)
     try:
         yield SimpleNamespace(
@@ -160,6 +176,7 @@ async def world(account_storage, monkeypatch):  # noqa: F811 (shared fixture)
                 "turn on": lambda: repo.enable_identity(LOCAL_ACCOUNT_ISSUER, actor.subject_id, actor=OPERATOR),
                 "delete the account": lambda: command.run("release-seat", account_id=actor.subject_id),
                 "delete the account's rows": delete_rows,
+                "delete, taken back": lambda: delete_account(repo, actor.subject_id, actor=OPERATOR, allow_no_administrator=True),
             },
         )
     finally:
@@ -193,14 +210,16 @@ def _in_order(path):
         ("delete the account's rows", "turn off"),
         ("delete the account's rows", "add a colleague"),
         ("delete the account's rows", "admit a large job"),
+        *(("delete, taken back", other) for other in ("turn off", "turn on", "index a message", "add a colleague", "rename the conversation", "admit a large job", "delete the account's rows")),
     ],
 )
 @pytest.mark.parametrize("turned", [False, True], ids=["first", "second"])
 async def test_two_paths_stopped_after_every_lock_both_finish(world, one, other, turned):
     if turned:
         one, other = other, one
-    for stop in range(1, 20):
-        await world.turn_on()
+    for stop in count(1):  # Ends once the path is through before its next stop.
+        deletes = "delete, taken back" in (one, other)
+        await (world.turn_off() if deletes else world.turn_on())
         first, second = _Path(one, world.paths[one], stop), _Path(other, world.paths[other])
         tasks = [asyncio.create_task(first.run())]
         try:
@@ -214,10 +233,11 @@ async def test_two_paths_stopped_after_every_lock_both_finish(world, one, other,
         assert [outcome for outcome in outcomes if isinstance(outcome, DBAPIError)] == [], (stop, first.locks, second.locks)
         _in_order(first)
         _in_order(second)
+        if deletes and "turn on" not in (one, other):
+            assert any(isinstance(outcome, _TakenBack) for outcome in outcomes), "it was not the whole deletion"
         if len(first.locks) < stop:
             assert stop > 2, "it was stopped after more than one lock"
             return
-    raise AssertionError("no end of locks")
 
 
 async def _file_of(world, account_storage, monkeypatch, place):  # noqa: F811 (shared fixture)

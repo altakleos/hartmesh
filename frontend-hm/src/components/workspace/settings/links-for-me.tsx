@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/core/auth/AuthProvider";
 import { linkMoment, useOwnLinks } from "@/core/auth/own-links";
 import { selectPasswordLinks } from "@/core/features/api";
 import { useFeatures } from "@/core/features/hooks";
@@ -7,11 +8,13 @@ import { useI18n } from "@/core/i18n/hooks";
 /** What administrators can do with the reader's account, and what they did. */
 export function LinksForMe() {
   const { t, locale } = useI18n();
+  const { user } = useAuth();
   const copy = t.ownLinks;
   // The workspace has asked already; this part must not cause another request.
   const open = useFeatures(selectPasswordLinks, { refetchOnMount: false }).data;
   const { links, failed, offered, refetch } = useOwnLinks(!!open);
-  if (!open || !offered) return null;
+  // Said to everybody: it is as true where nobody has a password.
+  const listed = !!open && offered;
   const moment = (value: string | null) =>
     value && linkMoment(value, locale, copy);
 
@@ -24,8 +27,9 @@ export function LinksForMe() {
         {copy.title}
       </h3>
       <p>{copy.cannot}</p>
-      <p>{copy.about}</p>
-      {links ? (
+      {user?.oauth_provider && <p>{copy.company}</p>}
+      {listed && <p>{copy.about}</p>}
+      {!listed ? null : links ? (
         links.length ? (
           <ul>
             {links.map((link) => (

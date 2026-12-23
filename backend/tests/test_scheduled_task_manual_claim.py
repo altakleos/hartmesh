@@ -30,7 +30,7 @@ from deerflow.runtime import ConflictError
 
 pytestmark = pytest.mark.asyncio
 
-TABLES = [ScheduledTaskRow.__table__, ScheduledTaskRunRow.__table__, RunRow.__table__, RunChangeClockRow.__table__]
+TABLES = [ScheduledTaskRow.__table__, ScheduledTaskRunRow.__table__, RunRow.__table__, RunChangeClockRow.__table__, Base.metadata.tables["users"]]
 NOW = datetime(2026, 3, 2, 9, 1, tzinfo=UTC)
 DUE = NOW - timedelta(minutes=1)
 AFTER_CLAIM = NOW + timedelta(minutes=3)

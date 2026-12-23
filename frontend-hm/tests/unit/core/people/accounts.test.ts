@@ -9,7 +9,12 @@ import {
   readAccounts,
 } from "@/core/people/accounts";
 
-import { account, accounts, turnedOff } from "../../../fixtures/accounts";
+import {
+  account,
+  accounts,
+  deleted,
+  turnedOff,
+} from "../../../fixtures/accounts";
 
 describe("the order of the list", () => {
   it("has who still has to sign in first and who is off last, each by name", () => {
@@ -73,6 +78,7 @@ describe("dates", () => {
 
 describe("carrying out an act", () => {
   const ID = "blake.rivers";
+  const BLAKE = { id: ID, email: "blake.rivers@example.com" };
   let posts: { url: string; body: unknown }[];
   let reads: string[];
   let post: () => Promise<Response>;
@@ -109,7 +115,7 @@ describe("carrying out an act", () => {
   const refuse = (status: number, detail: unknown) => () =>
     Promise.resolve(Response.json({ detail }, { status }));
   async function outcome() {
-    const result = carryOut(ID, "turn_off", "act-1");
+    const result = carryOut(BLAKE, "turn_off", "act-1");
     await rs.advanceTimersByTimeAsync(40_000);
     return result;
   }
@@ -198,6 +204,59 @@ describe("carrying out an act", () => {
     },
   );
 
+  describe("when it is a deletion or a way back in", () => {
+    const answers = (body: unknown, list = accounts([])) => {
+      rs.mocked(globalThis.fetch).mockImplementation((_input, init) => {
+        if (init?.method !== "POST")
+          return Promise.resolve(
+            Response.json({
+              ...list,
+              act: { act_id: "act-1", act: null, done: true, at: null },
+            }),
+          );
+        return body instanceof Error
+          ? Promise.reject(body)
+          : Promise.resolve(Response.json(body));
+      });
+    };
+    const ends = async (act: "delete" | "let_in") => {
+      const result = carryOut(BLAKE, act, "act-1");
+      await rs.advanceTimersByTimeAsync(40_000);
+      return result;
+    };
+    const cut = new TypeError("Failed to fetch");
+    const notDone = { kind: "refused", code: "act_id_used" };
+
+    it("takes an answer without a person as deleted", async () => {
+      answers({ act: { act_id: "act-1", done: true }, person: null });
+      expect(await ends("delete")).toEqual({ kind: "done", person: null });
+      answers({ act: { act_id: "act-1", done: true }, person: account() });
+      expect(await ends("delete")).toEqual(notDone);
+    });
+    it("asks the list where the answer names no person at all", async () => {
+      answers({}, accounts([account()]));
+      expect(await ends("delete")).toEqual(notDone);
+    });
+    it("finds a deletion in the list by the missing id, whoever has the address by now", async () => {
+      answers(cut, accounts([account({ id: "new-blake" })]));
+      expect(await ends("delete")).toMatchObject({ kind: "done" });
+      answers(cut, accounts([turnedOff()]));
+      expect(await ends("delete")).toEqual(notDone);
+    });
+    it("finds a way back in by the act, whoever else has the address", async () => {
+      answers({ person: account({ id: "new-blake" }) });
+      expect(await ends("let_in")).toMatchObject({ kind: "done" });
+      answers(cut, accounts([account({ id: "new-blake" })]));
+      expect(await ends("let_in")).toMatchObject({ kind: "done" });
+      const other = deleted({ id: "other-blake", email: BLAKE.email });
+      answers(cut, accounts([], { deleted: [other] }));
+      expect(await ends("let_in")).toMatchObject({ kind: "done" });
+      // The very one still stands there.
+      answers(cut, accounts([], { deleted: [deleted({ id: BLAKE.id })] }));
+      expect(await ends("let_in")).toEqual(notDone);
+    });
+  });
+
   it("comes to an end within 30 seconds where nothing answers at all", async () => {
     rs.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
       const stop = new AbortController();
@@ -213,7 +272,7 @@ describe("carrying out an act", () => {
         ),
     );
     let result: unknown;
-    void carryOut(ID, "turn_off", "act-1").then((end) => (result = end));
+    void carryOut(BLAKE, "turn_off", "act-1").then((end) => (result = end));
     await rs.advanceTimersByTimeAsync(19_000);
     expect(result).toBeUndefined();
     await rs.advanceTimersByTimeAsync(11_000);
@@ -223,7 +282,7 @@ describe("carrying out an act", () => {
   it("asks the list while an answer is slow", async () => {
     post = () => new Promise(() => undefined);
     done = () => reads.length > 1;
-    const result = carryOut(ID, "turn_off", "act-1");
+    const result = carryOut(BLAKE, "turn_off", "act-1");
     await rs.advanceTimersByTimeAsync(9_000);
     expect(reads).toHaveLength(0);
     await rs.advanceTimersByTimeAsync(5_000);
@@ -237,6 +296,7 @@ it("leaves out what it cannot read, and keeps the rest", async () => {
     Promise.resolve(
       Response.json({
         ...accounts([]),
+        deleted: [null, { ...deleted({ deleted_at: at }), may: undefined }],
         people: [
           null,
           account({
@@ -252,7 +312,9 @@ it("leaves out what it cannot read, and keeps the rest", async () => {
       }),
     ),
   );
-  expect((await readAccounts()).people).toEqual([account()]);
+  const read = await readAccounts();
+  expect(read.people).toEqual([account()]);
+  expect(read.deleted).toEqual([deleted({ deleted_at: null, may: [] })]);
   fetch.mockRestore();
 });
 
@@ -261,5 +323,22 @@ it("refuses an answer that is no list of people", async () => {
     .spyOn(globalThis, "fetch")
     .mockImplementation(() => Promise.resolve(Response.json({ people: null })));
   await expect(readAccounts()).rejects.toThrow();
+  fetch.mockRestore();
+});
+
+it("takes somebody's own address for no name", async () => {
+  const same = { name: "Ana@Example.com", email: "ana@example.com" };
+  const fetch = rs
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(() =>
+      Promise.resolve(
+        Response.json(
+          accounts([account(same), account()], { deleted: [deleted(same)] }),
+        ),
+      ),
+    );
+  const { people, deleted: gone } = await readAccounts();
+  expect(people.map(({ name }) => name)).toEqual([null, "Blake Rivers"]);
+  expect(gone[0]!.name).toBeNull();
   fetch.mockRestore();
 });

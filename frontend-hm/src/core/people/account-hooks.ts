@@ -7,24 +7,62 @@ import { useAuth } from "@/core/auth/AuthProvider";
 
 import {
   type Account,
+  type Act,
   type AccountRefusal,
   type Accounts,
   AccountRefused,
+  type Deleted,
   carryOut,
   readAccounts,
 } from "./accounts";
+import { addPerson, type LinkOutcome, type MadeLink, makeLink } from "./links";
 
 export type ActProblem = {
+  /** Empty of somebody who is not there yet. */
   id: string;
-  act: "turn_off" | "turn_on";
-  kind: AccountRefusal | "unsaved" | "unread";
+  act: Act | "add" | "link";
+  kind: AccountRefusal | "unsaved" | "unread" | "unseen" | "here";
   /** What the account was then. Once it changes, nothing of this holds. */
-  state: Account["state"];
+  state?: Account["state"];
+  /** When the link was made that the person had then. */
+  linkAt?: string | null;
 };
 
-/** Differs once somebody changed whether the account works. */
-const stamp = (person?: Account) =>
-  JSON.stringify([person?.state, person?.last_change]);
+/** What the list says above itself, once its row is gone. */
+export type Told = {
+  act: "delete" | "let_in";
+  person: Pick<Account, "id" | "name" | "email">;
+  /** Nobody had ever used the account. */
+  unused: boolean;
+};
+
+/** Differs once somebody changed whether the account works, or is there. */
+const stamp = (person?: Account | Deleted) =>
+  person && "state" in person
+    ? JSON.stringify([person.state, person.last_change])
+    : person?.id;
+
+const toldOf = (act: Act, person: Account | Deleted): Told | null =>
+  act === "delete" || act === "let_in"
+    ? {
+        act,
+        person,
+        unused: "delete_loses" in person && person.delete_loses === "nothing",
+      }
+    : null;
+
+/**
+ * Whether the list agrees: a row that is still there will go, and somebody let
+ * in can have been deleted once more. Several who were deleted can have had one
+ * address, but only one account has it.
+ */
+const holds = ({ act, person }: Told, { people, deleted }: Accounts) =>
+  act === "delete"
+    ? !people.some(({ id }) => id === person.id)
+    : !deleted.some(({ id }) => id === person.id) &&
+      people.some(
+        ({ email }) => email.toLowerCase() === person.email.toLowerCase(),
+      );
 
 /** The accounts of this installation, and the acts on them. */
 export function useAccounts() {
@@ -33,15 +71,21 @@ export function useAccounts() {
   const queryKey = ["accounts", user?.id, user?.system_role];
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<ActProblem | null>(null);
+  const [told, setTold] = useState<Told | null>(null);
   // An act nobody knows the end of keeps its id for the next press, so that it
   // is done once: until the list shows it done, or the account changed since.
   const open = useRef<{
     id: string;
-    act: ActProblem["act"];
+    act: Act;
     actId: string;
-    before: string;
+    name?: string | null;
+    before?: string;
+    tells: Told | null;
     lost?: boolean;
   }>(null);
+  // The addresses whose only link so far was lost with its answer, so nobody
+  // sent it.
+  const neverSeen = useRef(new Set<string>());
   const uncertain = problem?.kind === "unsaved" || problem?.kind === "unread";
   const query = useQuery({
     queryKey,
@@ -51,7 +95,10 @@ export function useAccounts() {
       const sent = open.current;
       try {
         const accounts = await readAccounts(sent?.actId, signal);
-        const now = accounts.people.find(({ id }) => id === sent?.id);
+        // An id can go from one list to the other.
+        const rows: (Account | Deleted)[] =
+          sent?.act === "let_in" ? accounts.deleted : accounts.people;
+        const now = rows.find(({ id }) => id === sent?.id);
         if (
           sent?.lost &&
           sent === open.current &&
@@ -59,6 +106,9 @@ export function useAccounts() {
         ) {
           open.current = null;
           setProblem(null);
+          // Late, and done all the same.
+          if (accounts.act?.done && sent.tells && holds(sent.tells, accounts))
+            setTold(sent.tells);
         }
         return accounts;
       } catch (error) {
@@ -92,17 +142,26 @@ export function useAccounts() {
   }, [barred, refreshUser]);
 
   /** Whether it is done. What stands against it is in `problem`. */
-  async function carry(person: Account, act: ActProblem["act"]) {
+  async function carry(
+    person: Account | Deleted,
+    act: Act,
+    change?: { name: string | null },
+  ) {
     if (busy) return false;
     const { id } = person;
+    const name = change?.name;
     const last = open.current;
     const actId =
-      last?.id === id && last.act === act ? last.actId : crypto.randomUUID();
-    const sent = { id, act, actId, before: stamp(person) };
+      last?.id === id && last.act === act && last.name === name
+        ? last.actId
+        : crypto.randomUUID();
+    const tells = toldOf(act, person);
+    const sent = { id, act, actId, name, before: stamp(person), tells };
     open.current = sent;
     setBusy(true);
     setProblem(null);
-    const outcome = await carryOut(id, act, actId);
+    setTold(null);
+    const outcome = await carryOut(person, act, actId, change);
     open.current =
       outcome.kind === "done" || outcome.kind === "refused"
         ? null
@@ -116,11 +175,15 @@ export function useAccounts() {
           outcome.accounts ??
           (now && {
             ...now,
-            people: now.people.map((row) =>
-              row.id === id ? (outcome.person ?? row) : row,
-            ),
+            // The seats are counted anew by the read that follows.
+            people: [
+              ...now.people.filter((row) => row.id !== id),
+              ...(outcome.person ? [outcome.person] : []),
+            ],
+            deleted: now.deleted.filter((row) => row.id !== id),
           }),
       );
+      setTold(tells);
     } else {
       if (outcome.kind === "refused" && outcome.code === "not_allowed")
         client.setQueryData(queryKey, null);
@@ -128,7 +191,7 @@ export function useAccounts() {
         id,
         act,
         kind: outcome.kind === "refused" ? outcome.code : outcome.kind,
-        state: person.state,
+        ...("state" in person && { state: person.state }),
       });
     }
     setBusy(false);
@@ -137,12 +200,76 @@ export function useAccounts() {
     return outcome.kind === "done";
   }
 
+  /** Its answer is given to who asked, and kept nowhere here. */
+  async function forLink(
+    start: () => Promise<LinkOutcome>,
+    about: Omit<ActProblem, "kind">,
+  ): Promise<MadeLink | null> {
+    if (busy) return null;
+    setBusy(true);
+    setProblem(null);
+    setTold(null);
+    const outcome = await start();
+    const made = outcome.kind === "made" ? outcome.link : null;
+    if (outcome.kind !== "made") {
+      if (outcome.kind === "refused" && outcome.code === "not_allowed")
+        client.setQueryData(queryKey, null);
+      setProblem({
+        ...about,
+        kind: outcome.kind === "refused" ? outcome.code : outcome.kind,
+      });
+    }
+    setBusy(false);
+    void client.invalidateQueries({ queryKey });
+    void client.invalidateQueries({ queryKey: ["features"] });
+    return made;
+  }
+  const add = (email: string, name: string) =>
+    forLink(
+      async () => {
+        const address = email.trim().toLowerCase();
+        const known = query.data?.people.some(
+          (row) => row.email.toLowerCase() === address,
+        );
+        const sent = await addPerson(email, name);
+        // It can still arrive when nobody could say what became of it.
+        if (sent.kind === "made") neverSeen.current.delete(address);
+        else if (sent.kind !== "refused" && !known)
+          neverSeen.current.add(address);
+        return sent;
+      },
+      { id: "", act: "add" },
+    );
+  async function newLink(person: Account, ownPassword?: string) {
+    const { id, state } = person;
+    const address = person.email.toLowerCase();
+    const made = await forLink(
+      async () => {
+        const sent = await makeLink(person, crypto.randomUUID(), ownPassword);
+        if (sent.kind === "unseen" && !person.link)
+          neverSeen.current.add(address);
+        return sent;
+      },
+      { id, act: "link", state, linkAt: person.link?.at ?? null },
+    );
+    if (!made) return null;
+    const unsent = neverSeen.current.delete(address);
+    return { ...made, another: made.another && !unsent };
+  }
+
   return {
     ...query,
     barred,
     busy,
     problem,
-    forget: () => setProblem(null),
+    told: told && query.data && holds(told, query.data) ? told : null,
+    /** Before something else is looked at. */
+    forget: () => {
+      setProblem(null);
+      setTold(null);
+    },
     carry,
+    add,
+    newLink,
   };
 }

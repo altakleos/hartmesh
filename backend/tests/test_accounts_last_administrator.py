@@ -11,7 +11,7 @@ from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
 
-from app.gateway.auth import account_acts, account_rules, accounts
+from app.gateway.auth import account_acts, account_rules, accounts, local_accounts, password_links
 from app.gateway.auth.accounts import AccountsCommand, CommandError
 from app.gateway.auth.models import User
 
@@ -92,6 +92,29 @@ async def test_an_administrator_who_could_not_act_is_no_other_administrator(inst
     await UNABLE[why](installation.users, await _add(installation, "bo"))
     with pytest.raises(CommandError, match="^last_administrator$"):
         await _run(installation, "disable", "ana")
+
+
+@pytest.mark.asyncio
+async def test_an_administrator_who_has_yet_to_choose_a_password_with_a_link_does_not_count(installation):
+    ana = await _add(installation, "ana")
+    lou = await installation.provider.create_user("lou@example.com", PASSWORD, system_role="admin")
+    async with installation.sf() as session, session.begin():
+        key = (await password_links.make(session, str(lou.id), kind="new", actor=account_acts.OPERATOR, today=datetime.now(UTC).date())).key
+        assert [row.id for row in await account_rules.able_administrators(session)] == [str(ana.id)]
+    before = await _facts(installation)
+    for command in ("disable", "limit-role"):
+        with pytest.raises(CommandError, match="^last_administrator$"):
+            await _run(installation, command, "ana")
+    assert await _facts(installation) == before
+    await _run(installation, "disable", "ana", allow_no_administrator=True)
+    before = await _facts(installation)
+    with pytest.raises(CommandError, match="^last_administrator$"):
+        await _run(installation, "release-seat", "ana")
+    with pytest.raises(account_rules.LastAdministrator):
+        await installation.users.disable_identity(*account_acts.local_identity(lou.id), actor=account_acts.OPERATOR)
+    assert await _facts(installation) == before
+    assert await password_links.choose(installation.users, key, PASSWORD)
+    assert (await _run(installation, "release-seat", "ana"))["released"]
 
 
 @pytest.mark.asyncio
@@ -191,7 +214,7 @@ async def test_an_administrator_who_lost_the_right_a_moment_ago_adds_nobody(inst
         await set_up(browser)
         owner = await installation.users.get_user_by_email("owner@example.com")
         await provider.create_user("other@example.com", PASSWORD, system_role="admin")
-        create = provider.create_user
+        add = local_accounts.add_with_link
 
         async def meanwhile(*args, **values):
             if change == "turned off":
@@ -200,11 +223,11 @@ async def test_an_administrator_who_lost_the_right_a_moment_ago_adds_nobody(inst
                 await installation.write("UPDATE users SET system_role = 'user' WHERE id = :id", id=str(owner.id))
             else:
                 await installation.users.end_sessions(str(owner.id))
-            return await create(*args, **values)
+            return await add(*args, **values)
 
-        monkeypatch.setattr(provider, "create_user", meanwhile)
+        monkeypatch.setattr(local_accounts, "add_with_link", meanwhile)
         await browser.get("/api/v1/auth/me")
-        answer = await browser.post("/api/v1/auth/users", json={"email": "new@example.com"}, headers={"X-CSRF-Token": browser.cookies["csrf_token"]})
+        answer = await browser.post("/api/v1/auth/users", json={"email": "new@example.com", "today": str(datetime.now(UTC).date())}, headers={"X-CSRF-Token": browser.cookies["csrf_token"]})
     assert answer.status_code == (403 if change == "limited" else 401), answer.text
     assert await installation.users.get_user_by_email("new@example.com") is None
 

@@ -179,6 +179,28 @@ async def service_questions_export_document(user_id: str) -> list[dict[str, Any]
     return [{key: value.isoformat() if hasattr(value, "isoformat") else value for key, value in row.items()} for row in rows] or None
 
 
+async def password_links_export_document(user_id: str) -> list[dict[str, Any]] | None:
+    """When the person got a link to choose their password and what became of it, without the key's hash; ``None`` without any."""
+    from sqlalchemy import select
+
+    from deerflow.persistence.engine import get_session_factory
+    from deerflow.persistence.user.password_link import PasswordLinkRow
+
+    sessions = get_session_factory()
+    if sessions is None:
+        return None
+    columns = [column for column in PasswordLinkRow.__table__.c if column.name != "key_hash"]
+    async with sessions() as session:
+        rows = (await session.execute(select(*columns).where(PasswordLinkRow.account_id == user_id).order_by(PasswordLinkRow.made_at, PasswordLinkRow.id))).mappings().all()
+
+    def plain(value: Any) -> Any:
+        if isinstance(value, datetime) and value.tzinfo is None:
+            value = value.replace(tzinfo=UTC)
+        return value.isoformat() if hasattr(value, "isoformat") else value
+
+    return [{key: plain(value) for key, value in row.items()} for row in rows] or None
+
+
 async def telegram_export_document(user_id: str) -> dict[str, Any] | None:
     """A person's Telegram rows. Tokens and act bodies never enter this document."""
     from deerflow.persistence.engine import get_session_factory
@@ -683,6 +705,8 @@ def _readme(manifest: dict[str, Any], *, own_files: int, own_bytes: int, has: di
     lines.append("- `telegram.json`: your Telegram settings, your bots and what you did from them. It holds no bot token." if has["telegram"] else "- There is no `telegram.json`: you have not used Telegram here.")
     if has.get("questions"):
         lines.append("- `service-questions.json`: the questions connected services asked you in conversations, and your answers.")
+    if has.get("links"):
+        lines.append("- `password-links.json`: when you were given a link to choose your password, and when it was used. It holds no link.")
     lines += ["", "This is a readable export, not an automatic restore format. Work changed during preparation may reflect different moments; skipped files are listed below."]
     lines += ["", "## Conversations", ""]
     if not manifest["conversations"]:
@@ -780,6 +804,10 @@ class AccountExportService:
         self._remove_later(job.directory, after=job.task)
         logger.info("Account export for user %s removed (%s)", user_id, job.state)
         return True
+
+    def owners(self) -> set[str]:
+        """The people who have an export here, being prepared or ready."""
+        return set(self._jobs)
 
     def end_for_owners(self, owners: frozenset[str]) -> dict[str, int]:
         """A refused person's export is thrown away: nobody may download it now."""
@@ -1333,6 +1361,9 @@ class AccountExportService:
             questions = await service_questions_export_document(user_id)
             if questions is not None:
                 written.append(await self._off_loop(job, parts.add_bytes, "service-questions.json", _json(questions)))
+            links = await password_links_export_document(user_id)
+            if links is not None:
+                written.append(await self._off_loop(job, parts.add_bytes, "password-links.json", _json(links)))
             memory = await self._memory(user_id, None, skipped)
             if memory is not None:
                 written.append(await self._off_loop(job, parts.add_bytes, "memory.json", _json(memory)))
@@ -1381,6 +1412,7 @@ class AccountExportService:
                     "preferences": preferences is not None,
                     "telegram": telegram is not None,
                     "questions": questions is not None,
+                    "links": links is not None,
                 },
             )
             written.append(await self._off_loop(job, parts.add_bytes, README_NAME, readme))

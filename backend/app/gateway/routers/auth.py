@@ -18,6 +18,7 @@ from starlette.responses import RedirectResponse
 from app.gateway.auth import (
     UserResponse,
     create_access_token,
+    people_page,
 )
 from app.gateway.auth.config import get_auth_config
 from app.gateway.auth.errors import AuthErrorCode, AuthErrorResponse
@@ -757,7 +758,8 @@ async def list_people(request: Request, response: Response, query: str | None = 
         raise HTTPException(503, "Directory lookup unavailable") from None
 
 
-@router.post("/users", response_model=AddedUserResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_session_source)])
+# With the page "People" another route answers here, and the description must not name this one.
+@router.post("/users", response_model=AddedUserResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_session_source)], include_in_schema=not people_page.PEOPLE_PAGE_READY)
 async def add_user(request: Request, response: Response, body: AddUserRequest):
     """Add a local-password account for someone, whether or not self-registration is open.
 
@@ -854,9 +856,18 @@ async def create_pat(request: Request, body: PATCreateRequest):
     from datetime import UTC, datetime, timedelta
 
     from app.gateway.auth.pat import generate_pat_token, pat_token_digest, validate_scopes
-    from app.gateway.deps import get_pat_repo
+    from app.gateway.deps import get_pat_repo, get_user_repo, resolve_session_cookie
 
     user = await get_current_user_from_request(request)
+    users = get_user_repo()
+
+    async def still_signed_in(session) -> None:
+        # A token outlives the session that asked for it. Whatever ends the
+        # session waits for the token to be stored, or is seen here.
+        if users is not None:
+            await users.hold_account(session, str(user.id))
+        await resolve_session_cookie(request, session=session)
+
     try:
         scopes = validate_scopes(body.scopes)
     except ValueError as exc:
@@ -870,6 +881,7 @@ async def create_pat(request: Request, body: PATCreateRequest):
         scopes=scopes,
         token_digest=pat_token_digest(token),
         expires_at=expires_at,
+        admit=still_signed_in,
     )
     return PATCreatedResponse(
         id=str(record["id"]),
@@ -1029,7 +1041,11 @@ async def setup_status(request: Request):
             async def _compute_setup_status() -> dict:
                 closed = await get_local_provider().administrator_has_existed()
                 registration_enabled = await asyncio.to_thread(_local_registration_enabled)
-                return {"needs_setup": not closed, "registration_enabled": registration_enabled, "sign_on_only": False}
+                answer = {"needs_setup": not closed, "registration_enabled": registration_enabled, "sign_on_only": False}
+                # That module imports this one.
+                from app.gateway.routers import password_links
+
+                return {**answer, "password_links": True} if password_links.is_open() else answer
 
             task = asyncio.create_task(_compute_setup_status())
             _SETUP_STATUS_INFLIGHT[client_ip] = task

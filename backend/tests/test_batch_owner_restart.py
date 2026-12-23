@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.gateway.auth.account_acts import OPERATOR
+from app.gateway.auth.account_work import JOB_ENDED
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.postgres_schema import dsn_with_search_path
@@ -241,7 +242,9 @@ def test_batch_revalidates_owner_at_execution(tmp_path, database, dispatch, chan
                     # The owner supervisor may cancel the queue before it is
                     # claimed. No retry or second execution is required.
                     assert rows[1][1] == "cancelled", (rows, calls)
-                    assert rows[1][3] == "Cancelled because batch owner access was refused or could not be verified"
+                    # Turned off: the Gateway ends the work of the account by itself, and whoever is first names the reason.
+                    ended = {"Cancelled because batch owner access was refused or could not be verified"} | ({JOB_ENDED} if change == "disabled" else set())
+                    assert rows[1][3] in ended
                     assert not observed
                     assert not (tmp_path / "reached-second").exists()
                 else:

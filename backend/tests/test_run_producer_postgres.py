@@ -31,7 +31,9 @@ async def producer_pg():
     async with engine.begin() as conn:
         await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
         await conn.run_sync(
-            lambda c: RunRow.metadata.create_all(c, tables=[RunRow.__table__, RunChangeClockRow.__table__, RunEventRow.__table__, RunEventThreadSeqRow.__table__, CompletedRunSnapshotRow.__table__, RunProducerPolicyRow.__table__])
+            lambda c: RunRow.metadata.create_all(
+                c, tables=[RunRow.metadata.tables["users"], RunRow.__table__, RunChangeClockRow.__table__, RunEventRow.__table__, RunEventThreadSeqRow.__table__, CompletedRunSnapshotRow.__table__, RunProducerPolicyRow.__table__]
+            )
         )
         # This fixture tests contention after activation; cutover itself has
         # separate tests requiring all other DB clients to be stopped.

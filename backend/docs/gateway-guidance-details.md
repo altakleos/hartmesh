@@ -139,3 +139,21 @@ model, while provider failures honor `authorization.fail_closed`.
 `authz.py::resolve_route_permissions()` is shared by HTTP, decorator-only auth, and Live Browser WebSocket admission. It evaluates full `resource:action` targets; provider errors follow `authorization.fail_closed`, while disabled authorization preserves legacy permissions. Trusted transactional callers may pass a provider captured with `prepared_config` before acquiring their writer; this avoids cold provider construction under SQL locks. They must still recheck current principal and configuration at the final authority boundary. Owner/admin checks stay separate. Live requires `threads:write` with `is_internal=False` after login/Origin checks; denial closes 4403 and setup errors close 4501. Admission is connection-scoped. On disconnect, Live drains owned `stop_screencast()` cleanup before releasing the session lease. Tests: `test_authorization_route_permissions.py`, `test_browser_readonly_security.py`, `test_auth.py`, `test_auth_middleware.py`.
 
 Skill listing authorization mirrors the models pattern: `routers/skills.py` routes resolve `(provider, principal)` through `authz.py::resolve_skill_authorization()` — a thin sibling of `resolve_model_authorization`, both delegating to the shared `_resolve_route_scoped_authorization` core — and the shared `_filter_visible_skills` helper filters the user-scoped catalog (public + caller's custom skills) through `filter_resources(principal, "skill", ...)` by name. Three user-facing surfaces apply it: `GET /api/skills` (the frontend skill list / slash-command autocomplete), `GET /api/skills/custom`, and `GET /api/skills/{name}` — the detail endpoint returns the standard 404 for an invisible skill so it cannot become an existence oracle the filtered list closed (`get_model`'s 403 is an execution decision via `authorize("model", "use")`, which has no skills equivalent in this layer). Anonymous callers are unfiltered (mirroring `list_models`), and provider resolution/decision errors follow `authorization.fail_closed` (fail-closed → empty listing / 404, fail-open → full listing). Skill management endpoints (`install`/`upload`/`reload`/custom-skill CRUD) stay `require_admin_user`-gated, and runtime activation authorization is a separate layer. The built-in RBAC provider maps this to the per-role `skills` policy key. Tests: `tests/test_skills_listing_authorization.py`.
+
+## Skill archives and skill history
+
+Skill archive upload copies (`_copy_uploaded_skill_archive`) report the original
+size-limit or read error when temporary cleanup or its warning log fails.
+Successful copies still return the uploaded bytes unchanged. The upload route's
+`finally` discards that archive through the same helper before closing the
+multipart form. Form close is suppressed, so a close, cleanup, or warning
+failure cannot turn a successful install into a 500, replace an install
+error, or skip the discard. Coverage: `tests/test_skill_archive_upload_cleanup.py`.
+
+Custom-skill edit, delete and rollback hold the owning root's process mutex and
+`.custom.mutation.lock` sidecar across predecessor read, storage mutation and
+history append. Peer Gateway processes sharing that root must use this same
+critical section to preserve history ordering. Keep the sidecar distinct from
+the nested projection lock, retain it across requests, and acquire/release both
+off-loop inside the drained worker. Unrelated users retain independent locks;
+external filesystem writers do not participate in this history guarantee.

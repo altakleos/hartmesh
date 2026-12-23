@@ -137,6 +137,8 @@ Rstest has node and happy-dom projects in `rstest.config.ts`. Pure logic uses
 `*.test.ts(x)`; React hooks/components use `*.dom.test.ts(x)`. Keep effect,
 cleanup and store-order tests under real React rather than mocking React.
 Only DOM tests pay the document environment's higher runtime cost.
+Their `findBy*` and `waitFor` return after pending passive effects have run
+(`tests/unit/helpers/effects-have-run.ts`).
 Content/state DOM suites may mock decorative `FlipDisplay` with
 `tests/unit/helpers/flip-display.tsx` (keeps children, classes and keyed
 remounts): Happy DOM 21 rejects a cancelled animation's `finished` promise.
@@ -446,7 +448,7 @@ Use settings/low-row.tsx for switches with inline errors and grouped links.
 Text: core/i18n/locales/{ai-models,people}-{en,zh}.ts. Scroll forms between fixed headers and footers.
 Key actions use the displayed version. Match model choices by company source
 and model ID. Keep replacements in component state until the stream ends or
-the administrator leaves. Never cache drafts in query data or history.
+the administrator leaves. Never cache drafts or made links in query data or history.
 AI model alerts use the admin summary. Scope dismissal to account and notice
 ID. Keep settings actions in live chat only. Load full model dictionaries
 only inside the dynamic settings section.

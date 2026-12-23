@@ -33,13 +33,19 @@ TEST_JWT_SECRET = "test-pat-jwt-secret-0123456789abcdef"
 
 
 class _FakeProvider:
-    """Minimal LocalAuthProvider stand-in: resolves users by id."""
+    """Minimal stand-in for LocalAuthProvider and its repository: resolves users by id."""
 
     def __init__(self, *users) -> None:
         self._users = {str(user.id): user for user in users}
 
     async def get_user(self, user_id: str):
         return self._users.get(str(user_id))
+
+    async def hold_account(self, _session, user_id: str):
+        return await self.get_user(user_id)
+
+    async def get_user_by_id(self, user_id: str, *, session=None):
+        return await self.get_user(user_id)
 
 
 def _fake_user(user_id: str = "user-1", *, system_role: str = "user"):
@@ -153,6 +159,7 @@ def pat_env(tmp_path, monkeypatch):
 
     fake_provider = _FakeProvider(_fake_user("user-1"), _fake_user("user-2"), _fake_user("admin-1", system_role="admin"))
     monkeypatch.setattr("app.gateway.deps.get_local_provider", lambda: fake_provider)
+    monkeypatch.setattr("app.gateway.deps.get_user_repo", lambda: fake_provider)
     monkeypatch.setattr("app.gateway.routers.auth.get_local_provider", lambda: fake_provider)
 
     app = _make_pat_app()

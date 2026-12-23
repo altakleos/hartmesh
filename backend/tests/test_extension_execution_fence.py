@@ -72,6 +72,7 @@ async def test_postgres_takeover_fences_admission_after_lock_wait():
 
     from deerflow.persistence.run import RunRepository
     from deerflow.persistence.run.model import RunChangeClockRow, RunRow
+    from deerflow.persistence.user.model import UserRow
     from deerflow.runtime.runs.manager import ConflictError
 
     schema = "fence_test_" + uuid.uuid4().hex
@@ -81,7 +82,7 @@ async def test_postgres_takeover_fences_admission_after_lock_wait():
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     try:
         async with engine.begin() as connection:
-            for table in (ExtensionExecutionLeaseRow.__table__, RunChangeClockRow.__table__, RunRow.__table__):
+            for table in (UserRow.__table__, ExtensionExecutionLeaseRow.__table__, RunChangeClockRow.__table__, RunRow.__table__):
                 await connection.run_sync(table.create)
         async with sessions() as session:
             await session.execute(insert(ExtensionExecutionLeaseRow).values(namespace="test", resource_id="workflow", user_id="alice", holder_id="old", epoch=1, expires_at=9999999999))

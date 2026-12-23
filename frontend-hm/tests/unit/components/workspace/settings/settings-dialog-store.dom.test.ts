@@ -6,7 +6,9 @@ import {
   closeSettingsLayers,
   getSettingsDialogSnapshot,
   leaveSettingsThen,
+  LINK_PAGE,
   openChatApp,
+  openLinkPage,
   openSettingsDialog,
   pushSettingsLayer,
   selectSettingsSection,
@@ -55,26 +57,61 @@ test("closing an address opened directly removes just its Settings parameters", 
   expect(window.location.search).toBe("?other=value");
 });
 
-test("the form for a new person has a history entry and a query parameter", async () => {
-  openSettingsDialog("people");
-  openChatApp("add", "people");
-  expect(getSettingsDialogSnapshot()).toMatchObject({
-    section: "people",
-    app: "add",
-  });
-  expect(window.location.search).toBe("?settings=people&people_page=add");
-  const landed = new Promise((resolve) =>
-    window.addEventListener("popstate", resolve, { once: true }),
-  );
-  backFromChatApp();
-  await landed;
-  syncSettingsLocation();
-  expect(window.location.search).toBe("?settings=people");
-  expect(getSettingsDialogSnapshot().app).toBeUndefined();
-});
+test.each(["add", "message"])(
+  "the page %s of People has a history entry and a query parameter",
+  async (page) => {
+    openSettingsDialog("people");
+    openChatApp(page, "people");
+    expect(getSettingsDialogSnapshot()).toMatchObject({
+      section: "people",
+      app: page,
+    });
+    expect(window.location.search).toBe(`?settings=people&people_page=${page}`);
+    const landed = new Promise((resolve) =>
+      window.addEventListener("popstate", resolve, { once: true }),
+    );
+    backFromChatApp();
+    await landed;
+    syncSettingsLocation();
+    expect(window.location.search).toBe("?settings=people");
+    expect(getSettingsDialogSnapshot().app).toBeUndefined();
+  },
+);
+
+test.each([false, true])(
+  "the page of a link has a history entry, and no address of its own (from a page: %s)",
+  async (fromPage) => {
+    const back = async () => {
+      const landed = new Promise((resolve) =>
+        window.addEventListener("popstate", resolve, { once: true }),
+      );
+      backFromChatApp();
+      await landed;
+      syncSettingsLocation();
+    };
+    openSettingsDialog("people");
+    if (fromPage) openChatApp("add", "people");
+    openLinkPage();
+    expect(getSettingsDialogSnapshot().app).toBe(LINK_PAGE);
+    expect(window.location.search).toBe("?settings=people");
+    // A window above it is another entry of the same page.
+    pushSettingsLayer("question");
+    expect(getSettingsDialogSnapshot().app).toBe(LINK_PAGE);
+    await back();
+    expect(getSettingsDialogSnapshot()).toMatchObject({
+      open: true,
+      section: "people",
+    });
+    expect(getSettingsDialogSnapshot().app).toBeUndefined();
+    openSettingsDialog("memory");
+    openSettingsDialog("people");
+    expect(getSettingsDialogSnapshot().app).toBeUndefined();
+  },
+);
 
 test.each([
   ["?settings=people&people_page=add", "add"],
+  ["?settings=people&people_page=message", "message"],
   ["?settings=people&people_page=other", undefined],
   ["?settings=connections&people_page=add", undefined],
 ])("reads the page of People from %s", (address, app) => {

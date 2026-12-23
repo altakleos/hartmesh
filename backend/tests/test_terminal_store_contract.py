@@ -32,7 +32,7 @@ async def store(request, tmp_path):
         async with engine.begin() as conn:
             if schema:
                 await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
-            await conn.run_sync(lambda c: RunRow.metadata.create_all(c, tables=[RunRow.__table__, RunChangeClockRow.__table__]))
+            await conn.run_sync(lambda c: RunRow.metadata.create_all(c, tables=[RunRow.metadata.tables["users"], RunRow.__table__, RunChangeClockRow.__table__]))
         yield RunRepository(async_sessionmaker(engine, expire_on_commit=False))
     finally:
         if schema:

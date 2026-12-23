@@ -2391,6 +2391,8 @@ export interface Translations {
       people: string;
       /** Where the section lists the people, too. */
       peopleList: string;
+      /** The page inside it, as the button that opens it. */
+      peopleMessage: string;
     };
     navigation: {
       sectionsLabel: string;
@@ -2797,6 +2799,8 @@ export interface Translations {
   ownLinks: {
     title: string;
     cannot: string;
+    /** To whoever signs in with a company account. */
+    company: string;
     about: string;
     none: string;
     notLoaded: string;

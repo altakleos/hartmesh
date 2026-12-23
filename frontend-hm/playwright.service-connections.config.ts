@@ -8,6 +8,9 @@ const baseURL = `http://127.0.0.1:${frontendPort}`;
 const config = defineConfig({
   testDir: "./tests/e2e-service-connections",
   workers: 1,
+  // One after another all the same; this lets a job take half of a file. Every
+  // test starts its own company or takes its connection away again.
+  fullyParallel: true,
   timeout: 90_000,
   use: { baseURL, ...devices["Desktop Chrome"] },
   webServer: [
@@ -35,14 +38,16 @@ const config = defineConfig({
       reuseExistingServer: false,
     },
     {
-      command: `./node_modules/.bin/next dev --webpack --hostname 127.0.0.1 --port ${frontendPort}`,
+      // Built, as customers get it. A page from the development server takes no
+      // input until its reload socket has sent it data.
+      command: `./node_modules/.bin/next build && ./node_modules/.bin/next start --hostname 127.0.0.1 --port ${frontendPort}`,
       env: {
         SKIP_ENV_VALIDATION: "1",
         DEER_FLOW_AUTH_DISABLED: "1",
         DEER_FLOW_INTERNAL_GATEWAY_BASE_URL: `http://127.0.0.1:${fixturePort}`,
       },
       url: baseURL,
-      timeout: 120_000,
+      timeout: 300_000,
       reuseExistingServer: false,
     },
   ],

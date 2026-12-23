@@ -2830,6 +2830,7 @@ export function createZhCN(product: string): Translations {
         about: "关于",
         people: "人员和席位",
         peopleList: "人员",
+        peopleMessage: "发给新同事的消息",
       },
       navigation: {
         sectionsLabel: "设置分类",
@@ -3176,24 +3177,24 @@ export function createZhCN(product: string): Translations {
         noSeatsSignOn: (max, provider) =>
           `全部 ${max.toLocaleString()} 个席位都已使用，新用户无法登录。请联系 ${provider} 增加席位，或告知 ${provider} 哪些人的账号已不再需要。`,
         companySignInNamed: (name) =>
-          `您使用公司账号（${name}）登录。您的姓名和密码保存在该账号中，不在 ${product} 中。`,
-        companySignIn: `您使用公司账号登录。您的姓名和密码保存在该账号中，不在 ${product} 中。`,
-        passwordSignIn: "您使用此邮箱地址和密码登录。",
-        administrator: "您是公司的管理员。",
-        downloadHint: `您在 ${product} 中的数据副本`,
+          `你使用公司账号（${name}）登录。你的姓名和密码保存在该账号中，不在 ${product} 中。`,
+        companySignIn: `你使用公司账号登录。你的姓名和密码保存在该账号中，不在 ${product} 中。`,
+        passwordSignIn: "你使用此邮箱地址和密码登录。",
+        administrator: "你是公司的管理员。",
+        downloadHint: `你在 ${product} 中的数据副本`,
         changePasswordTitle: "更改密码",
         currentPassword: "当前密码",
         newPassword: "新密码",
         passwordHint: "至少 8 个字符。",
         showPasswords: "显示密码",
-        passwordSessions: "更改密码会让您在所有其他浏览器中退出登录。",
+        passwordSessions: "更改密码会让你在所有其他浏览器中退出登录。",
         passwordCurrentRequired: "请输入当前密码。",
         passwordTooShort: "请使用至少 8 个字符。",
-        passwordCurrentWrong: "这不是您的当前密码。",
+        passwordCurrentWrong: "这不是你的当前密码。",
         passwordTooCommon: "此密码过于常见，请另选一个。",
         passwordFailed: "无法更改密码，请重试。",
         passwordChangedSuccess:
-          "密码已更改。您已在其他登录过的浏览器中退出登录。",
+          "密码已更改。你已在其他登录过的浏览器中退出登录。",
         networkError: "网络错误，请重试。",
         signOut: "退出登录",
         signOutHint: "仅在此浏览器中退出登录。其他浏览器和设备仍保持登录。",
@@ -3305,6 +3306,8 @@ export function createZhCN(product: string): Translations {
       title: "管理员可以做什么",
       cannot:
         "管理员使用自己的账号时，无法打开你的私有 Synth，也无法打开你未共享的对话和文件。",
+      company:
+        "管理公司账号的人可以重置你的账号并以你的身份登录。这不会在此处显示。",
       about:
         "管理员可以为你生成新链接，例如在你忘记密码时。使用该链接的人会以你的身份登录。最近 90 天内为你生成的链接会列在这里。",
       none: "最近 90 天内没有为你生成过链接。",

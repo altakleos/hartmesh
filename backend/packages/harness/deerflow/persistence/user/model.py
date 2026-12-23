@@ -88,7 +88,8 @@ class UserRow(Base):
     # shape of the replacement address to know.
     email_released_from: Mapped[str | None] = mapped_column(String(320), nullable=True)
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # The name a deleted provider account is listed by (0082). Nothing writes it yet.
+    # The name a deleted provider account is listed by (0082). A deleted password
+    # account keeps neither this nor its address: ``released_at`` says it is gone.
     released_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
     # Account lifecycle (RFC #4063 / issue #3462 gap 3): an operator-disabled

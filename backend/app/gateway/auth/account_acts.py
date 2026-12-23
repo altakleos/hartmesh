@@ -23,14 +23,19 @@ ADDED = "added"
 TURNED_OFF = "turned_off"
 TURNED_ON = "turned_on"
 DELETED = "deleted"
-ACTS = frozenset({ADDED, TURNED_OFF, TURNED_ON, DELETED})
+LET_IN = "let_in"
+LINK_MADE = "link_made"
+LINK_USED = "link_used"
+LINK_ENDED = "link_ended"
+RENAMED = "renamed"
+ACTS = frozenset({ADDED, TURNED_OFF, TURNED_ON, DELETED, LET_IN, LINK_MADE, LINK_USED, LINK_ENDED, RENAMED})
 
 _DETAIL_KEY = re.compile(r"[a-z][a-z_]{0,31}")
 
 
 @dataclass(frozen=True)
 class Actor:
-    """Who did it: the operator, or the administrator whose account ``id`` names."""
+    """Who did it: the operator, the administrator whose account ``id`` names, or the person themselves."""
 
     kind: str
     id: str | None = None
@@ -45,9 +50,36 @@ def administrator(account_id: object) -> Actor:
     return Actor("administrator", str(account_id))
 
 
+def person(account_id: object) -> Actor:
+    """Whoever holds the account, acting on it themselves."""
+    return Actor("person", str(account_id))
+
+
 def local_identity(account_id: object) -> tuple[str, str]:
     """The identity that acts on a password account are recorded under."""
     return LOCAL_ACCOUNT_ISSUER, str(account_id)
+
+
+@dataclass(frozen=True)
+class Asked:
+    """One press of a button, for one account.
+
+    The act on that account is recorded under ``act_id``, also when it changed
+    nothing, so that the same press sent twice acts once and is answered again.
+    """
+
+    act_id: str
+    account_id: str
+
+    def id_for(self, account_id: str | None) -> str | None:
+        """Other accounts of the same identity get ids of their own."""
+        return self.act_id if account_id == self.account_id else None
+
+
+async def of_caller(session: AsyncSession, act_id: str, caller: str) -> AccountActRow | None:
+    """The act this administrator asked for under this id."""
+    row = await session.get(AccountActRow, act_id)
+    return row if row is not None and (row.actor_kind, row.actor_id) == ("administrator", caller) else None
 
 
 def record(
@@ -60,12 +92,15 @@ def record(
     at: datetime | None = None,
     act_id: str | None = None,
     detail: Mapping[str, int] | None = None,
+    changed: bool = True,
 ) -> str:
     """Add one act to the caller's transaction and return its id.
 
     A caller that may repeat a request passes its own ``act_id``: the second
-    write is refused with the rest of its transaction. ``detail`` holds counts
-    by a plain word, so that no name, address or credential can end up here.
+    write is refused with the rest of its transaction. ``changed`` is false for
+    a request that changed nothing and is kept only to be answered again; see
+    ``last``. ``detail`` holds counts by a plain word, so that no name, address
+    or credential can end up here.
     """
     if act not in ACTS:
         raise ValueError(f"Unknown act: {act!r}")
@@ -84,9 +119,16 @@ def record(
         subject=subject,
         at=at or datetime.now(UTC),
         detail=dict(detail) if detail else None,
+        changed=changed,
     )
     session.add(row)
     return row.id
+
+
+async def last(session: AsyncSession, account_id: str, act: str) -> AccountActRow | None:
+    """The last time this was really done to the account; None when it never was, or not since acts are recorded."""
+    done = AccountActRow
+    return await session.scalar(select(done).where(done.account_id == account_id, done.act == act, done.changed).order_by(done.at.desc()).limit(1))
 
 
 async def note_administrator(session: AsyncSession) -> bool:

@@ -79,8 +79,9 @@ ACCOUNT_INERT = "inert"
 ACCOUNT_DISABLED = "disabled"
 # What a session of an account whose setup is pending may call: who it is,
 # and completing the setup. ``/logout``, ``/login/local`` and
-# ``/setup-status`` are public and need no account at all.
-SETUP_ROUTES = frozenset({"/api/v1/auth/me", "/api/v1/auth/change-password"})
+# ``/setup-status`` are public and need no account at all. So are the two for
+# somebody's link, but those must see that this person is signed in.
+SETUP_ROUTES = frozenset({"/api/v1/auth/me", "/api/v1/auth/change-password", "/api/v1/auth/links/check", "/api/v1/auth/links/choose"})
 
 
 def access_turned_off(status_code: int = status.HTTP_401_UNAUTHORIZED) -> HTTPException:

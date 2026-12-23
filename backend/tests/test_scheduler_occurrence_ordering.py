@@ -76,6 +76,7 @@ async def occurrence_databases(request, tmp_path):
                 lambda sync: Base.metadata.create_all(
                     sync,
                     tables=[
+                        Base.metadata.tables["users"],
                         ScheduledTaskRow.__table__,
                         ScheduledTaskRunRow.__table__,
                         RunRow.__table__,

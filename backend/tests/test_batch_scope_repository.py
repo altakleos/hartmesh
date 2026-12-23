@@ -98,6 +98,8 @@ async def test_retry_loses_authority_after_item_read(repo, parent, item_change):
     (item,) = await repo.claim_items(now=NOW, lease_owner="worker", lease_seconds=60, limit=1)
     assert await finish(repo, item, succeeded=False)
     assert await repo.claim_continuations(now=NOW, lease_owner="follow-up", lease_seconds=60)
+    # The person has read the item and may retry it; this is the last moment for a change.
+    assert (await repo.list_items("batch", user_id="owner"))[0]["status"] == "failed"
     before = None
 
     async def transfer():
@@ -109,7 +111,7 @@ async def test_retry_loses_authority_after_item_read(repo, parent, item_change):
                 await session.execute(update(SubagentBatchItemRow).where(SubagentBatchItemRow.id == item["id"]).values(**item_change))
         before = await snapshot(repo, "batch")
 
-    racing = SubagentBatchRepository(lambda: RetrySession(repo._sf(), after_read=transfer))
+    racing = SubagentBatchRepository(lambda: RetrySession(repo._sf(), before_lock=transfer))
     assert await racing.retry_item("batch", item["id"], user_id="owner") is None
     assert before is not None and await snapshot(repo, "batch") == before
 

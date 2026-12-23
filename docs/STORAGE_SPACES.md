@@ -952,6 +952,10 @@ The operator can disable local accounts as well as provider identities. Local
 disablement binds the immutable account ID, so changing or reusing its email
 does not transfer that fact. Local accounts do not acquire OAuth fields.
 
+`release-seat` deletes a turned-off account for good, with the person's own
+conversations, files and memory, and without asking first. Repeated for an account
+that an earlier version released, it deletes what that version kept.
+
 ```bash
 python -m app.gateway.auth.accounts disable --email ADDRESS
 python -m app.gateway.auth.accounts release-seat --email ADDRESS
@@ -961,21 +965,26 @@ python -m app.gateway.auth.accounts release-seat --id ACCOUNT_UUID
 
 Release requires current disablement and atomically records `released_at`, releases
 the email, and marks the exact owned user Space deleted with one attributed host
-event. Account rows and email provenance remain. Session and running-work cleanup
+event. The account's row stays, without what names the person; only an account of the
+company's sign-in keeps its name and address. The Gateway then removes everything
+that is only the person's, and `accounts list` shows it under `removing` until
+nothing is left. Session and running-work cleanup
 follows commit. Exit 2 with `cleanup_pending: true` reports committed release with
 unconfirmed cleanup; retry by ID preserves the timestamp and event while retrying
 cleanup. Released accounts cannot be enabled or reclaim their email through stale
-credential writes. Enablement changes an entire provider identity: if any covered
-account was released, it refuses before changing disablement or held work.
+credential writes. Enablement changes an entire provider identity and leaves its released accounts
+alone; it refuses where the account that is asked about was released.
 The existing `released` operator field still denotes email release; `released_at`
-distinguishes a seat release.
+distinguishes a seat release. When a person of the company's sign-in is let in
+again, `list` shows two accounts: the new one with their subject, and the old one,
+still released, with the subject `released:ACCOUNT_UUID` and no `released_from`.
 
 Each command changes the synths of the account in its own transaction, and decides
 by whether a synth is private or shared, never by who it is shared with now:
 
 | Synths of the person | `disable` | `enable` | `release-seat` |
 | --- | --- | --- | --- |
-| Shared, finished | No owner; they keep working for the people they are shared with | The person owns again those still without an owner | No owner, for good |
+| Shared, finished | No owner; they keep working for the people they are shared with | The person owns again those still without an owner | No owner until an administrator chooses one |
 | Private | Stay theirs, usable by nobody and on no list | Usable again | Deleted with their Spaces, memory and library records |
 | Still being created | Left to the 24-hour removal | Unchanged | Deleted |
 | Shared with the person | Access kept | Access kept | Access removed |
@@ -986,7 +995,7 @@ a person being turned off began on other synths. `disable` prints `synths` with
 `ownerless` (a repeat prints the same) and `operations_abandoned`; `enable` prints
 `synths.owner_again`; `release-seat` prints `synths` with `deleted`,
 `ownerless_final` and `sharing_removed`, and `conversations.to_delete`: the
-conversations nobody remains in, which the command does not delete. A person
+conversations nobody remains in, which the Gateway deletes. A person
 remains in a conversation while they have not left it and their seat is not
 released, whatever their account's state or their access to the synth. Turning an
 account on checks no limit and never undoes an owner given meanwhile.

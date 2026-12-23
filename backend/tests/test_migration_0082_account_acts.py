@@ -115,7 +115,11 @@ def test_an_upgraded_database_has_the_shape_of_a_new_one_and_a_second_run_change
     def renew(connection):
         for table in TABLES:
             connection.execute(sa.text(f"DROP TABLE {table}"))
-            Base.metadata.tables[table].create(connection)
+            made = Base.metadata.tables[table].to_metadata(sa.MetaData())
+            if table == "account_acts":
+                # A later migration adds it.
+                made._columns.remove(made.c.changed)
+            made.create(connection)
         users = Base.metadata.tables["users"].to_metadata(sa.MetaData(), name="users_made")
         users.indexes.clear()
         users.create(connection)

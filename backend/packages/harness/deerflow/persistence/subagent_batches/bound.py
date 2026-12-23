@@ -117,10 +117,12 @@ def matching_grant(batch):
 
 async def matching_account(session, batch):
     scope = known_agent_batch_scope(batch.execution_spec)
-    account = await session.get(UserRow, batch.user_id, with_for_update=True)
+    # Shared, as whoever stores the run or the job already holds it: two that wanted more would wait for each other.
+    account = await session.get(UserRow, batch.user_id, with_for_update={"read": True})
     return (
         account is not None
         and not account.disabled
+        and account.released_at is None
         and account.email_released_from is None
         and not account.needs_setup
         and account.token_version == scope.token_version

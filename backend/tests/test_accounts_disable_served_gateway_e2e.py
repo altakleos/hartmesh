@@ -18,8 +18,10 @@ ended, a new sign-in refused, and ``enable`` letting the person back in.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -89,6 +91,11 @@ def _accounts(gateway: e2e._Gateway, *args: str) -> tuple[int, dict[str, Any]]:
     lines = [line for line in completed.stdout.splitlines() if line.strip()]
     assert len(lines) == 1, f"one JSON document on stdout, got: {completed.stdout!r} / {completed.stderr[-1200:]!r}"
     return completed.returncode, json.loads(lines[0])
+
+
+def _work_left(database: Path) -> list[tuple]:
+    with contextlib.closing(sqlite3.connect(database, timeout=30)) as connection:
+        return connection.execute("SELECT state, step, detail FROM account_work").fetchall()
 
 
 def _run_status(client, base: str, thread_id: str, run_id: str) -> str | None:
@@ -166,6 +173,14 @@ def test_disable_ends_the_session_and_the_run_in_flight_and_enable_lets_the_pers
         # A second disable changes nothing and says so.
         code, again_document = _accounts(gateway, "disable", "--issuer", issuer, "--subject", STAFF_SUBJECT, "--wait-seconds", "10")
         assert code == 0 and again_document["verdict"] == "already_disabled" and again_document["runs_found"] == 0
+
+        # What the command can't confirm, the served Gateway does, and then nothing is left.
+        assert again_document["work"] == {"state": "stopping", "can_retry": False, "repeated": False}
+        (database,) = (gateway.tmp_home / "deer-flow-home" / "db").glob("*.db")
+        deadline = time.monotonic() + 40
+        while (left := _work_left(database)) and time.monotonic() < deadline:
+            time.sleep(0.5)
+        assert left == []
 
         # Enable withdraws the refusal; the ended session stays ended, and a new sign-in works.
         code, enabled = _accounts(gateway, "enable", "--issuer", issuer, "--subject", STAFF_SUBJECT)

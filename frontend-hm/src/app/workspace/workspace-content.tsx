@@ -9,6 +9,7 @@ import { SlackReturn } from "@/components/workspace/channels/slack-return";
 import { CommandPalette } from "@/components/workspace/command-palette";
 import { WorkspaceConnectionReturn } from "@/components/workspace/connections/workspace-return";
 import { ModelLoadErrorBanner } from "@/components/workspace/model-load-error-banner";
+import { ReturnedWork } from "@/components/workspace/returned-work";
 import { ScheduledTaskNotices } from "@/components/workspace/scheduled-task-notices";
 import { SettingsDialogHost } from "@/components/workspace/settings";
 import { TelegramSetupHost } from "@/components/workspace/telegram/setup-host";
@@ -75,7 +76,9 @@ export async function WorkspaceContent({
                             <ModelLoadErrorBanner
                               gatewayUnavailable={gatewayUnavailable}
                             />
-                            <UsedLinkNotice />
+                            <ReturnedWork>
+                              <UsedLinkNotice />
+                            </ReturnedWork>
                             {children}
                           </SidebarInset>
                         </ThreadDeleteDialogProvider>

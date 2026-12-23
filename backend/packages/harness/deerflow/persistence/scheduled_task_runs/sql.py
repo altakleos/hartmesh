@@ -27,6 +27,7 @@ from deerflow.persistence.scheduled_tasks.model import (
     ScheduledTaskRunStatus,
     occurrence_is_of,
 )
+from deerflow.persistence.user.access import AccountIsOff, account_stays_on
 from deerflow.runtime.events.terminal import RecoveryTerminalPublisher, RecoveryTerminalTarget
 from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.scheduler.host_notes import RUN_ERROR_END_REACHED
@@ -290,7 +291,8 @@ class ScheduledTaskRunRepository:
                 task.status = "running"
                 task.last_error = None
         elif not (row.trigger == "manual" and task.status == "paused"):
-            task.status = "enabled"
+            if not keeps_pause(task, "enabled"):
+                task.status = "enabled"
             task.last_error = candidate.error if candidate.status in {"error", "timeout", "interrupted"} else None
         previous_notice = task.web_notice
         pause_unschedulable(task, schedule_error, notice_at=launched_at if row.trigger == "scheduled" else None)
@@ -325,7 +327,15 @@ class ScheduledTaskRunRepository:
         async with self._sf() as session:
             # Every occurrence with a parent participates in the same DB
             # ordering, including terminal records and uncoordinated callers.
+            on, sqlite = True, session.get_bind().dialect.name == "sqlite"
+            if status in ACTIVE_RUN_STATUSES and not sqlite:
+                # The account comes before its schedules, as when it is turned off.
+                on = await account_stays_on(session, await session.scalar(select(ScheduledTaskRow.user_id).where(ScheduledTaskRow.id == task_id)))
             task = await self._lock_task(session, task_id)
+            if status in ACTIVE_RUN_STATUSES and sqlite:
+                on = await account_stays_on(session, task.user_id if task is not None else None)
+            if not on:
+                raise ScheduledTaskAdmissionRejected(task_id, reason="stale") if coordinate_with_task else AccountIsOff("This account is off")
             if coordinate_with_task:
                 if task is None or (expected_task_user_id is not None and task.user_id != expected_task_user_id):
                     await session.rollback()

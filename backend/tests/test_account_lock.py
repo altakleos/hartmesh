@@ -11,6 +11,8 @@ from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import event, func, select
@@ -20,12 +22,18 @@ from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
 
 from app.connections.authority import lock_company_administrator
-from app.gateway.auth import account_acts, account_holds, account_rules
+from app.gateway.account_data.let_in import let_in_again
+from app.gateway.auth import account_acts, account_rules, account_work, local_accounts, password_links
 from app.gateway.auth.accounts import AccountsCommand, CommandError
 from app.gateway.auth.models import User
 from deerflow.persistence.channel_connections import ChannelConnectionRepository, ChannelCredentialCipher
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow
+from deerflow.persistence.mcp_tasks import McpTaskRepository
+from deerflow.persistence.run import RunRepository
 from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
+from deerflow.persistence.subagent_batches import SubagentBatchRepository
+from deerflow.persistence.user.access import AccountIsOff, DisabledIdentityRow
+from deerflow.persistence.user.model import UserRow
 
 BACKEND = Path(__file__).parents[1]
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
@@ -163,7 +171,10 @@ LOCKS = (
     ("schedules", r"^UPDATE scheduled_tasks |FROM scheduled_tasks.* FOR "),
     ("chat apps", r"^UPDATE channel_connections|FROM channel_connections.* FOR "),
     ("what is held", r"^(DELETE FROM|INSERT INTO) (identity_holds|account_returned_work)"),
+    ("access tokens", r"^UPDATE personal_access_tokens"),
+    ("password links", r"^(UPDATE|INSERT INTO) password_links|FROM password_links.* FOR "),
     ("work", r"^UPDATE (subagent_batch|runs|telegram_bot_links)|FROM (subagent_batch\w*|runs|telegram_bot_links).* FOR "),
+    ("what is left to do", r"^(DELETE FROM|INSERT INTO|UPDATE) account_work|FROM account_work.* FOR "),
 )
 ORDER = [name for name, _ in LOCKS]
 
@@ -220,14 +231,8 @@ async def _world(installation):
     async def bring_back():
         await users.enable_identity(ISSUER, sub, actor=account_acts.OPERATOR, restore_held=True)
         for kind, target, owner in await users.list_holds(ISSUER, sub):
-            async with users.while_on(ISSUER, sub, owner) as session:
-                if session is None:
-                    continue
-                if kind == account_holds.SCHEDULE:
-                    outcome = await schedules.restore_held(target, user_id=owner, now=datetime.now(UTC), session=session)
-                else:
-                    outcome = await chat.restore_held_connection(target, owner_user_id=owner, session=session)
-                await account_holds.settle(session, ISSUER, sub, (kind, target, owner), restored=outcome == "restored")
+            ((_, outcome),) = await account_work.restore(users, schedules, chat, (ISSUER, sub), [(kind, target, owner)])
+            assert outcome != "restore_failed"
 
     async def first_sign_in():
         name = f"new-{next(counter)}"
@@ -237,11 +242,38 @@ async def _world(installation):
         async with installation.sf() as session, session.begin():
             await session.run_sync(lock_company_administrator, str(bo.id))
 
+    sf = installation.sf
+    # Deleted people, one for each time somebody is let in again.
+    async with sf.begin() as session:
+        for number in range(40):
+            gone = {"oauth_provider": "sso", "oauth_id": f"gone-{number}", "oauth_issuer": ISSUER, "released_at": NOW, "email_released_from": f"gone-{number}@example.com"}
+            session.add(UserRow(id=f"gone-{number}", email=f"released-gone-{number}@example.com", **gone))
+            session.add(DisabledIdentityRow(issuer=ISSUER, subject=f"gone-{number}", disabled_at=NOW))
+    gone_people = iter(range(40))
+
+    server = account_work.AccountWork(account_work.Reach(sf=sf, users=users, runs=RunRepository(sf), schedules=schedules, batches=SubagentBatchRepository(sf), tasks=McpTaskRepository(sf), connections=chat))
+    cy = await users.create_user(User(email="cy@example.com", password_hash="x"))
+
+    async def make_link():
+        async with installation.sf() as session, session.begin():
+            return (await password_links.make(session, str(cy.id), kind=password_links.NEW, actor=account_acts.OPERATOR, today=datetime.now(UTC).date())).key
+
+    async def use_link():
+        assert await password_links.choose(users, await make_link(), PASSWORD)
+
+    async def end_link():
+        async with installation.sf() as session, session.begin():
+            await password_links.end(session, str(cy.id), actor=account_acts.OPERATOR)
+
+    async def add_with_link():
+        await local_accounts.add_with_link(users, f"added-{next(counter)}@example.com", name=None, today=datetime.now(UTC).date(), added_by=account_acts.OPERATOR, admit=AsyncMock())
+
     return SimpleNamespace(
         ana=ana,
         bo=bo,
         chat=chat,
         paths={
+            "look for what is left": server.look,
             "turn off": lambda: users.disable_identity(ISSUER, sub, actor=account_acts.OPERATOR),
             "look again": lambda: users.hold_again(ISSUER, sub),
             "bring back": bring_back,
@@ -251,6 +283,7 @@ async def _world(installation):
             "lift": lambda: users.lift_role_limit(ISSUER, sub),
             "sign in": lambda: users.record_sign_in(str(bo.id), system_role="admin", oauth_issuer=ISSUER, last_sign_in_at=NOW),
             "first sign-in": first_sign_in,
+            "let in again": lambda: let_in_again(users, f"gone-{next(gone_people)}", actor=account_acts.OPERATOR),
             "first set-up": lambda: users.create_first_admin(User(email="late@example.com", system_role="admin")),
             "change the account": lambda: users.update_user(bo),
             "change the password": lambda: users.replace_password(str(bo.id), "x"),
@@ -258,11 +291,17 @@ async def _world(installation):
             "confirm a code": confirm,
             "disconnect the chat app": lambda: chat.disconnect_provider_connections(provider="slack"),
             "connect a service": connect_service,
+            "choose with a link": use_link,
+            "make a link": make_link,
+            "end a link": end_link,
+            "add with a link": add_with_link,
+            "correct a name": lambda: users.rename(str(cy.id), "Cy", actor=account_acts.OPERATOR, asked=account_acts.Asked(str(uuid4()), str(cy.id)), admit=AsyncMock()),
         },
     )
 
 
-ACCOUNT_PATHS = ("turn off", "look again", "turn on", "limit", "lift", "sign in", "first sign-in", "first set-up", "change the account", "change the password", "release the address")
+ACCOUNT_PATHS = ("turn off", "look again", "turn on", "limit", "lift", "sign in", "first sign-in", "let in again", "first set-up", "change the account", "change the password", "release the address")
+ACCOUNT_PATHS += ("choose with a link", "make a link", "end a link", "add with a link", "correct a name")
 
 
 @pytest.mark.asyncio
@@ -270,7 +309,10 @@ async def test_every_change_of_an_account_takes_the_installation_first_and_the_r
     world = await _world(installation)
     await world.paths["confirm a code"]()
     postgres, held = installation.engine.dialect.name == "postgresql", set()
-    for name, path in world.paths.items():
+    # The server has something to go on with once the account is off.
+    paths = list(world.paths.items())
+    turned_off = next(number for number, (name, _) in enumerate(paths) if name == "turn off")
+    for name, path in (paths[turned_off], *paths):
         with _Order(installation.engine) as seen:
             await path()
         if not postgres:
@@ -285,7 +327,7 @@ async def test_every_change_of_an_account_takes_the_installation_first_and_the_r
             assert "work" not in locks, "the rows of large jobs, runs and chat bots are never taken with an account"
             if name in ACCOUNT_PATHS:
                 assert locks[0] == "installation", (name, locks)
-    assert not postgres or {"schedules", "chat apps", "what is held"} <= held
+    assert not postgres or {"schedules", "chat apps", "what is held", "what is left to do"} <= held
 
 
 CROSSINGS = [
@@ -298,6 +340,10 @@ CROSSINGS = [
     ("turn off", "disconnect the chat app"),
     ("turn off", "change schedules"),
     ("turn off", "bring back"),
+    ("turn off", "look for what is left"),
+    ("turn on", "look for what is left"),
+    ("bring back", "look for what is left"),
+    ("change schedules", "look for what is left"),
     ("look again", "confirm a code"),
     ("bring back", "confirm a code"),
     ("bring back", "change schedules"),
@@ -306,6 +352,9 @@ CROSSINGS = [
     ("disconnect the chat app", "disconnect the chat app"),
     ("disconnect the chat app", "confirm a code"),
     ("first set-up", "first sign-in"),
+    ("let in again", "turn off"),
+    ("let in again", "confirm a code"),
+    ("let in again", "look for what is left"),
     ("change the password", "limit"),
 ]
 
@@ -316,7 +365,8 @@ async def test_two_paths_that_cross_never_wait_for_each_other_in_a_circle(instal
     world = await _world(installation)
     for _ in range(8):
         done = await asyncio.wait_for(asyncio.gather(*(world.paths[name]() for name in (one, other, one, other)), return_exceptions=True), 60)
-        assert [outcome for outcome in done if isinstance(outcome, Exception)] == []
+        # A schedule that somebody turns on a moment after they were turned off is refused, not waited for.
+        assert [outcome for outcome in done if isinstance(outcome, Exception) and not isinstance(outcome, AccountIsOff)] == []
 
 
 @pytest.mark.asyncio
@@ -375,8 +425,6 @@ BORROWED = {"_lower_to", "_user_to_row", "_row_to_user"}
 
 
 def test_every_writer_of_a_role_a_refusal_or_a_limit_takes_the_lock():
-    from deerflow.persistence.user.model import UserRow
-
     assert {"system_role", "released_at"} <= set(UserRow.__table__.c.keys())
     writers, missing = set(), []
     for path in [*(BACKEND / "app").rglob("*.py"), *(BACKEND / "packages/harness/deerflow").rglob("*.py")]:
@@ -394,4 +442,4 @@ def test_every_writer_of_a_role_a_refusal_or_a_limit_takes_the_lock():
                     if "serialize_accounts(" not in body:
                         missing.append(f"{path.relative_to(BACKEND)}:{function.name}")
     assert missing == []
-    assert {"disable_identity", "enable_identity", "limit_role", "lift_role_limit", "record_sign_in", "_insert_user", "release_seat"} <= writers
+    assert {"disable_identity", "enable_identity", "limit_role", "lift_role_limit", "record_sign_in", "_insert_user", "delete_account"} <= writers

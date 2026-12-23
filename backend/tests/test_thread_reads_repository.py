@@ -53,7 +53,7 @@ async def database(tmp_path, *, backend="sqlite"):
         async with engine.begin() as conn:
             if schema:
                 await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
-            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[model.__table__ for model in _TABLES]))
+            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Base.metadata.tables["users"], *(model.__table__ for model in _TABLES)]))
         sf = async_sessionmaker(engine, expire_on_commit=False)
         yield sf, RunRepository(sf), ThreadReadRepository(sf)
     finally:

@@ -58,6 +58,7 @@ class ReplyLocaleResolver:
         if not owner_user_id or self.session_factory is None:
             return None
         from deerflow.persistence.readers import reader_session
+        from deerflow.persistence.user.directory import shown_name
         from deerflow.persistence.user.model import UserRow
 
         try:
@@ -65,8 +66,8 @@ class ReplyLocaleResolver:
                 row = await session.get(UserRow, owner_user_id)
                 if not row:
                     return None
-                name = (row.display_name or "").strip()
-                if not direct and "@" in name:
+                name = shown_name((row.display_name or "").strip(), row.email)
+                if not direct and "@" in (name or ""):
                     return None
                 return name or (row.email if direct else None)
         except Exception:

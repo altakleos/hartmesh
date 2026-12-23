@@ -6,7 +6,7 @@ from collections.abc import Collection, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, case, exists, func, or_, select, text, update
+from sqlalchemy import and_, case, delete, exists, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from deerflow.config.scheduler_config import DEFAULT_MAX_ACTIVE_TASKS_PER_USER
@@ -18,6 +18,7 @@ from deerflow.persistence.scheduled_task_runs.notices import WebNoticeObserver, 
 from deerflow.persistence.scheduled_task_runs.projection import account_launch, can_project, keeps_pause, run_metadata_links_occurrence, run_metadata_matches_occurrence
 from deerflow.persistence.scheduled_task_runs.retirement import EXECUTION_RETIREMENT_PENDING, holds_occurrence, retirement_pending
 from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, ONCE_TASK_STATUS_BY_RUN_STATUS, RUN_CONTEXT_MODES, TERMINAL_RUN_STATUSES, TERMINAL_TASK_STATUSES, ScheduledTaskRow, occurrence_is_of
+from deerflow.persistence.user.access import SCHEDULE_HOLD, AccountIsOff, IdentityHoldRow, account_stays_on
 from deerflow.runtime.events.terminal import RecoveryTerminalPublisher, RecoveryTerminalTarget
 from deerflow.scheduler.host_notes import RUN_ERROR_END_REACHED, RUN_ERROR_INTERRUPTED
 from deerflow.scheduler.schedules import UNSCHEDULABLE_ERROR_PREFIX, canonical_once_run_at
@@ -81,6 +82,19 @@ async def hold_active_tasks(session: AsyncSession, user_ids: Collection[str], *,
         task.lease_expires_at = None
         task.updated_at = now
     return tasks
+
+
+async def _decided_by_the_person(session: AsyncSession, task_id: str) -> None:
+    """Take the task out of what waits to come back after its account was off: its owner said whether it runs.
+
+    Only for that decision, and only while the account is on: an edit of the title
+    says nothing of it, and a request that was let in before the refusal nothing of
+    what they want after it. In the transaction of the change, after the task is
+    written or locked, as a restore does it. A chat app needs nothing of the kind:
+    only a refusal makes it ``held``, and whatever a person does with it ends that.
+    """
+    await session.flush()
+    await session.execute(delete(IdentityHoldRow).where(IdentityHoldRow.kind == SCHEDULE_HOLD, IdentityHoldRow.target_id == task_id))
 
 
 class ActiveScheduledTaskMutationConflict(Exception):
@@ -181,6 +195,15 @@ class ScheduledTaskRepository:
             key = int.from_bytes(digest[:8], "big") & 0x7FFFFFFFFFFFFFFF
             await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
 
+    async def _hold_owner(self, session: AsyncSession, user_id: str) -> bool:
+        """Take the owner's account, then their quota, then the caller takes the schedule; whether the account is on."""
+        if session.get_bind().dialect.name == "sqlite":
+            await self._serialize_owner_quota(session, user_id)
+            return await account_stays_on(session, user_id)
+        on = await account_stays_on(session, user_id)
+        await self._serialize_owner_quota(session, user_id)
+        return on
+
     async def _check_owner_quota(self, session: AsyncSession, user_id: str) -> None:
         count = await session.scalar(select(func.count()).select_from(ScheduledTaskRow).where(ScheduledTaskRow.user_id == user_id, ScheduledTaskRow.status.in_(ACTIVE_TASK_STATUSES)))
         if int(count or 0) >= self.max_active_tasks_per_user:
@@ -240,7 +263,8 @@ class ScheduledTaskRepository:
             updated_at=now,
         )
         async with self._sf() as session:
-            await self._serialize_owner_quota(session, user_id)
+            if not await self._hold_owner(session, user_id):
+                raise AccountIsOff("This account is off")
             await self._check_owner_quota(session, user_id)
             session.add(row)
             await session.commit()
@@ -321,6 +345,7 @@ class ScheduledTaskRepository:
         cancelled task has no schedule left to pause; Resume reactivates it).
         """
         async with self._sf() as session:
+            on = await self._hold_owner(session, user_id)
             task = await self._lock_task(session, task_id)
             if task is None or task.user_id != user_id:
                 await session.rollback()
@@ -356,6 +381,8 @@ class ScheduledTaskRepository:
             task.lease_owner = None
             task.lease_expires_at = None
             task.updated_at = now
+            if on:
+                await _decided_by_the_person(session, task_id)
             await session.commit()
             return "paused"
 
@@ -419,10 +446,13 @@ class ScheduledTaskRepository:
             normalize_goal_objective(updates["goal_objective"])
         async with self._sf() as session:
             quota_transition = updates.get("status") in ACTIVE_TASK_STATUSES
-            if quota_transition:
+            on = None
+            if "status" in updates:
                 # Acquire the owner mutex before the task lock. All admissions
                 # share this order, including a paused task returning to active.
-                await self._serialize_owner_quota(session, user_id)
+                on = await self._hold_owner(session, user_id)
+                if quota_transition and not on:
+                    raise AccountIsOff("This account is off")
             definition_changed = bool({"context_mode", "goal_objective", "prompt", "stop_condition"} & updates.keys())
             reactivation_requested = updates.get("status") == "enabled"
             lock_required = require_mutable or expected_schedule is not None or quota_transition or definition_changed or reactivation_requested
@@ -489,6 +519,8 @@ class ScheduledTaskRepository:
                     # "Paused by agent" or "Auto-paused".
                     row.last_error = None
             row.updated_at = datetime.now(UTC)
+            if on:
+                await _decided_by_the_person(session, task_id)
             await session.commit()
             await session.refresh(row)
             return self._row_to_dict(row)
@@ -708,7 +740,8 @@ class ScheduledTaskRepository:
                 # commits. Cron parents stay enabled even after completion,
                 # so also protect the terminal occurrence's status/error.
                 pass
-            elif keeps_pause(row, status):
+            elif keeps_pause(row, status) or (row.status == "paused" and status == "running" and last_run_id is None):
+                # Without a run nothing was spent, so a "running" read before the pause does not lift it either.
                 # Paused while this occurrence was launching -- its owner was
                 # turned off -- so the launch is recorded and the pause stands.
                 # A manual trial on a task the host paused keeps its pause
@@ -771,26 +804,32 @@ class ScheduledTaskRepository:
             value = value.replace(tzinfo=UTC)
         return value.astimezone(UTC)
 
-    async def end_queued_occurrences(self, user_ids: list[str], *, error: str, now: datetime) -> int:
+    async def list_queued_occurrences(self, user_ids: list[str]) -> list[tuple[str, str]]:
+        """``(occurrence, task)`` of what still waits to launch for these users, manual triggers included."""
+        if not user_ids:
+            return []
+        async with self._sf() as session:
+            keys = await session.execute(
+                select(ScheduledTaskRunRow.id, ScheduledTaskRunRow.task_id)
+                .join(ScheduledTaskRow, ScheduledTaskRow.id == ScheduledTaskRunRow.task_id)
+                .where(ScheduledTaskRow.user_id.in_(user_ids), ScheduledTaskRunRow.status == "queued")
+                .order_by(ScheduledTaskRunRow.task_id.asc(), ScheduledTaskRunRow.id.asc())
+            )
+            return list(keys.tuples())
+
+    async def end_queued_occurrences(self, user_ids: list[str], *, error: str, now: datetime, occurrences: list[tuple[str, str]] | None = None) -> int:
         """End every occurrence of these users' tasks still waiting to launch, manual triggers included; returns how many.
 
         A manual trigger runs even on a paused task, so pausing alone would
         leave one to run once the owner is back. An occurrence already
         launching is left to its launch, which the owner's refusal fails.
+        ``occurrences`` ends only these, as ``list_queued_occurrences`` named
+        them, and none that came since.
         """
-        if not user_ids:
-            return 0
-        async with self._sf() as session:
-            keys = (
-                await session.execute(
-                    select(ScheduledTaskRunRow.id, ScheduledTaskRunRow.task_id)
-                    .join(ScheduledTaskRow, ScheduledTaskRow.id == ScheduledTaskRunRow.task_id)
-                    .where(ScheduledTaskRow.user_id.in_(user_ids), ScheduledTaskRunRow.status == "queued")
-                    .order_by(ScheduledTaskRunRow.task_id.asc(), ScheduledTaskRunRow.id.asc())
-                )
-            ).all()
+        if occurrences is None:
+            occurrences = await self.list_queued_occurrences(user_ids)
         ended = 0
-        for run_id, task_id in keys:
+        for run_id, task_id in occurrences:
             async with self._sf() as session:
                 await self._lock_task(session, task_id)
                 run = await session.get(ScheduledTaskRunRow, run_id, with_for_update=True)

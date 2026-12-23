@@ -192,3 +192,35 @@ async def test_manager_close_all_consumes_group_failure_after_caller_cancellatio
 
     assert group_future.done()
     assert group_future in consumed
+
+
+@pytest.mark.asyncio
+async def test_a_browser_that_hangs_is_tried_again_but_closed_only_once() -> None:
+    loop = _ControllablePrivateLoop()
+    manager = BrowserSessionManager()
+    manager._sessions["thread-a"] = _session(loop)
+    manager._last_used["thread-a"] = 0.0
+
+    for _ in range(5):
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(manager.close_session("thread-a"), 0.01)
+        assert manager.threads() == ["thread-a"]
+    assert len(loop.cleanup_futures) == 1
+
+    joined = asyncio.create_task(manager.close_session("thread-a"))
+    await asyncio.sleep(0)
+    loop.cleanup_futures[0].set_result(None)
+    assert await joined and manager.threads() == []
+
+
+@pytest.mark.asyncio
+async def test_a_browser_whose_closing_failed_is_closed_anew() -> None:
+    loop = _ControllablePrivateLoop()
+    session = _session(loop)
+    for number in (1, 2):
+        closing = asyncio.create_task(session.close())
+        await asyncio.sleep(0)
+        assert len(loop.cleanup_futures) == number
+        loop.cleanup_futures[-1].set_exception(RuntimeError("stuck"))
+        with pytest.raises(RuntimeError):
+            await closing

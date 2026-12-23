@@ -7,12 +7,15 @@ import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import create_synth_tables, make_storage_fixture
 
+import deerflow.persistence.models  # noqa: F401 -- every table, whichever test comes first
 from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
+from deerflow.persistence.base import Base
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.user.access import AccountActRow, DisabledIdentityRow, IdentityHoldRow, InstallationFactRow, RoleLimitRow
 from deerflow.persistence.user.model import UserPreferenceRow, UserRow
+from deerflow.persistence.user.password_link import PasswordLinkRow
 
 
 @pytest_asyncio.fixture(params=["sqlite", "postgres"])
@@ -21,9 +24,11 @@ async def seated_accounts(tmp_path, request):
         async with sf.kw["bind"].begin() as connection:
             await connection.run_sync(UserRow.__table__.create)
             await connection.run_sync(UserPreferenceRow.__table__.create)
-            for row in (AccountActRow, InstallationFactRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow):
+            for row in (PasswordLinkRow, AccountActRow, InstallationFactRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow):
                 await connection.run_sync(row.__table__.create)
             await create_synth_tables(connection)
+            # Whoever deletes an account asks most of the others.
+            await connection.run_sync(Base.metadata.create_all)
         yield SQLiteUserRepository(sf), sf, files, catalog
 
 

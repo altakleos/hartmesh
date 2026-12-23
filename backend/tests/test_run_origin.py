@@ -146,7 +146,7 @@ async def gateway(monkeypatch, tmp_path):
 
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'runs.db'}")
     async with engine.begin() as conn:
-        await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[RunRow.__table__, RunChangeClockRow.__table__, CompletedRunSnapshotRow.__table__]))
+        await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[RunRow.metadata.tables["users"], RunRow.__table__, RunChangeClockRow.__table__, CompletedRunSnapshotRow.__table__]))
     sf = async_sessionmaker(engine, expire_on_commit=False)
 
     app = FastAPI()

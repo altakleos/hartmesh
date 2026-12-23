@@ -50,7 +50,7 @@ async def history_gateway(monkeypatch, tmp_path):
     schema = "history_seed_" + uuid4().hex
     engine = create_async_engine(asyncpg_test_url(uri), connect_args={"server_settings": {"search_path": schema}})
     sf = async_sessionmaker(engine, expire_on_commit=False)
-    tables = [RunRow.__table__, RunChangeClockRow.__table__, RunEventRow.__table__, RunEventThreadSeqRow.__table__, CompletedRunSnapshotRow.__table__, RunProducerPolicyRow.__table__, ThreadMetaRow.__table__]
+    tables = [RunRow.metadata.tables["users"], RunRow.__table__, RunChangeClockRow.__table__, RunEventRow.__table__, RunEventThreadSeqRow.__table__, CompletedRunSnapshotRow.__table__, RunProducerPolicyRow.__table__, ThreadMetaRow.__table__]
     manager = None
     try:
         async with engine.begin() as conn:
