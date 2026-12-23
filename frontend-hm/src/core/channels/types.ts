@@ -55,12 +55,24 @@ export type ChannelSetupReason =
   | "app-token-scope"
   | "no-connection";
 
+/** Two can have the same name: compare `id`, show `name`. */
+export interface ChatWorkspace {
+  id: string;
+  name: string;
+}
+
 /** The provider's own app of a chat service, beside one of the company's. */
 export interface SharedChatApp {
   /** Whose app runs; null while none is set up. */
   in_use: "own" | "provider" | null;
-  /** Where the provider's app stands, by the name a question about it has. */
-  workspace: string | null;
+  /** Where the provider's app stands. This and the next two while it is in use. */
+  workspace: ChatWorkspace | null;
+  /** The chat service took it out. */
+  removed?: boolean;
+  /** The keys of the company's own app are still there. */
+  kept?: boolean;
+  /** Everybody stays connected on the way back to them. Not told: they do not. */
+  back_keeps_accounts?: boolean;
   /** The provider's word: open to all, only to who has it, or to nobody. */
   state: SignInState;
   /** Whether the provider has tried it; `unverified` speaks of the own app. */
@@ -90,8 +102,11 @@ export interface ChannelProvider {
   personal_binding_enabled?: boolean;
   proactive_notifications?: boolean;
   unavailable_reason?: string | null;
-  /** Administrators only: a key of `refusals` for why it is not running. */
-  reason?: "link-disabled" | null;
+  /**
+   * Administrators only: why it is not running, as a key of `refusals`, or of
+   * the provider's app one of the other three.
+   */
+  reason?: "link-disabled" | "app-ended" | "app-removed" | "line-down" | null;
   auth_mode: string;
   setup_mode?: "credentials" | "wechat_qr";
   connection_status: string;

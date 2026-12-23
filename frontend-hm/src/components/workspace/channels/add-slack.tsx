@@ -1,26 +1,34 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/core/auth/AuthProvider";
-import { reconcileChannels, useStartingApps } from "@/core/channels/hooks";
+import {
+  reconcileChannels,
+  useFollowDirectory,
+  useSavingApps,
+  useStartingApps,
+} from "@/core/channels/hooks";
 import { isOn } from "@/core/channels/provider-state";
 import {
   leaveOtherWorkspace,
   slackOutcome,
   slackRefusal,
   slackReturnQuery,
-  slackSignInAddress,
   takeOtherWorkspace,
   type SlackOutcome,
   type SlackQuestion,
   type SlackReturned,
 } from "@/core/channels/slack-app";
-import type { ChannelProvider } from "@/core/channels/types";
-import { useBranding } from "@/core/features/hooks";
-import { useI18n } from "@/core/i18n/hooks";
+import type { ChannelProvider, ChatWorkspace } from "@/core/channels/types";
 
 import { ActionDialog, WaitingButton } from "../connections/parts";
 import { TextButton } from "../connections/provider-app";
@@ -31,137 +39,31 @@ import {
 } from "../settings/settings-dialog-store";
 
 import { AppSetup } from "./app-setup";
+import type { Removed } from "./company-list";
 import { useAppText } from "./copy";
 import { FootBar, PackText, scrollerOf } from "./guide-parts";
-import { offersSimplerWay } from "./labels";
-import { LoadFailed, Notice } from "./parts";
+import { addsAgain, offersSimplerWay, usesProviders } from "./labels";
+import { LoadFailed } from "./parts";
+import {
+  DisconnectButton,
+  OldApp,
+  SimplerWay,
+  SlackDetails,
+} from "./slack-details";
+import {
+  ActQuestion,
+  SwitchQuestion,
+  useStillButton,
+  useWayToSlack,
+} from "./slack-questions";
+import { Condition, isStopped, useSlackWords } from "./slack-words";
 
 const READY = "company/slack/ready";
-/** How long the button waits for a page of Slack that does not open. */
-const OPENING_MS = 10_000;
 
-const isStopped = (told: SlackOutcome | undefined) =>
-  told === "sign-in-stopped" || told === "way-not-offered";
-
-/** What is said of each thing that can come of the way to Slack. */
-function useSlackWords() {
-  const { say, product } = useAppText();
-  const { t } = useI18n();
-  const provider =
-    useBranding().providerName ??
-    say("your service provider", "你的服务提供方");
-  /**
-   * True until somebody acts on it: it stands in the page. `again`: the button
-   * to press is there; with keys in use the page has none.
-   */
-  function condition(
-    told: SlackOutcome | undefined,
-    accounts: number,
-    again = true,
-  ) {
-    switch (told) {
-      case "approval":
-        return {
-          title: say("Waiting for approval", "等待批准"),
-          text:
-            say(
-              "An owner of your Slack was asked. Slack tells you when it is approved.",
-              "已向贵公司 Slack 的所有者发出请求。批准后 Slack 会通知你",
-            ) +
-            (again
-              ? say(" Then press the button again.", "，然后请再次点击按钮。")
-              : say("", "。")),
-        };
-      case "workspace-taken":
-        return {
-          title: say(
-            "This Slack is already connected elsewhere.",
-            "此 Slack 已在别处连接。",
-          ),
-          text: say(
-            `It can belong to one ${product} only. Disconnect it there first, or ask ${provider}.`,
-            `它只能属于一个 ${product}。请先在那里断开，或联系 ${provider}。`,
-          ),
-        };
-      case "organisation":
-        return {
-          title: say(
-            `${product} can't be added to a whole Slack organisation.`,
-            `无法将 ${product} 添加到整个 Slack 组织。`,
-          ),
-          text: say(
-            "Choose one workspace in Slack.",
-            "请在 Slack 中选择一个工作区。",
-          ),
-        };
-      case "sign-in-stopped":
-      case "way-not-offered":
-        return {
-          title: say(
-            `${product} can't be added to Slack right now.`,
-            `目前无法将 ${product} 添加到 Slack。`,
-          ),
-          text:
-            // Whoever disconnected Slack has no accounts that could be kept.
-            (accounts
-              ? say("Every account is kept. ", "所有账号都会保留。")
-              : "") +
-            say(
-              `Ask ${provider} when it comes back.`,
-              `请向 ${provider} 询问何时恢复。`,
-            ),
-        };
-    }
-  }
-  /** Answers a press, or a return: it stands beside the button. */
-  function refusal(told: SlackOutcome | undefined, again = true) {
-    const press = again
-      ? say(" Press the button again.", "请再次点击按钮。")
-      : "";
-    switch (told) {
-      case "declined":
-        return say(
-          "Slack was not added. You pressed Cancel there.",
-          "未添加 Slack。你在 Slack 中点击了取消。",
-        );
-      case "state-expired":
-        return (
-          say(
-            "Slack was not added, because it took longer than 15 minutes.",
-            "未添加 Slack，因为操作超过了 15 分钟。",
-          ) + press
-        );
-      case "state-invalid":
-        return (
-          say(
-            "Slack was not added, and nothing was changed.",
-            "未添加 Slack，也未做任何更改。",
-          ) + press
-        );
-      case "app-changed":
-        return say(
-          "Nothing was done, because this question is no longer open. This page shows how Slack is now.",
-          "未执行任何操作，因为这个问题已失效。此页面显示的是 Slack 当前的状态。",
-        );
-      case "not-administrator":
-        return t.connections.refusals["not-administrator"];
-      case "sign-in-unreachable":
-        return say(
-          `Slack cannot be added right now, so nothing was changed. Try again in a few minutes. If it goes on, tell ${provider}.`,
-          `目前无法添加 Slack，因此未做任何更改。请几分钟后重试。如果问题持续，请告知 ${provider}。`,
-        );
-    }
-  }
-  return { condition, refusal };
-}
-
-const Condition = ({ title, text }: { title: string; text: string }) => (
-  <Notice title={title}>
-    <p className="text-sm [overflow-wrap:anywhere]">{text}</p>
-  </Notice>
-);
-
-/** Slack's set-up: the provider's app with one button, or the company's own. */
+/**
+ * Slack's page: the provider's app with one button, its details while it is in
+ * use, or the company's own.
+ */
 export function SlackSetup({
   p,
   own,
@@ -174,20 +76,30 @@ export function SlackSetup({
   own: boolean;
   focusTitle?: () => void;
   forget: () => void;
-  removed: () => void;
+  /** Tells the list what became of the app that was in use. */
+  removed: (how?: Removed["how"]) => void;
 }) {
   const client = useQueryClient();
   const { user } = useAuth();
   const { say } = useAppText();
+  const { begin } = useStartingApps();
+  const saves = useSavingApps();
   const shared = p.shared_app;
   const query = slackReturnQuery(client, user?.id);
   // Of somebody who comes back, the answer is here before the list says that
   // the app is offered.
   const { data, isError, refetch } = useQuery({ ...query, enabled: !!shared });
   const [told, setTold] = useState<SlackOutcome>();
+  // Somebody else was faster than what was asked for on this page.
+  const [overtaken, setOvertaken] = useState(false);
+  const tell = (outcome: SlackOutcome | undefined) => {
+    setOvertaken(false);
+    setTold(outcome);
+  };
   const outcome = data?.returned?.outcome;
   useEffect(() => {
     if (!outcome) return;
+    setOvertaken(false);
     setTold(slackOutcome(outcome));
     client.setQueryData<SlackReturned>(
       slackReturnQuery(client, user?.id).queryKey,
@@ -196,10 +108,23 @@ export function SlackSetup({
   }, [outcome, client, user?.id]);
   const words = useSlackWords();
   const accounts = p.connected_count ?? 0;
+  const again = addsAgain(p, own);
   const simpler =
-    offersSimplerWay(p, own) || (isStopped(told) && !own && !p.configured);
+    again ||
+    offersSimplerWay(p, own) ||
+    (isStopped(told) && !own && !p.configured);
+  const open = shared?.state === "open" && !isStopped(told);
   const said = words.condition(told, accounts, simpler);
-  const refusal = words.refusal(told, simpler);
+  const refusal = overtaken
+    ? words.changed
+    : // Where the button is gone, nobody is asked to try again.
+      simpler && !open && told === "sign-in-unreachable"
+      ? undefined
+      : words.refusal(told, simpler && open);
+
+  // A fault that ends, and what somebody else does, shows by itself.
+  const theirs = usesProviders(p, own);
+  useFollowDirectory(theirs && isOn(p) && !p.running);
 
   // Somebody else added it while this page was open.
   const [fresh] = useState(!p.configured);
@@ -221,26 +146,59 @@ export function SlackSetup({
   // it: another read can say already that it is no longer open.
   const [answered, setAnswered] = useState<SlackQuestion>();
   const question = answered ?? data?.question;
+  // The questions of this page. What was pressed gets the focus back.
+  const [asking, setAsking] = useState<{
+    act: "switch" | "back" | "disconnect";
+  }>();
+  const opener = useRef<HTMLElement>(null);
+  const ask = (act: "switch" | "back" | "disconnect") => {
+    opener.current = document.activeElement as HTMLElement | null;
+    setAsking({ act });
+  };
+  const toTitle = () => requestAnimationFrame(() => focusTitle?.());
+  const changed = () => {
+    setAsking(undefined);
+    setTold(undefined);
+    setOvertaken(true);
+    toTitle();
+  };
   if (nowhere) return null;
+
+  const takesOver = own && p.configured && shared?.in_use === "provider";
+  const toOwn =
+    shared?.own_offered === false
+      ? undefined
+      : () => {
+          if (refusal) tell(undefined);
+          replaceChatApp("company/slack/own");
+        };
+  const old = theirs && (
+    <OldApp
+      p={p}
+      own={again && open ? undefined : toOwn}
+      onBack={() => ask("back")}
+      changed={changed}
+      focusTitle={focusTitle}
+    />
+  );
+  const disconnect = theirs && (
+    <DisconnectButton onPress={() => ask("disconnect")} />
+  );
   const page = simpler ? (
     <AddSlack
       p={p}
-      closed={isStopped(told) || shared?.state !== "open"}
+      closed={!open}
       condition={
         shared && shared.state !== "open"
           ? words.condition("sign-in-stopped", accounts)
           : said
       }
+      sentence={again ? words.removed : undefined}
       refusal={refusal}
-      tell={setTold}
-      own={
-        shared?.own_offered === false
-          ? undefined
-          : () => {
-              if (refusal) setTold(undefined);
-              replaceChatApp("company/slack/own");
-            }
-      }
+      tell={tell}
+      own={theirs ? undefined : toOwn}
+      old={old}
+      disconnect={disconnect}
       focusTitle={focusTitle}
     />
   ) : (
@@ -250,30 +208,45 @@ export function SlackSetup({
           {said ? <Condition {...said} /> : refusal}
         </div>
       )}
-      {own && !p.configured && (shared ?? isStopped(told)) && (
+      {own && (!p.configured || takesOver) && (shared ?? isStopped(told)) && (
         <TextButton onClick={() => replaceChatApp("company/slack/setup")}>
-          {shared?.state === "open" && !isStopped(told)
+          {open || (takesOver && shared.state !== "ended" && !shared.removed)
             ? say("Back to the simple way", "返回更简单的方式")
             : say("Back", "返回")}
         </TextButton>
       )}
-      <AppSetup
-        key={p.provider}
-        p={p}
-        focusTitle={focusTitle}
-        forget={forget}
-        removed={removed}
-      />
+      {theirs ? (
+        <SlackDetails p={p} old={old} disconnect={disconnect} />
+      ) : (
+        <>
+          {p.configured && shared?.in_use === "own" && open && (
+            <SimplerWay
+              p={p}
+              held={saves.isSaving("slack")}
+              onSwitch={() => ask("switch")}
+            />
+          )}
+          <AppSetup
+            key={p.provider}
+            p={p}
+            takesOver={takesOver}
+            focusTitle={focusTitle}
+            forget={forget}
+            removed={removed}
+          />
+        </>
+      )}
     </>
   );
   return (
     <>
       {isError && <LoadFailed again={() => void refetch()} />}
       {page}
-      {question && (
+      {question ? (
         <OtherWorkspace
           key={question.id}
           question={question}
+          now={shared?.workspace}
           forget={forget}
           focusTitle={focusTitle}
           keep={() => setAnswered(question)}
@@ -284,10 +257,39 @@ export function SlackSetup({
                 : old,
             );
             setAnswered(undefined);
-            if (outcome) setTold(outcome);
+            if (outcome) tell(outcome);
           }}
         />
-      )}
+      ) : asking?.act === "switch" ? (
+        <SwitchQuestion
+          accounts={accounts}
+          opener={opener}
+          stopped={(reason) => {
+            setAsking(undefined);
+            tell(reason);
+            toTitle();
+          }}
+          close={() => setAsking(undefined)}
+        />
+      ) : asking ? (
+        <ActQuestion
+          act={asking.act}
+          p={p}
+          opener={opener}
+          changed={changed}
+          close={() => setAsking(undefined)}
+          done={() => {
+            // A code that nobody has used yet ends with the app it was for.
+            forget();
+            if (asking.act === "back" && isOn(p)) begin("slack");
+            removed(asking.act === "disconnect" ? "disconnected" : "own-app");
+            // The question has an entry of its own, which goes first.
+            closeSettingsLayers(backFromChatApp);
+            setAsking(undefined);
+            toTitle();
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -297,28 +299,31 @@ function AddSlack({
   p,
   closed,
   condition,
+  sentence,
   refusal,
   tell,
   own,
+  old,
+  disconnect,
   focusTitle,
 }: {
   p: ChannelProvider;
   closed: boolean;
   condition: { title: string; text: string } | undefined;
+  /** Why it is to be added, where it was there before. */
+  sentence: string | undefined;
   refusal: string | undefined;
   tell: (told: SlackOutcome | undefined) => void;
   /** Leads to the steps for a company's own app, where that is offered. */
   own: (() => void) | undefined;
+  old: ReactNode;
+  disconnect: ReactNode;
   focusTitle?: () => void;
 }) {
-  const client = useQueryClient();
   const { say } = useAppText();
-  const [busy, setBusy] = useState(false);
   const [tries, setTries] = useState(0);
   const button = useRef<HTMLButtonElement>(null);
-  const work = useRef<AbortController>(undefined);
   const pressedAt = useRef<number>(undefined);
-  useLayoutEffect(() => () => work.current?.abort(), []);
   // What is said above the button does not push it away from under a finger.
   useLayoutEffect(() => {
     const element = button.current;
@@ -336,38 +341,11 @@ function AddSlack({
       focusTitle?.();
     had.current = !closed;
   }, [closed, focusTitle]);
-  // A browser can show this page again as it was when Slack opened.
-  useEffect(() => {
-    const back = (event: PageTransitionEvent) => {
-      if (!event.persisted) return;
-      setBusy(false);
-      void reconcileChannels(client);
-    };
-    window.addEventListener("pageshow", back);
-    return () => window.removeEventListener("pageshow", back);
-  }, [client]);
-
-  async function add() {
-    const attempt = new AbortController();
-    work.current = attempt;
-    setBusy(true);
-    try {
-      const address = await slackSignInAddress(attempt.signal);
-      if (attempt.signal.aborted) return;
-      setTimeout(() => {
-        if (!attempt.signal.aborted) setBusy(false);
-      }, OPENING_MS);
-      window.location.assign(address);
-    } catch (error) {
-      if (attempt.signal.aborted) return;
-      const reason = slackRefusal(error) ?? "sign-in-unreachable";
-      pressedAt.current = button.current?.getBoundingClientRect().top;
-      tell(reason);
-      setTries((count) => count + 1);
-      setBusy(false);
-      if (reason !== "sign-in-unreachable") void reconcileChannels(client);
-    }
-  }
+  const { busy, go } = useWayToSlack((reason) => {
+    pressedAt.current = button.current?.getBoundingClientRect().top;
+    tell(reason);
+    setTries((count) => count + 1);
+  });
   const opening = say("Opening Slack…", "正在打开 Slack…");
   return (
     <div className="flex grow flex-col gap-4 [&_strong]:font-bold">
@@ -378,12 +356,14 @@ function AddSlack({
           </div>
         ) : (
           <p className="min-w-0 [overflow-wrap:anywhere]">
-            <PackText
-              text={{
-                en: "Slack opens. Press **Allow**, and that's it.",
-                zh: "Slack 将打开。点击 **Allow** 即可。",
-              }}
-            />
+            {sentence ?? (
+              <PackText
+                text={{
+                  en: "Slack opens. Press **Allow**, and that's it.",
+                  zh: "Slack 将打开。点击 **Allow** 即可。",
+                }}
+              />
+            )}
           </p>
         )}
         {p.shared_app?.tested === false && (
@@ -399,10 +379,17 @@ function AddSlack({
           </TextButton>
         </div>
       )}
+      {old}
       <p role="status" className="sr-only">
         {busy ? opening : ""}
       </p>
       <FootBar>
+        {refusal && (
+          // Read out again when a second press ends the same way.
+          <p key={tries} role="alert" className="[overflow-wrap:anywhere]">
+            {refusal}
+          </p>
+        )}
         {closed ? (
           <Button
             key="done"
@@ -413,25 +400,18 @@ function AddSlack({
             {say("Done", "完成")}
           </Button>
         ) : (
-          <>
-            {refusal && (
-              // Read out again when a second press ends the same way.
-              <p key={tries} role="alert" className="[overflow-wrap:anywhere]">
-                {refusal}
-              </p>
-            )}
-            <WaitingButton
-              key="add"
-              ref={button}
-              type="button"
-              className="h-auto whitespace-normal"
-              busy={busy}
-              onPress={() => void add()}
-            >
-              {busy ? opening : say("Add to Slack", "添加到 Slack")}
-            </WaitingButton>
-          </>
+          <WaitingButton
+            key="add"
+            ref={button}
+            type="button"
+            className="h-auto whitespace-normal"
+            busy={busy}
+            onPress={() => void go()}
+          >
+            {busy ? opening : say("Add to Slack", "添加到 Slack")}
+          </WaitingButton>
         )}
+        {disconnect}
       </FootBar>
     </div>
   );
@@ -440,12 +420,15 @@ function AddSlack({
 /** Asked before anything is changed. Every way out but "Use" is a Cancel. */
 function OtherWorkspace({
   question,
+  now,
   keep,
   close,
   forget,
   focusTitle,
 }: {
   question: SlackQuestion;
+  /** The one in use, where that is known. */
+  now?: ChatWorkspace | null;
   /** Until `close`, whatever the server says of the question meanwhile. */
   keep: () => void;
   /** With why it could not be answered any more. */
@@ -460,28 +443,17 @@ function OtherWorkspace({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [cancelled, setCancelled] = useState(false);
-  const { workspace } = question;
-  const lost = say("That did not work. Try again.", "操作未成功。请重试。");
+  const { id } = question.workspace;
+  // Two can have one name: then Slack's own ID tells them apart.
+  const [name] = useState(
+    now?.name === question.workspace.name && now.id !== id
+      ? `${question.workspace.name} (${id})`
+      : question.workspace.name,
+  );
   const words = useSlackWords();
+  const { lost } = words;
   const toTitle = () => requestAnimationFrame(() => focusTitle?.());
-  // What is said does not move the button away from under a pointer.
-  const text = useRef<HTMLParagraphElement>(null);
-  const pressedAt = useRef<number>(undefined);
-  const confirm = () =>
-    text.current
-      ?.closest("[role=dialog]")
-      ?.querySelector<HTMLElement>("[type=submit]");
-  useLayoutEffect(() => {
-    const button = confirm();
-    const sheet = button?.closest<HTMLElement>("[role=dialog]");
-    if (!button || !sheet || pressedAt.current === undefined) return;
-    text.current?.nextElementSibling?.scrollIntoView?.({ block: "nearest" });
-    const moved = () =>
-      button.getBoundingClientRect().top - (pressedAt.current ?? 0);
-    // With large text the whole window scrolls; else it stands in the middle.
-    sheet.scrollTop += moved();
-    sheet.style.marginTop = `${(parseFloat(sheet.style.marginTop) || 0) - moved()}px`;
-  }, [busy, error]);
+  const { text, pressed, released } = useStillButton(busy, error);
 
   /** What became of an answer that was not heard, or came too late. */
   async function truth(refused: "app-changed" | "lost") {
@@ -496,7 +468,7 @@ function OtherWorkspace({
     const app = directory?.providers.find((x) => x.provider === "slack");
     if (
       app?.shared_app?.in_use === "provider" &&
-      app.shared_app.workspace === workspace
+      app.shared_app.workspace?.id === id
     )
       return undefined;
     return directory && (now ?? refused === "app-changed")
@@ -513,7 +485,7 @@ function OtherWorkspace({
 
   async function use() {
     keep();
-    pressedAt.current = confirm()?.getBoundingClientRect().top;
+    pressed();
     setBusy(true);
     setError("");
     let refused: SlackOutcome | "lost" | undefined;
@@ -550,11 +522,14 @@ function OtherWorkspace({
       close();
       return;
     } catch (reason) {
-      refused = slackRefusal(reason) === "app-changed" ? "app-changed" : "lost";
+      const why = slackRefusal(reason);
+      // Nor can they answer it later.
+      if (why === "not-administrator") return close(why);
+      refused = why === "app-changed" ? why : "lost";
     }
     if (refused === "app-changed") refused = await truth(refused);
     if (refused === "lost") {
-      pressedAt.current = undefined;
+      released();
       setError(lost);
       setCancelled(false);
     } else if (refused) close(refused);
@@ -562,8 +537,8 @@ function OtherWorkspace({
       // An earlier "Use", here or in another window, was stored after all.
       toast(
         say(
-          `Slack was already changed to ${workspace}. Everyone connects again.`,
-          `Slack 已改为 ${workspace}。每个人需要重新连接。`,
+          `Slack was already changed to ${name}. Everyone connects again.`,
+          `Slack 已改为 ${name}。每个人需要重新连接。`,
         ),
       );
       done();
@@ -573,19 +548,22 @@ function OtherWorkspace({
   return (
     <ActionDialog
       title={say("Use another Slack?", "使用另一个 Slack？")}
-      confirm={say(`Use ${workspace}`, `使用 ${workspace}`)}
+      confirm={say(`Use ${name}`, `使用 ${name}`)}
       pending={common.loading}
       destructive
+      cancelBelow
       busy={busy}
       onConfirm={() => void use()}
       onClose={() => void cancel()}
     >
-      <p ref={text} className="[overflow-wrap:anywhere]">
-        {say(
-          `${workspace} is not the Slack you used before. Everyone connects again.`,
-          `${workspace} 不是之前使用的 Slack。每个人需要重新连接。`,
-        )}
-      </p>
+      <div ref={text} className="[overflow-wrap:anywhere]">
+        <p>
+          {say(
+            `${name} is not the Slack you used before. Everyone connects again.`,
+            `${name} 不是之前使用的 Slack。每个人需要重新连接。`,
+          )}
+        </p>
+      </div>
       {error && <p role="alert">{error}</p>}
     </ActionDialog>
   );
