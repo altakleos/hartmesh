@@ -75,6 +75,10 @@ class Gone:
         return DefinitionSnapshot.capture(owner_id=self.account_id, config={"name": "deleted"}, soul="")
 
 
+# For ``Table.after``: every other table goes first, also one that is added later.
+ALL_OTHERS = ("*",)
+
+
 @dataclass(frozen=True)
 class Table:
     name: str
@@ -150,6 +154,8 @@ _NOBODY = "Holds nothing of a person."
 _THREAD = "Part of one conversation. A conversation with others in it keeps it."
 _SYNTH_PART = "Part of one synth. A synth others use keeps it."
 _OWN = "The person's own."
+# Whoever turns an account off or on takes these first, and then writes what is held.
+_BEFORE_HELD = ("service_connections", "scheduled_tasks", "channel_connections")
 _TELEGRAM = "Belongs to the person's own Telegram connection."
 
 TABLES: tuple[Table, ...] = (
@@ -188,6 +194,7 @@ TABLES: tuple[Table, ...] = (
         found={"account_id": PERSON},
         people="account_id",
         plain="kind act_id started_at asked_at deadline_at tries state can_retry possible_until step detail holder epoch lease_expires_at",
+        after=ALL_OTHERS,
     ),
     Table("installation_facts", STAYS, _NOBODY, plain="name at"),
     Table("user_preferences", GOES, _OWN, found={"user_id": PERSON}, people="user_id key value"),
@@ -199,7 +206,7 @@ TABLES: tuple[Table, ...] = (
         found={"user_id": PERSON},
         people="issuer subject target_id user_id",
         plain="kind held_at",
-        after=("scheduled_tasks", "channel_connections"),
+        after=_BEFORE_HELD,
     ),
     Table(
         "held_connection_grants",
@@ -210,7 +217,7 @@ TABLES: tuple[Table, ...] = (
         plain="instance_id connection_id granted_at",
         after=("synth_connection_grants",),
     ),
-    Table("account_returned_work", GOES, "How much came back when the account was turned on, told to this person.", found={"account_id": PERSON}, people="account_id", plain="act_id items told_at"),
+    Table("account_returned_work", GOES, "How much came back when the account was turned on, told to this person.", found={"account_id": PERSON}, people="account_id", plain="act_id items told_at", after=_BEFORE_HELD),
     Table(
         "password_links",
         GOES,
@@ -218,6 +225,7 @@ TABLES: tuple[Table, ...] = (
         found={"account_id": PERSON},
         people="account_id made_by_id",
         plain="id key_hash kind made_by_kind made_at last_day ends_at used_at ended_at session_version notice_due told_at",
+        after=("identity_holds", "account_returned_work", "personal_access_tokens"),
     ),
     Table("disabled_identities", STAYS, "Keeps the same sign-in from coming back.", people="issuer subject", plain="disabled_at"),
     Table("role_limits", STAYS, "The company's limit on a sign-in; it must hold if the sign-in returns.", people="issuer subject", plain="role limited_at"),
@@ -346,6 +354,7 @@ TABLES: tuple[Table, ...] = (
         people="user_id thread_id origin_thread_id goal_objective stop_condition notification_group_connection_id standing_notes title prompt schedule_spec timezone last_thread_id last_error web_notice unrecorded_scheduled_failure",
         plain="""id context_mode assistant_id schedule_type status overlap_policy last_run_id lease_owner max_runs end_at next_run_at last_run_at lease_expires_at run_count last_occurrence_seq
         unmet_streak_after_seq created_at updated_at""",
+        after=("service_connections",),
     ),
     Table(
         "scheduled_task_runs",
