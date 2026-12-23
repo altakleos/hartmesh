@@ -20,12 +20,19 @@ ID and secret; `connection_clients` holds the company's own apps only. Lock the
 person, then `hold_client`, then the connection.
 `store.app_for_sign_in` decides whose app a new sign-in uses. From the sign-in
 service only `invalid_grant` (`sign_in_service_refuses`) means that signing in
-again helps. Every other fault is `sign-in-unreachable`: no stored state and no
-app is marked, and a wrong ID or secret is an error line for the operator. The
-company's own app keeps its older rules. Tests use `company` from
-`tests/support/provider_app_company.py`, with the sign-in service of
-`tests/support/sign_in_service_stub.py` on loopback; say there what happened,
-not which answer to give.
+again helps. Every other fault is `sign-in-unreachable`: nothing is stored or
+marked. The company's own app keeps its older rules.
+`service_status.ask` keeps the service's word on each app (`open`, `stopped`,
+`ended`) in `provider_apps`: at the start, every five minutes and before a
+sign-in, never inside a transaction. No answer leaves the last word; an app
+missing from an answer is ended. `store.provider_app_state` reads it. Work out
+`app-unavailable` (`app_reason`) when reading and never store it, so that an
+open app needs no repair. Say "needs reconnecting" only where a sign-in with
+the app that `app_for_sign_in` names can be done now.
+Tell operators through `tell_operator`: one line when a fault begins, one when
+it is over. Tests use `company` and `says` from
+`tests/support/provider_app_company.py`, with a sign-in service on loopback;
+say there what happened, not which answer to give.
 
 The public GET callback resolves the session cookie and redirects with a return
 marker. The signed-in person reads the recorded outcome through the private

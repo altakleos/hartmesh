@@ -24,6 +24,7 @@ from support.sign_in_service_stub import UNAVAILABLE, App, refusal
 from app.connections import lifetime, sign_in
 from app.connections.probes import check
 from app.connections.sign_in_service import SignInServiceSettings
+from app.connections.store import ConnectionRefusal
 from deerflow.agent_instances.connection_tools import _GUIDANCE, InstanceConnectionTool
 from deerflow.mcp import service_catalog, service_credentials
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ServiceSignInRow
@@ -152,6 +153,7 @@ async def test_a_wrong_id_or_secret_of_the_installation_is_for_the_operator(comp
     await here.connect("ana")
     here.end_access("ana")
     before = here.row("ana")
+    begun = await here.browse(await here.begin("ben"))
     name = {"ID": "HARTMESH_SIGN_IN_SERVICE_ID", "secret": "HARTMESH_SIGN_IN_SERVICE_SECRET"}[wrong]
     here.service.store.sign_in_settings = SignInServiceSettings.from_environ(SETTINGS | {name: "mistyped-value"})
     refused = await here.call("ana")
@@ -160,18 +162,15 @@ async def test_a_wrong_id_or_secret_of_the_installation_is_for_the_operator(comp
     assert (line.levelno, line.name) == (logging.ERROR, "deerflow.mcp.service_connections")
     assert "HARTMESH_SIGN_IN_SERVICE_ID" in line.getMessage() and "HARTMESH_SIGN_IN_SERVICE_SECRET" in line.getMessage()
 
-    lines = caplog.text
-    caplog.clear()
-    if wrong == "ID":
-        # Nobody is sent on, and nobody comes back.
-        page = await here.browse(await here.begin("ben"))
-        assert page.status == 400 and await here.outcome("ben") is None
-    else:
-        assert await here.connect("ben") == "sign-in-unreachable"
-        assert OPERATOR in caplog.text
-    assert here.row("ben") is None
+    # Who was on the way comes back to a sign-in that cannot be finished, and nobody else is sent away.
+    await here.come_back("ben", begun)
+    assert (await here.outcome("ben"))["outcome"] == ("setup-needed" if wrong == "ID" else "sign-in-unreachable")
+    with pytest.raises(ConnectionRefusal) as sent_away:
+        await here.begin("ben")
+    assert sent_away.value.reason == "sign-in-unreachable" and here.row("ben") is None
+    assert len([record for record in caplog.records if OPERATOR in record.getMessage()]) == 1, "One line, however often it is met."
     for value in (SERVICE_ID, SERVICE_SECRET, "mistyped-value", *here.signer.issued):
-        assert value not in lines + caplog.text
+        assert value not in caplog.text
 
     # Put right, the same connection goes on.
     here.service.store.sign_in_settings = SignInServiceSettings.from_environ(SETTINGS)
@@ -189,12 +188,13 @@ async def test_coming_back_with_a_fault(company, fault, outcome):
         here.signer.declines = True
     elif error == "invalid_scope":
         here.signer.apps[here.key] = App(scopes=("openid",))
-    else:
-        here.signer.apps[here.key].state = word or "stopped"
+    url = await here.begin("ana")
+    # It is stopped just after it was asked for its word.
     if word:
-        with here.sessions.begin() as session:
-            ServiceConnectionRepository(session).record_app_state(here.key, word, datetime.now(UTC))
-    back = await here.browse(await here.begin("ana"))
+        here.says(word)
+    elif error == "temporarily_unavailable":
+        here.signer.apps[here.key].state = "stopped"
+    back = await here.browse(url)
     assert back == {"error": error, "state": back["state"]}
     await here.come_back("ana", back)
     assert (await here.outcome("ana"))["outcome"] == outcome

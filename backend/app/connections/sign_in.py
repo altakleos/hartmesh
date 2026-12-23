@@ -12,12 +12,14 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from sqlalchemy import delete, select
 
+from app.connections import service_status
 from app.connections.authority import hold_person, lock_company_administrator
 from app.connections.store import ConnectionRefusal, unavailable
 from deerflow.mcp.service_catalog import ServiceEntry
+from deerflow.mcp.service_connections import whom_to_ask
 from deerflow.mcp.service_credentials import sign_in_service_refuses
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, destination_allowed, hosts_changed
-from deerflow.mcp.service_http import ServiceTransportError, access_expiry, post_service_json
+from deerflow.mcp.service_http import SIGN_IN_ANSWER_BYTES, ServiceTransportError, access_expiry, post_service_json
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 from deerflow.utils.file_io import await_drained
@@ -120,9 +122,9 @@ def _client(service, entry, registration):
     return Client(registration.client_id, registration.secret)
 
 
-async def post_service(entry: ServiceEntry, url: str, *, form=None, document=None, timeout=15):
+async def post_service(entry: ServiceEntry, url: str, *, form=None, document=None, timeout=15, **options):
     try:
-        return await post_service_json(url, form=form, document=document, timeout=timeout)
+        return await post_service_json(url, form=form, document=document, timeout=timeout, **options)
     except ServiceTransportError:
         raise ConnectionRefusal("unreachable", f"{entry.name} could not be reached. Try again in a few minutes.", status=502) from None
 
@@ -131,6 +133,19 @@ async def post_service(entry: ServiceEntry, url: str, *, form=None, document=Non
 class NeedRegistration:
     entry: ServiceEntry
     previous: str | None
+
+
+@dataclass(frozen=True)
+class NeedWord:
+    """The provider's sign-in service is asked before somebody is sent there, outside the transaction."""
+
+    name: str
+
+
+def _stopped(service, entry, administrator):
+    whom = whom_to_ask(service.store, administrator)
+    own = f", or use your own {service.catalog.client_display(entry.client_key).vendor or entry.name} app: under Services, open Details" if administrator else ""
+    return ConnectionRefusal("sign-in-stopped", f"Signing in to {entry.name} isn't available right now. Ask {whom}{own}.")
 
 
 def _registered_connection_moved(session, entry, row, scope, user):
@@ -146,7 +161,7 @@ def _registered_connection_moved(session, entry, row, scope, user):
     return connection is not None and hosts_changed(connection.issued_hosts, connection_hosts(entry))
 
 
-def _start(service, service_id, scope, user, administrator, return_to, registration):
+def _start(service, service_id, scope, user, administrator, return_to, registration, asked=False):
     if service.reason is not None:
         raise unavailable(service.reason)
     with service.store.transaction(write=True) as session:
@@ -166,6 +181,12 @@ def _start(service, service_id, scope, user, administrator, return_to, registrat
         origin = service.store.app_for_sign_in(entry, row)
         entry = service.catalog.with_origin(entry, origin)
         client = _client(service, entry, service.store.registration(session, entry.client_key, origin, for_use=True))
+        if origin != "own":
+            if not asked:
+                return NeedWord(entry.name)
+            # What is kept may be newer than the answer that was waited for.
+            if service.store.provider_app_state(session, entry) != "open":
+                raise _stopped(service, entry, administrator)
         state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
         hashed = _hash(state)
         session.execute(delete(ServiceSignInRow).where(ServiceSignInRow.user_id == user, ServiceSignInRow.expires_at < now - timedelta(days=1)))
@@ -197,6 +218,11 @@ def _start(service, service_id, scope, user, administrator, return_to, registrat
 async def start(service, service_id, *, scope, user, administrator, return_to, product):
     args = service, service_id, scope, user, administrator, return_to
     result = await _write(_start, *args, None)
+    if isinstance(result, NeedWord):
+        if not await service_status.ask(service):
+            more = f" If it goes on, tell {whom_to_ask(service.store, True)}." if administrator else ""
+            raise ConnectionRefusal("sign-in-unreachable", f"Signing in to {result.name} does not work right now, so nothing was changed. Try again in a few minutes.{more}", status=502)
+        result = await _write(_start, *args, None, True)
     if not isinstance(result, NeedRegistration):
         return result
     entry = result.entry
@@ -355,13 +381,13 @@ async def callback(service, *, user, administrator, parameters):
 
     async def exchange():
         try:
-            status, body = await post_service(entry, entry.token_endpoint, form=form)
+            status, body = await post_service(entry, entry.token_endpoint, form=form, **({"limit": SIGN_IN_ANSWER_BYTES} if provided else {}))
         except ConnectionRefusal as exc:
             await _write(_finish, service, hashed, user, administrator, result, "sign-in-unreachable" if provided else exc.reason, None, False, None)
         else:
             valid = 200 <= status < 300 and isinstance(body.get("access_token"), str) and bool(body["access_token"]) and isinstance(body.get("token_type"), str) and body["token_type"].lower() == "bearer"
             outcome, detail = "exchange-failed", None if valid else _error_message(body, redact=[*private, *[v for k in ("access_token", "refresh_token", "id_token") if isinstance(v := body.get(k), str)]])
-            if provided and not valid and not sign_in_service_refuses(status, body):
+            if provided and not sign_in_service_refuses(status, body) and not valid:
                 outcome, detail = "sign-in-unreachable", None
             await _write(_finish, service, hashed, user, administrator, result, outcome, detail, not valid and body.get("error") == "invalid_client", body if valid else None)
 

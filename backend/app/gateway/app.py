@@ -984,7 +984,7 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.warning("Upload staging file cleanup skipped", exc_info=True)
 
     # Initialize LangGraph runtime components (StreamBridge, RunManager, checkpointer, store)
-    from app.connections.lifetime import connection_service_lifetime
+    from app.connections.lifetime import connection_service_lifetime, watch_sign_in_service
     from app.gateway.chat_storage import chat_storage_lifecycle
     from app.gateway.gateway_observation import gateway_observation_lifetime
     from app.gateway.mcp_oauth_tokens import mcp_oauth_token_persistence
@@ -1006,6 +1006,7 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.info("LangGraph runtime initialised")
         # The runtime bootstrap has applied pending migrations before the sweep.
         await asyncio.to_thread(connection_service.startup)
+        watch_sign_in_service(connection_service)
         if getattr(app.state, "provider_keys_applied", False):
             # Keys set in the product were applied and the config reloaded
             # inside the runtime's start; what starts from here builds on it.

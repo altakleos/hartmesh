@@ -22,7 +22,7 @@ from app.connections.sign_in import callback
 from deerflow.mcp import service_catalog, service_connections, service_credentials
 from deerflow.mcp.service_connections import ConnectionNeedsReconnect, ServiceConnectionUnavailable
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts
-from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.user.access import DisabledIdentityRow, RoleLimitRow
 from deerflow.persistence.user.model import UserRow
 
@@ -41,7 +41,7 @@ def company(tmp_path, monkeypatch):
     engines, sent = [], []
     previous = service_connections.get_connection_store()
 
-    async def post(url, *, form=None, document=None, timeout=15):
+    async def post(url, *, form=None, document=None, timeout=15, limit=None):
         sent.append((url, form or document))
         return sent.reply
 
@@ -57,7 +57,7 @@ def company(tmp_path, monkeypatch):
         engine = sa.create_engine(f"sqlite:///{tmp_path / 'app.db'}")
         sa.event.listen(engine, "connect", lambda connection, _: connection.execute("PRAGMA synchronous=OFF").close())
         engines.append(engine)
-        for row in (ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow, UserRow, DisabledIdentityRow, RoleLimitRow):
+        for row in (ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow, UserRow, DisabledIdentityRow, RoleLimitRow):
             row.__table__.create(engine)
         sessions = sessionmaker(engine, expire_on_commit=False)
         service = build(pack, sessions, settings=settings, verification=verification)
@@ -198,8 +198,11 @@ def test_a_renewal_without_the_settings_sends_nothing_and_keeps_the_connection(c
 
     with pytest.raises(ServiceConnectionUnavailable) as refused:
         asyncio.run(service_credentials.authorized_operation(_definition(), operation))
-    assert refused.value.reason == "sign-in-unreachable"
-    assert here.sent == [] and _view(here)["state"] == "connected"
+    # The company has its own app here, so a new sign-in would help.
+    assert refused.value.reason == "needs-reconnect"
+    assert here.sent == [] and _view(here)["state"] == "needs-reconnect"
+    with here.sessions() as session:
+        assert session.get(ServiceConnectionRow, CONNECTION).state == "connected"
 
 
 def test_a_refused_installation_leaves_the_companys_own_app_unmarked(company):
@@ -238,9 +241,11 @@ def test_a_connection_of_an_app_that_is_not_there_is_kept_and_not_used(company, 
     here = company(**({"shared": None} if closed == "app" else {}))
     if closed == "gate":
         monkeypatch.setattr(service_catalog, "PROVIDER_APPS_READY", False)
-    assert _view(here)["state"] == "no-longer-offered"
+    # The company has its own app here, so a new sign-in would help.
+    reason = {"gate": "no-longer-offered", "app": "needs-reconnect"}[closed]
+    assert _view(here)["state"] == reason
     definition = _definition()
-    assert (definition.enabled, definition.service_connection["unusable"]) == (False, "no-longer-offered")
+    assert (definition.enabled, definition.service_connection["unusable"]) == (False, reason)
     assert not [row for row in here.service.pack()["moved"] if row["service_id"] == SERVICE]
 
     async def operation(headers):
@@ -248,7 +253,7 @@ def test_a_connection_of_an_app_that_is_not_there_is_kept_and_not_used(company, 
 
     with pytest.raises(ServiceConnectionUnavailable) as refused:
         asyncio.run(service_credentials.authorized_operation(definition, operation))
-    assert refused.value.reason == "no-longer-offered"
+    assert refused.value.reason == reason
     assert here.sent == []
     # The service itself, its switch and the connections of the own app stay as they are.
     assert here.service.service_view(SERVICE, "dora", True)["name"] == "Moss CRM"

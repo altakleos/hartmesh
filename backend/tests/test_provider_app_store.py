@@ -4,7 +4,7 @@ The order is always the person, then the client, then the connection.
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from threading import Event
 
 import pytest
@@ -85,6 +85,14 @@ def test_the_word_of_an_older_question_never_replaces_a_newer_one(apps):
     row = _app(apps)
     assert (row["state"], row["state_at"]) == ("open", LATER + timedelta(seconds=1))
     assert (row["in_use"], row["private_allowed"]) == (None, False)
+
+
+def test_a_word_from_before_the_clock_was_put_back_gives_way_to_the_next(apps):
+    now = datetime.now(UTC)
+    assert _write(apps, "record_app_state", "fennel", "ended", now + timedelta(days=400))
+    assert _write(apps, "record_app_state", "fennel", "open", now)
+    assert (_app(apps)["state"], _app(apps)["state_at"]) == ("open", now)
+    assert not _write(apps, "record_app_state", "fennel", "ended", now - timedelta(seconds=1))
 
 
 def test_two_answers_at_once_leave_the_newer(apps):

@@ -8,6 +8,7 @@ service whose tools are called. People: dora administers, ana and ben do not.
 import asyncio
 import os
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from functools import partial
 from http.client import HTTPConnection
 from types import SimpleNamespace
@@ -21,10 +22,11 @@ from sqlalchemy.orm import sessionmaker
 
 from app.connections import accounts, sign_in
 from app.connections.cipher import connections_cipher
-from deerflow.mcp import personal_network, service_catalog, service_connections
+from deerflow.mcp import personal_network, service_catalog, service_connections, service_credentials
 from deerflow.mcp.service_host_binding import client_hosts
 from deerflow.persistence.postgres_schema import dsn_with_search_path
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
+from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 from deerflow.persistence.user.access import DisabledIdentityRow, RoleLimitRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import reset_current_user, set_current_user
@@ -101,6 +103,18 @@ class Company:
     def view(self, person):
         return self.service.service_view(self.slug, person, person == ADMINISTRATOR)
 
+    def says(self, word, app=None):
+        """The provider stops, ends or opens its app, and the installation has asked since."""
+        self.signer.apps[app or self.key].state = word
+        with self.sessions.begin() as session:
+            ServiceConnectionRepository(session).record_app_state(app or self.key, word, datetime.now(UTC))
+
+    def word(self, app=None):
+        """The word that is kept, or None where the service never answered."""
+        with self.sessions() as session:
+            row = session.get(ProviderAppRow, app or self.key)
+            return row and row.state
+
     def change(self, person=None, **values):
         with self.sessions.begin() as session:
             session.execute(sa.update(ServiceConnectionRow).where(ServiceConnectionRow.service_id == self.slug, ServiceConnectionRow.owner_user_id == person).values(**values))
@@ -176,6 +190,8 @@ def open_database(url):
 def company(database, tmp_path, monkeypatch):
     """``company(slug)`` gives an installation where nobody set anything up; ``own`` adds the company's own app."""
     monkeypatch.setattr(service_catalog, "PROVIDER_APPS_READY", True)
+    monkeypatch.setattr(service_credentials, "_told", set())
+    monkeypatch.setattr(service_credentials, "_refused_at", set())
     previous = service_connections.get_connection_store()
     sessions = sessionmaker(database, expire_on_commit=False)
     stubs, routes, transport = [], [], personal_network.httpx.AsyncHTTPTransport

@@ -15,7 +15,7 @@ from app.gateway.provider_keys.cipher import ProviderKeyCipher, UnreadableProvid
 from deerflow.agent_instances.contract import Refusal
 from deerflow.mcp.service_catalog import ServiceCatalog
 from deerflow.mcp.service_host_binding import address_hosts, client_hosts, connection_hosts
-from deerflow.persistence.service_connections.model import ConnectionClientRow, ServiceConnectionRow, ServiceSignInRow
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 
 
@@ -51,6 +51,7 @@ class ConnectionStore:
         self.cipher = cipher
         self.catalog = catalog
         self.sign_in_settings = SignInServiceSettings()
+        self.provider_name: str | None = None
 
     def registration(self, session, client_key: str, origin: str, *, for_use: bool = False) -> Registration | None:
         """The company's ``own`` app from its row, or the ``provider``'s from this installation's settings.
@@ -72,11 +73,23 @@ class ConnectionStore:
             secret = opened.key if opened else None
         return Registration(row.client_id, secret, tuple(row.issued_hosts) if row.issued_hosts is not None else None, row.redirect_uri, row.source, row.refused_at is not None)
 
+    def _provider_app(self, entry) -> bool:
+        """Whether the pack and the settings give this installation the provider's app for this service."""
+        return self.catalog.with_origin(entry, "provider") is not None and self.registration(None, entry.client_key, "provider") is not None
+
+    def provider_apps(self) -> list[str]:
+        """The client keys whose provider's app this installation can use; none while they are closed."""
+        return sorted({entry.client_key for entry in self.catalog.entries() if self._provider_app(entry)})
+
+    def provider_app_state(self, session, entry) -> str | None:
+        """The sign-in service's last word on the provider's app, ``open`` until it says one. None where the app is not there."""
+        if not self._provider_app(entry):
+            return None
+        return session.scalar(select(ProviderAppRow.state).where(ProviderAppRow.app == entry.client_key)) or "open"
+
     def app_for_sign_in(self, entry, own: ConnectionClientRow | None) -> str:
         """Whose app a new sign-in uses: the company's ``own`` if it has one, working or not, else the ``provider``'s if it is offered."""
-        if own is None and self.catalog.with_origin(entry, "provider") is not None and self.registration(None, entry.client_key, "provider") is not None:
-            return "provider"
-        return "own"
+        return "provider" if own is None and self._provider_app(entry) else "own"
 
     @contextmanager
     def transaction(self, *, write: bool = False):

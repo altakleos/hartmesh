@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -13,9 +14,9 @@ from uuid import uuid4
 from sqlalchemy import select, update
 
 from deerflow.mcp.headers import illegal_header_value_reason
-from deerflow.mcp.service_connections import ConnectionNeedsReconnect, ServiceConnectionUnavailable, account_active, credentials_unreadable, http_status_of, key_headers
+from deerflow.mcp.service_connections import ConnectionNeedsReconnect, ServiceConnectionUnavailable, account_active, app_unusable, credentials_unreadable, http_status_of, key_headers, whom_to_ask
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, destination_allowed, hosts_changed
-from deerflow.mcp.service_http import ServiceTransportError, access_expiry, post_service_json
+from deerflow.mcp.service_http import SIGN_IN_ANSWER_BYTES, ServiceTransportError, access_expiry, post_service_json
 from deerflow.mcp.service_questions import catalogue_account
 from deerflow.persistence.channel_leases.sql import db_now
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
@@ -60,17 +61,21 @@ class Access:
         return {"Authorization": "Bearer " + self.access}
 
 
-def _needs(store, db, definition, row, entry, reason=None):
-    user = db.get(UserRow, row.owner_user_id) if row.owner_user_id else None
-    administrator = holds_admin_role(db, user)
+def _needs(store, db, definition, row, entry, reason=None, user_id=None):
+    """``user_id``: who asks, for a connection of the company."""
+    person = row.owner_user_id or user_id
+    administrator = holds_admin_role(db, db.get(UserRow, person) if person else None)
     client = None
-    if entry.client == "provided" and user:
+    ask = None
+    if entry.client == "provided":
         # Signing in again uses the app in use now, whichever this connection was made with.
         origin = store.app_for_sign_in(store.catalog.entry(row.service_id, "own"), db.get(ConnectionClientRow, entry.client_key))
         entry = store.catalog.entry(row.service_id, origin)
         client = store.registration(db, entry.client_key, origin)
+        if origin != "own" and store.provider_app_state(db, entry) != "open":
+            ask = whom_to_ask(store, administrator)
     needs_setup = entry.client == "provided" and (not client or client.refused or client.secret is None or hosts_changed(client.hosts, client_hosts(entry)) or getattr(store, "return_address", client.redirect_uri) != client.redirect_uri)
-    return ConnectionNeedsReconnect(definition, reason or row.state_reason, administrator=administrator, setup_needed=needs_setup)
+    return ConnectionNeedsReconnect(definition, reason or row.state_reason, administrator=administrator, setup_needed=needs_setup, ask=ask)
 
 
 def _read(definition, tool, user_id, *, check=False):
@@ -87,14 +92,20 @@ def _read(definition, tool, user_id, *, check=False):
             shared_synth = check_synth_grant(db, row, definition._synth_id, user_id if tool is not None else row.owner_user_id) == "shared"
         elif row.owner_user_id and tool is not None and user_id != row.owner_user_id:
             raise ServiceConnectionUnavailable("not-owner")
-        entry = store.catalog.entry(row.service_id, row.client_origin)
-        if entry is None or entry.mcp_url != definition.url or getattr(entry.kinds, row.scope) != row.method:
+        service = store.catalog.entry(row.service_id, "own")
+        if service is None or service.mcp_url != definition.url or getattr(service.kinds, row.scope) != row.method:
             raise ServiceConnectionUnavailable("no-longer-offered")
         switch = db.get(ConnectionServiceRow, row.service_id)
         if not store.cipher or not switch or not switch.enabled:
             raise ServiceConnectionUnavailable("switched-off")
         if not account_active(db, row.owner_user_id):
             raise ServiceConnectionUnavailable("account-off")
+        if reason := app_unusable(store, db, row, service):
+            if reason == "needs-reconnect":
+                raise _needs(store, db, definition, row, service, "client-replaced", user_id)
+            person = db.get(UserRow, user_id or row.owner_user_id) if user_id or row.owner_user_id else None
+            raise ServiceConnectionUnavailable(reason, service=service.name, ask=whom_to_ask(store, holds_admin_role(db, person)))
+        entry = store.catalog.with_origin(service, row.client_origin)
         if tool is not None:
             allowed = getattr(entry.tools, row.scope)
             if row.scope == "personal" and shared_synth and entry.tools.shared_synth is not None:
@@ -103,11 +114,11 @@ def _read(definition, tool, user_id, *, check=False):
                 raise ServiceConnectionUnavailable("tool-not-offered")
         secrets = store.open_connection_secrets(row, session=db)
         if credentials_unreadable(store, db, row, entry, row_open=secrets is not None):
-            raise _needs(store, db, definition, row, entry, "secret-unreadable")
+            raise _needs(store, db, definition, row, entry, "secret-unreadable", user_id)
         if hosts_changed(row.issued_hosts, connection_hosts(entry)) or not destination_allowed(row.issued_hosts, definition.url):
-            raise _needs(store, db, definition, row, entry, "service-moved")
+            raise _needs(store, db, definition, row, entry, "service-moved", user_id)
         if row.state != "connected" and not check:
-            raise _needs(store, db, definition, row, entry)
+            raise _needs(store, db, definition, row, entry, user_id=user_id)
         db.refresh(row)
         live_lease = bool(row.refresh_lease_owner and row.refresh_lease_until and row.refresh_lease_until >= db.scalar(select(db_now(db.get_bind().dialect.name))))
         return Access(row.id, row.version, row.method, secrets[0], secrets[1], row.access_expires_at, entry, row.client_id, row.state, row.scope, live_lease, tuple(row.issued_hosts), row.connected_at, row.client_origin)
@@ -138,16 +149,47 @@ def _reject(store, access, reason, lease=None, *, refused_client=False):
     return bool(changed)
 
 
+_told: set[str] = set()
+_refused_at: set[str] = set()
+_told_lock = threading.Lock()
+
+
+def tell_operator(fault, present, begins, over, *, level=logging.ERROR):
+    """One line when a fault begins and one when it is over, however often this process meets it."""
+    with _told_lock:
+        if present == (fault in _told):
+            return
+        (_told.add if present else _told.discard)(fault)
+    logger.log(level if present else logging.INFO, begins if present else over)
+
+
+def installation_refused(address, status, body, *, accepted=False):
+    """Whether the sign-in service does not know this installation. ``accepted``: it has just shown that it does.
+
+    One ``address`` of the service may refuse what another accepts. It is over when none refuses.
+    """
+    refused = body.get("error") == "invalid_client" or (status == 401 and body.get("error") != "invalid_grant")
+    if refused or accepted:
+        with _told_lock:
+            (_refused_at.add if refused else _refused_at.discard)(address)
+        tell_operator(
+            "installation",
+            bool(_refused_at),
+            "connections: the sign-in service does not accept this installation's ID and secret; check HARTMESH_SIGN_IN_SERVICE_ID and HARTMESH_SIGN_IN_SERVICE_SECRET",
+            "connections: the sign-in service accepts this installation's ID and secret again",
+        )
+    return refused
+
+
 def sign_in_service_refuses(status, body):
     """Whether the provider's sign-in service refuses this person's access or code, so that signing in again helps.
 
     Every other fault passes by itself or is the operator's, who reads here
     that a setting is wrong. Nobody's connection changes for it.
     """
-    error = body.get("error")
-    if error == "invalid_client" or (status == 401 and error != "invalid_grant"):
-        logger.error("connections: the sign-in service does not accept this installation's ID and secret; check HARTMESH_SIGN_IN_SERVICE_ID and HARTMESH_SIGN_IN_SERVICE_SECRET")
-    return status in (400, 401) and error == "invalid_grant"
+    refuses = status in (400, 401) and body.get("error") == "invalid_grant"
+    installation_refused("token", status, body, accepted=refuses or 200 <= status < 300)
+    return refuses
 
 
 def _not_renewed(access):
@@ -211,7 +253,8 @@ async def _under_lease(store, access, owner):
         form = await asyncio.to_thread(_refresh_form, store, access)
         if form is None:
             return await asyncio.to_thread(_reject, store, access, "client-replaced", owner)
-        request = asyncio.create_task(post_service_json(access.entry.token_endpoint, form=form, timeout=REFRESH_SECONDS))
+        limit = {} if access.client_origin == "own" else {"limit": SIGN_IN_ANSWER_BYTES}
+        request = asyncio.create_task(post_service_json(access.entry.token_endpoint, form=form, timeout=REFRESH_SECONDS, **limit))
         finished, _ = await asyncio.wait((request, keeper), return_when=asyncio.FIRST_COMPLETED)
         if keeper in finished:
             keeper.result()
@@ -220,9 +263,10 @@ async def _under_lease(store, access, owner):
             status, body = request.result()
         except ServiceTransportError:
             raise _not_renewed(access) from None
+        refuses = access.client_origin != "own" and sign_in_service_refuses(status, body)
         if not 200 <= status < 300:
             if access.client_origin != "own":
-                if not sign_in_service_refuses(status, body):
+                if not refuses:
                     raise _not_renewed(access)
                 return await asyncio.to_thread(_reject, store, access, "renewal-refused", owner)
             error = body.get("error")

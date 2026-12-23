@@ -103,6 +103,7 @@ _BLOCKED_TAG_NAMES: frozenset[str] = frozenset(
         "mcp_routing_hints",
         "available-deferred-tools",
         "connections_needing_reconnect",
+        "connections_not_available",
         "goal_continuation",
         "active_goal",
         "background_task_event",

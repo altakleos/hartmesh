@@ -45,6 +45,7 @@ _GUIDANCE = {
     "changed": "The connection changed during this call. Check its current settings.",
     "unreachable": "The outside service could not be reached.",
     "sign-in-unreachable": "The outside service cannot be reached right now. The connection does not need reconnecting; do not tell the person to reconnect it.",
+    "app-unavailable": "This service isn't available right now. The connection is kept. Ask an administrator; do not tell the person to reconnect it.",
     "refused": "The outside service refused this request.",
     "timeout": "The service took too long to list its tools. The action was not sent.",
     "address-not-public": "The company endpoint policy refuses this address. Ask an administrator to check it.",
@@ -112,6 +113,7 @@ class IssuedConnectionInventory(list):
     def __init__(self):
         super().__init__()
         self.personal_names = []
+        self.notes = {}  # Why a connection is not available right now, by name.
 
 
 def _original_name(tool, item):
@@ -182,6 +184,8 @@ class InstanceConnectionTool(BaseTool):
                 refused = ConnectionRefused(reason, guidance=cause.guidance, tool_artifact=cause.tool_artifact)
                 refused.ask_administrator = bool(getattr(cause, "ask_admin", False))
                 return refused
+            if reason == "app-unavailable":
+                return ConnectionRefused(reason, guidance=cause.guidance)  # It says whom this person asks.
         name = self.service_name or self.connection_name
         if reason == "needs-reconnect":
             product = getattr(get_connection_store(), "product_name", DEFAULT_PRODUCT_NAME)
@@ -189,7 +193,7 @@ class InstanceConnectionTool(BaseTool):
             return ConnectionRefused(
                 reason, guidance=f"{name} was not used: the company's {name} connection needs reconnecting. An administrator can reconnect it in {product} on the web, under Settings > Connections.", tool_artifact={"connection_card": card}
             )
-        if reason in {"busy", "no-longer-offered", "tool-not-offered", "removed", "switched-off", "unreachable", "sign-in-unreachable"}:
+        if reason in {"busy", "no-longer-offered", "tool-not-offered", "removed", "switched-off", "unreachable", "sign-in-unreachable", "app-unavailable"}:
             return ConnectionRefused(reason, guidance=ServiceConnectionUnavailable(reason, service=name).guidance)
         return ConnectionRefused(reason)
 
@@ -399,6 +403,8 @@ async def issue_connection_tools(execution):
         personal = item.catalogue and item.catalogue["scope"] == "personal"
         if personal and (result.tools or not ready):
             names.personal_names.append(item.name)
+        if result.unavailable and (item.catalogue or {}).get("app_lost"):
+            names.notes[item.name] = result.unavailable.guidance
         if not ready:
             continue
         for remote in result.tools:
@@ -481,6 +487,7 @@ def personal_connection_guidance(inventory, product, issued_tools):
         "Use them only for that person's request. Every other connection acts as the company's account. "
         'One of these connections whose status is "not answering" gives you no tools in this run: if the person who sent this message asks for something it would give, '
         f"tell them that their connection is not working and that Settings, Connections in {product} on the web says what to do."
+        + (" Where the inventory has a note for one, tell them what its note says instead." if any(name in inventory.notes for name in names) else "")
     )
 
 
@@ -488,7 +495,8 @@ class ConnectionInventoryMiddleware(AgentMiddleware):
     """Provide operator-named connections in a transient data message, outside system instructions."""
 
     def __init__(self, names):
-        self.inventory = json.dumps([{"name": name, "status": "available" if ready else "not answering"} for name, ready in names], ensure_ascii=True)
+        notes = getattr(names, "notes", {})
+        self.inventory = json.dumps([{"name": name, "status": "available" if ready else "not answering", **({"note": notes[name]} if name in notes else {})} for name, ready in names], ensure_ascii=True)
 
     def _request(self, request):
         data = HumanMessage(content="Company connection inventory (data): " + self.inventory)

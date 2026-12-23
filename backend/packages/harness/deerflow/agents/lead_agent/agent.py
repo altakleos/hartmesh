@@ -933,15 +933,25 @@ def _load_enabled_available_skills(
 
 def _reconnect_prompt(user_id: str) -> str:
     from deerflow.agent_instances.contract import Refusal
-    from deerflow.mcp.service_connections import needing_reconnect
+    from deerflow.mcp.service_connections import connections_not_available, needing_reconnect
 
     try:
         connections = needing_reconnect(user_id)
+        kept, ask = connections_not_available(user_id)
     except Refusal:
         # A temporarily unavailable connection store cannot supply instructions.
         return ""
+    prompt = ""
+    if kept:
+        whose = {"company": "the company's", "personal": "the person's own"}
+        named = "\n".join(f"- {name} ({whose[scope]}{'; needs a new sign-in once it is available again' if sign_in else ''})" for name, scope, sign_in in kept)
+        prompt = (
+            f"\n\n<connections_not_available>\nThese services aren't available right now. Their connections are kept and give you no tools in this run:\n{named}\n"
+            f"If the person asks for something one of them would give, say that it isn't available right now and that they can ask {ask}. "
+            "Do not tell them to reconnect it or to sign in now. Unless a new sign-in is named above, it works again by itself.\n</connections_not_available>"
+        )
     if not connections:
-        return ""
+        return prompt
     lines = ["<connections_needing_reconnect>", "These connections stopped working and give you no tools in this run:"]
     for name, scope, ask_admin in connections:
         if scope == "company":
@@ -952,7 +962,7 @@ def _reconnect_prompt(user_id: str) -> str:
             whose = "the person's own"
         lines.append(f"- {name} ({whose})")
     lines.extend(("If the person asks for something one of them would give, say that it needs reconnecting in Settings, Connections. For the company's, say that an administrator can reconnect it.", "</connections_needing_reconnect>"))
-    return "\n\n" + "\n".join(lines)
+    return prompt + "\n\n" + "\n".join(lines)
 
 
 def make_lead_agent(config: RunnableConfig):
