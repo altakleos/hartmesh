@@ -1,4 +1,9 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+  expect as shared,
+  test,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 
 import type {
   Connections,
@@ -24,6 +29,10 @@ import { expectUncoveredFocus } from "./utils/uncovered-focus";
 import { expectWholeTitle } from "./utils/whole-title";
 
 test.use({ timezoneId: "UTC" });
+// The longest walks take 25 seconds in WebKit on two processors.
+test.describe.configure({ timeout: 60_000 });
+// The page loaded again after a sign-in can take longer than 5 seconds there.
+const expect = shared.configure({ timeout: 15_000 });
 
 const SERVICE = "https://accounts.example.com/authorize";
 const LONG = "Invoices of the workshop, the warehouse and the office together";
@@ -311,62 +320,68 @@ for (const [outcome, notice, link, leave] of [
     "Close",
   ],
 ] as const)
-  test(`@workspace-smoke the list shows a company sign-in that ended ${outcome}, and ${leave} works after it`, async ({
-    page,
-    isMobile,
-  }) => {
-    // The service stands last in a list that has to be scrolled.
-    const mail = adminService("sample-mail", 0, { name: "Sample Zone" });
-    const state = await connections(page, [...others(), mail]);
-    await page.setViewportSize({
-      width: page.viewportSize()!.width,
-      height: 480,
-    });
-    const list = await open(page);
-    await signIn(page, state, () => {
-      if (outcome === "connected") mail.company = connection();
-      return mailOutcome(outcome);
-    });
-    const connect = act(list, "Connect for the company: Sample Zone");
-    await connect.scrollIntoViewIfNeeded();
-    await pressControl(page, connect);
-    const question = page.getByRole("dialog", {
-      name: "Connect Sample Zone for the company?",
-    });
-    await act(question, "Continue to Sample Zone").press("Enter");
-    await expect(page).toHaveURL(SERVICE);
-    await page.getByRole("link", { name: "Finish" }).click();
+  for (const before of ["nothing", "a reload"])
+    test(`@workspace-smoke the list shows a company sign-in that ended ${outcome}, and ${leave} works after it, after ${before}`, async ({
+      page,
+      isMobile,
+    }) => {
+      // The service stands last in a list that has to be scrolled.
+      const mail = adminService("sample-mail", 0, { name: "Sample Zone" });
+      const state = await connections(page, [...others(), mail]);
+      await page.setViewportSize({
+        width: page.viewportSize()!.width,
+        height: 480,
+      });
+      const list = await open(page);
+      if (before === "a reload") {
+        await page.reload();
+        await expect(list.getByRole("listitem").first()).toBeVisible();
+        await settled(list);
+      }
+      await signIn(page, state, () => {
+        if (outcome === "connected") mail.company = connection();
+        return mailOutcome(outcome);
+      });
+      const connect = act(list, "Connect for the company: Sample Zone");
+      await connect.scrollIntoViewIfNeeded();
+      await pressControl(page, connect);
+      const question = page.getByRole("dialog", {
+        name: "Connect Sample Zone for the company?",
+      });
+      await act(question, "Continue to Sample Zone").press("Enter");
+      await expect(page).toHaveURL(SERVICE);
+      await page.getByRole("link", { name: "Finish" }).click();
 
-    await expect(
-      list.getByRole("status").filter({ hasText: notice }),
-    ).toBeInViewport({ ratio: 1 });
-    await expect(act(list, link)).toBeFocused();
-    await expect(page).toHaveURL(
-      /settings=connections&connections_page=company$/,
-    );
-    const asked = state.calls.length;
+      await expect(
+        list.getByRole("status").filter({ hasText: notice }),
+      ).toBeInViewport({ ratio: 1 });
+      await expect(act(list, link)).toBeFocused();
+      await expect(page).toHaveURL(
+        /settings=connections&connections_page=company$/,
+      );
+      const asked = state.calls.length;
 
-    if (leave === "Back") await page.goBack();
-    else await back(page).press("Enter");
-    await expect(list).toHaveCount(0);
-    await expect(
-      page.getByRole("heading", { name: "For the company" }),
-    ).toBeVisible();
-    await expect(page.getByText(notice)).toHaveCount(0);
-    const settings = page.getByRole("dialog");
-    await page.goBack();
-    if (isMobile) {
-      // A phone has the list of the sections in between.
+      if (leave === "Back") await page.goBack();
+      else await back(page).press("Enter");
+      await expect(list).toHaveCount(0);
       await expect(
         page.getByRole("heading", { name: "For the company" }),
-      ).toHaveCount(0);
-      await expect(settings).toBeVisible();
+      ).toBeVisible();
+      await expect(page.getByText(notice)).toHaveCount(0);
+      const settings = page.getByRole("dialog");
       await page.goBack();
-    }
-    await expect(settings).toHaveCount(0);
-    expect(new URL(page.url()).pathname).toBe("/workspace/chats/new");
-    expect(state.calls).toHaveLength(asked);
-  });
+      if (isMobile) {
+        // A phone has the list of the sections in between.
+        await expect(
+          page.getByRole("heading", { name: "For the company" }),
+        ).toHaveCount(0);
+        await expect(settings).toBeVisible();
+        await page.goBack();
+      }
+      await expect(settings).toHaveCount(0);
+      expect(new URL(page.url()).pathname).toBe("/workspace/chats/new");
+      expect(state.calls).toHaveLength(asked);
+    });
 
 test("@workspace-smoke a late outcome leaves an open set-up alone and stands on the page", async ({
   page,
@@ -513,6 +528,7 @@ test("@workspace-smoke Reconnect in Details asks above it, and Back closes one w
   await page.goBack();
   await expect(details).toHaveCount(0);
   await expect(list).toBeVisible();
+  await expect(act(list, "Details: Sample Mail")).toBeFocused();
   await page.goBack();
   await expect(list).toHaveCount(0);
   await expect(

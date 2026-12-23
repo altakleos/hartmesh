@@ -54,7 +54,14 @@ import {
   withdrawn,
 } from "../../../../fixtures/connection-rows";
 
-import { leaveList, mount, openList, pageTitle, readRow } from "./support";
+import {
+  leaveList,
+  listPage,
+  mount,
+  openList,
+  pageTitle,
+  readRow,
+} from "./support";
 
 const OFFICE = "office@example.test";
 
@@ -768,44 +775,66 @@ for (const zh of [false, true]) {
       );
     });
 
+    const refusedKey = byKey({
+      state: "needs-reconnect",
+      state_reason: "key-refused",
+    });
     it.each([
-      ["was saved", null, enterKey()[1]!],
+      ["was saved", null, enterKey()[1]!, false],
+      ["was saved", null, enterKey()[1]!, true],
       [
         "took the place of a refused one",
-        byKey({ state: "needs-reconnect", state_reason: "key-refused" }),
+        refusedKey,
         reconnect("Sample Pay")[1]!,
+        false,
       ],
-    ])("tells in the open list that a key %s", async (_, company, link) => {
-      const row = withCompany("sample-pay", company);
-      const panel = await list([row]);
-      press(panel, link);
-      const form = await screen.findByRole("dialog", {
-        name: say(
-          "Connect Sample Pay for the company with a key",
-          "使用密钥为公司连接 Sample Pay",
-        ),
-      });
-      fireEvent.change(form.querySelector("input")!, {
-        target: { value: "test-only" },
-      });
-      mock.saveKey.mockImplementation(async () => {
-        mock.load.mockResolvedValue(
-          answer([withCompany("sample-pay", byKey())]),
+      [
+        "took the place of a refused one",
+        refusedKey,
+        reconnect("Sample Pay")[1]!,
+        true,
+      ],
+    ])(
+      "tells in the open list that a key %s (case %#)",
+      async (_, company, link, reload) => {
+        const row = withCompany("sample-pay", company);
+        let panel = await list([row]);
+        if (reload) {
+          // Loaded anew, the address alone shows the list again.
+          cleanup();
+          await mount(<ConnectionsSettingsPage title={pageTitle} />, zh);
+          panel = await waitFor(listPage);
+          await within(panel).findByRole("button", { name: link });
+        }
+        press(panel, link);
+        const form = await screen.findByRole("dialog", {
+          name: say(
+            "Connect Sample Pay for the company with a key",
+            "使用密钥为公司连接 Sample Pay",
+          ),
+        });
+        fireEvent.change(form.querySelector("input")!, {
+          target: { value: "test-only" },
+        });
+        mock.saveKey.mockImplementation(async () => {
+          mock.load.mockResolvedValue(
+            answer([withCompany("sample-pay", byKey())]),
+          );
+        });
+        press(form, say("Save and check", "保存并检查"));
+        const saved = await within(panel).findByText(
+          say("Sample Pay is connected.", "Sample Pay 已连接。"),
         );
-      });
-      press(form, say("Save and check", "保存并检查"));
-      const saved = await within(panel).findByText(
-        say("Sample Pay is connected.", "Sample Pay 已连接。"),
-      );
-      expect(saved.closest('[role="status"]')).not.toBeNull();
-      await waitFor(() =>
-        expect(document.activeElement).toBe(
-          within(panel).getByRole("button", {
-            name: details("Sample Pay")[1]!,
-          }),
-        ),
-      );
-    });
+        expect(saved.closest('[role="status"]')).not.toBeNull();
+        await waitFor(() =>
+          expect(document.activeElement).toBe(
+            within(panel).getByRole("button", {
+              name: details("Sample Pay")[1]!,
+            }),
+          ),
+        );
+      },
+    );
   });
 }
 

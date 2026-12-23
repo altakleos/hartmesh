@@ -394,6 +394,20 @@ export function SettingsDialog({
       if (contentRef.current) contentRef.current.scrollTop = 0;
     }
   }, [sub, aiLayer, desktop]);
+  // Back can leave a list before the page that would return the focus to its
+  // row is loaded. Settings keeps the list for it, with the focus on the title.
+  const leftList = useRef<ConnectionsPage>(undefined);
+  const shownList = useRef(list);
+  useLayoutEffect(() => {
+    const left = shownList.current;
+    shownList.current = list;
+    if (list || active !== "connections") leftList.current = undefined;
+    // Not where a section was pressed to leave: the focus stays on it.
+    else if (left && !document.activeElement?.closest("nav")) {
+      leftList.current = left;
+      (desktop ? innerRef : titleRef).current?.focus({ preventScroll: true });
+    }
+  }, [list, active, desktop]);
   useLayoutEffect(() => {
     if (defaultSection === previousLocation.current) return;
     const previous = previousLocation.current;
@@ -641,6 +655,7 @@ export function SettingsDialog({
                     {active === "connections" && (
                       <ConnectionsSettingsPage
                         title={desktop ? innerRef : titleRef}
+                        leftList={leftList}
                         focusSection={() => focusSection("connections")}
                       />
                     )}

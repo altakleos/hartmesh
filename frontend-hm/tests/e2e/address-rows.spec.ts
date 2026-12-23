@@ -12,6 +12,9 @@ import { expectPressableTarget, pressControl } from "./utils/pressable-target";
 import { expectUncoveredFocus } from "./utils/uncovered-focus";
 import { expectWholeTitle } from "./utils/whole-title";
 
+// The longest walks take half a minute in WebKit on two processors.
+test.describe.configure({ timeout: 90_000 });
+
 /** 60 characters. */
 const LONG = "conversations-of-the-workshop-warehouse-and-the-head-offices";
 const HOST = "mcp.parts.example";
@@ -359,6 +362,16 @@ test("@workspace-smoke the keyboard goes through a row, its question and its rem
   await expect(flip).toBeFocused();
   expect(state.writes).toEqual([]);
 
+  // Confirmed, the page stays as the list, with the switch off and in hand.
+  await page.keyboard.press("Space");
+  await question.getByRole("button", { name: "Switch off" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(question).toHaveCount(0);
+  await expect(flip).not.toBeChecked();
+  await expect(row(page, "parts")).toBeVisible();
+  await expect(flip).toBeFocused();
+  expect(state.writes).toHaveLength(1);
+
   await setup.focus();
   await page.keyboard.press("Enter");
   const form = page.getByRole("dialog", { name: "Set up parts" });
@@ -380,7 +393,7 @@ test("@workspace-smoke the keyboard goes through a row, its question and its rem
   await expect(
     list(page).getByRole("button", { name: "Add connection" }),
   ).toBeFocused();
-  expect(state.writes).toEqual(["DELETE parts"]);
+  expect(state.writes).toEqual(["PATCH parts", "DELETE parts"]);
 });
 
 for (const [what, title] of [

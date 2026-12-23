@@ -89,6 +89,8 @@ function CatalogueNotice({
 /** What Settings draws around this page, for where the focus goes. */
 type Focus = {
   title?: RefObject<HTMLHeadingElement | null>;
+  /** The list that was left, also from before this page was loaded. */
+  leftList?: RefObject<ConnectionsPage | undefined>;
   focusSection?: () => void;
 };
 
@@ -108,6 +110,7 @@ function Page({
   id,
   role,
   title,
+  leftList,
   focusSection,
 }: { id: string; role: string } & Focus) {
   const { app, section } = useSettingsDialog();
@@ -144,7 +147,8 @@ function Page({
   // While the answer is out there is no row yet: the title holds the focus.
   const pageRows = useRef(new Map<ConnectionsPage, HTMLButtonElement>());
   const left = useRef(group);
-  const returnTo = useRef<ConnectionsPage>(undefined);
+  const ownReturnTo = useRef<ConnectionsPage>(undefined);
+  const returnTo = leftList ?? ownReturnTo;
   useEffect(() => {
     const from = left.current;
     left.current = group;
