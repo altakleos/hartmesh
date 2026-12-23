@@ -25,6 +25,7 @@ _TESTED = (
     "kinds",
     "key_fields",
     "tools",
+    "actions",
 )
 
 
@@ -164,6 +165,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"offered: {entry.id}: {entry.verified}")
         else:
             print(f"awaiting test: {entry.id}")
+    for entry in sorted(entries, key=lambda item: item.id):
+        if entry.actions:
+            print(f"with a choice: {entry.id}: tools sorted {entry.actions.sorted}")
     for identifier, _ in catalogue.report.left_out:
         print(f"left out: {identifier}")
     if args.previous:
