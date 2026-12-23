@@ -169,6 +169,7 @@ async def changing(company, tmp_path, monkeypatch):  # noqa: F811
         for service in company.services:
             await service.stop()
         engine.dispose()
+    await wait_until(lambda: not test_slack_line._line_threads(), timeout=WAIT)  # Of either app.
     assert at_once == [], "One app was started while the other had not ended."
 
 

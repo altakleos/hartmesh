@@ -660,7 +660,7 @@ async def test_less_than_a_minute_is_nobodys_concern(company, monkeypatch):
     now = SimpleNamespace(monotonic=lambda: down + MINUTE * 0.98)
     monkeypatch.setattr("app.channels.service.time", now)
     assert service.get_status()["channels"]["slack"]["running"] is True
-    now.monotonic = lambda: down + MINUTE
+    now.monotonic = lambda: down + MINUTE * 1.02  # Not exactly: the difference of two floats may round down.
     assert service.get_status()["channels"]["slack"]["running"] is False
     assert company.channel.is_running
 
