@@ -566,7 +566,7 @@ class ScheduledTaskService:
             # surface as HTTP 500 on manual trigger and, in the poller, abort
             # the rest of the claimed batch every cycle while the task itself
             # is never marked with last_error.
-            next_at, schedule_error = self._next_run_at_after_launch(task, trigger=trigger, now=now)
+            next_at, schedule_error = (task.get("next_run_at"), None) if trigger == "manual" else self._next_run_at_after_launch(task, trigger=trigger, now=now)
             task_status, last_error = self._unschedulable_outcome(
                 task,
                 status=self._task_status_for_failure(task, trigger=trigger),

@@ -867,12 +867,13 @@ class ScheduledTaskRunRepository:
                                     now=now,
                                 )
                                 task_status = "failed" if task.schedule_type == "once" else "enabled"
+                                # Not for a manual start: a lease is then the due run's claim.
+                                task.lease_owner = None
+                                task.lease_expires_at = None
                             task.status = task_status
                             task.next_run_at = next_at
                             task.last_thread_id = row.thread_id
                             task.last_error = error
-                            task.lease_owner = None
-                            task.lease_expires_at = None
                             pause_unschedulable(task, schedule_error, notice_at=now if row.trigger == "scheduled" else None)
                         task.updated_at = datetime.now(UTC)
 
@@ -936,6 +937,9 @@ class ScheduledTaskRunRepository:
                         task.timezone,
                         now=now,
                     )
+                    # Not for a manual start: a lease is then the due run's claim.
+                    task.lease_owner = None
+                    task.lease_expires_at = None
                 if not keeps_pause(task, task_status):
                     # A task held while this occurrence was launching -- its
                     # owner was turned off -- stays paused through the failure.
@@ -947,8 +951,6 @@ class ScheduledTaskRunRepository:
                 # A failed trial on a task the host paused keeps its pause reason.
                 if not (row.trigger == "manual" and task.status == "paused" and is_host_pause_marker(task.last_error)):
                     task.last_error = error
-                task.lease_owner = None
-                task.lease_expires_at = None
                 task.updated_at = datetime.now(UTC)
                 pause_unschedulable(task, schedule_error, notice_at=now if row.trigger == "scheduled" else None)
 
