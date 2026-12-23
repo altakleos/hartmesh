@@ -359,7 +359,7 @@ TABLES: tuple[Table, ...] = (
     Table(
         "scheduled_tasks",
         GOES,
-        "The person's own; nobody else can see or run it.",
+        "The person's own; nobody else can see or run it. One that a shared synth does has left them before: `timed_tasks.pass_on` gives it to nobody when the account is deleted.",
         found={"user_id": PERSON},
         people="user_id thread_id origin_thread_id goal_objective stop_condition notification_group_connection_id standing_notes title prompt schedule_spec timezone last_thread_id last_error web_notice unrecorded_scheduled_failure",
         plain="""id context_mode assistant_id schedule_type status overlap_policy last_run_id lease_owner max_runs end_at next_run_at last_run_at lease_expires_at run_count last_occurrence_seq
@@ -380,7 +380,7 @@ TABLES: tuple[Table, ...] = (
     Table(
         "scheduled_task_details",
         GOES,
-        "What such a task needs beside its clock when a synth does it.",
+        "What such a task needs beside its clock when a synth does it. Where the task stays, `timed_tasks.forget_person` has taken the person's id out, here and in the two tables below.",
         found={"task_id": "scheduled_tasks.id"},
         people="done_when sources given_by previous_owner withdrawn_by opened_key opened_by",
         plain="task_id instance_id responsibility review own_name given_at revision off_reason off_at withdrawn_at results_from opened_at",

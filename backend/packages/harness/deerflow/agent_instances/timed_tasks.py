@@ -8,7 +8,7 @@ showing them, nothing else.
 
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, exists, or_, select, true, update
+from sqlalchemy import Text, cast, delete, exists, or_, select, true, update
 
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow, HumanInputResponseRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -178,4 +178,22 @@ async def forget_person(session, user_id: str) -> None:
     for column in (details.given_by, details.previous_owner, details.withdrawn_by):
         await session.execute(update(details).where(column == user_id).values({column: None}))
     await session.execute(update(details).where(details.opened_by == user_id).values(opened_by=None, opened_key=None, opened_at=None))
-    await session.execute(delete(ScheduledTaskActRow).where(ScheduledTaskActRow.actor_id == user_id))
+    act = ScheduledTaskActRow
+    await session.execute(delete(act).where(act.actor_id == user_id))
+    # What a colleague did stays with its answer, which can name this person.
+    for row in await session.scalars(select(act).where(_names_in_an_act(user_id)).order_by(act.instance_id, act.operation_id)):
+        row.request, row.result = _without(user_id, row.request), _without(user_id, row.result)
+    await session.flush()
+
+
+def _names_in_an_act(user_id: str):
+    return or_(*(cast(column, Text).contains(user_id, autoescape=True) for column in (ScheduledTaskActRow.request, ScheduledTaskActRow.result)))
+
+
+def _without(user_id: str, said):
+    """The same request or answer with nothing where it had this id."""
+    if isinstance(said, dict):
+        return {key: _without(user_id, value) for key, value in said.items()}
+    if isinstance(said, list):
+        return [_without(user_id, value) for value in said]
+    return None if said == user_id else said
