@@ -92,6 +92,8 @@ function ConsumeReturn({
             const c = row?.[returned.scope];
             const account = c && "account_label" in c ? c.account_label : null;
             const name = row?.name ?? returned.service_id;
+            // Somebody signed in again, and what was there goes on.
+            const works = c?.state === "connected";
             const refused = returned.outcome === "private-account";
             const args = {
               service: name,
@@ -110,7 +112,7 @@ function ConsumeReturn({
             if (
               company ||
               (returned.scope === "personal" &&
-                (success || LEFT_AS_IT_WAS.has(returned.outcome)))
+                (success || works || LEFT_AS_IT_WAS.has(returned.outcome)))
             )
               service = returned.service_id;
             if (success)
@@ -122,16 +124,28 @@ function ConsumeReturn({
                     : copy.return.connected,
                 args,
               );
+            else if (works && returned.outcome === "declined")
+              notice = fmt(copy.return.still, args);
             else {
-              notice =
-                // The refusal of a private account begins with this itself.
-                (refused ? "" : fmt(copy.return.failed, args) + " ") +
-                fmt(
-                  refusal(copy, returned.outcome, admin, {
-                    cause: data.reason,
-                  }),
-                  args,
-                );
+              const words = works
+                ? {
+                    ...copy,
+                    refusals: { ...copy.refusals, ...copy.againRefusals },
+                  }
+                : copy;
+              const begins = works
+                ? copy.return.still
+                : // The refusal of a private account begins with this itself.
+                  refused
+                  ? ""
+                  : copy.return.failed;
+              notice = [
+                begins,
+                refusal(words, returned.outcome, admin, { cause: data.reason }),
+              ]
+                .filter(Boolean)
+                .map((sentence) => fmt(sentence, args))
+                .join(" ");
               if (admin && returned.detail)
                 notice += " " + fmt(copy.return.serviceSaid, args);
             }

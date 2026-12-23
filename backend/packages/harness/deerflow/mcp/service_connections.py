@@ -88,6 +88,10 @@ _SIGN_IN_LATER = (
 )
 
 
+# Why no tools are listed though the connection is in order: it passes by itself, and nobody can do anything.
+PASSING_REASONS = frozenset({"sign-in-unreachable", "unreachable", "busy", "timeout"})
+
+
 def app_unavailable(row, service, ask):
     guidance = None if row.state == "connected" else _SIGN_IN_LATER.format(service=service, ask=ask)
     return ServiceConnectionUnavailable("app-unavailable", service=service, ask=ask, guidance=guidance)
@@ -171,6 +175,31 @@ def _discovery_reason(exc):
     if status is not None and status >= 500:
         return "unreachable"
     return discovery_failure(exc)
+
+
+def _contains(exc, kind):
+    return any(_contains(child, kind) for child in exc.exceptions) if isinstance(exc, BaseExceptionGroup) else isinstance(exc, kind)
+
+
+def _answered_before(definition):
+    """Whether anybody here has used this service: then a page in place of an answer is a fault that passes."""
+    used = select(ServiceConnectionRow.id).where(ServiceConnectionRow.service_id == definition.service_connection["service_id"], ServiceConnectionRow.last_ok_at.is_not(None))
+    try:
+        with definition.store_for_use().transaction() as db:
+            return db.scalar(used.limit(1)) is not None
+    except Exception:
+        return False  # The other connections of the run must not go with this one.
+
+
+async def _listing_failure(exc, definition, *, listed_before):
+    """Why no tools could be listed. A lost answer and a busy service pass by themselves, like one that is not reached."""
+    from deerflow.mcp.discovery_errors import NotAnMcpMessage
+
+    status = http_status_of(exc)
+    passes = status in (408, 429) if status is not None else _contains(exc, httpx.RemoteProtocolError)
+    if not passes and status is None and _contains(exc, NotAnMcpMessage):
+        passes = listed_before or await asyncio.to_thread(_answered_before, definition)
+    return "unreachable" if passes else _discovery_reason(exc)
 
 
 def account_active(db, owner):
@@ -479,6 +508,7 @@ async def discover_service_connection(name, *, expected_definition, fresh=False)
 
     if not isinstance(expected_definition, StoredConnectionDefinition) or expected_definition._generation != _generation:
         return CompanyServerTools(reason="changed")
+    cached = None
     try:
         async with asyncio.timeout(DISCOVERY_SECONDS):
             data = expected_definition.service_connection
@@ -519,7 +549,7 @@ async def discover_service_connection(name, *, expected_definition, fresh=False)
         exc.__context__ = exc.__cause__ = None
         return CompanyServerTools(reason=exc.reason, unavailable=exc.with_traceback(None))
     except Exception as exc:
-        return CompanyServerTools(reason=_discovery_reason(exc))
+        return CompanyServerTools(reason=await _listing_failure(exc, expected_definition, listed_before=cached is not None))
 
 
 async def probe_service_key(service_id, values):

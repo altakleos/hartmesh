@@ -637,7 +637,9 @@ describe("removing the company's app", () => {
     const form = await openWindow(list, "Change setup", `Set up ${both}`);
     press(form, "Remove setup");
     const question = await window_("Remove your old Sample Suite app?");
-    expect(texts(question)[0]).toMatch(/^1 connection still uses it\./);
+    expect(texts(question)).toEqual([
+      "1 connection still uses it. It stops within about an hour, and its person signs in again. After that, people just sign in with Sample Suite.",
+    ]);
     mock.removeClient.mockImplementation(async () => {
       mock.load.mockImplementation(never);
     });

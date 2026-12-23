@@ -23,7 +23,9 @@ person, then `hold_client`, then the connection.
 chooses it in `app_choice.py`; saving an own app chooses that one. Every decision
 about a client takes `hold_client`. A switch touches no connection and removes no
 app. Removing the own app beside the provider's ends its access within the hour
-(`end_client_access`); `kept` refuses one that is in use. From the sign-in
+(`end_client_access`); `kept` refuses one that is in use. Until then the
+connection reads `app_removed` and counts for attention, and afterwards
+`needs-reconnect`, also when nobody used it; both are worked out when read. From the sign-in
 service only `invalid_grant` (`sign_in_service_refuses`) means that signing in
 again helps. Every other fault is `sign-in-unreachable`: nothing is stored or
 marked. The company's own app keeps its older rules.

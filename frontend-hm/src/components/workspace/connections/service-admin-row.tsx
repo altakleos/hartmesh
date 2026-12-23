@@ -705,6 +705,7 @@ export function ServiceAdminRow({
       {asked && question !== "private" && (
         <RemoveAppQuestion
           {...asked}
+          inUse={question === "remove"}
           returnFocus={removeRef}
           onConfirm={() =>
             setup &&

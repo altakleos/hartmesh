@@ -1,6 +1,6 @@
 import {
   type APIRequestContext,
-  expect,
+  expect as shared,
   type Page,
   type Route,
 } from "@playwright/test";
@@ -8,6 +8,9 @@ import {
 import { CONNECTIONS, listPage } from "../e2e/utils/connections";
 import { settled } from "../e2e/utils/low-rows";
 import { mockLangGraphAPI } from "../e2e/utils/mock-api";
+
+// A page loaded from its address takes up to 5 seconds in WebKit.
+const expect = shared.configure({ timeout: 15_000 });
 
 const URL_OF_FIXTURE = `http://127.0.0.1:${process.env.PROVIDER_APP_FIXTURE_PORT ?? "3915"}`;
 
@@ -29,10 +32,14 @@ export interface Installation {
   /** The settings that nobody made. */
   missing?: string[];
   verification?: boolean;
+  /** The maker has an address that takes access back. */
+  cancels?: boolean;
 }
 
 interface State {
   rows: Partial<Record<Holder, { id: string; app: "own" | "provider" }>>;
+  /** Another value for each set of tokens. */
+  holds: Partial<Record<Holder, string>>;
   requests: { "sign-in service": string[]; vendor: string[] };
   grants: string[];
   secret_seen_at: string[];
@@ -94,6 +101,10 @@ export class Company {
     return (await this.post<{ refused: string | null }>(`chat/${holder}`))
       .refused;
   }
+  /** A new chat, where nothing of the tools is remembered. */
+  newChat(person: Person) {
+    return this.post<{ tools: string[]; told: string }>(`new-chat/${person}`);
+  }
   state() {
     return this.get<State>("state");
   }
@@ -149,7 +160,12 @@ export class Company {
         },
       );
       const body = await reply.text();
-      this.seen.push(asked.url(), sent ?? "", body);
+      this.seen.push(
+        asked.url(),
+        sent ?? "",
+        body,
+        reply.headers().location ?? "",
+      );
       if (pathname === this.losesAnswerOf) {
         this.losesAnswerOf = null;
         await route.abort();
@@ -212,7 +228,7 @@ export class Settings {
   async open() {
     await this.page.goto(CONNECTIONS);
     await expect(
-      this.page.getByRole("heading", { name: "Connections", exact: true }),
+      this.page.getByRole("heading", { name: /^(Connections|连接)$/ }),
     ).toBeVisible();
   }
   async openList(name: "Services" | "Company connections") {

@@ -104,6 +104,7 @@ _BLOCKED_TAG_NAMES: frozenset[str] = frozenset(
         "available-deferred-tools",
         "connections_needing_reconnect",
         "connections_not_available",
+        "connections_not_reachable",
         "private_accounts_not_allowed",
         "goal_continuation",
         "active_goal",
