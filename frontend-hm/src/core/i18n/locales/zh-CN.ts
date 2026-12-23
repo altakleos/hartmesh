@@ -3285,6 +3285,10 @@ export function createZhCN(product: string): Translations {
         `你没有使用 ${product} 的权限。`,
         "请联系你所在公司的管理员。",
       ],
+      wrongAccount: [
+        `此账号没有使用 ${product} 的权限。`,
+        "请再次点击按钮并选择你的工作账号。如果已经选择了工作账号，请联系你所在公司的管理员。",
+      ],
       noSeats: [
         "你所在公司的席位已满，",
         "新账号无法登录。请联系你所在公司的管理员。",

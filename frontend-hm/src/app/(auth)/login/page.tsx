@@ -31,8 +31,10 @@ import { parseAuthError } from "@/core/auth/types";
 import { useI18n } from "@/core/i18n/hooks";
 
 const refusalCodes = {
+  account_disabled: "accessOff",
   sso_access_off: "accessOff",
   sso_no_access: "noAccess",
+  sso_wrong_account: "wrongAccount",
   no_seats_left: "noSeats",
   sso_email_unusable: "emailUnusable",
   sso_email_taken: "emailTaken",
@@ -196,16 +198,19 @@ export default function LoginPage() {
           setRefusal("tooManyTries");
         } else if (response.status === 503) {
           setRefusal("passwordsUnavailable");
-        } else if (
-          response.status === 401 &&
-          parseAuthError(await response.json()).code === "invalid_credentials"
-        ) {
-          setRefusal("invalidCredentials");
-          setAttempted(false);
-          setPassword("");
-          passwordInput.current?.focus();
         } else {
-          setRefusal("failed");
+          const code =
+            response.status === 401
+              ? parseAuthError(await response.json()).code
+              : null;
+          if (code === "invalid_credentials") {
+            setRefusal("invalidCredentials");
+            setAttempted(false);
+            setPassword("");
+            passwordInput.current?.focus();
+          } else {
+            setRefusal(code === "account_disabled" ? "accessOff" : "failed");
+          }
         }
         return;
       }
@@ -397,7 +402,14 @@ export default function LoginPage() {
                 if (submitting.current || openingProvider.current) return;
                 openingProvider.current = true;
                 flushSync(() => setOpening(provider.id));
-                window.location.href = `/api/v1/auth/oauth/${provider.id}?next=${encodeURIComponent(redirectPath)}&remember_me=${String(rememberMe)}`;
+                // After a private account was refused, the provider is asked
+                // to let the person choose instead of reusing that one. Read
+                // from the address: the notice may have changed since.
+                const choose =
+                  companyRefusal(searchParams.get("error")) === "wrongAccount"
+                    ? "&prompt=select_account"
+                    : "";
+                window.location.href = `/api/v1/auth/oauth/${provider.id}?next=${encodeURIComponent(redirectPath)}&remember_me=${String(rememberMe)}${choose}`;
               }}
             >
               {opening === provider.id

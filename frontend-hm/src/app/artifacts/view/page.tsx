@@ -51,6 +51,7 @@ async function requireViewerAccess(target: ArtifactViewerTarget | null) {
       redirect(
         buildLoginUrl(
           target ? buildArtifactViewerURL(target) : POST_LOGIN_FALLBACK,
+          result.refused,
         ),
       );
     case "needs_setup":

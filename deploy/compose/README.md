@@ -380,9 +380,13 @@ HARTMESH_SIGN_ON_ROLES=admin=admin,member=user
   It may be a list of strings, a single string, or an object whose keys are
   the values (`{"admin": {…}, "member": {…}}`). A claim that is missing,
   empty or of another type refuses; nothing falls back to an email-domain
-  filter. The person sees "You have no access to this workspace. Ask your
-  administrator." (`sso_no_access`), which does not name the claim; the
-  Gateway's journal carries the issuer and subject, never a token.
+  filter. The person sees "This account has no access to {product}. Press the
+  button again and choose your work account. If you did, ask an administrator
+  at your company." (`sso_wrong_account`), which does not name the claim; the
+  next press of the sign-in button asks the provider to let them choose an
+  account (`prompt=select_account`). A first sign-in with an address from a
+  domain that `allowed_email_domains` does not allow is answered the same way.
+  The Gateway's journal carries the issuer and subject, never a token.
 - **Role.** With `HARTMESH_SIGN_ON_ROLES` set, each admitting value carries
   `admin` or `user`, and the role is re-read and written to the account at
   every sign-in, in both directions; `admin` wins when a token carries

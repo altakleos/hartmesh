@@ -10,7 +10,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 import jwt
@@ -223,6 +223,7 @@ class OIDCService:
         state: str,
         nonce: str | None = None,
         code_challenge: str | None = None,
+        prompt: str | None = None,
     ) -> str:
         """Build the OIDC authorization URL for the provider.
 
@@ -243,7 +244,15 @@ class OIDCService:
 
         endpoint = urlsplit(metadata.authorization_endpoint)
         # OAuth endpoints may already have a query (RFC 6749 section 3.1).
-        query = f"{endpoint.query}&{urlencode(params)}" if endpoint.query else urlencode(params)
+        configured = endpoint.query
+        if prompt:
+            # A parameter may appear once and ``prompt`` is a space-separated
+            # list, so what the operator configured is kept beside this value.
+            # ``none`` forbids any screen and cannot stand beside it.
+            values = [value for name, value_list in parse_qsl(configured) if name == "prompt" for value in value_list.split()]
+            params["prompt"] = " ".join(dict.fromkeys([*(value for value in values if value != "none"), prompt]))
+            configured = "&".join(part for part in configured.split("&") if part and part.partition("=")[0] != "prompt")
+        query = f"{configured}&{urlencode(params)}" if configured else urlencode(params)
         return urlunsplit(endpoint._replace(query=query))
 
     # ── Token exchange ─────────────────────────────────────────────────────

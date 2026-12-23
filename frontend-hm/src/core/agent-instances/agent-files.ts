@@ -90,8 +90,15 @@ function transfer<T>(
         return;
       }
       if (xhr.status === 401) {
+        let refused: unknown;
+        try {
+          refused = JSON.parse(xhr.responseText);
+        } catch {
+          // No reason to carry.
+        }
         window.location.href = buildLoginUrl(
           `${window.location.pathname}${window.location.search}`,
+          refused,
         );
         settle(new UnauthorizedError());
         return;

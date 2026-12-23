@@ -20,10 +20,10 @@ from uuid import uuid4
 from langgraph_sdk import Auth
 from starlette.exceptions import HTTPException
 
-from app.gateway.auth.errors import TokenError
+from app.gateway.auth.errors import AuthErrorCode, TokenError
 from app.gateway.auth.jwt import decode_token
 from app.gateway.auth_disabled import AUTH_DISABLED_USER_ID, is_auth_disabled
-from app.gateway.deps import get_local_provider
+from app.gateway.deps import get_local_provider, validate_resolved_session_user
 from app.gateway.utils import constant_time_equals
 from deerflow.mcp_scope import (
     THREAD_INCARNATION_CONTEXT_KEY,
@@ -282,7 +282,8 @@ async def authenticate(request):
             status_code=401,
             detail="User not found",
         )
-    if user.token_version != payload.ver:
+    # A turned-off account is left to require_live_account below, which says so.
+    if validate_resolved_session_user(user, payload) is AuthErrorCode.TOKEN_INVALID:
         raise Auth.exceptions.HTTPException(
             status_code=401,
             detail="Token revoked (password changed)",
