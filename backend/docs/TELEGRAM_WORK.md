@@ -1352,12 +1352,20 @@ like as always; `AttemptNotice` and `ResultNoticeProjection` join the time by it
 Work and use the task's title. Questions and reviews keep the assignment's own words.
 Nothing is said about an attempt when the scheduler starts the same time again.
 
-A time that never had a run has no Work event. The scheduler calls the run
-repository's time observer in the transaction that ends it, and
-`task_time_notices.py` queues the occurrence id alone. The words, the owner and
+A time that never had a run has no Work event. Whoever ends a time calls
+`time_ended` in that transaction; the observer it finds in the session is
+`task_time_notices.py`, which queues the occurrence id alone. The words, the owner and
 the reason are read when it is sent and once more at the final SQL snapshot.
 One question, answer or change holding a task back is one message however many
 times it skips. A paused synth's bot sends only the message about the pause.
+
+`task_changes.py` owns "Request changes" under the result of a repeating task,
+which has no review and so no request row. The prompt is a `settings_prompts.py`
+prompt with its own purpose. The typed note is shown again and sent only after
+the confirmation, as a `task_changes` act whose ID is the operation ID of the
+one `changes_requested` command the web also uses. A pending act is retried from
+`tick_acts`. That command decides in its own transaction who may ask and whether
+the result is still the newest; the checks before it only spare typing.
 
 ## Assignment inventory and view primitives
 

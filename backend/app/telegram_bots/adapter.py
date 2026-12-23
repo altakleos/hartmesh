@@ -913,6 +913,9 @@ class TelegramBotChannel(TelegramChannel):
         settings_prompts = getattr(self._services, "settings_prompts", None)
         if settings_prompts is not None and await settings_prompts.execute_callback(self, row, query_id=query_id, update_id=update_id):
             return
+        task_changes = getattr(self._services, "task_changes", None)
+        if task_changes is not None and await task_changes.execute_callback(self, row, query_id=query_id, update_id=update_id):
+            return
         work_chat = getattr(self._services, "work_chat", None)
         if work_chat is not None and await work_chat.execute_callback(self, row, update_id=update_id, query_id=query_id):
             return
@@ -1167,6 +1170,8 @@ class TelegramBotChannel(TelegramChannel):
         if not skill and settings_prompts is not None and await settings_prompts.handle_text(self, update, captured_link=self._admission(update).link):
             self._classified(update)
             return
+        if not skill and await self._task_changes(update):
+            return
         work_inputs = getattr(self._services, "work_text_inputs", None)
         if not skill and work_inputs is not None and await work_inputs.files.handle(self, update, captured_link=self._admission(update).link):
             self._classified(update)
@@ -1201,7 +1206,17 @@ class TelegramBotChannel(TelegramChannel):
                 self._spawn_ingress(self.live_request(link, "send_chat_action", is_current=current, action="typing", message_thread_id=topic))
             await turns.accept(self, update, separate=skill)
 
+    async def _task_changes(self, update) -> bool:
+        """Whether this message answers the open question of what should change in a task's result."""
+        task_changes = getattr(self._services, "task_changes", None)
+        if task_changes is None or not await task_changes.handle(self, update, captured_link=self._admission(update).link):
+            return False
+        self._classified(update)
+        return True
+
     async def _on_voice(self, update, context) -> None:
+        if await self._task_changes(update):
+            return
         voice_notes = getattr(self._services, "voice_notes", None)
         if voice_notes is not None:
             await voice_notes.accept(self, update)
@@ -1209,6 +1224,8 @@ class TelegramBotChannel(TelegramChannel):
             await self._on_unsupported(update, context)
 
     async def _on_unsupported(self, update, context) -> None:
+        if await self._task_changes(update):
+            return
         link, message = self._admission(update).link, update.message
         key = (link.binding_generation, message.chat_id)
         now = self._time()

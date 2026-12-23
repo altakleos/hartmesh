@@ -85,6 +85,12 @@ class _Guard:
         self.current()
         return result
 
+    async def check_projection(self, writer, projection):
+        self.current()
+        result = await self.actual.check_projection(writer, projection)
+        self.current()
+        return result
+
 
 class _StopAdmissionGuard:
     def __init__(self, original, admission):
@@ -1773,6 +1779,9 @@ class ChatTurns:
             return
         settings_prompts = getattr(host, "settings_prompts", None)
         if settings_prompts is not None and await settings_prompts.recover(channel, captured, entry, guard=guard):
+            return
+        task_changes = getattr(host, "task_changes", None)
+        if task_changes is not None and await task_changes.recover(channel, captured, entry, guard=guard):
             return
         work_chat = getattr(host, "work_chat", None)
         if work_chat is not None and await work_chat.command_stops.answers.recover_before_disposition(captured, entry, guard=guard):

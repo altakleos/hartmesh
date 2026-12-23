@@ -143,7 +143,9 @@ SCHEDULED_NOTICE_KEYS = frozenset({"scheduled.failed", "scheduled.paused"})
 TASK_FIRST_KEYS = frozenset({"task.unfinished", "task.skipped"})
 TASK_KEYS = TASK_FIRST_KEYS | frozenset(
     "task.again task.next task.why.error task.why.limit task.why.paused task.why.paused_before task.why.file_gone task.why.waited task.why.not_started "
-    "task.held.question task.held.answered task.held.changes task.hour task.hours task.minutes task.today task.yesterday".split()
+    "task.held.question task.held.answered task.held.changes task.hour task.hours task.minutes task.today task.yesterday "
+    "task.changes_prompt task.changes_confirm task.changes_saved task.changes_confirm_long task.changes_saved_long task.changes_typed task.changes_changed task.changes_unsent "
+    "task.newer.result task.newer.done task.newer.working task.newer.question task.newer.resume task.newer.stopped task.newer.unfinished task.newer.coming task.newer.withdrawn".split()
 )
 
 
