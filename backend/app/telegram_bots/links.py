@@ -591,8 +591,13 @@ class BotLinkRepository:
                 session.info.pop(_WRITER, None)
 
     @asynccontextmanager
-    async def _owner_writer(self, owner: str) -> AsyncIterator[AsyncSession]:
+    async def _owner_writer(self, owner: str, *, hold_account: bool = False) -> AsyncIterator[AsyncSession]:
+        """``hold_account`` keeps the owner from being turned off meanwhile; its row comes before every link."""
         async with self._transaction() as session:
+            if hold_account and session.get_bind().dialect.name == "postgresql":
+                from deerflow.persistence.user.model import UserRow
+
+                await session.execute(select(UserRow.id).where(UserRow.id == owner).with_for_update(read=True))
             await self._owner_lock(session, owner)
             session.info[_WRITER] = (self, owner, None)
             try:
@@ -1368,7 +1373,8 @@ class BotLinkRepository:
             binding = await self._current_bound_connection(session, row)
             if binding is None or binding.status not in {"connected", "held"}:
                 return None
-            binding.status = "held"
+            # The refusal reads it: a binding held here from ``connected`` is recorded by nobody else.
+            before, binding.status = binding.status, "held"
             row.state, row.binding_generation, row.updated_at = "held", _advance(row.binding_generation), _now()
             if isinstance(row.notices, dict):
                 notices = deepcopy(row.notices)
@@ -1376,7 +1382,7 @@ class BotLinkRepository:
                 row.notices = notices
             await session.flush()
             await self.end_pending(link_id, skip_reason="disabled", session=session)
-            await self._event(session, row, "hold", actor_id=owner)
+            await self._event(session, row, "hold", actor_id=owner, detail={"state": before})
             return _snapshot(row)
 
     async def release_if_current(self, link_id: str, *, token_revision: int, binding_generation: int) -> BotLink | None:
@@ -1720,7 +1726,9 @@ class BotLinkRepository:
         # Pure preparation occurs before entering the database writer. Part ids
         # from a losing replay are discarded, never used to replace a saved plan.
         parts = self._hello_parts(hello_parts, link.agent_kind)
-        async with self._owner_writer(link.owner_user_id) as session:
+        # A connection made while its owner is turned off is either made first
+        # and held by the refusal, or refused by the check below.
+        async with self._owner_writer(link.owner_user_id, hold_account=True) as session:
             await require_telegram(session)
             current = await self._locked(session, link.id)
             previous = await session.scalar(
@@ -2023,8 +2031,13 @@ class BotLinkRepository:
         await self._event(session, row, action, actor_id=actor_id)
         return result
 
+    async def _hold_connections(self, session: AsyncSession, owner: str) -> None:
+        """Lock all of a person's connections by id before several are changed: turning the account off does the same."""
+        await session.execute(select(ChannelConnectionRow.id).where(ChannelConnectionRow.owner_user_id == owner, ChannelConnectionRow.provider == "telegram").order_by(ChannelConnectionRow.id).with_for_update())
+
     async def disconnect_all(self, owner_user_id: str, *, actor_id: str) -> int:
         async with self._owner_writer(owner_user_id) as session:
+            await self._hold_connections(session, owner_user_id)
             links = list(await session.scalars(select(TelegramBotLinkRow).where(TelegramBotLinkRow.owner_user_id == owner_user_id).order_by(TelegramBotLinkRow.id)))
             codes = list(await session.scalars(select(ChannelOAuthStateRow).where(ChannelOAuthStateRow.owner_user_id == owner_user_id, ChannelOAuthStateRow.provider == "telegram", ChannelOAuthStateRow.consumed_at.is_(None))))
             waiting = {code.metadata_json.get("telegram_bot_link_id") for code in codes}
@@ -2073,6 +2086,7 @@ class BotLinkRepository:
             async with self.capacity_writer(owner_user_id) as writer:
                 return await self.remove_all_for_owner(owner_user_id, actor_id=actor_id, detail=detail, session=writer)
         self._borrow(session, owner_user_id, capacity=True)
+        await self._hold_connections(session, owner_user_id)
         links = [_snapshot(row) for row in await session.scalars(select(TelegramBotLinkRow).where(TelegramBotLinkRow.owner_user_id == owner_user_id).order_by(TelegramBotLinkRow.id))]
         for link in links:
             await self.remove(link.id, actor_id=actor_id, detail=detail, session=session)

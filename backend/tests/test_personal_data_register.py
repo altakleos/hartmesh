@@ -364,6 +364,10 @@ ROWS = (
     ("disabled_identities", {"issuer": "a", "subject": "ann"}, False),
     ("account_acts", {"id": "1", "account_id": "ann", "actor_id": "ben"}, False),
     ("account_acts", {"id": "2", "account_id": "ben", "actor_id": "ann"}, False),
+    ("held_connection_grants", {"instance_id": "s-team", "connection_id": "c-ann", "account_id": "ann"}, True),
+    ("held_connection_grants", {"instance_id": "s-team", "connection_id": "c-ben", "account_id": "ben"}, False),
+    ("account_returned_work", {"act_id": "1", "account_id": "ann"}, True),
+    ("account_returned_work", {"act_id": "2", "account_id": "ben"}, False),
 )
 
 
