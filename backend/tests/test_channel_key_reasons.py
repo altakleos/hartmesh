@@ -13,6 +13,7 @@ from slack_sdk.errors import SlackApiError
 from test_channel_guides import GUIDE, write_pack
 
 from app.channels.catalog import CHANNEL_DEFINITIONS
+from app.channels.runtime_config_store import ChannelRuntimeConfigStore
 from app.channels.service import ChannelService
 from app.gateway.routers import channel_connections as router
 from deerflow.config.channel_catalog import load_channels
@@ -390,8 +391,10 @@ async def test_link_disabled_is_said_to_the_administrator_until_it_runs_again(mo
     monkeypatch.setattr(router, "_ensure_runtime_channel_ready_if_available", AsyncMock())
     monkeypatch.setattr(router, "is_admin_user", admin)
 
+    gateway = SimpleNamespace(state=SimpleNamespace(channel_runtime_config_store=ChannelRuntimeConfigStore(tmp_path / "channels.json")))
+
     async def row():
-        reply = await router.get_channel_providers(SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id="u"))))
+        reply = await router.get_channel_providers(SimpleNamespace(app=gateway, state=SimpleNamespace(user=SimpleNamespace(id="u"))))
         return next(item for item in reply.providers if item.provider == "slack").model_dump(exclude_unset=True)
 
     async def until(running):

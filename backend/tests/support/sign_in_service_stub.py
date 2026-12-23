@@ -8,6 +8,7 @@ maker, or ``declines``. Nothing here contacts another address.
 - ``POST /{app}/token`` exchanges a code and renews, with ID and secret in the form.
 - ``GET /status`` tells one word for each app, with ID and secret as HTTP Basic.
 - ``POST /slack/connections`` names the address of a new line, if ``line`` is one.
+- ``DELETE /{app}/workspaces/{team}`` takes a chat app out, with its token as JSON.
 
 What goes wrong is said as what happened, not as an answer: ``maker`` is how
 the maker of the app behaves, and an app is ``open``, ``stopped`` or ``ended``.
@@ -96,6 +97,7 @@ class SignInServiceStub(EndpointStub):
         self.awaits_approval = False
         self.workspace: dict[str, str] | None = {"id": "T1", "name": "Workspace T1"}  # The one the person picks; ``None`` is a whole organisation.
         self.workspaces: dict[str, str] = {}  # The installation that has each workspace.
+        self.left: list[str] = []  # The workspaces a chat app was taken out of, in order.
         self.takes = 0  # Seconds the person spends at the maker; no test waits for them.
         self.maker = "works"  # Or ``refuses the person``, ``refuses the app``, ``fails``.
         self.expires_in: int | None = 3600
@@ -225,6 +227,19 @@ class SignInServiceStub(EndpointStub):
             self.issued.append(answer["id_token"])
         return Reply(200, answer)
 
+    def _leave(self, team: str, authorization: str | None, body: bytes) -> Reply:
+        """Done before is done too. The maker does not say which of its tokens it had known."""
+        given = _basic(authorization)
+        if len(given) != 2 or not self._installation(*given):
+            return refusal(401, "invalid_client")
+        if self.workspaces.get(team, given[0]) != given[0]:
+            return refusal(409, "workspace_taken")
+        if self.maker != "works" or not json.loads(body)["token"]:
+            return UNAVAILABLE
+        self.workspaces.pop(team, None)
+        self.left.append(team)
+        return Reply(204)
+
     def _status(self, authorization: str | None) -> Reply:
         given = _basic(authorization)
         if len(given) != 2 or not self._installation(*given):
@@ -285,6 +300,16 @@ class SignInServiceStub(EndpointStub):
                     with stub.authority.lock:
                         reply = stub._token(app, form)
                 self._answer(reply, kind)
+
+            def do_DELETE(self) -> None:  # noqa: N802 - http.server naming
+                body, (app, _, team) = self._record(), urlsplit(self.path).path.strip("/").partition("/workspaces/")
+                if app not in stub.apps or not stub.apps[app].chat or not team:
+                    self._send(404)
+                    return
+                stub._closing.wait(stub.slow.get("before leaving", 0))  # The maker has not been asked yet.
+                with stub.authority.lock:
+                    reply = stub.answer.get("leave") or stub._leave(team, self.headers.get("Authorization"), body)
+                self._answer(reply, "leave")
 
         return Handler
 

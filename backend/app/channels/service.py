@@ -32,6 +32,7 @@ from app.channels.runtime_config_store import (
 )
 from app.channels.slack_app import SlackApp, provider_app_in_play
 from app.channels.slack_app_changes import mark_removed
+from app.channels.slack_app_state import provider_word
 from app.channels.slack_intake import SlackIntake
 from app.channels.slack_line import LineService
 from app.channels.store import ChannelStore, SqlChannelStore, resolve_channel_store
@@ -326,6 +327,9 @@ class ChannelService:
         # The transport last started for a provider, and the config it runs on.
         self._runs_on: dict[str, tuple[Channel, dict[str, Any]]] = {}
         self._follow_task: asyncio.Task | None = None
+        # The provider's Slack app is used here and cannot be, whoever holds the line.
+        self._slack_ended = False
+        self.running_since: float | None = None
 
     @classmethod
     def from_app_config(
@@ -404,6 +408,10 @@ class ChannelService:
             except Exception:
                 # No app starts before its own read of the switch succeeds.
                 logger.warning("Could not read the chat app switches at startup; retrying", exc_info=True)
+            try:
+                await self._heed_slack_word()
+            except Exception as exc:
+                logger.warning("Could not read whether the provider's Slack app can be used; retrying: %s", type(exc).__name__)
             if generation != self._shutdown_generation:
                 return
             await self.manager.start()
@@ -413,6 +421,7 @@ class ChannelService:
                 await self.manager.stop()
                 return
             self._running = True
+            self.running_since = time.monotonic()
 
         if self.catalog_apps and getattr(self._connection_repo, "session_factory", None) is not None:
             self._switch_task = asyncio.create_task(self._follow_switches(), name="channel-switches")
@@ -522,9 +531,11 @@ class ChannelService:
             await asyncio.sleep(interval)
             try:
                 await self.refresh_switch(wait=False)
+                if self._leadership is not None:
+                    await self._heed_slack_word()
             except Exception:
                 logger.exception("Could not synchronize chat app switches")
-            # With leases the supervisor's round does this. Beside the loop, so
+            # With leases the supervisor's round does the rest. Beside the loop, so
             # that a slow start does not delay a switch.
             if self._leadership is None and (self._provider_slack_in_play() or self._outdated("slack")):
                 self._follow_slack_soon()
@@ -1090,7 +1101,7 @@ class ChannelService:
         if name == "feishu" and self._connections_configured and self._connection_repo is None:
             logger.error("Feishu requires an available connection repository when channel connections are enabled")
             return False
-        if name == "slack" and SlackApp.of(config).removed:
+        if name == "slack" and self._slack_cannot_run(config):
             return False
 
         definition = get_channel_definition(name)
@@ -1229,8 +1240,24 @@ class ChannelService:
         config = self._config.get(name)
         if not isinstance(config, dict) or not config.get("enabled", False):
             return False
-        # Slack took the app out of the workspace: there is nothing to connect with.
-        return not (name == "slack" and SlackApp.of(config).removed)
+        return not (name == "slack" and self._slack_cannot_run(config))
+
+    def _slack_cannot_run(self, config: Mapping[str, Any]) -> bool:
+        """Slack took the provider's app out of the workspace, or the provider ended it: there is nothing to connect with."""
+        app = SlackApp.of(config)
+        return app.removed or (app.origin == "provider" and self._slack_ended)
+
+    async def _heed_slack_word(self) -> None:
+        """Read whether the provider's app can be used at all; stop it, or start it again, where that changed."""
+        ended = False
+        if self._catalog is not None and SlackApp.of(self._config.get("slack") or {}).origin == "provider":
+            ended = await asyncio.wait_for(asyncio.to_thread(provider_word, self._catalog), timeout=self._read_timeout) == "ended"
+        came_back, self._slack_ended = self._slack_ended and not ended, ended
+        if came_back or (ended and "slack" in self._channels):
+            self._switch_pending.add("slack")  # A stop that fails is tried again with the switches.
+            task = self._switch_actions.get("slack")
+            if task is None or task.done():
+                self._switch_actions["slack"] = asyncio.create_task(self._apply_switch("slack"))
 
     def _transport_running(self, name: str) -> bool:
         channel = self._channels.get(name)
@@ -1451,6 +1478,8 @@ class ChannelService:
             version = (await self._read_runtime_config_versions()).get(name)
             if version is None:
                 return False
+            if name == "slack":
+                await self._heed_slack_word()
             if not self._goes_by(name, version):
                 await self._apply_runtime_config(name, version)
             # After the block, so that a switch that came on does not start the app before.

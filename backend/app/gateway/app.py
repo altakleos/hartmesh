@@ -987,6 +987,7 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.warning("Upload staging file cleanup skipped", exc_info=True)
 
     # Initialize LangGraph runtime components (StreamBridge, RunManager, checkpointer, store)
+    from app.connections.chat_leaving import watch_leaving
     from app.connections.lifetime import connection_service_lifetime, watch_sign_in_service
     from app.gateway.chat_storage import chat_storage_lifecycle
     from app.gateway.gateway_observation import gateway_observation_lifetime
@@ -1058,6 +1059,8 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # feature stores credentials.
         credentials_cipher = await _load_credentials_cipher(startup_config)
         app.state.credentials_cipher = credentials_cipher
+        # The tokens it leaves with are opened with this key.
+        watch_leaving(connection_service, lambda: channel_connections._get_runtime_config_store(Request({"type": "http", "app": app})))
 
         # Enqueue side of the scheduled-run notification outbox (issue #4254).
         # It only needs the durable table, so it is wired with the scheduler;

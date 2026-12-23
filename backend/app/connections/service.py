@@ -23,6 +23,7 @@ from app.connections.cipher import connections_cipher
 from app.connections.sign_in_service import SignInServiceSettings, sign_in_service_report
 from app.connections.store import ConnectionRefusal, ConnectionStore, unavailable
 from app.gateway.provider_keys.cipher import WrappingKeyInvalid
+from deerflow.config import channel_catalog
 from deerflow.config.channel_catalog import SHARED, installed, load_channels
 from deerflow.config.extensions_config import ExtensionsConfig, read_raw_extensions_config
 from deerflow.config.model_provider_catalog import load_providers
@@ -509,7 +510,12 @@ class ConnectionService:
             with self.store.transaction() as session:
                 words = {row.app: (row.state, _iso(row.state_at)) for row in session.scalars(select(ProviderAppRow).where(ProviderAppRow.state_at.is_not(None)))}
                 in_use = {app: self.store.app_for_sign_in(session, self._siblings[app][0], session.get(ConnectionClientRow, app)) for app in apps}
-        report = sign_in_service_report(catalogue, self.sign_in_settings, words, in_use, channels=self._channels_of(catalogue))
+        slack = {}
+        if channel_catalog.SLACK_APP_READY and self.store.sessions is not None:
+            from app.channels.slack_app_state import operator_facts
+
+            slack = operator_facts(self.store.sessions)
+        report = sign_in_service_report(catalogue, self.sign_in_settings, words, in_use, channels=self._channels_of(catalogue), slack=slack)
         return {"sign_in_service": report} if report else {}
 
     def _status(self, snap):

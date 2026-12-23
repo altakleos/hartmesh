@@ -556,13 +556,16 @@ async def test_removing_the_keys_never_removes_the_provider_app(offered, monkeyp
         assert (refused.status_code, refused.json().get("reason")) == (409, "app-changed"), refused.text
         assert MARK not in refused.text
         block = await offered.block()
-        assert (block["app"], block["bot_token"], block["kept"]) == ("provider", bot().token, KEPT)
+        assert (block["app"], block["bot_token"], block["kept"]) == ("provider", bot().token, KEPT | {"team_id": "T1"})
         assert await _accounts(offered) == [("U1", "connected")]
-        await _until(lambda: service._transport_running("slack"))
-        assert Line.events[-1] == ("start", bot().token)
+        await _until(lambda: Line.events[-1] == ("start", bot().token))
         if since == "before":
             assert len(Line.events) == 1, "Not even a restart."
-        assert await service.follow_config("slack") is True and service._transport_running("slack")
+        if still_offered:
+            assert await service.follow_config("slack") is True and service._transport_running("slack")
+        else:
+            await service.follow_config("slack")
+            await _until(lambda: Line.events[-1] == ("stop", bot().token) and not service._channels)
     finally:
         await service.stop()
 
@@ -632,12 +635,13 @@ async def test_nothing_is_asked_about_an_app_that_is_not_offered(offered, monkey
 
 
 async def test_the_kept_keys_are_nobodys_to_read(offered):
-    """No answer of the product shows them, nor that they are there."""
+    """No answer of the product shows them. Only administrators learn that they are there."""
     service = await _in_use(offered)
     try:
         assert (await offered.block())["kept"] == KEPT
         for person in (_user, _non_admin_user):
             answer = await offered.env.client(person).get("/api/channels/providers")
-            assert answer.status_code == 200 and MARK not in answer.text and "kept" not in answer.text
+            assert answer.status_code == 200 and MARK not in answer.text
+            assert ('"kept":true' in answer.text) is (person is _user) and ("kept" in answer.text) is (person is _user)
     finally:
         await service.stop()

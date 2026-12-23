@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import secrets
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -26,6 +27,8 @@ from app.channels.runtime_config_store import (
     runtime_channel_disconnected,
 )
 from app.channels.slack_app import SlackApp, provider_app_in_play, refuse_provider_app, settings_of
+from app.channels.slack_app_state import SlackState, read_state
+from app.channels.slack_line import DOWN_SECONDS
 from app.channels.wechat_qr_login import QRLoginError, WechatQRLogin
 from app.gateway.auth.mode import account_refusal, sign_on_only
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
@@ -75,6 +78,27 @@ class ChannelCredentialFieldResponse(BaseModel):
     required: bool = True
 
 
+class ChatWorkspaceResponse(BaseModel):
+    id: str
+    name: str  # The ID again where the service gave none.
+
+
+class SharedChatAppResponse(BaseModel):
+    """The provider's own app for a chat service, beside one the company sets up itself."""
+
+    in_use: Literal["own", "provider"] | None  # Whose app is set up; None while there is none.
+    state: Literal["open", "stopped", "ended"]
+    tested: bool
+    own_offered: bool
+    # Of the provider's app in use: where, whether Slack removed it, and whether
+    # the keys of the company's own app were kept, and everybody would stay
+    # connected on going back to it.
+    workspace: ChatWorkspaceResponse | None
+    removed: bool
+    kept: bool
+    back_keeps_accounts: bool
+
+
 class ChannelProviderResponse(BaseModel):
     provider: str
     display_name: str
@@ -93,9 +117,12 @@ class ChannelProviderResponse(BaseModel):
     bot_name: str | None = None
     requires_connection: bool = True
     unavailable_reason: str | None = None
-    # Why a set-up app is not running, as a code of the guide's ``refusals``.
+    # Why a set-up app is not running, as a code of the guide's ``refusals``, or
+    # for the provider's app ``app-ended``, ``app-removed`` or ``line-down``.
     # Administrators only; absent when not known for certain.
     reason: str | None = None
+    # In the list, for administrators; absent where the provider's app is neither offered nor in use.
+    shared_app: SharedChatAppResponse | None = None
     auth_mode: str
     setup_mode: Literal["credentials", "wechat_qr"] = "credentials"
     connection_status: str
@@ -435,6 +462,8 @@ def _credential_values(provider: str, channels_config: dict[str, Any]) -> dict[s
     runtime_config = channels_config.get(provider)
     if not isinstance(runtime_config, dict):
         return {}
+    if provider == "slack" and SlackApp.of(runtime_config).origin == "provider":
+        return {}  # Its token is no key of the company's.
 
     values: dict[str, str] = {}
     for field in _credential_fields(provider):
@@ -697,10 +726,18 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
         visible = set(enabled_providers) | ours | saved | set(counts)
         enabled_providers = [name for name in dict.fromkeys([*catalogue.days, *binding_providers]) if name in visible and name in binding_providers]
     states = await switches.current(repo.session_factory) if catalogue and repo else {}
+    slack = await asyncio.to_thread(read_state, catalogue, await _get_runtime_config_store(request)) if catalogue else None
     providers: list[ChannelProviderResponse] = []
     not_set_up = False
     for provider in enabled_providers:
         item = _provider_response(config, channels_config, provider, binding_statuses.get(provider, ()))
+        # The provider's app in use is still the company's to end when it is not offered any more.
+        joined = provider == "slack" and slack is not None and slack.in_use
+        if joined:
+            item.configured = True
+            if slack.reason:
+                item.connectable = item.running = False
+                item.connection_status = "not_connected"
         if catalogue:
             if not admin and not item.configured and provider not in ours:
                 not_set_up = not_set_up or item.enabled
@@ -714,7 +751,7 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
             if state and admin:
                 item.switched_by = state.actor
                 item.switched_at = state.changed_at
-            item.withdrawn = not item.enabled
+            item.withdrawn = not item.enabled and not joined
             item.picture_url = catalogue.urls.get(provider)
             if item.withdrawn:
                 item.configured = provider in saved
@@ -722,11 +759,16 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
                 item.unverified = provider in catalogue.offered and not catalogue.days[provider]
         _add_guide(item, config, admin=admin)
         if admin and item.configured and item.switched_on and not item.running:
-            _add_reason(item)
+            if joined:
+                _add_slack_reason(item, slack, states.get(provider), accounts=bool(counts.get(provider)))
+            else:
+                _add_reason(item)
+        if admin and provider == "slack" and slack and (shared := slack.shared_app(catalogue, own_in_use=item.configured and not joined and not item.withdrawn)):
+            item.shared_app = SharedChatAppResponse(**shared)
         if admin:
             item.connected_count = counts.get(provider, 0)
         else:
-            hidden = {"reason", "credential_values", "credential_fields", "unavailable_reason", "connected_count", "unverified", "switched_by", "switched_at", "guide"}
+            hidden = {"reason", "shared_app", "credential_values", "credential_fields", "unavailable_reason", "connected_count", "unverified", "switched_by", "switched_at", "guide"}
             hidden.update(name for name in ("open", "find") if getattr(item, name) is None)
             item = ChannelProviderResponse.model_validate(item.model_dump(exclude=hidden))
         providers.append(item)
@@ -740,6 +782,21 @@ def _add_reason(item: ChannelProviderResponse) -> None:
     reason = ask(item.provider) if ask else None
     if isinstance(reason, str):
         item.reason = reason
+
+
+def _add_slack_reason(item: ChannelProviderResponse, slack: SlackState, switch: switches.ChannelSwitch | None, *, accounts: bool) -> None:
+    """Why the provider's app does not run. Its keys are nothing an administrator can check."""
+    from app.channels.service import get_channel_service
+
+    reason, item.unavailable_reason = slack.reason, None
+    if reason is None and not item.connectable:
+        # A line that is only just being opened is no news, in whichever process.
+        begun = getattr(get_channel_service(), "running_since", None)
+        changed = max(slack.changed_at, switch.changed_at.timestamp() if switch else 0)
+        if time.time() - changed >= DOWN_SECONDS and not (isinstance(begun, float) and time.monotonic() - begun < DOWN_SECONDS):
+            reason = "line-down"
+    if reason:
+        item.reason, item.unavailable_reason = reason, slack.text(reason, accounts=accounts)
 
 
 def _describe_pause(item: ChannelProviderResponse) -> None:
@@ -816,7 +873,7 @@ async def disconnect_channel_connection(connection_id: str, request: Request) ->
     return Response(status_code=204)
 
 
-@router.delete("/{provider}/runtime-config", response_model=ChannelProviderResponse)
+@router.delete("/{provider}/runtime-config", response_model=ChannelProviderResponse, response_model_exclude={"shared_app"})
 async def disconnect_channel_provider_runtime(provider: str, request: Request) -> ChannelProviderResponse:
     """Disable a shared channel after confirmation with X-HartMesh-Channel-Action: disable-for-everyone."""
     await require_admin_user(request, detail=_ADMIN_REQUIRED_DETAIL)
@@ -947,7 +1004,7 @@ async def get_channel_connect_status(provider: str, attempt_id: str, request: Re
     return ChannelConnectStatusResponse(connection_id=connection_id)
 
 
-@router.post("/{provider}/runtime-config", response_model=ChannelProviderResponse)
+@router.post("/{provider}/runtime-config", response_model=ChannelProviderResponse, response_model_exclude={"shared_app"})
 async def configure_channel_provider_runtime(
     provider: str,
     body: ChannelRuntimeConfigRequest,
@@ -969,6 +1026,8 @@ async def _configure_channel_provider_runtime(provider: str, body: ChannelRuntim
     if not provider_config.enabled:
         raise HTTPException(status_code=400, detail="Channel provider is not enabled")
 
+    if provider == "slack" and config._catalog and not config._catalog.own_offered(provider):
+        raise Refusal("An app of your own is not offered for Slack on this installation, so nothing was changed.", reason="way-not-offered", status=409)
     channels_config = await _get_channels_config(request)
     existing = channels_config.get(provider)
     runtime_config, given = dict(existing) if isinstance(existing, dict) else {}, body.values
