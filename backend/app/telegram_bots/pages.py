@@ -70,6 +70,7 @@ def page_address(
     work_id: str | None = None,
     request_id: str | None = None,
     task_id: str | None = None,
+    time_id: str | None = None,
     target: tuple[str, str] | None = None,
     permissions: str | None = None,
     ceilings: frozenset[str] | None = None,
@@ -122,6 +123,11 @@ def page_address(
             return workspace(settings="memory")
         return workspace("/chats") if key == "web.conversations" else None
 
+    if key == "web.task":
+        # Where its owner can act: the assignment that holds the task back, or the time that failed.
+        if work_id:
+            return workspace("/instances", instance=link.agent_ref, work=work_id)
+        return workspace("/attention", synth=link.agent_ref, task=task_id, time=time_id) if task_id and time_id else None
     if key == "policy.off":
         return workspace("/instances", instance=link.agent_ref)
     if key not in _TABS:

@@ -1716,11 +1716,14 @@ class TelegramBotChannel(TelegramChannel):
         return await self._services.outbox.plan_product(_captured_link or self.link, source_id=source_id, parts=[part], inbox_rows=inbox_rows, finish_route=finish_route, message_thread_id=thread)
 
     async def _render_source(self, link: BotLink, source: dict, *, plain: bool = False) -> str:
+        from app.telegram_bots import task_time_notices
         from app.telegram_bots.presentation import PRIVACY_KEYS, privacy_values
         from app.telegram_bots.producer import PermanentDeliveryError
 
         if set(source) != {"key", "values"} or not isinstance(source["key"], str) or not isinstance(source["values"], dict):
             raise PermanentDeliveryError("unsupported-source")
+        if source["key"] == task_time_notices.KEY:
+            return await task_time_notices.render_time(self._services, link, source, now=self._now(), plain=plain)
         from app.telegram_bots.publication import PRESS_REPLIES, uses_provider_copy
 
         settings = await await_drained(self._services.settings.get(link.owner_user_id))
@@ -2107,12 +2110,18 @@ class TelegramBotChannel(TelegramChannel):
         scheduled_notice = "scheduled_task" in saved.item.payload or source_key in SCHEDULED_NOTICE_KEYS
         if scheduled_notice and not valid_scheduled_notice(saved.item, part, saved.link, config=self._services.config):
             raise PermanentDeliveryError("unsupported-notification-source")
+        from app.telegram_bots import task_time_notices
+
+        time_notice = task_time_notices.owns(saved.item)
+        if time_notice and not task_time_notices.valid_time_notice(saved.item, part, saved.link):
+            raise PermanentDeliveryError("unsupported-notification-source")
 
         if (
             saved.item.class_ != "reply"
             and work_part is None
             and not rejected_notice(saved.item)
             and not scheduled_notice
+            and not time_notice
             and (
                 set(saved.item.payload) - {"presentation_version", "notification_reserved_at"}
                 or set(part.get("source_ref", {})) != {"key", "values"}
@@ -2224,7 +2233,8 @@ class TelegramBotChannel(TelegramChannel):
             text = work_part[1] if part.get("plain_fallback", False) else work_part[0]
         elif model_part is None:
             text = await self._render_source(saved.link, part["source_ref"], plain=part.get("plain_fallback", False))
-            if uses_provider_copy(saved.link, source_key):
+            if uses_provider_copy(saved.link, source_key) or time_notice:
+                # Its words are read from the database, and read again before it goes out.
                 support_source = part["source_ref"]
             if saved.link.agent_kind == "instance" and source_key in CONNECTION_DISCLOSURE_KEYS:
                 rendered_disclosure = text
@@ -2269,7 +2279,7 @@ class TelegramBotChannel(TelegramChannel):
                 text += "\n" + (button["url"] if part.get("plain_fallback") else escape(button["url"]))
             else:
                 shown = list(markup.inline_keyboard) if isinstance(markup, InlineKeyboardMarkup) else []
-                markup = InlineKeyboardMarkup([[InlineKeyboardButton(render_plain(button_label, settings.locale), url=button["url"])], *shown])
+                markup = InlineKeyboardMarkup([[InlineKeyboardButton(render_plain(button_label, settings.locale, product=self._services.product_name), url=button["url"])], *shown])
         if part.get("force_reply"):
             from telegram import ForceReply
 

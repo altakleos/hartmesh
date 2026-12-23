@@ -62,6 +62,8 @@ FIRST_KEYS: frozenset[str] = frozenset(
         "delivery.failed",
         "scheduled.failed",
         "scheduled.paused",
+        "task.unfinished",
+        "task.skipped",
         "policy.protected",
         "policy.unprotected",
         "policy.off",

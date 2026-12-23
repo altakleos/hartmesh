@@ -388,6 +388,7 @@ TIME_METHODS = {
     "create": None,
     "set_finalization_observer": None,
     "set_web_notice_observer": None,
+    "set_time_observer": None,
     "previous_occurrence": None,
     "list_by_task": None,
     "run_number": None,

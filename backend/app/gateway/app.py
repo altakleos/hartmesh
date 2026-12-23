@@ -1089,13 +1089,16 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 return await get_owned_worker_task(app.state.run_manager, run_id)
 
             if getattr(app.state, "scheduled_task_repo", None) is not None and getattr(app.state, "scheduled_task_run_repo", None) is not None:
-                web_notice_observer = None
+                web_notice_observer = time_observer = None
                 if "telegram_bots" in (getattr(startup_config, "model_extra", None) or {}):
                     from app.telegram_bots.config import load_config as load_telegram_config
                     from app.telegram_bots.scheduled_notices import scheduled_notice_observer
+                    from app.telegram_bots.task_time_notices import task_time_observer
                     from deerflow.persistence.engine import get_session_factory
 
-                    web_notice_observer = scheduled_notice_observer(get_session_factory(), load_telegram_config(startup_config))
+                    telegram_config = load_telegram_config(startup_config)
+                    web_notice_observer = scheduled_notice_observer(get_session_factory(), telegram_config)
+                    time_observer = task_time_observer(get_session_factory(), telegram_config)
                 scheduled_task_service = ScheduledTaskService(
                     max_run_seconds=startup_config.scheduler.max_run_seconds,
                     stop_run=_stop_scheduled_run,
@@ -1114,6 +1117,7 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                     connection_repo=notification_connection_repo,
                     notification_repo=scheduled_notification_repo,
                     web_notice_observer=web_notice_observer,
+                    time_observer=time_observer,
                 )
                 app.state.scheduled_task_service = scheduled_task_service
                 if startup_config.scheduler.enabled:

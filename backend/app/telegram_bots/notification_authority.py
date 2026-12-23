@@ -72,6 +72,17 @@ async def authorize_notification(host, captured, *, silent, now):
             # ordinary-chat binding through the final dispatch boundary.
             task = ScheduledTaskRow
             query = query.join(task, and_(task.id == task_id, task.user_id == bot.owner_user_id)).where(bot.agent_kind == "lead_agent", bot.agent_ref == "lead_agent")
+        time_id = captured.item.payload.get("task_time")
+        if time_id is not None:
+            from app.telegram_bots.task_time_notices import may_speak, still_told
+            from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow, ScheduledTaskPieceRow
+            from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
+            from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
+
+            if agents is None:
+                raise DeliveryClaimRetired()
+            time, piece, task, details = ScheduledTaskRunRow, ScheduledTaskPieceRow, ScheduledTaskRow, ScheduledTaskDetailsRow
+            query = query.join(time, time.id == time_id).join(piece, piece.occurrence_id == time.id).join(task, task.id == time.task_id).join(details, details.task_id == task.id).where(still_told(), may_speak())
         if source_routes is not None:
             query = query.add_columns(RoleLimitRow).outerjoin(RoleLimitRow, RoleLimitRow.subject == UserRow.oauth_id)
         async with host.links.session_factory() as reader:
@@ -108,6 +119,7 @@ async def authorize_notification(host, captured, *, silent, now):
             policy = "allowed" if policy is None else policy
             if (
                 instance.status != "active"
+                and time_id is None  # may_speak() decided it in the query.
                 or not agent_access.meets(permissions)
                 or policy not in POLICIES
                 or policy == "off"

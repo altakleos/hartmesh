@@ -140,6 +140,11 @@ MANAGEMENT_KEYS = frozenset(
 
 
 SCHEDULED_NOTICE_KEYS = frozenset({"scheduled.failed", "scheduled.paused"})
+TASK_FIRST_KEYS = frozenset({"task.unfinished", "task.skipped"})
+TASK_KEYS = TASK_FIRST_KEYS | frozenset(
+    "task.again task.next task.why.error task.why.limit task.why.paused task.why.paused_before task.why.file_gone task.why.waited task.why.not_started "
+    "task.held.question task.held.answered task.held.changes task.hour task.hours task.minutes task.today task.yesterday".split()
+)
 
 
 def test_text_catalog_locales_have_equal_keys():
@@ -160,6 +165,7 @@ def test_text_catalog_locales_have_equal_keys():
         | INSTANCE_FAILURE_KEYS
         | INSTANCE_AVAILABILITY_KEYS
         | SCHEDULED_NOTICE_KEYS
+        | TASK_KEYS
         | {"error.model_unanswered_admin", "error.no_model", "error.no_model_admin", "error.model_too_long"}
         == {key for key in catalog("en") if not key.startswith(("label.", "menu."))}
     )
@@ -290,7 +296,7 @@ def test_alert_texts_fit_200_characters():
 
 
 def test_first_keys_are_exact_fixed_notice_subset():
-    assert FIRST_KEYS == WORK_NEWS_FIRST_KEYS | POLICY_KEYS | SCHEDULED_NOTICE_KEYS | {
+    assert FIRST_KEYS == WORK_NEWS_FIRST_KEYS | POLICY_KEYS | SCHEDULED_NOTICE_KEYS | TASK_FIRST_KEYS | {
         "ask.info",
         "ask.decision",
         "review.ready",

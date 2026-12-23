@@ -1345,6 +1345,20 @@ boundary; the admitted edit drains cancellation.
 A missing edit target is superseded without sending a new summary.
 
 
+## Times of a synth's task
+
+News about an attempt a task's time caused is `attempt.failed`, `result.done` and the
+like as always; `AttemptNotice` and `ResultNoticeProjection` join the time by its
+Work and use the task's title. Questions and reviews keep the assignment's own words.
+Nothing is said about an attempt when the scheduler starts the same time again.
+
+A time that never had a run has no Work event. The scheduler calls the run
+repository's time observer in the transaction that ends it, and
+`task_time_notices.py` queues the occurrence id alone. The words, the owner and
+the reason are read when it is sent and once more at the final SQL snapshot.
+One question, answer or change holding a task back is one message however many
+times it skips. A paused synth's bot sends only the message about the pause.
+
 ## Assignment inventory and view primitives
 
 `AttentionReader.open_list` scans the complete owner-visible Work inventory

@@ -193,6 +193,7 @@ class ScheduledTaskService:
         connection_repo=None,
         notification_repo=None,
         web_notice_observer: WebNoticeObserver | None = None,
+        time_observer: Callable[..., Awaitable[None]] | None = None,
         own_stop_available: bool | None = None,
         resolve_human_input_request: Callable[[RunRecord], Any] | None = None,
         event_store=None,
@@ -242,6 +243,8 @@ class ScheduledTaskService:
         self._workers: tuple[Worker, ...] = (self._run_worker, *workers)
         self._kinds = frozenset().union(*(worker.kinds for worker in self._workers))
         self._install_finalization_observers()
+        if time_observer is not None:
+            task_run_repo.set_time_observer(time_observer)
 
     def _worker_for(self, row: dict[str, Any]) -> Worker:
         kind = row.get("context_mode")

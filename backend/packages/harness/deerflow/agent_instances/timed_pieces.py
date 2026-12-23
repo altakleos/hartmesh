@@ -82,6 +82,18 @@ def _attempt_of(piece):
     return and_(AgentWorkAttemptRow.work_id == piece.work_id, AgentWorkAttemptRow.activation_id == piece.activation_id)
 
 
+async def starts_again(session: AsyncSession, attempt: AgentWorkAttemptRow) -> bool:
+    """Whether this start was made for a time and lost before its run: the time goes on and makes another, or tells why not."""
+    if not timed_tasks.SYNTH_TASKS_READY or attempt.run_id is not None:
+        return False
+    occurrence_id = await session.scalar(select(ScheduledTaskPieceRow.occurrence_id).where(ScheduledTaskPieceRow.work_id == attempt.work_id))
+    return occurrence_id is not None and attempt.activation_id in {_start_id(occurrence_id, number) for number in range(MAX_STARTS)}
+
+
+def _start_id(occurrence_id: str, number: int) -> str:
+    return derived("task-start", occurrence_id, str(number))
+
+
 class TimedPieces:
     def __init__(self, work: AgentWork | None, *, sessions: async_sessionmaker[AsyncSession] | None = None) -> None:
         """While the storage of synths is off there is no ``work``: then only ``recover`` can be asked, with ``sessions``."""
@@ -153,7 +165,7 @@ class TimedPieces:
                 held = await timed_tasks.holds_back(session, task.id, besides=occurrence_id)
                 if held is not None and held.ends(repeats=task.schedule_type != "once"):
                     raise AgentConflict("The time may not start any more", reason="held")
-                piece.work_id, piece.activation_id, piece.repeats = work_id, self._start_id(piece), repeats
+                piece.work_id, piece.activation_id, piece.repeats = work_id, _start_id(occurrence_id, piece.starts), repeats
                 if task.schedule_type == "once" and task.next_run_at is None:
                     # Its date left with this time. One it was given since is still to come.
                     task.status = "completed"
@@ -191,10 +203,6 @@ class TimedPieces:
             except (SpaceConflict, FilesystemUnavailable) as exc:
                 raise ResidentFilesBusy(synth.name) from exc
 
-    @staticmethod
-    def _start_id(piece: ScheduledTaskPieceRow) -> str:
-        return derived("task-start", piece.occurrence_id, str(piece.starts))
-
     async def next_start(self, claim: ScheduledLaunchClaim, *, owner_id: str) -> TimedStart:
         """The start to ask for: the one under way, or a new one if that was lost before its run."""
 
@@ -207,7 +215,7 @@ class TimedPieces:
                     if piece.starts + 1 >= MAX_STARTS:
                         raise AgentConflict("Every start was lost before a run existed", reason="run-never-started")
                     piece.starts += 1
-                    piece.activation_id = self._start_id(piece)
+                    piece.activation_id = _start_id(piece.occurrence_id, piece.starts)
                     attempt = None
                 if attempt is not None:
                     return TimedStart(details.instance_id, piece.work_id, ActivateWork.model_validate(attempt.request), attempt.run_id, attempt.thread_id)

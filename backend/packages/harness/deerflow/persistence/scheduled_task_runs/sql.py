@@ -57,6 +57,7 @@ _SCHEDULER_BUDGET_LOCK_KEY = 4694001
 # Asked in the transaction that admits or starts a time, before the task is
 # locked: ``hold(session, task_id, besides=<the time itself>)``.
 Hold = Callable[..., Awaitable[Held | None]]
+TimeObserver = Callable[[AsyncSession, ScheduledTaskRow, ScheduledTaskRunRow, ScheduledTaskPieceRow], Awaitable[None]]
 
 
 def _launch_lease_time(session: AsyncSession, *, seconds_from_now: int = 0):
@@ -215,6 +216,7 @@ class ScheduledTaskRunRepository:
         self._recovery_terminal_publisher = recovery_terminal_publisher
         self._finalization_observer: FinalizationObserver | None = None
         self._web_notice_observer: WebNoticeObserver | None = None
+        self._time_observer: TimeObserver | None = None
         # Occurrences whose startup repair failed, with the launch-claim
         # generation observed at the scan. Nothing later in a single-instance
         # poll revisits a ``running`` occurrence whose durable run is missing,
@@ -228,6 +230,14 @@ class ScheduledTaskRunRepository:
 
     def set_web_notice_observer(self, callback: WebNoticeObserver | None) -> None:
         self._web_notice_observer = callback
+
+    def set_time_observer(self, callback: TimeObserver | None) -> None:
+        """``callback(session, task, time, piece)`` is told, before the commit, of each time of a synth's task that ends by itself without a result of its work."""
+        self._time_observer = callback
+
+    async def _tell(self, session: AsyncSession, task: ScheduledTaskRow, row: ScheduledTaskRunRow, piece: ScheduledTaskPieceRow) -> None:
+        if self._time_observer is not None:
+            await self._time_observer(session, task, row, piece)
 
     @staticmethod
     def _row_to_dict(row: ScheduledTaskRunRow) -> dict[str, Any]:
@@ -436,6 +446,8 @@ class ScheduledTaskRunRepository:
                 if piece is not None:
                     await session.flush()
                     session.add(piece)
+                    if held is not None:
+                        await self._tell(session, task, row, piece)
                 await session.commit()
             except IntegrityError:
                 await session.rollback()
@@ -511,6 +523,7 @@ class ScheduledTaskRunRepository:
             await session.delete(row)
             row, piece = await session.get(ScheduledTaskRunRow, before.occurrence_id), before
         self._nothing_starts(task, row, piece, held, due_at=due_at, now=now)
+        await self._tell(session, task, row, piece)
         return row
 
     async def request_stop(self, task_run_id: str, *, task_id: str, run_id: str, user_id: str) -> bool:
@@ -1039,8 +1052,7 @@ class ScheduledTaskRunRepository:
         found = select(attempt.id).join(piece, and_(piece.work_id == attempt.work_id, piece.activation_id == attempt.activation_id))
         return await session.scalar(found.where(piece.occurrence_id == row.id, attempt.status.in_(UNRESOLVED)).limit(1)) is not None
 
-    @staticmethod
-    async def _end_synths_time(session: AsyncSession, task: ScheduledTaskRow | None, row: ScheduledTaskRunRow, outcome: str, detail: dict | None = None) -> None:
+    async def _end_synths_time(self, session: AsyncSession, task: ScheduledTaskRow | None, row: ScheduledTaskRunRow, outcome: str, detail: dict | None = None) -> None:
         """Write beside a synth's time why it ended without work: with an attempt, it was the work that failed."""
         if task is None or task.context_mode != SYNTH_CONTEXT_MODE:
             return
@@ -1050,6 +1062,7 @@ class ScheduledTaskRunRepository:
             started = piece.work_id is not None and await session.scalar(attempt) is not None
             piece.outcome, piece.detail = "error" if started else outcome, detail
             piece.ended_at = piece.ended_at or row.finished_at
+            await self._tell(session, task, row, piece)
 
     async def fail_launching_run(
         self,

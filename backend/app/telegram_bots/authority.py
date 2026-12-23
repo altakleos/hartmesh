@@ -454,6 +454,11 @@ class TelegramAuthority:
             rejected = await rejected_eligibility(self, current, item)
             if rejected is not None:
                 return rejected
+            from app.telegram_bots import task_time_notices
+
+            untold = await task_time_notices.eligibility(self.links.session_factory, current, item)
+            if untold is not None:
+                return untold
             policy = await self.instance_policy(current)
             if policy == "off":
                 return DeliveryEligibility.skip("policy-off")
@@ -535,6 +540,8 @@ class TelegramAuthority:
             target = await self._supported_target(current)
             # The producer validates the reserved status allowlist and shape.
             if target in {"agent_unavailable", "instance_paused"} and item.payload.get("delivery_kind") == "status_notice":
+                return await allowed()
+            if target == "instance_paused" and await task_time_notices.tells_of_pause(self.links.session_factory, item):
                 return await allowed()
             if target != "ok":
                 return DeliveryEligibility.wait()

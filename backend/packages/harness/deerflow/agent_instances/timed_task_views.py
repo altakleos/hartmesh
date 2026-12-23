@@ -84,6 +84,12 @@ async def _pieces(session, work_ids) -> dict[str, _Piece]:
     return pieces
 
 
+async def state_of(session, work_id: str) -> str | None:
+    """How the assignment of a time stands now."""
+    piece = (await _pieces(session, [work_id])).get(work_id)
+    return piece.state(None) if piece is not None else None
+
+
 def _at():
     """Where a time stands among the others: a counted skip at its last one."""
     return func.coalesce(ScheduledTaskPieceRow.last_at, ScheduledTaskRunRow.created_at)

@@ -17,7 +17,37 @@ def concealed_attempt(key, values):
     return "concealed.interrupted" if key in {"interrupted", "attempt.stopped_restart"} else "concealed.no_result"
 
 
+def limit_text(seconds, locale):
+    if seconds % 3600:
+        return render("task.minutes", locale, n=max(1, round(seconds / 60)))
+    return render("task.hour", locale) if seconds == 3600 else render("task.hours", locale, n=seconds // 3600)
+
+
+def with_next(body, key, locale, moment):
+    """Add when the task runs next. After several lines it has its own."""
+    sentence = render(key, locale, next=moment)
+    return body + ("\n" if "\n" in body else "" if locale == "zh-CN" else " ") + sentence
+
+
 def attempt_html(key, values, locale):
+    """``time`` stands beside the values of work that a time of a task started; then the task gives the name."""
+    time = values.get("time")
+    if time is None:
+        return _attempt_html(key, values, locale)
+    if time["reason"] == "limit":
+        body = render("task.why.limit", locale, name=values["name"], limit=limit_text(time["limit"], locale))
+    elif time["reason"] is not None:
+        body = render("task.why." + time["reason"], locale, name=values["name"])
+    elif key == "attempt.failed" and values.get("step_limit") is not True and values.get("reason") not in FAILED_REASONS:
+        body = render("task.why.error", locale, name=values["name"])
+    else:
+        body = _attempt_html(key, values, locale).partition("\n")[2]
+    if time["next"] is not None:
+        body = with_next(body, "task.again", locale, time["next"])
+    return render("task.unfinished", locale, task=time["task"]) + "\n" + body
+
+
+def _attempt_html(key, values, locale):
     if key == "interrupted":
         reason = values.get("reason")
         title = "interrupted.title_not_started" if reason in NOT_STARTED else "interrupted"

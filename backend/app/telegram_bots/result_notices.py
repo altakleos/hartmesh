@@ -22,7 +22,7 @@ def present_result(work, *, key, name, person, protected, locale, capacity, max_
         html = render("concealed.result", locale)
         keyboard = [[{"label": "label.show", "kind": "reveal", "target_kind": "outbox", "target_id": outbox_id, "payload": {"outbox_id": outbox_id}}]]
     else:
-        html = render(key, locale, objective=work["objective"], name=name, statement=work["outcome"]["statement"], person=person or "")
+        html = render(key, locale, objective=work.get("task") or work["objective"], name=name, statement=work["outcome"]["statement"], person=person or "")
         if work.get("suggestion"):
             html += "\n\n" + render("result.suggestion", locale, name=name, suggestion=work["suggestion"]["statement"])
             if suggestion_controls:
