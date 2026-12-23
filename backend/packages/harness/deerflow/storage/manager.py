@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+import os
 import threading
 from copy import deepcopy
 from pathlib import Path
@@ -36,6 +37,8 @@ logger = logging.getLogger(__name__)
 
 # Backend packages live in <this dir>/backends/<name>/.
 _BACKENDS_DIR = Path(__file__).parent / "backends"
+# Lies in the default root and says that contents were kept somewhere else.
+_ELSEWHERE = "kept-elsewhere"
 # Sentinel attribute each backend's __init__ exposes (a BlobStore subclass).
 _STORE_CLASS_ATTR = "STORE_CLASS"
 
@@ -155,6 +158,32 @@ def _resolve_backend_config(cfg: BlobStorageConfig) -> dict[str, Any]:
     return backend_config
 
 
+def _note_elsewhere(backend: str, backend_config: dict[str, Any]) -> None:
+    """Leave a trace of a store outside the default root, which nothing shows once it is out of the configuration."""
+    default = Path(_default_backend_config()["root"])
+    if backend != "local_fs" or Path(backend_config["root"]) != default:
+        default.mkdir(parents=True, exist_ok=True)
+        (default / _ELSEWHERE).touch()
+
+
+def may_hold_contents(cfg: BlobStorageConfig | None) -> bool:
+    """Whether a store is or ever was used here. Raises if a root cannot be read: that says nothing about what is in it."""
+    if cfg is not None and cfg.enabled:
+        return True
+    default = Path(_default_backend_config()["root"])
+    configured = Path(_resolve_backend_config(cfg)["root"]) if cfg is not None else default
+
+    def unread(error: OSError) -> None:
+        if not (isinstance(error, FileNotFoundError) and error.filename == str(default)):
+            raise error
+
+    for root in {default, configured}:
+        for folder, folders, files in os.walk(root, onerror=unread):
+            if files or any(os.path.islink(os.path.join(folder, name)) for name in folders):
+                return True
+    return False
+
+
 def get_blob_store_if_enabled() -> BlobStore | None:
     """Return the singleton store, or ``None`` when the store is disabled.
 
@@ -193,6 +222,7 @@ def _get_blob_store_if_enabled() -> BlobStore | None:
 
         cls = _resolve_store_class(cfg.backend)
         new_store = cls.from_config(backend_config)
+        _note_elsewhere(cfg.backend, backend_config)
         if _blob_store is not None:
             _retired_blob_stores.append(_blob_store)
         _blob_store = new_store
@@ -220,5 +250,6 @@ __all__ = [
     "BlobStoreError",
     "get_blob_store",
     "get_blob_store_if_enabled",
+    "may_hold_contents",
     "reset_blob_store",
 ]

@@ -329,7 +329,7 @@ async def _abandoned(stores, kind: str) -> list[str]:
     async with stores.sf() as session:
         metadata = {"scheduled_task_id": names[2], "scheduled_task_run_id": names[2]}
         session.add(RunRow(run_id=f"done-{kind}", thread_id=f"thread-{names[2]}", user_id="owner", status="success", metadata_json=metadata))
-        await session.execute(update(ScheduledTaskRow).where(ScheduledTaskRow.id == names[3]).values(status="running"))
+        await session.execute(update(ScheduledTaskRow).where(ScheduledTaskRow.id == names[3]).values(status="running", next_run_at=None))
         await session.commit()
     return names
 

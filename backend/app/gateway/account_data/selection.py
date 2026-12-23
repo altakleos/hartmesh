@@ -1,0 +1,219 @@
+"""Which rows the register means, and in which order they go.
+
+It only builds statements; it runs none of them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from graphlib import TopologicalSorter
+
+import sqlalchemy as sa
+
+import deerflow.persistence.models  # noqa: F401 -- fills Base.metadata
+from app.gateway.account_data.register import TABLES, Decision, Gone, Table, Whose
+from deerflow.agent_instances.conversation_people import here
+from deerflow.agent_instances.ownership import person_key
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
+from deerflow.persistence.agent_instances.proposals import AgentProposalRow
+from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
+from deerflow.persistence.base import Base
+from deerflow.persistence.channel_connections.model import ChannelOAuthStateRow
+from deerflow.persistence.spaces.files import SpaceBackingRow
+from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.persistence.user.model import UserRow
+
+_ENTRIES = {table.name: table for table in TABLES}
+
+
+def _ids(column, *where) -> sa.Select:
+    return sa.select(column).where(*where).correlate(None)
+
+
+def _in_it(*who) -> sa.Select:
+    """The conversations somebody is in now, by the product's own rule."""
+    row = AgentConversationParticipantRow
+    return _ids(row.thread_id, *here(row.thread_id)[1:], *who)
+
+
+def allowed(whose: Whose, gone: Gone) -> sa.Select:
+    """Those of the given ids that nobody but the person uses. An id somebody else uses is left out, whoever passed it.
+
+    Every condition of ``rows`` asks this again, so it is also asked by the statement
+    that deletes. The answer holds until the end of that transaction because
+    ``statements`` begins with locks: whoever adds a person to a conversation, shares a
+    synth or grants a Space locks the same row before, so it is either seen here or
+    refused afterwards. Files go only for the ids this returns under those locks.
+    """
+    if whose is Whose.CHAT:
+        # An assignment belongs to its synth, whoever began it.
+        assignments = _ids(AgentConversationRow.thread_id, AgentConversationRow.kind == "assignment", AgentConversationRow.instance_id.not_in(allowed(Whose.SYNTH, gone)))
+        person = AgentConversationParticipantRow
+        # Also once the account is released, when the product's rule no longer counts the person.
+        theirs = _ids(person.thread_id, person.user_id == gone.account_id, person.left_at.is_(None))
+
+        def nobody_else(thread_id):
+            return thread_id.in_(list(gone.thread_ids)), thread_id.not_in(_in_it(person.user_id != gone.account_id)), thread_id.not_in(assignments)
+
+        # A synth's conversation whose own row went first: only its id and who began it are left, and what a deletion has still to remove.
+        bound = AgentConversationRow
+        ended = _ids(bound.thread_id, *nobody_else(bound.thread_id), sa.or_(bound.requester_id == gone.account_id, bound.thread_id.in_(theirs)), bound.thread_id.not_in(_ids(ThreadMetaRow.thread_id)))
+        there = _ids(ThreadMetaRow.thread_id, *nobody_else(ThreadMetaRow.thread_id), sa.or_(ThreadMetaRow.user_id == gone.account_id, ThreadMetaRow.thread_id.in_(theirs)))
+        return sa.select(sa.union_all(there, ended).subquery().c.thread_id)
+    if whose is Whose.SYNTH:
+        return _ids(
+            AgentInstanceRow.id,
+            AgentInstanceRow.id.in_(list(gone.synth_ids)),
+            AgentInstanceRow.sharing == "private",
+            sa.func.coalesce(AgentInstanceRow.owner_id, AgentInstanceRow.previous_owner_id) == gone.account_id,
+            AgentInstanceRow.id.not_in(_ids(AgentInstanceGrantRow.instance_id, AgentInstanceGrantRow.user_id != gone.account_id)),
+        )
+    if whose in (Whose.SPACE, Whose.RECLAIMED):
+        # The files of a synth lie in a Space that belongs to the company, so that one is found by the synth.
+        own = sa.and_(SpaceRow.custody_kind == "personal", SpaceRow.custodian_kind == "human", SpaceRow.custodian_id == gone.account_id)
+        homes = _ids(AgentInstanceRow.home_id, AgentInstanceRow.id.in_(allowed(Whose.SYNTH, gone)), AgentInstanceRow.home_id.is_not(None))
+        of_others = _ids(AgentInstanceRow.home_id, AgentInstanceRow.id.not_in(allowed(Whose.SYNTH, gone)), AgentInstanceRow.home_id.is_not(None))
+        synths = _ids("agent:" + AgentInstanceRow.id, AgentInstanceRow.id.not_in(allowed(Whose.SYNTH, gone)))
+        granted = _ids(
+            SpaceGrantRow.space_id,
+            sa.or_(sa.and_(SpaceGrantRow.principal_kind == "human", SpaceGrantRow.subject_id != gone.account_id), SpaceGrantRow.subject_id.in_(synths)),
+        )
+        # The reclaiming takes the row that leads to the volume away, as its last step.
+        reclaimed = (SpaceRow.status == "deleted", SpaceRow.mode == "native", SpaceRow.id.not_in(_ids(SpaceBackingRow.space_id)))
+        return _ids(
+            SpaceRow.id,
+            SpaceRow.id.in_(list(gone.space_ids)),
+            sa.or_(own, SpaceRow.id.in_(homes)),
+            SpaceRow.id.not_in(of_others),
+            SpaceRow.id.not_in(granted),
+            *(reclaimed if whose is Whose.RECLAIMED else ()),
+        )
+    raise ValueError(f"{whose} is not found by ids")
+
+
+def _unused_definition(_gone: Gone) -> sa.ColumnElement[bool]:
+    asked = AgentLifecycleRow.request["definition_revision"].as_string()
+    used = [_ids(row.definition_revision) for row in (AgentInstanceRow, AgentWorkRow, AgentWorkAttemptRow)]
+    used += [_ids(AgentProposalRow.base_revision), _ids(asked, AgentLifecycleRow.phase == "pending", asked.is_not(None))]
+    return sa.and_(*(sa.column("revision").not_in(one) for one in used))
+
+
+# What ``found`` alone cannot say. The reason in the register says why.
+_ONLY: dict[str, Callable[[Gone], sa.ColumnElement[bool]]] = {
+    "agent_definition_revisions": _unused_definition,
+    "extension_execution_leases": lambda gone: sa.column("expires_at") <= gone.now,
+    "storage_space_events": lambda _gone: sa.column("action") == "rename",
+    "storage_space_file_operations": lambda _gone: sa.func.coalesce(sa.column("request", sa.JSON)["action"].as_string(), "").not_in(("release", "host-release")),
+}
+
+
+def _in_chats(table: Table) -> bool:
+    """Whether *table* holds parts of conversations."""
+    return any(whose in (Whose.CHAT, Whose.LEFTOVER) if isinstance(whose, Whose) else _in_chats(_ENTRIES[whose.partition(".")[0]]) for whose in table.found.values())
+
+
+def rows(table: Table, gone: Gone, *, of_chats: bool = False) -> sa.ColumnElement[bool]:
+    """The rows of *table* that go or lose their name, as a condition on that one table.
+
+    ``of_chats`` means only those that are part of the given conversations, and
+    nothing else of the person's.
+    """
+    matches = []
+    for column, whose in table.found.items():
+        here = sa.column(column)
+        if of_chats and isinstance(whose, Whose) and whose not in (Whose.CHAT, Whose.LEFTOVER):
+            continue
+        if whose is Whose.PERSON:
+            matches.append(here == gone.account_id)
+        elif whose is Whose.LEFTOVER:
+            thread = sa.column("thread_id")
+            matches.append(sa.and_(here == gone.account_id, thread.not_in(_ids(ThreadMetaRow.thread_id)), thread.in_(list(gone.thread_ids)) if of_chats else sa.true()))
+        elif isinstance(whose, Whose):
+            matches.append(here.in_(allowed(whose, gone)))
+        else:
+            parent, parent_column = whose.split(".")
+            matches.append(here.in_(sa.select(sa.column(parent_column)).select_from(sa.table(parent)).where(rows(_ENTRIES[parent], gone, of_chats=of_chats))))
+    only = _ONLY.get(table.name)
+    return sa.and_(sa.or_(sa.false(), *matches), only(gone) if only else sa.true())
+
+
+def order() -> list[Table]:
+    """The tables that change, each after all that is found by it or points at it."""
+    acting = {name: table for name, table in _ENTRIES.items() if table.found}
+    first: dict[str, set[str]] = {name: set(table.after) for name, table in acting.items()}
+    for name, table in acting.items():
+        leads = {whose.partition(".")[0] for whose in table.found.values() if not isinstance(whose, Whose)}
+        if Whose.CHAT in table.found.values():
+            leads.add("threads_meta")
+        if name in Base.metadata.tables:
+            leads |= {parent for key in Base.metadata.tables[name].foreign_keys if (parent := key.column.table.name) in acting and acting[parent].decision is Decision.GOES}
+        for parent in leads - {name}:
+            first[parent].add(name)
+    return [acting[name] for name in TopologicalSorter(first).static_order()]
+
+
+def _locks(gone: Gone, dialect: str) -> Iterator[tuple[str, sa.Select]]:
+    code = ChannelOAuthStateRow
+    yield code.__tablename__, sa.select(code.state_hash).where(code.owner_user_id == gone.account_id).order_by(code.state_hash).with_for_update()
+    if dialect == "postgresql":
+        yield UserRow.__tablename__, person_key(gone.account_id)
+    for column, ids in ((SpaceRow.id, gone.space_ids), (ThreadMetaRow.thread_id, gone.thread_ids), (UserRow.id, (gone.account_id,)), (AgentInstanceRow.id, gone.synth_ids)):
+        yield column.table.name, sa.select(column).where(column.in_(list(ids))).order_by(column).with_for_update()
+
+
+def statements(gone: Gone, dialect: str) -> Iterator[tuple[str, sa.Executable]]:
+    """What deletes the account's rows, in order and for one transaction, each with the table it is about.
+
+    The first ones only lock, in the one order of ``persistence/user/AGENTS.md``: the
+    person's connect codes and key, the Spaces, the conversations, the account, the
+    synths. In another order this and a turn of a synth, or turning an account off,
+    could wait for each other. Each later statement then sees who came before the lock;
+    that needs READ COMMITTED, the default. SQLite has no such lock, so there the
+    transaction begins with ``BEGIN IMMEDIATE``, as the product's own do.
+
+    Large jobs, runs and Telegram links are locked before the account elsewhere. So end
+    the person's work and delete the conversations (``chats.delete_chat``) first; then
+    this finds nothing of them that somebody else still holds.
+
+    What waits for a Space to be reclaimed matches nothing until then, so a deletion
+    that began before runs these again afterwards; running them twice changes nothing more.
+    """
+    blank, definition = gone.blank_definition(), AgentDefinitionRevisionRow.__table__
+    yield from _locks(gone, dialect)
+    values = {"revision": blank.revision, "owner_id": blank.owner_id, "config": blank.config, "soul": blank.soul}
+    row = sa.select(*(sa.literal(value, definition.c[name].type) for name, value in values.items()))
+    yield definition.name, definition.insert().from_select(list(values), row.where(allowed(Whose.SYNTH, gone).exists(), ~_ids(definition.c.revision, definition.c.revision == blank.revision).exists()))
+    for table in order():
+        if table.only_on not in (None, dialect):
+            continue
+        if table.decision is Decision.GOES:
+            yield table.name, sa.delete(sa.table(table.name)).where(rows(table, gone))
+        else:
+            target = Base.metadata.tables[table.name]
+            yield table.name, sa.update(target).where(rows(table, gone)).values({column: _emptied(target.c[column], value, gone) for column, value in table.removed.items()})
+
+
+def chat_statements(gone: Gone) -> list[tuple[str, set[str], sa.Delete]]:
+    """What deletes the rows of the given conversations and of nothing else, in order.
+
+    Each asks for itself whether somebody else is in the conversation, so each may have
+    a transaction of its own. With each come the tables its rows are found by: while
+    one fails, those have to stay. The last two say that the conversation is not
+    finished: its own row, and that the person was in it.
+    """
+    chosen = [table for table in order() if table.decision is Decision.GOES and _in_chats(table)]
+    found_by = {table.name: {whose.partition(".")[0] for whose in table.found.values() if not isinstance(whose, Whose)} for table in chosen}
+    return [(table.name, found_by[table.name], sa.delete(sa.table(table.name)).where(rows(table, gone, of_chats=True))) for table in chosen]
+
+
+def left_in(table: Table, thread_id: str) -> sa.Select | None:
+    """One row of *table* that is still part of this conversation, whoever's it is. ``None`` for a table found by another one."""
+    columns = {column if whose is Whose.CHAT else "thread_id" for column, whose in table.found.items() if whose in (Whose.CHAT, Whose.LEFTOVER)}
+    return sa.select(sa.literal(1)).select_from(sa.table(table.name)).where(sa.or_(*(sa.column(column) == thread_id for column in columns))).limit(1) if columns else None
+
+
+def _emptied(column: sa.Column, value, gone: Gone):
+    if callable(value):
+        return value(gone)
+    return sa.null() if value is None else sa.case((column.is_not(None), sa.literal(value, column.type)), else_=sa.null())

@@ -36,6 +36,22 @@ const config = {
   // live.
   images: { unoptimized: true },
   allowedDevOrigins: getAllowedDevOrigins(),
+  async headers() {
+    // Whoever opens this page brings a secret along. It passes no address on,
+    // search engines leave it out, and no other site can show it in a frame
+    // and cover the line that says whose account it is about.
+    return [
+      {
+        source: "/start",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+        ],
+      },
+    ];
+  },
   async rewrites() {
     const rewrites = [];
     const gatewayURL = getInternalServiceURL(

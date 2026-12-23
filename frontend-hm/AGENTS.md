@@ -173,7 +173,7 @@ With backend test dependencies installed, `pnpm exec playwright test -c` runs:
   provider's app with a company per test). Signed bundle dispatch repeats Sample
   Mail and Sample Pay on the candidate. Saved chats read the suggestion
   checkpoint and recheck tool eligibility after sign-in.
-- `playwright.slack-app.config.ts`: its Slack app.
+- `playwright.slack-app.config.ts`: the provider's Slack app.
 
 `playwright.docker-acceptance.config.ts` exercises production images and real
 application services with synthetic inference. Run it from the repository root
@@ -194,7 +194,7 @@ The frontend is a stateful chat application. Users create **threads** (conversat
 
 ### Source Layout (`src/`)
 
-- **`app/`** — Next.js App Router. Routes include `/` (a redirect to the workspace, which sends someone signed out to sign-in), `/workspace/chats/[thread_id]` (authenticated chat), `/workspace/agents/[agent_name]/chats/[thread_id]` and `/workspace/agents/new` (custom agents), `/workspace/files` (the person's own files, kept across conversations), `/artifacts/view` (chrome-free window that renders one markdown artifact with the panel's own renderer), the `(auth)/{login,setup,auth/callback}` flow, and `/api/…` route handlers (e.g. `/api/memory`).
+- **`app/`** — Next.js App Router. Routes include `/` (a redirect to the workspace, which sends someone signed out to sign-in), `/workspace/chats/[thread_id]` (authenticated chat), `/workspace/agents/[agent_name]/chats/[thread_id]` and `/workspace/agents/new` (custom agents), `/workspace/files` (the person's own files, kept across conversations), `/artifacts/view` (chrome-free window that renders one markdown artifact with the panel's own renderer), the `(auth)/{login,setup,auth/callback}` flow, `/start` (a newcomer sets their password; a script in the root layout's head takes the key out of the address first, and only `core/auth/password-link.ts` holds it; the reader's own links are in `core/auth/own-links.ts`, asked for only while `/api/features` carries `password_links`), and `/api/…` route handlers (e.g. `/api/memory`).
 - **`components/`** — React components:
   - `ui/` — Shadcn UI primitives (auto-generated, ESLint-ignored)
   - `ai-elements/` — Vercel AI SDK elements (auto-generated, ESLint-ignored)

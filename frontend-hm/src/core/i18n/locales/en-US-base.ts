@@ -4,7 +4,7 @@ import { chatModelsEn } from "./chat-models-en";
 import { connectionsEn } from "./connections-en";
 import { interruptedReplyEn } from "./interrupted-reply";
 import { modelSummaryEn } from "./model-summary-en";
-import type { Translations } from "./types";
+import type { LinkMaker, Translations } from "./types";
 
 export const smallSize = "less than 1 KB";
 
@@ -12,6 +12,12 @@ const sharedHaveIt = (n: number) =>
   `${n} shared ${n === 1 ? "synth has" : "synths have"} it now.`;
 
 export function createEnUS(product: string): Translations {
+  const linkMaker = ({ kind, name }: LinkMaker): string =>
+    kind === "provider"
+      ? `the people who run ${product} for your company`
+      : kind === "person" && name
+        ? name
+        : "an administrator";
   const storageWait = (provider: string | null) =>
     provider
       ? `Chats work without files until ${provider} has fixed this.`
@@ -3521,6 +3527,8 @@ export function createEnUS(product: string): Translations {
       opening: (name: string) => (name ? `Opening ${name}…` : "Opening…"),
       troubleSigningIn:
         "Trouble signing in? Ask an administrator at your company.",
+      forgotPassword:
+        "Forgot your password? Ask an administrator for a new link.",
       signedOut: "You signed out.",
       noAccountSignUp: "Don't have an account? Sign up",
       haveAccountSignIn: "Already have an account? Sign in",
@@ -3550,6 +3558,10 @@ export function createEnUS(product: string): Translations {
         `Your access to ${product} is turned off.`,
         "Ask an administrator at your company if you need it back.",
       ],
+      newLink: [
+        "You were signed out because a new link was made for you.",
+        "Use the new link to choose a password.",
+      ],
       noAccess: [
         `You have no access to ${product}.`,
         "Ask an administrator at your company.",
@@ -3578,6 +3590,46 @@ export function createEnUS(product: string): Translations {
         `${product} has no way to sign you in right now.`,
         "Ask an administrator at your company.",
       ],
+    },
+    ownLinks: {
+      title: "What administrators can do",
+      cannot:
+        "From their own account, administrators can't open your private synths, or chats and files you haven't shared.",
+      about:
+        "An administrator can make you a new link, for example when you forget your password. Whoever uses it gets in as you. Links made for you in the last 90 days are listed here.",
+      none: "No link was made for you in the last 90 days.",
+      notLoaded: "The links could not be loaded.",
+      madeBy: (by, when) =>
+        `Made by ${linkMaker(by)}${when ? `, ${when}` : ""}.`,
+      usedAt: (when) => (when ? `Used ${when}.` : "Used."),
+      notUsed: "Not used yet.",
+      over: "Not used. It no longer works.",
+      today: (time) => `today at ${time}`,
+      yesterday: (time) => `yesterday at ${time}`,
+      failed: "That did not work. Try again.",
+      used: (at, by, made) =>
+        `Somebody chose a new password for your account${at ? ` on ${at.day} at ${at.time}` : ""}, with a link ${linkMaker(by)} made${made ? ` on ${made}` : ""}.`,
+      notYou:
+        "If that was not you, tell an administrator, and ask for a new link.",
+      ok: "OK",
+    },
+    passwordLink: {
+      setUpTitle: "Set up your account",
+      newPasswordTitle: "Choose a new password",
+      signInAs: ["You sign in as ", "."],
+      choose: "Choose a password",
+      save: "Save and sign in",
+      notSaved: "Your password could not be saved. Try again.",
+      otherTitle: "This link is for somebody else",
+      otherBody: (address, person) =>
+        `It is for ${address}. In this browser you are signed in as ${person}.`,
+      otherHint:
+        "If it is yours, sign out first. The link still works after that.",
+      deadTitle: "This link no longer works",
+      deadBody: "Sign in, or ask an administrator for a new one.",
+      signedInAs: (person) => `You are signed in as ${person}.`,
+      open: `Open ${product}`,
+      noKey: "Open the link in your message again.",
     },
     telegramBots: {
       policy: {

@@ -45,6 +45,7 @@ const refusalCodes = {
 type Refusal =
   | (typeof refusalCodes)[keyof typeof refusalCodes]
   | "failed"
+  | "newLink"
   | "invalidCredentials"
   | "tooManyTries"
   | "passwordsUnavailable"
@@ -52,6 +53,7 @@ type Refusal =
 
 function companyRefusal(code: string | null): Refusal | null {
   if (!code) return null;
+  if (code === "new_link") return "newLink";
   return Object.hasOwn(refusalCodes, code)
     ? refusalCodes[code as keyof typeof refusalCodes]
     : "failed";
@@ -236,8 +238,13 @@ export default function LoginPage() {
     );
   }
 
+  const linksOffered = knownStatus?.password_links === true;
   const currentRefusal =
-    signOnOnly && providers?.length === 0 ? "noSignInOffered" : refusal;
+    signOnOnly && providers?.length === 0
+      ? "noSignInOffered"
+      : refusal === "newLink" && !linksOffered
+        ? "failed"
+        : refusal;
 
   const missingEmail = attempted && !email.trim();
   const missingPassword = attempted && !password;
@@ -438,7 +445,9 @@ export default function LoginPage() {
 
       {!asksAdministrator(currentRefusal) && (
         <p className="text-muted-foreground mt-7 border-t pt-3 text-[13px] leading-relaxed sm:mt-8 sm:pt-4">
-          {copy.troubleSigningIn}
+          {linksOffered && isLogin
+            ? copy.forgotPassword
+            : copy.troubleSigningIn}
         </p>
       )}
     </AuthPage>

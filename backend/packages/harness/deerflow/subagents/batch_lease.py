@@ -82,7 +82,20 @@ class BatchItemLease:
                 await asyncio.wait_for(self._stop.wait(), timeout=max(1.0, self._seconds / 3))
             except TimeoutError:
                 if not await self.renew():
-                    return
+                    break
+        # The lease is gone but its supervisor has not exited: say so until it does.
+        while not self._stop.is_set():
+            await self.hold_stop()
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=max(1.0, self._seconds / 3))
+            except TimeoutError:
+                pass
+
+    async def hold_stop(self) -> None:
+        try:
+            await self._repository.hold_item_stop(self.item_id, stop_owner=self.owner, lease_seconds=self._seconds, now=datetime.now(UTC))
+        except Exception:
+            logger.warning("Could not record that a batch item is still stopping (item_id=%s)", self.item_id, exc_info=True)
 
     async def __aenter__(self) -> BatchItemLease:
         if await self.renew():

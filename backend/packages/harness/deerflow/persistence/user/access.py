@@ -138,6 +138,38 @@ class IdentityHoldRow(Base):
     held_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class HeldConnectionGrantRow(Base):
+    """A connection of their own that a person had switched on for a synth when their account was turned off.
+
+    Recorded in the transaction of the refusal, which takes the switch away.
+    ``app.gateway.auth.account_holds`` gives it back with its old date, if the
+    connection is still that very one and the person still has access.
+    """
+
+    __tablename__ = "held_connection_grants"
+
+    issuer: Mapped[str] = mapped_column(String(512), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(255), primary_key=True)
+    instance_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    connection_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class AccountReturnedWorkRow(Base):
+    """What really came back to an account that was turned on, by the act that did it: numbers by plain words.
+
+    ``told_at`` is set when the person has been told, which happens once.
+    """
+
+    __tablename__ = "account_returned_work"
+
+    account_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    act_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    items: Mapped[dict] = mapped_column(JSON, nullable=False)
+    told_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class AccountActRow(Base):
     """One thing done to an account, written by ``app.gateway.auth.account_acts.record`` with the change itself.
 

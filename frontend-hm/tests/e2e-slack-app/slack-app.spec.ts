@@ -406,9 +406,7 @@ test("a broken line answers every message once, or never", async ({
   await company.write("dora", "During the short break", { wait: false });
   await new Promise((done) => setTimeout(done, 500));
   await company.become({ line_away: false });
-  await expect
-    .poll(() => company.answers("During the short break"))
-    .toEqual(["provider"]);
+  await company.answered("During the short break");
 
   // Long: the row says so, and what Slack gave up on is not answered later.
   await company.become({ line_away: true });
@@ -435,6 +433,8 @@ test("a broken line answers every message once, or never", async ({
   for (const text of ["The first", "After the long break"])
     expect(await company.answers(text)).toHaveLength(1);
   expect(await company.answers("During the long break")).toEqual([]);
+  // The welcome, and for each of seven messages one note and one answer.
+  expect((await company.state()).posts).toHaveLength(15);
   await nothingLeaked(company, ["During the long break", "The first"]);
 });
 

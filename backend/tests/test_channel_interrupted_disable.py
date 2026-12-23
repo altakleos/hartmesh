@@ -90,12 +90,16 @@ async def test_enable_retires_only_personal_codes_of_the_refused_identity(stores
     expires = datetime.now(UTC) + timedelta(minutes=10)
     for account in (owner, sibling):
         await issuing.create_oauth_state(owner_user_id=str(account.id), provider="telegram", state=account.email, expires_at=expires)
-    await issuing.create_oauth_state(owner_user_id=str(owner.id), provider="telegram", state="managed", expires_at=expires, metadata={"telegram_bot_link_id": "managed-link"})
+    managed = dict(owner_user_id=str(owner.id), provider="telegram", expires_at=expires, metadata={"telegram_bot_link_id": "managed-link"})
+    await issuing.create_oauth_state(state="managed", **managed)
     await issuing.create_oauth_state(owner_user_id="unrelated", provider="telegram", state="other", expires_at=expires)
 
     assert not await users.enable_identity(_ISSUER, "one", actor=OPERATOR)
     assert await peer.get_pending_binding_metadata(provider="telegram", state=owner.email) == {}
     assert await users.disable_identity(_ISSUER, "one", actor=OPERATOR)
+    # The refusal itself ends both kinds.
+    assert await peer.count_oauth_states(owner_user_id=str(owner.id), provider="telegram", active_only=True) == 0
+    await issuing.create_oauth_state(state="managed later", **managed)
     assert await users.enable_identity(_ISSUER, "one", actor=OPERATOR)
     for account in (owner, sibling):
         assert await peer.consume_oauth_state(provider="telegram", state=account.email) is None

@@ -1,3 +1,9 @@
+Decide each new table and column in `app/gateway/account_data/register.py`.
+
+`0084_batch_item_stop`: stop record.
+
+`0083_held_while_off`: two tables. Any row blocks downgrade.
+
 `0082_account_acts`: a stored administrator or a limited account sets
 `administrator_existed`. An act, a kept name or a fact no account shows blocks downgrade.
 
@@ -7,7 +13,7 @@
 
 `0079_batch_item_backoff`: item waits and provider retries. Active ones block downgrade.
 
-`0078_channel_switches` adds an empty table; no row means on. Any row blocks downgrade.
+`0078_channel_switches` adds a table; no row means on. Any row blocks downgrade.
 Older releases reject Telegram presses saved since; restore the backup to roll back.
 
 `0076_search_keys` defaults to model keys. Search keys or history block downgrade.
@@ -18,21 +24,18 @@ to keep edges.
 
 `0062_user_display_name`: no backfill. Drop the column natively to keep edges.
 
-`0061_synth_connection_grants` adds grants with cascading references
-to synths and connections. Downgrade drops only them.
+`0061_synth_connection_grants`: references cascade. Downgrade drops only them.
 
-`0060_connection_sign_in` adds four empty tables after
-`0059_synths`. Keep the company and personal uniqueness predicates on both
+`0060_connection_sign_in` adds four tables. Keep the company and personal uniqueness predicates on both
 databases. An older release needs its pre-upgrade snapshot.
 
 `0059_synths` rewrites agent rows
 and schema in one transaction: on SQLite with foreign keys off, the writer taken
 first, frozen-shape rebuilds and `foreign_key_check` before and after. An
-unexpected shape aborts before any change. Reapplying is a no-op.
-Downgrade refuses while `agent_instances` holds a row.
+unexpected shape aborts before any change. Downgrade refuses while `agent_instances` holds a row.
 PostgreSQL takes all locks at once or none. Rebuild referenced tables this way.
 
-`0058_agent_proposals` adds one instance-owned proposal table. Before rollback disable new
+`0058_agent_proposals`: before rollback disable new
 proposals and decisions, reconcile or explicitly abandon linked lifecycle
 operations, and retain an audit backup. Downgrade retains a used table once its linked intents are terminal.
 Historical Work and adopted definition documents keep their original bytes.
@@ -40,7 +43,7 @@ Historical Work and adopted definition documents keep their original bytes.
 `0057_run_cancel_actor_kind` adds the nullable first-accepted conversation
 Stop role. Legacy bootstrap can create it first; the upgrade keeps its values.
 
-Revision `0056_upstream_adoption` joins HartMesh's published
+`0056_upstream_adoption` joins HartMesh's published
 `0053_work_operation_indexes` and upstream `0055_thread_shares` without DDL.
 Upstream0053 approvals,0054 project memory and0055 share tables retain their
 original ancestry; schema availability does not enable deferred runtime/routes.

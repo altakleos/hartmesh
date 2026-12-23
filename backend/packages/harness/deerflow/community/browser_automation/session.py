@@ -1097,14 +1097,25 @@ class BrowserSessionManager:
         with contextlib.suppress(Exception):
             loop.submit(session._close())
 
+    def idle_threads(self) -> set[str]:
+        """The threads whose browser nobody uses at this moment."""
+        with self._lock:
+            return {key for key, session in self._sessions.items() if not session.active_refs}
+
     async def close_session(self, thread_id: str | None) -> bool:
         key = thread_id or "default"
         with self._lock:
             session = self._sessions.pop(key, None)
-            self._last_used.pop(key, None)
+            last_used = self._last_used.pop(key, None)
         if session is None:
             return False
-        await session.close()
+        try:
+            await session.close()
+        except Exception:
+            with self._lock:  # Still known, so it can be closed again, unless a newer one took its place.
+                if key not in self._sessions:
+                    self._sessions[key], self._last_used[key] = session, last_used or 0.0
+            raise
         return True
 
     async def close_all_sessions(self) -> int:

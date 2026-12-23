@@ -198,6 +198,41 @@ def test_queue_keeps_updates_for_different_agents_in_same_thread() -> None:
     assert [context.agent_name for context in queue._items] == ["agent-a", "agent-b"]
 
 
+def test_a_deleted_conversation_leaves_the_queue_and_the_others_stay() -> None:
+    queue = _queue()
+    with patch.object(queue, "_schedule_timer"):
+        for thread_id, user_id in (("thread-1", "ann"), ("thread-2", "ann"), ("thread-1", None)):
+            queue.add(thread_id=thread_id, messages=["words"], user_id=user_id)
+        queue.add_nowait(thread_id="thread-1", messages=["words"], user_id="ann")
+        assert queue.forget_thread("thread-1") is True
+    assert [item.thread_id for item in queue._items] == ["thread-2"]
+
+
+def test_a_batch_that_was_already_taken_skips_a_deleted_conversation_and_tells_of_one_it_is_writing() -> None:
+    """The worker takes several at once; only the one whose update has begun can still write."""
+    began, go_on, answers = threading.Event(), threading.Event(), []
+    updater = MagicMock()
+
+    def update(**_values):
+        began.set()
+        go_on.wait(5)
+        return True
+
+    updater.update_memory.side_effect = update
+    queue = _queue(updater)
+    with patch.object(queue, "_schedule_timer"):
+        for thread_id in ("thread-1", "thread-2", "thread-3"):
+            queue.add(thread_id=thread_id, messages=["words"], user_id="ann")
+    worker = threading.Thread(target=lambda: queue.flush(skip_inter_item_delay=True), daemon=True)
+    worker.start()
+    assert began.wait(5)
+    answers += [queue.forget_thread("thread-1"), queue.forget_thread("thread-2")]
+    go_on.set()
+    worker.join(5)
+    assert answers == [False, True] and queue.forget_thread("thread-1") is True
+    assert [entry.kwargs["thread_id"] for entry in updater.update_memory.call_args_list] == ["thread-1", "thread-3"]
+
+
 def test_queue_still_coalesces_updates_for_same_agent_in_same_thread() -> None:
     queue = _queue()
     with patch.object(queue, "_schedule_timer"):

@@ -39,8 +39,9 @@ from deerflow.storage.backends.local_fs import local_fs_store as local_fs_module
 
 
 @pytest.fixture(autouse=True)
-def _isolated_config(monkeypatch):
-    """Give every test a pristine config + a fresh singleton."""
+def _isolated_config(monkeypatch, tmp_path):
+    """Give every test a pristine config, a fresh singleton and a state folder of its own."""
+    monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path / "home"))
     bsc.set_blob_storage_config(bsc.BlobStorageConfig())
     reset_blob_store()
     yield
@@ -479,6 +480,20 @@ def test_single_module_import_path_backend(tmp_path: Path, monkeypatch: pytest.M
         assert get_blob_store_if_enabled() is store
     finally:
         sys.modules.pop(module_name, None)
+
+
+def test_a_store_elsewhere_leaves_a_trace_and_the_default_one_needs_none(tmp_path: Path):
+    from deerflow.storage import may_hold_contents
+
+    unused = bsc.BlobStorageConfig()
+    assert not may_hold_contents(None) and not may_hold_contents(unused)
+    bsc.set_blob_storage_config(bsc.BlobStorageConfig(enabled=True))
+    assert may_hold_contents(bsc.BlobStorageConfig(enabled=True))
+    get_blob_store()
+    assert not may_hold_contents(unused), "Nothing was put into it yet."
+    bsc.set_blob_storage_config(bsc.BlobStorageConfig(enabled=True, backend_config={"root": str(tmp_path / "own")}))
+    get_blob_store()
+    assert may_hold_contents(unused) and may_hold_contents(None)
 
 
 def test_relative_root_is_resolved_against_runtime_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
