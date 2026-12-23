@@ -28,7 +28,8 @@ def normalize_managed_subagent_name(value: str, *, for_creation: bool = False) -
 class ManagedSubagentDefinition(BaseModel):
     """Administrator-managed worker definition stored outside config.yaml."""
 
-    model_config = ConfigDict(extra="forbid")
+    # A definition that cannot be read is logged, and must not take its instructions along.
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     name: str
     display_name: str | None = None

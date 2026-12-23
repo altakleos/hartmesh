@@ -1,7 +1,7 @@
 """The deployment's say over what a workspace shows.
 
-`ui.profile` decides whether the developer surfaces are offered to people who
-are not administrators, and `ui.starters` is the list Home puts in front of
+`ui.profile` decides whether administrators are shown the technical screens,
+and `ui.starters` is the list Home puts in front of
 someone who has not typed anything yet. Both are presentation: hiding a screen
 is not authorization — the routes behind them are unchanged and `authorization`
 has no permission covering them; `system_role` is what limits a person.
@@ -19,8 +19,8 @@ from deerflow.config.ui_config import DEFAULT_PRODUCT_NAME, MAX_PRODUCT_NAME_CHA
 
 
 def test_a_deployment_that_says_nothing_keeps_every_surface() -> None:
-    # The default has to be the behaviour every existing deployment already
-    # has, or an upgrade would quietly take screens away from its users.
+    # A deployment that never heard of the switch keeps its administrators'
+    # screens; only a compose installation asks its operator for them.
     assert UiConfig().profile == "developer"
 
 
