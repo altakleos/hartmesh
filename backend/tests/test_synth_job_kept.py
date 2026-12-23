@@ -340,6 +340,26 @@ async def test_only_the_owner_reads_needs_and_first_message(listed, instances, m
         assert (await client.get(detail)).json()["job"] == {"needs": FULL["needs"][:2], "first": None}
 
 
+async def test_a_hand_over_while_the_synth_is_read_ends_what_the_former_owner_reads(listed, instances, monkeypatch):
+    agents, _authority, _threads, sf = await conversations(instances)
+    synth = await create(agents, custody="company", shared_with=BOB)
+    await add_kept(sf, synth.id)
+    handed = []
+
+    async def hand_over_first(instance_id):
+        if not handed:
+            handed.append(instance_id)
+            await ownership.hand_over(agents, actor=ALICE, instance_id=instance_id, operation_id=operation(), owner_id="bob")
+        return SimpleNamespace(execution="ready", reason=None)
+
+    monkeypatch.setattr(agents, "execution_probe", hand_over_first)
+    async with browser(agents) as former, browser(agents, BOB) as owner:
+        answer = await former.get(f"{PATH}/{synth.id}")
+        assert answer.status_code == 200 and handed == [synth.id]
+        assert answer.json()["job"] is None and FILE["file"]["en"] not in answer.text
+        assert (await owner.get(f"{PATH}/{synth.id}")).json()["job"]["needs"] == FULL["needs"][:1]
+
+
 async def test_an_administrator_reads_nothing_of_it(listed, world, admin):
     synth = await world.synth("shared", world.peer)
     await add_kept(world.sf, synth.id)

@@ -183,7 +183,7 @@ async def detail(app, service, instance, *, actor):
     if synth_start.SYNTH_START_READY and agent_access.manages(instance.access):
         offered = {entry.id for entry in current_service_catalog().entries()}
         async with service._sf() as session:
-            kept["job"] = await jobs.for_owner(session, instance.id, offered)
+            kept["job"] = await jobs.for_owner(session, instance.id, actor.subject_id, offered)
     return {
         **await view(service, actor, instance),
         **kept,

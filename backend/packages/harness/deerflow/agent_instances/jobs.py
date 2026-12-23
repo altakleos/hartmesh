@@ -18,7 +18,7 @@ from deerflow.agent_instances.contract import PRIVATE, AgentDenied, JobChanged, 
 from deerflow.agent_instances.roles import listed_job, public_skills
 from deerflow.config.job_catalog import digest_of
 from deerflow.config.pack_list import both
-from deerflow.persistence.agent_instances.model import AgentInstanceJobRow
+from deerflow.persistence.agent_instances.model import AgentInstanceJobRow, AgentInstanceRow
 from deerflow.utils.file_io import run_file_io
 
 
@@ -62,7 +62,7 @@ async def beginning_of_copy(agents, actor, instance_id: str) -> Beginning:
             raise AgentDenied("Agent instance is unavailable")
         async with agents._sf() as session:
             await agents.require_settled(session, original)
-            row = await session.get(AgentInstanceJobRow, original.id)
+            row = await _owned(session, original.id, actor.subject_id)
     except (AgentDenied, Refusal) as refusal:
         return Beginning(refused=refusal)
     if row is None:
@@ -91,9 +91,15 @@ async def lines(session, instance_id) -> tuple[dict, dict] | None:
     return (row.title, row.text) if row is not None and row.title is not None else None
 
 
-async def for_owner(session, instance_id, offered: Collection[str]) -> dict | None:
+async def _owned(session, instance_id, person_id) -> AgentInstanceJobRow | None:
+    """Asks for the owner in the same query: a synth may change hands after a check that came before."""
+    owner = select(AgentInstanceRow.owner_id).where(AgentInstanceRow.id == AgentInstanceJobRow.instance_id, AgentInstanceRow.status != "deleted").scalar_subquery()
+    return await session.scalar(select(AgentInstanceJobRow).where(AgentInstanceJobRow.instance_id == instance_id, owner == person_id))
+
+
+async def for_owner(session, instance_id, person_id, offered: Collection[str]) -> dict | None:
     """Without the services that are not offered now; their needs stay in the row."""
-    row = await session.get(AgentInstanceJobRow, instance_id)
+    row = await _owned(session, instance_id, person_id)
     if row is None:
         return None
     return {"needs": [need for need in row.needs if need.get("service") is None or need["service"] in offered], "first": row.first}
