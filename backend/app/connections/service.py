@@ -34,6 +34,7 @@ from deerflow.mcp.theme_pack import load_themes
 from deerflow.persistence.agents.sql import get_sync_sessionmaker
 from deerflow.persistence.json_compat import dumps_json_safe
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow
+from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 from deerflow.persistence.user.model import UserPreferenceRow
 from deerflow.utils.time import coerce_iso
 
@@ -94,6 +95,9 @@ class _Snapshot:
     app_states: dict = field(default_factory=dict)
     # The services where anybody has a connection made with the provider's app.
     provider_used: set = field(default_factory=set)
+    # Whose app a new sign-in uses, by client key, and how many connections use the company's own beside the provider's.
+    in_use: dict = field(default_factory=dict)
+    own_connections: dict = field(default_factory=dict)
 
 
 def _key_state(value):
@@ -159,12 +163,13 @@ class ConnectionService:
         if self._owned_engine is not None:
             self._owned_engine.dispose()
 
-    def _snapshot(self, user_id=None, *, operator=False, company=True, service_id=None, session=None):
+    def _snapshot(self, user_id=None, *, operator=False, company=True, service_id=None, administrator=False, session=None):
+        """``administrator``: with what only an administrator's view shows."""
         if self.store.sessions is None:
             return _Snapshot()
         if session is None:
             with self.store.transaction() as read_session:
-                result = self._snapshot(user_id, operator=operator, company=company, service_id=service_id, session=read_session)
+                result = self._snapshot(user_id, operator=operator, company=company, service_id=service_id, administrator=administrator, session=read_session)
                 read_session.expunge_all()
                 return result
         result = _Snapshot(
@@ -174,6 +179,11 @@ class ConnectionService:
         )
         if service_catalog.PROVIDER_APPS_READY:
             result.provider_used = set(session.scalars(select(ServiceConnectionRow.service_id).where(ServiceConnectionRow.client_origin != "own").distinct()))
+        for key, entries in self._siblings.items():
+            own = result.clients.get(key)
+            result.in_use[key] = self.store.app_for_sign_in(session, entries[0], own)
+            if administrator and own and result.app_states[key]:
+                result.own_connections[key] = self._affected(session, entries, own.client_id, ServiceConnectionRow.state == "connected")
         connections = select(ServiceConnectionRow)
         if not operator:
             owned = (ServiceConnectionRow.scope == "personal") & (ServiceConnectionRow.owner_user_id == user_id)
@@ -195,8 +205,10 @@ class ConnectionService:
         row = snap.clients.get(entry.client_key)
         if entry.client == "registered":
             return "registered" if row else "registers"
+        if self._sign_in_state(entry, snap):
+            return "ready"
         if not row:
-            return "ready" if self._sign_in_state(entry, snap) else "needed"
+            return "needed"
         if snap.client_keys.get(entry.client_key) not in {"current", "previous"}:
             return "unreadable"
         if hosts_changed(row.issued_hosts, client_hosts(entry)):
@@ -207,17 +219,33 @@ class ConnectionService:
             return "address-changed"
         return "ready"
 
-    def _sign_in_state(self, entry, snap):
-        """The last word on the app a new sign-in uses, or None where that is not the provider's.
+    def _provider_state(self, entry, snap):
+        """The last word on the provider's app, or None where it is not offered.
 
         An app that is stopped or ended is as good as none for a company that
         has none of its services on: it can set up its own.
         """
-        if entry is None or entry.client != "provided" or self.store.app_for_sign_in(entry, snap.clients.get(entry.client_key)) != "provider":
-            return None
         state = snap.app_states.get(entry.client_key)
-        in_use = any(switch.enabled for sibling in self._siblings[entry.client_key] if (switch := snap.switches.get(sibling.id)))
-        return state if state == "open" or in_use else None
+        switched_on = any(switch.enabled for sibling in self._siblings[entry.client_key] if (switch := snap.switches.get(sibling.id)))
+        return state if state == "open" or switched_on else None
+
+    def _sign_in_state(self, entry, snap):
+        """The last word on the app a new sign-in uses, or None where that is not the provider's."""
+        return self._provider_state(entry, snap) if entry is not None and snap.in_use.get(entry.client_key) == "provider" else None
+
+    def _app_setup(self, entry, snap):
+        """What an administrator decides by, where the provider's app is offered. ``own_connections`` still use the company's own."""
+        state, shared = self._provider_state(entry, snap), self.catalog.client_display(entry.client_key).shared
+        if state is None:
+            return None
+        return {
+            "in_use": snap.in_use[entry.client_key],
+            "state": state,
+            "tested": shared.verified is not None,
+            "trouble": _localized_dict(shared.trouble),
+            "own_app": entry.client_key in snap.clients,
+            "own_connections": snap.own_connections.get(entry.client_key, 0),
+        }
 
     def _service_status(self, identifier, snap):
         if identifier not in self._valid:
@@ -257,7 +285,8 @@ class ConnectionService:
         return state, reason
 
     def _app_reason(self, service, origin, snap):
-        return app_reason(self.store, service, origin, snap.app_states.get(service.client_key), snap.clients.get(service.client_key))
+        key = service.client_key
+        return app_reason(origin, snap.app_states.get(key), own_in_use=key in snap.clients and snap.in_use[key] == "own")
 
     def _service_setup(self, entry: ServiceEntry, snap):
         if entry.client is None:
@@ -275,6 +304,7 @@ class ConnectionService:
             "set_by": row.set_by if row and row.source != "registered" else None,
             "set_at": _iso(row.set_at) if row else None,
             "scopes": scopes,
+            **({"app": app} if (app := self._app_setup(entry, snap)) else {}),
         }
 
     def _agent_count(self, row):
@@ -298,7 +328,11 @@ class ConnectionService:
         if is_company and not administrator:
             return {"state": state} if state not in {"switched-off", "no-longer-offered"} else None
         entry = self._entry_of(row)
+        service = self._offered.get(row.service_id)
+        # Only where the provider's app is there: signing in again moves the connection to the app in use.
+        other_app = bool(row.method == "sign-in" and service and snap.app_states.get(service.client_key) and row.client_origin != snap.in_use[service.client_key])
         return {
+            **({"other_app": True} if other_app else {}),
             "state": state,
             "state_reason": reason,
             "state_since": _iso(row.state_since),
@@ -355,7 +389,7 @@ class ConnectionService:
         return view
 
     def service_view(self, service_id, user_id, administrator):
-        snap = self._snapshot(user_id, service_id=service_id)
+        snap = self._snapshot(user_id, service_id=service_id, administrator=administrator)
         return self._view(service_id, user_id, administrator, snap)
 
     def suggestible_entries(self, user_id):
@@ -429,11 +463,12 @@ class ConnectionService:
         return {**self._status(self._snapshot(operator=True)), "pack": self._pack_identity(self.catalog), **self._sign_in_service(self.catalog)}
 
     def _sign_in_service(self, catalogue):
-        words = {}
-        if self.store.sessions is not None and self.store.provider_apps():
+        words, in_use = {}, {}
+        if self.store.sessions is not None and (apps := self.store.provider_apps()):
             with self.store.transaction() as session:
                 words = {row.app: (row.state, _iso(row.state_at)) for row in session.scalars(select(ProviderAppRow).where(ProviderAppRow.state_at.is_not(None)))}
-        report = sign_in_service_report(catalogue, self.sign_in_settings, words)
+                in_use = {app: self.store.app_for_sign_in(session, self._siblings[app][0], session.get(ConnectionClientRow, app)) for app in apps}
+        report = sign_in_service_report(catalogue, self.sign_in_settings, words, in_use)
         return {"sign_in_service": report} if report else {}
 
     def _status(self, snap):
@@ -529,7 +564,7 @@ class ConnectionService:
             else:
                 statement = update(ConnectionServiceRow).where(ConnectionServiceRow.service_id == service_id, ConnectionServiceRow.enabled.is_(True)).values(enabled=False, enabled_by=actor, enabled_at=now)
             changed = session.scalar(statement.returning(ConnectionServiceRow.service_id)) is not None
-            snap = self._snapshot(actor, service_id=service_id, session=session)
+            snap = self._snapshot(actor, service_id=service_id, administrator=not operator, session=session)
             if operator:
                 verdict = "enabled" if enabled else "disabled"
                 return {"service_id": service_id, "verdict": verdict if changed else "already_" + verdict, "setup": self._setup_state(entry, snap), "connections": count if changed else 0}
@@ -541,7 +576,7 @@ class ConnectionService:
             raise _unknown(client_key, client=True)
         return entries
 
-    def _affected(self, session, entries, client_id):
+    def _affected(self, session, entries, client_id, *only):
         """How many connections were made with the company's own app of this ID."""
         return session.scalar(
             select(func.count())
@@ -551,6 +586,7 @@ class ConnectionService:
                 ServiceConnectionRow.client_id == client_id,
                 ServiceConnectionRow.client_origin == "own",
                 ServiceConnectionRow.method == "sign-in",
+                *only,
             )
         )
 
@@ -570,6 +606,8 @@ class ConnectionService:
         variable = f"connection-client:{client_key}:secret"
         hosts = client_hosts(entries[0])
         with self.store.transaction(write=True) as session:
+            repo = ServiceConnectionRepository(session)
+            repo.hold_client(client_key)
             now = datetime.now(UTC)
             created = False
             if client_secret is not None:
@@ -604,17 +642,30 @@ class ConnectionService:
                 row.client_secret_enc = self.store.cipher.wrap(variable, client_secret if client_secret is not None else opened.key)
                 if client_secret is not None:
                     row.issued_hosts = hosts
+            # Whoever saves the company's own app wants it used, also after a switch to the provider's.
+            switched = self.store.app_for_sign_in(session, entries[0], None if created else row) == "provider"
+            if service_catalog.PROVIDER_APPS_READY and (chosen := repo.provider_app(client_key)) and chosen.in_use == "provider":
+                repo.choose_app(client_key, "own", actor, now)
             if operator:
-                return {"client_key": client_key, "services": [e.id for e in entries], "client_id": client_id, "verdict": verdict, "connections": affected}
+                return {"client_key": client_key, "services": [e.id for e in entries], "client_id": client_id, "verdict": verdict, "connections": affected, **({"in_use": "own"} if switched else {})}
             return {"client_key": client_key, "client_id": client_id, "source": "provided", "set_by": row.set_by, "set_at": _iso(row.set_at), "redirect_uri": row.redirect_uri}
 
-    def clear_client(self, client_key, *, operator=False):
+    def clear_client(self, client_key, *, kept=False, operator=False):
+        """Remove the company's own app. ``kept``: only as an old one, beside the provider's app in use."""
         if self.reason in {"no-secret", "no-database"}:
             raise unavailable(self.reason)
         entries = self._client_services(client_key, operator)
         with self.store.transaction(write=True) as session:
+            repo = ServiceConnectionRepository(session)
+            repo.hold_client(client_key)
+            if kept and (own := session.get(ConnectionClientRow, client_key)) and self.store.app_for_sign_in(session, entries[0], own) == "own":
+                vendor = self.catalog.client_display(client_key).vendor or entries[0].name
+                raise ConnectionRefusal("app-in-use", f"People sign in with your own {vendor} app, so it was not removed.")
             row = session.execute(delete(ConnectionClientRow).where(ConnectionClientRow.client_key == client_key).returning(ConnectionClientRow.client_id, ConnectionClientRow.source)).first()
             affected = self._affected(session, entries, row.client_id) if row and row.source == "provided" else 0
+            # Beside the provider's app the page promises an end within the hour. Otherwise access goes on until it renews.
+            if affected and not operator and self.store.provider_app_state(session, entries[0]):
+                repo.end_client_access([entry.id for entry in entries], row.client_id, datetime.now(UTC))
         if operator:
             return {"client_key": client_key, "services": [e.id for e in entries], "verdict": "cleared" if row else "already_clear", "connections": affected}
         return None

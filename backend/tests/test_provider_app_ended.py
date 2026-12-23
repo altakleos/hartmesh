@@ -23,6 +23,7 @@ from support.sign_in_service_stub import refusal
 from test_agent_execution_runtime import execution
 
 from app.connections.accounts import read_connections
+from app.connections.app_choice import use_app
 from app.connections.personal_grants import _list
 from app.connections.probes import check
 from app.connections.store import ConnectionRefusal
@@ -32,7 +33,7 @@ from deerflow.agents.lead_agent.agent import _reconnect_prompt
 from deerflow.mcp import service_connections
 from deerflow.mcp.service_tools import get_service_connection_tools
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceRow
-from deerflow.persistence.service_connections.model import ConnectionServiceRow, ServiceConnectionRow, SynthConnectionGrantRow
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, SynthConnectionGrantRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.runtime.journal import RunJournal
 from deerflow.spaces.contract import PrincipalRef
@@ -202,6 +203,65 @@ async def test_signing_in_again_helps_where_the_company_has_its_own_app(company,
         assert all(RECONNECT in item["note"] for item in _inventory(names).values())
     assert _asked(here) == asked and here.row("ana").state == "connected", "Nothing is sent or stored."
     assert await here.connect("ana") == "reconnected" and await here.call("ana") is None
+
+
+@pytest.mark.parametrize("broken", ["nothing", "the access", "the own app"])
+@pytest.mark.parametrize("word", ["open", "stopped", "ended", "gone"])
+@pytest.mark.parametrize("chosen", ["own", "provider"])
+async def test_every_entry_follows_what_the_administrator_chose(company, chosen, word, broken):
+    """The company has both apps. ana connected with the provider's and ben with the company's own."""
+    here = company()
+    await here.connect("ana")
+    with here.sessions.begin() as session:
+        session.add(own_app(here.service.catalog.entry(here.slug)))
+    await here.connect("ben")
+    await use_app(here.service, here.key, chosen, "dora")
+    if word == "gone":
+        authority, here = here.vendor.authority, company(shared=None)
+        here.vendor.authority.__dict__.update(authority.__dict__)
+    elif word != "open":
+        here.says(word)
+    if broken == "the access":
+        here.change("ana", state="needs-reconnect", state_reason="renewal-refused")
+        here.signer.answer["refresh_token"] = refusal(400, "invalid_grant")
+    elif broken == "the own app":
+        with here.sessions.begin() as session:
+            session.get(ConnectionClientRow, here.key).refused_at = datetime.now(UTC)
+
+    own_in_use = chosen == "own" or word == "gone"
+    can_sign_in = broken != "the own app" if own_in_use else word == "open"
+    if word in ("open", "stopped"):
+        state = "needs-reconnect" if broken == "the access" else "connected"
+    else:
+        state = "needs-reconnect" if own_in_use else "app-unavailable"
+    refused = await here.call("ana")
+    assert (refused.reason if refused else "connected") == state
+    if state == "needs-reconnect":
+        assert refused.ask_admin is not can_sign_in and ("Reconnect it in" in refused.guidance) is can_sign_in
+    assert _state(here, "ana") == state
+    assert here.service.feature("ana", False)["attention"] == (state == "needs-reconnect" and can_sign_in)
+    assert here.service.feature("dora", True)["attention"] == (2 if (own_in_use and broken == "the own app") or (not own_in_use and word == "ended") else 0)
+
+    # Only the provider can help where nobody signs in with its app; the company can repair its own.
+    waits = state != "connected" and not own_in_use and word != "open"
+    needing, (waiting, _) = service_connections.needing_reconnect("ana"), service_connections.connections_not_available("ana")
+    assert needing == ([("Fern Mail", "personal", not can_sign_in)] if state == "needs-reconnect" and not waits else [])
+    assert waiting == ([("Fern Mail", "personal", broken == "the access")] if waits else [])
+    if state == "app-unavailable":
+        assert ("works again without a new sign-in" in refused.guidance) is (broken != "the access")
+        assert ("needs a new sign-in once Fern Mail is available again" in refused.guidance) is (broken == "the access")
+    tools, prompt = await asyncio.to_thread(_chat, "ana")
+    assert bool(tools) is (state == "connected") and (prompt == "") is (state == "connected")
+    assert (await check(here.service, here.slug, "personal", "ana"))["state"] == state
+
+    # The company's own connection goes on in every case, and its app is asked for a new one only if it is in use.
+    assert _state(here, "ben") == "connected" and await here.call("ben") is None
+    if can_sign_in:
+        assert await here.connect("ana") == "reconnected" and here.row("ana").client_origin == ("own" if own_in_use else "provider")
+        here.signer.answer.clear()
+        assert await here.call("ana") is None
+    else:
+        assert (await _refused(here, "ana")).reason == ("setup-needed" if own_in_use else "sign-in-stopped")
 
 
 @pytest.mark.parametrize("word", ["stopped", "ended"])

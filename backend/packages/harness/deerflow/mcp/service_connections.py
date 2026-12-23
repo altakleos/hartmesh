@@ -79,6 +79,16 @@ _GUIDANCE = {
     "busy": "{service} was not used: the connection was being renewed and the wait ran out, so nothing was sent. Try again in a moment. The connection does not need reconnecting; do not tell the person to reconnect it.",
 }
 
+# The same for a connection that needed a new sign-in already.
+_SIGN_IN_LATER = (
+    "{service} isn't available right now, so nothing uses this connection. It is kept, and needs a new sign-in once {service} is available again. Ask {ask}. Do not tell the person to reconnect it or to sign in now: that would not help."
+)
+
+
+def app_unavailable(row, service, ask):
+    guidance = None if row.state == "connected" else _SIGN_IN_LATER.format(service=service, ask=ask)
+    return ServiceConnectionUnavailable("app-unavailable", service=service, ask=ask, guidance=guidance)
+
 
 class ServiceConnectionUnavailable(RuntimeError):
     def __init__(self, reason, *, service="The service", ask="an administrator", guidance=None, tool_artifact=None):
@@ -195,24 +205,26 @@ def credentials_unreadable(store, db, row, entry, *, row_open=None):
     return bool(client and client.client_id == row.client_id and client.client_secret_enc is not None and store.inspect_client(client) is None)
 
 
-def app_reason(store, service, origin, state, own):
+def app_reason(origin, state, *, own_in_use):
     """Why nothing uses a connection made with the app of this ``origin``, whatever is stored at the connection.
 
     ``state`` is the provider's app: the sign-in service's last word, or None
-    where the pack or the settings no longer have it. ``own`` is the company's
-    app: where new sign-ins go through it, signing in again does help.
+    where the pack or the settings no longer have it. ``own_in_use``:
+    new sign-ins go through the company's app, so signing in again does help.
     """
     if origin == "own" or state in ("open", "stopped"):
         return None
     if not service_catalog.PROVIDER_APPS_READY:
         return "no-longer-offered"
-    return "needs-reconnect" if own is not None and store.app_for_sign_in(service, own) == "own" else "app-unavailable"
+    return "needs-reconnect" if own_in_use else "app-unavailable"
 
 
 def app_unusable(store, db, row, service):
     if row.client_origin == "own":
         return None
-    return app_reason(store, service, row.client_origin, store.provider_app_state(db, service), db.get(ConnectionClientRow, service.client_key))
+    own = db.get(ConnectionClientRow, service.client_key)
+    own_in_use = own is not None and store.app_for_sign_in(db, service, own) == "own"
+    return app_reason(row.client_origin, store.provider_app_state(db, service), own_in_use=own_in_use)
 
 
 def _build(store, db, row, *, shared_synth=False):
@@ -583,7 +595,7 @@ async def probe_connection(row_id, *, verification=False):
 
 
 def _not_working(store, db, owner_user_id):
-    """The unusable connections of enabled services this person can have: name, scope and, where a new sign-in is needed, what is said about it."""
+    """The unusable connections of enabled services this person can have: name, scope, whether a new sign-in is needed, and what is said where one is of use."""
     from deerflow.mcp.service_credentials import _needs
 
     rows = db.scalars(select(ServiceConnectionRow).where(or_(ServiceConnectionRow.scope == "company", ServiceConnectionRow.owner_user_id == owner_user_id)))
@@ -594,7 +606,7 @@ def _not_working(store, db, owner_user_id):
             continue
         service = store.catalog.entry(row.service_id, "own")
         if data["unusable"] == "app-unavailable":
-            yield service.name, row.scope, None
+            yield service.name, row.scope, row.state != "connected", None
             continue
         entry = store.catalog.with_origin(service, row.client_origin)
         reason = row.state_reason
@@ -604,7 +616,7 @@ def _not_working(store, db, owner_user_id):
             reason = "secret-unreadable"
         elif hosts_changed(row.issued_hosts, connection_hosts(entry)):
             reason = "service-moved"
-        yield service.name, row.scope, _needs(store, db, definition, row, service, reason, owner_user_id)
+        yield service.name, row.scope, True, _needs(store, db, definition, row, service, reason, owner_user_id)
 
 
 def needing_reconnect(owner_user_id):
@@ -613,7 +625,7 @@ def needing_reconnect(owner_user_id):
     if store is None or store.cipher is None:
         return []
     with store.transaction() as db:
-        return sorted((name, scope, detail.ask_admin) for name, scope, detail in _not_working(store, db, owner_user_id) if detail and detail.ask is None)
+        return sorted((name, scope, detail.ask_admin) for name, scope, _, detail in _not_working(store, db, owner_user_id) if detail and detail.ask is None)
 
 
 def connections_not_available(owner_user_id):
@@ -622,5 +634,5 @@ def connections_not_available(owner_user_id):
     if store is None or store.cipher is None or not service_catalog.PROVIDER_APPS_READY:
         return [], None
     with store.transaction() as db:
-        found = sorted((name, scope, detail is not None) for name, scope, detail in _not_working(store, db, owner_user_id) if detail is None or detail.ask is not None)
+        found = sorted((name, scope, sign_in) for name, scope, sign_in, detail in _not_working(store, db, owner_user_id) if detail is None or detail.ask is not None)
         return found, whom_to_ask(store, holds_admin_role(db, db.get(UserRow, owner_user_id)))

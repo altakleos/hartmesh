@@ -18,7 +18,11 @@ A connection and a pending sign-in remember their app in `client_origin`. Ask
 `catalog.entry(service_id, origin)` for addresses and `store.registration` for
 ID and secret; `connection_clients` holds the company's own apps only. Lock the
 person, then `hold_client`, then the connection.
-`store.app_for_sign_in` decides whose app a new sign-in uses. From the sign-in
+`store.app_for_sign_in` decides whose app a new sign-in uses. An administrator
+chooses it in `app_choice.py`; saving an own app chooses that one. Every decision
+about a client takes `hold_client`. A switch touches no connection and removes no
+app. Removing the own app beside the provider's ends its access within the hour
+(`end_client_access`); `kept` refuses one that is in use. From the sign-in
 service only `invalid_grant` (`sign_in_service_refuses`) means that signing in
 again helps. Every other fault is `sign-in-unreachable`: nothing is stored or
 marked. The company's own app keeps its older rules.

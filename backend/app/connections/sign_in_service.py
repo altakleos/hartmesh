@@ -37,7 +37,7 @@ class SignInServiceSettings:
         return cls(client_id, client_secret, id_state, secret_state)
 
 
-def _app(key: str, app: SharedApp, catalogue: ServiceCatalog, faults: str, word: tuple[str, str] | None):
+def _app(key: str, app: SharedApp, catalogue: ServiceCatalog, faults: str, word: tuple[str, str] | None, in_use: str | None):
     tested = f"tested {app.verified}" if app.verified else "not tested yet"
     offered = False
     if not service_catalog.PROVIDER_APPS_READY:
@@ -49,17 +49,22 @@ def _app(key: str, app: SharedApp, catalogue: ServiceCatalog, faults: str, word:
     else:
         offered = True
         line = f"{key}: the provider's app is offered ({tested})" + (f"; the sign-in service last said {word[0]} at {word[1]}" if word else "")
-    return {"client_key": key, "verified": app.verified, "offered": offered, **({"state": word[0], "state_at": word[1]} if offered and word else {})}, line
+        line += {None: "", "own": "; new sign-ins use the company's own app", "provider": "; new sign-ins use it"}[in_use]
+    known = {**({"state": word[0], "state_at": word[1]} if word else {}), **({"in_use": in_use} if in_use else {})} if offered else {}
+    return {"client_key": key, "verified": app.verified, "offered": offered, **known}, line
 
 
-def sign_in_service_report(catalogue: ServiceCatalog, settings: SignInServiceSettings, words: Mapping[str, tuple[str, str]] | None = None) -> dict | None:
-    """Which of address, ID, secret and apps are there; nothing where there is none of them. ``words``: the last one for each app, and when."""
+def sign_in_service_report(catalogue: ServiceCatalog, settings: SignInServiceSettings, words: Mapping[str, tuple[str, str]] | None = None, in_use: Mapping[str, str] | None = None) -> dict | None:
+    """Which of address, ID, secret and apps are there; nothing where there is none of them.
+
+    ``words``: the last one for each app, and when. ``in_use``: whose app new sign-ins use, ``own`` or ``provider``.
+    """
     apps = catalogue.shared_apps()
     states = {"address": "set" if catalogue.sign_in_address else "missing", "ID": settings.id_state, "secret": settings.secret_state}
     if not apps and set(states.values()) == {"missing"}:
         return None
     faults = ", ".join(f"{name} {state}" for name, state in states.items() if state != "set")
-    rows = [_app(key, app, catalogue, faults, (words or {}).get(key)) for key, app in apps.items()]
+    rows = [_app(key, app, catalogue, faults, (words or {}).get(key), (in_use or {}).get(key)) for key, app in apps.items()]
     lines = [f"sign-in service: address {catalogue.sign_in_address or 'missing'}, ID {settings.id_state}, secret {settings.secret_state}"]
     lines += [line for _, line in rows] or ["sign-in service: the pack has no app of the provider"]
     return {"address": catalogue.sign_in_address, "id": settings.id_state, "secret": settings.secret_state, "apps": [row for row, _ in rows], "lines": lines}
