@@ -231,6 +231,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.gateway.auth import account_acts, account_holds, account_rules, account_work, people_page
@@ -238,6 +239,7 @@ from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import ReleasedAccount, SQLiteUserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.user.access import LIMIT_ROLES, issuer_key, limited_role, local_account
+from deerflow.persistence.user.administrator_source import PROVIDER, AdministratorSourceRow
 
 if TYPE_CHECKING:
     from app.connections.service import ConnectionService
@@ -260,9 +262,25 @@ COMMANDS = ("list", "disable", "enable", "end-sessions", "release-email", "relea
 #: The way back in for somebody who has lost their password, also for the only administrator. Not there before the page "People" is.
 NEW_LINK = "new-link"
 
+#: Repairs an installation in which no administrator can sign in. Offered with ``ADMINISTRATORS_READY`` only.
+MAKE_ADMINISTRATOR = "make-administrator"
+
+#: Why ``make-administrator`` refuses, by the code the rules give.
+NOT_MADE = {
+    "not_found": "the account was deleted",
+    "claim_decides": "the company's sign-in says with each sign-in who is an administrator; change it there",
+    "turned_off": "the account is turned off; turn it on first with accounts enable",
+    "role_limit": "a role limit is set for this person; withdraw it first with accounts lift-role-limit",
+    "cannot_sign_in": "the account's way of signing in is not offered here",
+}
+
 
 def _commands() -> tuple[str, ...]:
-    return (*COMMANDS, NEW_LINK) if people_page.PEOPLE_PAGE_READY else COMMANDS
+    return (
+        *COMMANDS,
+        *((NEW_LINK,) if people_page.PEOPLE_PAGE_READY else ()),
+        *((MAKE_ADMINISTRATOR,) if people_page.ADMINISTRATORS_READY else ()),
+    )
 
 
 #: The forms that take many identities at one issuer in one call (``--subjects``).
@@ -761,6 +779,8 @@ class AccountsCommand:
             return await self.lift_role_limit(identity, clock=clock)
         if command == NEW_LINK and people_page.PEOPLE_PAGE_READY:
             return await self.new_link(issuer=issuer, subject=subject, email=email, account_id=account_id)
+        if command == MAKE_ADMINISTRATOR and people_page.ADMINISTRATORS_READY:
+            return await self.make_administrator(issuer=issuer, subject=subject, email=email, account_id=account_id)
         clock = SurfaceClock()
         identity, account = await self._resolve(issuer=issuer, subject=subject, email=email, account_id=account_id, allow_local=command in ("disable", "enable", "end-sessions", "release-seat"))
         if command == "disable":
@@ -890,7 +910,12 @@ class AccountsCommand:
     # ── The forms ────────────────────────────────────────────────────────
 
     async def list(self) -> dict[str, Any]:
-        accounts = [_account_document(user) for user in await self._users.list_users()]
+        users = await self._users.list_users()
+        accounts = [_account_document(user) for user in users]
+        if people_page.ADMINISTRATORS_READY:
+            sources = await self._administrator_sources(users)
+            for entry in accounts:
+                entry["administrator_sources"] = sources[entry["id"]]
         with_account = {(entry["issuer"], entry["subject"]) for entry in accounts if entry["issuer"]}
         # An account linked before its issuer was recorded matches on its
         # subject alone (every read fails closed that way), so an identity it
@@ -1728,6 +1753,53 @@ class AccountsCommand:
             "note": "put the address of the installation before the path and give it to this person only; the key is stored nowhere and shown only here. The password, the sessions and the access tokens of before have ended",
             "returncode": 0,
         }
+
+    async def make_administrator(self, **selector: str | None) -> dict[str, Any]:
+        """Give the role with the operator as its maker, as a source of its own beside the company's list."""
+        from app.gateway.auth import administrators
+
+        identity, account = await self._resolve(**selector, allow_local=True)
+        if account is None:
+            raise CommandError("no account has this identity")
+        try:
+            async with self._users.sessions() as session:
+                made = await administrators.make_by_operator(session, str(account.id))
+                await session.commit()
+        except administrators.AdministratorRefused as refused:
+            raise CommandError(f"nothing changed: {NOT_MADE[refused.code]}") from None
+        except SQLAlchemyError as failed:
+            raise CommandError(f"it could not be stored ({type(failed).__name__}); run this again, what is done already is not done twice") from None
+        note = "it holds at once; administrators here can end it, the administrators' list can't"
+        if made.needs_link:
+            note += "; " + ("the link that waited for this person has ended" if made.link_ended else "this person has no password") + ": run accounts new-link for them now, nothing else lets them in"
+        return {
+            "command": MAKE_ADMINISTRATOR,
+            "identity": {"kind": "local", "id": identity[1], "email": account.email} if identity[0] == LOCAL_ACCOUNT_ISSUER else {"issuer": identity[0], "subject": identity[1]},
+            "verdict": "made" if made.changed else "already",
+            "changed": made.changed,
+            "link_ended": made.link_ended,
+            "account": _account_document(await self._users.get_user_by_id(str(account.id)) or account),
+            "note": note,
+            "returncode": 0,
+        }
+
+    async def _administrator_sources(self, users: list[User]) -> dict[str, list[dict[str, Any]]]:
+        """Where each administrator's role comes from, and since when."""
+        ways = await asyncio.to_thread(account_rules.sign_in_ways)
+        async with self._users.sessions() as session:
+            recorded: dict[str, dict[str, AdministratorSourceRow]] = {}
+            for row in await session.scalars(select(AdministratorSourceRow)):
+                recorded.setdefault(row.account_id, {})[row.source] = row
+
+        def of(user: User) -> list[dict[str, Any]]:
+            rows = recorded.get(str(user.id), {})
+            if user.system_role == "admin" and ways.claim_decides(user):
+                kept = rows.get(PROVIDER)
+                return [{"source": "claim", "by": None, "at": _iso(kept.at) if kept else None}]
+            found = [(source, rows.get(source)) for source in sorted(account_rules.role_sources(user, rows))]
+            return [{"source": source, "by": {"kind": row.by_kind, "id": row.by_id} if row and row.by_kind else None, "at": _iso(row.at) if row else None} for source, row in found]
+
+        return {str(user.id): of(user) for user in users}
 
     async def limit_role(self, identity: tuple[str, str], *, role: str, end_running_work: bool = False, clock: SurfaceClock | None = None) -> dict[str, Any]:
         """Hold the identity at ``role`` on every account it has here, now and at every later sign-in."""
