@@ -61,6 +61,12 @@ async def get_service_json(url, *, auth, timeout, limit):
     return await _request("GET", url, timeout=timeout, auth=auth, limit=limit)
 
 
+async def delete_service_json(url, *, document, auth, timeout, limit):
+    """The body names what else the service needs. ``auth`` goes in the header only."""
+    status, payload = await _request("DELETE", url, timeout=timeout, auth=auth, limit=limit, json=document)
+    return status, payload or {}
+
+
 def access_expiry(received_at, seconds):
     if type(seconds) is not int:
         return None

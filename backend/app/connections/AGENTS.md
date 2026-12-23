@@ -48,10 +48,21 @@ sign-ins have the service ID `chat:slack`: `_consume` hands them over, and
 can refuse before the code is exchanged, since from then on the app is in the
 workspace. After that never drop a token: use it, or keep it as `leaving`, and
 commit the outcome with it. A used-up state that led to no token is a possible
-loss (`possible_loss`) until any token is stored; only `_settle` reads it, also
-at each round of `service_status.poll`. Delete sign-ins through `past_sign_ins`,
-which spares it. Administrators only, read anew in each transaction. While
-`SLACK_APP_READY` is false its routes match nothing.
+loss (`possible_loss`); only `_settle` reads it, also at each round of
+`service_status.poll`. Nobody knows its workspace, so a token stored later
+settles it only after a line that says so. Delete sign-ins through
+`past_sign_ins`, which spares what was not told. Administrators only, read anew
+in each transaction. While `SLACK_APP_READY` is false its routes match nothing.
+`chat_leaving.py` takes that app out of workspaces: Disconnect at once, before
+anything is deleted, and `leaving` tokens in a loop of its own, which claims a
+row (`tried_at`), asks without a transaction and forgets the token only after
+the service's 204; every other answer means "not done". Any step may be the
+process's last. Such a request and an exchange never overlap: each is claimed
+under the app's lock, looks for the other and waits outside the transaction.
+Going back to the own app ends accounts of any other workspace, or all where its
+workspace is not known; `back_keeps_accounts` says so before. What administrators and
+the operator are told comes from `app/channels/slack_app_state.py`, which reads
+the database only, so that every process says the same.
 Tell operators through `tell_operator`: one line when a fault begins, one when
 it is over. Tests use `company` and `says` from
 `tests/support/provider_app_company.py`, with a sign-in service on loopback;
