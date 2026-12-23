@@ -6,7 +6,6 @@ from test_service_connection_setup import installation as installation
 
 from app.connections.cipher import connections_cipher
 from app.gateway.provider_keys.cipher import UnreadableProviderKey
-from deerflow.persistence import bootstrap
 
 SECRET = {"HARTMESH_PROVIDER_KEYS_SECRET": "test-only-wrapping-secret-for-upgrades"}
 
@@ -147,6 +146,25 @@ def test_upgrade_checks_bound_hosts_and_preserves_every_earlier_field(installati
         stored_snapshot(engine, cipher, check_host_binding=True)
 
 
+@pytest.mark.parametrize(
+    ("table", "field", "value"),
+    [("service_connections", "client_origin", "provider"), ("service_connections", "private_account", False), ("service_sign_ins", "client_origin", "provider"), ("service_sign_ins", "outcome_account", "someone")],
+)
+def test_an_added_field_is_overlooked_only_with_the_value_an_upgrade_gives_it(installation, table, field, value):
+    import sqlalchemy as sa
+
+    _, sessions, _ = installation
+    engine = sessions.kw["bind"]
+    cipher = connections_cipher(SECRET)
+    seed_accounts(engine, cipher, "fixture-owner")
+    saved = {"files": "unchanged", "tables": stored_snapshot(engine, cipher)}
+    stored = sa.Table(table, sa.MetaData(), autoload_with=engine)
+    with engine.begin() as db:
+        db.execute(stored.update().values({field: value}))
+    with pytest.raises(AssertionError, match=f"existing {table} data changed"):
+        compare_upgrade(saved, {**saved, "tables": stored_snapshot(engine, cipher)})
+
+
 def test_a_schema_transition_preserves_existing_tables_and_adds_only_empty_tables():
     old = {"files": "file-one", "tables": {}}
     empty = {name: {"count": 0, "digest": "empty"} for name in CONNECTION_TABLES}
@@ -213,7 +231,8 @@ def test_the_signed_gateway_probe_uses_real_mcp_and_preserves_its_old_grant_and_
 @pytest.mark.asyncio
 @pytest.mark.parametrize("backend", ["sqlite", "postgres"])
 @pytest.mark.parametrize(
-    ("before", "after"), [("0059_synths", "0060_connection_sign_in")] + ([("0060_connection_sign_in", "0061_synth_connection_grants")] if (bootstrap._MIGRATIONS_DIR / "versions/0061_synth_connection_grants.py").is_file() else [])
+    ("before", "after"),
+    [("0059_synths", "0060_connection_sign_in"), ("0060_connection_sign_in", "0061_synth_connection_grants"), ("0079_batch_item_backoff", "0081_slack_shared_app")],
 )
 async def test_rehearsal_data_survives_the_actual_upgrade_and_native_snapshot_restore(tmp_path, backend, before, after):
     import asyncio
@@ -293,7 +312,7 @@ async def test_rehearsal_data_survives_the_actual_upgrade_and_native_snapshot_re
                 command.upgrade(config, after)
                 candidate = {"files": saved["files"], "tables": stored_snapshot(engine, cipher)}
                 new_tables = compare_upgrade(saved, candidate)["new_empty_tables"]
-                assert new_tables == ([GRANTS] if before == "0060_connection_sign_in" else sorted(CONNECTION_TABLES))
+                assert new_tables == {"0059_synths": sorted(CONNECTION_TABLES), "0060_connection_sign_in": [GRANTS]}.get(before, [])
                 assert candidate_change(engine, cipher, "participant", instance)
                 changed = stored_snapshot(engine, cipher)
                 assert changed != candidate["tables"]

@@ -24,6 +24,11 @@ EXPECTED_ISSUED_HOSTS = {
     ("service_connections", PERSONAL_ID): ["id.example.com", "mail.example.com"],
     ("service_connections", COMPANY_ID): ["reach.example.com"],
 }
+# Fields a release added to rows that were already there, with the only value an upgrade may give them.
+ADDED_FIELDS = {
+    "service_connections": {"client_origin": "own", "private_account": None},
+    "service_sign_ins": {"client_origin": "own", "outcome_account": None},
+}
 
 
 def digest(value):
@@ -114,6 +119,10 @@ def stored_snapshot(engine, cipher, *, check_host_binding=False):
             rows = [dict(row) for row in db.execute(sa.select(table).order_by(*table.primary_key.columns)).mappings()]
             for row in rows:
                 verify_ciphertext(name, row, cipher)
+                # Left out only with the expected value: any other one changes the digest.
+                for field, value in ADDED_FIELDS.get(name, {}).items():
+                    if field in row and row[field] == value:
+                        del row[field]
                 if "issued_hosts" in row:
                     if check_host_binding and row["issued_hosts"] is not None:
                         key = next(iter(table.primary_key.columns)).name
