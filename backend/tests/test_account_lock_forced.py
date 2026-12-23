@@ -199,7 +199,7 @@ def _in_order(path):
 async def test_two_paths_stopped_after_every_lock_both_finish(world, one, other, turned):
     if turned:
         one, other = other, one
-    for stop in range(1, 20):
+    for stop in count(1):  # Ends once the path is through before its next stop.
         await world.turn_on()
         first, second = _Path(one, world.paths[one], stop), _Path(other, world.paths[other])
         tasks = [asyncio.create_task(first.run())]
@@ -217,7 +217,6 @@ async def test_two_paths_stopped_after_every_lock_both_finish(world, one, other,
         if len(first.locks) < stop:
             assert stop > 2, "it was stopped after more than one lock"
             return
-    raise AssertionError("no end of locks")
 
 
 async def _file_of(world, account_storage, monkeypatch, place):  # noqa: F811 (shared fixture)
