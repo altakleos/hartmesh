@@ -60,7 +60,8 @@ async def _reason(action):
 
 
 def _app(here):
-    return here.view("dora")["setup"]["app"]
+    """What is said about the choice; ``test_private_accounts`` has the rest."""
+    return {name: value for name, value in here.view("dora")["setup"]["app"].items() if name != "private_accounts"}
 
 
 def _choice(here):

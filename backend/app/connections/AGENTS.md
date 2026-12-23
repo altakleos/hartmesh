@@ -33,6 +33,14 @@ missing from an answer is ended. `store.provider_app_state` reads it. Work out
 `app-unavailable` (`app_reason`) when reading and never store it, so that an
 open app needs no repair. Say "needs reconnecting" only where a sign-in with
 the app that `app_for_sign_in` names can be done now.
+A sign-in with the provider's app is judged in `_finish`, under `hold_client`:
+an `id_token` without the pack's `work_account_claim` is a private account.
+`private_account` keeps that until the next sign-in; the switch
+(`set_private_accounts`) is read before every call and gives
+`private-not-allowed`, worked out like `app-unavailable` (`KEPT_REASONS`). A
+refused account's name goes only to the person who signed in, a connected one's
+only to its owner and administrators, and never into a conversation that others
+may read (`synth_reader`).
 Tell operators through `tell_operator`: one line when a fault begins, one when
 it is over. Tests use `company` and `says` from
 `tests/support/provider_app_company.py`, with a sign-in service on loopback;

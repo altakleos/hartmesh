@@ -244,7 +244,7 @@ async def test_every_entry_follows_what_the_administrator_chose(company, chosen,
 
     # Only the provider can help where nobody signs in with its app; the company can repair its own.
     waits = state != "connected" and not own_in_use and word != "open"
-    needing, (waiting, _) = service_connections.needing_reconnect("ana"), service_connections.connections_not_available("ana")
+    needing, (waiting, *_) = service_connections.needing_reconnect("ana"), service_connections.connections_not_available("ana")
     assert needing == ([("Fern Mail", "personal", not can_sign_in)] if state == "needs-reconnect" and not waits else [])
     assert waiting == ([("Fern Mail", "personal", broken == "the access")] if waits else [])
     if state == "app-unavailable":

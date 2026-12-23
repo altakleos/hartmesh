@@ -51,6 +51,10 @@ class Refusal(Exception):
 WORKSPACE_OUTCOME_UNVERIFIED = "workspace-outcome-unverified"
 
 
+# Why nothing uses a connection that is kept as it is. They are worked out when it is read: it needs no repair.
+KEPT_REASONS = frozenset({"app-unavailable", "private-not-allowed"})
+
+
 class ExecutionUnavailable(Refusal):
     reason = "execution-unavailable"
 

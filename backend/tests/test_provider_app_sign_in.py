@@ -50,7 +50,7 @@ async def test_a_person_connects_uses_renews_signs_in_again_and_disconnects(comp
     assert base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode() == asked["code_challenge"]
 
     first = here.row("ana")
-    assert (first.client_origin, first.client_id, first.state, first.private_account) == ("provider", SERVICE_ID, "connected", None)
+    assert (first.client_origin, first.client_id, first.state, first.private_account) == ("provider", SERVICE_ID, "connected", False)
     assert first.account_label == ("ana@example.test" if entry.account_label else None)
     assert first.scopes_granted == list(entry.scopes) and first.access_expires_at is not None
     assert await here.call("ana") is None
@@ -176,7 +176,7 @@ async def test_without_a_renewal_token_a_new_sign_in_is_needed_when_the_access_e
 async def test_two_people_have_their_own_access_and_one_leaves_the_other_alone(company, database):
     here = company()
     assert await here.connect("ana") == "connected"
-    here.signer.person = {"email": "ben@example.test"}
+    here.signer.person = {"email": "ben@example.test", "org": "example.test"}
     assert await here.connect("ben") == "connected"
     assert (here.row("ana").account_label, here.row("ben").account_label) == ("ana@example.test", "ben@example.test")
     assert not set(here.tokens("ana")) & set(here.tokens("ben"))

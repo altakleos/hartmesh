@@ -95,6 +95,16 @@ class ConnectionStore:
             return "provider"
         return session.scalar(select(ProviderAppRow.in_use).where(ProviderAppRow.app == entry.client_key)) or "own"
 
+    def work_account_claim(self, entry) -> str | None:
+        """What the ``id_token`` of a work account has with the provider's app. None where nobody tells private accounts apart."""
+        return self.catalog.shared_apps()[entry.client_key].work_account_claim if self._provider_app(entry) else None
+
+    def private_accounts_allowed(self, session, entry) -> bool | None:
+        """The administrators' decision, read anew each time. None where nobody tells private accounts apart."""
+        if self.work_account_claim(entry) is None:
+            return None
+        return bool(session.scalar(select(ProviderAppRow.private_allowed).where(ProviderAppRow.app == entry.client_key)))
+
     @contextmanager
     def transaction(self, *, write: bool = False):
         if self.sessions is None:

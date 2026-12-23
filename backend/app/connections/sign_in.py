@@ -303,15 +303,25 @@ def _consume(service, hashed, user, administrator, params):
         return Exchange(entry, client, verifier.key, location, row.scope, row.client_origin)
 
 
-def _account_label(entry, token):
-    if entry.account_label is None or not isinstance(token, str):
-        return None
+def _claims(token):
+    """What an ``id_token`` says, or nothing where there is none that can be read."""
+    if not isinstance(token, str):
+        return {}
     try:
         _, body, _ = token.split(".")
         data = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
     except (ValueError, binascii.Error, UnicodeError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _private_account(store, entry, origin, claims):
+    """Whether this is a private account at the vendor. None where nobody tells them apart, as with the company's own app."""
+    claim = store.work_account_claim(entry) if origin != "own" else None
+    if claim is None:
         return None
-    return _safe_text(data.get(entry.account_label.claim)) if isinstance(data, dict) else None
+    value = claims.get(claim)
+    return not (isinstance(value, str) and value.strip())
 
 
 def _finish(service, hashed, user, administrator, exchange, outcome, detail, invalid_client, tokens):
@@ -331,12 +341,20 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
             return
         if invalid_client and exchange.origin == "own":
             repo.mark_client_refused(exchange.entry.client_key, exchange.client.client_id, now)
+        account = None
         if tokens is not None:
+            claims = _claims(tokens.get("id_token"))
             try:
                 entry = _entry(session, service, pending.service_id, pending.scope, user, administrator, returning=True, origin=exchange.origin)
                 registered = service.store.registration(session, entry.client_key, exchange.origin, for_use=True)
                 if registered is None or registered.client_id != exchange.client.client_id or _client(service, entry, registered) != exchange.client:
                     raise _setup_needed(entry)
+                label = _safe_text(claims.get(entry.account_label.claim)) if entry.account_label else None
+                private = _private_account(service.store, entry, exchange.origin, claims)
+                # The client is held, so the switch is moved either before this or after the connection is there.
+                if private and not service.store.private_accounts_allowed(session, entry):
+                    account = label
+                    raise ConnectionRefusal("private-account", f"{entry.name} was not connected: this is a private account.")
             except ConnectionRefusal as exc:
                 outcome = exc.reason
             else:
@@ -358,13 +376,14 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
                     client_origin=exchange.origin,
                     connected_by=user,
                     connected_at=now,
-                    account_label=_account_label(entry, tokens.get("id_token")),
+                    account_label=label,
+                    private_account=private,
                     scopes_granted=granted.split() if isinstance(granted, str) else list(entry.scopes),
                     access_expires_at=access_expiry(now.timestamp(), seconds),
                     wrap_for_id=wrap,
                 )
                 outcome = "reconnected" if reconnected else "connected"
-        repo.record_outcome(hashed, user, outcome=outcome, detail=detail, now=now)
+        repo.record_outcome(hashed, user, outcome=outcome, detail=detail, now=now, account=account)
 
 
 async def callback(service, *, user, administrator, parameters):

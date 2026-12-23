@@ -8,6 +8,7 @@ import json
 import logging
 import threading
 from collections import Counter
+from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import partial
 
@@ -17,7 +18,7 @@ from langchain_core.tools import BaseTool
 from langgraph.runtime import get_runtime
 
 from deerflow.agent_instances.connections import current_grant, granted_connections
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, HumanIdentityUnavailable, Refusal
+from deerflow.agent_instances.contract import KEPT_REASONS, AgentConflict, AgentDenied, HumanIdentityUnavailable, Refusal
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution, ConnectionOrigin
 from deerflow.config.app_config import agent_connections_enabled
 from deerflow.runtime.journal import RunJournal
@@ -46,6 +47,7 @@ _GUIDANCE = {
     "unreachable": "The outside service could not be reached.",
     "sign-in-unreachable": "The outside service cannot be reached right now. The connection does not need reconnecting; do not tell the person to reconnect it.",
     "app-unavailable": "This service isn't available right now. The connection is kept. Ask an administrator; do not tell the person to reconnect it.",
+    "private-not-allowed": "This is a private account, and your company allows only work accounts. The connection is kept. Ask an administrator.",
     "refused": "The outside service refused this request.",
     "timeout": "The service took too long to list its tools. The action was not sent.",
     "address-not-public": "The company endpoint policy refuses this address. Ask an administrator to check it.",
@@ -85,6 +87,18 @@ personal_call_execution: ContextVar[AgentExecution | None] = ContextVar("persona
 
 def _foreground(execution):
     return _allowed(execution) and execution.connection_origin.kind == "message" and execution.requester.kind == "human" and execution.batch_mode is None and execution.work is None
+
+
+@contextmanager
+def _told_in_a_synth(execution):
+    """A refusal says what the person who wrote can do. A synth that works alone has nobody to tell it."""
+    from deerflow.mcp.service_credentials import synth_reader
+
+    token = synth_reader.set(execution.requester.subject_id if _foreground(execution) else "")
+    try:
+        yield
+    finally:
+        synth_reader.reset(token)
 
 
 def _personal_item(server):
@@ -184,7 +198,7 @@ class InstanceConnectionTool(BaseTool):
                 refused = ConnectionRefused(reason, guidance=cause.guidance, tool_artifact=cause.tool_artifact)
                 refused.ask_administrator = bool(getattr(cause, "ask_admin", False))
                 return refused
-            if reason == "app-unavailable":
+            if reason in KEPT_REASONS:
                 return ConnectionRefused(reason, guidance=cause.guidance)  # It says whom this person asks.
         name = self.service_name or self.connection_name
         if reason == "needs-reconnect":
@@ -193,7 +207,7 @@ class InstanceConnectionTool(BaseTool):
             return ConnectionRefused(
                 reason, guidance=f"{name} was not used: the company's {name} connection needs reconnecting. An administrator can reconnect it in {product} on the web, under Settings > Connections.", tool_artifact={"connection_card": card}
             )
-        if reason in {"busy", "no-longer-offered", "tool-not-offered", "removed", "switched-off", "unreachable", "sign-in-unreachable", "app-unavailable"}:
+        if reason in {"busy", "no-longer-offered", "tool-not-offered", "removed", "switched-off", "unreachable", "sign-in-unreachable", *KEPT_REASONS}:
             return ConnectionRefused(reason, guidance=ServiceConnectionUnavailable(reason, service=name).guidance)
         return ConnectionRefused(reason)
 
@@ -273,7 +287,8 @@ class InstanceConnectionTool(BaseTool):
                     server = await run_file_io(current_personal_definition, self.instance_id, self.owner_user_id, self.row_id)
                     item = _personal_item(server)
                 else:
-                    item = await run_file_io(current_grant, self.instance_id, self.connection_id)
+                    with _told_in_a_synth(execution):
+                        item = await run_file_io(current_grant, self.instance_id, self.connection_id)
             except ServiceConnectionUnavailable as exc:
                 raise self._refusal(exc.reason, exc) from None
             except AgentConflict as exc:
@@ -290,7 +305,8 @@ class InstanceConnectionTool(BaseTool):
         try:
             await execution.validate()
             item = await resolve()
-            result = await get_company_server_tools(item.name, expected_definition=item.server)
+            with _told_in_a_synth(execution):
+                result = await get_company_server_tools(item.name, expected_definition=item.server)
             if result.reason or result.definition != item.server:
                 raise self._refusal(result.reason or "changed", getattr(result, "unavailable", None))
             if item.catalogue:
@@ -335,7 +351,8 @@ class InstanceConnectionTool(BaseTool):
         try:
             active = personal_call_execution.set(execution if self.owner_user_id else None)
             try:
-                response = await _dispatch(actual, {**input, "name": actual.name}, {**(config or {}), "callbacks": []}, item.server.tool_call_timeout or 120, self.connection_id)
+                with _told_in_a_synth(execution):
+                    response = await _dispatch(actual, {**input, "name": actual.name}, {**(config or {}), "callbacks": []}, item.server.tool_call_timeout or 120, self.connection_id)
             finally:
                 personal_call_execution.reset(active)
         except asyncio.CancelledError:
@@ -395,7 +412,8 @@ async def issue_connection_tools(execution):
         if personal:
             await execution.validate()
             entries.extend(item for item in personal if item.name not in company_names)
-    results = await asyncio.gather(*(get_company_server_tools(entry.name, expected_definition=entry.server) for entry in entries))
+    with _told_in_a_synth(execution):
+        results = await asyncio.gather(*(get_company_server_tools(entry.name, expected_definition=entry.server) for entry in entries))
     tools, names = [], IssuedConnectionInventory()
     for item, result in zip(entries, results, strict=True):
         ready = result.reason is None and result.definition == item.server

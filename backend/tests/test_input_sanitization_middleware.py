@@ -204,6 +204,7 @@ _FRAMEWORK_STRUCTURED_TAGS = [
     # Reconnect guidance comes from the lead agent's connection inventory.
     "connections_needing_reconnect",
     "connections_not_available",
+    "private_accounts_not_allowed",
     # Framework-authored hidden HumanMessage that instructs the agent to keep
     # working (runtime/goal.py::make_goal_continuation_message).
     "goal_continuation",
