@@ -113,12 +113,27 @@ async def holds_back(session, task_id: str, *, besides: str | None = None) -> He
 # row: a time that enters the queue or a start comes wholly before or after.
 # None of it asks ``SYNTH_TASKS_READY``: a task made while that was open has to
 # leave with its synth or its person after it was closed again.
+#
+# Each first locks every task it will touch, in one pass by id. What stands
+# beside a task, then its times and what these were for come only after that.
 
 
-async def _lock_tasks(session, instance_ids) -> list[ScheduledTaskRow]:
-    of_synths = select(ScheduledTaskDetailsRow.task_id).where(ScheduledTaskDetailsRow.instance_id.in_(instance_ids))
-    tasks = select(ScheduledTaskRow).where(ScheduledTaskRow.id.in_(of_synths)).order_by(ScheduledTaskRow.id).with_for_update()
+async def _lock_tasks(session, *which) -> list[ScheduledTaskRow]:
+    tasks = select(ScheduledTaskRow).where(or_(*which)).order_by(ScheduledTaskRow.id).with_for_update()
     return list(await session.scalars(tasks.execution_options(populate_existing=True)))
+
+
+def _of_synths(instance_ids):
+    return ScheduledTaskRow.id.in_(select(ScheduledTaskDetailsRow.task_id).where(ScheduledTaskDetailsRow.instance_id.in_(instance_ids)))
+
+
+def _naming(user_id: str):
+    """The tasks, whoever has them, that say this person's id somewhere beside them."""
+    details, piece, act = ScheduledTaskDetailsRow, ScheduledTaskPieceRow, ScheduledTaskActRow
+    beside = select(details.task_id).where(or_(details.given_by == user_id, details.previous_owner == user_id, details.withdrawn_by == user_id, details.opened_by == user_id))
+    pressed = select(piece.task_id).where(piece.pressed_by == user_id)
+    acts = select(act.task_id).where(or_(act.actor_id == user_id, _in_an_act(user_id)))
+    return or_(*(ScheduledTaskRow.id.in_(found) for found in (beside, pressed, acts)))
 
 
 async def _end_what_waits(session, task_ids, *, now) -> None:
@@ -137,8 +152,7 @@ async def _end_what_waits(session, task_ids, *, now) -> None:
 async def pass_on(session, instance_id: str, owner_id: str | None, *, now) -> None:
     """Give the synth's tasks to its new owner, or to nobody, paused for that person to look at."""
     nobody = "synth:" + instance_id
-    tasks = await _lock_tasks(session, [instance_id])
-    await _end_what_waits(session, [task.id for task in tasks], now=now)
+    tasks = await _lock_tasks(session, _of_synths([instance_id]))
     for task in tasks:
         details = await session.get(ScheduledTaskDetailsRow, task.id, with_for_update=True, populate_existing=True)
         details.previous_owner = task.user_id if owner_id is not None and task.user_id != nobody else None
@@ -148,24 +162,40 @@ async def pass_on(session, instance_id: str, owner_id: str | None, *, now) -> No
             task.status, task.next_run_at, task.lease_owner, task.lease_expires_at = "paused", None, None, None
             details.off_reason, details.off_at = NEW_OWNER if owner_id is not None else NO_OWNER, now
     await session.flush()
+    await _end_what_waits(session, [task.id for task in tasks], now=now)
+    await session.flush()
 
 
-async def owner_away(session, instance_ids, *, now) -> None:
-    """Note that these synths have no owner now. Turning the account off holds the tasks themselves."""
+async def owner_away(session, instance_ids, user_ids, *, now) -> None:
+    """Note that these synths have no owner now, because the accounts of these people are off.
+
+    Turning the accounts off holds the tasks themselves, right after this and with
+    everything else these people have at set times: all of it is locked here.
+    """
+    theirs = ScheduledTaskRow.user_id.in_(user_ids) & ScheduledTaskRow.status.not_in(TERMINAL_TASK_STATUSES)
+    locked = [task.id for task in await _lock_tasks(session, _of_synths(instance_ids), theirs) if task.status not in TERMINAL_TASK_STATUSES]
     details = ScheduledTaskDetailsRow
-    going = select(ScheduledTaskRow.id).where(ScheduledTaskRow.status.not_in(TERMINAL_TASK_STATUSES))
-    noted = update(details).where(details.instance_id.in_(instance_ids), details.off_reason.is_(None), details.task_id.in_(going))
+    noted = update(details).where(details.instance_id.in_(instance_ids), details.off_reason.is_(None), details.task_id.in_(locked))
     await session.execute(noted.values(off_reason=NO_OWNER, off_at=now))
 
 
-async def owner_back(session, instance_id: str) -> None:
-    details = ScheduledTaskDetailsRow
-    await session.execute(update(details).where(details.instance_id == instance_id, details.off_reason == NO_OWNER).values(off_reason=None, off_at=None))
+async def owner_back(session, user_ids) -> None:
+    """Take that note away again where one of these people is the synth's owner."""
+    details, synth = ScheduledTaskDetailsRow, AgentInstanceRow
+    noted = select(details.task_id).join(synth, synth.id == details.instance_id).where(synth.owner_id.in_(user_ids), details.off_reason == NO_OWNER)
+    locked = await _lock_tasks(session, ScheduledTaskRow.id.in_(list(await session.scalars(noted))))
+    await session.execute(update(details).where(details.task_id.in_([task.id for task in locked])).values(off_reason=None, off_at=None))
 
 
-async def forget(session, instance_ids) -> None:
-    """Remove the tasks of deleted synths with their times. The assignments these made stay as every other."""
-    task_ids = [task.id for task in await _lock_tasks(session, instance_ids)]
+async def forget(session, instance_ids, *, person: str | None = None, others=()) -> None:
+    """Remove the tasks of deleted synths with their times. The assignments these made stay as every other.
+
+    When a ``person`` leaves, what they had stays with the ``others``: ``pass_on``
+    and ``forget_person`` come next, and find their tasks locked with these.
+    """
+    also = [_of_synths(others), _naming(person)] if person is not None else []
+    await _lock_tasks(session, _of_synths(instance_ids), *also)
+    task_ids = list(await session.scalars(select(ScheduledTaskDetailsRow.task_id).where(ScheduledTaskDetailsRow.instance_id.in_(instance_ids))))
     await session.execute(delete(ScheduledTaskRunRow).where(ScheduledTaskRunRow.task_id.in_(task_ids)))
     await session.execute(delete(ScheduledTaskRow).where(ScheduledTaskRow.id.in_(task_ids)))
 
@@ -173,20 +203,21 @@ async def forget(session, instance_ids) -> None:
 async def forget_person(session, user_id: str) -> None:
     """Take a deleted person's id out of what stands beside the tasks that stay."""
     details, piece = ScheduledTaskDetailsRow, ScheduledTaskPieceRow
-    pressed = select(piece.occurrence_id).where(piece.pressed_by == user_id).order_by(piece.occurrence_id).with_for_update()
-    await session.execute(update(piece).where(piece.occurrence_id.in_(list(await session.scalars(pressed)))).values(pressed_by=None))
+    await _lock_tasks(session, _naming(user_id))
     for column in (details.given_by, details.previous_owner, details.withdrawn_by):
         await session.execute(update(details).where(column == user_id).values({column: None}))
     await session.execute(update(details).where(details.opened_by == user_id).values(opened_by=None, opened_key=None, opened_at=None))
+    pressed = select(piece.occurrence_id).where(piece.pressed_by == user_id).order_by(piece.occurrence_id).with_for_update()
+    await session.execute(update(piece).where(piece.occurrence_id.in_(list(await session.scalars(pressed)))).values(pressed_by=None))
     act = ScheduledTaskActRow
     await session.execute(delete(act).where(act.actor_id == user_id))
     # What a colleague did stays with its answer, which can name this person.
-    for row in await session.scalars(select(act).where(_names_in_an_act(user_id)).order_by(act.instance_id, act.operation_id)):
+    for row in await session.scalars(select(act).where(_in_an_act(user_id)).order_by(act.instance_id, act.operation_id)):
         row.request, row.result = _without(user_id, row.request), _without(user_id, row.result)
     await session.flush()
 
 
-def _names_in_an_act(user_id: str):
+def _in_an_act(user_id: str):
     return or_(*(cast(column, Text).contains(user_id, autoescape=True) for column in (ScheduledTaskActRow.request, ScheduledTaskActRow.result)))
 
 

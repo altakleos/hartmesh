@@ -373,9 +373,16 @@ TABLES: tuple[Table, ...] = (
         found={"task_id": "scheduled_tasks.id"},
         people="thread_id error goal_objective goal_verdict",
         plain="id task_id run_id trigger status stop_requested_run_id lease_owner occurrence_seq launch_accounted scheduled_for lease_expires_at attempt_count started_at finished_at created_at",
+        after=("service_connections",),
     ),
     Table(
-        "scheduled_task_events", GOES, "What happened to such a task.", found={"user_id": PERSON, "thread_id": CHAT}, people="user_id thread_id payload_json", plain="id task_id occurrence_id anchor event reason_code after_run_id created_at"
+        "scheduled_task_events",
+        GOES,
+        "What happened to such a task.",
+        found={"user_id": PERSON, "thread_id": CHAT},
+        people="user_id thread_id payload_json",
+        plain="id task_id occurrence_id anchor event reason_code after_run_id created_at",
+        after=("service_connections",),
     ),
     Table(
         "scheduled_task_details",
@@ -384,6 +391,7 @@ TABLES: tuple[Table, ...] = (
         found={"task_id": "scheduled_tasks.id"},
         people="done_when sources given_by previous_owner withdrawn_by opened_key opened_by",
         plain="task_id instance_id responsibility review own_name given_at revision off_reason off_at withdrawn_at results_from opened_at",
+        after=("service_connections",),
     ),
     Table(
         "scheduled_task_pieces",
@@ -392,6 +400,7 @@ TABLES: tuple[Table, ...] = (
         found={"occurrence_id": "scheduled_task_runs.id", "task_id": "scheduled_tasks.id"},
         people="pressed_by detail",
         plain="occurrence_id task_id work_id repeats due_at activation_id starts held_by held_on skipped first_at last_at limit_at limit_seconds outcome",
+        after=("service_connections",),
     ),
     Table(
         "scheduled_task_acts",
@@ -400,6 +409,7 @@ TABLES: tuple[Table, ...] = (
         found={"task_id": "scheduled_tasks.id", "actor_id": PERSON},
         people="actor_id request result",
         plain="instance_id operation_id task_id action created_at",
+        after=("service_connections",),
     ),
     Table("projects", GOES, "A project has one person. A conversation that stays may still name it.", found={"user_id": PERSON}, people="user_id name instructions memory presentation", plain="id status created_at updated_at"),
     Table(

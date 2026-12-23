@@ -1085,7 +1085,7 @@ class SQLiteUserRepository(UserRepository):
         ended any more. False when there was no refusal. ``asked`` as in
         ``disable_identity``.
         """
-        from deerflow.agent_instances import ownership
+        from deerflow.agent_instances import ownership, timed_tasks
 
         async with self.acting_session(asked) as session:
             key = issuer_key(issuer)
@@ -1126,6 +1126,7 @@ class SQLiteUserRepository(UserRepository):
             waited_for = await account_holds.synths_waited_for(session, on) if restore_held else []
             synths = await ownership.accounts_turned_on(session, on, now=datetime.now(UTC), also=waited_for)
             grants = await account_holds.return_grants(session, on) if waited_for else {}
+            await timed_tasks.owner_back(session, on)
             for account in on:
                 await account_holds.came_back(session, account, {account_holds.SYNTHS: synths.get(account, 0), account_holds.CONNECTIONS: grants.get(account, 0)})
             waiting = set(await session.scalars(select(IdentityHoldRow.user_id).where(IdentityHoldRow.issuer == key, IdentityHoldRow.subject == subject, IdentityHoldRow.user_id.in_(on)))) if restore_held else set()
