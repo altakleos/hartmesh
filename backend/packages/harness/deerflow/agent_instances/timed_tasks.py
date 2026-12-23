@@ -7,14 +7,14 @@ then ``GET /api/features`` says nothing of them.
 
 from datetime import UTC, datetime
 
-from sqlalchemy import or_, select, true
+from sqlalchemy import delete, exists, or_, select, true, update
 
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow, HumanInputResponseRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
-from deerflow.persistence.scheduled_task_details.model import Held, ScheduledTaskDetailsRow, ScheduledTaskPieceRow
+from deerflow.persistence.scheduled_task_details.model import NEW_OWNER, NO_OWNER, Held, ScheduledTaskActRow, ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
-from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES
+from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, TERMINAL_TASK_STATUSES, ScheduledTaskRow
 
 SYNTH_TASKS_READY = False
 
@@ -104,3 +104,83 @@ async def holds_back(session, task_id: str, *, besides: str | None = None) -> He
     _revision, event_id, action = await last("activate", "decide", "changes_requested", "edit", "reopen", "reconcile_mandate")
     reason = {"decide": "answered", "changes_requested": "changes"}.get(action)
     return Held(reason, work_id, event_id) if reason is not None else None
+
+
+# ── Handing over, leaving, putting away ───────────────────────────────────
+#
+# Each runs in the transaction that changes the synth, which holds the synth's
+# row: a time that enters the queue or a start comes wholly before or after.
+
+
+async def _lock_tasks(session, instance_ids) -> list[ScheduledTaskRow]:
+    of_synths = select(ScheduledTaskDetailsRow.task_id).where(ScheduledTaskDetailsRow.instance_id.in_(instance_ids))
+    tasks = select(ScheduledTaskRow).where(ScheduledTaskRow.id.in_(of_synths)).order_by(ScheduledTaskRow.id).with_for_update()
+    return list(await session.scalars(tasks.execution_options(populate_existing=True)))
+
+
+async def _end_what_waits(session, task_ids, *, now) -> None:
+    """End the times of these locked tasks that wait or are being started. What already works is left alone."""
+    from deerflow.agent_instances.work import UNRESOLVED
+
+    time, piece, attempt = ScheduledTaskRunRow, ScheduledTaskPieceRow, AgentWorkAttemptRow
+    under_way = exists().where(attempt.work_id == piece.work_id, attempt.activation_id == piece.activation_id, or_(attempt.run_id.is_not(None), attempt.status.in_(UNRESOLVED)))
+    waiting = select(time, piece).join(piece, piece.occurrence_id == time.id).where(time.task_id.in_(task_ids), time.status.in_(("queued", "launching")), ~under_way).order_by(time.id).with_for_update()
+    for row, beside in (await session.execute(waiting.execution_options(populate_existing=True))).all():
+        # The claim of a start in flight ends with the status, and what it made is taken back.
+        row.status, row.error, row.finished_at, row.lease_owner, row.lease_expires_at = "interrupted", "owner-changed", now, None, None
+        beside.outcome = "stopped"
+
+
+async def pass_on(session, instance_id: str, owner_id: str | None, *, now) -> None:
+    """Give the synth's tasks to its new owner, or to nobody, paused for that person to look at."""
+    if not SYNTH_TASKS_READY:
+        return
+    nobody = "synth:" + instance_id
+    tasks = await _lock_tasks(session, [instance_id])
+    await _end_what_waits(session, [task.id for task in tasks], now=now)
+    for task in tasks:
+        details = await session.get(ScheduledTaskDetailsRow, task.id, with_for_update=True, populate_existing=True)
+        details.previous_owner = task.user_id if owner_id is not None and task.user_id != nobody else None
+        details.results_from = now
+        task.user_id, task.updated_at = owner_id or nobody, now
+        if task.status not in TERMINAL_TASK_STATUSES:
+            task.status, task.next_run_at, task.lease_owner, task.lease_expires_at = "paused", None, None, None
+            details.off_reason, details.off_at = NEW_OWNER if owner_id is not None else NO_OWNER, now
+    await session.flush()
+
+
+async def owner_away(session, instance_ids, *, now) -> None:
+    """Note that these synths have no owner now. Turning the account off holds the tasks themselves."""
+    if SYNTH_TASKS_READY:
+        details = ScheduledTaskDetailsRow
+        going = select(ScheduledTaskRow.id).where(ScheduledTaskRow.status.not_in(TERMINAL_TASK_STATUSES))
+        noted = update(details).where(details.instance_id.in_(instance_ids), details.off_reason.is_(None), details.task_id.in_(going))
+        await session.execute(noted.values(off_reason=NO_OWNER, off_at=now))
+
+
+async def owner_back(session, instance_id: str) -> None:
+    if SYNTH_TASKS_READY:
+        details = ScheduledTaskDetailsRow
+        await session.execute(update(details).where(details.instance_id == instance_id, details.off_reason == NO_OWNER).values(off_reason=None, off_at=None))
+
+
+async def forget(session, instance_ids) -> None:
+    """Remove the tasks of deleted synths with their times. The assignments these made stay as every other."""
+    if not SYNTH_TASKS_READY:
+        return
+    task_ids = [task.id for task in await _lock_tasks(session, instance_ids)]
+    await session.execute(delete(ScheduledTaskRunRow).where(ScheduledTaskRunRow.task_id.in_(task_ids)))
+    await session.execute(delete(ScheduledTaskRow).where(ScheduledTaskRow.id.in_(task_ids)))
+
+
+async def forget_person(session, user_id: str) -> None:
+    """Take a deleted person's id out of what stands beside the tasks that stay."""
+    if not SYNTH_TASKS_READY:
+        return
+    details, piece = ScheduledTaskDetailsRow, ScheduledTaskPieceRow
+    pressed = select(piece.occurrence_id).where(piece.pressed_by == user_id).order_by(piece.occurrence_id).with_for_update()
+    await session.execute(update(piece).where(piece.occurrence_id.in_(list(await session.scalars(pressed)))).values(pressed_by=None))
+    for column in (details.given_by, details.previous_owner, details.withdrawn_by):
+        await session.execute(update(details).where(column == user_id).values({column: None}))
+    await session.execute(update(details).where(details.opened_by == user_id).values(opened_by=None, opened_key=None, opened_at=None))
+    await session.execute(delete(ScheduledTaskActRow).where(ScheduledTaskActRow.actor_id == user_id))

@@ -795,7 +795,7 @@ async def test_a_start_ends_when_the_synth_is_handed_over_during_it(company, mon
     await company.poll()
 
     ((time, _piece),) = await company.history()
-    assert (time.status, time.error) == ("failed", "not-owner")
+    assert (time.status, time.error) == ("interrupted", "owner-changed")
     assert company.launched == []
     company.start_gateway()
     await company.poll()

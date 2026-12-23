@@ -10,11 +10,15 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from deerflow.persistence.base import Base
 
+# ``off_reason``: its new owner has not resumed it, or its synth has no owner.
+NEW_OWNER, NO_OWNER = "new_owner", "no_owner"
+
 
 class ScheduledTaskDetailsRow(Base):
     """A synth's task always has this row, one of the assistant only when it uses a column of it.
 
-    The owner is ``scheduled_tasks.user_id``. Withdrawn is a cancelled task with
+    The owner is ``scheduled_tasks.user_id``; ``synth:`` and the synth's id once
+    their account was deleted and nobody has the synth yet. Withdrawn is a cancelled task with
     ``withdrawn_at``; off is a paused one with ``off_reason``.
     """
 

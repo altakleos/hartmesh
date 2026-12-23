@@ -110,7 +110,8 @@ class TimedPieces:
         task, time, piece = await self._claimed(session, claim)
         details = await session.get(ScheduledTaskDetailsRow, task.id, populate_existing=True)
         synth_owner = await session.scalar(select(AgentInstanceRow.owner_id).where(AgentInstanceRow.id == details.instance_id))
-        if not task.user_id == owner_id == synth_owner:
+        # A start by hand is its presser's, also when it is made again.
+        if not task.user_id == owner_id == synth_owner or (time.trigger == "manual" and piece.pressed_by != owner_id):
             raise AgentDenied("The task has another owner now", reason="not-owner")
         if task.status == "cancelled" or (task.status == "paused" and time.trigger != "manual"):
             unschedulable = task.status == "paused" and (task.last_error or "").startswith(UNSCHEDULABLE_ERROR_PREFIX)

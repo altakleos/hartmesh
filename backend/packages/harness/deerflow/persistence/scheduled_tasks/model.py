@@ -15,6 +15,8 @@ RUN_CONTEXT_MODES: frozenset[str] = frozenset({"fresh_thread_per_run", "reuse_th
 # A task a synth carries out as an assignment. It has a row in
 # ``scheduled_task_details``, and each of its times one in ``scheduled_task_pieces``.
 SYNTH_CONTEXT_MODE = "agent_work"
+# For what concerns a person's account, whoever does the task.
+ALL_CONTEXT_MODES: frozenset[str] = RUN_CONTEXT_MODES | {SYNTH_CONTEXT_MODE}
 
 
 class ScheduledTaskRow(Base):

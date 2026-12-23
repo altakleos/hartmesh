@@ -10,9 +10,10 @@ from sqlalchemy import and_, case, delete, exists, func, or_, select, text, upda
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from deerflow.config.scheduler_config import DEFAULT_MAX_ACTIVE_TASKS_PER_USER
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.run import RunRepository
 from deerflow.persistence.run.model import RunRow
-from deerflow.persistence.scheduled_task_details.model import NewTaskDetails, ScheduledTaskDetailsRow
+from deerflow.persistence.scheduled_task_details.model import NEW_OWNER, NewTaskDetails, ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.finalization import FinalizationObserver, automatic_runs_used, end_condition_reached, finalize_occurrence, finish_task_at_end_condition, is_host_pause_marker, utc
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_task_runs.notices import WebNoticeObserver, changes_failure_mark, observe_web_notice, record_failure, record_pause
@@ -20,6 +21,7 @@ from deerflow.persistence.scheduled_task_runs.projection import account_launch, 
 from deerflow.persistence.scheduled_task_runs.retirement import EXECUTION_RETIREMENT_PENDING, holds_occurrence, retirement_pending
 from deerflow.persistence.scheduled_tasks.model import (
     ACTIVE_RUN_STATUSES,
+    ALL_CONTEXT_MODES,
     ONCE_TASK_STATUS_BY_RUN_STATUS,
     RUN_CONTEXT_MODES,
     SYNTH_CONTEXT_MODE,
@@ -325,6 +327,15 @@ class ScheduledTaskRepository:
             result = await session.execute(stmt)
             return [self._row_to_dict(row) for row in result.scalars()]
 
+    async def list_by_user_with_synths(self, user_id: str) -> list[dict[str, Any]]:
+        """Every task of a person; one that a synth does also says which, and when it is done."""
+        rows = await self.list_by_user(user_id, kinds=ALL_CONTEXT_MODES)
+        details, synth = ScheduledTaskDetailsRow, AgentInstanceRow
+        given = select(details.task_id, details.done_when, synth.id, synth.name).join(synth, synth.id == details.instance_id).where(details.task_id.in_([row["id"] for row in rows]))
+        async with self._sf() as session:
+            beside = {task_id: {"synth": {"id": synth_id, "name": name}, "done_when": done_when} for task_id, done_when, synth_id, name in await session.execute(given)}
+        return [row | beside.get(row["id"], {}) for row in rows]
+
     async def get_active_run_status(self, task_id: str) -> str | None:
         stmt = (
             select(case((retirement_pending(ScheduledTaskRunRow), "running"), else_=ScheduledTaskRunRow.status))
@@ -590,6 +601,10 @@ class ScheduledTaskRepository:
             )
             if limit <= 0:
                 return []
+            if session.get_bind().dialect.name == "sqlite":
+                # SQLite ignores FOR UPDATE: a task paused or handed over after
+                # this read would be written back to running.
+                await session.execute(text("BEGIN IMMEDIATE"))
             stmt = (
                 select(ScheduledTaskRow)
                 .where(
@@ -885,7 +900,7 @@ class ScheduledTaskRepository:
         ended = 0
         for run_id, task_id in occurrences:
             async with self._sf() as session:
-                await self._lock_task(session, task_id)
+                task = await self._lock_task(session, task_id)
                 run = await session.get(ScheduledTaskRunRow, run_id, with_for_update=True)
                 if run is None or run.status != "queued":
                     await session.rollback()
@@ -895,6 +910,8 @@ class ScheduledTaskRepository:
                 run.finished_at = now
                 run.lease_owner = None
                 run.lease_expires_at = None
+                if task is not None and task.context_mode == SYNTH_CONTEXT_MODE:
+                    await session.execute(update(ScheduledTaskPieceRow).where(ScheduledTaskPieceRow.occurrence_id == run_id).values(outcome="stopped"))
                 await session.commit()
                 ended += 1
         return ended
@@ -912,7 +929,8 @@ class ScheduledTaskRepository:
 
         Returns ``restored``; ``time_passed`` for a ``once`` task whose time
         went by during the hold, which stays paused; ``changed_since`` for a
-        task no longer paused; ``gone`` for one deleted or not ``user_id``'s.
+        task no longer paused, or one of a synth that had another owner
+        meanwhile; ``gone`` for one deleted or not ``user_id``'s.
         In the caller's transaction when it lends its ``session``.
         """
         if session is None:
@@ -921,7 +939,8 @@ class ScheduledTaskRepository:
         task = await self._lock_task(session, task_id)
         if task is None or task.user_id != user_id:
             return "gone"
-        if task.status != "paused":
+        passed_on = task.context_mode == SYNTH_CONTEXT_MODE and await session.scalar(select(ScheduledTaskDetailsRow.off_reason).where(ScheduledTaskDetailsRow.task_id == task_id)) == NEW_OWNER
+        if task.status != "paused" or passed_on:
             return "changed_since"
         upcoming = compute_next_run_at(task.schedule_type, task.schedule_spec, task.timezone, now=now)
         if upcoming is None:

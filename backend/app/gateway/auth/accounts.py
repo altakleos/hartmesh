@@ -239,6 +239,7 @@ from app.gateway.auth import account_acts, account_holds, account_rules, account
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import ReleasedAccount, SQLiteUserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
+from deerflow.persistence.scheduled_tasks.model import ALL_CONTEXT_MODES
 from deerflow.persistence.user.access import LIMIT_ROLES, issuer_key, limited_role, local_account
 
 if TYPE_CHECKING:
@@ -1932,7 +1933,7 @@ class AccountsCommand:
     async def _count_schedules(self, account: User) -> int:
         if self._schedules is None:
             return 0
-        tasks = await self._schedules.list_by_user(str(account.id))
+        tasks = await self._schedules.list_by_user(str(account.id), kinds=ALL_CONTEXT_MODES)
         return sum(1 for task in tasks if task.get("status") in ACTIVE_SCHEDULE_STATUSES)
 
 

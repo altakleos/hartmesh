@@ -406,7 +406,8 @@ Model self-update cannot change it or synthesize defaults into old snapshots.
 and `test_synth_tasks_closed.py` compares whole released answers. Open, a person's
 `success_criteria` may be `""` (`FinishLine`; never null): no reader shows a heading
 for it, and the synth's Work context leaves it out. `derive` still demands one, and so
-does a new Telegram draft.
+does a new Telegram draft. `ownership.py` changes a synth's tasks in its own transaction
+(`timed_tasks.pass_on`): each is off until the new owner resumes it.
 
 `AgentConversations.assignment` finds or starts an assignment's one conversation
 (kind `assignment`, no participant); `activate_work` runs every attempt there after
