@@ -11,6 +11,10 @@ class ServiceTransportError(RuntimeError):
     """A safe boundary around HTTP errors whose messages may contain request data."""
 
 
+class ServiceNotReached(ServiceTransportError):
+    """No connection came about, so nothing was sent."""
+
+
 # Far more than an answer of the provider's sign-in service needs.
 SIGN_IN_ANSWER_BYTES = 256 * 1024
 
@@ -36,6 +40,8 @@ async def _request(method, url, *, timeout, auth=None, limit=None, **content):
                 response = await client.request(method, url, follow_redirects=False, **content)
             else:
                 response = await _limited(client, method, url, limit, follow_redirects=False, **content)
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        raise ServiceNotReached("The service could not be reached.") from None
     except (httpx.HTTPError, TimeoutError, ValueError, OSError):
         raise ServiceTransportError("The service could not be reached.") from None
     try:

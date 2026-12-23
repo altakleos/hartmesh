@@ -14,6 +14,10 @@ the maker of the app behaves, and an app is ``open``, ``stopped`` or ``ended``.
 ``slow`` and ``lost`` delay an answer or drop it after the work is done.
 ``answer`` breaks the promise on purpose with a scripted answer.
 
+A chat app is added to a ``workspace`` instead. Its token does not run out, and
+the first installation that adds it there has the workspace (``workspaces``).
+``awaits_approval``: the person may not add it before somebody allows it.
+
 ``authority`` holds the accesses given out, so that the service whose tools are
 called can be told which ones are good.
 """
@@ -46,6 +50,7 @@ def _b64url(value: bytes) -> str:
 class App:
     state: str = "open"
     scopes: tuple[str, ...] | None = None  # The ones it may ask for; ``None`` is any.
+    chat: bool = False
 
 
 @dataclass(frozen=True)
@@ -62,6 +67,7 @@ class _Code:
     person: dict[str, str] | None
     scope: str | None
     made_at: float
+    workspace: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -87,6 +93,9 @@ class SignInServiceStub(EndpointStub):
         self.authority = authority if authority is not None else ServiceAuthority()
         self.person: dict[str, str] | None = {"email": "ana@example.test", "org": "example.test"}  # The claims of the ``id_token``; ``None`` gives none.
         self.declines = False
+        self.awaits_approval = False
+        self.workspace: dict[str, str] | None = {"id": "T1", "name": "Workspace T1"}  # The one the person picks; ``None`` is a whole organisation.
+        self.workspaces: dict[str, str] = {}  # The installation that has each workspace.
         self.takes = 0  # Seconds the person spends at the maker; no test waits for them.
         self.maker = "works"  # Or ``refuses the person``, ``refuses the app``, ``fails``.
         self.expires_in: int | None = 3600
@@ -152,8 +161,10 @@ class SignInServiceStub(EndpointStub):
             return Reply(400, "This sign-in took too long. Start again.")
         if self.declines:
             return back(error="access_denied")
+        if self.awaits_approval:
+            return back(error="approval_pending")
         code = self._made("code")
-        self._codes[code] = _Code(form["client_id"], app, form["code_challenge"], self.person, form.get("scope"), self.now())
+        self._codes[code] = _Code(form["client_id"], app, form["code_challenge"], self.person, form.get("scope"), self.now(), self.workspace)
         return back(code=code)
 
     def _made(self, kind: str) -> str:
@@ -184,7 +195,17 @@ class SignInServiceStub(EndpointStub):
         if self.maker != "works":
             # The maker refuses the app itself, fails or says nothing that can be read. None of it is the person's fault.
             return UNAVAILABLE
+        if self.apps[app].chat:
+            return self._add(given)
         return self._issue(_Access(given.installation, app, given.person, given.scope), renewed=form.get("refresh_token"))
+
+    def _add(self, given: _Code) -> Reply:
+        if given.workspace is None:
+            return refusal(409, "organisation_not_supported")
+        team = given.workspace["id"]
+        if self.workspaces.setdefault(team, given.installation) != given.installation:
+            return refusal(409, "workspace_taken")
+        return Reply(200, {"access_token": self._made("xoxb"), "token_type": "Bearer", "scope": given.scope, "team": given.workspace, "bot_user_id": f"B{team}"})
 
     def _issue(self, access: _Access, *, renewed: str | None) -> Reply:
         token = self._made("access")

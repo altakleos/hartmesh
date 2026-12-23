@@ -72,6 +72,7 @@ from app.gateway.routers import (
     shared,
     skill_mutations,
     skills,
+    slack_app,
     spaces,
     subagent_batches,
     subagents,
@@ -1762,6 +1763,7 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
 
     # User-facing IM channel connection API is mounted at /api/channels
     app.include_router(channel_connections.router)
+    app.include_router(slack_app.router)
 
     # Channels API is mounted at /api/channels
     app.include_router(channels.router)

@@ -11,7 +11,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import case, or_, select, text, update
+from sqlalchemy import and_, case, not_, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -25,6 +25,35 @@ _REMOVED_CLIENT_SECONDS = 3600
 _CLOCKS_DIFFER = timedelta(minutes=1)
 # How long the outcome of a sign-in is told to the person who comes back.
 _OUTCOME_LIFETIME = timedelta(minutes=10)
+# Before the name of a chat app that is being added. No service has a colon in its ID.
+CHAT_SIGN_IN = "chat:"
+# Outcome of such a sign-in whose exchange ended without a token, although the app may have been added.
+EXCHANGE_LOST = "exchange-lost"
+_LOSS_KEPT = timedelta(days=30)
+
+
+def possible_loss():
+    """The sign-ins of a chat app whose exchange began and left no token, as far as is known.
+
+    A detail says that a token was stored for the app since then.
+    """
+    row = ServiceSignInRow
+    return and_(row.service_id.startswith(CHAT_SIGN_IN), row.consumed_at.is_not(None), row.outcome_detail.is_(None), or_(row.outcome.is_(None), row.outcome == EXCHANGE_LOST))
+
+
+def past_sign_ins(now: datetime):
+    """What is cleared away after a day. A possible loss stays until a token is stored."""
+    return and_(ServiceSignInRow.expires_at < now - timedelta(days=1), not_(possible_loss()))
+
+
+def old_losses(now: datetime):
+    """What the operator had a month to read of. Clear it only at a start, when no line about it is open."""
+    return and_(possible_loss(), ServiceSignInRow.outcome == EXCHANGE_LOST, ServiceSignInRow.expires_at < now - _LOSS_KEPT)
+
+
+def released_sign_ins(user_id: str):
+    """What goes with an account. A possible loss is the company's."""
+    return and_(ServiceSignInRow.user_id == user_id, not_(possible_loss()))
 
 
 class ServiceConnectionRepository:
@@ -270,15 +299,18 @@ class ServiceConnectionRepository:
         forget = update(row).where(row.c.outcome_account.is_not(None), row.c.outcome_at < now - _OUTCOME_LIFETIME).values(outcome_account=None)
         return self.session.execute(forget).rowcount
 
-    def take_outcome(self, user_id: str, now: datetime) -> dict[str, str | None] | None:
+    def take_outcome(self, user_id: str, now: datetime, *, chat: bool = False) -> dict[str, str | None] | None:
         """Mark every unseen outcome seen atomically and return only the newest recent one.
+
+        Those of services, or with ``chat`` those of chat apps, which another page tells.
 
         An account's name is given with it once, and none is kept.
         """
         row = ServiceSignInRow.__table__
+        of_chat = row.c.service_id.startswith(CHAT_SIGN_IN)
         take = (
             update(row)
-            .where(row.c.user_id == user_id, row.c.outcome.is_not(None), row.c.outcome_seen_at.is_(None))
+            .where(of_chat if chat else ~of_chat, row.c.user_id == user_id, row.c.outcome.is_not(None), row.c.outcome_seen_at.is_(None))
             .values(outcome_seen_at=now)
             .returning(
                 row.c.outcome_at,
