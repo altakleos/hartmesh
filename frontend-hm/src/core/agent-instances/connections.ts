@@ -11,6 +11,8 @@ import { instanceBaseURL, request } from "./api";
 import { hasCeiling } from "./presentation";
 
 export type ConnectionReason =
+  | "app-unavailable"
+  | "private-not-allowed"
   | "needs-reconnect"
   | "no-longer-offered"
   | "switched-off"
@@ -108,6 +110,10 @@ export interface PersonalGrant extends ServiceMark {
   limit_note?: Localized | null;
 }
 
+export interface PersonalGrantList {
+  connections: PersonalGrant[];
+}
+
 export function usePersonalGrants(
   instance: { id: string; generation: number; access?: string },
   refreshWhileVisible = false,
@@ -126,7 +132,7 @@ export function usePersonalGrants(
     queryKey: key,
     enabled: !!user && hasCeiling(user.permissions, "agents:read"),
     queryFn: ({ signal }) =>
-      request<{ connections: PersonalGrant[] }>(
+      request<PersonalGrantList>(
         instanceBaseURL(instance.id) + "/my-connections",
         { signal },
       ),

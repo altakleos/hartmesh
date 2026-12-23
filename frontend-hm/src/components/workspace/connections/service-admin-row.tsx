@@ -18,7 +18,11 @@ import {
   useConnectionAction,
   useConnectionCopy,
 } from "@/core/connections/hooks";
-import { entryText, fillEntry } from "@/core/connections/presentation";
+import {
+  entryText,
+  fillEntry,
+  stateText,
+} from "@/core/connections/presentation";
 import type {
   ClientSetup,
   Connections,
@@ -131,9 +135,9 @@ export function ServiceAdminRow({
           ? [
               !row.company
                 ? copy.services.companyNotConnected
-                : row.company.state === "needs-reconnect"
-                  ? copy.state.needsReconnect
-                  : copy.services.companyConnected,
+                : row.company.state === "connected"
+                  ? copy.services.companyConnected
+                  : stateText(copy, row.company.state),
             ]
           : count === undefined
             ? []

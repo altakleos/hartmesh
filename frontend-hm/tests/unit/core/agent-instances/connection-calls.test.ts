@@ -180,6 +180,93 @@ test.each([
   },
 );
 
+const ADMIN = "Sample Mail isn't available right now. Ask Example.";
+const PEOPLE = "Sample Mail isn't available right now. Ask an administrator.";
+const PRIVATE =
+  "This is a private Sample Suite account, and your company allows only work accounts.";
+test.each([
+  ["app-unavailable", "own", PEOPLE, ADMIN],
+  ["app-unavailable", "another's", PEOPLE, ADMIN],
+  ["app-unavailable", "the company's", PEOPLE, ADMIN],
+  [
+    "private-not-allowed",
+    "own",
+    `${PRIVATE} You can connect your work account in Settings > Connections.`,
+    `${PRIVATE} You can connect your work account in Settings > Connections.`,
+  ],
+  ["private-not-allowed", "another's", PRIVATE, PRIVATE],
+  [
+    "private-not-allowed",
+    "the company's",
+    `${PRIVATE} Ask an administrator.`,
+    `${PRIVATE} Connect a work account in Settings > Connections.`,
+  ],
+  ...["own", "another's", "the company's"].map((whose) => [
+    "sign-in-unreachable",
+    whose,
+    enUS.connections.signIn.checkUnreachable,
+    enUS.connections.signIn.checkUnreachable,
+  ]),
+] as [string, string, string, string][])(
+  "says that nobody can reconnect it: %s, %s",
+  (reason, whose, people, administrator) => {
+    const read = connectionCallsOf([
+      event({
+        call_id: "c",
+        connection_name: "my_sample-mail",
+        service_name: "Sample Mail",
+        outcome: "refused",
+        reason,
+        ...(whose !== "the company's" && {
+          scope: "personal",
+          owner_user_id: whose === "own" ? "ben" : "ana",
+        }),
+      }),
+    ]).get("c")!;
+    for (const admin of [false, true])
+      expect(
+        connectionCallText(enUS, read, "Research", {
+          viewer: "ben",
+          person: "Ana",
+          product: "HartMesh",
+          admin,
+          provider: "Example",
+          vendor: "Sample Suite",
+          canSignIn: true,
+        }),
+      ).toBe(admin ? administrator : people);
+  },
+);
+test.each([
+  ["own", false, PRIVATE],
+  ["own", true, PRIVATE],
+  ["the company's", false, `${PRIVATE} Ask an administrator.`],
+  ["the company's", true, PRIVATE],
+] as const)(
+  "sends nobody to connect a work account while signing in cannot work: %s, administrator %s",
+  (whose, admin, text) => {
+    const read = connectionCallsOf([
+      event({
+        call_id: "c",
+        service_name: "Sample Mail",
+        outcome: "refused",
+        reason: "private-not-allowed",
+        ...(whose === "own" && { scope: "personal", owner_user_id: "ben" }),
+      }),
+    ]).get("c")!;
+    expect(
+      connectionCallText(enUS, read, "Research", {
+        viewer: "ben",
+        person: "Ana",
+        product: "HartMesh",
+        admin,
+        vendor: "Sample Suite",
+        canSignIn: false,
+      }),
+    ).toBe(text);
+  },
+);
+
 test("uses the catalogue name for a company call", () => {
   expect(
     connectionCallsOf([

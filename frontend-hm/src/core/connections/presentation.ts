@@ -1,5 +1,8 @@
+import type { Translations } from "@/core/i18n/locales/types";
+
 import type {
   Connection,
+  ConnectionState,
   Localized,
   ServiceCategory,
   ReconnectCard,
@@ -40,17 +43,63 @@ export function serviceGroups(
     Array.from(groups).sort(([a], [b]) => rank(a) - rank(b)),
   );
 }
+/** Whether the provider lets anybody sign in now, where its app is used for it. */
+export function signInOpen(
+  service: Pick<ServiceView, "sign_in_state">,
+  method: string | null = "sign-in",
+) {
+  return method === "key" || (service.sign_in_state ?? "open") === "open";
+}
 export function canReconnect(
   service: ServiceView,
-  connection: Pick<Connection, "state" | "state_reason">,
+  connection: Pick<Connection, "state" | "state_reason"> & {
+    method?: Connection["method"];
+  },
   admin: boolean,
 ) {
   return (
     connection.state === "needs-reconnect" &&
+    signInOpen(service, connection.method) &&
     (admin ||
       (connection.state_reason !== "secret-unreadable" &&
         service.status !== "being-set-up"))
   );
+}
+/**
+ * What signing in again is good for at a connection that is not broken: it
+ * moves to the app in use, or a work account takes the private one's place.
+ * Null where it would change nothing, or cannot be done now.
+ */
+export function signInAgain(
+  service: ServiceView,
+  connection: Connection,
+  reason: Unavailability,
+): "again" | "workAccount" | null {
+  if (reason || service.status !== "on" || !signInOpen(service)) return null;
+  const refused = connection.state === "private-not-allowed";
+  if (connection.other_app && (refused || connection.state === "connected"))
+    return "again";
+  return refused ? "workAccount" : null;
+}
+/** Whose account a person signs in with. */
+export const vendorOf = (service: Pick<ServiceView, "name" | "shared">) =>
+  service.shared?.vendor ?? service.name;
+export function stateText(
+  copy: Translations["connections"],
+  state: ConnectionState,
+) {
+  switch (state) {
+    case "connected":
+      return copy.state.connected;
+    case "needs-reconnect":
+      return copy.state.needsReconnect;
+    case "switched-off":
+      return copy.state.switchedOff;
+    case "no-longer-offered":
+      return copy.state.noLongerOffered;
+    default:
+      return copy.signIn.state[state];
+  }
 }
 function object(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null

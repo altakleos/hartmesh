@@ -169,6 +169,38 @@ export const connectionsZh = {
     noDatabaseForAdmin:
       "你的系统未使用可存放连接的数据库，因此无法建立连接，也不会使用任何连接。",
   },
+  /** What people read of their connections where the provider's app can be used. */
+  signIn: {
+    again: "重新登录",
+    workAccount: "使用工作账号",
+    works: "可正常使用。方便时请重新登录",
+    moved:
+      "{name} 有了新的登录方式。你的连接仍可使用。方便时请重新登录，其他都不变。",
+    movedCompany:
+      "{name} 有了新的登录方式。此连接仍可使用。方便时请用公司账号重新登录，其他都不变。",
+    state: {
+      "app-unavailable": "目前不可用",
+      "private-not-allowed": "不允许使用私人账号",
+    },
+    kept: "{name} 目前不可用，因此不会使用此连接。连接会保留。请联系管理员。",
+    keptForAdmin:
+      "{name} 目前不可用，因此不会使用此连接。连接会保留。请联系 {provider}，或使用自己的 {vendor} 应用：在“服务”中打开“详情”。",
+    private:
+      "{account} 是私人 {vendor} 账号，而贵公司只允许工作账号。不会使用此连接。连接会保留。",
+    privateForAdmin:
+      "{account} 是私人 {vendor} 账号，因此不会使用此连接。连接会保留。如需允许私人账号，请在“服务”中打开 {name} 的“详情”。",
+    /** Stands for an account whose name is not known. */
+    account: "此账号",
+    checkUnreachable: "目前无法使用。无需任何操作，它会自动恢复。",
+    chat: {
+      unavailable: "{name} 目前不可用。请联系管理员。",
+      unavailableForAdmin: "{name} 目前不可用。请联系 {provider}。",
+      private: "{account} 是私人 {vendor} 账号，而贵公司只允许工作账号。",
+      privateOwn: "你可以在“设置 > 连接”中连接工作账号。",
+      privateForAdmin: "请在“设置 > 连接”中连接工作账号。",
+      privateCompany: "请联系管理员。",
+    },
+  },
   companyView: {
     heading: "公司连接",
     help: "公司已连接以下账号，你的对话也可以使用它们。这些连接由管理员管理。",

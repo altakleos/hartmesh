@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "reader", permissions: ["*"] } }),
@@ -25,6 +25,7 @@ import * as api from "@/core/agent-instances/api";
 import * as files from "@/core/agent-instances/synth-files";
 import { enUS } from "@/core/i18n/locales/en-US";
 
+import { answer, memberService } from "../../../../fixtures/connection-rows";
 import { synthDetail, SYNTH_ID } from "../../../../fixtures/synth";
 import { cleanSynth, renderSynth } from "../../../helpers/render-synth";
 
@@ -119,4 +120,54 @@ test("a step that went through a company connection names it, and any other step
   expect(rs.mocked(api.request).mock.calls[0]![0]).toContain(
     "/api/threads/thread/runs/run/events?event_types=middleware%3Aconnection_call",
   );
+});
+
+test("a private account's step sends its owner to connect a work account only where signing in works now", async () => {
+  const kept =
+    "This is a private Sample Suite account, and your company allows only work accounts.";
+  const remedy =
+    " You can connect your work account in Settings > Connections.";
+  for (const [changes, text] of [
+    [{ sign_in_state: "open" }, kept + remedy],
+    [{ sign_in_state: "stopped" }, kept],
+    [{ sign_in_state: "ended" }, kept],
+    [{ status: "being-set-up" }, kept],
+    // Nobody knows the vendor then, so the service's name stands for it.
+    [null, kept.replace("Sample Suite", "Sample Mail")],
+  ] as const) {
+    rs.mocked(api.request).mockImplementation(async (url) => {
+      if (!String(url).endsWith("/api/connections"))
+        return [
+          {
+            content: {
+              changes: {
+                call_id: "call",
+                service_name: "Sample Mail",
+                outcome: "refused",
+                reason: "private-not-allowed",
+                scope: "personal",
+                owner_user_id: "reader",
+              },
+            },
+          },
+        ] as never;
+      if (!changes) throw new Error("lost");
+      return answer([memberService("sample-mail", changes)], {
+        administrator: false,
+      }) as never;
+    });
+    const view = renderSynth(
+      <ConnectionUse threadId="thread" runId="run" callId="call" name="Nova" />,
+    );
+    await waitFor(() =>
+      expect(
+        rs
+          .mocked(api.request)
+          .mock.calls.some(([url]) => String(url).endsWith("/api/connections")),
+      ).toBe(true),
+    );
+    await waitFor(() => expect(document.body.textContent).toBe(text));
+    view.unmount();
+    rs.mocked(api.request).mockReset();
+  }
 });

@@ -9,10 +9,18 @@ export type ConnectionState =
   | "connected"
   | "needs-reconnect"
   | "switched-off"
-  | "no-longer-offered";
+  | "no-longer-offered"
+  /** Kept, and nothing uses it: nobody can sign in with the provider's app. */
+  | "app-unavailable"
+  /** Kept, and nothing uses it: only work accounts are allowed. */
+  | "private-not-allowed";
 export interface Connection {
   state: ConnectionState;
+  /** Made with another app than new sign-ins use. Signing in again changes that. */
+  other_app?: boolean;
   state_reason:
+    | "app-unavailable"
+    | "private-not-allowed"
     | "token-refused"
     | "renewal-refused"
     | "key-refused"
@@ -114,7 +122,7 @@ export interface ServiceView extends ServiceMark {
   enabled_by?: string | null;
   enabled_at?: string | null;
   personal: Connection | null;
-  company: Connection | Pick<Connection, "state"> | null;
+  company: Connection | Pick<Connection, "state" | "other_app"> | null;
 }
 export interface Connections {
   catalogue?: "ready" | "none" | "unreadable" | null;
@@ -129,6 +137,8 @@ export interface Connections {
     scope: Scope;
     outcome: string;
     detail: string | null;
+    /** The private account that was refused, where its name is known. */
+    account?: string;
   } | null;
 }
 export interface ReconnectCard {

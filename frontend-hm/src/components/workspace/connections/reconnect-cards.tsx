@@ -1,23 +1,30 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
-import { Button } from "@/components/ui/button";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { signIn } from "@/core/connections/api";
 import {
+  refusal,
   useConnections,
   useConnectionAction,
   useConnectionCopy,
 } from "@/core/connections/hooks";
 import {
   canReconnect,
+  signInOpen,
   signInReturnPath,
+  vendorOf,
 } from "@/core/connections/presentation";
 import type { ReconnectCard, Connections } from "@/core/connections/types";
 
 import { stateHelp } from "./account-row";
-import { CompanyWarning, ServiceTile } from "./parts";
+import {
+  CompanyWarning,
+  InPlaceOfCard,
+  ServiceTile,
+  WaitingButton,
+} from "./parts";
 export function ReconnectCards({ cards }: { cards: ReconnectCard[] }) {
   const { user } = useAuth();
   if (!user) return null;
@@ -67,10 +74,18 @@ function Card({
   const row = data.services.find((s) => s.service_id === card.service_id);
   const name = row?.name ?? card.service_name;
   const c = row?.[card.scope];
-  const { copy, fmt, t } = useConnectionCopy(name);
-  const { run, busy, error, setError } = useConnectionAction(name, admin);
+  const vendor = row ? vendorOf(row) : name;
+  const { copy, fmt, t } = useConnectionCopy(name, vendor);
+  const { run, busy, error, setError } = useConnectionAction(
+    name,
+    admin,
+    vendor,
+  );
   const [confirm, setConfirm] = useState(false);
   const router = useRouter();
+  const pressed = useRef(false);
+  // The sign-in went through after all, or somebody else's did.
+  if (error && c?.state === "connected") setError("");
   let body = copy.card.gone,
     action = false;
   if (c?.state === "connected") body = copy.card.done;
@@ -96,6 +111,33 @@ function Card({
       { update: (data) => data },
     );
   }
+  // Reconnecting does not help here: no card, only what is the matter.
+  if (row && c?.state === "private-not-allowed")
+    return <InPlaceOfCard pressed={pressed} error={error} />;
+  if (row && c?.state === "app-unavailable")
+    return (
+      <InPlaceOfCard
+        pressed={pressed}
+        error={error}
+        sentence={fmt(
+          admin
+            ? copy.signIn.chat.unavailableForAdmin
+            : copy.signIn.chat.unavailable,
+        )}
+      />
+    );
+  if (
+    row &&
+    c?.state === "needs-reconnect" &&
+    !signInOpen(row, "method" in c ? c.method : row.offered.company)
+  )
+    return (
+      <InPlaceOfCard
+        pressed={pressed}
+        error={error}
+        sentence={fmt(refusal(copy, "sign-in-stopped", admin))}
+      />
+    );
   return (
     <aside
       data-theme-part="card"
@@ -107,10 +149,11 @@ function Card({
       </h4>
       <p>{fmt(body)}</p>
       {action && (
-        <Button
+        <WaitingButton
           size="sm"
-          disabled={busy}
-          onClick={() => {
+          busy={busy}
+          onPress={() => {
+            pressed.current = true;
             if (c && "method" in c && c.method === "key")
               router.push(
                 signInReturnPath(
@@ -126,9 +169,9 @@ function Card({
           }}
         >
           {busy ? t.common.loading : copy.reconnect}
-        </Button>
+        </WaitingButton>
       )}
-      {error && !confirm && <p role="alert">{error}</p>}
+      {error && !(confirm && action) && <p role="alert">{error}</p>}
       {confirm && action && row && (
         <CompanyWarning
           row={row}

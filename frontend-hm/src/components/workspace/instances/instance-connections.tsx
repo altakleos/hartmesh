@@ -139,6 +139,7 @@ function ConnectionControls({
 }) {
   const { t, locale } = useI18n();
   const copy = t.agentInstances.connections;
+  const reasons = { ...copy.reasons, ...t.connections.signIn.state };
   const { user } = useAuth();
   const client = useQueryClient();
   const { query } = access;
@@ -328,8 +329,8 @@ function ConnectionControls({
                 row.reason === "agent-credential" &&
                 user?.system_role !== "admin"
                   ? copy.credentialReserved
-                  : row.reason && Object.hasOwn(copy.reasons, row.reason)
-                    ? copy.reasons[row.reason]
+                  : row.reason && Object.hasOwn(reasons, row.reason)
+                    ? reasons[row.reason]
                     : copy.unsupported;
               const reason =
                 row.reason &&

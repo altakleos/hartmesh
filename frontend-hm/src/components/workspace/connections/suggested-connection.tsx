@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { signIn } from "@/core/connections/api";
@@ -9,9 +9,13 @@ import {
   useConnectionCopy,
   useConnections,
 } from "@/core/connections/hooks";
-import type { SuggestedService } from "@/core/connections/presentation";
+import {
+  signInOpen,
+  vendorOf,
+  type SuggestedService,
+} from "@/core/connections/presentation";
 
-import { ServiceTile } from "./parts";
+import { InPlaceOfCard, ServiceTile, WaitingButton } from "./parts";
 
 export function SuggestedConnection({
   card,
@@ -22,15 +26,18 @@ export function SuggestedConnection({
 }) {
   const storageKey = `connections.dismissed.${threadId}.${card.callId}`;
   const [dismissed, dismiss] = useState(false);
+  const pressed = useRef(false);
   const query = useConnections();
   const row = query.data?.services.find(
     (entry) => entry.service_id === card.serviceId,
   );
   const name = row?.name ?? card.serviceName;
-  const { copy, fmt, language, t } = useConnectionCopy(name);
+  const vendor = row ? vendorOf(row) : name;
+  const { copy, fmt, language, t } = useConnectionCopy(name, vendor);
   const { run, busy, error } = useConnectionAction(
     name,
     query.data?.administrator === true,
+    vendor,
   );
   let hidden = dismissed;
   try {
@@ -45,10 +52,17 @@ export function SuggestedConnection({
   if (
     !query.data.sign_in ||
     row?.status !== "on" ||
+    !signInOpen(row) ||
     row.personal ||
     row.offered.personal !== "sign-in"
   )
-    return <p>{fmt(copy.suggest.unavailable)}</p>;
+    return (
+      <InPlaceOfCard
+        pressed={pressed}
+        error={error}
+        sentence={fmt(copy.suggest.unavailable)}
+      />
+    );
   return (
     <aside
       data-theme-part="card"
@@ -61,17 +75,18 @@ export function SuggestedConnection({
       {row.description && <p>{row.description[language]}</p>}
       <p>{fmt(copy.suggest.body)}</p>
       <div className="flex gap-2">
-        <Button
+        <WaitingButton
           size="sm"
-          disabled={busy}
-          onClick={() =>
+          busy={busy}
+          onPress={() => {
+            pressed.current = true;
             void run((signal) =>
               signIn(card.serviceId, "personal", false, signal),
-            )
-          }
+            );
+          }}
         >
           {busy ? t.common.loading : copy.connect}
-        </Button>
+        </WaitingButton>
         <Button
           size="sm"
           variant="ghost"

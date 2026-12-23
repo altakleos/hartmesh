@@ -88,6 +88,7 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
    Details and the steps of an own app share one `ActionDialog` (`view`), so that
    Back leaves both; questions stand over it. Removing the own app is offered
    only while the provider's is `open`. Without `app` the row stays as it was.
+   Offer a sign-in only by `signInOpen`, `canReconnect` and `signInAgain`.
    Agent connection queries are account-, permission- and generation-scoped.
    Viewer rows have a name and no host. Confirm a grant against the current
    manager row and chat-member count, then refetch after either write outcome.
