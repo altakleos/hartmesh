@@ -148,6 +148,9 @@ def _render(
     if values.get("role_description", True) in (None, ""):
         template = template.replace("{role_description}\n", "").replace("\n{role_description}", "")
         values["role_description"] = ""
+    # An assignment may have no finish line; its whole line goes, heading and all.
+    if values.get("success_criteria", True) == "":
+        template = "\n".join(line for line in template.split("\n") if "{success_criteria}" not in line)
 
     if key in FIRST_KEYS:
         # This service notice is both a reply and a proactive text. Its catalog

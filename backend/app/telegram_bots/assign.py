@@ -8,6 +8,7 @@ from app.telegram_bots.config import TelegramBotsConfig
 from app.telegram_bots.settings import PersonSettings
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.chat_tools import ProposeAssignment
+from deerflow.agent_instances.work_contract import FinishLine
 from deerflow.config.app_config import get_app_config
 from deerflow.utils.file_io import await_drained
 from deerflow.utils.oneshot_llm import run_oneshot_llm
@@ -15,6 +16,9 @@ from deerflow.utils.oneshot_llm import run_oneshot_llm
 
 class DraftAssignment(ProposeAssignment):
     """Use the same bounded proposal schema for text extraction and artifacts."""
+
+    # A saved assignment that is shown or changed here may have none.
+    success_criteria: FinishLine
 
 
 ASSIGN_SYSTEM = """Extract one proposed assignment from the supplied JSON data.
@@ -28,6 +32,9 @@ Set due_at only when the person's words give a day. Use that local zone's offset
 a day without a time means 18:00. Otherwise due_at is null. Keep the person's
 original deadline words in due_text, or null if no deadline was mentioned.
 Do not save, start, delegate or claim to complete anything."""
+_NO_FINISH_LINE = """
+The previous draft has no success_criteria on purpose. Return an empty string
+for it unless the person's words now say what done looks like."""
 
 
 async def draft_assignment(words: str, *, agent_name: str, settings: PersonSettings, config: TelegramBotsConfig, previous: DraftAssignment | None = None, now: datetime | None = None, before_dispatch=None) -> DraftAssignment | None:
@@ -38,6 +45,7 @@ async def draft_assignment(words: str, *, agent_name: str, settings: PersonSetti
     moment = now or datetime.now(UTC)
     if moment.utcoffset() is None:
         raise ValueError("a timestamp must include a timezone")
+    had_none = previous is not None and not previous.success_criteria
 
     async def perform():
         import json
@@ -49,7 +57,7 @@ async def draft_assignment(words: str, *, agent_name: str, settings: PersonSetti
                 if before_dispatch is not None:
                     await before_dispatch()
                 text = await run_oneshot_llm(
-                    system_instruction=ASSIGN_SYSTEM,
+                    system_instruction=ASSIGN_SYSTEM + _NO_FINISH_LINE if had_none else ASSIGN_SYSTEM,
                     user_content=json.dumps(
                         {
                             "words": words,
@@ -65,7 +73,9 @@ async def draft_assignment(words: str, *, agent_name: str, settings: PersonSetti
                     app_config=app_config,
                     model_name=config.assign.model_name,
                 )
-                return DraftAssignment.model_validate_json(text)
+                draft = DraftAssignment.model_validate_json(text)
+                # Only an assignment that had none stays without one; for any other the caller asks.
+                return draft if draft.success_criteria or had_none else None
         except Exception:
             # The caller retains the person's words for the explicit done-when
             # fallback. Provider messages and partially parsed drafts stay out.

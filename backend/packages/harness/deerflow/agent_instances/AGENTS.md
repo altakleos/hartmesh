@@ -402,6 +402,12 @@ is human-managed and becomes effective only through existing definition adoption
 its `enabled` is not read and a brief without one has its defaults.
 Model self-update cannot change it or synthesize defaults into old snapshots.
 
+`timed_tasks.SYNTH_TASKS_READY` is false: tasks at set times are built behind it,
+and `test_synth_tasks_closed.py` compares whole released answers. Open, a person's
+`success_criteria` may be `""` (`FinishLine`; never null): no reader shows a heading
+for it, and the synth's Work context leaves it out. `derive` still demands one, and so
+does a new Telegram draft.
+
 `AgentConversations.assignment` finds or starts an assignment's one conversation
 (kind `assignment`, no participant); `activate_work` runs every attempt there after
 `require_startable`. `refuse_typing` guards it at the thread gate and in `start_run`.
