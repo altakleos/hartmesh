@@ -3,6 +3,8 @@ import type { Message } from "@langchain/langgraph-sdk";
 import type { Translations } from "@/core/i18n";
 import { stringArg } from "@/core/tools/utils";
 
+import { getToolCalls } from "./tool-calls";
+
 type Tool = { name: string; args: Record<string, unknown> };
 
 export function toolStepHeading(
@@ -48,7 +50,7 @@ export function runningToolStepHeading(
     if (message.type !== "ai" || message.additional_kwargs?.hide_from_ui) {
       continue;
     }
-    const calls = message.tool_calls ?? [];
+    const calls = getToolCalls(message);
     for (let index = calls.length - 1; index >= 0; index--) {
       const call = calls[index]!;
       if (!call.id || call.name === "task" || finished.has(call.id)) continue;

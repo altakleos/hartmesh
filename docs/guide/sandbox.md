@@ -75,6 +75,15 @@ A nonempty URL selects provisioner mode without that overlay. Quoted `"null"`
 and `"~"` are nonempty strings, not YAML nulls; mode detection does not validate
 URLs. The default local provider never enables the socket overlay.
 
+`sandbox.provisioner_api_key` without `sandbox.provisioner_url` usually means
+that the URL key is misspelled. `AioSandboxProvider` then starts local
+containers, which need Docker or Apple Container, and logs one warning when a
+Gateway process first builds the provider. The warning does not contain the key.
+For provisioner mode, correct `provisioner_url` and restart the Gateway; with
+Docker Compose, run the launcher again so that it applies the mode. For local
+mode, remove `provisioner_api_key`. A `provisioner_url` that is not text, such
+as a number, stops the configuration from loading.
+
 Local AIO sandbox port allocation stops at TCP port 65535. If the remaining
 ports from the configured starting port are occupied, allocation reports
 that no port is available instead of attempting an out-of-range bind.
@@ -88,6 +97,16 @@ Later creation attempts do not automatically reclaim it. The reservation remains
 until the existing ownership-fenced absent teardown completes or the backend
 process restarts. This bookkeeping does not provide durable recovery across
 backend instances.
+
+A local container start stops waiting after ten minutes, which includes a first
+image pull. The error names only the runtime command; the log keeps the full
+command with environment values redacted. In open mode the port stays reserved,
+and the next request for that sandbox removes a container left in the `Created`
+state only when it carries that start's own label. In restricted modes the
+rollback stops and removes only the container, proxy and networks this start
+created. A set that another backend instance started under the same names stays
+running. Conversations on managed storage do not have this limit: their creation
+journal keeps an unanswered start reserved, and Docker's reply is waited for.
 
 AIO teardown failures retain a generation-bound cleanup record. Partial shutdown
 reports failure and can be retried; retries verify the runtime identity and absence
@@ -190,6 +209,15 @@ set the corresponding environment variables on the provisioner container.
 The provisioner checks at startup that each value is a nonnegative Kubernetes
 quantity and each request is at most its limit. The separate Helm value
 `provisioner.resources` sizes the provisioner container itself.
+
+Provisioner-created sandbox Pods also set `automountServiceAccountToken: false`
+and `enableServiceLinks: false`. They receive no ServiceAccount token and no
+same-namespace Service environment variables, except that the `kubernetes` master
+Service in the `default` namespace is always linked, so `KUBERNETES_SERVICE_HOST`
+and `KUBERNETES_SERVICE_PORT` remain. DNS resolution and network reachability are
+unchanged. This applies to newly created Pods only, and only after the
+provisioner is upgraded, so upgrade the provisioner and recreate an existing
+sandbox to pick up the change.
 
 ## Redis Cluster for shared sandbox ownership
 
@@ -336,6 +364,12 @@ storage permissions. An unclean shutdown can leave `.tool-output-*.tmp` files in
 `tool_output.storage_subdir` (default `.tool-results`) under thread outputs.
 Remove leftovers during thread-data maintenance with all Gateway writers stopped,
 or when deleting the corresponding inactive thread's data.
+A mounted sandbox can replace its outputs folder, the storage folder or a saved
+file with a link to another place on the Gateway host. The Gateway follows none
+of these links when it saves, restores or removes a tool output, and it does not
+wait on a named pipe. If one of the two folders is a link, the agent gets the
+shortened inline output, and a saved output is not restored there. On Windows a
+short gap remains between this check and the write.
 
 Workspace change summaries scan up to 2,000 files by default, in sorted order:
 the workspace root first, then outputs. A workspace that alone reaches the limit
@@ -367,6 +401,17 @@ multi-process quota: use it only when one Gateway process owns the provider and
 `E2BSandboxProvider` uses `wait` as its default overflow policy. It waits for
 `acquire_timeout`, then fails the agent turn. DeerFlow does not retry the turn
 automatically. Clients can use the structured error to schedule a retry.
+
+Within one Gateway process, asynchronous requests for the same user and
+conversation that wait on one sandbox start share its capacity failure, so each
+does not repeat the wait. This covers full capacity and a capacity store that is
+unavailable or still initializing. Shutdown and unrecognized reasons are handled
+per request, and so is a failure whose details cannot be copied. A request made
+after a shared failure starts a fresh attempt.
+
+While some conversations wait for a free E2B VM, a conversation that already has
+a running or warm VM continues without joining that wait. Requests for the same
+conversation still go one at a time, so it never gets two VMs.
 
 Use `burst` with `burst_limit` to permit bounded extra VMs. The `wait` and
 `reject` policies use only `replicas`. The `reject` policy can remove one warm
@@ -451,6 +496,10 @@ On Linux and macOS, local sandbox `write_file` replacements and `str_replace` st
 Loop warnings let agents save collected results before their final answer. If the save is blocked by the read-before-write gate, the agent may read the target file and retry the save once. A looping or stopped tool must be replaced by an available alternative; if no permitted save path exists or the retry fails, the final answer includes the collected results and reports that the file was not saved. When `present_files` is available, the warning also asks the agent to present the files it already created in `/mnt/user-data/outputs` before answering, so finished outputs are delivered. Recovery calls still count toward the loop limits, and a hard stop prevents further tool execution.
 
 Ranged `read_file` calls count lines the same way on every sandbox provider: a line ends only at a newline. On AIO, E2B, BoxLite, Tenki, and OpenSandbox, a file with bare carriage returns (such as a saved progress log), form feeds, or Unicode line separators therefore returns the same lines as on the local sandbox, and the `start_line` a truncated read suggests points at the next unread line.
+
+When a single line is longer than `read_file_output_max_chars`, the truncation notice names the next read as `start_line=N, end_line=N, start_column=C`. The agent repeats that read with each returned column until the line ends. Columns count Unicode code points from 1, without the line ending. Column 1 is the same as an ordinary read of that line. A later column returns only the remaining text, without a source line label. A column past the end of the line is an error. A column read passes the same access checks as any other read, and a repeated column read counts as a repeated call for loop detection.
+
+The notice also names the line that follows the long one. If the original read had an `end_line`, the agent keeps it for lines inside that range, and drops or changes it to read further. Every page, notice included, fits the limit. With a very small limit the notice is shorter: it gives only the next position, or only says that the output was cut. A limit of `0` returns all the remaining text at once. Each page reads the file as it is at that moment, so a file that changes between pages does not join up.
 
 A full `read_file` returns line endings as stored, and `str_replace` changes only the text it matches: every other byte, line endings included, stays as stored. A file without CRLF, including an LF-only or CR-only file, is matched literally and `new_str` is written as given. In a file that contains CRLF, a CRLF counts as one line break. An `old_str` without `\r\n`, such as one copied from a ranged read (whose lines are joined with `\n`) or typed with `\n`, matches wherever its lines end in CRLF, LF or a mix of both. An `old_str` with `\r\n`, such as one copied from a full read, matches as written or with every line break spelled CRLF, and a leading `\n` may also be the end of a CRLF line. A snippet that mixes `\r\n` and `\n` therefore does not match lines whose endings mix in another way; accepting any mix would make the search quadratic, while every search is linear in the size of the file and of `old_str`. Matches are taken in file order: without `replace_all` only the first one changes, and with it every one does. Each line break in `new_str` is written in the ending of the corresponding line break in the matched text, so an edit that keeps the number of lines keeps every line's ending; extra lines take the ending of the last matched line break, and a match without one takes the ending of its line. A match never splits a CRLF. A line that ends in more than one `\r` before its `\n` matches only as stored, because a ranged read drops all of those `\r`.
 

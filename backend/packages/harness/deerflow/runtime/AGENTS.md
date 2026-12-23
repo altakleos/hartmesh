@@ -50,6 +50,11 @@ remain ineligible. File delivery commits the resolved child input with its
 parent receipt under the live child's ownership before graph entry. A terminal
 unpublished child permits an explicit retry with the same private bytes.
 
+Before each queue dispatch, and again once the child Run holds the thread, an
+unanswered question (or an unreadable checkpoint) pauses the queue. Close that
+unstarted Run with `RunManager.close_unstarted` and retire its key through
+`defer_unstarted_input`, before anything reads the message as a reply.
+
 Queue dispatch skips only `InputCancelled` raised by the store's atomic claim
 before Run admission. Do not infer cancellation from a stale read or exception
 text; other admission errors and uncertain outcomes still stop dispatch for
@@ -234,8 +239,11 @@ Tests: `test_run_post_tool_artifacts.py`, `test_output_inventory_collector.py`.
 
 **Thread message cursors:** `list_messages` applies both exclusive bounds before `limit`, paging forward whenever `after_seq` is supplied.
 
-**Journal capture**: Image-only input stops batch scans and later human-event
-capture despite an empty summary. AI summaries strip leading think sections
+**Journal capture**: Record only a prompt this run was given (`admitted_messages`),
+never one the checkpoint kept; a resume or hidden turn records none. A pause
+before the first lead call settles as success, so the worker reads the run's own
+pinned checkpoint and records the prompt then. Image-only input stops batch scans
+and later human-event capture despite an empty summary. AI summaries strip leading think sections
 before the 2000-character cap, preserving events, literal answer tags, and
 prior useful summaries. When an admitted run is interrupted after root assistant
 text was published but before `on_llm_end`, the worker records the accumulated
@@ -497,6 +505,8 @@ allow disclosed, low-risk reversible assumptions only with achievement evidence;
 their evaluator responses must explicitly provide the assumption boolean.
 
 Use `starts_goal_turn` for both operation tracking and final reply checks.
+Publish a Goal write's `values` frame from the materialized checkpoint, never from
+the writer's raw channels; skip it when that read fails or ownership is lost.
 A hidden continuation or image-only user turn needs its own durable visible
 assistant reply. Reject tool results, unfinished calls and interruption notices
 as completion evidence. On `model_stream_interrupted`, skip Goal evaluation
@@ -641,3 +651,5 @@ authority. Captured graphs write through their supervised savers.
 Closing a stream bridge stops new publications and subscriptions. Recheck
 closure after an awaited cursor lookup. When a Redis bridge borrows its client,
 it retires its producers and leaves that client's lifetime with its owner.
+A Redis producer refuses writes once stopping begins; a cancelled release stays
+retryable with its token. Drain owner-exit releases before giving up the client.

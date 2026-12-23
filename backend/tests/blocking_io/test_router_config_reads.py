@@ -106,6 +106,7 @@ async def _empty_session():
         pytest.param(lambda: unwrap(console.console_stats)(_request()), id="stats"),
         pytest.param(lambda: unwrap(console.console_runs)(_request(), limit=20, offset=0, status=None), id="runs"),
         pytest.param(lambda: unwrap(console.console_usage)(_request(), days=14, tz_offset_minutes=0), id="usage"),
+        pytest.param(lambda: unwrap(console.console_usage)(_request(), days=14, tz_offset_minutes=0, timezone="Pacific/Chatham"), id="usage-named-zone"),
     ],
 )
 async def test_console_routes_read_model_pricing_off_the_loop(call, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

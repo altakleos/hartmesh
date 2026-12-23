@@ -13,17 +13,18 @@ import asyncio
 import logging
 import threading
 import uuid
-from collections.abc import Callable, Iterator, MutableMapping
+from collections.abc import AsyncIterator, Callable, Iterator, MutableMapping
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar, copy_context
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 import anyio
 
 from deerflow.sandbox.acquire_serialization import AcquireSerializer
-from deerflow.sandbox.exceptions import SandboxNotFoundError
+from deerflow.sandbox.exceptions import SandboxCapacityExceededError, SandboxNotFoundError
 from deerflow.sandbox.sandbox import SANDBOX_COMMAND_CALL
 
 if TYPE_CHECKING:
@@ -231,6 +232,37 @@ class _LeaseBinding:
 
 
 @dataclass(slots=True)
+class _AsyncAcquireGroup:
+    """Async callers waiting on one user and thread at the same time."""
+
+    callers: int = 0
+    capacity_error: SandboxCapacityExceededError | None = None
+
+
+def _snapshot_capacity_error(error: SandboxCapacityExceededError) -> SandboxCapacityExceededError | None:
+    try:
+        details = deepcopy(error.details)
+    except Exception:
+        # A custom provider may attach diagnostics that cannot be copied.
+        logger.debug("Could not copy sandbox capacity error details", exc_info=True)
+        return None
+    # A provider may use an exception subclass with a different constructor.
+    snapshot = SandboxCapacityExceededError(
+        error.message,
+        active=error.active,
+        warm=error.warm,
+        reserved=error.reserved,
+        transitioning=error.transitioning,
+        replicas=error.replicas,
+        retry_after_seconds=error.retry_after_seconds,
+        reason=error.reason,
+        guidance=error.guidance,
+    )
+    snapshot.details = details
+    return snapshot
+
+
+@dataclass(slots=True)
 class _ClientLifecycleObservation:
     revision: int = 0
     readers: int = 0
@@ -269,6 +301,7 @@ class SandboxLeaseManager:
         self._serializer = AcquireSerializer[tuple[str, str]](
             thread_name_prefix="sandbox-execution-lease",
         )
+        self._async_acquires: dict[tuple[str, str], _AsyncAcquireGroup] = {}
         self._bindings_by_owner: dict[str, _LeaseBinding] = {}
         self._owners_by_sandbox: dict[str, set[str]] = {}
         self._release_pending_by_sandbox: set[tuple[str, object | None]] = set()
@@ -279,6 +312,37 @@ class SandboxLeaseManager:
     @staticmethod
     def _thread_key(thread_id: str, user_id: str) -> tuple[str, str]:
         return user_id, thread_id
+
+    @asynccontextmanager
+    async def _hold_async_acquire(self, key: tuple[str, str]) -> AsyncIterator[_AsyncAcquireGroup]:
+        # Enroll before waiting for the serializer, so queued callers can see
+        # a capacity failure even if the provider never installs a binding.
+        with self._metadata_lock:
+            group = self._async_acquires.setdefault(key, _AsyncAcquireGroup())
+            group.callers += 1
+        try:
+            async with self._serializer.hold_async(key):
+                yield group
+        finally:
+            with self._metadata_lock:
+                group.callers -= 1
+                if group.callers == 0 and self._async_acquires.get(key) is group:
+                    del self._async_acquires[key]
+
+    async def _acquire_with_capacity_result(self, thread_id: str, user_id: str, key: tuple[str, str], group: _AsyncAcquireGroup) -> str:
+        try:
+            return await self._provider.acquire_async(thread_id, user_id=user_id)
+        except SandboxCapacityExceededError as error:
+            if error.reason in ("capacity", "capacity_backend", "capacity_initializing"):
+                snapshot = _snapshot_capacity_error(error)
+                if snapshot is not None:
+                    with self._metadata_lock:
+                        # A waiter retrying after a failed snapshot can belong
+                        # to an older group that has already been removed.
+                        if self._async_acquires.get(key) is group:
+                            group.capacity_error = snapshot
+                            del self._async_acquires[key]
+            raise
 
     def _remove_binding_locked(
         self,
@@ -629,11 +693,16 @@ class SandboxLeaseManager:
         thread_id: str,
         user_id: str,
         key: tuple[str, str],
+        group: _AsyncAcquireGroup,
         *,
         release_on_last: bool,
     ) -> str:
+        if group.capacity_error is not None and (snapshot := _snapshot_capacity_error(group.capacity_error)) is not None:
+            # Each caller raises its own exception so tracebacks stay separate.
+            raise snapshot
+
         async def acquire_candidate():
-            sandbox_id = await self._provider.acquire_async(thread_id, user_id=user_id)
+            sandbox_id = await self._acquire_with_capacity_result(thread_id, user_id, key, group)
             return sandbox_id, self._cleanup_client(sandbox_id) if self._uses_exact_clients() else None
 
         acquire_task = asyncio.create_task(acquire_candidate())
@@ -827,7 +896,7 @@ class SandboxLeaseManager:
     ) -> str:
         """Async acquire while preserving the provider's own async hook."""
         key = self._thread_key(thread_id, user_id)
-        async with self._serializer.hold_async(key):
+        async with self._hold_async_acquire(key) as group:
             existing_sandbox_id = await self._active_owner_binding_async(
                 owner_id,
                 key,
@@ -840,6 +909,7 @@ class SandboxLeaseManager:
                 thread_id,
                 user_id,
                 key,
+                group,
                 release_on_last=release_on_last,
             )
 
@@ -856,7 +926,7 @@ class SandboxLeaseManager:
     ) -> str:
         """Async atomic retain-or-replace transition for a persisted sandbox."""
         key = self._thread_key(thread_id, user_id)
-        async with self._serializer.hold_async(key):
+        async with self._hold_async_acquire(key) as group:
             existing_sandbox_id = await self._active_owner_binding_async(
                 owner_id,
                 key,
@@ -908,6 +978,7 @@ class SandboxLeaseManager:
                 thread_id,
                 user_id,
                 key,
+                group,
                 release_on_last=acquire_release_on_last,
             )
 

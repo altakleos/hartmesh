@@ -1390,12 +1390,12 @@ scripts/dev_multi_instance.sh down
 - a thread created on A is readable on B, and a file uploaded on A is listed on B, which serves identical bytes from `GET /api/threads/{id}/artifacts/{path}`;
 - a public skill toggled with `PUT /api/skills/{name}` on A shows the new state on B within 30 s (the toggle is reverted afterwards);
 - nginx reaches both Gateways;
-- a run created on A can be joined on B and resumed on A from a `Last-Event-ID`. With no model configured the run fails before any LLM call; when models are configured, or the model list could not be read, this check is skipped unless you pass `check --with-llm`. Each stream read has a time budget that heartbeats do not extend.
+- a run created on A can be joined on B and resumed on A from a `Last-Event-ID`. With no model configured the run fails before any LLM call. A provider model requires `check --with-llm`. Each stream read has a time budget that heartbeats do not extend.
+- with `up --smoke-model`, the local fixture model confirms the two URLs reach different Gateway processes and blocks a run on A. The check sends an interrupt to B, verifies `interrupted` on both Gateways and a terminal marker in Redis, then compares the SSE replay from B with the stream from A. Smoke mode sets the test run lease to 30 seconds so the owner checks for cancellation every 10 seconds. The checks explicitly select the fixture model without provider fallback. If the harness offers any other model, such as one from a saved model catalog or a company model key, the deterministic check skips. Run `scripts/dev_multi_instance.sh check` after startup.
 
 These still need a manual pass:
 
 - stop B with `stop b --kill` while A has an active run: A's run must not turn `error`;
-- cancel a run on B from A: it takes effect within about one heartbeat (~10 s; a lower `run_ownership.lease_seconds` makes the boundary easier to observe);
 - change an MCP filesystem server's args on A: B's local-bash allowlist follows;
 - edit a skill on A: B's system-prompt skills section changes within 30 s;
 - with `DEERFLOW_MI_KEEP_CHANNELS=1` and test bots configured: only one Gateway connects each platform (`GET /api/channels/` reports the same `leader` on both, Telegram logs no `409`, Discord answers once), `stop <leader> --kill` hands each provider to the other Gateway within `lease_seconds + grace_seconds` plus one renewal interval (50 s with the defaults), a plain `stop <leader>` hands them over on the other Gateway's next tick, and credentials saved or a disconnect made with `POST` / `DELETE /api/channels/{provider}/runtime-config` on the non-holder reach the holder within one renewal interval.
@@ -1980,6 +1980,35 @@ that cannot be parsed or exceed 0–65535 are removed only when filtering is
 enabled; omitted/empty-filter request and output behavior remains unchanged.
 These settings do not affect `image_search` or the model-facing tool schema.
 Source selection is not a factuality guarantee or a fetch allowlist.
+
+#### You.com source filters
+
+Replace the existing `web_search` entry in `config.yaml` with this one.
+
+```yaml
+tools:
+  - name: web_search
+    group: web
+    use: deerflow.community.youcom.tools:web_search_tool
+    max_results: 5
+    include_domains: [example.com]
+    exclude_domains: [ads.example.com]
+```
+
+Only operators can set these lists. Each accepts up to 10 domains before
+deduplication and follows the [DuckDuckGo domain rules](#duckduckgo-source-filters).
+Entries match the exact host and its subdomains. Exclusion takes precedence.
+Omitting both lists or leaving them empty (`[]`) preserves existing behavior.
+Invalid settings fail before any request: the AI is told search is unavailable,
+and the log names the field and the reason, never the value.
+
+With or without an API key, DeerFlow filters the original URLs locally,
+preserving the order within each section (web first, then news). It applies
+`max_results` to the remaining rows before the usual URL safety checks.
+The request stays unchanged and DeerFlow makes no extra requests to replace
+discarded results. With either filter enabled, the tool returns `[]` when
+You.com finds no results or filtering removes every result. Without filters,
+an empty response is handled as before.
 
 #### Serper source filters
 
@@ -2643,6 +2672,16 @@ does not replay the failed command after approval because it may already have
 performed local side effects; the agent must retry it explicitly. Non-interactive
 runs auto-deny without opening a card or waiting for input.
 
+Only one question is open at a time. When a tool asks the person something and
+the sidecar refused a connection during the same call, the network card waits
+for a later sandbox call.
+
+If the sidecar does not answer within 10 seconds, or `docker exec` cannot run,
+nothing is assumed about the decision. The tool result is kept and no card
+opens. An answer to a card stops the turn with a message that the decision
+could not be confirmed, because the sidecar may or may not have applied it. The
+log names the kind of command and the error, never the request ID.
+
 The sidecar records denials in a fixed-size tmpfs, so it keeps that history
 bounded: a sandbox can request an unlimited number of unique hosts, and a full
 tmpfs would stop both denial recording and approval handling. Once the limit is
@@ -2716,6 +2755,8 @@ A custom image that is already fully initialized as a non-root user and needs no
 | `DEER_FLOW_SANDBOX_NETWORK` | unset (daemon default network) | Legacy `open`-mode escape hatch passed through as `--network`. Prefer `sandbox.network` for managed isolation. `host`, `container:<name>`, and `none` are rejected at startup. Restricted modes ignore this variable and use their own per-sandbox internal network. |
 
 These hardening flags are Docker-only; Apple Container (`container` runtime) keeps its previous, unhardened invocation and therefore supports only `network.mode: open`. On macOS, an `open` Gateway normally prefers Apple Container, but it keeps using Docker while the configured sandbox prefix has managed Docker sandboxes so startup reconciliation can safely replace resources left by a restricted-mode deployment before the runtime changes.
+
+Kubernetes sandbox Pods created by the provisioner are hardened separately: they set `automountServiceAccountToken: false` and `enableServiceLinks: false`, so sandboxed code receives neither a ServiceAccount token nor same-namespace Service environment variables. DNS resolution is unchanged, and the API server's `KUBERNETES_*` link variables (including `KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT`) are still injected. A sandbox that needs a cluster endpoint must receive it explicitly through `sandbox.environment`. This hardening applies only to Pods created after the change: existing sandbox Pods keep their original spec until they are recreated, and a provisioner that predates the change does not apply it.
 
 Sandbox control-plane HTTP calls to loopback/private IPs, single-label cluster
 hosts, and Docker/Podman internal hostnames bypass `HTTP_PROXY`/`HTTPS_PROXY`
@@ -3165,6 +3206,11 @@ its config directory, so it needs no `~/.claude` mount at all. Prefer the
 adapter's documented env auth, and reach for the
 `docker-compose.cli-auth.yaml` overlay only as a fallback for an adapter that
 genuinely reads the full CLI config directory.
+
+An embedded `DeerFlowClient` uses the `acp_agents` settings it loaded at
+construction for both the `invoke_acp_agent` tool and its system prompt.
+After changing these settings, create a new client to pick up the new agent
+list. Calling `reset_agent()` rebuilds the graph with the same client settings.
 
 MiniMax Code is a native ACP agent, so it does not need an adapter. For local
 Gateway runs, install it with `npm install --global @minimax-ai/code`, run

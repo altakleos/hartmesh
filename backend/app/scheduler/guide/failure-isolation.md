@@ -28,6 +28,10 @@ Gateway validates the occurrence's launch lease and attempt in the transaction
 that creates the run.
 If recovery has already requeued the occurrence, the delayed attempt yields
 to the current claim.
+Restart and active-run recovery commit each occurrence and its failure notice
+separately. A single-instance scheduler retries a failed startup repair on later
+polls only while the occurrence's attempt count is unchanged. A task's last run
+ID can identify an occurrence's run only when that run's metadata names it.
 Failure to read the queue or claim due work still prevents that stage from
 progressing; the next poll retries it.
 

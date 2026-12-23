@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from support.scaling import LINEAR_LIMIT, growth
 
 from deerflow.subagents import acceptance_checks as acceptance
 from deerflow.subagents.acceptance_checks import (
@@ -3035,6 +3036,27 @@ class TestTestsPassedLeaf:
         assert leaf["checked"] is True
         assert leaf["holds"] is False
         assert "status=error" in leaf["detail"]
+
+    @pytest.mark.parametrize(
+        ("output", "expected"),
+        [
+            ("test_parser.py::test_parse[1 passed] SKIPPED (optional) [100%]\n1 skipped in 0.01s", (False, False)),
+            ("test_parser.py::test_parse[1 failed] PASSED [100%]\n1 passed in 0.01s", (True, True)),
+            ("PASSED tests/test_parser.py::TestParser::test_parse[0 passed]\r\n1 passed in 0.01s", (True, True)),
+            ("XFAIL tests/test_parser.py::test_parse[1 failed] - known issue\n1 xfailed in 0.05s", (False, False)),
+            ("XFAIL tests/test_parser.py::test_parse[1 failed] - known issue\n1 passed, 1 xfailed in 0.05s", (True, True)),
+            ("FAILED tests/test_parser.py::test_parse[1 passed] - assert False\n1 failed, 1 passed in 0.05s", (True, False)),
+            ("test_parser.py::test_parse[1 passed] FAILED [100%]\n1 failed, 2 passed in 0.01s", (True, False)),
+        ],
+    )
+    def test_pytest_parameter_ids_are_not_test_counts(self, output, expected):
+        record = _bash_execution("pytest -v", output_tail=output)
+        leaf = check_acceptance_criteria(["tests_passed:pytest -v"], bash_executions=[record])["leaves"][0]
+        assert (leaf["checked"], leaf["holds"]) == expected
+
+    @pytest.mark.parametrize("piece", ["a.py::x[", "a.py::x", "a.py::x[y] ", "a.py::x[y] - "])
+    def test_removing_pytest_parameter_ids_stays_linear(self, piece):
+        assert growth(lambda size: acceptance._without_pytest_parameter_ids(piece * size), 400) < LINEAR_LIMIT
 
     def test_failing_summary_shape_does_not_hold(self):
         executions = [_bash_execution("pytest", output_tail="1 failed, 4 passed in 2s")]

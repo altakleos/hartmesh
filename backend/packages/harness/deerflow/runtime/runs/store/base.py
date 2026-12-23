@@ -22,6 +22,16 @@ if TYPE_CHECKING:
     from deerflow.runtime.runs.output import OutputReceipt
     from deerflow.runtime.runs.output_inventory import InventoryEvidence
 
+# Statuses whose recorded tokens count toward a conversation's usage. This only selects rows for
+# accounting: which statuses may be sealed, or carry an output receipt, is decided where those are written.
+SETTLED_TOKEN_RUN_STATUSES: tuple[str, ...] = (
+    "success",
+    "error",
+    "interrupted",
+    "timeout",
+    "waiting_for_input",
+)
+
 
 @dataclass(frozen=True)
 class EditReplayVisibility:
@@ -452,7 +462,12 @@ class RunStore(abc.ABC):
 
     @abc.abstractmethod
     async def aggregate_tokens_by_thread(self, thread_id: str, *, include_active: bool = False, user_id: str | None = None, by_row: bool = False) -> dict[str, Any]:
-        """Aggregate token usage for completed runs in a thread.
+        """Aggregate token usage for settled runs in a thread.
+
+        Every status in ``SETTLED_TOKEN_RUN_STATUSES`` counts, so tokens spent
+        by a stopped, timed-out or waiting run are not lost from the totals.
+        ``include_active=True`` adds ``running`` progress snapshots;
+        ``pending`` runs never count.
 
         Returns a dict with keys: total_tokens, total_input_tokens,
         total_output_tokens, total_runs, by_model (model_name → {tokens, runs}),

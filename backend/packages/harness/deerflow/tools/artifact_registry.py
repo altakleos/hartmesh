@@ -42,7 +42,17 @@ _SPAN_UNTERMINATED = "unterminated"
 
 # Scan complete URLs before checking the path, so extensions in query strings
 # cannot truncate a reference or turn a non-file URL into a file artifact.
-_REMOTE_URL_PATTERN = re.compile(r"https?://[^\s\"'`<>]+")
+# Require an authority for other schemes and protocol-relative URLs so a local
+# file:/// path or consecutive slashes inside a path keep their local meaning.
+_HTTP_URL_PREFIXES = ("http://", "https://")
+_REMOTE_URL_PATTERN = re.compile(
+    r"(?:"
+    r"(?<![A-Za-z0-9+.-])(?i:https?)://"
+    r"|(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*://(?=[^/?#])"
+    r"|(?<![\w:/\\])//(?=[^/?#])"
+    r")(?=[^\s\"'`<>])"
+)
+_REMOTE_URL_END_PATTERN = re.compile(r"[\s\"'`<>]")
 _REMOTE_FILE_EXTENSION_PATTERN = re.compile(r"\.(?:png|jpg|jpeg|gif|html|pdf|csv|json|txt|log|md|xlsx?|docx?|zip)\Z", re.IGNORECASE)
 
 # Structured-content keys whose string values are treated as concrete
@@ -82,7 +92,7 @@ def _is_referenceable_url(url: str) -> bool:
             return False
     except UnicodeError:
         return False
-    if url.startswith(("http://", "https://")):
+    if url.startswith(_HTTP_URL_PREFIXES):
         try:
             return bool(urlsplit(url).netloc) and not any(char.isspace() for char in url)
         except ValueError:
@@ -158,8 +168,35 @@ def _strip_ref_trailing_noise(raw: str) -> str:
     return raw[:end]
 
 
-def _classify_span(text: str, start: int) -> tuple[str, int | None]:
-    """How the sandbox path at ``start`` is delimited, and where a quoted span ends.
+class _NextPositions:
+    """Find the next delimiter without reading the same text again.
+
+    Untrusted text can hold thousands of references on one line. One finder
+    serves a single pass from left to right, which keeps the scan linear.
+    """
+
+    def __init__(self, text: str):
+        self._text = text
+        self._found: dict[str | re.Pattern[str], tuple[int, int]] = {}
+
+    def after(self, start: int, target: str | re.Pattern[str]) -> int:
+        """Return the first position of ``target`` at or after ``start``, or the text length."""
+        searched_from, position = self._found.get(target, (0, -1))
+        if searched_from <= start <= position:
+            return position
+        if isinstance(target, str):
+            position = self._text.find(target, start)
+        else:
+            match = target.search(self._text, start)
+            position = match.start() if match else -1
+        if position == -1:
+            position = len(self._text)
+        self._found[target] = (start, position)
+        return position
+
+
+def _classify_span(text: str, start: int, positions: _NextPositions, end: int | None = None) -> tuple[str, int | None]:
+    """How the reference at ``start`` is delimited, and where a quoted span ends.
 
     ``bare`` paths keep the whitespace boundary. A ``quoted`` span ends at the matching
     delimiter on the same line, which is what keeps ``"report final.pdf"`` whole;
@@ -169,8 +206,9 @@ def _classify_span(text: str, start: int) -> tuple[str, int | None]:
     opener = text[start - 1] if start else ""
     if opener not in _REF_QUOTE_DELIMITERS:
         return _SPAN_BARE, None
-    line_break = _REF_LINE_BOUNDARY_PATTERN.search(text, start)
-    line_end = line_break.start() if line_break else len(text)
+    # URLs supply their token boundary; paths may extend through quoted spaces.
+    end = len(text) if end is None else end
+    line_end = min(end, positions.after(start, _REF_LINE_BOUNDARY_PATTERN))
     # Odd backslash runs escape the wrapper; even runs leave it unescaped.
     # Exclude only the wrapper marker, without decoding backslashes in the path.
     escape_start = start - 1
@@ -178,8 +216,8 @@ def _classify_span(text: str, start: int) -> tuple[str, int | None]:
         escape_start -= 1
     escape_prefix = text[escape_start : start - 1]
     closer_marker = (escape_prefix if len(escape_prefix) % 2 else "") + _REF_QUOTE_DELIMITERS[opener]
-    closer = text.find(closer_marker, start, line_end)
-    if closer == -1:
+    closer = positions.after(start, closer_marker)
+    if closer + len(closer_marker) > line_end:
         return _SPAN_UNTERMINATED, None
     return _SPAN_QUOTED, closer
 
@@ -200,14 +238,79 @@ def _is_referenceable_sandbox_path(raw: str) -> bool:
         return False
 
 
+def _remote_url_spans(text: str) -> list[tuple[int, int]]:
+    """Find complete URL tokens without swallowing an adjacent quoted or Markdown reference."""
+    spans: list[tuple[int, int]] = []
+    cursor = 0
+    context_cursor = 0
+    label_depth = 0
+    escaped = False
+    positions = _NextPositions(text)
+    while (match := _REMOTE_URL_PATTERN.search(text, cursor)) is not None:
+        start = match.start()
+        end = positions.after(match.end(), _REMOTE_URL_END_PATTERN)
+        # Track label context once, including text and earlier URLs in a label.
+        # Rescanning the prefix for each URL would make long results quadratic.
+        for char in text[context_cursor:start]:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == "[":
+                label_depth += 1
+            elif char == "]":
+                label_depth = max(0, label_depth - 1)
+        context_cursor = start
+        kind, span_end = _classify_span(text, start, positions, min(end + 1, len(text)))
+        if kind == _SPAN_QUOTED:
+            assert span_end is not None
+            end = min(end, span_end)
+        else:
+            destination_start = start
+            while destination_start and text[destination_start - 1] in " \t\r\n":
+                destination_start -= 1
+            if text.endswith("](", 0, destination_start):
+                opener, closer = "(", ")"
+            elif label_depth:
+                opener, closer = "[", "]"
+            else:
+                opener = closer = ""
+            if opener:
+                # Keep Markdown labels and destinations separate, preserving
+                # balanced brackets (including IPv6 hosts) inside the URL.
+                depth = 0
+                for index in range(start, end):
+                    if text[index] == opener:
+                        depth += 1
+                    elif text[index] == closer:
+                        if depth == 0:
+                            end = index
+                            break
+                        depth -= 1
+        spans.append((start, end))
+        cursor = end
+    return spans
+
+
 def _detect_refs_in_text(text: str) -> list[dict[str, str]]:
     """Conservatively detect file paths and remote file URLs in free text."""
     refs: list[dict[str, str]] = []
     seen: set[str] = set()
+    url_spans = _remote_url_spans(text)
+    remaining_urls = iter(url_spans)
+    url_start, url_end = next(remaining_urls, (len(text), len(text)))
     cursor = 0
+    positions = _NextPositions(text)
     while (start := text.find(_SANDBOX_PATH_PREFIX, cursor)) != -1:
+        while url_end <= start:
+            url_start, url_end = next(remaining_urls, (len(text), len(text)))
+        if url_start <= start < url_end:
+            # A path inside a remote URL is not a separate sandbox reference,
+            # including URLs that do not qualify as file artifacts themselves.
+            cursor = url_end
+            continue
         cursor = start + 1
-        kind, span_end = _classify_span(text, start)
+        kind, span_end = _classify_span(text, start, positions)
         if kind == _SPAN_UNTERMINATED:
             # The opener says the path runs past this point or onto another line; a
             # whitespace-truncated prefix would name a file that does not exist.
@@ -232,9 +335,9 @@ def _detect_refs_in_text(text: str) -> list[dict[str, str]]:
                 "display": _display_name_for_ref(raw),
             }
         )
-    for match in _REMOTE_URL_PATTERN.finditer(text):
-        raw = _strip_ref_trailing_noise(match.group(0))
-        if raw in seen or not _is_referenceable_url(raw):
+    for start, end in url_spans:
+        raw = _strip_ref_trailing_noise(text[start:end])
+        if raw in seen or not raw.startswith(_HTTP_URL_PREFIXES) or not _is_referenceable_url(raw):
             continue
         if not _REMOTE_FILE_EXTENSION_PATTERN.search(urlsplit(raw).path):
             continue

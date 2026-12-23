@@ -986,6 +986,7 @@ export default function ChatPage() {
                                   ? finishComposerFocus
                                   : undefined
                               }
+                              replyIssues={replyIssues}
                               sendFailure={composerSendFailure}
                               clearSendFailure={clearComposerSendFailure}
                               allowTranscription={legacyCapabilities}

@@ -25,7 +25,7 @@ from deerflow.mcp.client import build_servers_config
 from deerflow.mcp.headers import apply_header_overrides
 from deerflow.mcp.interceptors import build_mcp_tool_interceptors, compose_tool_interceptors
 from deerflow.mcp.oauth import OAuthTokenManager, build_oauth_tool_interceptor, get_initial_oauth_headers
-from deerflow.mcp.remote_calls import REMOTE_TRANSPORTS, list_remote_tools, remote_call_interceptor, whole_answer_json
+from deerflow.mcp.remote_calls import REMOTE_TRANSPORTS, answer_json_position, list_remote_tools, remote_call_interceptor, whole_answer_json
 from deerflow.mcp.service_answers import answer_rules_tool
 from deerflow.mcp.session_pool import (
     MCPPoolDomain,
@@ -679,7 +679,7 @@ def _convert_call_tool_result(
         texts = [item.text for item in call_tool_result.content if isinstance(item, TextContent)]
         if whole_answer_json(texts, structured_content) is not None:
             projected = _resolve_structured_paths(structured_content) if thread_id is not None and user_id is not None else structured_content
-            lc_content.append(create_text_block(text=json.dumps(projected, ensure_ascii=False)))
+            lc_content.insert(answer_json_position(call_tool_result.content, len(lc_content)), create_text_block(text=json.dumps(projected, ensure_ascii=False)))
 
     if call_tool_result.isError:
         error_parts = [item["text"] for item in lc_content if isinstance(item, dict) and item.get("type") == "text"]

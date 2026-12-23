@@ -74,9 +74,11 @@ def declared_error_attrs(exc: BaseException) -> dict[str, object] | None:
 class _ModelToolResultText(str):
     """Request-local encoding marker; copied or persisted text is never trusted."""
 
-    def __new__(cls, value: str, *originals: ToolMessage):
+    def __new__(cls, value: str, *originals: ToolMessage, wrapped: bool = True):
         instance = super().__new__(cls, value)
         instance.originals = originals
+        # Whether the text already carries what the host reports about the call.
+        instance.wrapped = wrapped
         return instance
 
     def __copy__(self):
@@ -119,6 +121,13 @@ def append_notice_for_model(result: ToolMessage, notice: ToolMessage) -> ToolMes
     return projected.model_copy(update={"content": content})
 
 
+def shorten_result_for_model(message: ToolMessage, text: str) -> ToolMessage:
+    """Request copy of *message* reading *text*; the journal still records the stored result."""
+    content = message.content
+    wrapped = type(content) is _ModelToolResultText and content.wrapped
+    return message.model_copy(update={"content": _ModelToolResultText(text, *restore_tool_results_for_journal(message), wrapped=wrapped)})
+
+
 def tool_result_for_model(message: ToolMessage) -> ToolMessage:
     """Expose reported execution status separately from textual result data.
 
@@ -127,7 +136,7 @@ def tool_result_for_model(message: ToolMessage) -> ToolMessage:
     artifacts. Keep the original message for checkpoints, UI and receipt hashes.
     Legacy content-analysis stamps and native multimodal blocks pass through.
     """
-    if not isinstance(message.content, str) or isinstance(message.content, _ModelToolResultText):
+    if not isinstance(message.content, str) or (isinstance(message.content, _ModelToolResultText) and message.content.wrapped):
         return message
     meta = (message.additional_kwargs or {}).get(TOOL_META_KEY)
     if not isinstance(meta, dict):
@@ -143,7 +152,7 @@ def tool_result_for_model(message: ToolMessage) -> ToolMessage:
     transforms = [entry["kind"] for entry in read_tool_transforms(message) if entry["kind"] in {"truncated", "externalized"}]
     if transforms:
         envelope["content_transforms"] = list(dict.fromkeys(transforms))
-    content = _ModelToolResultText(json.dumps(envelope, ensure_ascii=False), message)
+    content = _ModelToolResultText(json.dumps(envelope, ensure_ascii=False), *restore_tool_results_for_journal(message))
     kwargs = dict(message.additional_kwargs or {})
     append_tool_transform(kwargs, "structured_tool_result", by="ToolErrorHandlingMiddleware")
     return message.model_copy(update={"content": content, "additional_kwargs": kwargs})

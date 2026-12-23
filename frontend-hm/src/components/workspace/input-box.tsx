@@ -97,6 +97,7 @@ import {
 import { useSkills } from "@/core/skills/hooks";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 import { DEFAULT_MAX_SUGGESTIONS } from "@/core/suggestions/api";
+import { followupReplyId } from "@/core/suggestions/followup-reply";
 import { useSuggestionsConfig } from "@/core/suggestions/hooks";
 import type { AgentThreadContext, GoalState } from "@/core/threads";
 import { compactThreadContext } from "@/core/threads/api";
@@ -133,6 +134,7 @@ import {
   selectContextUsage,
   threadTokenUsageQueryKey,
 } from "@/core/threads/token-usage";
+import type { ReplyIssue } from "@/core/threads/types";
 import { textOfMessage } from "@/core/threads/utils";
 import {
   formatUploadSize,
@@ -345,6 +347,7 @@ export function InputBox({
   allowBusySteer = true,
   onBusySubmit,
   onStop,
+  replyIssues,
   sendFailure,
   clearSendFailure,
   newChatHref = "/workspace/chats/new",
@@ -435,6 +438,8 @@ export function InputBox({
     options?: InputBoxSubmitOptions,
   ) => void | Promise<void>;
   onStop?: () => void;
+  /** Replies this page saw stop, break off or reconnect. */
+  replyIssues?: readonly ReplyIssue[];
   sendFailure?: ComposerSendFailure | null;
   clearSendFailure?: () => void;
   newChatHref?: string;
@@ -657,14 +662,27 @@ export function InputBox({
   const draftSaveTimerRef = useRef<number | null>(null);
   const draftSaveGenerationRef = useRef(0);
 
-  const [followups, setFollowups] = useState<string[]>([]);
+  // The account, conversation and reply they were written for own the chips.
+  const followupScope = JSON.stringify([user?.id, threadId]);
+  const followupReply = followupReplyId(thread.messages, replyIssues);
+  const followupOwner = followupReply
+    ? JSON.stringify([followupScope, followupReply])
+    : null;
+  const [followupResult, setFollowupResult] = useState<{
+    owner: string;
+    /** Absent while the request runs. */
+    items?: string[];
+  } | null>(null);
+  const ownFollowups =
+    followupResult?.owner === followupOwner ? followupResult : null;
+  const followups = ownFollowups?.items ?? [];
+  const followupsLoading = ownFollowups !== null && !ownFollowups.items;
   const { data: suggestionsConfig } = useSuggestionsConfig();
   const suggestionsConfigLoaded = suggestionsConfig !== undefined;
   const suggestionsEnabled = suggestionsConfig?.enabled;
   const maxFollowupSuggestions =
     suggestionsConfig?.max_suggestions ?? DEFAULT_MAX_SUGGESTIONS;
   const [followupsHidden, setFollowupsHidden] = useState(false);
-  const [followupsLoading, setFollowupsLoading] = useState(false);
   const [polishingInput, setPolishingInput] = useState(false);
   const [voiceListening, setVoiceListening] = useState(false);
   const recordingBase = useRef({ text: "", revision: 0 });
@@ -739,11 +757,21 @@ export function InputBox({
   const [hydratedDraftKey, setHydratedDraftKey] = useState<string | null>(null);
   const [dismissedSkillSuggestionValue, setDismissedSkillSuggestionValue] =
     useState<string | null>(null);
-  const lastGeneratedForAiIdRef = useRef<string | null>(null);
-  const awaitingFollowups = useRef(false);
-  // Set when the user stops a streaming turn. Such a turn ends on a
-  // half-finished response, so we must NOT generate follow-up suggestions for it.
-  const stoppedByUserRef = useRef(false);
+  const lastFollowupOwner = useRef<string | null>(null);
+  // The turn that follow-ups are due for. Another account or conversation
+  // starts over, so it inherits neither a waiting reply nor a stop.
+  const followupTurn = useRef<{
+    scope: string;
+    awaiting: boolean;
+    /** The reply already there before the turn started. */
+    before: string | null;
+    /** The reply they are due for, once it is on screen. */
+    owner: string | null;
+    /** The user stopped it, so it ends on a half-finished response. */
+    stopped: boolean;
+    /** The status may still be the previous conversation's. */
+    carried: boolean;
+  } | null>(null);
   const messagesRef = useRef(thread.messages);
 
   const clearVoiceRestartTimer = useCallback(() => {
@@ -802,6 +830,11 @@ export function InputBox({
   const [pendingSuggestion, setPendingSuggestion] = useState<string | null>(
     null,
   );
+  // A suggestion chosen in one conversation is not for the next.
+  useEffect(() => {
+    setConfirmOpen(false);
+    setPendingSuggestion(null);
+  }, [followupScope]);
   const builtinSlashCommands = useMemo<SlashSuggestion[]>(
     () => [
       {
@@ -1458,9 +1491,8 @@ export function InputBox({
       textInput.setInput("");
       promptHistoryIndexRef.current = null;
       promptHistoryDraftRef.current = "";
-      setFollowups([]);
+      setFollowupResult(null);
       setFollowupsHidden(false);
-      setFollowupsLoading(false);
 
       void queryClient.invalidateQueries({ queryKey: ["thread", threadId] });
       void queryClient.invalidateQueries({
@@ -1547,9 +1579,8 @@ export function InputBox({
       promptHistoryIndexRef.current = null;
       promptHistoryDraftRef.current = "";
       setInputPolishUndo(null);
-      setFollowups([]);
+      setFollowupResult(null);
       setFollowupsHidden(false);
-      setFollowupsLoading(false);
       const quotes = sidecar?.conversationQuotes ?? [];
       const quoteIds = quotes.map((quote) => quote.id);
       const quoteContexts = quotes.map((quote) => quote.context);
@@ -1691,10 +1722,9 @@ export function InputBox({
           : null;
       // Mark the in-progress turn as user-interrupted so the next
       // streaming->ready transition does not suggest follow-ups for it.
-      stoppedByUserRef.current = true;
-      setFollowups([]);
+      if (followupTurn.current) followupTurn.current.stopped = true;
+      setFollowupResult(null);
       setFollowupsHidden(true);
-      setFollowupsLoading(false);
       onStop?.();
     },
     [allowStop, onStop, stopDisabled, threadId],
@@ -1809,9 +1839,8 @@ export function InputBox({
         }
         promptHistoryIndexRef.current = null;
         promptHistoryDraftRef.current = "";
-        setFollowups([]);
+        setFollowupResult(null);
         setFollowupsHidden(false);
-        setFollowupsLoading(false);
         const saved = await handleGoalCommand(submitAction.command);
         // Only start a run when a goal was actually saved; status/clear never run.
         if (saved && submitAction.command.kind === "set") {
@@ -2663,7 +2692,7 @@ export function InputBox({
     // Never show stale follow-up chips while a turn is streaming: a message
     // sent before the previous response finished would otherwise leave the
     // old chips (and the lone close button) overlapping the input box.
-    status !== "streaming" &&
+    status === "ready" &&
     (followupsLoading || followups.length > 0);
 
   useEffect(() => {
@@ -2678,33 +2707,56 @@ export function InputBox({
     messagesRef.current = thread.messages;
   }, [thread.messages]);
 
-  const followupAnswerId = useMemo(
-    () =>
-      [...thread.messages].reverse().find((message) => message.type === "ai")
-        ?.id,
-    [thread.messages],
-  );
-
   useEffect(() => {
-    if (status === "streaming") {
-      awaitingFollowups.current = true;
+    const streaming = status === "streaming";
+    if (followupTurn.current?.scope !== followupScope) {
+      followupTurn.current = {
+        scope: followupScope,
+        awaiting: false,
+        before: null,
+        owner: null,
+        stopped: false,
+        carried: followupTurn.current !== null && streaming,
+      };
+    }
+    const turn = followupTurn.current;
+    if (streaming) {
+      turn.awaiting = !turn.carried;
+      turn.owner = null;
       return;
     }
-    if (!awaitingFollowups.current) return;
+    turn.carried = false;
+    const stopped = turn.stopped;
+    turn.stopped = false;
+    if (!turn.awaiting) {
+      // The person's next message can be on the page before its run is.
+      if (followupOwner) turn.before = followupOwner;
+      return;
+    }
 
-    // A stopped reply or a failed turn is not a basis for follow-ups.
-    if (stoppedByUserRef.current || status === "error" || isMock) {
-      awaitingFollowups.current = false;
-      stoppedByUserRef.current = false;
+    // A stopped, interrupted or failed reply is not a basis for follow-ups.
+    if (stopped || status !== "ready" || isMock || followupReply === null) {
+      turn.awaiting = false;
       return;
     }
 
     // A newly admitted conversation can finish while its metadata is still
-    // loading. Wait for the settled reply and composer before using the turn.
-    if (disabled || !suggestionsConfigLoaded || !followupAnswerId) return;
-    awaitingFollowups.current = false;
-    if (followupAnswerId === lastGeneratedForAiIdRef.current) return;
-    lastGeneratedForAiIdRef.current = followupAnswerId;
+    // loading. Wait for the settled reply and composer before using the turn,
+    // but never for a later reply than the one that finished it. The run can
+    // end while the page still shows the reply before it.
+    if (!followupOwner || followupOwner === turn.before) return;
+    turn.owner ??= followupOwner;
+    if (turn.owner !== followupOwner) {
+      turn.awaiting = false;
+      return;
+    }
+    if (disabled || !suggestionsConfigLoaded) return;
+    turn.awaiting = false;
+    // The next run can also end while the page still shows this reply.
+    const before = turn.before;
+    turn.before = followupOwner;
+    if (followupOwner === lastFollowupOwner.current) return;
+    lastFollowupOwner.current = followupOwner;
 
     const recent = messagesRef.current
       .filter((m) => m.type === "human" || m.type === "ai")
@@ -2723,14 +2775,18 @@ export function InputBox({
     }
 
     if (!suggestionsEnabled) {
-      setFollowups([]);
       return;
     }
 
     const controller = new AbortController();
+    let settled = false;
+    const settle = (items: string[]) => {
+      if (controller.signal.aborted) return;
+      settled = true;
+      setFollowupResult({ owner: followupOwner, items });
+    };
     setFollowupsHidden(false);
-    setFollowupsLoading(true);
-    setFollowups([]);
+    setFollowupResult({ owner: followupOwner });
 
     fetch(`${getBackendBaseURL()}/api/threads/${threadId}/suggestions`, {
       method: "POST",
@@ -2755,20 +2811,25 @@ export function InputBox({
           .map((s) => (typeof s === "string" ? s.trim() : ""))
           .filter((s) => s.length > 0)
           .slice(0, maxFollowupSuggestions);
-        setFollowups(suggestions);
+        settle(suggestions);
       })
-      .catch(() => {
-        setFollowups([]);
-      })
-      .finally(() => {
-        setFollowupsLoading(false);
-      });
+      .catch(() => settle([]));
 
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (settled) return;
+      // This reply is still owed its suggestions if it comes back unchanged.
+      turn.awaiting = true;
+      turn.before = before;
+      lastFollowupOwner.current = null;
+      setFollowupResult(null);
+    };
   }, [
     listedPick,
     disabled,
-    followupAnswerId,
+    followupOwner,
+    followupReply,
+    followupScope,
     isMock,
     locale,
     maxFollowupSuggestions,

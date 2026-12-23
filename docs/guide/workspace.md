@@ -19,8 +19,13 @@ zero-filled daily details; runs with zero reported tokens still show details.
 Reporting requires `runs:read` permission and a SQLite or PostgreSQL database;
 it is unavailable in the static demo. Counts reflect persisted provider usage,
 may be incomplete during active runs or when providers omit usage, and are not
-a provider bill. Cache hits are included in input tokens. Daily buckets use the
+a provider bill. Cache hits are included in input tokens, and each model call's
+cache hits count only up to that call's input tokens. Daily buckets use the
 browser's current UTC offset and attribute a run to its creation date.
+`GET /api/console/usage` also accepts an IANA `timezone`, such as
+`America/New_York`. The reporting window and the daily totals of runs and batch
+items then follow that zone's calendar days across daylight saving changes. It
+overrides `tz_offset_minutes`, and an unknown zone returns 422.
 The page reuses the existing `/api/console` APIs; their optional cost and currency
 fields and server-side pricing configuration remain supported.
 See [dashboard behavior and design](../../frontend/docs/token-usage-dashboard.md).
@@ -44,6 +49,13 @@ the agent's next actions run, the agent plans again with it.
 If a chat cannot reconnect to a running task's live output, it keeps checking
 the task's status. When the task ends, the chat stops showing it as running and
 loads its final messages without a page reload.
+
+When follow-up suggestions are enabled, they appear after a finished, visible
+reply, even if the suggestion settings or the conversation's details load later.
+A reply that was stopped, interrupted or failed gets none, and neither does a
+turn that ends in a question or without an answer. Suggestions belong to one
+reply: they go away when the next turn starts or when you switch to another
+conversation or account.
 
 ## Search conversations and messages
 

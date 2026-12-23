@@ -123,6 +123,14 @@ def test_every_file_tool_reaches_the_file_the_link_led_to(name, folder):
     assert client.sent == [f"{folder}/a.txt", f"{folder}/b.txt", f"{folder}/c.txt", f"{folder}/c.txt", folder, folder, folder]
 
 
+def test_a_column_page_reads_the_same_file_as_the_page_before_it():
+    client = Client({f"{WORK}/uploads/a.txt": "0123456789"})
+    runtime = _runtime(_execution(), client)
+    page = sandbox_tools.read_file_tool.func(runtime, "/mnt/user-data/uploads/a.txt", start_line=1, end_line=1, start_column=4)
+    assert page.content == "3456789"
+    assert client.sent == [f"{WORK}/uploads/a.txt"]
+
+
 def test_a_real_path_and_the_shared_mount_are_sent_as_they_are():
     client = Client()
     runtime = _runtime(_execution(), client)

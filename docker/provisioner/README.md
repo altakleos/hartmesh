@@ -201,7 +201,7 @@ The provisioner is configured via environment variables (set in [docker-compose-
 | `QUALIFIED_SKILLS_STORAGE_ROOT` | empty | Operator confirmation for a skills claim with a `{thread_id}` template. Set `pvc:<claim name>` after qualifying its thread directories offline |
 | `DEER_FLOW_HOST_BASE_DIR` | `/.deer-flow` | **Host machine** DeerFlow data root containing global and per-user `skills_view` projections |
 | `SKILLS_PVC_NAME` | empty (use hostPath) | PVC name for skills volume; when set, sandbox Pods use PVC instead of hostPath |
-| `SKILLS_PVC_SUBPATH_TEMPLATE` | empty | Optional `subPath` template for `SKILLS_PVC_NAME`. Supports `{user_id}` and `{thread_id}`. The latter expands to the physical thread directory. When empty, the skills PVC root is mounted unchanged |
+| `SKILLS_PVC_SUBPATH_TEMPLATE` | empty | Optional `subPath` template for `SKILLS_PVC_NAME`. Supports `{user_id}` and `{thread_id}`. The latter expands to the physical thread directory. When empty, the skills PVC root is mounted unchanged. Checked at startup, even without `SKILLS_PVC_NAME`: the provisioner refuses to start with any other placeholder, a conversion or format spec, literal braces, an absolute path or a `..` segment |
 | `USERDATA_PVC_NAME` | empty (use hostPath) | PVC name for user-data volume; when set, uses PVC with `subPath: deer-flow/users/{user_id}/threads/{thread_directory}/user-data` |
 | `KUBECONFIG_PATH` | `/root/.kube/config` | Path to kubeconfig **inside** the provisioner container |
 | `SANDBOX_SERVICE_TYPE` | `NodePort` | Service type for sandbox access. Use `ClusterIP` when backend and provisioner run inside the same Kubernetes cluster |
@@ -255,7 +255,7 @@ with until they are recreated.
 
 Provisioner-created sandbox Pods use the provisioner's `SANDBOX_IMAGE` environment variable. This is separate from `sandbox.image` in `config.yaml`, which applies to local Docker or Apple Container mode.
 
-For persistent dependencies, build an image that extends the default `all-in-one-sandbox` image and set `SANDBOX_IMAGE` to your published tag. A from-scratch image must remain compatible with the AIO sandbox HTTP API consumed by `agent-sandbox`, keep `/mnt/user-data` writable, and listen on the configured sandbox port.
+For persistent dependencies, build an image that extends the default `all-in-one-sandbox` image and set `SANDBOX_IMAGE` to your published tag. A from-scratch image must remain compatible with the AIO sandbox HTTP API consumed by `agent-sandbox`, keep `/mnt/user-data` writable, and listen on the configured sandbox port. Provisioner-created Pods do not mount the default ServiceAccount token, so a custom image must not assume `/var/run/secrets/kubernetes.io/serviceaccount/` exists. The provisioner does not project a ServiceAccount token volume. Keep cluster credentials out of the sandbox image and the shared `sandbox.environment` map. Code running in the sandbox can read both.
 
 See [Building a Custom AIO Sandbox Image](../../backend/docs/CONFIGURATION.md#building-a-custom-aio-sandbox-image) for the runtime contract and a minimal Dockerfile example.
 
@@ -703,6 +703,8 @@ it manages, so this path never runs there.
 4. **kubeconfig Access**: The provisioner has full access to your Kubernetes cluster via the mounted kubeconfig. Run it only in trusted environments.
 
 5. **Image Trust**: The sandbox image should come from a trusted registry. Review and audit the image contents.
+
+6. **Sandbox Pod Identity**: New sandbox Pods use the namespace's `default` ServiceAccount but set `automountServiceAccountToken: false` and `enableServiceLinks: false`. Sandboxed code receives neither a ServiceAccount token nor same-namespace Service environment variables. DNS resolution is unchanged, and the API server's `KUBERNETES_*` link variables (including `KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT`) are still injected. A sandbox that needs a cluster endpoint must receive it explicitly through the Gateway's `sandbox.environment` map. Existing Pods keep the spec they were created with until they are recreated, and a provisioner that predates this change does not apply it.
 
 ## Future Enhancements
 

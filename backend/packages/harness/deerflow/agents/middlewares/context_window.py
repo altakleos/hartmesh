@@ -19,6 +19,7 @@ from langchain_core.messages.utils import count_tokens_approximately
 
 from deerflow.agents.middlewares.message_utils import is_genuine_user_message
 from deerflow.agents.middlewares.tool_call_args import without_response_chain_id
+from deerflow.agents.middlewares.tool_result_meta import shorten_result_for_model
 from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, UNTRUSTED_INPUT_KEY, is_delivered_run_input, without_imported_history
 
 CONTEXT_TRIM_POLICY = "preserve_injected_context_v1"
@@ -159,7 +160,7 @@ def _synopsis_for(tool_message: ToolMessage) -> ToolMessage:
         return tool_message
     elided = len(content) - TOOL_OUTPUT_SYNOPSIS_CHARS
     synopsis = f"{content[:TOOL_OUTPUT_SYNOPSIS_CHARS]}\n[... elided {elided} characters]"
-    return tool_message.model_copy(update={"content": synopsis}) if len(synopsis) < len(content) else tool_message
+    return shorten_result_for_model(tool_message, synopsis) if len(synopsis) < len(content) else tool_message
 
 
 def _digest_oldest_tool_outputs(messages: list[Any], *, protected_start: int, target_tokens: int) -> list[Any] | None:

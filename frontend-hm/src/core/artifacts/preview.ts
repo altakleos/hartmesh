@@ -1,3 +1,9 @@
+import {
+  getToolCalls,
+  hasUnclearResult,
+  repeatedToolCallIds,
+} from "../messages/tool-calls";
+
 export type ArtifactViewMode = "code" | "preview";
 
 type ArtifactPreviewMessage = {
@@ -7,11 +13,7 @@ type ArtifactPreviewMessage = {
   tool_call_id?: string;
   content?: unknown;
   additional_kwargs?: Record<string, unknown>;
-  tool_calls?: Array<{
-    id?: string;
-    name?: string;
-    args?: Record<string, unknown>;
-  }>;
+  tool_calls?: unknown;
 };
 
 export function isWriteFileArtifact(filepath: string) {
@@ -103,7 +105,7 @@ export function isDroppedWriteFileArtifact({
   const message = messages[index];
   if (
     !message ||
-    message.tool_calls?.some((call) => call.id === target.toolCallId)
+    getToolCalls(message).some((call) => call.id === target.toolCallId)
   ) {
     return false;
   }
@@ -137,14 +139,15 @@ export function buildWriteFileDraftContent({
 
   let draft = "";
   let hasDraft = false;
+  const repeated = repeatedToolCallIds(messages);
 
   for (const message of messages) {
     if (message.type !== "ai") {
       continue;
     }
 
-    for (const toolCall of message.tool_calls ?? []) {
-      const args = toolCall.args ?? {};
+    for (const toolCall of getToolCalls(message)) {
+      const args = toolCall.args;
       if (
         toolCall.name !== "write_file" ||
         args.path !== target.path ||
@@ -154,9 +157,10 @@ export function buildWriteFileDraftContent({
       }
 
       const toolCallId = toolCall.id;
-      const toolResult = toolCallId
-        ? findToolResult(toolCallId, messages)
-        : undefined;
+      const toolResult =
+        toolCallId && !hasUnclearResult(message, toolCall, repeated)
+          ? findToolResult(toolCallId, messages)
+          : undefined;
       const isSelected =
         toolCallId === target.toolCallId &&
         (!target.messageId || message.id === target.messageId);

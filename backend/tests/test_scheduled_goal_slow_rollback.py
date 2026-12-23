@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from deerflow.agents.thread_state import get_thread_state_schema
 from deerflow.config.run_ownership_config import RunOwnershipConfig
+from deerflow.persistence import models as _registered_models  # noqa: F401 -- create_all needs every foreign-key target
 from deerflow.persistence.base import Base
 from deerflow.persistence.postgres_schema import build_asyncpg_connect_args, dsn_with_search_path
 from deerflow.persistence.run.sql import RunRepository

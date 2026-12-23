@@ -7,10 +7,9 @@ handles token usage accumulation.
 Key design decisions:
 - on_llm_new_token only captures transient qualified preview facts; complete
   messages alone are journaled through on_llm_end
-- on_chat_model_start reconciles consumed middleware tool results and captures the
-  first user-visible prompt as llm.human.input. It extracts the first human message
-  for run.input because it is more reliable than on_chain_start (fires on every
-  node) — messages here are fully structured.
+- on_chat_model_start reconciles consumed middleware tool results and records the
+  prompt this run was given as llm.human.input. A run that pauses before its first
+  model call has the worker record that prompt from the run's own input.
 - on_chain_start with parent_run_id=None emits a run.start trace marking root invocation.
 - on_llm_end emits llm.ai.response in checkpoint-aligned AIMessage.model_dump() format
 - Token usage accumulated in memory, written to RunRow on run completion
@@ -64,7 +63,7 @@ from deerflow.runtime.runs.output import OutputEvidenceError
 from deerflow.runtime.runs.output_inventory import presentation_fragment_digest
 from deerflow.runtime.user_context import AUTO, _AutoSentinel
 from deerflow.utils.llm_text import strip_leading_think_blocks
-from deerflow.utils.messages import message_to_text, restore_original_human_message
+from deerflow.utils.messages import message_to_text, restore_original_human_message, strip_injected_user_message_id_suffix
 
 logger = logging.getLogger(__name__)
 
@@ -216,6 +215,28 @@ def _should_persist_human_input_message(message: BaseMessage) -> bool:
         return True
     response = read_human_input_response(message.additional_kwargs)
     return response is not None and response["source"] in _PERSISTED_HIDDEN_HUMAN_INPUT_RESPONSE_SOURCES
+
+
+def _is_prompt_candidate(message: BaseMessage) -> bool:
+    return _should_persist_human_input_message(message) and not message.additional_kwargs.get("run_input_id")
+
+
+def _admitted_prompt_ids(messages: Sequence[Any] | None) -> frozenset[str] | None:
+    """The IDs of the prompts a run was given; empty for a run given none, such as a resume.
+
+    ``None`` means they cannot be known, so any prompt in the model input counts.
+    """
+    if messages is None:
+        return None
+    ids: set[str] = set()
+    for message in messages:
+        if not isinstance(message, BaseMessage):
+            return None  # A direct harness caller can pass unnormalized input.
+        if _is_prompt_candidate(message):
+            if not message.id:
+                return None  # The graph assigns the ID later.
+            ids.add(message.id)
+    return frozenset(ids)
 
 
 def _coerce_seed_message(message: Any) -> Any:
@@ -387,6 +408,7 @@ class RunJournal(BaseCallbackHandler):
         thread_id: str,
         event_store: RunEventStore,
         *,
+        admitted_messages: Sequence[Any] | None = None,
         track_token_usage: bool = True,
         flush_threshold: int = 20,
         progress_reporter: Callable[[dict], Awaitable[None]] | None = None,
@@ -502,6 +524,7 @@ class RunJournal(BaseCallbackHandler):
         # Convenience fields
         self._last_ai_msg: str | None = None
         self._first_human_msg: str | None = None
+        self._admitted_prompt_ids = _admitted_prompt_ids(admitted_messages)
         self._first_human_message_captured = False
         self._captured_run_inputs: set[str] = set()
         self._terminal_task_results: set[str] = set()
@@ -525,6 +548,8 @@ class RunJournal(BaseCallbackHandler):
         self._seen_llm_starts: set[str] = set()  # langchain run_ids that fired on_chat_model_start
         self._current_run_tool_call_names: dict[str, str] = {}
         self._current_tool_result_ids: dict[str, str] = {}
+        # AI messages the lead read before this run issued a tool call.
+        self._earlier_ai_message_ids: set[str] = set()
         self._active_tool_names: dict[str, str] = {}
         self._persisted_ai_message_identities: set[str] = set()
         self._persisted_tool_message_identities: set[str] = set()
@@ -758,6 +783,37 @@ class RunJournal(BaseCallbackHandler):
 
     # -- LLM callbacks --
 
+    def _is_initial_prompt(self, message: BaseMessage) -> bool:
+        """Whether *message* is a prompt this run was given, not one the checkpoint kept."""
+        if not _is_prompt_candidate(message):
+            return False
+        ids = self._admitted_prompt_ids
+        if ids is None:
+            return True
+        if not message.id:
+            # A custom graph can rebuild the prompt without its ID. Only a run
+            # that was given a prompt may take it for its own.
+            return bool(ids)
+        # Dynamic context can move the prompt from X to X__user.
+        return message.id in ids or strip_injected_user_message_id_suffix(message.id) in ids
+
+    @property
+    def has_unrecorded_prompt(self) -> bool:
+        """The run was given a prompt that no lead model call has recorded."""
+        return bool(self._admitted_prompt_ids) and not self._first_human_message_captured
+
+    def record_initial_prompt(self, messages: Sequence[BaseMessage]) -> None:
+        """Record the latest prompt in *messages* that this run was given, once per run."""
+        if self._first_human_message_captured:
+            return
+        for message in reversed(messages):
+            if self._is_initial_prompt(message):
+                persisted = restore_original_human_message(message)
+                self.set_first_human_message(self._message_text(persisted))
+                self._put(event_type=LLM_HUMAN_INPUT_EVENT.event_type, category=LLM_HUMAN_INPUT_EVENT.category, content=persisted.model_dump(), metadata={"caller": "lead_agent"})
+                self._record_message_summary(persisted, caller="lead_agent")
+                return
+
     def on_chat_model_start(
         self,
         serialized: dict,
@@ -768,11 +824,12 @@ class RunJournal(BaseCallbackHandler):
         tags: list[str] | None = None,
         **kwargs: Any,
     ) -> None:
-        """Capture consumed tool results and the first user-visible prompt.
+        """Capture consumed tool results, the first prompt and this run's Steer inputs.
 
-        This is also the canonical place to extract the first human message:
-        messages are fully structured here, it fires only on real LLM calls,
-        and the content is never compressed by checkpoint trimming.
+        This is also the canonical place to extract the run's prompt: messages
+        are fully structured here, it fires only on real LLM calls, and the
+        content is never compressed by checkpoint trimming. The worker records
+        the prompt of a run that pauses before this callback.
         """
         if self._owned_producers_closed():
             return
@@ -794,33 +851,23 @@ class RunJournal(BaseCallbackHandler):
             [len(batch) for batch in messages],
         )
 
-        # Capture the first user message sent to the lead agent in this run.
         caller = self._identify_caller(tags)
         if caller == "lead_agent":
             for batch in messages:
+                if not self._current_run_tool_call_names:
+                    self._earlier_ai_message_ids.update(m.id for m in batch if self._is_ai_message(m) and isinstance(m.id, str))
                 self._reconcile_consumed_tool_messages(batch)
-        if caller == "lead_agent" and not self._first_human_message_captured and messages:
             for batch in reversed(messages):
-                for m in reversed(batch):
-                    if _should_persist_human_input_message(m) and not m.additional_kwargs.get("run_input_id"):
-                        persisted_message = restore_original_human_message(m)
-                        self.set_first_human_message(self._message_text(persisted_message))
-                        self._put(
-                            event_type=LLM_HUMAN_INPUT_EVENT.event_type,
-                            category=LLM_HUMAN_INPUT_EVENT.category,
-                            content=persisted_message.model_dump(),
-                            metadata={"caller": caller},
-                        )
-                        self._record_message_summary(persisted_message, caller=caller)
-                        break
-                if self._first_human_message_captured:
-                    break
+                self.record_initial_prompt(batch)
 
-        if caller == "lead_agent":
             for batch in messages:
                 for m in batch:
                     input_id = m.additional_kwargs.get("run_input_id")
-                    if input_id and input_id not in self._captured_run_inputs and isinstance(m, HumanMessage):
+                    # The checkpoint keeps the Steer inputs of earlier runs, and their
+                    # request IDs are unique only within the run that received them.
+                    if not input_id or m.additional_kwargs.get("run_id") != self.run_id:
+                        continue
+                    if input_id not in self._captured_run_inputs and isinstance(m, HumanMessage):
                         persisted = restore_original_human_message(m)
                         self._put(event_type=LLM_HUMAN_INPUT_EVENT.event_type, category=LLM_HUMAN_INPUT_EVENT.category, content=persisted.model_dump(), metadata={"caller": caller})
                         self._record_message_summary(persisted, caller=caller)
@@ -1499,7 +1546,12 @@ class RunJournal(BaseCallbackHandler):
             self._reconcile_tool_messages(suffix)
 
     def _current_run_tool_call_suffix(self, messages: Iterable[Any]) -> list[Any] | None:
-        """Return messages after the latest current-run AI tool-call boundary."""
+        """Return messages after the latest current-run AI tool-call boundary.
+
+        A call ID alone does not make a message this run's: when a steer
+        discards the call that reused an earlier run's ID, only the earlier
+        message still carries it.
+        """
         batch = list(messages)
         boundary = None
         has_ai_message = False
@@ -1507,7 +1559,9 @@ class RunJournal(BaseCallbackHandler):
             if not self._is_ai_message(message):
                 continue
             has_ai_message = True
-            if self._has_current_run_tool_call(message):
+            if getattr(message, "id", None) in self._earlier_ai_message_ids:
+                boundary = None
+            elif self._has_current_run_tool_call(message):
                 boundary = index
         if boundary is not None:
             return batch[boundary + 1 :]
@@ -2037,12 +2091,16 @@ class RunJournal(BaseCallbackHandler):
 
     @staticmethod
     def _extract_cache_read(usage_dict: dict) -> int:
-        """Prompt-cache-hit input tokens from LangChain's normalized usage."""
+        """One call's prompt-cache-hit input tokens from LangChain's normalized usage.
+
+        Bounded by the call's own input, so excess hits a provider reports
+        cannot discount another call once the totals are added up.
+        """
         details = usage_dict.get("input_token_details") or {}
         if not isinstance(details, Mapping):
             return 0
         try:
-            return max(int(details.get("cache_read") or 0), 0)
+            return max(0, min(int(details.get("cache_read") or 0), int(usage_dict.get("input_tokens") or 0)))
         except (TypeError, ValueError):
             return 0
 
@@ -2107,9 +2165,10 @@ class RunJournal(BaseCallbackHandler):
             else:
                 self._lead_agent_tokens += total_tk
 
-            cache_read_tk = record.get("cache_read_tokens", 0) or 0
-            self._record_model_usage(record.get("model_name"), input_tk, output_tk, total_tk, int(cache_read_tk))
-            self._record_row_usage(record, input_tk, output_tk, total_tk, int(cache_read_tk))
+            # Per call, as in _extract_cache_read: the model and row totals add these up.
+            cache_read_tk = max(0, min(int(record.get("cache_read_tokens", 0) or 0), int(input_tk)))
+            self._record_model_usage(record.get("model_name"), input_tk, output_tk, total_tk, cache_read_tk)
+            self._record_row_usage(record, input_tk, output_tk, total_tk, cache_read_tk)
 
             self._schedule_progress_flush()
 
@@ -2497,6 +2556,7 @@ class RunJournal(BaseCallbackHandler):
         self._seen_llm_starts.clear()
         self._current_run_tool_call_names.clear()
         self._current_tool_result_ids.clear()
+        self._earlier_ai_message_ids.clear()
         self._persisted_ai_message_identities.clear()
         self._persisted_tool_message_identities.clear()
         self._tool_artifact_snapshots.clear()

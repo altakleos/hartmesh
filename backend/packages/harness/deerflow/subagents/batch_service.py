@@ -161,9 +161,13 @@ def _usage(records: list[dict[str, Any]] | None, model_name: str | None = None) 
     counters = ("input_tokens", "output_tokens", "total_tokens", "cache_read_tokens")
     by_model: dict[str, dict[str, int]] = {}
     for row in records:
+        if not any(row.get(key) for key in counters):
+            continue
         bucket = by_model.setdefault(str(row.get("model_name") or model_name or "unknown"), dict.fromkeys(counters, 0))
         for key in counters:
             bucket[key] += int(row.get(key) or 0)
+    if not by_model:
+        return None
     usage: dict[str, Any] = {key: sum(bucket[key] for bucket in by_model.values()) for key in counters}
     if not usage["cache_read_tokens"]:
         del usage["cache_read_tokens"]
@@ -407,8 +411,16 @@ class SubagentBatchService:
         item_owner = f"{self._lease_owner[:80]}:{uuid.uuid4().hex}"
 
         async def collect(rows, claim, **kwargs):
-            if not self._stop.is_set():
+            if self._stop.is_set():
+                return
+            try:
                 rows.extend(await claim(**kwargs))
+            except Exception as error:
+                # The stopping caller sees only its cancellation. A claim that
+                # committed first stays leased until recovery.
+                if self._stop.is_set():
+                    logger.warning("A batch claim failed during shutdown (%s)", type(error).__name__)
+                raise
 
         try:
             if self._dispatch_continuation is not None:

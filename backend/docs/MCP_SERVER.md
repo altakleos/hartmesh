@@ -51,8 +51,11 @@ DeerFlow exposes the JSON result as model-visible text, over stdio, HTTP and
 SSE. For stdio servers, file references in its string values follow the same
 `/mnt/user-data/...` translation as text results. The text is stored with the
 tool result, so the tool output budget applies to it like any other result.
-The tool artifact retains the original JSON. Existing content blocks take
-precedence over the fallback, and errors follow the usual error handling.
+The tool artifact retains the original JSON. Text blocks that say something
+come first and the JSON follows them, unless one of them already holds the same
+value. When every text block is empty or whitespace (embedded text resources
+included), the JSON goes ahead of them, so whitespace cannot crowd it out of the
+budgeted preview. Errors follow the usual error handling.
 
 ## Tool results without content
 

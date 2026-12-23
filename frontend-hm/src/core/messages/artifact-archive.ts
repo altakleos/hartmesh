@@ -18,7 +18,7 @@ export function getArtifactArchiveCandidatesByGroupIndex(
       return;
 
     for (const message of group.messages) {
-      if (!hasPresentFiles(message)) continue;
+      if (!hasPresentFiles(message, group.messages)) continue;
       const runId = getMessageRunId(message);
       if (!runId) continue;
       lastGroupIndexByRunId.set(runId, groupIndex);

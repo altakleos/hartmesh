@@ -636,6 +636,7 @@ class DeerFlowClient:
             name=model_name,
             thinking_enabled=thinking_enabled,
             reasoning_effort=reasoning_effort,
+            app_config=self._app_config,
             attach_tracing=False,
             model_overrides=agent_model_overrides,
             **client_retries_for(model_fallbacks),
@@ -747,12 +748,26 @@ class DeerFlowClient:
         logger.info("Agent created: agent_name=%s, model=%s, thinking=%s", self._agent_name, model_name, thinking_enabled)
         return graph, model_name
 
-    @staticmethod
-    def _get_tools(*, model_name: str | None, subagent_enabled: bool, chat_model: BaseChatModel, mcp_plugins: list[str] | None = None, groups: list[str] | None = None):
+    def _get_tools(
+        self,
+        *,
+        model_name: str | None,
+        subagent_enabled: bool,
+        chat_model: BaseChatModel,
+        mcp_plugins: list[str] | None = None,
+        groups: list[str] | None = None,
+    ):
         """Lazy import to avoid circular dependency at module level."""
         from deerflow.tools import get_available_tools
 
-        return get_available_tools(model_name=model_name, subagent_enabled=subagent_enabled, mcp_plugins=mcp_plugins, groups=groups, chat_model=chat_model)
+        return get_available_tools(
+            app_config=self._app_config,
+            model_name=model_name,
+            subagent_enabled=subagent_enabled,
+            mcp_plugins=mcp_plugins,
+            groups=groups,
+            chat_model=chat_model,
+        )
 
     @staticmethod
     def _serialize_tool_calls(tool_calls) -> list[dict]:
@@ -1887,8 +1902,36 @@ class DeerFlowClient:
             async def check_name(name):
                 await asyncio.to_thread(self._require_private_skill_visibility, name)
 
-            return _run_async_install(storage.ainstall_skill_from_archive(skill_path, allow_baseline_override=allow_baseline_override is True, name_check=check_name if authorization_enabled else None))
-        return storage.install_skill_from_archive(skill_path)
+            result = _run_async_install(storage.ainstall_skill_from_archive(skill_path, allow_baseline_override=allow_baseline_override is True, name_check=check_name if authorization_enabled else None))
+        else:
+            result = storage.install_skill_from_archive(skill_path)
+        if not result.get("success"):
+            return result
+
+        from deerflow.runtime.customer_administration import current_customer_management_actor
+
+        # The storage above belongs to this actor, so only that owner's catalog
+        # is reset, here and in peers. The archive is already installed: a local
+        # cache failure must not prevent the graph reset or the notification to
+        # other processes.
+        owner_id = current_customer_management_actor().owner_id
+        local_cache_invalidated = False
+        try:
+            from deerflow.agents.lead_agent.prompt import invalidate_user_skill_cache
+
+            invalidate_user_skill_cache(owner_id)
+            local_cache_invalidated = True
+        except Exception:
+            logger.warning("Skill installed, but local skill cache invalidation failed", exc_info=True)
+        self.reset_agent()
+
+        try:
+            from deerflow.agents.lead_agent.prompt import publish_skills_cache_reset
+
+            publish_skills_cache_reset(user_id=owner_id, local_cache_invalidated=local_cache_invalidated)
+        except Exception:
+            logger.warning("Skill installed, but the shared skill cache reset could not be published", exc_info=True)
+        return result
 
     # ------------------------------------------------------------------
     # Public API — memory management
@@ -2001,7 +2044,7 @@ class DeerFlowClient:
     def upload_files(self, thread_id: str, files: list[str | Path]) -> dict:
         """Upload local files into a thread's uploads directory.
 
-        For PDF, PPT, Excel, and Word files, they are also converted to Markdown.
+        For PDF, Excel, PowerPoint (.pptx), and Word (.docx) files, they are also converted to Markdown.
 
         The uploads directory is writable from inside the sandbox, so neither
         the upload nor its Markdown companion is ever written through an

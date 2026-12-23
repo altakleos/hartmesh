@@ -3,6 +3,7 @@ import type { BaseStream } from "@langchain/langgraph-sdk/react";
 import { awaitAbortable } from "@/core/api/abort";
 import { fetch } from "@/core/api/fetcher";
 import { isArtifactViewPath } from "@/core/artifact-views/contract";
+import { getToolCalls } from "@/core/messages/tool-calls";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 
 import type { AgentThreadState } from "../threads";
@@ -367,8 +368,8 @@ export function loadArtifactContentFromToolCall({
   const messageId = url.searchParams.get("message_id");
   if (messageId && toolCallId) {
     const message = thread.messages.find((message) => message.id === messageId);
-    if (message?.type === "ai" && message.tool_calls) {
-      const toolCall = message.tool_calls.find(
+    if (message) {
+      const toolCall = getToolCalls(message).find(
         (toolCall) => toolCall.id === toolCallId,
       );
       if (toolCall) {

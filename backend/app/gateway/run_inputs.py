@@ -4,6 +4,7 @@ import asyncio
 import copy
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Literal
@@ -329,7 +330,7 @@ async def submit_run_input(
 
 
 def _input_receipt(item: dict, run_id: str) -> dict:
-    receipt = {key: value for key, value in item.items() if key not in ("attachment_stage", "attachment_attempt")}
+    receipt = {key: value for key, value in item.items() if key not in ("attachment_stage", "attachment_attempt", "start_checked")}
     stage = item.get("attachment_stage")
     if stage is not None and item["status"] != "cancelled":
         receipt["files"] = [{"filename": file["filename"], "size": file["size"]} for file in stage["files"]]
@@ -340,8 +341,30 @@ def _dispatch_key(source_id, input_id, attempt):
     return f"run-input-retry:{source_id}:{attempt}:{input_id}" if attempt else f"run-input:{source_id}:{input_id}"
 
 
+async def _recover_unstarted_input(inputs: RunInputs, thread_id: str, entry: dict, *, request) -> dict:
+    """Give back plain text whose reserved run closed before its worker could start.
+
+    That run keeps the dispatch key. Retrying under the same key would find it
+    and report the message as delivered.
+    """
+    if entry["status"] != "dispatching" or entry.get("run_id") or entry.get("start_checked") is not False:
+        return entry
+    from app.gateway.routers.thread_runs import _scope_http_run_idempotency_key
+
+    attempt = entry.get("attachment_attempt", 0)
+    key = _dispatch_key(inputs.run_id, entry["id"], attempt)
+    child = await inputs.store.get_by_idempotency_key(_scope_http_run_idempotency_key(request, thread_id, key))
+    if child is None or child["thread_id"] != thread_id or child["user_id"] != inputs.user_id:
+        return entry
+    if child["status"] in (RunStatus.pending, RunStatus.running):
+        raise InputConflict("This input is already being applied")
+    return await inputs.defer_unstarted_input(entry["id"], child["run_id"], attempt=attempt)
+
+
 async def _recover_unpublished_input(inputs: RunInputs, thread_id: str, entry: dict, *, request=None, definite_refusal=False) -> dict:
     stage = entry.get("attachment_stage")
+    if not stage and request is not None:
+        return await _recover_unstarted_input(inputs, thread_id, entry, request=request)
     child_id = entry.get("run_id")
     attempt = entry.get("attachment_attempt", 0)
     if not stage or entry["status"] != "dispatching" or stage.get("published") is True:
@@ -433,7 +456,33 @@ async def _queued_child_succeeded(run_manager: RunManager, thread_id: str, run_i
     return child.status == RunStatus.success and not child.stop_reason
 
 
-async def dispatch_queued_inputs(inputs: RunInputs, *, agent_runs, run_manager: RunManager, thread_id: str):
+class QueuedInputPaused(InputConflict):
+    """A reserved run was closed before its worker, because its input would have answered a question."""
+
+
+async def thread_awaiting_reply(request: Request, thread_id: str) -> bool:
+    """Whether the conversation's saved state ends on a question nobody has answered."""
+    from app.gateway.services import build_thread_checkpoint_state_accessor
+    from deerflow.agents.human_input import extract_unanswered_human_input_request
+
+    accessor, config = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id, fail_closed=True)
+    snapshot = await accessor.aget(config)
+    return extract_unanswered_human_input_request((snapshot.values or {}).get("messages")) is not None
+
+
+async def _pause_before_dispatch(run_id: str, awaiting_reply: Callable[[], Awaitable[bool]]) -> bool:
+    try:
+        if not await awaiting_reply():
+            return False
+    except Exception as exc:
+        # An unreadable conversation may be waiting for an answer. Leave the choice to the sender.
+        logger.warning("Could not check for an unanswered question before queue dispatch for Run %s (%s)", run_id, type(exc).__name__)
+    else:
+        logger.info("Pausing queued inputs for Run %s; thread has an unanswered question", run_id)
+    return True
+
+
+async def dispatch_queued_inputs(inputs: RunInputs, *, agent_runs, run_manager: RunManager, thread_id: str, awaiting_reply: Callable[[], Awaitable[bool]]):
     """Use normal admission/authorization and its stable idempotency key.
 
     This runs after the previous worker has fully finalized. No second main
@@ -447,8 +496,16 @@ async def dispatch_queued_inputs(inputs: RunInputs, *, agent_runs, run_manager: 
         if entry["mode"] != "queue" or entry["status"] != "pending":
             continue
         try:
+            # A successful turn can end by asking something. What was queued
+            # before that question must not become its plain-text answer.
+            if await _pause_before_dispatch(inputs.run_id, awaiting_reply):
+                await inputs.pause()
+                return
             try:
                 run = await agent_runs.dispatch_input(thread_id=thread_id, run_id=inputs.run_id, input_id=entry["id"])
+            except QueuedInputPaused:
+                await inputs.pause()
+                return
             except InputCancelled:
                 # Cancellation can win after the snapshot, even during
                 # admission. The atomic claim proves no Run was started.
@@ -522,6 +579,26 @@ async def dispatch_one_input(thread_id, run_id, input_id, request, *, retry=Fals
     if scope is not None:
         message["additional_kwargs"] = {KNOWLEDGE_SCOPE_KEY: copy.deepcopy(scope)}
     attempt = entry.get("attachment_attempt", 0)
+    if not retry:
+
+        async def check_reserved_run(child_run_id: str):
+            # Another turn can ask something between the first check and this
+            # reservation. No other turn can start now, on any Gateway.
+            try:
+                if not await _pause_before_dispatch(run_id, lambda: thread_awaiting_reply(request, thread_id)):
+                    await inputs.confirm_start(input_id, attempt=attempt)
+                    return
+            except asyncio.CancelledError:
+                await await_drained(inputs.defer_unstarted_input(input_id, child_run_id, attempt=attempt))
+                raise
+            except Exception:
+                logger.warning("Queued input %s could not be released for Run %s", input_id, run_id, exc_info=True)
+            # The reserved run has no worker. Retire its key with it, so that
+            # an explicit retry starts a new run instead of finding this one.
+            await await_drained(inputs.defer_unstarted_input(input_id, child_run_id, attempt=attempt))
+            raise QueuedInputPaused("Queued input requires an explicit retry")
+
+        request.state.check_queued_run = check_reserved_run
     if stage := entry.get("attachment_stage"):
         request.state.queued_input_attachments = QueuedAttachments(inputs, input_id, attempt, stage)
     if entry.get("source", "user") == "user":

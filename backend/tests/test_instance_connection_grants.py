@@ -133,6 +133,26 @@ def test_embedded_registry_writes_mask_only_binding_and_retire_replacements(tmp_
     reset_extensions_config()
 
 
+@pytest.mark.parametrize("field,spelling", [("type", "streamable_http"), ("type", " HTTP "), ("transport", "Streamable-HTTP"), ("type", "SSE")])
+def test_embedded_registry_write_binds_a_respelled_remote_transport(tmp_path, monkeypatch, field, spelling):
+    """The raw definition is bound before it is validated, so the alias must count as remote there too."""
+    from deerflow.agent_instances import connections
+    from deerflow.client import DeerFlowClient
+    from deerflow.config.extensions_config import reset_extensions_config
+    from deerflow.runtime.customer_administration import CustomerManagementActor, bind_customer_management_actor
+
+    file = tmp_path / "extensions.json"
+    file.write_text(json.dumps({"mcpServers": {}}))
+    monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(file))
+    monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path))
+    reset_extensions_config()
+    sdk = DeerFlowClient.__new__(DeerFlowClient)
+    with bind_customer_management_actor(CustomerManagementActor(owner_id="admin", administrator=True)):
+        sdk.update_mcp_config({"notices": {field: spelling, "url": "https://notices.example.test"}})
+    assert connections.binding_id(json.loads(file.read_text())["mcpServers"]["notices"])
+    reset_extensions_config()
+
+
 def test_invalid_registry_or_grant_data_never_gives_authority(tmp_path, monkeypatch):
     from deerflow.agent_instances import connections
     from deerflow.agent_instances.contract import AgentConflict

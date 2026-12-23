@@ -10,6 +10,8 @@
  * shaping for the live `task_running` event, which still carries the raw message.
  */
 
+import { getToolCalls } from "../messages/tool-calls";
+
 import { interruptedResultText } from "./presentation";
 
 export interface SubtaskStepToolCall {
@@ -30,7 +32,7 @@ type RawMessage = {
   type?: string;
   content?: unknown;
   name?: string;
-  tool_calls?: { name?: string; args?: unknown; [key: string]: unknown }[];
+  tool_calls?: unknown;
   [key: string]: unknown;
 };
 
@@ -71,7 +73,7 @@ export function messageToStep(
   if (kind === "tool") {
     step.tool_name = message.name;
   } else {
-    step.tool_calls = (message.tool_calls ?? []).map((call) => ({
+    step.tool_calls = getToolCalls({ ...message, type: "ai" }).map((call) => ({
       name: call.name,
       args: call.args,
     }));

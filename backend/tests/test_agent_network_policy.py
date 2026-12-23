@@ -1,6 +1,7 @@
 """Agent workspace decisions use admitted authority and ordinary provider doubles."""
 
 import asyncio
+import subprocess
 import threading
 from contextlib import nullcontext
 from dataclasses import replace
@@ -82,6 +83,21 @@ def test_malformed_network_denial_is_not_marked(event):
     result = ToolMessage(content="blocked", tool_call_id="call")
     assert runtime.network_denial_artifact(provider, "attachment", result) is result
     assert provider.decisions == []
+
+
+def test_a_denial_that_the_proxy_does_not_confirm_is_neither_marked_nor_assumed(monkeypatch):
+    from test_aio_sandbox_local_backend import _restricted_backend
+
+    commands = []
+
+    def no_answer(argv, **_kwargs):
+        commands.append(argv[-1])
+        raise subprocess.TimeoutExpired(cmd=argv, timeout=10)
+
+    monkeypatch.setattr("subprocess.run", no_answer)
+    result = ToolMessage(content="blocked", tool_call_id="call")
+    assert runtime.network_denial_artifact(_restricted_backend(), "attachment", result) is result
+    assert commands == ["pending"]
 
 
 @pytest.mark.parametrize(

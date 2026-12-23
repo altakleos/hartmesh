@@ -231,7 +231,7 @@ Title fallback: result URL, then request URL.
 ### File Upload
 
 Outlines use ATX syntax (1–6 hashes, space/tab separator, ≤3 leading spaces), strip closing hashes and skip fenced code; closing markers use a linear suffix scan — never unanchored whitespace regex on unbounded headings.
-- Endpoint: `POST /api/threads/{thread_id}/uploads`; PDF/PPT/Excel/Word via `markitdown`, one conversion worker per request; directories rejected, keeping uploads all-or-nothing; duplicate filenames in one request get `_N` suffixes.
+- Endpoint: `POST /api/threads/{thread_id}/uploads`; PDF/PPTX/XLS(X)/DOCX via `markitdown`, one conversion worker per request; directories rejected, keeping uploads all-or-nothing; duplicate filenames in one request get `_N` suffixes.
 - Legacy files live in `users/{user_id}/threads/{thread_id}/user-data/uploads`; IM passes `user_id`, HTTP/embedded resolves `get_effective_user_id()`; per-thread `upload-companions/` holds source mtime/ctime.
 - Gateway HTTP uploads stage `.upload-*.part` files hidden from upload listings, agent context, and sandbox listings/searches; publication is atomic after size validation. Startup sweep keeps lone `.part` files under 24h (possibly in flight on another replica); `st_nlink > 1` means a published alias, removed at any age so the multi-link check can still replace the file.
 - Managed chats use operation-scoped `ChatStoragePaths` after fresh owning-loop role/grant/root admission; paths hold no authority. NoUser is text-only with no legacy directories or personal/Shared/ACP binds. Instance Home authority stays separate. See [Space adapters](packages/harness/deerflow/spaces/AGENTS.md) and [HTTP file lifecycle](app/gateway/routers/AGENTS.md).

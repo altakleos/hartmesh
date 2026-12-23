@@ -166,6 +166,25 @@ def test_catalog_rejects_incomplete_or_unsafe_http_configuration(capability_clie
     assert path.read_bytes() == before
 
 
+@pytest.mark.parametrize("field,spelling", [("type", "streamable_http"), ("type", " HTTP "), ("transport", "streamableHttp")])
+def test_catalog_install_accepts_a_respelled_remote_transport(capability_client, field, spelling):
+    client, path = capability_client
+    body = {"plugin_id": "github", "name": "respelled", "configuration": {field: spelling, "url": "https://example.test/mcp"}}
+    response = client.post("/api/capabilities/installations", json=body)
+    assert response.status_code == 200, response.text
+    assert json.loads(path.read_text())["mcpServers"]["respelled"]["type"] == "http"
+
+
+@pytest.mark.parametrize("configuration", [{"type": "streamable_http", "url": "https://user:secret@example.test"}, {"type": "WebSocket", "url": "https://example.test"}, {"type": None, "url": "https://example.test"}])
+def test_catalog_still_checks_a_respelled_or_unknown_transport(capability_client, configuration):
+    client, path = capability_client
+    before = path.read_bytes()
+    response = client.post("/api/capabilities/installations", json={"plugin_id": "github", "name": "bad", "configuration": configuration})
+    assert response.status_code == 422
+    assert "secret" not in response.text
+    assert path.read_bytes() == before
+
+
 @pytest.mark.parametrize("route", ["/api/mcp/config/servers", "/api/mcp/config"])
 @pytest.mark.parametrize("fallback", [False, True])
 def test_mcp_writes_reject_colliding_installation_ids(capability_client, route, fallback):

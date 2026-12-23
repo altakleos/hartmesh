@@ -11,7 +11,16 @@ import {
   readServiceQuestionCard,
   unsentAnswerMessages,
 } from "./service-question";
+import {
+  getToolCalls,
+  interruptedToolReply,
+  isDecodedToolCall,
+  isGuardedStreamInterruption,
+  readToolCallList,
+} from "./tool-calls";
 import { isErrorToolMessage } from "./tool-error";
+
+export { isGuardedStreamInterruption };
 
 interface GenericMessageGroup<T = string> {
   type: T;
@@ -256,7 +265,7 @@ export function getMessageGroups(
 
       // A tagged final answer keeps its normal bubble, identity, and turn
       // actions. Its file chips are rendered within that same row.
-      if (hasPresentFiles(message) && !becomesAssistantBubble) {
+      if (hasPresentFiles(message, messages) && !becomesAssistantBubble) {
         groups.push({
           id: message.id,
           type: "assistant:present-files",
@@ -897,28 +906,6 @@ export function extractURLFromImageURLContent(
   return content.url;
 }
 
-// A guard-authored reply is final even while the surrounding run is settling.
-export function isGuardedStreamInterruption(message: Message) {
-  const marker = message.additional_kwargs?.model_length_termination;
-  return (
-    message.type === "ai" &&
-    typeof marker === "object" &&
-    marker !== null &&
-    "detector" in marker &&
-    marker.detector === "stream_truncated_tool_call"
-  );
-}
-
-// The stream reports the cut before the guard replaces the tool calls
-// with a notice. Saved replies can carry just the guard's classification.
-function interruptedToolReply(message: AIMessage) {
-  return (
-    message.response_metadata?.stream_terminal_invalidated === true ||
-    message.response_metadata?.stream_truncated === true ||
-    isGuardedStreamInterruption(message)
-  );
-}
-
 // A specific guard verdict can supersede the raw transport flag. Later
 // tool data invalidates an earlier ending, even if its safety audit remains.
 // File presentations still require a receipt on every flagged stream.
@@ -990,8 +977,10 @@ export function hasReasoning(message: Message) {
 }
 
 export function hasToolCalls(message: Message) {
+  // Steps can hide a call they cannot read, but only a list known to be
+  // empty lets the text beside it end the turn.
   return (
-    message.type === "ai" && message.tool_calls && message.tool_calls.length > 0
+    message.type === "ai" && readToolCallList(message.tool_calls)?.length !== 0
   );
 }
 
@@ -1005,17 +994,24 @@ export function hasToolCalls(message: Message) {
  * (`deerflow.runtime.presented_files`), server-owned and stripped from any
  * client-supplied message — because the tag *is* the presentation, whichever
  * message carries it. All three draw the same file list.
+ *
+ * A call decoded from saved text only says what was asked for. It counts once
+ * `results` holds its answer with the server's tag, and lists that tag.
  */
-export function hasPresentFiles(message: Message) {
+export function hasPresentFiles(
+  message: Message,
+  results: readonly Message[] = [],
+) {
   if (message.type === "ai") {
-    if (interruptedToolReply(message))
-      return presentedFilesTagOf(message).length > 0;
+    if (presentedFilesTagOf(message).length > 0) return true;
     return (
-      Boolean(
-        message.tool_calls?.some(
-          (toolCall) => toolCall.name === "present_files",
-        ),
-      ) || presentedFilesTagOf(message).length > 0
+      !interruptedToolReply(message) &&
+      getToolCalls(message).some(
+        (toolCall) =>
+          toolCall.name === "present_files" &&
+          (!isDecodedToolCall(message, toolCall) ||
+            presentedFilesOfCall(toolCall.id, results).length > 0),
+      )
     );
   }
   return (
@@ -1028,6 +1024,17 @@ function presentedFilesTagOf(message: Message): string[] {
   return Array.isArray(presented)
     ? presented.filter((path): path is string => typeof path === "string")
     : [];
+}
+
+function presentedFilesOfCall(
+  id: string | undefined,
+  results: readonly Message[],
+) {
+  return results.flatMap((result) =>
+    id && result.type === "tool" && result.tool_call_id === id
+      ? presentedFilesTagOf(result)
+      : [],
+  );
 }
 
 function presentedFilesOfToolResult(message: Message): string[] {
@@ -1055,14 +1062,19 @@ export function extractPresentFilesFromMessage(
   if (message.type === "tool") {
     return presentedFilesOfToolResult(message);
   }
-  if (message.type !== "ai" || !hasPresentFiles(message)) {
+  if (message.type !== "ai" || !hasPresentFiles(message, results)) {
     return [];
   }
   if (interruptedToolReply(message))
     return [...new Set(presentedFilesTagOf(message))];
   const files: string[] = [];
-  for (const toolCall of message.tool_calls ?? []) {
+  for (const toolCall of getToolCalls(message)) {
     if (
+      toolCall.name === "present_files" &&
+      isDecodedToolCall(message, toolCall)
+    ) {
+      files.push(...presentedFilesOfCall(toolCall.id, results));
+    } else if (
       toolCall.name === "present_files" &&
       Array.isArray(toolCall.args?.filepaths) &&
       !results.some(
@@ -1090,7 +1102,7 @@ export function extractPresentFilesFromMessage(
 }
 
 export function hasSubagent(message: AIMessage) {
-  for (const toolCall of message.tool_calls ?? []) {
+  for (const toolCall of getToolCalls(message)) {
     if (toolCall.name === "task") {
       return true;
     }

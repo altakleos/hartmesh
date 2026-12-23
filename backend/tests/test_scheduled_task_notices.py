@@ -15,6 +15,7 @@ from app.gateway.routers.scheduled_tasks import router
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.persistence.engine import close_engine, get_engine, get_session_factory, init_engine_from_config
 from deerflow.persistence.scheduled_task_runs import ScheduledTaskRunRepository
+from deerflow.persistence.scheduled_task_runs.finalization import AUTO_PAUSE_LAST_ERROR
 from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
 from deerflow.scheduler.host_notes import RUN_ERROR_LEASE_LOST, RUN_ERROR_QUEUE_TIMEOUT, RUN_ERROR_RESTARTED
 from deerflow.scheduler.schedules import UNSCHEDULABLE_ERROR_PREFIX
@@ -181,6 +182,58 @@ async def test_schedule_pause_reason_survives_the_running_occurrence_finishing(r
     (notice,) = await tasks.list_web_notices("user-1")
     assert notice["pause"] == {"reason": "schedule_invalid", "at": BASE.isoformat()}
     assert notice["failures"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_failed_startup_repair_stores_its_failure_notice_once_and_only_for_its_own_task(repositories):
+    _, tasks, runs = repositories
+    for name in ("damaged", "healthy"):
+        await create_task(tasks, name)
+        await runs.create(run_record_id=f"run-of-{name}", task_id=name, thread_id=f"thread-{name}", scheduled_for=BASE, trigger="scheduled", status="running")
+
+    async def refuse_the_damaged_task(_session, task, _occurrence, _previous):
+        if task.id == "damaged":
+            raise RuntimeError("the notice could not be published")
+
+    async def notified():
+        return {notice["task_id"]: notice["failures"] for notice in await tasks.list_web_notices("user-1")}
+
+    runs.set_web_notice_observer(refuse_the_damaged_task)
+    assert await runs.mark_stale_active_runs(error=RUN_ERROR_RESTARTED) == 1
+    # The failure and its notice are one write: neither was kept.
+    assert await notified() == {"healthy": 1}
+    assert (await runs.get_active_run("damaged"))["status"] == "running"
+
+    runs.set_web_notice_observer(None)
+    assert await runs.retry_pending_startup_recovery(error=RUN_ERROR_RESTARTED, now=datetime.now(UTC)) == 1
+    assert await notified() == {"healthy": 1, "damaged": 1}
+    assert await runs.get_active_run("damaged") is None
+    assert await runs.retry_pending_startup_recovery(error=RUN_ERROR_RESTARTED, now=datetime.now(UTC)) == 0
+    assert await notified() == {"healthy": 1, "damaged": 1}
+
+
+@pytest.mark.asyncio
+async def test_a_startup_retry_keeps_the_pause_and_cadence_around_a_manual_trial(repositories, monkeypatch):
+    _, tasks, runs = repositories
+    await create_task(tasks)
+    await tasks.update("task-1", user_id="user-1", updates={"status": "paused", "last_error": AUTO_PAUSE_LAST_ERROR})
+    before = await tasks.get("task-1", user_id="user-1")
+    await runs.create(run_record_id="trial", task_id="task-1", thread_id="thread-trial", scheduled_for=BASE, trigger="manual", status="running")
+
+    find_underlying_run = runs._find_underlying_run
+
+    async def unreadable(*_args):
+        raise RuntimeError("the stored run could not be read")
+
+    monkeypatch.setattr(runs, "_find_underlying_run", unreadable)
+    assert await runs.mark_stale_active_runs(error=RUN_ERROR_RESTARTED) == 0
+    monkeypatch.setattr(runs, "_find_underlying_run", find_underlying_run)
+    assert await runs.retry_pending_startup_recovery(error=RUN_ERROR_RESTARTED, now=datetime.now(UTC)) == 1
+
+    task = await tasks.get("task-1", user_id="user-1")
+    assert (task["status"], task["last_error"], task["next_run_at"]) == ("paused", AUTO_PAUSE_LAST_ERROR, before["next_run_at"])
+    assert await tasks.list_web_notices("user-1") == []
+    assert (await runs.list_by_task("task-1"))[0]["status"] == "interrupted"
 
 
 @asynccontextmanager

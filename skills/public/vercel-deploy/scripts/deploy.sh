@@ -6,6 +6,10 @@
 
 set -e
 
+# GNU tar prepends TAR_OPTIONS to every call. An option such as --anchored
+# there would make the .env excludes below match nothing.
+unset TAR_OPTIONS
+
 DEPLOY_ENDPOINT="https://claude-skills-deploy.vercel.com/api/deploy"
 
 # Detect framework from package.json
@@ -155,18 +159,42 @@ detect_framework() {
     echo "null"
 }
 
+# Environment files usually hold secrets, and the deployment is public. Match
+# ".env" and ".env.*" at any depth, as files or directories.
+ENV_FILE_PATTERN='(^|/)\.env(\.[^/]*)?(/|$)'
+# Absolute member names and ".." components point outside the project.
+OUTSIDE_PATTERN='^/|(^|/)\.\.(/|$)'
+
+# Check the file that is about to be uploaded. A file that cannot be listed
+# cannot be checked. --ignore-zeros also lists members stored after an
+# end-of-archive marker.
+check_archive() {
+    local members
+    if ! members=$(tar --ignore-zeros -tzf "$1"); then
+        echo "Error: cannot list $INPUT_PATH as a gzip tarball" >&2
+        return 1
+    fi
+    if printf '%s\n' "$members" | grep -E "$ENV_FILE_PATTERN" >/dev/null; then
+        echo "Error: $INPUT_PATH contains environment files (.env or .env.*), which would be published with the deployment." >&2
+        echo "Pass the project directory instead, or pack the tarball again without them." >&2
+        return 1
+    fi
+    if printf '%s\n' "$members" | grep -E "$OUTSIDE_PATTERN" >/dev/null; then
+        echo "Error: $INPUT_PATH contains paths outside the project (absolute or with '..')." >&2
+        return 1
+    fi
+}
+
 # Parse arguments
 INPUT_PATH="${1:-.}"
 
 # Create temp directory for packaging
 TEMP_DIR=$(mktemp -d)
 TARBALL="$TEMP_DIR/project.tgz"
-CLEANUP_TEMP=true
+STAGING_DIR="$TEMP_DIR/staging"
 
 cleanup() {
-    if [ "$CLEANUP_TEMP" = true ]; then
-        rm -rf "$TEMP_DIR"
-    fi
+    rm -rf "$TEMP_DIR"
 }
 trap cleanup EXIT
 
@@ -176,10 +204,10 @@ echo "Preparing deployment..." >&2
 FRAMEWORK="null"
 
 if [ -f "$INPUT_PATH" ] && [[ "$INPUT_PATH" == *.tgz ]]; then
-    # Input is already a tarball, use it directly
+    # Input is already a tarball. It is not unpacked. Take a private copy, so
+    # the bytes checked below are the bytes uploaded.
     echo "Using provided tarball..." >&2
-    TARBALL="$INPUT_PATH"
-    CLEANUP_TEMP=false
+    cp -- "$INPUT_PATH" "$TARBALL"
     # Can't detect framework from tarball, leave as null
 elif [ -d "$INPUT_PATH" ]; then
     # Input is a directory, need to tar it
@@ -188,30 +216,56 @@ elif [ -d "$INPUT_PATH" ]; then
     # Detect framework from package.json
     FRAMEWORK=$(detect_framework "$PROJECT_PATH/package.json")
 
+    # Stage a copy so the rename below never changes the user's project. An
+    # intermediate archive instead of a pipe keeps a failed read fatal under
+    # set -e, which does not see the first command of a pipeline.
+    echo "Staging project files..." >&2
+    mkdir -p "$STAGING_DIR"
+    tar -cf "$TEMP_DIR/staging.tar" -C "$PROJECT_PATH" \
+        --exclude='node_modules' \
+        --exclude='.git' \
+        --exclude='.env' \
+        --exclude='.env.*' \
+        .
+    tar -xf "$TEMP_DIR/staging.tar" -C "$STAGING_DIR"
+    rm -f "$TEMP_DIR/staging.tar"
+
+    # Name the environment files left out, so a deployment that needs their
+    # values does not fail without a hint.
+    ENV_FILES=$(cd "$PROJECT_PATH" && find . \( -name node_modules -o -name .git \) -prune -o \( -name '.env' -o -name '.env.*' \) -print -prune)
+    if [ -n "$ENV_FILES" ]; then
+        echo "Leaving environment files out of the deployment:" >&2
+        printf '%s\n' "$ENV_FILES" | sed 's|^\./|  |' >&2
+        echo "Set the values the deployment needs as Vercel environment variables after claiming it." >&2
+    fi
+
     # Check if this is a static HTML project (no package.json)
     if [ ! -f "$PROJECT_PATH/package.json" ]; then
         # Find HTML files in root
-        HTML_FILES=$(find "$PROJECT_PATH" -maxdepth 1 -name "*.html" -type f)
-        HTML_COUNT=$(echo "$HTML_FILES" | grep -c . || echo 0)
+        HTML_FILES=$(find "$STAGING_DIR" -maxdepth 1 -name "*.html" -type f)
+        HTML_COUNT=$(printf '%s\n' "$HTML_FILES" | sed '/^$/d' | wc -l | tr -d '[:space:]')
 
         # If there's exactly one HTML file and it's not index.html, rename it
         if [ "$HTML_COUNT" -eq 1 ]; then
             HTML_FILE=$(echo "$HTML_FILES" | head -1)
             BASENAME=$(basename "$HTML_FILE")
             if [ "$BASENAME" != "index.html" ]; then
-                echo "Renaming $BASENAME to index.html..." >&2
-                mv "$HTML_FILE" "$PROJECT_PATH/index.html"
+                echo "Renaming $BASENAME to index.html in the deployment..." >&2
+                mv "$HTML_FILE" "$STAGING_DIR/index.html"
             fi
         fi
     fi
 
-    # Create tarball of the project (excluding node_modules and .git)
+    # Create the tarball from the staged copy
     echo "Creating deployment package..." >&2
-    tar -czf "$TARBALL" -C "$PROJECT_PATH" --exclude='node_modules' --exclude='.git' .
+    tar -czf "$TARBALL" -C "$STAGING_DIR" .
 else
     echo "Error: Input must be a directory or a .tgz file" >&2
     exit 1
 fi
+
+# Both kinds of input are checked here, before any network access.
+check_archive "$TARBALL"
 
 if [ "$FRAMEWORK" != "null" ]; then
     echo "Detected framework: $FRAMEWORK" >&2

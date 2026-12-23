@@ -56,6 +56,7 @@ def run_lease_clock(monkeypatch):
 
     from deerflow.persistence.run import sql as run_sql
     from deerflow.runtime.runs import manager as run_manager
+    from deerflow.runtime.runs import terminal as run_terminal
     from deerflow.runtime.runs.store import memory
     from deerflow.utils import time as runtime_time
 
@@ -89,7 +90,8 @@ def run_lease_clock(monkeypatch):
             asyncio.get_running_loop().call_later(0, elapsed.set)
             await elapsed.wait()
 
-    for module in (run_manager, memory, run_sql, runtime_time):
+    # ``terminal`` judges lease deadlines when HartMesh settles owned terminals.
+    for module in (run_manager, run_terminal, memory, run_sql, runtime_time):
         monkeypatch.setattr(module, "datetime", Clock)
     return Clock
 
@@ -342,3 +344,27 @@ def pytest_runtest_protocol(item, nextitem):
     if gc.get_count()[2] >= 200:
         _settle_heap()
     return result
+
+
+@pytest.fixture(scope="session")
+def ci_marked_modules() -> dict[str, set[str]]:
+    """Discover both CI selections in one pass per pytest session."""
+    import ast
+    import unicodedata
+
+    tests_dir = Path(__file__).resolve().parent
+    marked = {"benchmark": set(), "bundled_extension": set()}
+    for path in tests_dir.rglob("test_*.py"):
+        source = path.read_text(encoding="utf-8")
+        # CI can run the checks in separate processes. Skip parsing non-candidates
+        # in each one, accounting for Python's NFKC normalization of identifiers.
+        if "pytestmark" not in unicodedata.normalize("NFKC", source):
+            continue
+        for node in ast.parse(source, filename=str(path)).body:
+            if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "pytestmark" for target in node.targets):
+                # Check only the pytestmark value so marker names in unrelated strings don't count.
+                value = ast.dump(node.value)
+                for marker, modules in marked.items():
+                    if marker in value:
+                        modules.add(path.relative_to(tests_dir).as_posix())
+    return marked

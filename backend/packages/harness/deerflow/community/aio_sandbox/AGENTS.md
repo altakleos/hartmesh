@@ -345,19 +345,23 @@ post-start errors cannot prove absence. Restricted creation must not opt in:
 its proxy may already own the port, even if the final sandbox CLI cannot start.
 Regressions: `tests/test_aio_sandbox_spawn_ports.py`.
 
-Restricted creation tracks only the current call's proxy `docker create` boundary.
-A definite non-creation, confirmed proxy removal, or authoritative proxy absence
-permits returning its port. Preserve the creation error through ordinary
-rollback/probe failures and log their diagnostics. Register the reservation in
-`_unknown_cleanup_ports` before resources become discoverable; compare its token
-before release. Destroy transfers that token to its existing teardown entry so
-late startup failures cannot release a successor's port. Successful creation
-forgets only its own token without releasing the port.
-Uncertain reservations remain for the existing fenced `complete_absent_teardown`
-path or process restart. Ordinary creation does not reconcile earlier failures,
-and empty-URL destruction does not infer ports from unrelated unknown entries.
-Durable creation identity and automatic recovery are separate work. Regressions:
-`tests/test_aio_sandbox_restricted_creation_ports.py`.
+Every start registers its port in `_unknown_cleanup_ports` before the CLI call and
+compares its token before release. Destroy transfers that token to its teardown
+entry so late startup failures cannot release a successor's port; success forgets
+only its own token. A restricted start returns its port after a definite proxy
+non-creation, confirmed removal or authoritative absence. Preserve the creation
+error through rollback/probe failures and log their diagnostics.
+Uncertain reservations wait for fenced `complete_absent_teardown` or a restart;
+empty-URL destruction never infers ports from unrelated unknown entries.
+
+`_START_TIMEOUT_SECONDS` bounds an unmanaged start. A managed `docker run` stays
+unbounded: a killed request would remain pending for its owner. Resources carry
+their start's `deerflow.start_token`. The next open start reconciles only this
+process's tokens: remove an inspected `Created` generation by ID without force,
+and return a port only for a vacant or provably foreign name. Restricted rollback
+stops or removes a container, proxy or network only on a token match; peers share
+the names, which authorize only fenced teardown. Regressions:
+`test_aio_sandbox_spawn_ports.py`, `test_aio_sandbox_restricted_creation_ports.py`.
 
 An implicit-shell fence is sticky for the container's lifetime, even after a
 successful explicit recovery session. `requires_container_recycle` includes

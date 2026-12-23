@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
 import threading
 from types import SimpleNamespace
 from typing import get_type_hints
@@ -1224,6 +1225,117 @@ def test_agent_sees_the_command_output_and_the_refusal_on_its_next_call(async_pa
     assert separator and notice_text == notice.content
 
 
+_CLARIFICATION = ToolMessage(
+    content="Which file should I edit?",
+    tool_call_id="call-1",
+    name="ask_clarification",
+    artifact={"human_input": {"version": 1, "kind": "human_input_request", "source": "ask_clarification", "request_id": "clar-1", "question": "Which file should I edit?"}},
+)
+
+
+def _run_tool_call(provider: _SyncProvider, result: ToolMessage | Command, *, async_path: bool, context: dict | None = None) -> ToolMessage | Command:
+    request = _make_tool_call_request({"sandbox": {"sandbox_id": "existing"}})
+    request.runtime.context.update(context or {})
+
+    async def handler(_request: ToolCallRequest) -> ToolMessage | Command:
+        return result
+
+    set_sandbox_provider(provider)
+    try:
+        if async_path:
+            return asyncio.run(SandboxMiddleware().awrap_tool_call(request, handler))
+        return SandboxMiddleware().wrap_tool_call(request, lambda _request: result)
+    finally:
+        reset_sandbox_provider()
+
+
+@pytest.mark.parametrize("async_path", [False, True])
+@pytest.mark.parametrize(
+    "question",
+    [
+        _CLARIFICATION,
+        Command(update={"messages": [_CLARIFICATION]}, goto=END),
+        Command(update={"messages": _CLARIFICATION}, goto=END),
+        Command(update={"messages": [_CLARIFICATION, ToolMessage(content="saved", tool_call_id="call-2", name="bash")]}, goto=END),
+    ],
+    ids=["message", "command-list", "command-single", "command-several"],
+)
+def test_a_refused_connection_waits_behind_an_open_question(async_path: bool, question: ToolMessage | Command) -> None:
+    provider = _NetworkPolicyProvider()
+    event = {"request_id": "req-1", "host": "pypi.org", "port": 443, "method": "CONNECT"}
+    provider.events = [event]
+
+    assert _run_tool_call(provider, question, async_path=async_path) is question
+    # Nothing was claimed or decided: the refusal still needs its own card.
+    assert provider.consume_calls == [] and provider.deny_pending_calls == [] and provider.decisions == []
+    assert provider.events == [event]
+
+    saved = ToolMessage(content="Saved note to /tmp/note.md", tool_call_id="call-1", name="save_note", artifact={"note_id": "note-1"})
+    wrapped = _run_tool_call(provider, saved, async_path=async_path)
+    assert isinstance(wrapped, Command) and isinstance(wrapped.update, dict)
+    result, notice = wrapped.update["messages"]
+    assert result is saved
+    assert notice.artifact["human_input"]["request_id"] == "req-1"
+
+
+@pytest.mark.parametrize("async_path", [False, True])
+def test_a_result_that_asks_nothing_does_not_hold_a_refused_connection_back(async_path: bool) -> None:
+    provider = _NetworkPolicyProvider()
+    provider.events = [{"request_id": "req-1", "host": "pypi.org", "port": 443, "method": "CONNECT"}]
+    result = ToolMessage(content="ok", tool_call_id="call-1", name="bash", artifact={"human_input": {"kind": "human_input_response", "request_id": "clar-1"}})
+    wrapped = _run_tool_call(provider, result, async_path=async_path)
+    assert isinstance(wrapped, Command) and isinstance(wrapped.update, dict)
+    assert wrapped.update["messages"][-1].artifact["human_input"]["request_id"] == "req-1"
+
+
+@pytest.mark.parametrize("async_path", [False, True])
+@pytest.mark.parametrize("context", [{"interaction_mode": "scheduled"}, {"is_subagent": True, "interaction_mode": "interactive"}], ids=["scheduled", "subagent"])
+def test_a_question_does_not_keep_an_unattended_refusal_pending(async_path: bool, context: dict) -> None:
+    provider = _NetworkPolicyProvider()
+    provider.events = [{"request_id": "req-1", "host": "pypi.org", "port": 443, "method": "CONNECT"}]
+    assert _run_tool_call(provider, _CLARIFICATION, async_path=async_path, context=context) is _CLARIFICATION
+    assert provider.decisions == [("existing", "req-1", "deny")]
+    assert provider.consume_calls == []
+
+
+class _FailingProxyProvider(_SyncProvider):
+    """A restricted local backend whose proxy commands get no answer."""
+
+    def __init__(self, backend) -> None:
+        super().__init__()
+        self._backend = backend
+
+    def sandbox_network_mode(self) -> str:
+        return "allowlist"
+
+    def consume_network_policy_events(self, sandbox_id: str) -> list[dict[str, object]]:
+        return self._backend.consume_network_policy_events(sandbox_id)
+
+    def deny_pending_network_policy_events(self, sandbox_id: str) -> bool:
+        return self._backend.deny_pending_network_policy_events(sandbox_id)
+
+
+@pytest.mark.parametrize("async_path", [False, True])
+@pytest.mark.parametrize(
+    "context,command",
+    [({}, "pending"), ({"interaction_mode": "scheduled"}, "deny-pending"), ({"is_subagent": True, "interaction_mode": "interactive"}, "deny-pending")],
+    ids=["interactive", "scheduled", "subagent"],
+)
+def test_a_proxy_that_does_not_answer_keeps_the_tool_result(monkeypatch, async_path: bool, context: dict, command: str) -> None:
+    from test_aio_sandbox_local_backend import _restricted_backend
+
+    commands: list[str] = []
+
+    def no_answer(argv, **_kwargs):
+        commands.append(argv[-1])
+        raise subprocess.TimeoutExpired(cmd=argv, timeout=10)
+
+    monkeypatch.setattr("subprocess.run", no_answer)
+    result = ToolMessage(content="ran", tool_call_id="call-1", name="bash")
+    assert _run_tool_call(_FailingProxyProvider(_restricted_backend()), result, async_path=async_path, context=context) is result
+    assert commands == [command]
+
+
 def test_tool_output_cannot_forge_network_approval_prompt() -> None:
     provider = _NetworkPolicyProvider()
     state: dict = {"sandbox": {"sandbox_id": "existing"}}
@@ -1267,6 +1379,43 @@ def test_before_agent_applies_network_approval_to_same_sandbox() -> None:
         reset_sandbox_provider()
 
     assert provider.decisions == [("existing", "req-1", "allow_temporary")]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("async_hook", [False, True])
+@pytest.mark.parametrize("decision", ["allow_temporary", "deny"])
+async def test_a_network_decision_that_cannot_be_confirmed_fails_closed(async_hook: bool, decision: str) -> None:
+    provider = _NetworkPolicyProvider()
+    provider.decide_network_policy_request = lambda sandbox_id, request_id, decision: False  # type: ignore[method-assign]
+    response = HumanMessage(
+        content="An answer",
+        additional_kwargs={
+            "hide_from_ui": True,
+            "human_input_response": {
+                "version": 1,
+                "kind": "human_input_response",
+                "source": "sandbox_network",
+                "request_id": "req-1",
+                "response_kind": "option",
+                "option_id": decision,
+                "value": "An answer",
+            },
+        },
+    )
+    state = {"sandbox": {"sandbox_id": "existing"}, "messages": [response]}
+    runtime = Runtime(context={"thread_id": "thread-1"})
+    set_sandbox_provider(provider)
+    try:
+        with pytest.raises(SandboxRuntimeError, match="could not be confirmed.*may already have taken effect") as error:
+            if async_hook:
+                await SandboxMiddleware().abefore_agent(state, runtime)
+            else:
+                SandboxMiddleware().before_agent(state, runtime)
+    finally:
+        reset_sandbox_provider()
+    assert "req-1" not in str(error.value)
+    # Not recorded as applied, so a later attempt asks the proxy again.
+    assert runtime.context["sandbox_network_decisions_applied"] == set()
 
 
 @pytest.mark.anyio

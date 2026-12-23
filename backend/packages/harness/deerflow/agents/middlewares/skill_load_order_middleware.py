@@ -22,6 +22,7 @@ from langgraph.types import Command
 
 from deerflow.agents.middlewares.message_utils import is_genuine_user_message
 from deerflow.agents.middlewares.skill_context import extract_skills, is_skill_file, skill_name_from_path, skill_read_target
+from deerflow.agents.middlewares.tool_call_args import pair_tool_call_results
 from deerflow.agents.middlewares.tool_result_meta import TOOL_META_KEY, stamp_declared_error_meta
 from deerflow.config.summarization_config import DEFAULT_SKILL_FILE_READ_TOOL_NAMES
 from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH
@@ -311,21 +312,12 @@ def _first_command_settled(earlier: list, loaded_at: int, directory: str, first_
     of its own (a build that failed has run), at any point in the
     conversation: a skill first read now may have been run before, from a
     slash command. It is also over once the model has answered without
-    calling anything after the load.
+    calling anything after the load. Replies can reuse call ids, so each
+    result is read with the call it answered.
     """
-    results = {message.tool_call_id: message for message in earlier if isinstance(message, ToolMessage)}
-    for position, message in enumerate(earlier):
-        if not isinstance(message, AIMessage):
-            continue
-        if not message.tool_calls:
-            if position > loaded_at:
-                return True
-            continue
-        for call in message.tool_calls:
-            result = results.get(call.get("id"))
-            if result is not None and _runs(call, directory, first_command) and not _not_run(result):
-                return True
-    return False
+    if any(isinstance(message, AIMessage) and not message.tool_calls for message in earlier[loaded_at + 1 :]):
+        return True
+    return any(call.result is not None and _runs(call.tool_call, directory, first_command) and not _not_run(call.result) for call in pair_tool_call_results(earlier))
 
 
 def _not_run(result: ToolMessage) -> bool:

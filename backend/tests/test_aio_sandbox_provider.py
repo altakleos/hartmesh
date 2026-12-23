@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import hashlib
 import importlib
+import logging
 import os
 import stat
 import threading
@@ -237,6 +238,164 @@ def test_backend_generated_capacity_stays_out_of_the_forwarded_map(monkeypatch, 
     else:
         assert backend._environment["MAX_SHELL_SESSIONS"] == "27"
         assert backend._environment["AIO_BASH_MAX_SESSIONS"] == "50"
+
+
+def test_sandbox_config_declares_provisioner_url():
+    """A documented provisioner key must not live only in ``model_extra``."""
+    configured = SandboxConfig(
+        use="deerflow.community.aio_sandbox:AioSandboxProvider",
+        provisioner_url="http://provisioner:8002",
+    )
+
+    assert "provisioner_url" in SandboxConfig.model_fields
+    assert configured.provisioner_url == "http://provisioner:8002"
+    assert "provisioner_url" not in (configured.model_extra or {})
+
+
+@pytest.mark.parametrize("value", [False, 0, 123], ids=["bool", "int-zero", "int"])
+def test_sandbox_config_rejects_non_string_provisioner_url(value):
+    """Declaring the field rejects non-string scalars at load time.
+
+    Previously they stayed in ``model_extra`` and either selected local mode
+    (``False``/``0``) or failed later inside the remote backend.
+    """
+    with pytest.raises(ValidationError):
+        SandboxConfig(
+            use="deerflow.community.aio_sandbox:AioSandboxProvider",
+            provisioner_url=value,
+        )
+
+
+def _warned_about_missing_provisioner_url(caplog):
+    logger_name = "deerflow.community.aio_sandbox.aio_sandbox_provider"
+    return [record for record in caplog.records if record.name == logger_name and record.levelno == logging.WARNING and "provisioner_url is empty" in record.getMessage()]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"provisioner_uri": "http://provisioner:8002"}, {"provisioner_url": ""}],
+    ids=["misspelled-key", "explicit-empty-url"],
+)
+def test_create_backend_warns_when_provisioner_url_is_missing_or_misspelled(monkeypatch, caplog, overrides):
+    """A key without a usable URL usually means the URL key was misspelled."""
+    from deerflow.community.aio_sandbox import aio_sandbox_provider as aio_mod
+    from deerflow.community.aio_sandbox import local_backend as local_mod
+
+    app_config = SimpleNamespace(
+        sandbox=SandboxConfig(
+            use="deerflow.community.aio_sandbox:AioSandboxProvider",
+            provisioner_api_key="test-key",
+            **overrides,
+        ),
+        stream_bridge=None,
+        subagent_runtime=SimpleNamespace(max_running=3),
+    )
+    monkeypatch.setattr(aio_mod, "get_app_config", lambda: app_config)
+    monkeypatch.setattr(local_mod.LocalContainerBackend, "_detect_runtime", lambda _self: "docker")
+    provider = aio_mod.AioSandboxProvider.__new__(aio_mod.AioSandboxProvider)
+    provider._config = provider._load_config()
+
+    with caplog.at_level(logging.WARNING, logger="deerflow.community.aio_sandbox.aio_sandbox_provider"):
+        backend = provider._create_backend()
+
+    assert isinstance(backend, local_mod.LocalContainerBackend)
+    warnings = _warned_about_missing_provisioner_url(caplog)
+    assert len(warnings) == 1
+    message = warnings[0].getMessage()
+    assert "provisioner_api_key" in message
+    assert "restart the Gateway" in message
+    assert "rerun the launcher" in message
+    assert "test-key" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {},
+        {"provisioner_api_key": ""},
+        {"provisioner_api_key": "   "},
+        {"provisioner_api_key": "\n"},
+        {"provisioner_uri": "http://provisioner:8002"},
+    ],
+    ids=["no-key", "empty-key", "whitespace-key", "newline-key", "misspelled-key-without-api-key"],
+)
+def test_create_backend_does_not_warn_without_a_usable_api_key(monkeypatch, caplog, overrides):
+    from deerflow.community.aio_sandbox import aio_sandbox_provider as aio_mod
+    from deerflow.community.aio_sandbox import local_backend as local_mod
+
+    app_config = SimpleNamespace(
+        sandbox=SandboxConfig(
+            use="deerflow.community.aio_sandbox:AioSandboxProvider",
+            **overrides,
+        ),
+        stream_bridge=None,
+        subagent_runtime=SimpleNamespace(max_running=3),
+    )
+    monkeypatch.setattr(aio_mod, "get_app_config", lambda: app_config)
+    monkeypatch.setattr(local_mod.LocalContainerBackend, "_detect_runtime", lambda _self: "docker")
+    provider = aio_mod.AioSandboxProvider.__new__(aio_mod.AioSandboxProvider)
+    provider._config = provider._load_config()
+
+    with caplog.at_level(logging.WARNING, logger="deerflow.community.aio_sandbox.aio_sandbox_provider"):
+        backend = provider._create_backend()
+
+    assert isinstance(backend, local_mod.LocalContainerBackend)
+    assert not _warned_about_missing_provisioner_url(caplog)
+
+
+def test_create_backend_does_not_warn_when_provisioner_url_is_set(monkeypatch, caplog):
+    from deerflow.community.aio_sandbox import aio_sandbox_provider as aio_mod
+    from deerflow.community.aio_sandbox import remote_backend as remote_mod
+
+    app_config = SimpleNamespace(
+        sandbox=SandboxConfig(
+            use="deerflow.community.aio_sandbox:AioSandboxProvider",
+            provisioner_url="http://provisioner:8002",
+            provisioner_api_key="test-key",
+        ),
+        stream_bridge=None,
+        subagent_runtime=SimpleNamespace(max_running=3),
+    )
+    monkeypatch.setattr(aio_mod, "get_app_config", lambda: app_config)
+    provider = aio_mod.AioSandboxProvider.__new__(aio_mod.AioSandboxProvider)
+    provider._config = provider._load_config()
+
+    with caplog.at_level(logging.WARNING, logger="deerflow.community.aio_sandbox.aio_sandbox_provider"):
+        backend = provider._create_backend()
+
+    assert isinstance(backend, remote_mod.RemoteSandboxBackend)
+    assert not _warned_about_missing_provisioner_url(caplog)
+
+
+def test_quoted_whitespace_provisioner_url_keeps_launcher_mode_parity(monkeypatch, caplog):
+    """The launcher treats any quoted string as nonempty, so the provider does too.
+
+    ``health.resolve_provisioner_url`` and ``lark_cli`` strip the value and
+    disagree instead. Normalizing here would make the provider diverge from the
+    launcher, which also decides whether to mount the Docker socket; that
+    known limitation is out of scope for this change.
+    """
+    from deerflow.community.aio_sandbox import aio_sandbox_provider as aio_mod
+    from deerflow.community.aio_sandbox import remote_backend as remote_mod
+
+    app_config = SimpleNamespace(
+        sandbox=SandboxConfig(
+            use="deerflow.community.aio_sandbox:AioSandboxProvider",
+            provisioner_url="   ",
+            provisioner_api_key="test-key",
+        ),
+        stream_bridge=None,
+        subagent_runtime=SimpleNamespace(max_running=3),
+    )
+    monkeypatch.setattr(aio_mod, "get_app_config", lambda: app_config)
+    provider = aio_mod.AioSandboxProvider.__new__(aio_mod.AioSandboxProvider)
+    provider._config = provider._load_config()
+
+    with caplog.at_level(logging.WARNING, logger="deerflow.community.aio_sandbox.aio_sandbox_provider"):
+        backend = provider._create_backend()
+
+    assert isinstance(backend, remote_mod.RemoteSandboxBackend)
+    assert not _warned_about_missing_provisioner_url(caplog)
 
 
 def test_provisioner_backend_rejects_an_unusable_environment_at_startup(monkeypatch):
@@ -2544,6 +2703,56 @@ async def test_remote_creation_metadata_rejection_uses_fenced_cleanup(failure_re
     assert sid not in provider._sandboxes
     assert old.sandbox_id in provider._sandboxes
     provider._local_teardown.discard(sid)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_acquire", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("outcome", ["redirect", "server-error", "timeout", "invalid-json", "non-object"])
+async def test_an_unconfirmed_remote_creation_never_reaches_cleanup(failure_recovery_lifecycle, monkeypatch, async_acquire, outcome):
+    """No answer names a Pod that this create started, so nothing is deleted."""
+    import requests
+
+    from deerflow.community.aio_sandbox import remote_backend as remote_mod
+
+    provider = failure_recovery_lifecycle[0]
+    sid = "new-sandbox"
+    provider._backend = remote_mod.RemoteSandboxBackend("http://provisioner:8002")
+    monkeypatch.setattr(provider._backend, "_require_case_safe_provisioner", lambda: None)
+    monkeypatch.setattr(provider, "_sandbox_id_for_thread", lambda *_args: sid)
+    monkeypatch.setattr(provider, "_get_extra_mounts", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(provider, "_lark_integration_active", lambda *_args: False)
+    monkeypatch.setattr(provider, "_lark_broker_active", lambda *_args: False)
+    monkeypatch.setattr(remote_mod, "user_should_see_legacy_skills", lambda _uid: False)
+
+    def response(status, body):
+        result = requests.Response()
+        result.status_code = status
+        result._content = body
+        return result
+
+    def post(*_args, **_kwargs):
+        if outcome == "timeout":
+            raise requests.ReadTimeout("no answer in time")
+        return {
+            "redirect": response(302, b""),
+            "server-error": response(500, b"raw-provisioner-body"),
+            "invalid-json": response(200, b"<html>raw-provisioner-body"),
+            "non-object": response(200, b'["raw-provisioner-body"]'),
+        }[outcome]
+
+    monkeypatch.setattr(requests, "get", lambda *_args, **_kwargs: response(404, b"{}"))
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "delete", lambda *_args, **_kwargs: pytest.fail("an unconfirmed create must not delete by name"))
+
+    with pytest.raises(RuntimeError) as error:
+        if async_acquire:
+            await provider.acquire_async("new-thread", user_id="alice")
+        else:
+            await asyncio.to_thread(provider.acquire, "new-thread", user_id="alice")
+
+    assert "raw-provisioner-body" not in str(error.value)
+    assert sid not in provider._sandboxes
+    assert sid not in provider._local_teardown
 
 
 @pytest.mark.asyncio

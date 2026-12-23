@@ -242,14 +242,25 @@ class RunInputs:
         await self._change(change)
 
     async def publication_failed(self, input_id: str, run_id: str, *, attempt: int) -> dict:
+        return await self._restore_input(input_id, run_id, attempt=attempt, unstarted=False)
+
+    async def defer_unstarted_input(self, input_id: str, run_id: str, *, attempt: int) -> dict:
+        """Hand an input back to its sender when the run reserved for it never started."""
+        return await self._restore_input(input_id, run_id, attempt=attempt, unstarted=True)
+
+    async def _restore_input(self, input_id: str, run_id: str, *, attempt: int, unstarted: bool) -> dict:
         def change(state, row):
             item = next(x for x in state["items"] if x["id"] == input_id)
-            stage = item.get("attachment_stage")
-            if not stage or stage.get("published") is True or item["status"] not in ("dispatching", "applied"):
+            stage = item.get("attachment_stage") or {}
+            # Plain text has no publication to fail. Only an unstarted run gives it back.
+            if (not stage and not unstarted) or stage.get("published") is True or item["status"] not in ("dispatching", "applied"):
                 return
             if item.get("attachment_attempt", 0) != attempt or item.get("run_id") not in (None, run_id):
                 return
+            if unstarted and stage.get("publishing_attempt") == attempt:
+                return
             item.pop("run_id", None)
+            item.pop("start_checked", None)
             item.update(status="not_applied", attachment_attempt=attempt + 1)
 
         state = await self._change(change)
@@ -282,9 +293,23 @@ class RunInputs:
             if not retry and (row.get("status") != "success" or row.get("stop_reason") or item["mode"] != "queue" or item["status"] == "not_applied"):
                 raise InputConflict("Queued input requires an explicit retry")
             item["status"] = "dispatching"
+            # An automatic dispatch checks its reserved run once more before
+            # the worker starts. An explicit retry has nothing left to check.
+            item["start_checked"] = retry
 
         state = await self._change(change)
         return next(x for x in state["items"] if x["id"] == input_id)
+
+    async def confirm_start(self, input_id: str, *, attempt: int) -> None:
+        """Record that the run reserved for this input may start."""
+
+        def change(state, row):
+            item = next(x for x in state["items"] if x["id"] == input_id)
+            if item["status"] != "dispatching" or item.get("attachment_attempt", 0) != attempt:
+                raise InputConflict("Queued input dispatch changed")
+            item["start_checked"] = True
+
+        await self._change(change)
 
     async def cancel(self, input_id: str) -> dict:
         def change(state, row):

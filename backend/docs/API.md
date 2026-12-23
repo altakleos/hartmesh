@@ -311,6 +311,12 @@ paths. A synth conversation receives files in its own working folder.
 A direct interactive synth run accepts Queue from its requester and advertises
 `active_run_modes: ["queue"]`. Ordinary interactive runs also accept text Steer.
 
+A queued message never answers a question asked after it was queued. When a
+turn ends on a question to the person, including one asked by an earlier queued
+message, the remaining queued inputs become `not_applied` with their text,
+sender and files kept. Answer the question, then retry or remove them. The
+Gateway also holds them back when it cannot read the conversation to check.
+
 Removing a waiting input releases its staged bytes. If delivery fails before
 the follow-up receives its files, the sender can retry or remove the input.
 A retry after recorded delivery returns the existing child run. The Gateway
@@ -1566,9 +1572,13 @@ Content-Type: multipart/form-data
 
 **Supported Document Formats** (converted to Markdown only when automatic conversion is enabled):
 - PDF (`.pdf`)
-- PowerPoint (`.ppt`, `.pptx`)
+- PowerPoint (`.pptx`)
 - Excel (`.xls`, `.xlsx`)
-- Word (`.doc`, `.docx`)
+- Word (`.docx`)
+
+Legacy binary `.doc` / `.ppt` uploads are stored as original files but are not
+converted to Markdown. Convert them to `.docx` / `.pptx` first, or use a
+document-conversion extension.
 
 #### List Uploaded Files
 

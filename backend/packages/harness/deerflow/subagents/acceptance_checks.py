@@ -152,6 +152,36 @@ def _unittest_test_summary_holds(text: str) -> bool:
 # must not be mistaken for Go's package-level `ok` record above.
 _NODE_TEST_POINT_RE = re.compile(r"^[ \t]*(?:\#[ \t]+Subtest:[^\r\n]*|(?:not )?ok[ \t]+[0-9]+(?:[ \t]+[-#][^\r\n]*|[ \t]*)|[✔✖﹣▶⚠][ \t]+[^\r\n]*)\r?$", re.MULTILINE)
 _ANSI_SGR_RE = re.compile(r"\x1b\[[0-9;:]*m")
+# In pytest output a parameter ID can precede a verbose outcome or a short
+# report's optional " - message". Keep the outcome, message and actual totals.
+_PYTEST_LINE_RE = re.compile(r"(?<![^\r\n])[^\r\n]*\.py::[^\r\n]*")
+_PYTEST_PARAMETER_END_RE = re.compile(r"\](?=[ \t]+(?:PASSED|SKIPPED|FAILED|ERROR|XFAIL|XPASS)\b|[ \t]+-[ \t]|[ \t]*\r?$)", re.MULTILINE)
+
+
+def _without_pytest_parameter_ids(output: str) -> str:
+    """Empty the parameter IDs of pytest test names, in one pass over each line."""
+
+    def shorten(line: re.Match[str]) -> str:
+        cursor, line_end = line.span()
+        kept: list[str] = []
+        while (name := output.find(".py::", cursor, line_end)) != -1:
+            if output.startswith("[", name + 5):
+                kept.append(output[cursor : name + 5])
+                cursor = name + 5
+                continue
+            opener = output.find("[", name + 5, line_end)
+            # A later name on this line has no closer either: stop at the first failure.
+            # Two more characters show whether the line really ends here.
+            closer = _PYTEST_PARAMETER_END_RE.search(output, opener + 1, min(line_end + 2, len(output))) if opener != -1 else None
+            if closer is None or closer.start() >= line_end:
+                break
+            kept.append(output[cursor : opener + 1] + "]")
+            cursor = closer.end()
+        return "".join(kept) + output[cursor:line_end]
+
+    return _PYTEST_LINE_RE.sub(shorten, output)
+
+
 _NODE_TEST_SUMMARY_RE = re.compile(
     r"^(?P<prefix>\#|ℹ)[ \t]+tests (?P<total>[0-9]{1,9})\r?\n"
     r"(?P=prefix)[ \t]+suites [0-9]{1,9}\r?\n"
@@ -2250,6 +2280,7 @@ def summarize_test_output(output: str) -> Literal["passed", "failed", "unverifie
     # Test names are arbitrary data, not runner summaries. Exclude TAP/spec
     # point labels from negative/zero evidence too (`test('1 failed', ...)`).
     text = _NODE_TEST_POINT_RE.sub("", _ANSI_SGR_RE.sub("", output))
+    text = _without_pytest_parameter_ids(text)
     build_summary = _build_test_summary_holds(text)
     node_summary = _node_test_summary_outcome(text)
     if node_summary is not None:

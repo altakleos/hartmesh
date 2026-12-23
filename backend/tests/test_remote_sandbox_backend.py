@@ -1296,7 +1296,33 @@ def test_provisioner_create_omits_environment_when_unconfigured(monkeypatch, qua
 
 
 @pytest.mark.parametrize(
-    "url", [None, 42, " ", "https://", "https://token@k3s", "https://k3s:0", "http://k3s:99999", "http://foo..bar", "http://[ab", "http://1.2.3.999", "http://a b", "http://a\nb", "http://a/\ud800", "http://" + "a" * 64]
+    "url",
+    [
+        None,
+        42,
+        " ",
+        " http://k3s:31001 ",
+        "k3s:31001",
+        "ftp://k3s:31001",
+        "https://",
+        "https://token@k3s",
+        "https://k3s:0",
+        "http://k3s:99999",
+        "http://k3s:not-a-port",
+        "http://foo..bar",
+        "http://foo%2e%2ebar",
+        "http://.foo",
+        "http://k3s..:31001",
+        "http://%zz:31001",
+        "http://xn--a:31001",
+        "http://\U0001f600:31001",
+        "http://[ab",
+        "http://1.2.3.999",
+        "http://a b",
+        "http://a\nb",
+        "http://a/\ud800",
+        "http://" + "a" * 64,
+    ],
 )
 def test_invalid_endpoint_retains_only_fresh_generation_for_rollback(monkeypatch, url):
     backend = RemoteSandboxBackend("http://provisioner")
@@ -1310,6 +1336,13 @@ def test_invalid_endpoint_retains_only_fresh_generation_for_rollback(monkeypatch
     assert error.value.info.provenance == "created"
     assert error.value.info.sandbox_url == ""
     assert "token" not in str(error.value)
+
+
+@pytest.mark.parametrize("url", ["http://sandbox", "https://sandbox.example:443", "http://[::1]:31001", "http://k3s.:31001", "HTTP://K3S:31001", "http://host_name:31001"])
+def test_an_endpoint_that_both_readiness_clients_accept_is_kept(monkeypatch, qualified_create_transport, url):
+    qualified_create_transport(lambda *_args, **_kwargs: _StubResponse(status_code=201, payload={"created": True, "sandbox_url": url}))
+    monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", lambda _uid: False)
+    assert RemoteSandboxBackend("http://provisioner").create("thread-1", "abc123").sandbox_url == url
 
 
 @pytest.mark.parametrize("status", [301, 404, 409, 500])

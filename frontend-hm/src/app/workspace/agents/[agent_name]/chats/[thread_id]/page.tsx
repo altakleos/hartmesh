@@ -378,6 +378,7 @@ export default function AgentChatPage() {
                         isRunning={thread.isLoading}
                       />
                       <InputBox
+                        replyIssues={replyIssues}
                         sendFailure={composerSendFailure}
                         clearSendFailure={clearComposerSendFailure}
                         newChatHref={pathOfThread("new", { agent_name })}

@@ -41,6 +41,12 @@ import {
 } from "@/core/connections/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import { getMessageRunId } from "@/core/messages/run-duration";
+import {
+  getToolCalls,
+  hasUnclearResult,
+  isDecodedToolCall,
+  repeatedToolCallIds,
+} from "@/core/messages/tool-calls";
 import { isErrorToolMessage } from "@/core/messages/tool-error";
 import { toolStepHeading } from "@/core/messages/tool-step";
 import { formatTokenCount } from "@/core/messages/usage";
@@ -315,9 +321,6 @@ function MessageGroupComponent({
       <ToolCall
         key={step.id}
         {...step}
-        hasToolMessage={
-          step.id !== undefined && toolData.toolCallResults.has(step.id)
-        }
         suggestedName={
           step.id ? suggestions.get(step.id)?.serviceName : undefined
         }
@@ -388,10 +391,10 @@ function MessageGroupComponent({
     ? steps.filter((step) => step.type === "toolCall")
     : [];
   const readCount = toolSteps.filter(
-    (step) => step.name === "read_file",
+    (step) => step.name === "read_file" && !step.unconfirmed,
   ).length;
   const createdCount = toolSteps.filter(
-    (step) => step.name === "write_file",
+    (step) => step.name === "write_file" && !step.unconfirmed,
   ).length;
   const copy = t.reply;
   const stepSummary =
@@ -747,7 +750,7 @@ function ToolCall({
   name,
   args: rawArgs,
   result,
-  hasToolMessage,
+  answered,
   isLast = false,
   isLoading = false,
   deferBrowserPreview = false,
@@ -763,7 +766,7 @@ function ToolCall({
   name: string;
   args: Record<string, unknown>;
   result?: string | Record<string, unknown>;
-  hasToolMessage: boolean;
+  answered?: boolean;
   isLast?: boolean;
   isLoading?: boolean;
   deferBrowserPreview?: boolean;
@@ -1205,7 +1208,7 @@ function ToolCall({
         key={id}
         label={resolveLabel(description ?? t.toolCalls.useTool(name))}
         description={
-          conversation.agent && threadId && runId && id && hasToolMessage ? (
+          conversation.agent && threadId && runId && id && answered ? (
             <ConnectionUse
               threadId={threadId}
               runId={runId}
@@ -1235,7 +1238,11 @@ interface CoTToolCallStep extends GenericCoTStep<"toolCall"> {
   name: string;
   args: Record<string, unknown>;
   result?: string;
+  /** Its own tool message arrived, with or without text. */
+  answered?: true;
   failed?: true;
+  /** Decoded from saved text, with no result to show that it happened. */
+  unconfirmed?: true;
   browserView?: BrowserViewMeta;
   /** Where the synth's own save to the library put the file. */
   libraryPath?: string;
@@ -1324,6 +1331,7 @@ function convertToSteps(
 ): CoTStep[] {
   const steps: CoTStep[] = [];
   const { browserViews, libraryPaths, toolCallResults, failures } = toolData;
+  const repeated = repeatedToolCallIds(messages);
   for (const [messageIndex, message] of messages.entries()) {
     if (message.type === "ai") {
       // Reasoning precedes the answer text it produced, so it is pushed first:
@@ -1348,7 +1356,7 @@ function convertToSteps(
           content,
         });
       }
-      for (const tool_call of message.tool_calls ?? []) {
+      for (const tool_call of getToolCalls(message)) {
         if (tool_call.name === "task") {
           continue;
         }
@@ -1361,7 +1369,8 @@ function convertToSteps(
           args: tool_call.args,
         };
         const toolCallId = tool_call.id;
-        if (toolCallId) {
+        if (toolCallId && !hasUnclearResult(message, tool_call, repeated)) {
+          if (toolCallResults.has(toolCallId)) step.answered = true;
           if (failures.has(toolCallId)) step.failed = true;
           const toolCallResult = toolCallResults.get(toolCallId);
           if (toolCallResult) {
@@ -1375,6 +1384,11 @@ function convertToSteps(
           step.browserView = browserViews.get(toolCallId);
           step.libraryPath = libraryPaths.get(toolCallId);
         }
+        if (
+          isDecodedToolCall(message, tool_call) &&
+          (!step.answered || step.failed)
+        )
+          step.unconfirmed = true;
         steps.push(step);
       }
     }

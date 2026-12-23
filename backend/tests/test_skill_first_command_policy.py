@@ -385,3 +385,21 @@ def test_a_result_with_malformed_metadata_is_read_as_a_run():
     after = [*_loaded(), *_ran(_bash_call(_BUILD, "build-1"), "Built draft 1", additional_kwargs={TOOL_META_KEY: "not-a-mapping"})]
 
     assert _runs(_middleware([_report_skill()]), _request(_bash_call(_PROBE, "inspect-2"), earlier=after))
+
+
+_NOT_RUN = {"status": "error", "additional_kwargs": {TOOL_META_KEY: {"error_type": "not_run"}}}
+
+
+def test_a_later_result_with_the_same_id_does_not_make_a_refused_first_command_a_run():
+    """Some providers number the calls of every reply from the start, so replies share ids."""
+    refused = _ran(_bash_call(_BUILD, "call_0"), "Not run: …", **_NOT_RUN)
+    later = _ran({"name": "write_todos", "args": {"todos": []}, "id": "call_0", "type": "tool_call"})
+
+    assert not _runs(_middleware([_report_skill()]), _request(_bash_call(_PROBE, "call_0"), earlier=[*_loaded(), *refused, *later]))
+
+
+def test_a_later_refusal_with_the_same_id_does_not_undo_a_run_of_the_first_command():
+    built = _ran(_bash_call(_BUILD, "call_0"), "Built draft 1")
+    refused = _ran(_bash_call(_PROBE, "call_0"), "Not run: …", **_NOT_RUN)
+
+    assert _runs(_middleware([_report_skill()]), _request(_bash_call(_PROBE, "call_0"), earlier=[*_loaded(), *built, *refused]))
