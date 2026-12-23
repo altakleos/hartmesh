@@ -109,5 +109,5 @@ def test_released_seat_timestamp_is_read_as_utc():
     from deerflow.persistence.user.model import UserRow
 
     released = datetime(2026, 10, 1)
-    row = UserRow(id=str(uuid4()), email="person@example.com", system_role="user", created_at=released, released_at=released, needs_setup=False, token_version=0)
+    row = UserRow(id=str(uuid4()), email="person@example.com", system_role="user", created_at=released, released_at=released, needs_setup=False, token_version=0, sign_ins_recorded=False)
     assert SQLiteUserRepository._row_to_user(row).released_at == released.replace(tzinfo=UTC)
