@@ -198,7 +198,7 @@ TABLES: tuple[Table, ...] = (
     ),
     Table("installation_facts", STAYS, _NOBODY, plain="name at"),
     Table("user_preferences", GOES, _OWN, found={"user_id": PERSON}, people="user_id key value"),
-    Table("personal_access_tokens", GOES, _OWN, found={"user_id": PERSON}, people="id user_id name last_used_at", plain="token_digest scopes expires_at created_at revoked_at"),
+    Table("personal_access_tokens", GOES, _OWN, found={"user_id": PERSON}, people="id user_id name last_used_at", plain="token_digest scopes expires_at created_at revoked_at", after=(*_BEFORE_HELD, "identity_holds")),
     Table(
         "identity_holds",
         GOES,
