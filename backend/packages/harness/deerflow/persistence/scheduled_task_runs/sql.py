@@ -886,6 +886,7 @@ class ScheduledTaskRunRepository:
                     row.finished_at = now
                     row.lease_owner = None
                     row.lease_expires_at = None
+                    await self._end_synths_time(session, task, row, "waited_too_long")
 
                     previous_notice = task.web_notice if task is not None else None
                     if task is not None:
@@ -936,6 +937,17 @@ class ScheduledTaskRunRepository:
         found = select(attempt.id).join(piece, and_(piece.work_id == attempt.work_id, piece.activation_id == attempt.activation_id))
         return await session.scalar(found.where(piece.occurrence_id == row.id, attempt.status.in_(UNRESOLVED)).limit(1)) is not None
 
+    @staticmethod
+    async def _end_synths_time(session: AsyncSession, task: ScheduledTaskRow | None, row: ScheduledTaskRunRow, outcome: str) -> None:
+        """Write beside a synth's time why it ended without work: with an attempt, it was the work that failed."""
+        if task is None or task.context_mode != SYNTH_CONTEXT_MODE:
+            return
+        piece = await session.get(ScheduledTaskPieceRow, row.id, with_for_update=True)
+        if piece is not None:
+            attempt = select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.work_id == piece.work_id).limit(1)
+            started = piece.work_id is not None and await session.scalar(attempt) is not None
+            piece.outcome = "error" if started else outcome
+
     async def fail_launching_run(
         self,
         run_record_id: str,
@@ -973,6 +985,7 @@ class ScheduledTaskRunRepository:
             row.finished_at = now
             row.lease_owner = None
             row.lease_expires_at = None
+            await self._end_synths_time(session, task, row, "could_not_start")
 
             previous_notice = task.web_notice if task is not None else None
             if task is not None:

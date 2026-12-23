@@ -9,12 +9,14 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Collection
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
 
 from app.gateway.work_execution import activate_work
+from app.scheduler.run_time_bound import _STOP_REQUEST_TIMEOUT_SECONDS as STOP_REQUEST_TIMEOUT_SECONDS
+from app.scheduler.run_time_bound import _STOP_RETRY_DELAYS as STOP_RETRY_DELAYS
 from app.scheduler.workers import Wait
 from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused, internal_request, require
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, ExecutionUnavailable, InstanceIdentity, Refusal
@@ -39,11 +41,16 @@ class CannotStart(Exception):
 
 class SynthWorker:
     kinds = frozenset({SYNTH_CONTEXT_MODE})
+    # The scheduler would fail the time before its work has ended: ``recover`` keeps the limit instead.
     max_run_seconds = None
 
-    def __init__(self, app: Any) -> None:
+    def __init__(self, app: Any, *, limit_seconds: int | None = None) -> None:
+        """``limit_seconds`` is ``scheduler.synth_max_run_seconds``."""
         self._app = app
+        self._limit_seconds = limit_seconds
         self._recovered = False
+        # How often each run past its limit was asked to end, and when to ask next.
+        self._stops: dict[str, tuple[int, datetime]] = {}
 
     def _agents(self):
         agents = getattr(self._app.state, "agent_instances", None)
@@ -128,5 +135,19 @@ class SynthWorker:
 
     async def recover(self, *, now: datetime, starting: bool = False) -> None:
         if getattr(self._app.state, "agent_instances", None) is not None:
-            await self._pieces().recover(now=now, everything=not self._recovered)
+            too_long = await self._pieces().recover(now=now, everything=not self._recovered, limit_seconds=self._limit_seconds)
             self._recovered = True
+            self._stops = {run_id: asked for run_id, asked in self._stops.items() if run_id in too_long}
+            await asyncio.gather(*(self._stop_again(run_id, now=now) for run_id in too_long))
+
+    async def _stop_again(self, run_id: str, *, now: datetime) -> None:
+        """Ask a run past its limit to end, as often as the scheduler asks its own. It keeps its place until it has."""
+        asked, next_at = self._stops.get(run_id, (0, now))
+        if asked > len(STOP_RETRY_DELAYS) or now < next_at:
+            return
+        delay = STOP_RETRY_DELAYS[min(asked, len(STOP_RETRY_DELAYS) - 1)]
+        self._stops[run_id] = asked + 1, now + timedelta(seconds=delay)
+        try:
+            await asyncio.wait_for(self.stop(run_id), timeout=STOP_REQUEST_TIMEOUT_SECONDS)
+        except Exception:
+            logger.warning("Run %s of a synth's task is past its time limit and did not answer stop request %d", run_id, asked + 1, exc_info=True)

@@ -25,3 +25,12 @@ def listed():
 async def goes_without_review(session, work_id: str) -> bool:
     """Whether an assignment was made by a task that comes again: that holds for its whole life."""
     return SYNTH_TASKS_READY and await session.scalar(select(ScheduledTaskPieceRow.repeats).where(ScheduledTaskPieceRow.work_id == work_id)) is True
+
+
+async def took_too_long(session, attempt: AgentWorkAttemptRow) -> bool:
+    """Whether this attempt reached the time limit of its task. A resumed one has another identity and no limit."""
+    if not SYNTH_TASKS_READY:
+        return False
+    piece = ScheduledTaskPieceRow
+    limit = select(piece.limit_at).where(piece.work_id == attempt.work_id, piece.activation_id == attempt.activation_id)
+    return await session.scalar(limit) is not None

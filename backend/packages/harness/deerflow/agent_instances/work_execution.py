@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from sqlalchemy import func, select
 
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, WorkRefused
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import UNRESOLVED, AgentWork, _date
@@ -25,6 +26,9 @@ from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
+
+# Why an attempt ended that the host stopped at the time limit of its task.
+TIME_LIMIT = "time-limit"
 
 
 @asynccontextmanager
@@ -363,6 +367,8 @@ class WorkExecution:
                         contained_reason = "lifecycle"
                     else:
                         contained_reason = "run-orphaned" if reason == "run-orphaned" else "start-failed"
+                    if await timed_tasks.took_too_long(session, attempt):
+                        contained_reason = TIME_LIMIT
                     attempt.status, attempt.settled_at, attempt.contained_reason = "failed", now, contained_reason
                     self._advance(row)
                     session.add(
@@ -696,6 +702,9 @@ class WorkExecution:
                     succeeded = status == "success" and getattr(record, "stop_reason", None) != MODEL_STREAM_INTERRUPTED_STOP_REASON
                     cancelled = stale or status == "interrupted" or (attempt.status == "stopping" and not succeeded)
                     attempt.status = "cancelled" if cancelled else "succeeded" if succeeded else "failed"
+                    if await timed_tasks.took_too_long(session, attempt):
+                        # The limit was written first, so it decides whatever the run made of its stop.
+                        attempt.status, attempt.contained_reason = "failed", TIME_LIMIT
                     attempt.settled_at = datetime.now(UTC)
                     promote = attempt.status == "succeeded" and attempt.candidate and row.status == "open"
                     if promote:

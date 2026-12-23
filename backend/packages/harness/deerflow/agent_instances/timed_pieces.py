@@ -23,12 +23,14 @@ from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.agent_instances.work_files import derived
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_task_runs.projection import account_launch
 from deerflow.persistence.scheduled_task_runs.sql import ScheduledTaskRunRepository, _launch_lease_is_alive
 from deerflow.persistence.scheduled_tasks.model import TERMINAL_RUN_STATUSES, ScheduledTaskRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.runtime.runs.terminal import TERMINAL_STATUSES
 from deerflow.scheduler.runtime import ScheduledLaunchClaim
 from deerflow.scheduler.schedules import UNSCHEDULABLE_ERROR_PREFIX
 from deerflow.spaces.contract import PrincipalRef
@@ -39,6 +41,10 @@ logger = logging.getLogger(__name__)
 # A start can be lost before a run exists. After so many the time has failed.
 MAX_STARTS = 3
 _READS = 3
+
+# The status of a time after each outcome of its work; every other one failed.
+_ENDS = {"result": "success", "question": "success", "stopped": "interrupted"}
+_SETTLED_BY = ("attempt_settled", "attempt_contained", "reconcile_attempt")
 
 
 class ClaimLost(Exception):
@@ -226,7 +232,7 @@ class TimedPieces:
 
         return await await_drained(perform())
 
-    async def recover(self, *, now: datetime, everything: bool = True) -> None:
+    async def recover(self, *, now: datetime, everything: bool = True, limit_seconds: int | None = None) -> set[str]:
         """Bring each open time to where its attempt is, and take back what was given up.
 
         What was given up is looked for among the times of the last hour, or
@@ -234,8 +240,10 @@ class TimedPieces:
 
         A time ends when its attempt is settled, which only the synth's own
         records say. Each row has its own transaction, so a damaged one holds
-        up no other.
+        up no other. Returns the runs that worked for longer than
+        ``limit_seconds`` and still have to end.
         """
+        too_long = set()
         piece, time = ScheduledTaskPieceRow, ScheduledTaskRunRow
         started = exists(select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.work_id == piece.work_id))
         async with self._sf() as session:
@@ -246,37 +254,91 @@ class TimedPieces:
             rows = (await session.execute(query.where(or_(time.status.in_(("launching", "running")), given_up)))).all()
         for occurrence_id, status in rows:
             try:
-                await (self.discard(occurrence_id) if status in TERMINAL_RUN_STATUSES else self._follow(occurrence_id, now=now))
+                if status in TERMINAL_RUN_STATUSES:
+                    await self.discard(occurrence_id)
+                elif run_id := await self._follow(occurrence_id, now=now, limit_seconds=limit_seconds):
+                    too_long.add(run_id)
             except ClaimLost:
                 continue
             except Exception:
                 logger.exception("Could not settle the scheduled time %s of a synth's task", occurrence_id)
+        return too_long
 
-    async def _follow(self, occurrence_id: str, *, now: datetime) -> None:
-        async def perform() -> None:
+    async def _follow(self, occurrence_id: str, *, now: datetime, limit_seconds: int | None = None) -> str | None:
+        """Read one time from its attempt. Returns the run that must end because it took too long."""
+
+        async def perform() -> str | None:
             async with self._sf() as session, session.begin():
                 await self.work.agents._reserve_writer(session)
+                # An attempt is settled under the synth's row too: of the limit
+                # and the end, the second one sees the first.
+                details = select(ScheduledTaskDetailsRow.instance_id).join(ScheduledTaskPieceRow, ScheduledTaskPieceRow.task_id == ScheduledTaskDetailsRow.task_id)
+                instance_id = details.where(ScheduledTaskPieceRow.occurrence_id == occurrence_id).scalar_subquery()
+                synth = await session.scalar(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update())
                 task, time, piece = await self._locked(session, occurrence_id)
                 if time.status not in {"launching", "running"} or (time.status == "launching" and await _launch_lease_is_alive(session, time.lease_expires_at)):
-                    return
+                    return None
                 attempt = await session.scalar(select(AgentWorkAttemptRow).where(_attempt_of(piece)))
                 time.lease_owner = time.lease_expires_at = None
                 if (time.status == "launching") if attempt is None else (attempt.contained_reason == "run-never-started"):
                     # Whoever started it is gone. The next claim goes on from what is there.
                     time.status = "queued"
-                    return
-                if attempt is not None and attempt.status in UNRESOLVED:
+                    return None
+                if attempt is None:
+                    piece.outcome, time.status, time.error, time.finished_at = "error", "failed", "attempt-missing", now
+                    return None
+                started_at = attempt.created_at.replace(tzinfo=attempt.created_at.tzinfo or UTC)
+                too_long = None
+                if attempt.status in UNRESOLVED:
                     # It may work, also when it is uncertain or its run is not
                     # known yet, so the time keeps its place.
                     time.status = "running"
+                    late = limit_seconds is not None and attempt.run_id is not None and now - started_at > timedelta(seconds=limit_seconds)
+                    if late and piece.limit_at is None and attempt.status != "stopping" and not await self._run_is_over(session, attempt):
+                        piece.limit_at, piece.limit_seconds = now, limit_seconds
+                    if piece.limit_at is not None:
+                        too_long = attempt.run_id
                 else:
-                    time.status = {"succeeded": "success", "cancelled": "interrupted"}.get(attempt.status, "failed") if attempt is not None else "failed"
-                    time.error = None if time.status == "success" else (attempt.contained_reason or attempt.status) if attempt is not None else "attempt-missing"
-                    time.finished_at = attempt.settled_at or now if attempt is not None else now
-                if attempt is not None:
-                    time.run_id, time.thread_id = attempt.run_id, attempt.thread_id
-                    time.started_at = time.started_at or attempt.created_at.replace(tzinfo=attempt.created_at.tzinfo or UTC)
-                    if attempt.run_id is not None:
-                        account_launch(task, time, attempt.run_id)
+                    piece.outcome = await self._outcome(session, synth, piece, attempt)
+                    time.status = _ENDS.get(piece.outcome, "failed")
+                    time.error = None if time.status == "success" else attempt.contained_reason or piece.outcome
+                    time.finished_at = attempt.settled_at or now
+                time.run_id, time.thread_id = attempt.run_id, attempt.thread_id
+                time.started_at = time.started_at or started_at
+                if attempt.run_id is not None:
+                    account_launch(task, time, attempt.run_id)
+                return too_long
 
-        await await_drained(perform())
+        return await await_drained(perform())
+
+    @staticmethod
+    async def _run_is_over(session: AsyncSession, attempt: AgentWorkAttemptRow) -> bool:
+        """Whether only the end of the attempt is still to be written: then it is not at work any more."""
+        return await session.scalar(select(RunRow.status).where(RunRow.run_id == attempt.run_id)) in TERMINAL_STATUSES
+
+    @staticmethod
+    async def _outcome(session: AsyncSession, synth: AgentInstanceRow | None, piece: ScheduledTaskPieceRow, attempt: AgentWorkAttemptRow) -> str:
+        """How the work of a time ended, by the assignment as it stood when its attempt was settled.
+
+        Not as it stands now: a person can have answered, reopened or resumed
+        it before anybody looked.
+        """
+        event = AgentWorkEventRow
+        of_attempt = event.work_id == attempt.work_id, event.request["attempt_id"].as_string() == attempt.id
+        end = await session.scalar(select(event).where(*of_attempt, event.action.in_(_SETTLED_BY)).order_by(event.revision.desc()).limit(1))
+        stood = end.result["status"] if end is not None else None
+        if stood in {"submitted", "completed"}:
+            return "result"
+        if stood == "blocked":
+            return "question"
+        if piece.limit_at is not None:
+            return "time_limit"
+        if end is not None:
+            start = select(event.revision).where(event.work_id == attempt.work_id, event.operation_id == attempt.activation_id).scalar_subquery()
+            by_a_person = select(event.id).where(event.work_id == attempt.work_id, event.action.in_(("stop", "edit", "cancel")), event.revision > start, event.revision < end.revision)
+            if await session.scalar(by_a_person.limit(1)) is not None:
+                return "stopped"
+        changed = synth is None or (synth.generation, synth.definition_revision) != (attempt.instance_generation, attempt.definition_revision)
+        if attempt.contained_reason == "lifecycle" or (changed and (attempt.status == "cancelled" or attempt.contained_reason is not None)):
+            return "paused"
+        return "no_report" if attempt.status == "succeeded" else "error"

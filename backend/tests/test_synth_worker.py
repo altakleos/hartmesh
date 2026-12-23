@@ -148,8 +148,17 @@ class Company:
         return lost
 
     async def settle(self, status="succeeded", **values):
-        """The work ends, as the synth's own records say it."""
-        await self.write(AgentWorkAttemptRow, AgentWorkAttemptRow.settled_at.is_(None), status=status, settled_at=datetime.now(UTC), **values)
+        """The work ends, as the synth's own records say it: with a result when it succeeded."""
+        async with self.sf() as session, session.begin():
+            for attempt in list(await session.scalars(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.settled_at.is_(None)))):
+                row = await session.get(AgentWorkRow, attempt.work_id)
+                row.revision += 1
+                attempt.status, attempt.settled_at = status, datetime.now(UTC)
+                for name, value in values.items():
+                    setattr(attempt, name, value)
+                stood = "completed" if status == "succeeded" else row.status
+                told = {"actor_id": "synth", "actor_kind": "nonhuman", "action": "attempt_settled", "request": {"attempt_id": attempt.id}, "result": {"status": stood}}
+                session.add(AgentWorkEventRow(id=operation(), instance_id=row.instance_id, work_id=row.id, operation_id=operation(), revision=row.revision, assignment_revision=row.assignment_revision, **told))
 
     async def rows(self, table, *where):
         async with self.sf() as session:
@@ -919,7 +928,7 @@ async def test_a_file_that_is_missing(company, place, status, reason):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("settled", "ended"), [("succeeded", "success"), ("cancelled", "interrupted"), ("failed", "failed"), ("uncertain", "running")])
+@pytest.mark.parametrize(("settled", "ended"), [("succeeded", "success"), ("cancelled", "failed"), ("failed", "failed"), ("uncertain", "running")])
 async def test_a_time_holds_its_place_until_its_attempt_is_settled(company, settled, ended):
     await company.give()
     await company.poll(2)
@@ -955,10 +964,10 @@ async def test_a_damaged_time_does_not_stop_the_others(company):
     await company.settle()
     whole = company.worker._pieces().__class__._follow
 
-    async def follow(self, occurrence_id, *, now):
+    async def follow(self, occurrence_id, **options):
         if occurrence_id == "broken":
             raise RuntimeError("damaged")
-        return await whole(self, occurrence_id, now=now)
+        return await whole(self, occurrence_id, **options)
 
     company.monkeypatch.setattr(company.worker._pieces().__class__, "_follow", follow)
     await company.give("other", next_run_at=datetime.now(UTC) + timedelta(days=1))
