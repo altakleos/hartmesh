@@ -1,4 +1,4 @@
-"""What has to come back is recorded with the refusal itself, on both databases and at the same moment."""
+"""The refusal and the list of what it stopped are written together or not at all, on both databases and under contention."""
 
 import asyncio
 import json
