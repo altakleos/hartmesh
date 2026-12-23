@@ -89,6 +89,12 @@ async def require_newest(session, work_id: str, *, starts: str | None = None, ch
     if await last_made(session, task_id) != work_id:
         told = "A newer result has come since. Ask for changes to that one." if changes else "The task has gone on since, so nobody works on this earlier piece any more."
         raise Refusal(told, reason="newer-piece")
+    # A repeating task skips the time if this piece waits for a person by
+    # then. A task for one time never does, so its next piece comes for certain.
+    time = ScheduledTaskRunRow
+    coming = select(time.id).join(piece, piece.occurrence_id == time.id).join(ScheduledTaskRow, ScheduledTaskRow.id == time.task_id)
+    if await session.scalar(coming.where(time.task_id == task_id, ScheduledTaskRow.schedule_type == "once", piece.work_id.is_(None), time.status.in_(("queued", "launching"))).limit(1)):
+        raise Refusal("The task is about to run again. Wait for the new result and go on with that.", reason="piece-working")
     return True
 
 

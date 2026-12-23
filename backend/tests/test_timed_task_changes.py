@@ -24,6 +24,7 @@ from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import Refusal, ResidentBusy
 from deerflow.agent_instances.work import AgentWork
 from deerflow.persistence.agent_instances.work import AgentWorkRow
+from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 
 pytestmark = pytest.mark.asyncio
 NEWER = "A newer result has come since. Ask for changes to that one."
@@ -141,6 +142,52 @@ async def test_a_withdrawn_task_takes_no_changes(company, works, act, wish):
     await one_result(company, works)
     assert (await act("withdraw")).status_code == 200
     assert said(await wish(works[0])) == (409, "task-withdrawn")
+
+
+@pytest.mark.parametrize("moment", ["it waits", "it is being started"])
+@pytest.mark.parametrize("way", ["changes_requested", "reopen", "edit", "resume"])
+async def test_a_task_for_one_time_that_runs_again_keeps_its_earlier_piece_as_it_is(company, works, act, monkeypatch, way, moment):
+    """Its next piece starts whatever this one waits for, and then nobody could go on with this one."""
+    await company.once()
+    await company.poll()
+    if way in {"changes_requested", "reopen"}:
+        await reports(works[0])
+    else:
+        await works[0].end("error")
+    await company.poll()
+    if way == "reopen":
+        await works[0].order("cancel")
+    assert (await act("run", "once")).status_code == 200
+    if moment == "it is being started":
+        await company.write(ScheduledTaskRunRow, ScheduledTaskRunRow.status == "queued", status="launching")
+    before = await works[0].now()
+    fields = {"changes_requested": {"note": "Shorter"}, "reopen": {"note": "Once more"}, "edit": {"objective": "Write it on one page"}}.get(way, {})
+
+    async def go_on():
+        await (resume(works[0]) if way == "resume" else works[0].order(way, **fields))
+
+    with pytest.raises(Refusal) as refused:
+        await go_on()
+    assert (refused.value.reason, str(refused.value)) == ("piece-working", "The task is about to run again. Wait for the new result and go on with that.")
+    assert await works[0].now() == before
+
+    # Given up before it made anything, it leaves this piece the newest.
+    await company.write(ScheduledTaskRunRow, ScheduledTaskRunRow.status.in_(("queued", "launching")), status="failed")
+    await go_on()
+
+
+async def test_the_next_result_of_a_task_for_one_time_takes_the_changes(company, works, act, wish):
+    await company.once()
+    await company.poll()
+    await reports(works[0])
+    await company.poll()
+    assert (await act("run", "once")).status_code == 200
+    assert said(await wish(works[0])) == (409, "piece-working")
+    await company.poll()
+    await reports(works[1])
+    assert (await wish(works[1])).status_code == 200
+    await resume(works[1])
+    assert works[2].scope.work_id == works[1].scope.work_id
 
 
 @pytest.mark.parametrize("case", ["a task for one time", "an assignment without a time", "closed"])
