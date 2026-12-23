@@ -237,6 +237,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.gateway.auth import account_acts, account_holds, account_rules, account_work, people_page
 from app.gateway.auth.models import User
+from app.gateway.auth.repositories.base import UserNotFoundError
 from app.gateway.auth.repositories.sqlite import ReleasedAccount, SQLiteUserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.user.access import LIMIT_ROLES, issuer_key, limited_role, local_account
@@ -873,6 +874,9 @@ class AccountsCommand:
             # Acting on whichever came back first would be a wrong-target
             # write, so say so and let the deployer address one by its email.
             candidates = await self._users.list_users_by_identity(*key)
+            if any(account.oauth_issuer for account in candidates):
+                # A deleted account without an issuer has only the subject in common with the one that is meant.
+                candidates = [account for account in candidates if account.oauth_issuer or account.released_at is None]
             if len(candidates) > 1 and one_account:
                 named = ", ".join(sorted(f"{account.oauth_provider} ({account.email})" for account in candidates))
                 raise CommandError(f"{len(candidates)} accounts have subject {key[1]!r} at this issuer, one per configured provider: {named}; address one of them by --email")
@@ -1046,7 +1050,7 @@ class AccountsCommand:
         # provider who is turned off, so it covers every account that identity
         # has here, and everything below reaches each of them. The document
         # names the ones besides the account addressed.
-        siblings = [other for other in await self._users.list_users_by_identity(issuer, subject) if account is None or str(other.id) != str(account.id)]
+        siblings = [other for other in await self._users.list_users_by_identity(issuer, subject) if other.released_at is None and (account is None or str(other.id) != str(account.id))]
         if siblings:
             document["identity_also_covers"] = [{"provider": other.oauth_provider, "email": other.email, "id": str(other.id)} for other in siblings]
         accounts = ([account] if account is not None else []) + siblings
@@ -1420,6 +1424,8 @@ class AccountsCommand:
             )
         except ReleasedAccount as exc:
             return {"command": "enable", "error": "released", "id": exc.account_id, "returncode": 1}
+        except UserNotFoundError:
+            raise CommandError("the accounts of this person changed while this ran, for example because they were let in again; nothing was turned on, so look with `list` and run this again if it is still needed") from None
         if self._sweeps is not None:
             # So each Gateway takes the person off its refused list now,
             # rather than cut what they open for up to its periodic look.

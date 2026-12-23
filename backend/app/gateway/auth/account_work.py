@@ -193,6 +193,14 @@ async def standing(session: AsyncSession, account_ids: Sequence[str]) -> dict[st
     return said
 
 
+async def still_bringing_back(session: AsyncSession, account_id: str) -> bool:
+    """Whether the first attempt to turn on what was held is not over; after the limit nobody waits for it."""
+    row = AccountWorkRow
+    begun = await session.scalar(select(row).where(row.account_id == account_id, row.kind == RESTORING).execution_options(populate_existing=True))
+    # An attempt that left something says so in ``detail``; one that left nothing took the row away.
+    return begun is not None and not begun.detail and await _now(session) < begun.started_at + LIMIT_SECONDS
+
+
 async def removing(session: AsyncSession) -> dict[str, dict[str, Any]]:
     """For each deleted account of which something is left: since when, how many of what the last look found, why it waits, and which conversations do, by their ids alone."""
     said = {}
