@@ -25,6 +25,7 @@ from starlette.websockets import WebSocketDisconnect
 os.environ.setdefault("AUTH_JWT_SECRET", "test-secret-key-refused-session-min-32")
 
 from app.gateway.auth import create_access_token
+from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.config import AuthConfig, set_auth_config
 from app.gateway.auth.models import User
 from deerflow.config.app_config import AppConfig
@@ -71,7 +72,7 @@ def _account(provider, *, local: bool = False) -> User:
 
 def _turn_off(provider, user: User) -> None:
     issuer, subject = (_ISSUER, user.oauth_id) if user.oauth_id else (LOCAL_ACCOUNT_ISSUER, str(user.id))
-    asyncio.run(provider._repo.disable_identity(issuer, subject))
+    asyncio.run(provider._repo.disable_identity(issuer, subject, actor=OPERATOR))
 
 
 def _delete(provider, user: User) -> None:
