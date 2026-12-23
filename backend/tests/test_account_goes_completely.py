@@ -653,7 +653,7 @@ def test_a_chat_without_an_owner_goes_only_where_it_is_proved_to_be_hers(copies,
             wanted = {cases[chat][0]: set() if becomes == GOES_TOO else keys - hers for chat, keys in before.items()}
             assert {cases[chat][0]: await of(chat) for chat in cases} == wanted
             if becomes == GOES_TOO:
-                assert not [path for chat in cases for path in made.home.glob(f"threads/{chat}")]
+                assert not [path for chat in cases for path in made.home.rglob(chat)]
 
     asyncio.run(body())
 
