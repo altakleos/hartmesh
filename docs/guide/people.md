@@ -61,8 +61,9 @@ off: turn it on first.
 - After a password was chosen with a new link, the person is told once: when, and
   who made the link. The first link of an account is not news. Somebody who
   did not do this themselves should tell an administrator and ask for another link.
-- **Settings → Account → What administrators can do** lists the links of the last
-  90 days, also those made by whoever runs the server.
+- **Settings → Account → What administrators can do** says to everybody what
+  administrators can't open. For an account with a password it also lists the links
+  of the last 90 days, also those made by whoever runs the server.
 
 ## Turn an account off
 
@@ -130,8 +131,8 @@ first.
 things any more.
 
 **Afterwards.** The server removes what is left, usually within minutes; thousands
-of chats take longer. It goes on after a restart, and nobody has to wait for it. If something can't be removed, whoever runs the
-server sees that it is not finished.
+of chats take longer. It goes on after a restart, and nobody has to wait for it.
+If something can't be removed, whoever runs the server sees that it is not finished.
 
 | Deleted | Stays |
 | --- | --- |
