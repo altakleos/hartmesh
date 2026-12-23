@@ -183,6 +183,90 @@ def test_every_end_of_a_time_says_why(key, values, en, zh):
 
 
 @pytest.mark.parametrize("locale", ["en", "zh-CN"])
+@pytest.mark.parametrize(
+    ("key", "values"),
+    [
+        ("interrupted", {"reason": "run-orphaned"}),
+        ("interrupted", {"reason": "start-failed"}),
+        ("attempt.stopped_restart", {}),
+        ("attempt.failed", {"reason": "busy"}),
+        ("attempt.failed", {"step_limit": True, "resume_offered": True, "reader_is_manager": True}),
+        ("attempt.failed", {"step_limit": True, "resume_offered": True}),
+        ("attempt.failed", {"step_limit": True}),
+        ("attempt.no_result", {}),
+        ("attempt.no_result", {"excerpt": "First line\nSecond line", "progress": "Half done"}),
+    ],
+)
+def test_an_assignment_of_several_lines_leaves_nothing_of_itself_behind(locale, key, values):
+    values = {"name": "Maya", **values, "time": of_a_time(next=None)}
+    short, long = (attempt_html(key, {**values, "objective": objective}, locale) for objective in ("Overview", "Sales overview\nSend reminders.\nCall Casey"))
+    assert long == short and "reminders" not in long
+
+
+@pytest.mark.asyncio
+async def test_a_task_of_several_lines_is_told_without_its_text(work_delivery, monkeypatch):
+    from deerflow.persistence.agent_instances.work import AgentWorkRow
+
+    e = work_delivery
+    item = await ended(e, "interrupted")
+    async with e.db.sessions.begin() as writer:
+        (await writer.get(AgentWorkRow, item.work_id)).objective = "Sales overview\nSend reminders."
+    await timed(e, monkeypatch, work_id=item.work_id)
+    await prepare(e, item=item)
+    (text,) = await sent(e)
+    assert text.splitlines()[:2] == ['Did not finish: "Sales overview"', f"The service restarted while {e.instance.name} was working."]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changed", [True, False])
+async def test_a_changed_brief_is_not_told_as_a_pause(work_delivery, monkeypatch, changed):
+    from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow
+
+    e = work_delivery
+    item = await ended(e, "attempt.failed")
+    async with e.db.sessions.begin() as writer:
+        attempt = await writer.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == item.work_id))
+        if changed:
+            now = await writer.get(AgentDefinitionRevisionRow, attempt.definition_revision)
+            writer.add(AgentDefinitionRevisionRow(revision="0" * 64, owner_id=now.owner_id, config=now.config, soul="An earlier brief"))
+            await writer.flush()
+            attempt.definition_revision = "0" * 64
+        activation = attempt.activation_id
+    await timed(e, monkeypatch, work_id=item.work_id, next_run_at=None, piece={"activation_id": activation, "outcome": "paused"})
+    await prepare(e, item=item)
+    (text,) = await sent(e)
+    name = e.instance.name
+    assert text.splitlines()[1] == (f"{name}'s owner paused {name} or changed its brief, which stopped this work." if changed else f"{name} was paused while it was working.")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("own", [True, False])
+async def test_a_lost_start_that_is_made_again_puts_nothing_into_the_queue(work_delivery, monkeypatch, own):
+    from test_telegram_work_event_intents import activate, setup
+
+    from deerflow.persistence.agent_instances.work import AgentWorkEventRow
+
+    e = work_delivery
+    _peer, worker = await setup(e)
+    work, _execution, scope, _run = await activate(e)
+    start = derived("task-start", "time-1", "0")
+    async with e.db.sessions.begin() as writer:
+        attempt = await writer.get(AgentWorkAttemptRow, scope.attempt_id)
+        event = await writer.scalar(select(AgentWorkEventRow).where(AgentWorkEventRow.operation_id == attempt.activation_id))
+        attempt.run_id = None
+        if own:
+            attempt.activation_id = event.operation_id = start
+    await timed(e, monkeypatch, work_id=work["id"], time={"status": "launching"}, piece={"activation_id": start, "starts": 1})
+    settled = await scope.service.settle_contained(instance_id=e.instance.id, host_id="fixture-host", reason="run-never-started", attachment_id=None, unstarted_after=0, live_run_ids=frozenset())
+    assert settled == [scope.attempt_id]
+    await worker.tick()
+    async with e.db.sessions() as reader:
+        told = [row.payload["work_event_intent"]["key"] for row in await reader.scalars(select(TelegramOutboxRow).where(TelegramOutboxRow.work_id == work["id"]))]
+    # The event was read: the message about the running work ends with it.
+    assert "status.ended" in told and ("interrupted" in told) is not own
+
+
+@pytest.mark.parametrize("locale", ["en", "zh-CN"])
 def test_a_result_of_a_time_is_named_after_its_task(locale):
     outcome = {"id": "a" * 32, "statement": "All is well", "attempt_id": "b" * 32, "assignment_revision": 1, "evidence_revision": 1, "sources": []}
     work = {"id": "w", "objective": "Write the overview", "outcome": outcome, "outcome_id": outcome["id"], "assignment_revision": 1, "suggestion": None}

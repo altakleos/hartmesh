@@ -67,7 +67,7 @@ class AttemptNotice:
             result = result.add_columns(piece, task).outerjoin(piece, piece.work_id == event.work_id).outerjoin(task, task.id == piece.task_id)
         return result
 
-    def _time(self, row, attempt):
+    def _time(self, row, attempt, instance):
         """What only work that a time of a task started has to say: the task, its own reason and its next time."""
         piece, task = row[self.time_column : self.time_column + 2] if self.timed else (None, None)
         if piece is None:
@@ -76,7 +76,8 @@ class AttemptNotice:
         if attempt.contained_reason == TIME_LIMIT and piece.limit_seconds is not None:
             reason = "limit"
         elif attempt.contained_reason == "lifecycle" or (piece.activation_id == attempt.activation_id and piece.outcome == "paused"):
-            reason = "paused"
+            # A new brief stops work as a pause does, and may have come with one.
+            reason = "paused" if instance.definition_revision == attempt.definition_revision else "changed"
         return {"task": task_title(task.title), "reason": reason, "limit": piece.limit_seconds if reason == "limit" else None, "next": next_time(task, self.clock)}
 
     def qualify(self, rows, event, work, instance, attempt, activation, intent):
@@ -154,7 +155,7 @@ class AttemptNotice:
         elif contained and reason == "operator" and not values["reader_is_administrator"]:
             # Older stored notices must reproduce their original wording.
             values["ask_administrator"] = True
-        time = self._time(rows[0], attempt)
+        time = self._time(rows[0], attempt, instance)
         if time is not None:
             values["time"] = time
         signature = digest(
