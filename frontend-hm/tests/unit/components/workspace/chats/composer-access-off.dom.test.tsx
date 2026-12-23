@@ -61,11 +61,12 @@ async function signInLink(code: string) {
 const signIn = `/login?next=${encodeURIComponent("/workspace/chats/thread-1")}`;
 
 describe("a message refused at the composer", () => {
-  it("leads to the sign-in page with the reason the server gave", async () => {
-    expect(await signInLink("account_disabled")).toBe(
-      `${signIn}&error=account_disabled`,
-    );
-  });
+  it.each(["account_disabled", "new_link"])(
+    "leads to the sign-in page with the reason the server gave (%s)",
+    async (code) => {
+      expect(await signInLink(code)).toBe(`${signIn}&error=${code}`);
+    },
+  );
 
   it("leads to the plain sign-in page for any other refusal", async () => {
     expect(await signInLink("token_invalid")).toBe(signIn);

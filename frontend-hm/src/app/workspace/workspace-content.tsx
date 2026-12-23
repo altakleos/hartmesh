@@ -13,6 +13,7 @@ import { ScheduledTaskNotices } from "@/components/workspace/scheduled-task-noti
 import { SettingsDialogHost } from "@/components/workspace/settings";
 import { TelegramSetupHost } from "@/components/workspace/telegram/setup-host";
 import { ThreadDeleteDialogProvider } from "@/components/workspace/thread-delete-dialog";
+import { UsedLinkNotice } from "@/components/workspace/used-link-notice";
 import { WorkspaceConnectionStatus } from "@/components/workspace/workspace-connection-status";
 import { WorkspaceNavigationProvider } from "@/components/workspace/workspace-navigation";
 import { WorkspaceSessionGate } from "@/components/workspace/workspace-session-gate";
@@ -74,6 +75,7 @@ export async function WorkspaceContent({
                             <ModelLoadErrorBanner
                               gatewayUnavailable={gatewayUnavailable}
                             />
+                            <UsedLinkNotice />
                             {children}
                           </SidebarInset>
                         </ThreadDeleteDialogProvider>
