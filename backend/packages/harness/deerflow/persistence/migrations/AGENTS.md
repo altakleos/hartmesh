@@ -216,7 +216,7 @@ Use Postgres for multiple instances.
 ```bash
 cd backend && make migrate-rev MSG="add foo column to runs"
 ```
-This invokes `alembic revision --autogenerate` against the live ORM models. Review the generated file under `migrations/versions/` and switch raw `op.add_column` / `op.drop_column` calls to the idempotent helpers from `_helpers.py` before committing. There is no `make migrate` / `make migrate-stamp` target on purpose — upgrades run at Gateway startup.
+This invokes `alembic revision --autogenerate` against the live ORM models. Review the generated file under `migrations/versions/` and switch raw `op.add_column` / `op.drop_column` calls to the idempotent helpers from `_helpers.py` before committing. There is no `make migrate` / `make migrate-stamp` target on purpose — upgrades run at Gateway startup. Before you create a unique index over rows that may exist, remove or settle the duplicates in the same revision: otherwise the upgrade fails on a database that has them (pattern: `_dedupe_active_runs_per_thread` in `0004_run_ownership.py`).
 
 **Extension-owned tables.** An extension that persists data owns its schema
 end to end and must not register models against `deerflow.persistence.base.Base`
