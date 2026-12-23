@@ -6,6 +6,8 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from deerflow.config import channel_catalog
+from deerflow.config.channel_catalog import ChannelCatalog
 from deerflow.mcp import service_catalog
 from deerflow.mcp.service_catalog import ServiceCatalog, SharedApp
 
@@ -54,17 +56,43 @@ def _app(key: str, app: SharedApp, catalogue: ServiceCatalog, faults: str, word:
     return {"client_key": key, "verified": app.verified, "offered": offered, **known}, line
 
 
-def sign_in_service_report(catalogue: ServiceCatalog, settings: SignInServiceSettings, words: Mapping[str, tuple[str, str]] | None = None, in_use: Mapping[str, str] | None = None) -> dict | None:
+def _chat_app(name: str, channels: ChannelCatalog, faults: str):
+    """A chat service's app. It is not a client of a service, so it is named apart from those."""
+    app = channels.shared[name]
+    tested = f"tested {app.verified}" if app.verified else "not tested yet"
+    faults = ", ".join(filter(None, (faults, "" if app.permissions else "no usable list of permissions")))
+    offered = not faults and channels.shared_offered(name)
+    if not channel_catalog.SLACK_APP_READY:
+        line = f"chat app {name}: the pack has the provider's app ({tested}); this release does not offer it" + (f"; not ready: {faults}" if faults else "")
+    elif faults:
+        line = f"chat app {name}: the provider's app ({tested}) is not offered: {faults}"
+    elif not offered:
+        line = f"chat app {name}: the provider's app is not offered until tested"
+    else:
+        line = f"chat app {name}: the provider's app is offered ({tested})"
+    return {"app": name, "verified": app.verified, "offered": offered}, line
+
+
+def left_out_line(name: str) -> str:
+    return f"chat app {name}: the pack has the provider's app, left out for a fault that cn pack names"
+
+
+def sign_in_service_report(catalogue: ServiceCatalog, settings: SignInServiceSettings, words: Mapping[str, tuple[str, str]] | None = None, in_use: Mapping[str, str] | None = None, *, channels: ChannelCatalog | None = None) -> dict | None:
     """Which of address, ID, secret and apps are there; nothing where there is none of them.
 
     ``words``: the last one for each app, and when. ``in_use``: whose app new sign-ins use, ``own`` or ``provider``.
+    ``channels``: the same pack's chat apps.
     """
     apps = catalogue.shared_apps()
     states = {"address": "set" if catalogue.sign_in_address else "missing", "ID": settings.id_state, "secret": settings.secret_state}
-    if not apps and set(states.values()) == {"missing"}:
+    chat_names = sorted(channels.shared) if channels else []
+    unusable = [left_out_line(name) for name in sorted(channels.left_out)] if channels else []
+    if not apps and not chat_names and not unusable and set(states.values()) == {"missing"}:
         return None
     faults = ", ".join(f"{name} {state}" for name, state in states.items() if state != "set")
     rows = [_app(key, app, catalogue, faults, (words or {}).get(key), (in_use or {}).get(key)) for key, app in apps.items()]
+    chats = [_chat_app(name, channels, faults) for name in chat_names]
     lines = [f"sign-in service: address {catalogue.sign_in_address or 'missing'}, ID {settings.id_state}, secret {settings.secret_state}"]
-    lines += [line for _, line in rows] or ["sign-in service: the pack has no app of the provider"]
-    return {"address": catalogue.sign_in_address, "id": settings.id_state, "secret": settings.secret_state, "apps": [row for row, _ in rows], "lines": lines}
+    lines += [line for _, line in rows + chats] + unusable or ["sign-in service: the pack has no app of the provider"]
+    report = {"address": catalogue.sign_in_address, "id": settings.id_state, "secret": settings.secret_state, "apps": [row for row, _ in rows], "lines": lines}
+    return report | ({"chat_apps": [row for row, _ in chats]} if chats else {})

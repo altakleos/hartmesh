@@ -111,23 +111,34 @@ def main(argv: list[str] | None = None) -> int:
         print(problem)
     # The digest leaves out pack.json, so the address and its change are named here.
     apps = catalogue.shared_apps()
-    if catalogue.sign_in_address or apps:
+    import os
+
+    from app.connections.sign_in_service import left_out_line
+    from deerflow.config import channel_catalog
+
+    channels = channel_catalog.load_channels(args.directory, os.environ.get("HARTMESH_CHANNEL_VERIFY") == "on")
+    if catalogue.sign_in_address or apps or channels.shared or channels.left_out:
         print(f"sign-in service: address {catalogue.sign_in_address or 'missing'}")
     for key, app in apps.items():
         print(f"{key}: the provider's app: {f'tested {app.verified}' if app.verified else 'awaiting test'}{'' if service_catalog.PROVIDER_APPS_READY else '; this release does not offer it'}")
+    for name, app in channels.shared.items():
+        print(
+            f"chat app {name}: the provider's app: {f'tested {app.verified}' if app.verified else 'awaiting test'}"
+            f"{'' if channel_catalog.SLACK_APP_READY else '; this release does not offer it'}{'' if app.permissions else '; no usable list of permissions'}"
+        )
+    for name in sorted(channels.left_out):
+        print(left_out_line(name))
     if args.previous and args.previous.is_dir():
+        for name in sorted(channel_catalog.load_channels(args.previous).shared.keys() - channels.shared.keys()):
+            print(f"removed: chat app {name}: the provider's app")
         before = load_service_pack(args.previous)
         if before.sign_in_address != catalogue.sign_in_address:
             print(f"changed: sign-in service address: {before.sign_in_address or 'none'} to {catalogue.sign_in_address or 'none'}")
         for key in sorted(before.shared_apps().keys() - apps.keys()):
             print(f"removed: {key}: the provider's app")
-    import os
-
-    from deerflow.config.channel_catalog import load_channels
-
     for line in load_providers(args.directory, os.environ.get("HARTMESH_MODEL_VERIFY") == "on").lines():
         print(line)
-    for line in load_channels(args.directory, os.environ.get("HARTMESH_CHANNEL_VERIFY") == "on").lines():
+    for line in channels.lines():
         print(line)
     themes = load_themes(args.directory)
     print(themes.summary())

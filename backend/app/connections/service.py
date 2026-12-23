@@ -489,7 +489,7 @@ class ConnectionService:
             with self.store.transaction() as session:
                 words = {row.app: (row.state, _iso(row.state_at)) for row in session.scalars(select(ProviderAppRow).where(ProviderAppRow.state_at.is_not(None)))}
                 in_use = {app: self.store.app_for_sign_in(session, self._siblings[app][0], session.get(ConnectionClientRow, app)) for app in apps}
-        report = sign_in_service_report(catalogue, self.sign_in_settings, words, in_use)
+        report = sign_in_service_report(catalogue, self.sign_in_settings, words, in_use, channels=self._channels_of(catalogue))
         return {"sign_in_service": report} if report else {}
 
     def _status(self, snap):
@@ -747,11 +747,15 @@ class ConnectionService:
             values = session.scalars(select(UserPreferenceRow.value).where(UserPreferenceRow.key == "theme_id"))
             return Counter(value for value in values if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", value))
 
+    def _channels_of(self, catalogue):
+        """The chat apps of the installed pack, or of a candidate."""
+        return self.channels if catalogue is self.catalog else load_channels(catalogue.report.source, self.channel_verification)
+
     def channel_report(self, catalogue):
         from deerflow.persistence.channel_connections import ChannelConnectionRow
         from deerflow.persistence.channel_runtime_configs.model import ChannelRuntimeConfigRow
 
-        snapshot = self.channels if catalogue is self.catalog else load_channels(catalogue.report.source, self.channel_verification)
+        snapshot = self._channels_of(catalogue)
         active = set()
         if self.store.sessions is not None:
             with self.store.transaction() as session:
