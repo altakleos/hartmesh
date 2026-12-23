@@ -8,7 +8,18 @@ export interface Who {
   name: string | null;
 }
 
-export type AccountAct = "turn_off" | "turn_on" | "delete";
+export type AccountAct = "turn_off" | "turn_on" | "delete" | "rename";
+
+/** The last link made for somebody to choose a password with, until it is used. */
+export interface AccountLink {
+  /** Whether it was made with the account. */
+  kind: "first" | "new";
+  state: "open" | "over";
+  /** A plain day, as 2026-01-31. None if the link ended before it. */
+  last_day: string | null;
+  by: Who | null;
+  at: string | null;
+}
 
 /**
  * One row of the list. The Gateway decides what an administrator may do with
@@ -40,7 +51,11 @@ export interface Account {
     can_retry: boolean;
     repeated: boolean;
   } | null;
-  may: AccountAct[];
+  /** Whoever has one has no password. */
+  link: AccountLink | null;
+  /** A new link is made only with the reader's own password. */
+  own_password: boolean;
+  may: ("turn_off" | "turn_on" | "delete" | "new_link" | "change_name")[];
   why_not: {
     turn_off?: "self" | "self_only_administrator" | "last_administrator";
   };
@@ -72,6 +87,8 @@ export interface Accounts {
   begin: { password: boolean; company: { name: string | null } | null };
   people: Account[];
   deleted: Deleted[];
+  /** Whether the Gateway makes links. An older one gives one-time passwords. */
+  links?: boolean;
   act: {
     act_id: string;
     act: string | null;
@@ -89,6 +106,17 @@ const REFUSALS = [
   "no_seat",
   "address_taken",
   "act_id_used",
+  "email_already_exists",
+  "no_seats_left",
+  "not_an_address",
+  "wrong_date",
+  "own_password_required",
+  "own_password_wrong",
+  "too_many_tries",
+  "turned_off",
+  "company_account",
+  "sign_on_required",
+  "not_understood",
   "not_found",
   "not_allowed",
   "busy",
@@ -103,6 +131,9 @@ export class AccountRefused extends Error {
   }
 }
 
+/** A plain day. Which one it is does not depend on where it is read. */
+export const DAY = /^\d{4}-\d\d-\d\d$/;
+
 /** What came for one person, without what this page cannot read. */
 function readable(row: Account | null | undefined): Account | null {
   if (typeof row?.id !== "string" || typeof row.email !== "string") return null;
@@ -111,8 +142,15 @@ function readable(row: Account | null | undefined): Account | null {
   const signIn = row.last_sign_in_at;
   // Of a state it does not know, only who it is.
   const known = ["on", "off", "cannot_sign_in"].includes(row.state);
+  const link = row.link ?? null;
   return {
     ...row,
+    link: link && {
+      ...link,
+      last_day: DAY.test(link.last_day ?? "") ? link.last_day : null,
+      at: Number.isNaN(Date.parse(link.at ?? "")) ? null : link.at,
+    },
+    own_password: row.own_password ?? false,
     last_sign_in_at: signIn && dated({ at: signIn }) && signIn,
     last_change: dated(row.last_change),
     came: dated(row.came),
@@ -125,6 +163,7 @@ function readable(row: Account | null | undefined): Account | null {
       came: null,
       synths: null,
       work: null,
+      link: null,
       may: [],
       why_not: {},
     }),
@@ -142,12 +181,15 @@ function readableDeleted(row: Deleted | null | undefined): Deleted | null {
   };
 }
 
-async function call(path: string, init?: RequestInit): Promise<unknown> {
+export async function request(
+  path: string,
+  init?: RequestInit,
+): Promise<unknown> {
   const signal = AbortSignal.any([
     AbortSignal.timeout(20_000),
     ...(init?.signal ? [init.signal] : []),
   ]);
-  const response = await fetch(`${getBackendBaseURL()}/api/v1/people${path}`, {
+  const response = await fetch(getBackendBaseURL() + path, {
     cache: "no-store",
     ...init,
     signal,
@@ -166,6 +208,9 @@ async function call(path: string, init?: RequestInit): Promise<unknown> {
     : new Error(`People: status ${response.status}`);
 }
 
+const call = (path: string, init?: RequestInit) =>
+  request(`/api/v1/people${path}`, init);
+
 /** With an act's id, the answer also says whether that act was done. */
 export async function readAccounts(actId?: string, signal?: AbortSignal) {
   const body = (await call(actId ? `?act_id=${actId}` : "", {
@@ -174,6 +219,7 @@ export async function readAccounts(actId?: string, signal?: AbortSignal) {
   if (!Array.isArray(body?.people)) throw new Error("People: broken answer");
   return {
     ...body,
+    links: body.people.some((person) => person?.link !== undefined),
     people: body.people.map(readable).filter((person) => person !== null),
     deleted: (body.deleted ?? [])
       .map(readableDeleted)
@@ -195,9 +241,11 @@ const PATHS: Record<Act, string> = {
   turn_on: "turn-on",
   delete: "delete",
   let_in: "let-in",
+  rename: "name",
 };
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+export const wait = (ms: number) =>
+  new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Sends one act and learns its outcome. A lost answer proves nothing, so the
@@ -208,6 +256,7 @@ export async function carryOut(
   { id, email }: Pick<Account, "id" | "email">,
   act: Act,
   actId: string,
+  change?: { name: string | null },
 ): Promise<Outcome> {
   const look = (signal?: AbortSignal) =>
     readAccounts(actId, signal).catch(() => null);
@@ -216,14 +265,16 @@ export async function carryOut(
   const ended = (asked: boolean, now: Omit<Outcome, "kind">): Outcome =>
     asked ? { kind: "done", ...now } : { kind: "refused", code: "act_id_used" };
   const wanted = act === "delete" ? null : act === "turn_off" ? "off" : "on";
+  // The Gateway cleans a name, so the list cannot be compared with it.
+  const holds = (person?: Account | null) =>
+    act === "rename" ? !!person : (person?.state ?? null) === wanted;
   const doneIn = (accounts: Accounts | null) => {
     if (!accounts?.act?.done) return null;
-    const person = accounts.people.find((row) => row.id === id);
     return ended(
       act === "let_in"
         ? // Deleted once more since then, they stand there with another id.
           !accounts.deleted.some((row) => row.id === id || row.email === email)
-        : (person?.state ?? null) === wanted,
+        : holds(accounts.people.find((row) => row.id === id)),
       { accounts },
     );
   };
@@ -231,7 +282,7 @@ export async function carryOut(
   const sent = call(`/${encodeURIComponent(id)}/${PATHS[act]}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ act_id: actId }),
+    body: JSON.stringify({ act_id: actId, ...change }),
   })
     .then(
       (body): Outcome | null => {
@@ -239,7 +290,7 @@ export async function carryOut(
         const person = readable(answer);
         // An answer that names nobody has to say so.
         return person || (act === "delete" && answer === null)
-          ? ended((person?.state ?? null) === wanted, { person })
+          ? ended(holds(person), { person })
           : null;
       },
       (error: unknown): Outcome | null =>
@@ -301,6 +352,10 @@ export function dayText(value: string, locale: string, now = new Date()) {
     ...(far && { year: "numeric" }),
   }).format(day);
 }
+
+/** A plain day: midday here, so that no time zone moves it. */
+export const lastDayText = (day: string, locale: string, now?: Date) =>
+  dayText(`${day}T12:00`, locale, now);
 
 /** The same with the time for today and yesterday. */
 export function momentText(value: string, locale: string, now = new Date()) {

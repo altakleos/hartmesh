@@ -76,8 +76,9 @@ export async function WorkspaceContent({
                             <ModelLoadErrorBanner
                               gatewayUnavailable={gatewayUnavailable}
                             />
-                            <ReturnedWork />
-                            <UsedLinkNotice />
+                            <ReturnedWork>
+                              <UsedLinkNotice />
+                            </ReturnedWork>
                             {children}
                           </SidebarInset>
                         </ThreadDeleteDialogProvider>

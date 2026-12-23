@@ -6,7 +6,9 @@ import {
   closeSettingsLayers,
   getSettingsDialogSnapshot,
   leaveSettingsThen,
+  LINK_PAGE,
   openChatApp,
+  openLinkPage,
   openSettingsDialog,
   pushSettingsLayer,
   selectSettingsSection,
@@ -72,6 +74,37 @@ test.each(["add", "message"])(
     await landed;
     syncSettingsLocation();
     expect(window.location.search).toBe("?settings=people");
+    expect(getSettingsDialogSnapshot().app).toBeUndefined();
+  },
+);
+
+test.each([false, true])(
+  "the page of a link has a history entry, and no address of its own (from a page: %s)",
+  async (fromPage) => {
+    const back = async () => {
+      const landed = new Promise((resolve) =>
+        window.addEventListener("popstate", resolve, { once: true }),
+      );
+      backFromChatApp();
+      await landed;
+      syncSettingsLocation();
+    };
+    openSettingsDialog("people");
+    if (fromPage) openChatApp("add", "people");
+    openLinkPage();
+    expect(getSettingsDialogSnapshot().app).toBe(LINK_PAGE);
+    expect(window.location.search).toBe("?settings=people");
+    // A window above it is another entry of the same page.
+    pushSettingsLayer("question");
+    expect(getSettingsDialogSnapshot().app).toBe(LINK_PAGE);
+    await back();
+    expect(getSettingsDialogSnapshot()).toMatchObject({
+      open: true,
+      section: "people",
+    });
+    expect(getSettingsDialogSnapshot().app).toBeUndefined();
+    openSettingsDialog("memory");
+    openSettingsDialog("people");
     expect(getSettingsDialogSnapshot().app).toBeUndefined();
   },
 );

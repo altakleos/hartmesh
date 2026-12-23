@@ -56,7 +56,7 @@ export function UsedLinkNoticeBlock() {
     <StatusBlock
       kind="incomplete"
       role="status"
-      className="text-foreground [&_svg]:text-warn m-4 max-h-[60dvh] shrink-0 overflow-y-auto [--spacing:4px]"
+      className="text-foreground [&_svg]:text-warn m-4 max-h-[45dvh] shrink-0 overflow-y-auto [--spacing:4px]"
       title={news.map((link) => (
         <span key={link.id} className="block not-first:mt-2">
           {copy.used(

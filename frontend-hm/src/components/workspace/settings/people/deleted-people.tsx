@@ -16,6 +16,7 @@ import { LowRow } from "../low-row";
 
 import { usePeopleCopy } from "./copy";
 import { PersonPicture } from "./person-row";
+import { Refusal } from "./refusal";
 
 type Props = {
   accounts: Accounts;
@@ -164,13 +165,13 @@ function LetIn({
     >
       <p>{copy.letIn.explains(firstName(person), !!seats)}</p>
       {kind && (
-        <p role="alert" className="text-bad">
+        <Refusal>
           {kind === "unsaved"
             ? copy.refused.unsaved
             : kind === "unread"
               ? copy.failed
               : copy.refused.letIn(full)}
-        </p>
+        </Refusal>
       )}
     </ActionDialog>
   );
