@@ -99,7 +99,9 @@ backend name == `blob_storage.backend` value:
 
 **Whether a store was ever used** is answered by `may_hold_contents`. The factory
 leaves an empty `kept-elsewhere` in the default root for a store with another root
-or backend, because nothing else shows it once it is out of the configuration.
+or backend, because nothing else shows it once it is out of the configuration. A
+store that was taken out before the factory did so left no trace: a deletion does
+not know of it, and cannot tell that contents remain there.
 
 **Garbage collection is not this module's job.** A blob row may be referenced by
 several threads once identical content dedupes, so a sweep must establish
