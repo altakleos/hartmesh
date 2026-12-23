@@ -3,14 +3,23 @@
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, WrapValidator, field_validator, model_validator
 
+from deerflow.agent_instances import timed_tasks
 from deerflow.config.work_policy import WorkPriority
 from deerflow.utils.thread_id import validate_thread_id
 
 Key = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 Revision = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
 Statement = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4096)]
+
+
+def _may_be_empty(value, handler):
+    return "" if timed_tasks.SYNTH_TASKS_READY and isinstance(value, str) and not value.strip() else handler(value)
+
+
+# What a person says of when the work is done. Empty, the work is measured against its words alone.
+FinishLine = Annotated[Statement, WrapValidator(_may_be_empty)]
 
 
 class StrictModel(BaseModel):
@@ -69,7 +78,7 @@ class WorkReview(StrictModel):
 
 class AssignmentFields(StrictModel):
     objective: Statement | None = None
-    success_criteria: Statement | None = None
+    success_criteria: FinishLine | None = None
     responsibility: str | None = Field(default=None, min_length=1, max_length=64)
     priority: WorkPriority | None = None
     due_at: datetime | None = None
@@ -109,7 +118,7 @@ class ConversationFiles(StrictModel):
 class DelegateWork(AssignmentFields):
     operation_id: Key
     objective: Statement
-    success_criteria: Statement
+    success_criteria: FinishLine
     conversation_files: ConversationFiles | None = None
 
     @model_validator(mode="after")

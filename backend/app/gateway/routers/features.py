@@ -9,10 +9,11 @@ started.
 
 import asyncio
 import logging
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
+from pydantic_core import PydanticOmit
 from sqlalchemy import func, select
 
 from app.gateway.auth.mode import local_registration_open
@@ -26,6 +27,7 @@ from app.gateway.routers.voice_input import composer_voice_allowed
 from app.gateway.run_models import MAX_CONVERSATION_REFERENCES
 from app.gateway.search_corpus import available_message_search_provider
 from app.telegram_bots.router import telegram_feature
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.service import NOT_DELETED
 from deerflow.config.app_config import AppConfig
 from deerflow.config.scheduler_config import DEFAULT_MAX_ACTIVE_TASKS_PER_USER
@@ -297,6 +299,15 @@ class VoiceInputFeature(BaseModel):
     max_duration_seconds: int = 0
 
 
+class _DescribedOnceOpen:
+    """Leaves a field out of the API description while tasks at set times are closed."""
+
+    def __get_pydantic_json_schema__(self, schema, handler):
+        if not timed_tasks.SYNTH_TASKS_READY:
+            raise PydanticOmit
+        return handler(schema)
+
+
 class FeaturesResponse(BaseModel):
     """Frontend-facing feature availability flags."""
 
@@ -320,6 +331,7 @@ class FeaturesResponse(BaseModel):
     branding: BrandingFeature
     telegram: TelegramFeature | None = None
     scheduled_tasks: ScheduledTasksFeature
+    synth_tasks: Annotated[bool, _DescribedOnceOpen()] = Field(default=False, exclude_if=lambda value: not value)
     thread_activity: ThreadActivityFeature
     run_inputs: bool = False
     message_search: bool = False
@@ -416,6 +428,7 @@ async def list_features(request: Request, response: Response, config: AppConfig 
             scope_selection_enabled=_knowledge_scope_selection_enabled(config, getattr(request.app.state, "extensions", None)),
         ),
         scheduled_tasks=_scheduled_tasks_feature(request, config),
+        synth_tasks=timed_tasks.SYNTH_TASKS_READY,
         # Startup-scoped: the read repository exists only with SQL persistence.
         thread_activity=ThreadActivityFeature(available=thread_activity_available(request.app.state)),
         # Presentation the frontend cannot decide for itself: the profile is
