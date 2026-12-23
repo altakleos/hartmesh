@@ -253,21 +253,33 @@ def _restore_title_config_singleton():
         reset_title_config()
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _formats_of_pytests_handlers():
+    """The format pytest gave each of its own log handlers, read before anything can change it."""
+    return {handler: handler.formatter for handler in logging.root.handlers if type(handler).__module__ == "_pytest.logging"}
+
+
 @pytest.fixture(autouse=True)
-def _give_root_log_handlers_back():
-    """Give the root logger its handlers, and them their filters, back after every test.
+def _give_root_log_handlers_back(_formats_of_pytests_handlers):
+    """Give the root logger its handlers, and them their filters and format, back after every test.
 
     ``caplog`` reads one handler that hangs there for the whole process. A test
     that sets the product's logging up puts the redaction filter on it, and
-    every later test would read rewritten lines. pytest puts no filter on its
-    handlers, so theirs go even when a module's fixture came before this one.
+    every later test would read rewritten lines; the format it sets reads a
+    field that only the filter beside it fills in, so one without the other
+    fails every later line. pytest puts no filter on its handlers, so theirs
+    go, and its own format comes back, even when a module's fixture came before
+    this one.
     """
-    before = [(handler, [] if type(handler).__module__ == "_pytest.logging" else handler.filters[:]) for handler in logging.root.handlers]
+    own = _formats_of_pytests_handlers
+    before = [(handler, [] if handler in own else handler.filters[:], own.get(handler, handler.formatter)) for handler in logging.root.handlers]
     yield
-    for handler, filters in before:
+    for handler, filters, formatter in before:
         if handler.filters != filters:
             handler.filters[:] = filters
-    handlers = [handler for handler, _ in before]
+        if handler.formatter is not formatter:
+            handler.setFormatter(formatter)
+    handlers = [handler for handler, *_ in before]
     if set(logging.root.handlers) != set(handlers):
         logging.root.handlers[:] = handlers
 
