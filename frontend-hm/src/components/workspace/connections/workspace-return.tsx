@@ -16,7 +16,7 @@ import type { Connections } from "@/core/connections/types";
 
 import {
   getSettingsDialogSnapshot,
-  rebuildConnectionsHistory,
+  rebuildSettingsHistory,
 } from "../settings/settings-dialog-store";
 
 export type ConnectionNotice = {
@@ -163,7 +163,7 @@ function ConsumeReturn({
             company,
           });
           if (company) {
-            rebuildConnectionsHistory(address);
+            rebuildSettingsHistory(address);
             return;
           }
         } else

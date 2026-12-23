@@ -5,6 +5,7 @@ import { WorkspaceDialogHistory } from "@/components/ui/dialog-history";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import { ChannelPictures } from "@/components/workspace/channels/channel-provider-icon";
+import { SlackReturn } from "@/components/workspace/channels/slack-return";
 import { CommandPalette } from "@/components/workspace/command-palette";
 import { WorkspaceConnectionReturn } from "@/components/workspace/connections/workspace-return";
 import { ModelLoadErrorBanner } from "@/components/workspace/model-load-error-banner";
@@ -85,6 +86,7 @@ export async function WorkspaceContent({
                 <TelegramSetupHost />
                 <WorkspaceSettingsDeepLink />
                 <WorkspaceConnectionReturn />
+                <SlackReturn />
                 <Toaster />
               </WorkspaceDialogHistory>
             </ChannelPictures>
