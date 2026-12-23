@@ -51,6 +51,28 @@ describe("refusal sentences name only what their reader can do", () => {
     );
   });
 
+  it("says how the newer piece of a task stands, and no more than is known", () => {
+    const told = (because?: unknown, t = enUS) =>
+      synthRefusal(t, "newer-piece", owner, { extra: { because } });
+    const stands = [
+      "result",
+      "done",
+      "working",
+      "question",
+      "resume",
+      "stopped",
+      "unfinished",
+      "made",
+    ];
+    for (const t of [enUS, zhCN])
+      expect(new Set(stands.map((because) => told(because, t))).size).toBe(8);
+    expect(told("working")).toBe(
+      "The task has gone on since and is being worked on. Wait for the new result.",
+    );
+    for (const unknown of [undefined, "later", "toString", 3])
+      expect(told(unknown)).toBe(told("made"));
+  });
+
   it("never asks an owner who is not there", () => {
     for (const reason of [
       "not-owner",

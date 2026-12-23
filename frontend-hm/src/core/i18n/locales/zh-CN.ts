@@ -34,6 +34,15 @@ export function createZhCN(product: string): Translations {
       unknown: "一位同事",
     },
     attention: {
+      newResult: "新结果",
+      unfinished: "未完成",
+      result: "结果",
+      emptyEverything: "暂无问题或结果。",
+      emptyTasksHelp: "你的 Synth 提出的问题和给出的结果会显示在这里。",
+      navWaiting: (pending) => `${pending} 条等你处理`,
+      notStarted: (day) => `${day}未能开始。`,
+      pausedThen: (day, name) =>
+        `${day}未执行，因为 ${name} 当时处于暂停状态。`,
       navCount: (pending) => `${pending} 条等待你回复`,
       title: "关注事项",
       question: "问题",
@@ -1126,6 +1135,20 @@ export function createZhCN(product: string): Translations {
           "此对话属于一个任务，任何人都不能被添加或在其中发言。",
         "not-alone":
           "此对话中现在还有其他人，因此未被删除。再次点击“从我的列表中移除”，只会将它从你的列表中移除。",
+        "newer-piece": {
+          result: "之后已有更新的结果。请对最新的结果提出修改。",
+          done: "之后已有更新的结果。如需修改，请重新打开最新的结果。",
+          working: "该任务之后已再次执行，目前正在处理中。请等待新的结果。",
+          question: "该任务之后已再次执行，现在有一个问题。请回答那个问题。",
+          resume:
+            "该任务之后已再次执行，新的一次正等待继续。请继续处理那一次。",
+          stopped:
+            "该任务之后已再次执行，但已被停止。如仍需要结果，请再次执行该任务。",
+          unfinished:
+            "该任务之后已再次执行，但未能完成。请继续新的一次，或再次执行该任务。",
+          made: "该任务之后已再次执行，因此不会再处理这次较早的工作。",
+        },
+        "piece-working": "该任务即将再次执行。请等待新的结果，再对其进行处理。",
         "not-in-folder": (file) =>
           `${file} 不在本对话的文件或资料库中，因此无法在此显示或保存。`,
         "files-full": {

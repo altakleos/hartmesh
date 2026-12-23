@@ -18,7 +18,7 @@ import {
   type AssignmentView,
 } from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
-import { assignmentTime } from "@/core/agent-instances/dates";
+import { assignmentTime, dayText } from "@/core/agent-instances/dates";
 import { readRefusal, type Refusal } from "@/core/agent-instances/errors";
 import type { AgentBlock } from "@/core/agent-instances/presentation";
 import {
@@ -37,6 +37,7 @@ import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 import { assignmentResponses } from "@/core/i18n/locales/assignment-responses";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
+import { useTaskOf } from "@/core/synth-tasks/hooks";
 import { pathOfThread } from "@/core/threads/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
@@ -295,6 +296,7 @@ function WorkControls({
       void markRead(question.id, question.revision).catch(() => undefined);
     }
   }, [selected, detail.data, id, question, target]);
+  const repeats = useTaskOf(instance, view ? null : detail.data);
   const editingRecord = editing ? (detail.data ?? undefined) : undefined;
   const closing =
     view === "close" &&
@@ -512,6 +514,7 @@ function WorkControls({
                   typeof failure.extra.path === "string"
                     ? (failure.extra.path.split("/").at(-1) ?? "")
                     : "",
+                extra: failure.extra,
               }) ?? t.agentInstances.operationError)
             : intent.kind === "command"
               ? pages.commandUnconfirmed
@@ -760,6 +763,7 @@ function WorkControls({
                 <div>
                   <WorkDetail
                     linkSynth={!!attention}
+                    repeats={repeats}
                     key={`${selected}:${formVersion}`}
                     recovery={
                       <RecoveryLink
@@ -1267,6 +1271,7 @@ export function AssignmentForm({
 
 function WorkDetail({
   linkSynth,
+  repeats,
   startFailure,
   recovery,
   actionError,
@@ -1291,6 +1296,8 @@ function WorkDetail({
   suggest,
 }: {
   linkSynth: boolean;
+  /** The newest piece of a task that comes again. */
+  repeats: boolean;
   startFailure?: Refusal;
   row?: api.WorkRecord;
   recovery: React.ReactNode;
@@ -1323,6 +1330,9 @@ function WorkDetail({
   const copy = t.agentWork;
   const pages = assignmentPagesTranslations(locale);
   const labels = assignmentResponses(locale);
+  // A newer piece must not take away what is being typed; the server refuses it.
+  const [changeable, setChangeable] = useState(repeats);
+  if (repeats && !changeable) setChangeable(true);
   // Polling may already see a committed command whose acknowledgement was lost.
   // Keep its exact form available until the caller can confirm the receipt.
   const [held, hold] = useState<{
@@ -1579,6 +1589,7 @@ function WorkDetail({
   const retryRead = responses.isError
     ? () => void responses.refetch()
     : undefined;
+  const reported = record.review_state === "reported" && !active;
   const showForm = manager && ready && !answeredLegacy;
   const controls = (
     <>
@@ -1621,6 +1632,15 @@ function WorkDetail({
             (!!request && !responses.data)
           }
           draftKey={draftKey}
+          resultOf={
+            reported
+              ? dayText(
+                  completed?.created_at ?? record.updated_at,
+                  locale,
+                  true,
+                )
+              : undefined
+          }
           activation={{
             instance,
             record,
@@ -1882,7 +1902,9 @@ function WorkDetail({
                 : pages.waitsReview(reader.owner)}
             </p>
           )}
-          {record.review_state === "pending" && controls}
+          {(record.review_state === "pending" ||
+            (reported && changeable && manager)) &&
+            controls}
         </section>
       )}
       <section

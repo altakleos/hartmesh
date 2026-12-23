@@ -78,7 +78,15 @@ export function synthRefusal(
     case "not-yours":
     case "not-between-agents":
     case "not-available":
+    case "piece-working":
       return copy[reason];
+    case "newer-piece": {
+      const stands = copy["newer-piece"];
+      const because = extra?.because;
+      return typeof because === "string" && Object.hasOwn(stands, because)
+        ? stands[because as keyof typeof stands]
+        : stands.made;
+    }
     case "synth-none-free":
       return copy[reason](null);
     case "agents-none":

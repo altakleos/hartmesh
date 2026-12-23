@@ -34,6 +34,15 @@ export function createEnUS(product: string): Translations {
       unknown: "a colleague",
     },
     attention: {
+      newResult: "New result",
+      unfinished: "Did not finish",
+      result: "Result",
+      emptyEverything: "No questions or results yet.",
+      emptyTasksHelp: "Questions and results of your synths appear here.",
+      navWaiting: (pending) => `${pending} waiting for you`,
+      notStarted: (day) => `It did not start ${day}.`,
+      pausedThen: (day, name) =>
+        `It did not run ${day}, because ${name} was paused.`,
       navCount: (pending) => `${pending} waiting for your reply`,
       title: "Attention",
       question: "Question",
@@ -1199,6 +1208,23 @@ export function createEnUS(product: string): Translations {
           "This conversation belongs to an assignment. Nobody can be added to it or write in it.",
         "not-alone":
           "Someone else is in this conversation now, so it was not deleted. Press Remove from my list again to take it off your list only.",
+        "newer-piece": {
+          result: "A newer result has come since. Ask for changes to that one.",
+          done: "A newer result has come since. Reopen that one if it has to change.",
+          working:
+            "The task has gone on since and is being worked on. Wait for the new result.",
+          question:
+            "The task has gone on since and asks a question now. Answer that one.",
+          resume:
+            "The task has gone on since, and its newer piece waits to be resumed. Go on with that one.",
+          stopped:
+            "The task has gone on since and was stopped. Run it again if you still need a result.",
+          unfinished:
+            "The task has gone on since and did not finish. Resume its newer piece or run the task again.",
+          made: "The task has gone on since, so nobody works on this earlier piece any more.",
+        },
+        "piece-working":
+          "The task is about to run again. Wait for the new result and go on with that.",
         "not-in-folder": (file) =>
           `${file} is not in this conversation's files or in the library, so it cannot be shown or saved here.`,
         "files-full": {

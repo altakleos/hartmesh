@@ -81,7 +81,7 @@ export function WorkActivationRefusal({
   const copy = t.agentWork;
   const name = instance.name;
   let sentence: React.ReactNode =
-    synthRefusal(t, refusal.reason, reader) ??
+    synthRefusal(t, refusal.reason, reader, { extra: refusal.extra }) ??
     (onlyKnown ? null : t.agentInstances.operationError);
   switch (refusal.reason) {
     case "busy":

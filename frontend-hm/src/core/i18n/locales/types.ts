@@ -50,6 +50,14 @@ export interface Translations {
   };
   auth: { noSeats: string };
   attention: {
+    newResult: string;
+    unfinished: string;
+    result: string;
+    emptyEverything: string;
+    emptyTasksHelp: string;
+    navWaiting: (pending: number) => string;
+    notStarted: (day: string) => string;
+    pausedThen: (day: string, name: string) => string;
     navCount: (pending: number) => string;
     shared: (name: string) => string;
     working: (name: string) => string;
@@ -939,6 +947,18 @@ export interface Translations {
       "telegram-conversation": string;
       "assignment-conversation": string;
       "not-alone": string;
+      /** By how the task's newer piece stands. */
+      "newer-piece": {
+        result: string;
+        done: string;
+        working: string;
+        question: string;
+        resume: string;
+        stopped: string;
+        unfinished: string;
+        made: string;
+      };
+      "piece-working": string;
       "not-in-folder": (file: string) => string;
       "files-full": {
         owner: (name: string) => string;
