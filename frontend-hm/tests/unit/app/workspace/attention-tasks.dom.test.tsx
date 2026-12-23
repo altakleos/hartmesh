@@ -324,6 +324,9 @@ it("counts an opened result no more at onceand keeps it where it stands until th
   await screen.findByRole("tab", { name: "Waiting for you 2" });
   expect(screen.getByLabelText("2 waiting for you")).toBeTruthy();
   expect(rows()).toEqual(["b1", RESULT, "a1"]);
+  // The rows and the number agree.
+  await row(/^New result · opened Count the shelves/);
+  expect(screen.getAllByText(/· opened/)).toHaveLength(1);
   await answer();
   await act(() => client.invalidateQueries({ queryKey: ["attention"] }));
   expect(server.opened).toEqual([RESULT]);
@@ -416,6 +419,7 @@ it("counts it again when the report did not arrive, and sends it when the window
   fireEvent.click(await row(/New result/));
   await waitFor(() => expect(server.failOpened).toBe(0));
   await screen.findByRole("tab", { name: "Waiting for you 3" });
+  expect(screen.queryByText(/· opened/)).toBeNull();
   act(() => void document.dispatchEvent(new Event("visibilitychange")));
   await waitFor(() => expect(server.opened).toEqual([RESULT]));
   await screen.findByRole("tab", { name: "Waiting for you 2" });

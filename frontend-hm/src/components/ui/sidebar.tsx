@@ -48,6 +48,7 @@ type SidebarContextProps = {
   setOpenMobile: (open: boolean) => void;
   isMobile: boolean;
   toggleSidebar: () => void;
+  mark: React.ReactNode;
 };
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null);
@@ -65,11 +66,14 @@ function SidebarProvider({
   defaultOpen = true,
   open: openProp,
   onOpenChange: setOpenProp,
+  mark,
   className,
   style,
   children,
   ...props
 }: React.ComponentProps<"div"> & {
+  /** Shown on the button of a menu that lies hidden over the page; its text is added to the button's name. */
+  mark?: React.ReactNode;
   defaultOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -136,8 +140,18 @@ function SidebarProvider({
       openMobile,
       setOpenMobile,
       toggleSidebar,
+      mark,
     }),
-    [state, open, setOpen, isMobile, openMobile, setOpenMobile, toggleSidebar],
+    [
+      state,
+      open,
+      setOpen,
+      isMobile,
+      openMobile,
+      setOpenMobile,
+      toggleSidebar,
+      mark,
+    ],
   );
 
   return (
@@ -290,9 +304,12 @@ function SidebarTrigger({
   onClick,
   ...props
 }: React.ComponentProps<typeof Button>) {
-  const { open, openMobile, isMobile, opener, toggleSidebar } = useSidebar();
+  const { open, openMobile, isMobile, opener, toggleSidebar, mark } =
+    useSidebar();
   const copy = React.useContext(I18nContext)?.t.sidebar;
   const expanded = isMobile ? openMobile : open;
+  const marked = !!mark && isMobile && !openMobile;
+  const id = React.useId();
 
   return (
     <Button
@@ -307,7 +324,9 @@ function SidebarTrigger({
           ? (copy?.hideMenu ?? "Hide the menu")
           : (copy?.openMenu ?? "Open the menu")
       }
-      className={cn("size-9", className)}
+      id={marked ? `${id}button` : undefined}
+      aria-labelledby={marked ? `${id}button ${id}` : undefined}
+      className={cn("relative size-9", className)}
       onClick={(event) => {
         onClick?.(event);
         if (!event.defaultPrevented) {
@@ -318,6 +337,7 @@ function SidebarTrigger({
       {...props}
     >
       {expanded ? <PanelLeftCloseIcon /> : <PanelLeftOpenIcon />}
+      {marked && <span id={id}>{mark}</span>}
     </Button>
   );
 }

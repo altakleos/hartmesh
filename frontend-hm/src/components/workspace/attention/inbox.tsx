@@ -63,9 +63,12 @@ export function closedLabel(row: AttentionQuestion) {
 export function State({
   row,
   view,
+  usable = true,
 }: {
   row: AttentionQuestion;
   view: InboxView;
+  /** Whether its owner's answer would still be taken; without one nobody waits for it. */
+  usable?: boolean;
 }) {
   const {
     t: { attention: c },
@@ -107,9 +110,7 @@ export function State({
       return running === "running" || running === "starting"
         ? c.working(row.instance_name)
         : c.notResumed;
-    // An answer nobody can use any more is not waited for.
-    if (synth.data?.access === "owner")
-      return row.can_answer ? c.pending : null;
+    if (synth.data?.access === "owner") return usable ? c.pending : null;
     if (owner) return c.waiting(owner);
     return null;
   }

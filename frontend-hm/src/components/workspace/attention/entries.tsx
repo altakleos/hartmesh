@@ -162,6 +162,7 @@ export function EntryList({ selected, open }: ListProps) {
                   <EntryRow
                     entry={entry}
                     view={view}
+                    opened={!keys.has(entry.key)}
                     current={isCurrent(entry, selected)}
                     open={open}
                   />
@@ -197,11 +198,14 @@ export function EntryList({ selected, open }: ListProps) {
 function EntryRow({
   entry,
   view,
+  opened,
   current,
   open,
 }: {
   entry: AttentionEntry;
   view: InboxView;
+  /** It only keeps its place and counts no more. */
+  opened: boolean;
   current: boolean;
   open: ListProps["open"];
 }) {
@@ -266,14 +270,17 @@ function EntryRow({
         <Icon className="size-4" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-[13px] leading-5 font-semibold">
-          {kind}
+        <span className="block text-[13px] leading-5">
+          <span className="font-semibold">{kind}</span>
+          {opened && ` · ${c.opened}`}
         </span>{" "}
         <span className="line-clamp-2 text-[15px] leading-5.5 font-medium">
           {title}
         </span>{" "}
         <span className="text-muted-foreground block text-[13px] leading-5">
-          {request && !closed && <State view={view} row={request} />}
+          {request && !closed && (
+            <State view={view} row={request} usable={request.can_answer} />
+          )}
           {synth} · <time dateTime={entry.at}>{dayText(entry.at, locale)}</time>
         </span>
       </span>

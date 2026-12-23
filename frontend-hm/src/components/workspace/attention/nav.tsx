@@ -6,8 +6,30 @@ import { usePathname } from "next/navigation";
 import { SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { useAttentionEntries } from "@/core/attention/entries";
 import { useAttention } from "@/core/attention/hooks";
-import { useSynthTasks } from "@/core/features/hooks";
+import { useAgentInstances, useSynthTasks } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
+
+/** On the button of a hidden menu, where the number cannot be seen. */
+export function AttentionDot() {
+  const agents = useAgentInstances();
+  const tasks = useSynthTasks();
+  const { t } = useI18n();
+  const { data, isError } = useAttentionEntries(
+    "pending",
+    tasks && agents.known && agents.enabled && !agents.isLoading,
+  );
+  const waiting = isError ? 0 : (data?.pages[0]?.counts.pending ?? 0);
+  return waiting > 0 ? (
+    <>
+      <span
+        data-mark="attention"
+        aria-hidden
+        className="bg-primary absolute top-1/2 left-1/2 -mt-3 ml-1.5 size-2 rounded-full"
+      />
+      <span className="sr-only">{t.attention.navWaiting(waiting)}</span>
+    </>
+  ) : null;
+}
 
 export function AttentionNav({ enabled = true }: { enabled?: boolean }) {
   const tasks = useSynthTasks();
