@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 
 import { synthDetail, SYNTH_ID } from "../fixtures/synth";
 
@@ -20,11 +20,15 @@ async function openRunningChat(
     holdStatus = false,
     failStop,
     waiting = false,
+    join,
+    beforeCancel,
   }: {
     synth?: boolean;
     holdStatus?: boolean;
     failStop?: "refused" | "lost";
     waiting?: boolean;
+    join?: (route: Route) => Promise<void>;
+    beforeCancel?: () => Promise<void>;
   } = {},
 ) {
   const resident = synthDetail({ owner_id: "default", name: "Analyst" });
@@ -111,6 +115,7 @@ async function openRunningChat(
   await page.route(`${runs}/*/stream?*`, (route) => {
     joins.push(new URL(route.request().url()).pathname.split("/").at(-2)!);
     seen.push("stream asked");
+    return join?.(route);
   });
   page.on("requestfailed", (request) => {
     if (request.url().includes(`/runs/${RUN}/stream?`))
@@ -123,6 +128,7 @@ async function openRunningChat(
         status: 409,
         json: { detail: "The run is active on another worker" },
       });
+    await beforeCancel?.();
     stopped = true;
     seen.push("cancel answered");
     await route.fulfill({ status: 204 });
@@ -130,7 +136,7 @@ async function openRunningChat(
   await page.goto(chat);
   await expect(page.getByText(partial, { exact: true })).toBeVisible();
   if (holdStatus) await expect.poll(() => statusAsked).toBe(true);
-  else await expect.poll(() => joins).toEqual([RUN]);
+  else await expect.poll(() => joins).toContain(RUN);
   return {
     joins,
     seen,
@@ -156,13 +162,53 @@ for (const synth of [false, true]) {
     await box.fill("Record the delivery");
     await expect(send).toBeEnabled({ timeout: 3000 });
     await expect(stop).toHaveCount(0);
-    expect(seen).toEqual(["stream asked", "cancel answered", "stream dropped"]);
+    await expect
+      .poll(() => seen)
+      .toEqual(["stream asked", "cancel answered", "stream dropped"]);
     // A new visit has nothing to join and can send as well.
     await page.reload();
     await expect(page.getByText(partial, { exact: true })).toBeVisible();
     await box.fill("Record the delivery");
     await expect(send).toBeEnabled({ timeout: 3000 });
     expect(joins).toEqual([RUN]);
+  });
+}
+
+for (const failure of ["refused", "lost"] as const) {
+  test(`@phone Stop between two tries to join a ${failure} stream opens Send without an error`, async ({
+    page,
+  }) => {
+    let tries = 0;
+    let askCancel!: () => void;
+    const cancelAsked = new Promise<void>((resolve) => {
+      askCancel = resolve;
+    });
+    let lose!: () => void;
+    const lastLost = new Promise<void>((resolve) => {
+      lose = resolve;
+    });
+    const { box, notice, send, stop } = await openRunningChat(page, {
+      join: async (route) => {
+        tries += 1;
+        // Stop lands in the wait after the third try, the page's longest.
+        if (tries === 3) await cancelAsked;
+        if (failure === "refused") await route.fulfill({ status: 503 });
+        else await route.abort("connectionreset");
+        if (tries === 3) lose();
+      },
+      beforeCancel: async () => {
+        askCancel();
+        await lastLost;
+      },
+    });
+    await stop.click();
+    await expect(notice).toBeVisible({ timeout: 10_000 });
+    await box.fill("Record the delivery");
+    await expect(send).toBeEnabled({ timeout: 1000 });
+    // An error would follow when the wait is over.
+    await page.waitForTimeout(1000);
+    await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
+    expect(tries).toBe(3);
   });
 }
 

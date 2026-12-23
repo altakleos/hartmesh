@@ -233,6 +233,39 @@ export async function cancelActiveThreadRun(threadId: string): Promise<void> {
   clearReconnectRun(threadId, runId);
 }
 
+/**
+ * Ends a run stream the moment it is stopped. The SDK's and this client's
+ * waits before another try do not watch the signal, and the chat counts as
+ * running until the stream has ended.
+ */
+async function* endOnAbort(
+  stream: AsyncGenerator<StreamPart>,
+  signal: AbortSignal | undefined,
+): AsyncGenerator<StreamPart> {
+  let fail: (error: Error) => void = () => undefined;
+  const stop = () =>
+    fail(new DOMException("AbortError: stopped", "AbortError"));
+  signal?.addEventListener("abort", stop);
+  try {
+    while (true) {
+      const entry = await new Promise<IteratorResult<StreamPart>>(
+        (resolve, reject) => {
+          fail = reject;
+          if (signal?.aborted) stop();
+          else stream.next().then(resolve, reject);
+        },
+      );
+      if (entry.done) return;
+      yield entry.value;
+    }
+  } finally {
+    signal?.removeEventListener("abort", stop);
+    // A pending wait finishes first, so do not await it. The stopped stream
+    // then closes at its next step.
+    void stream.return(undefined).catch(() => undefined);
+  }
+}
+
 async function* recoverStreamReplayGaps({
   client,
   threadId,
@@ -280,7 +313,6 @@ async function* recoverStreamReplayGaps({
       if (
         !threadId ||
         !runId ||
-        signal?.aborted ||
         !(error instanceof Error) ||
         !(
           /Unable to connect|Failed to fetch|Load failed|NetworkError|network error|terminated/i.test(
@@ -298,7 +330,6 @@ async function* recoverStreamReplayGaps({
       await new Promise((resolve) =>
         setTimeout(resolve, 250 * transportAttempts),
       );
-      if (signal?.aborted) throw error;
       stream = resume(runId, cursor);
       continue;
     }
@@ -333,6 +364,8 @@ async function* recoverStreamReplayGaps({
       .catch((error: unknown) => {
         throw new StreamReplayGapError(gap, recoveryAttempts, error);
       });
+    // A stopped run must not come back as the one to rejoin.
+    if (signal?.aborted) return;
     if (durableState.values != null) {
       yield { event: "values", data: durableState.values };
     }
@@ -505,7 +538,7 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
       yield* handleInactiveRunStream({
         threadId,
         expectedRunId: () => runId,
-        stream: recoveredStream,
+        stream: endOnAbort(recoveredStream, sanitizedPayload?.signal),
       });
     } catch (error) {
       submissionFailed(payload?.metadata ?? payload?.input, error);
@@ -532,7 +565,7 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
     }
   }) as typeof client.runs.cancel;
 
-  client.runs.joinStream = async function* (threadId, runId, options) {
+  const joinRun = async function* (threadId, runId, options) {
     // Short-circuit reconnects to runs that have already finished: otherwise a
     // reload after the backend's stream bridge is reaped blocks forever on a
     // drained condition variable, pinning ``isLoading`` true so the first
@@ -563,6 +596,11 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
       }),
     });
   } as typeof client.runs.joinStream;
+  client.runs.joinStream = ((threadId, runId, options) =>
+    endOnAbort(
+      joinRun(threadId, runId, options),
+      options instanceof AbortSignal ? options : options?.signal,
+    )) as typeof client.runs.joinStream;
 
   return client;
 }
