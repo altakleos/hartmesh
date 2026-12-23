@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from app.scheduler.service import ScheduledTaskService
+from app.scheduler.workers import Worker
 
 logger = logging.getLogger(__name__)
 _OVERDUE_ENDS_PER_POLL = 16
@@ -38,6 +38,7 @@ def duration_words(seconds: int) -> str:
 class _Retirement:
     occurrence_id: str
     run_id: str
+    worker: Worker
     attempts: int = 0
     next_attempt_at: datetime | None = None
     watched: bool = False
@@ -52,20 +53,8 @@ async def get_owned_worker_task(manager, run_id: str) -> asyncio.Task | None:
 
 
 class TimeBoundedScheduledTaskService(ScheduledTaskService):
-    def __init__(
-        self,
-        *,
-        max_run_seconds: int | None = None,
-        stop_run: Callable[[str], Awaitable[object]] | None = None,
-        run_is_live: Callable[[str], Awaitable[bool | None]] | None = None,
-        get_run_task: Callable[[str], Awaitable[asyncio.Task | None]] | None = None,
-        **kwargs,
-    ) -> None:
+    def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
-        self._max_run_seconds = max_run_seconds
-        self._stop_run = stop_run
-        self._run_is_live = run_is_live
-        self._get_run_task = get_run_task
         self._retiring: dict[str, _Retirement] = {}
         self._retirement_offset = 0
         self._confirmations: set[asyncio.Task] = set()
@@ -91,7 +80,8 @@ class TimeBoundedScheduledTaskService(ScheduledTaskService):
         failure propagates, so the caller skips reconciliation for this poll
         rather than freeing capacity it cannot account for.
         """
-        if self._get_run_task is None:
+        get_run_task = self._run_worker.get_run_task
+        if get_run_task is None:
             return frozenset()
         rows = await self._task_run_repo.list_overdue_running(started_before=now, limit=_RECONCILE_LOOKUP_LIMIT)
         owned = set()
@@ -99,7 +89,7 @@ class TimeBoundedScheduledTaskService(ScheduledTaskService):
             occurrence_id, run_id = row.get("id"), row.get("run_id")
             if not occurrence_id or not run_id:
                 continue
-            task = await asyncio.wait_for(self._get_run_task(run_id), timeout=_OBSERVATION_TIMEOUT_SECONDS)
+            task = await asyncio.wait_for(get_run_task(run_id), timeout=_OBSERVATION_TIMEOUT_SECONDS)
             if task is not None and not task.done():
                 owned.add(occurrence_id)
         return frozenset(owned)
@@ -108,15 +98,18 @@ class TimeBoundedScheduledTaskService(ScheduledTaskService):
         key = occurrence["id"]
         state = self._retiring.get(key)
         if state is None or state.run_id != occurrence["run_id"]:
-            state = self._retiring[key] = _Retirement(key, occurrence["run_id"])
+            state = self._retiring[key] = _Retirement(key, occurrence["run_id"], self._worker_for(occurrence))
         return state
 
     async def _stop_overdue_runs(self, *, now: datetime) -> None:
-        if self._max_run_seconds is None or self._stop_run is None:
-            return
-        error = f"the task did not finish within {duration_words(self._max_run_seconds)}; execution retirement was unconfirmed at timeout"
+        for worker in self._workers:
+            if worker.max_run_seconds is not None:
+                await self._stop_overdue_runs_of(worker, max_run_seconds=worker.max_run_seconds, now=now)
+
+    async def _stop_overdue_runs_of(self, worker: Worker, *, max_run_seconds: int, now: datetime) -> None:
+        error = f"the task did not finish within {duration_words(max_run_seconds)}; execution retirement was unconfirmed at timeout"
         try:
-            overdue = await self._task_run_repo.list_overdue_running(started_before=now - timedelta(seconds=self._max_run_seconds), limit=_OVERDUE_ENDS_PER_POLL)
+            overdue = await self._task_run_repo.list_overdue_running(started_before=now - timedelta(seconds=max_run_seconds), limit=_OVERDUE_ENDS_PER_POLL, kinds=worker.kinds)
         except Exception:
             logger.exception("Scheduled task poll could not look for overdue runs; retrying next poll")
             return
@@ -160,29 +153,28 @@ class TimeBoundedScheduledTaskService(ScheduledTaskService):
     async def _observe_and_retry(self, state: _Retirement, *, now: datetime) -> None:
         if not state.drained:
             try:
-                if self._get_run_task is not None:
-                    task = await asyncio.wait_for(self._get_run_task(state.run_id), timeout=_OBSERVATION_TIMEOUT_SECONDS)
-                    if task is not None:
-                        state.drained = task.done()
-                        if not state.watched:
-                            # Completion notification precedes runtime cleanup;
-                            # the actual worker's done callback is the boundary.
-                            task.add_done_callback(lambda _, state=state: self._worker_done(state))
-                            state.watched = True
-                elif self._run_is_live is not None:
-                    state.drained = await asyncio.wait_for(self._run_is_live(state.run_id), timeout=_OBSERVATION_TIMEOUT_SECONDS) is False
+                ended = await asyncio.wait_for(state.worker.ended(state.run_id), timeout=_OBSERVATION_TIMEOUT_SECONDS)
+                if isinstance(ended, asyncio.Future):
+                    state.drained = ended.done()
+                    if not state.watched:
+                        # Completion notification precedes runtime cleanup;
+                        # the actual worker's done callback is the boundary.
+                        ended.add_done_callback(lambda _, state=state: self._worker_done(state))
+                        state.watched = True
+                else:
+                    state.drained = ended is True
             except Exception:
                 logger.warning("Scheduled task-run %s: worker retirement is unknown; retaining capacity", state.occurrence_id, exc_info=True)
         if state.drained:
             await self._confirm(state)
             return
-        if self._stop_run is None or state.attempts >= 4 or (state.next_attempt_at is not None and now < state.next_attempt_at):
+        if state.attempts >= 4 or (state.next_attempt_at is not None and now < state.next_attempt_at):
             return
         state.attempts += 1
         if state.attempts <= len(_STOP_RETRY_DELAYS):
             state.next_attempt_at = now + timedelta(seconds=_STOP_RETRY_DELAYS[state.attempts - 1])
         try:
-            outcome = await asyncio.wait_for(self._stop_run(state.run_id), timeout=_STOP_REQUEST_TIMEOUT_SECONDS)
+            outcome = await asyncio.wait_for(state.worker.stop(state.run_id), timeout=_STOP_REQUEST_TIMEOUT_SECONDS)
         except Exception:
             logger.warning("Scheduled task-run %s: Stop attempt %d was not acknowledged; capacity remains held", state.occurrence_id, state.attempts, exc_info=True)
         else:
@@ -193,7 +185,7 @@ class TimeBoundedScheduledTaskService(ScheduledTaskService):
     async def _supervise_retirements(self, *, now: datetime) -> None:
         # Stable bounded pages rotate so unknown old owners cannot starve later
         # local workers. Removal can shift an offset; the next pass revisits it.
-        rows = await self._task_run_repo.list_retirement_pending(limit=_OVERDUE_ENDS_PER_POLL, offset=self._retirement_offset)
+        rows = await self._task_run_repo.list_retirement_pending(limit=_OVERDUE_ENDS_PER_POLL, offset=self._retirement_offset, kinds=self._kinds)
         self._retirement_offset = self._retirement_offset + len(rows) if len(rows) == _OVERDUE_ENDS_PER_POLL else 0
         for row in rows:
             if row.get("run_id"):
@@ -201,7 +193,7 @@ class TimeBoundedScheduledTaskService(ScheduledTaskService):
 
     async def _a_stopped_run_is_still_unwinding(self, *, now: datetime) -> bool:
         await self._supervise_retirements(now=now)
-        return bool(await self._task_run_repo.list_retirement_pending(limit=1))
+        return bool(await self._task_run_repo.list_retirement_pending(limit=1, kinds=self._kinds))
 
     async def start(self) -> None:
         self._closed = False

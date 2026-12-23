@@ -13,13 +13,14 @@ from zoneinfo import ZoneInfo
 
 from app.gateway.scheduled_task_errors import scheduler_error
 from deerflow.persistence.scheduled_task_runs.finalization import is_host_pause_marker
+from deerflow.persistence.scheduled_tasks.model import RUN_CONTEXT_MODES
 from deerflow.scheduler.schedules import MAX_INTERVAL_SECONDS, canonical_once_run_at, next_run_at, normalize_cron_expression, parse_interval_seconds, validate_timezone
 from deerflow.scheduler.stop_rule import MAX_STOP_CONDITION_CHARS, normalize_stop_condition
 from deerflow.utils.goal_objective import MAX_GOAL_OBJECTIVE_CHARS, normalize_goal_objective
 
 FREQUENT_THRESHOLD_SECONDS = 3600
 TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "cancelled"})
-CONTEXT_MODES = frozenset({"fresh_thread_per_run", "reuse_thread"})
+CONTEXT_MODES = RUN_CONTEXT_MODES
 SCHEDULE_TYPES = frozenset({"once", "cron", "interval"})
 # Fields a PATCH (or chat update) may clear by sending null.
 CLEARABLE_FIELDS = frozenset({"goal_objective", "max_runs", "end_at", "stop_condition"})

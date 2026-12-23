@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import operator
 import re
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -20,9 +21,11 @@ from deerflow.persistence.scheduled_task_runs.projection import account_launch, 
 from deerflow.persistence.scheduled_task_runs.retirement import EXECUTION_RETIREMENT_PENDING, blocks_thread, holds_execution, holds_occurrence, retirement_pending
 from deerflow.persistence.scheduled_tasks.model import (
     ACTIVE_RUN_STATUSES,
+    RUN_CONTEXT_MODES,
     TERMINAL_RUN_STATUSES,
     ScheduledTaskRow,
     ScheduledTaskRunStatus,
+    occurrence_is_of,
 )
 from deerflow.runtime.events.terminal import RecoveryTerminalPublisher, RecoveryTerminalTarget
 from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
@@ -173,6 +176,13 @@ class ScheduledTaskAdmissionRejected(Exception):
 
 
 class ScheduledTaskRunRepository:
+    """Occurrences of scheduled tasks.
+
+    The queue, the lists the scheduler works through and every recovery take
+    the ``kinds`` of task they look at. Without a word they mean the runs of
+    the agent, so a kind added later is only touched where its worker asks.
+    """
+
     def __init__(
         self,
         session_factory: async_sessionmaker[AsyncSession],
@@ -488,16 +498,17 @@ class ScheduledTaskRunRepository:
         async with self._sf() as session:
             return sorted((await session.execute(stmt)).scalars())
 
-    async def list_overdue_running(self, *, started_before: datetime, limit: int) -> list[dict[str, Any]]:
-        """Occurrences still ``running`` that started before the cutoff, oldest first, each with its task's owner.
+    async def list_overdue_running(self, *, started_before: datetime, limit: int, kinds: Collection[str] = RUN_CONTEXT_MODES) -> list[dict[str, Any]]:
+        """Occurrences still ``running`` that started before the cutoff, oldest first, each with its task's owner and kind.
 
         ``started_at`` is written when the run is launched, so a row without it
         (one whose launch bookkeeping failed) is never overdue here.
         """
         stmt = (
-            select(ScheduledTaskRunRow, ScheduledTaskRow.user_id)
+            select(ScheduledTaskRunRow, ScheduledTaskRow.user_id, ScheduledTaskRow.context_mode)
             .join(ScheduledTaskRow, ScheduledTaskRow.id == ScheduledTaskRunRow.task_id)
             .where(
+                ScheduledTaskRow.context_mode.in_(kinds),
                 ScheduledTaskRunRow.status == "running",
                 ScheduledTaskRunRow.started_at.is_not(None),
                 ScheduledTaskRunRow.started_at < started_before,
@@ -507,12 +518,19 @@ class ScheduledTaskRunRepository:
         )
         async with self._sf() as session:
             result = await session.execute(stmt)
-            return [{**self._row_to_dict(row), "user_id": user_id} for row, user_id in result.all()]
+            return [{**self._row_to_dict(row), "user_id": user_id, "context_mode": kind} for row, user_id, kind in result.all()]
 
-    async def list_retirement_pending(self, *, limit: int = 16, offset: int = 0) -> list[dict[str, Any]]:
-        stmt = select(ScheduledTaskRunRow).where(retirement_pending(ScheduledTaskRunRow)).order_by(ScheduledTaskRunRow.created_at, ScheduledTaskRunRow.id).limit(limit).offset(offset)
+    async def list_retirement_pending(self, *, limit: int = 16, offset: int = 0, kinds: Collection[str] = RUN_CONTEXT_MODES) -> list[dict[str, Any]]:
+        stmt = (
+            select(ScheduledTaskRunRow, ScheduledTaskRow.context_mode)
+            .outerjoin(ScheduledTaskRow, ScheduledTaskRow.id == ScheduledTaskRunRow.task_id)
+            .where(retirement_pending(ScheduledTaskRunRow), occurrence_is_of(ScheduledTaskRunRow, kinds))
+            .order_by(ScheduledTaskRunRow.created_at, ScheduledTaskRunRow.id)
+            .limit(limit)
+            .offset(offset)
+        )
         async with self._sf() as session:
-            return [self._row_to_dict(row) for row in (await session.execute(stmt)).scalars()]
+            return [{**self._row_to_dict(row), "context_mode": kind} for row, kind in (await session.execute(stmt)).all()]
 
     async def confirm_execution_retirement(self, run_record_id: str, *, run_id: str) -> bool:
         """Release only a matching execution hold; never rewrite terminal history."""
@@ -534,12 +552,14 @@ class ScheduledTaskRunRepository:
         limit: int,
         per_user_max_concurrent_runs: int = 0,
         created_after: datetime | None = None,
+        kinds: Collection[str] = RUN_CONTEXT_MODES,
     ) -> list[dict[str, Any]]:
         """The next bounded drain batch, fair to task owners (see ``_fair_queue_statement``)."""
         stmt = self._fair_queue_statement(
             limit=limit,
             per_user_max_concurrent_runs=per_user_max_concurrent_runs,
             created_after=created_after,
+            kinds=kinds,
         )
         async with self._sf() as session:
             result = await session.execute(stmt)
@@ -551,9 +571,12 @@ class ScheduledTaskRunRepository:
         limit: int,
         per_user_max_concurrent_runs: int = 0,
         created_after: datetime | None = None,
+        kinds: Collection[str] = RUN_CONTEXT_MODES,
     ):
         """SELECT for the next bounded drain batch, fair to task owners.
 
+        Rows of other ``kinds`` are left out before ranking and the limit, so
+        they take no place in the batch; what they execute still counts.
         Only same-thread FIFO heads are eligible. Any running or launching
         occurrence on the thread blocks all waiting rows. Queued rows
         at or before ``created_after`` are due for timeout and are excluded before
@@ -587,7 +610,7 @@ class ScheduledTaskRunRepository:
             .subquery("executing")
         )
         owner_task = aliased(ScheduledTaskRow)
-        eligible_conditions = [candidate.status == "queued", ~older_same_thread]
+        eligible_conditions = [candidate.status == "queued", occurrence_is_of(candidate, kinds), ~older_same_thread]
         if created_after is not None:
             eligible_conditions.append(candidate.created_at > created_after)
         eligible = (
@@ -777,6 +800,7 @@ class ScheduledTaskRunRepository:
         created_before: datetime,
         error: str,
         now: datetime,
+        kinds: Collection[str] = RUN_CONTEXT_MODES,
     ) -> list[dict[str, Any]]:
         """Expire waiting rows and update each parent in one transaction.
 
@@ -796,6 +820,7 @@ class ScheduledTaskRunRepository:
                         .where(
                             ScheduledTaskRunRow.status == "queued",
                             ScheduledTaskRunRow.created_at <= created_before,
+                            occurrence_is_of(ScheduledTaskRunRow, kinds),
                         )
                         .order_by(
                             ScheduledTaskRunRow.task_id.asc(),
@@ -1015,7 +1040,7 @@ class ScheduledTaskRunRepository:
             await session.commit()
             return True
 
-    async def recover_expired_launch_claims(self, *, error: str, now: datetime) -> int:
+    async def recover_expired_launch_claims(self, *, error: str, now: datetime, kinds: Collection[str] = RUN_CONTEXT_MODES) -> int:
         """Recover single-instance claims that outlived their short lease.
 
         Each candidate commits in its own transaction. A damaged occurrence
@@ -1028,6 +1053,7 @@ class ScheduledTaskRunRepository:
                 select(ScheduledTaskRunRow.id, ScheduledTaskRunRow.task_id)
                 .where(
                     ScheduledTaskRunRow.status == "launching",
+                    occurrence_is_of(ScheduledTaskRunRow, kinds),
                     or_(ScheduledTaskRunRow.lease_expires_at.is_(None), ScheduledTaskRunRow.lease_expires_at < _launch_lease_time(session)),
                 )
                 .order_by(ScheduledTaskRunRow.task_id.asc(), ScheduledTaskRunRow.id.asc())
@@ -1152,7 +1178,7 @@ class ScheduledTaskRunRepository:
             result = await session.execute(stmt)
             return result.scalars().first() is not None
 
-    async def mark_stale_active_runs(self, *, error: str) -> int:
+    async def mark_stale_active_runs(self, *, error: str, kinds: Collection[str] = RUN_CONTEXT_MODES) -> int:
         """Recover single-instance launch claims and fail orphaned live runs.
 
         Waiting rows are durable queue entries and survive restart. A
@@ -1171,7 +1197,7 @@ class ScheduledTaskRunRepository:
                 ScheduledTaskRunRow.task_id,
                 ScheduledTaskRunRow.attempt_count,
             )
-            .where(ScheduledTaskRunRow.status.in_(EXECUTING_RUN_STATUSES))
+            .where(ScheduledTaskRunRow.status.in_(EXECUTING_RUN_STATUSES), occurrence_is_of(ScheduledTaskRunRow, kinds))
             .order_by(
                 ScheduledTaskRunRow.task_id.asc(),
                 ScheduledTaskRunRow.id.asc(),
@@ -1244,6 +1270,7 @@ class ScheduledTaskRunRepository:
         error: str,
         now: datetime,
         lease_grace_seconds: int = 10,
+        kinds: Collection[str] = RUN_CONTEXT_MODES,
     ) -> int:
         """Reconcile only rows whose underlying owner is no longer live.
 
@@ -1258,6 +1285,7 @@ class ScheduledTaskRunRepository:
                 now=now,
                 lease_grace_seconds=lease_grace_seconds,
                 recovery_targets=recovery_targets,
+                kinds=kinds,
             )
         finally:
             if self._recovery_terminal_publisher is not None:
@@ -1278,6 +1306,7 @@ class ScheduledTaskRunRepository:
         now: datetime,
         lease_grace_seconds: int,
         recovery_targets: list[RecoveryTerminalTarget],
+        kinds: Collection[str],
     ) -> int:
         async with self._sf() as session:
             result = await session.execute(
@@ -1285,7 +1314,7 @@ class ScheduledTaskRunRepository:
                     ScheduledTaskRunRow.id,
                     ScheduledTaskRunRow.task_id,
                 )
-                .where(ScheduledTaskRunRow.status.in_(EXECUTING_RUN_STATUSES))
+                .where(ScheduledTaskRunRow.status.in_(EXECUTING_RUN_STATUSES), occurrence_is_of(ScheduledTaskRunRow, kinds))
                 .order_by(
                     ScheduledTaskRunRow.task_id.asc(),
                     ScheduledTaskRunRow.id.asc(),

@@ -6,16 +6,16 @@ import inspect
 import logging
 import socket
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
 from app.channels.capabilities import supports_proactive_group_notifications, supports_proactive_notifications
 from app.channels.notification_groups import is_notification_group
 from app.scheduler.notification_text import NOTIFICATION_LOCALES
+from app.scheduler.workers import RunWorker, Wait, Worker, is_overlap_conflict
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_events import ScheduledTaskEventRepository
@@ -27,48 +27,17 @@ from deerflow.persistence.scheduled_task_runs.sql import run_number_expression
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.im_notifications import ImNotificationPreferencesRepository
 from deerflow.persistence.user.model import UserPreferenceRow
-from deerflow.runtime import ConflictError, RunRecord
+from deerflow.runtime import RunRecord
 from deerflow.runtime.run_origin import origin_kind_of
 from deerflow.runtime.runs.capture_io import run_capture_io
 from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
-from deerflow.scheduler.host_notes import RUN_ERROR_DELETED_WHILE_QUEUED, RUN_ERROR_INTERRUPTED, RUN_ERROR_LEASE_LOST, RUN_ERROR_PAUSED_WHILE_QUEUED, RUN_ERROR_QUEUE_TIMEOUT, RUN_ERROR_RESTARTED
+from deerflow.scheduler.host_notes import RUN_ERROR_DELETED_WHILE_QUEUED, RUN_ERROR_INTERRUPTED, RUN_ERROR_PAUSED_WHILE_QUEUED, RUN_ERROR_QUEUE_TIMEOUT
 from deerflow.scheduler.runtime import ScheduledLaunchClaim
-from deerflow.scheduler.schedules import pauses_unschedulable, should_advance_schedule_cursor, stored_next_run_at, validate_timezone
-from deerflow.scheduler.stop_rule import launch_prompt
+from deerflow.scheduler.schedules import pauses_unschedulable, should_advance_schedule_cursor, stored_next_run_at
 from deerflow.trace_context import ensure_trace_context
 from deerflow.utils.thread_id import validate_thread_id
 
 logger = logging.getLogger(__name__)
-
-
-def _zone_is_placeholder(task: dict[str, Any]) -> bool:
-    """Whether the stored "UTC" only means "no zone was needed" (timezone_source not_needed).
-
-    A chat can save an interval task, or a one-time task whose run_at carries
-    an offset, without knowing the user's zone; it stores "UTC". Those times
-    are shown in the viewer's zone, so a UTC wall-clock time must not appear
-    in the run conversation's title.
-    """
-    if task.get("timezone") != "UTC":
-        return False
-    if task.get("schedule_type") == "interval":
-        return True
-    if task.get("schedule_type") == "once":
-        run_at = (task.get("schedule_spec") or {}).get("run_at")
-        try:
-            return isinstance(run_at, str) and datetime.fromisoformat(run_at).tzinfo is not None
-        except ValueError:
-            return False
-    return False
-
-
-def _as_utc(value: datetime | str | None) -> datetime | None:
-    """A stored timestamp (ISO string from the repository, or a datetime) as aware UTC."""
-    if value is None:
-        return None
-    if isinstance(value, str):
-        value = datetime.fromisoformat(f"{value[:-1]}+00:00" if value.endswith("Z") else value)
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def _as_utc_or_none(value: object) -> datetime | None:
@@ -203,8 +172,6 @@ _ACTIVE_RUN_CONFLICT_ERROR = "task already has an active run"
 # A manual trigger whose task changed between read and admission. The REST
 # trigger and the chat trial map this exact outcome error to ``task_changed``.
 TASK_CHANGED_ERROR = "scheduled task changed before trigger admission"
-_RESTART_RECOVERY_ERROR = RUN_ERROR_RESTARTED
-_LEASE_RECOVERY_ERROR = RUN_ERROR_LEASE_LOST
 _QUEUE_TIMEOUT_ERROR = RUN_ERROR_QUEUE_TIMEOUT
 
 
@@ -228,6 +195,11 @@ class ScheduledTaskService:
         own_stop_available: bool | None = None,
         resolve_human_input_request: Callable[[RunRecord], Any] | None = None,
         event_store=None,
+        max_run_seconds: int | None = None,
+        stop_run: Callable[[str], Awaitable[object]] | None = None,
+        run_is_live: Callable[[str], Awaitable[bool | None]] | None = None,
+        get_run_task: Callable[[str], Awaitable[asyncio.Task | None]] | None = None,
+        workers: Sequence[Worker] = (),
     ) -> None:
         self._event_store = event_store
         self._task_repo = task_repo
@@ -241,8 +213,6 @@ class ScheduledTaskService:
         # owner always leaves a slot for everyone else.
         self._max_concurrent_runs_per_user = min(max_concurrent_runs_per_user, max_concurrent_runs) if max_concurrent_runs_per_user > 0 else 0
         self._queue_timeout_seconds = queue_timeout_seconds
-        self._multi_instance = multi_instance
-        self._run_lease_grace_seconds = run_lease_grace_seconds
         # Notification outbox wiring (issue #4254): both repos must be present
         # for IM notices. The finalization observer stages them in the outcome's
         # transaction (it reads bindings in that session); the delivery worker
@@ -251,34 +221,36 @@ class ScheduledTaskService:
         self._notification_repo = notification_repo
         self._web_notice_observer = web_notice_observer
         self._resolve_human_input_request = resolve_human_input_request
-        # Whether scheduled runs get stop_scheduled_task (scheduler.tool_enabled).
-        # Decides how a launch phrases the user's stop rule (stop_rule.launch_prompt).
-        # None (production) reads the live config at each launch, the same source
-        # the run itself uses to grant the tool; a bool is a fixed test override.
-        self._own_stop_available = own_stop_available
         self._lease_owner = f"{socket.gethostname()}:{uuid.uuid4().hex}"
         self._task: asyncio.Task | None = None
         self._stop = asyncio.Event()
-        self._skip_next_lease_reconciliation = False
+        self._run_worker = RunWorker(
+            task_repo=task_repo,
+            task_run_repo=task_run_repo,
+            launch_run=lambda **kwargs: self._launch_run(**kwargs),
+            unwinding=lambda now: self._locally_unwinding_task_run_ids(now=now),
+            own_stop_available=own_stop_available,
+            multi_instance=multi_instance,
+            run_lease_grace_seconds=run_lease_grace_seconds,
+            max_run_seconds=max_run_seconds,
+            stop_run=stop_run,
+            run_is_live=run_is_live,
+            get_run_task=get_run_task,
+        )
+        # Tasks of a kind no worker takes are never claimed, started or ended.
+        self._workers: tuple[Worker, ...] = (self._run_worker, *workers)
+        self._kinds = frozenset().union(*(worker.kinds for worker in self._workers))
         self._install_finalization_observers()
 
-    async def _can_stop_itself(self) -> bool:
-        """Whether the launched run will be given stop_scheduled_task.
-
-        Read per launch from the live config, like ``start_run`` (which decides
-        whether the run gets the tool) and ``/api/features``, so a config reload
-        never tells a run to call a tool it does not have.
-        """
-        if self._own_stop_available is not None:
-            return self._own_stop_available
-        from deerflow.config.app_config import get_app_config
-        from deerflow.scheduler.runtime import scheduler_tools_enabled
-
-        try:
-            return scheduler_tools_enabled(await asyncio.to_thread(get_app_config))
-        except Exception:
-            logger.warning("Could not read the scheduler tool setting; phrasing the stop rule without the tool", exc_info=True)
-            return False
+    def _worker_for(self, row: dict[str, Any]) -> Worker:
+        kind = row.get("context_mode")
+        if kind is None:
+            # Only an occurrence whose task is gone has no kind.
+            return self._run_worker
+        for worker in self._workers:
+            if kind in worker.kinds:
+                return worker
+        raise LookupError(f"no worker for scheduled tasks of kind {kind!r}")
 
     @property
     def is_running(self) -> bool:
@@ -463,51 +435,11 @@ class ScheduledTaskService:
         return frozenset()
 
     async def run_once(self, *, now: datetime) -> None:
-        if self._multi_instance:
-            if self._skip_next_lease_reconciliation:
-                self._skip_next_lease_reconciliation = False
-            else:
-                await self._reconcile_active_state(now=now)
-        else:
+        for worker in self._workers:
             try:
-                await self._task_run_repo.recover_expired_launch_claims(
-                    error=_LEASE_RECOVERY_ERROR,
-                    now=now,
-                )
+                await worker.recover(now=now)
             except Exception:
-                # Like the reconciliation below: a failed recovery pass must
-                # not keep every other due task from being admitted.
-                logger.exception("Failed to recover expired scheduled launch claims")
-            try:
-                finalized = await self._task_repo.reconcile_terminal_runs(now=now, skip_task_run_ids=await self._locally_unwinding_task_run_ids(now=now))
-                if finalized:
-                    logger.info("Finalized %d scheduled occurrence(s) from terminal durable runs", finalized)
-            except Exception:
-                # The pass already isolates per-occurrence failures; a remaining
-                # failure (e.g. the candidate query) must not skip admission or
-                # queue draining for this poll.
-                logger.exception("Failed to reconcile terminal scheduled runs")
-            # A startup repair that failed once keeps its exact identity for a
-            # targeted retry. No later single-instance poll revisits an orphaned
-            # ``running`` occurrence, or a ``running`` once parent, otherwise.
-            try:
-                retried = await self._task_run_repo.retry_pending_startup_recovery(
-                    error=_RESTART_RECOVERY_ERROR,
-                    now=now,
-                )
-                if retried:
-                    logger.warning("Reconciled %d scheduled occurrence(s) on startup recovery retry", retried)
-            except Exception:
-                logger.exception("Failed to retry startup scheduled occurrence recovery")
-            try:
-                retried = await self._task_repo.retry_pending_startup_once_tasks(
-                    error=_RESTART_RECOVERY_ERROR,
-                    now=now,
-                )
-                if retried:
-                    logger.warning("Reconciled %d stuck once task(s) on startup recovery retry", retried)
-            except Exception:
-                logger.exception("Failed to retry startup once task reconciliation")
+                logger.exception("Failed to recover scheduled occurrences of %s", sorted(worker.kinds))
         try:
             await self._expire_waiting_runs(now=now)
         except Exception:
@@ -524,6 +456,7 @@ class ScheduledTaskService:
             lease_owner=self._lease_owner,
             lease_seconds=self._lease_seconds,
             limit=self._max_concurrent_runs,
+            kinds=self._kinds,
         )
         for task in claimed:
             try:
@@ -538,23 +471,7 @@ class ScheduledTaskService:
                     task.get("id"),
                 )
 
-    @staticmethod
-    def _is_overlap_conflict(exc: Exception) -> bool:
-        if isinstance(exc, ConflictError):
-            return True
-        # ``start_run`` converts a run-manager admission conflict into this
-        # typed HTTP 409. Other 409s (idempotency-key mismatch, thread or
-        # assistant drift) are permanent launch failures; retrying them would
-        # keep the occurrence queued until the queue timeout.
-        #
-        # Keep the import local to avoid changing the scheduler module's
-        # load-time import graph. The scheduler is wired by the Gateway, where
-        # ``app.gateway.services`` is already loaded, so this lookup is
-        # guaranteed; do not make it optional without moving the
-        # classification to a dependency that is always importable here.
-        from app.gateway.services import BusyThreadConflict
-
-        return isinstance(exc, BusyThreadConflict)
+    _is_overlap_conflict = staticmethod(is_overlap_conflict)
 
     @staticmethod
     def _task_status_for_failure(task: dict[str, Any], *, trigger: str) -> str:
@@ -569,7 +486,7 @@ class ScheduledTaskService:
 
     @staticmethod
     def _task_status_for_launch(task: dict[str, Any], *, trigger: str, next_at: datetime | None) -> str:
-        # The task-level status to write once _launch_run has produced a live
+        # The task-level status to write once the worker has produced a live
         # run. A `once` task stays "running" until handle_run_completion
         # observes the real terminal outcome; declaring "completed" at launch
         # would stick if the run fails or the process dies (startup
@@ -631,6 +548,7 @@ class ScheduledTaskService:
         now: datetime,
         trigger: str,
     ) -> dict[str, Any]:
+        self._worker_for(task)  # refuses a kind nobody takes before anything is written
         end_check = getattr(self._task_repo, "complete_if_ended", None)
         if trigger == "scheduled" and callable(end_check) and await end_check(task["id"], user_id=task.get("user_id"), now=now):
             return {"outcome": "completed", "task_run_id": None, "run_id": None, "thread_id": task.get("thread_id"), "error": None}
@@ -783,6 +701,11 @@ class ScheduledTaskService:
         task_run_id = queued["id"]
         execution_thread_id = queued["thread_id"]
         trigger = queued["trigger"]
+        worker = self._worker_for(task)
+        try:
+            await worker.preflight()
+        except Wait as wait:
+            return self._queued_result(task_run_id, execution_thread_id, error=wait.reason)
         claimed = await self._task_run_repo.claim_queued_run(
             task_run_id,
             lease_owner=self._lease_owner,
@@ -801,41 +724,15 @@ class ScheduledTaskService:
         # distinguish the two attempts.
         claim_attempt = int(claimed["attempt_count"]) if claimed.get("attempt_count") is not None else None
 
-        # Track whether _launch_run has produced a live run. A bookkeeping
+        # Track whether the worker has produced a live run. A bookkeeping
         # failure after launch must retain the non-terminal slot so a later
         # poll cannot start the same occurrence twice.
         launched_run_id: str | None = None
         launched_thread_id: str | None = None
         launch_succeeded = False
         try:
-            # Goals, notes, the stop rule and the previous-run reference apply
-            # to every task, whether a chat or the tasks page created it.
-            metadata = {"scheduled_task_id": task["id"], "scheduled_task_run_id": task_run_id, "scheduled_trigger": trigger, "scheduled_context_mode": task.get("context_mode")}
-            if task.get("origin_thread_id") is not None:
-                metadata["scheduled_tool_created"] = True  # informational only
-            # The stop rule is composed only here, never stored in the prompt.
-            prompt = launch_prompt(task["prompt"], task.get("stop_condition"), can_stop=await self._can_stop_itself())
-            notes = task.get("standing_notes") or []
-            if notes:
-                prompt += "\n\n<standing_notes>\n" + "\n".join(f"- {note}" for note in notes) + "\n</standing_notes>"
-            if task.get("goal_objective") is not None:
-                metadata["scheduled_goal_objective"] = task["goal_objective"]
-            previous_lookup = getattr(self._task_run_repo, "previous_occurrence", None)
-            if task.get("context_mode") == "fresh_thread_per_run" and task["schedule_type"] != "once" and callable(previous_lookup):
-                previous = await previous_lookup(task["id"], before_task_run_id=task_run_id)
-                if previous is not None and previous.get("thread_id") != execution_thread_id:
-                    metadata["scheduled_previous_thread_id"] = previous["thread_id"]
-            origin, title = await self._launch_provenance(task, queued, now=now)
-            result = await self._launch_run(
-                thread_id=execution_thread_id,
-                assistant_id=task.get("assistant_id"),
-                prompt=prompt,
-                owner_user_id=task.get("user_id"),
-                metadata=metadata,
-                origin=origin,
-                title=title,
-                **({"scheduled_launch_claim": ScheduledLaunchClaim(task_run_id, self._lease_owner, claim_attempt)} if claim_attempt is not None else {}),
-            )
+            claim = ScheduledLaunchClaim(task_run_id, self._lease_owner, claim_attempt) if claim_attempt is not None else None
+            result = await worker.start(task, queued, now=now, claim=claim)
             launch_succeeded = True
             launched_run_id = result["run_id"]
             launched_thread_id = result["thread_id"]
@@ -874,7 +771,7 @@ class ScheduledTaskService:
                 "error": None,
             }
         except Exception as exc:
-            if not launch_succeeded and self._is_overlap_conflict(exc):
+            if not launch_succeeded and isinstance(exc, Wait):
                 requeue_kwargs = {
                     "lease_owner": self._lease_owner,
                     "error": str(exc),
@@ -896,7 +793,7 @@ class ScheduledTaskService:
                 return self._queued_result(task_run_id, execution_thread_id, error=str(exc))
 
             if launch_succeeded:
-                # _launch_run succeeded, so a run is live even though
+                # The start succeeded, so a run is live even though
                 # post-launch bookkeeping raised. Keep the task-run row
                 # "running" so it keeps holding the task's single active slot
                 # (preventing a duplicate launch on the next dispatch) and
@@ -960,7 +857,7 @@ class ScheduledTaskService:
                     "error": str(exc),
                 }
 
-            # _launch_run itself failed (or a step before it did): no live run
+            # The start itself failed (or a step before it did): no live run
             # was created, so it is safe to release the active slot.
             fail_kwargs = {
                 "task_id": task["id"],
@@ -989,48 +886,7 @@ class ScheduledTaskService:
             }
 
     async def _launch_provenance(self, task: dict[str, Any], queued: dict[str, Any], *, now: datetime) -> tuple[dict[str, Any], str | None]:
-        """What the run thread shows about this launch, and its title.
-
-        ``origin`` carries the user-language parts (instructions, stop
-        condition, notes) so the run thread never has to show the launched
-        text, which also holds host-written English. The run number is the
-        one the run row shows once the launch is accounted.
-        """
-        trigger = queued["trigger"]
-        # Use the occurrence's admitted time for every trigger. A manual trial
-        # retried by the queue drain must reproduce the first request's origin;
-        # falling back to the retry clock changes start_run's idempotent input.
-        scheduled_for = _as_utc(queued.get("scheduled_for")) or now
-        run_number = None
-        number_lookup = getattr(self._task_run_repo, "run_number", None)
-        if trigger == "scheduled" and callable(number_lookup):
-            try:
-                run_number = await number_lookup(queued["id"])
-            except Exception:
-                logger.warning("Scheduled task-run %s: run number lookup failed", queued["id"], exc_info=True)
-        origin = {
-            "task_id": task["id"],
-            "task_run_id": queued["id"],
-            "trigger": trigger,
-            "run_number": run_number,
-            "scheduled_for": scheduled_for.isoformat(),
-            "timezone": task["timezone"],
-            "schedule_type": task.get("schedule_type"),
-            "task_title": task.get("title") or "",
-            "instructions": task["prompt"],
-            "stop_condition": task.get("stop_condition"),
-            "standing_notes": list(task.get("standing_notes") or []),
-        }
-        title = None
-        if task.get("context_mode") == "fresh_thread_per_run":
-            title = origin["task_title"][:80]
-            if not _zone_is_placeholder(task):
-                zone = ZoneInfo(validate_timezone(task["timezone"]))
-                title = f"{title} · {scheduled_for.astimezone(zone):%m-%d %H:%M}"
-            elif run_number is not None:
-                # No zone the reader would recognise: name the run, not a UTC time.
-                title = f"{title} · #{run_number}"
-        return origin, title
+        return await self._run_worker.provenance(task, queued, now=now)
 
     async def _record_launched_run(
         self,
@@ -1106,11 +962,30 @@ class ScheduledTaskService:
             "existing": existing,
         }
 
+    async def _ready_kinds(self) -> frozenset[str]:
+        """The kinds whose worker can start something now.
+
+        The batch is bounded: times that could only wait must not fill it and
+        hide another kind's.
+        """
+        ready: set[str] = set()
+        for worker in self._workers:
+            try:
+                await worker.preflight()
+            except Wait:
+                continue
+            except Exception:
+                logger.exception("Could not ask whether scheduled occurrences of %s can start; they wait", sorted(worker.kinds))
+                continue
+            ready |= worker.kinds
+        return frozenset(ready)
+
     async def _drain_queue(self, *, now: datetime) -> None:
         queued_rows = await self._task_run_repo.list_queued_runs(
             limit=max(16, self._max_concurrent_runs * 4),
             per_user_max_concurrent_runs=self._max_concurrent_runs_per_user,
             created_after=now - timedelta(seconds=self._queue_timeout_seconds),
+            kinds=await self._ready_kinds(),
         )
         for queued in queued_rows:
             try:
@@ -1162,6 +1037,7 @@ class ScheduledTaskService:
             created_before=now - timedelta(seconds=self._queue_timeout_seconds),
             error=_QUEUE_TIMEOUT_ERROR,
             now=now,
+            kinds=self._kinds,
         )
 
     async def _scheduled_error(self, record):
@@ -1425,58 +1301,12 @@ class ScheduledTaskService:
     async def start(self) -> None:
         if self._task is not None:
             return
-        restart_error = _RESTART_RECOVERY_ERROR
-        if self._multi_instance:
-            await self._reconcile_active_state(now=datetime.now(UTC))
-            self._skip_next_lease_reconciliation = True
-        else:
-            # This destructive sweep is safe only while Gateway lifespan awaits
-            # start(): no request or poll admission can create a run owned by
-            # this process yet. Complete occurrence -> parent recovery before
-            # returning; moving either pass into run_once() can interrupt live
-            # work or race manual admission.
-            try:
-                stale = await self._task_run_repo.mark_stale_active_runs(error=restart_error)
-                if stale:
-                    logger.warning("Marked %d stale scheduled task run(s) as interrupted after restart", stale)
-            except Exception:
-                logger.exception("Failed to sweep stale scheduled task runs at startup")
-                raise
-            try:
-                # The run rows above are only half the story: a launched `once`
-                # task is parked in "running" until the (now dead) completion hook
-                # would have finalized it.
-                stuck = await self._task_repo.cancel_stuck_once_tasks(error=restart_error)
-                if stuck:
-                    logger.warning("Reconciled %d stuck once task(s) after restart", stuck)
-            except Exception:
-                logger.exception("Failed to reconcile stuck once tasks at startup")
-                raise
+        # Recovery completes before the first poll and before any request can
+        # admit work: some of it is safe only then.
+        for worker in self._workers:
+            await worker.recover(now=datetime.now(UTC), starting=True)
         self._stop.clear()
         self._task = asyncio.create_task(self._run_loop())
-
-    async def _reconcile_active_state(self, *, now: datetime) -> None:
-        error = _LEASE_RECOVERY_ERROR
-        try:
-            stale = await self._task_run_repo.reconcile_active_runs(
-                error=error,
-                now=now,
-                lease_grace_seconds=self._run_lease_grace_seconds,
-            )
-            if stale:
-                logger.warning("Marked %d stale scheduled task run(s) as interrupted after lease reconciliation", stale)
-        except Exception:
-            logger.exception("Failed to reconcile scheduled task runs with leases")
-        try:
-            stuck = await self._task_repo.reconcile_stuck_once_tasks(
-                error=error,
-                now=now,
-                lease_grace_seconds=self._run_lease_grace_seconds,
-            )
-            if stuck:
-                logger.warning("Reconciled %d stuck once task(s) after lease reconciliation", stuck)
-        except Exception:
-            logger.exception("Failed to reconcile once tasks with leases")
 
     async def stop(self) -> None:
         if self._task is None:
