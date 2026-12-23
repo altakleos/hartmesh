@@ -47,7 +47,8 @@ def storable_text(*free_fields: str):
     """
 
     async def dependency(request: Request) -> None:
-        if request.method in {"GET", "HEAD"} or "json" not in request.headers.get("content-type", "json"):
+        # A route without a body field never reads what was sent, and neither does this.
+        if request.scope["route"].body_field is None or "json" not in request.headers.get("content-type", "json").lower():
             return
         try:
             sent = await request.json()
