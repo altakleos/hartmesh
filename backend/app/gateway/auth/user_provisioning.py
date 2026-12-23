@@ -160,7 +160,7 @@ async def get_or_provision_oidc_user(
         existing.display_name = display_name
 
         def settle(address: str | None, *, regrade: bool) -> None:
-            """Put the account on *address* (or back on the one it held) and read its role from there."""
+            """Put the account on *address* (or leave it on the one it held) and read its role from there."""
             existing.email = address if address is not None else held
             if not (provider_config.access_roles or regrade):
                 # Without the claim mapping the administrators' list decides,
@@ -194,16 +194,16 @@ async def get_or_provision_oidc_user(
             # Another account took the address between the holder check and
             # this write. The contract is the same as finding it there in the
             # first place: the person still signs in as the account they are,
-            # keeping the address it had -- and the role read from that one.
+            # keeping the address and the role it had. That is what was stored.
             logger.warning(
                 "OIDC sign-in: the address now asserted for subject %s of provider %s at issuer %s was taken between the check and the write; the account keeps the one it has",
                 identity.subject,
                 provider_id,
                 provider_config.issuer,
             )
-            # Back to the address the account holds, and the role that one earns.
-            settle(None, regrade=True)
-            await _record_live_sign_in(local_provider, existing, provider_config, identity)
+            existing.email = held
+            if not provider_config.access_roles:
+                existing.system_role = was
         if was == "admin" != existing.system_role:
             # The write leaves the last administrator the role; say what it stored.
             stored = await local_provider.get_user(str(existing.id))
@@ -330,7 +330,8 @@ async def _require_current_account(user, provider_config, identity):
 
 async def _record_live_sign_in(provider, user, config, identity, **values):
     try:
-        return await provider.record_sign_in(user, **values)
+        # Without a claim that says it, a role comes with a new address only.
+        return await provider.record_sign_in(user, role_of_email=not config.access_roles, **values)
     except ReleasedAccount:
         raise refuse_turned_off(config, identity) from None
     except (SQLAlchemyError, OSError) as exc:

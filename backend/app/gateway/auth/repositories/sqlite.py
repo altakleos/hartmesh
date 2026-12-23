@@ -719,7 +719,7 @@ class SQLiteUserRepository(UserRepository):
             await session.commit()
             return bool(result.rowcount)
 
-    async def record_sign_in(self, user_id: str, *, system_role: str, oauth_issuer: str | None, last_sign_in_at: datetime, email: str | None = None, display_name: str | None = None) -> bool:
+    async def record_sign_in(self, user_id: str, *, system_role: str, oauth_issuer: str | None, last_sign_in_at: datetime, email: str | None = None, display_name: str | None = None, role_of_email: bool = False) -> bool:
         """What a provider sign-in writes to an existing account, and nothing else.
 
         Returns whether the address followed: ``False`` when none was offered,
@@ -746,6 +746,10 @@ class SQLiteUserRepository(UserRepository):
         sign-in that read the claim before the deployer's limit committed
         stores the limit if the limit is there when the write runs.
 
+        ``role_of_email`` says that ``system_role`` belongs to ``email``: it is
+        stored together with that address or not at all, and the account keeps
+        the role it has.
+
         A sign-in that says less never takes the last administrator's role:
         they keep it until a sign-in after somebody else has it too.
         """
@@ -756,24 +760,25 @@ class SQLiteUserRepository(UserRepository):
             "display_name_search": normalize_display_name(display_name) if display_name is not None else None,
         }
 
-        async def hold(session: AsyncSession) -> None:
+        async def hold(session: AsyncSession, *, follows: bool) -> None:
             await self.serialize_accounts(session)
             subject, stored_role = (await session.execute(select(UserRow.oauth_id, UserRow.system_role).where(UserRow.id == user_id))).one_or_none() or (None, None)
+            role = system_role if follows or not role_of_email else stored_role or system_role
             if oauth_issuer and subject:
                 await self._hold_identity(session, oauth_issuer, subject)
             # Also when this sign-in takes the role away: they were one until now.
-            if "admin" in (system_role, stored_role):
+            if "admin" in (role, stored_role):
                 await account_acts.note_administrator(session)
             current = await session.get(UserRow, user_id, populate_existing=True, with_for_update=True)
             if current is not None and current.released_at is not None:
                 raise ReleasedAccount(user_id)
-            stays = stored_role == "admin" != system_role and await account_rules.leaves_nobody(session, {user_id})
+            stays = stored_role == "admin" != role and await account_rules.leaves_nobody(session, {user_id})
             if stays:
-                logger.warning("The sign-in of account %s says %s; it keeps the administrator role, because it is the last administrator here", user_id, system_role)
-            stamp["system_role"] = self._role_within_limit("admin" if stays else system_role, oauth_issuer)
+                logger.warning("The sign-in of account %s says %s; it keeps the administrator role, because it is the last administrator here", user_id, role)
+            stamp["system_role"] = self._role_within_limit("admin" if stays else role, oauth_issuer)
 
         async with self._impatient_session() as session:
-            await hold(session)
+            await hold(session, follows=email is not None)
             if email is not None:
                 try:
                     await session.execute(update(UserRow).where(UserRow.id == user_id).values(**stamp, email=_normalize_email(email), email_released_from=None))
@@ -787,7 +792,7 @@ class SQLiteUserRepository(UserRepository):
                     # optional, and the address not following is the same
                     # outcome the caller already has a path for.
                     await session.rollback()
-                    await hold(session)
+                    await hold(session, follows=False)
             await session.execute(update(UserRow).where(UserRow.id == user_id).values(**stamp))
             await session.commit()
             return False
