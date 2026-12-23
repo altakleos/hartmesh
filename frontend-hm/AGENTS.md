@@ -173,7 +173,7 @@ With backend test dependencies installed, `pnpm exec playwright test -c` runs:
   provider's app with a company per test). Signed bundle dispatch repeats Sample
   Mail and Sample Pay on the candidate. Saved chats read the suggestion
   checkpoint and recheck tool eligibility after sign-in.
-- `playwright.slack-app.config.ts`: its Slack app.
+- `playwright.slack-app.config.ts`: the provider's Slack app.
 
 `playwright.docker-acceptance.config.ts` exercises production images and real
 application services with synthetic inference. Run it from the repository root

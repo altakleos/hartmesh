@@ -703,7 +703,11 @@ test("@workspace-smoke the own app takes over from its page, one link away", asy
   await pressControl(page, button(page, "Details: Slack"));
   await pressControl(page, button(page, "Use your own Slack app instead"));
   await expect(heading(page, "Set up Slack")).toBeFocused();
-  await expect(page.getByText("your own app takes over")).toBeVisible();
+  await expect(
+    page.getByText(
+      "When you save, your own app takes over. Everyone stays connected if your app is in the same workspace.",
+    ),
+  ).toBeVisible();
   await page.reload();
   await expect(button(page, "Save and start")).toBeVisible();
   await pressControl(page, button(page, "Back to the simple way"));

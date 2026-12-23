@@ -370,7 +370,7 @@ def main():
         """What nobody may read, and everything the operator can."""
         return {
             "codes": [value for value in world.signer.issued if value.startswith("code-")],
-            "secrets": [SERVICE_SECRET, *OWN.values(), *world.line.given, *(value for value in world.signer.issued if not value.startswith("code-"))],
+            "secrets": [SERVICE_SECRET, *OWN.values(), *(address.partition("ticket=")[2] for address in world.line.given), *(value for value in world.signer.issued if not value.startswith("code-"))],
             "log": (world.home / "gateway.log").read_text(encoding="utf-8"),
         }
 
