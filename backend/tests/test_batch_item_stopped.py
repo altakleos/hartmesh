@@ -403,3 +403,31 @@ async def test_the_operators_cancel_of_an_idle_conversation_job_answers_at_once(
 
     assert asyncio.get_running_loop().time() - began < 5
     assert result["run_stop"] == "confirmed" and result["unconfirmed_items"] == 0
+
+
+async def test_an_older_workers_dead_claim_does_not_end_a_slow_one_before_it(batch_repository):  # noqa: F811
+    repo = batch_repository
+    await create_batch(repo, count=1, max_attempts=9)
+    now = datetime.now(UTC)
+    # The first worker lost its lease and is still stopping; an older release's
+    # worker then claims the item and dies, long enough ago to have ended.
+    item_id = await claim(repo, owner="slow", now=now - timedelta(seconds=200))
+    await as_older_release(repo, item_id, lambda: repo.claim_items(now=now - timedelta(seconds=135), lease_owner="older", lease_seconds=LEASE, limit=1))
+    await repo.hold_item_stop(item_id, stop_owner="slow", lease_seconds=LEASE, now=now - timedelta(seconds=5))
+
+    await cancel(repo)
+
+    assert await running(repo) == {item_id}
+
+
+async def test_a_job_that_cannot_continue_ends_a_lease_long_over(bound_repo):  # noqa: F811
+    repo = bound_repo
+    await start(repo)
+    ((part),) = await items(repo, "first-run")
+    async with repo._sf.begin() as session:
+        # As an older release leaves it: no record of the claim, its lease long over.
+        await session.execute(update(SubagentBatchItemRow).where(SubagentBatchItemRow.id == part["id"]).values(stop_owner=None, stop_started_at=None, stop_due_at=None, lease_expires_at=datetime.now(UTC) - timedelta(days=3)))
+
+    assert await repo.cancel_unavailable_bound_batch("batch")
+
+    assert await of_owner(repo) == set()

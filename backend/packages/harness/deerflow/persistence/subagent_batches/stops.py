@@ -61,10 +61,8 @@ def ended_before_cancel(now: datetime) -> dict[str, ColumnElement]:
     lease it had. Call this in the statement that clears the lease.
     """
     over = _unrecorded_start() & (func.coalesce(Item.lease_expires_at, Item.updated_at) < literal(now - STOP_GRACE, Item.updated_at.type))
-    return {
-        "stop_started_at": case((over, Item.started_at), else_=Item.stop_started_at),
-        "stop_due_at": case((over, None), else_=Item.stop_due_at),
-    }
+    # ``stop_due_at`` stays: it may still be an earlier, recorded execution's.
+    return {"stop_started_at": case((over, Item.started_at), else_=Item.stop_started_at)}
 
 
 def _host_run_ended() -> ColumnElement[bool]:
