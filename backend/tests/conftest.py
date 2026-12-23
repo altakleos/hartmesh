@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import gc
 import importlib.util
+import logging
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -250,6 +251,25 @@ def _restore_title_config_singleton():
         yield
     finally:
         reset_title_config()
+
+
+@pytest.fixture(autouse=True)
+def _give_root_log_handlers_back():
+    """Give the root logger its handlers, and them their filters, back after every test.
+
+    ``caplog`` reads one handler that hangs there for the whole process. A test
+    that sets the product's logging up puts the redaction filter on it, and
+    every later test would read rewritten lines. pytest puts no filter on its
+    handlers, so theirs go even when a module's fixture came before this one.
+    """
+    before = [(handler, [] if type(handler).__module__ == "_pytest.logging" else handler.filters[:]) for handler in logging.root.handlers]
+    yield
+    for handler, filters in before:
+        if handler.filters != filters:
+            handler.filters[:] = filters
+    handlers = [handler for handler, _ in before]
+    if set(logging.root.handlers) != set(handlers):
+        logging.root.handlers[:] = handlers
 
 
 @pytest.fixture(autouse=True)
