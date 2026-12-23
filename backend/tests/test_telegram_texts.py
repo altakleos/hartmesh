@@ -77,11 +77,15 @@ WORK_NEWS_KEYS |= frozenset(
         "interrupted interrupted.title_not_started interrupted.reason.container-absent interrupted.reason.run-orphaned interrupted.reason.run-never-started interrupted.reason.start-failed "
         "interrupted.reason.outcome-uncertain interrupted.reason.idle interrupted.reason.lifecycle interrupted.reason.storage-recovery interrupted.reason.operator interrupted.reason.host-replaced interrupted.reason.unknown "
         "attempt.work_kept attempt.stopped_restart attempt.failed attempt.failed.busy attempt.failed.run-limit attempt.failed.restarting attempt.failed.starting-elsewhere attempt.failed.start-failed "
-        "attempt.failed.files-full attempt.failed.files-full_ask attempt.failed.storage-busy attempt.failed.other attempt.no_result attempt.no_result_excerpt attempt.latest attempt.wrote_last "
+        "attempt.failed.files-full attempt.failed.files-full_ask attempt.failed.storage-busy attempt.failed.other attempt.failed.step_limit attempt.failed.step_limit_ask attempt.failed.step_limit_stopped "
+        "attempt.no_result attempt.no_result_excerpt attempt.latest attempt.wrote_last "
         "concealed.no_result concealed.interrupted concealed.not_started"
     ).split()
 )
-WORK_NEWS_FIRST_KEYS |= frozenset("interrupted interrupted.title_not_started attempt.failed attempt.failed.other attempt.stopped_restart attempt.no_result attempt.no_result_excerpt".split())
+WORK_NEWS_FIRST_KEYS |= frozenset(
+    "interrupted interrupted.title_not_started attempt.failed attempt.failed.other attempt.failed.step_limit attempt.failed.step_limit_ask attempt.failed.step_limit_stopped "
+    "attempt.stopped_restart attempt.no_result attempt.no_result_excerpt".split()
+)
 WORK_NEWS_FIRST_KEYS |= frozenset("status.starting status.working status.waiting_you status.waiting_answer status.checking status.stopping status.stopped status.finished status.ended".split())
 WORK_NEWS_KEYS |= WORK_NEWS_FIRST_KEYS | {"concealed.progress"}
 WORK_NEWS_FIRST_KEYS |= {"digest.header", "digest.header_news", "link.token_rejected_other"}

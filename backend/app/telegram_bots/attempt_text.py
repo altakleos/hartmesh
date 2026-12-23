@@ -29,6 +29,12 @@ def attempt_html(key, values, locale):
         return "\n".join(lines)
     if key == "attempt.failed":
         reason = values.get("reason")
+        if values.get("step_limit") is True:
+            if values.get("resume_offered") is not True:
+                form = "step_limit_stopped"
+            else:
+                form = "step_limit" if values.get("reader_is_manager") is True else "step_limit_ask"
+            return render("attempt.failed." + form, locale, **values)
         if reason not in FAILED_REASONS:
             return render("attempt.failed.other", locale, **values)
         form = "files-full_ask" if reason == "files-full" and values.get("reader_is_manager") is not True else reason

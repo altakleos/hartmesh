@@ -2377,11 +2377,12 @@ tenant's whole hard budget, so each value is a choice:
 | `scheduler.max_concurrent_runs` | 1 | `sandbox.replicas` minus one: the scheduler never holds both slots. |
 | `scheduler.max_run_seconds` | 900 | Longer than a cold sandbox (80 to 91 s measured) and a report build, which has not been measured under a scheduled run; short enough that a run that never finishes frees the slot. |
 | `scheduler.queue_timeout_seconds` | 7200 | Eight full-length runs: how long an occurrence may wait behind the run ahead of it, counted from when it was admitted. |
-| `scheduler.recursion_limit` | 1000 (unchanged) | A scheduled run does the work a person would ask for. The lead-agent graph spends about 11 steps a model turn (counted with a scripted model), so a run ends near 90 turns, before the 500-turn execution budget. |
+| `scheduler.recursion_limit` | 1000 (unchanged) | A scheduled run does the work a person would ask for. The lead-agent graph spends about 11 steps a model turn (counted with a scripted model), so a run ends near 90 turns, before the 500-turn execution budget. An assignment's run has the same limit, with or without a scheduler; an assignment that reaches it stays open and its page says so. |
 
 `backend/tests/test_compose_profile.py` pins these, and derives the first from
 the replicas. `recursion_limit` reaches the run through the launch intent; a run
-launched without one gets the Gateway default of 100 steps, about nine turns.
+launched through the API without one gets the Gateway default of 100 steps, about
+nine turns.
 
 **Two occurrences due together.** Each 5 s poll admits at most one due task
 (oldest first), and only one scheduled run executes at a time. A scheduled run
@@ -2420,7 +2421,7 @@ on other browsers. The task's *Last error* and run history explain what happened
 | Bound | Ends as | The page says |
 | --- | --- | --- |
 | Wall time, `max_run_seconds` | occurrence `failed`; the run is asked to stop and ends `interrupted` when the Stop lands | The task exceeded its time limit. Try a shorter task. |
-| Step limit, `recursion_limit` | occurrence `failed`; run `error`, `stop_reason: recursion_limit_reached` | `the task used up the number of steps it is allowed, so it stopped before it finished` |
+| Step limit, `recursion_limit` | occurrence `failed`; run `error`, `stop_reason: recursion_capped` | `the task used up the number of steps it is allowed, so it stopped before it finished` |
 | A guard (`loop_capped`, `token_capped`, and the like) | occurrence `failed`; run `success` with that `stop_reason` | words about the limit, never the code |
 | No sandbox free | occurrence `failed`; run `success`, `stop_reason: sandbox_capacity_exceeded` | `no sandbox was free when the task ran, so its tools did not run` |
 | Waiting behind the run ahead, `queue_timeout_seconds` | occurrence `failed`, no run | The task waited too long to start. Try again later. |

@@ -159,6 +159,7 @@ export interface Translations {
       restarting: (name: string, action: string) => string;
       startingElsewhere: (name: string, action: string) => string;
       startFailed: (name: string, action: string, support: string) => string;
+      stepLimit: (name: string, action: string, mayEdit: boolean) => string;
     };
     workLimit: {
       one: string;

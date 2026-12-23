@@ -471,7 +471,7 @@ for runs without changed outputs keep their existing shape.
 in a single run. The unified Gateway path uses the top-level `recursion_limit`
 from `config.yaml` (default `100`) when a request does not provide one. Clients
 can still set `recursion_limit` explicitly in the request body, and a valid
-request value takes precedence. Scheduled-task launches do not take a client body: they
+request value takes precedence. Scheduled-task launches and assignment starts do not take a client body: they
 use `scheduler.recursion_limit` from `config.yaml` (default `1000`, matching
 the web UI). For safety, the Gateway clamps any supplied
 or configured value to a server ceiling (`max_recursion_limit` in `config.yaml`,

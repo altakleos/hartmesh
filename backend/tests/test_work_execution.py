@@ -17,6 +17,7 @@ from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork, ReportWork
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
 
@@ -31,7 +32,8 @@ async def execution(work, request):
         snapshot = DefinitionSnapshot.capture(owner_id="alice", config={"name": "reporter", "work_policy": {"review_required": False}}, soul="Maintain technical documentation.")
         instance = await create(service.agents, name="Reporter", snapshot=snapshot)
     async with sf.kw["bind"].begin() as c:
-        for model in (ThreadMetaRow, AgentConversationRow, AgentConversationParticipantRow):
+        # A read of a failed attempt looks up how its run ended.
+        for model in (ThreadMetaRow, AgentConversationRow, AgentConversationParticipantRow, RunRow):
             await c.run_sync(lambda connection, table=model.__table__: table.create(connection, checkfirst=True))
     authority = AgentConversations(service.agents)
     row = await delegate(service, instance)
@@ -557,7 +559,7 @@ async def test_stop_through_run_cancel_settles_the_attempt_cancelled(execution, 
     service, admitted, row, sf = execution
     async with sf.kw["bind"].begin() as connection:
         for model in (RunRow, RunChangeClockRow):
-            await connection.run_sync(model.__table__.create)
+            await connection.run_sync(model.__table__.create, checkfirst=True)
     scope = await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
     admitted = replace(admitted, work=scope)
     manager = RunManager(store=RunRepository(sf))
@@ -926,7 +928,7 @@ async def test_real_worker_admission_and_cleanup_control_work_promotion(executio
     service, admitted, row, sf = execution
     async with sf.kw["bind"].begin() as conn:
         for model in (RunRow, RunChangeClockRow):
-            await conn.run_sync(model.__table__.create)
+            await conn.run_sync(model.__table__.create, checkfirst=True)
     scope = await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
     admitted = replace(admitted, work=scope)
     repository = RunRepository(sf)

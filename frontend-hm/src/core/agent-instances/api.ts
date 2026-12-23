@@ -325,6 +325,8 @@ export interface WorkRecord extends Omit<WorkAssignment, "sources"> {
     requester_id?: string;
     started_at?: string;
     did_not_start?: boolean;
+    /** Sent for one end only, to everybody who reads the assignment. */
+    stop_reason?: "recursion_capped";
     candidate?: WorkRecord["outcome"];
     settled_at?: string | null;
     instance_generation?: number;

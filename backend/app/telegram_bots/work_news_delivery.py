@@ -73,8 +73,12 @@ def recipes(source, basis, identity, link):
 
         view = present_view(source, basis, link)
     else:
-        view = present_news(source.key, values=source.values, locale=basis["locale"], protected=source.protected, concealed=basis["concealed"], outbox_id=identity)
-        from app.telegram_bots.work_news_carriers import present_news_detail
+        from app.telegram_bots.work_news_carriers import offers_resume, present_news_detail
+
+        values = source.values
+        if values.get("step_limit") is True:
+            values = {**values, "resume_offered": offers_resume(source, basis, link)}
+        view = present_news(source.key, values=values, locale=basis["locale"], protected=source.protected, concealed=basis["concealed"], outbox_id=identity)
 
         view = present_news_detail(source, basis, link, view)
         if source.key.startswith("status."):

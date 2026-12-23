@@ -57,7 +57,7 @@ class _NewActivationRequired(Exception):
 async def activate_work_run(request, service, execution, work_id, body, *, admission=None):
     """Own capacity, durable reservation, run launch and observation together."""
     from app.gateway.run_models import RunCreateRequest
-    from app.gateway.services import start_run
+    from app.gateway.services import _resolve_scheduler_recursion_limit, start_run
     from deerflow.agent_instances.contract import Refusal
     from deerflow.agent_instances.resident_preparation import require_free_room
     from deerflow.agent_instances.runtime import admit_storage
@@ -134,8 +134,10 @@ async def activate_work_run(request, service, execution, work_id, body, *, admis
                         else:
                             retain(promise)
             if not scope.retired:
+                # Work nobody types into has the step budget of a scheduled run.
+                config = {"recursion_limit": await asyncio.to_thread(_resolve_scheduler_recursion_limit)}
                 record = await start_run(
-                    RunCreateRequest(input={"messages": [{"role": "user", "content": ACTIVATION_MESSAGE}]}),
+                    RunCreateRequest(input={"messages": [{"role": "user", "content": ACTIVATION_MESSAGE}]}, config=config),
                     execution.thread_id,
                     request,
                     idempotency_key="agent-work:" + scope.attempt_id,

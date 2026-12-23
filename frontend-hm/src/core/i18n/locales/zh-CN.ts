@@ -222,6 +222,8 @@ export function createZhCN(product: string): Translations {
           `${name} 正在为其他工作启动。请稍后再次点击${action}。`,
         startFailed: (name, action, support) =>
           `${name}的工作环境无法启动，未执行任何工作。请点击${action}重试；如果持续发生，请联系${support}。`,
+        stepLimit: (name, action, mayEdit) =>
+          `${name} 尚未完成就停止了：它已用完一项工作允许的步骤数。已完成的内容保留在它的文件中。点击“${action}”继续${mayEdit ? "，或编辑任务以减少工作内容" : ""}。`,
       },
       workLimit: {
         one: "另一个任务正在运行，此处一次只能运行一个。该任务结束后即可启动此任务。",

@@ -358,3 +358,42 @@ test.each([
     expect(screen.getByText(message)).toBeDefined();
   },
 );
+const STEP_LIMIT = {
+  "en-US": [
+    "Researcher stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files. Press Resume to go on, or edit the assignment to ask for less.",
+    "Researcher stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files. Press Resume to go on.",
+  ],
+  "zh-CN": [
+    "Researcher 尚未完成就停止了：它已用完一项工作允许的步骤数。已完成的内容保留在它的文件中。点击“恢复执行”继续，或编辑任务以减少工作内容。",
+    "Researcher 尚未完成就停止了：它已用完一项工作允许的步骤数。已完成的内容保留在它的文件中。点击“恢复执行”继续。",
+  ],
+} as const;
+test.each(["en-US", "zh-CN"] as const)(
+  "an attempt that used up its steps says so to the owner and to a colleague (%s)",
+  (locale) => {
+    // A colleague cannot read somebody else's run, so the assignment says it.
+    rs.mocked(readWorkRun).mockRejectedValue(new Error("Run not found"));
+    const props = options();
+    props.record.attempt!.status = "failed";
+    props.record.attempt!.stop_reason = "recursion_capped";
+    const [owner, colleague] = STEP_LIMIT[locale];
+    const view = show(props, locale);
+    expect(screen.getByText(owner)).toBeTruthy();
+    view.rerender(view.ui({ ...props, manager: false }));
+    expect(screen.getByText(colleague)).toBeTruthy();
+    expect(screen.queryByText(owner)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Provider" })).toBeNull();
+  },
+);
+test("an attempt that failed for another reason keeps the general sentence", async () => {
+  rs.mocked(readWorkRun).mockResolvedValue({ stop_reason: null });
+  const props = options();
+  props.record.attempt!.status = "failed";
+  show(props);
+  expect(
+    await screen.findByText(
+      /Researcher stopped working on this because of an error\./,
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(/used up the steps/)).toBeNull();
+});

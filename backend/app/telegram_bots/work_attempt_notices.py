@@ -114,6 +114,9 @@ class AttemptNotice:
             "open_files": contained and reason in FILES_REASONS or key == "attempt.failed" and reason == "files-full" and manager,
             "excerpt": excerpt,
         }
+        if not contained and reason == "recursion_capped":
+            # As below: a notice stored with the reason alone keeps its wording.
+            values["step_limit"] = True
         if contained and reason == "operator" and values["reader_is_administrator"] and self.provider:
             values["provider"] = self.provider
         elif contained and reason == "operator" and not values["reader_is_administrator"]:
