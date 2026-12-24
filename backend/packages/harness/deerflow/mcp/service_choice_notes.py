@@ -51,7 +51,9 @@ def _who(db, synth_id, reader):
         return " The person who sent this message is your owner and can change it in your settings."
     # The model's provider reads this with every step, and so may everybody who writes to the synth: no address, also not as a name.
     name = (owner.display_name or "").strip()
-    return f" Your owner{f', {name},' if name and not reads_as_address(name) else ''} can change it in your settings."
+    if not name or reads_as_address(name):
+        return " Your owner can change it in your settings. Your page says who owns you, and you may say so."
+    return f" Your owner, {name}, can change it in your settings."
 
 
 def synth_note(definition, service, names, *, synth_id, reader):

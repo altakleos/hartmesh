@@ -61,7 +61,7 @@ async def test_a_synth_is_told_who_chose_and_who_can_change_it(office):
         note = await _note(c, bound)
         assert note.startswith("The company's Sample Mail connection is set to") and " for you." in note and who in note
         assert '"Limited"' in note and "受限" in note and CRITICAL in note and "something newer" in note
-        assert UNSORTED not in note and ORDINARY not in note
+        assert UNSORTED not in note and ORDINARY not in note and "Your page" not in note
 
     # Where both hold it back, the company's is named.
     allow(c, "without")
@@ -83,7 +83,8 @@ async def test_no_address_goes_to_the_model_for_an_owner_without_a_name(office, 
     lend(office, "without")
     _change(office, UserRow, display_name=name)
     note = await _note(office, _from(office, "ben"))
-    assert note.endswith(" Your owner can change it in your settings.") and "@" not in note
+    # Whoever asks can still find out whom to ask.
+    assert note.endswith(" Your owner can change it in your settings. Your page says who owns you, and you may say so.") and "@" not in note
 
 
 async def test_with_everything_a_synth_is_told_nothing_more(office):
