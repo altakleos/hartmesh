@@ -2855,7 +2855,8 @@ export function createZhCN(product: string): Translations {
         version: "版本",
         versionAndSupport: "版本与支持",
         advanced: "适合进阶使用",
-        seats: (n: number, m: number) => `已使用 ${n} 个席位，共 ${m} 个`,
+        seats: (n: number, m: number) =>
+          n > m ? `${n} 个账号，${m} 个席位` : `已使用 ${n} 个席位，共 ${m} 个`,
         notSwitchedOn: (provider) =>
           `此页面未对你的公司开启。请联系${provider ? ` ${provider}` : "你的服务提供方"}。`,
         notAvailable: "你无法使用此页面。请联系管理员。",

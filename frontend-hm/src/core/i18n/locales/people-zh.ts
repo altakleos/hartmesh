@@ -49,7 +49,8 @@ export const peopleZh: PeopleCopy = {
     linkOver: "该链接已失效，请生成新链接。",
     linkBy: (who, date) =>
       `${spaced(who).trimStart()}于 ${date} 生成了新链接。`,
-    barred: "无法登录。",
+    barred: (seats) =>
+      `无法登录。这里现在使用公司账号登录，而此账号只有密码。${seats ? "它仍占用一个席位。" : ""}`,
     lastSignIn: (when) => `上次登录：${when}。`,
     synths: (shared, own) =>
       shared && own

@@ -2,6 +2,7 @@ import { type ReactNode, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { writeTextToClipboard } from "@/core/clipboard";
+import { plain, wholeName } from "@/core/i18n/unbroken";
 import { firstName, lastDayText } from "@/core/people/accounts";
 import type { MadeLink } from "@/core/people/links";
 
@@ -29,7 +30,7 @@ export function MessagePage({
       text={copy.message.text(
         product,
         window.location.origin,
-        signIn && t.login.continueWith(signIn),
+        signIn && t.login.continueWith(wholeName(signIn)),
       )}
     />
   );
@@ -72,6 +73,7 @@ function Message({
   children?: ReactNode;
 }) {
   const { copy, t } = usePeopleCopy();
+  const sent = plain(text);
   const [sends, setSends] = useState(canSend);
   const [copied, setCopied] = useState<boolean | null>(null);
   const copyButton = useRef<HTMLButtonElement>(null);
@@ -91,7 +93,7 @@ function Message({
         {sends && (
           <Button
             onClick={() =>
-              void navigator.share({ text }).catch((error: unknown) => {
+              void navigator.share({ text: sent }).catch((error: unknown) => {
                 // Closed without choosing an app, or pressed twice while the
                 // sheet opens: nothing went wrong.
                 const name = (error as Error | null)?.name;
@@ -108,7 +110,7 @@ function Message({
         <Button
           ref={copyButton}
           variant={sends ? "outline" : "default"}
-          onClick={() => void writeTextToClipboard(text).then(setCopied)}
+          onClick={() => void writeTextToClipboard(sent).then(setCopied)}
         >
           {copied ? copy.message.copied : copy.message.copy}
         </Button>

@@ -13,6 +13,7 @@ import {
 import { useAuth } from "@/core/auth/AuthProvider";
 import { loadSignInProviders } from "@/core/auth/sign-in-providers";
 import { useI18n } from "@/core/i18n/hooks";
+import { wholeName } from "@/core/i18n/unbroken";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 
 import { ChangePasswordDialog } from "./change-password-dialog";
@@ -66,7 +67,7 @@ export function AccountSettingsPage() {
         <p>
           {providerId
             ? provider
-              ? copy.companySignInNamed(provider)
+              ? copy.companySignInNamed(wholeName(provider))
               : copy.companySignIn
             : copy.passwordSignIn}
         </p>

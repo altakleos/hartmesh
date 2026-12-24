@@ -5,6 +5,7 @@ import {
   type Page,
 } from "@playwright/test";
 
+import { plain } from "../../src/core/i18n/unbroken";
 import {
   account,
   accounts,
@@ -161,7 +162,7 @@ test("@workspace-smoke hands out the message for a new person", async ({
   const { origin } = new URL(page.url());
   const text = `HartMesh is our AI assistant for work. Open\n\n${origin}\n\nand press “Continue with Example ID”. Use your work account, not your private one.`;
   const block = page.getByText("is our AI assistant for work");
-  expect(await block.evaluate((element) => element.textContent)).toBe(text);
+  expect(plain((await block.textContent())!)).toBe(text);
   const touched = await page.evaluate(
     () => matchMedia("(pointer: coarse)").matches,
   );

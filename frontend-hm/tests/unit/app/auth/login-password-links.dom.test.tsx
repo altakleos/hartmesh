@@ -80,6 +80,18 @@ describe("while administrators can make links", () => {
     expect(text).not.toContain(released);
   });
 
+  it("looks like a message for a new link, and like a refusal for the rest", async () => {
+    const look = () => screen.getByRole("alert").outerHTML;
+    search = "error=new_link";
+    await page();
+    expect(look()).toMatch(/bg-warn-bg.*text-warn/s);
+    expect(look()).not.toMatch(/\b(bg|text)-bad/);
+    cleanup();
+    search = "error=sso_access_off";
+    await page();
+    expect(look()).toMatch(/bg-bad-bg.*text-bad/s);
+  });
+
   it("does the same in Chinese", async () => {
     search = "error=new_link";
     const text = await page(true);

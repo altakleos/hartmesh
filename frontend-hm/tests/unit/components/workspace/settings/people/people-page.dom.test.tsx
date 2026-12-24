@@ -24,6 +24,7 @@ import { PeoplePage } from "@/components/workspace/settings/people/people-page";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { zhCN } from "@/core/i18n/locales/zh-CN";
+import { plain, wholeDay } from "@/core/i18n/unbroken";
 import type { Account, Accounts, Deleted, Who } from "@/core/people/accounts";
 
 import {
@@ -376,7 +377,9 @@ const STATES: [
     }),
     {
       row: "Can't sign in",
-      says: ["Can't sign in."],
+      says: [
+        "Can't sign in. People here use their company account now, and this account has only a password. It still takes a seat.",
+      ],
       acts: ["Done", "Delete account"],
     },
   ],
@@ -400,7 +403,7 @@ describe("each state", () => {
     const item = await row(name);
     const words = item.querySelector(".min-w-0")!;
     // What the row says, without the picture's letters.
-    expect(words.textContent).toBe(
+    expect(plain(words.textContent)).toBe(
       name + (expected.mark ? "Administrator" : "") + expected.row + "Details",
     );
     const window = await open(name);
@@ -439,8 +442,36 @@ describe("each state", () => {
       "拥有 1 个共享 Synth 和 2 个私有 Synth。",
       "2 个共享 Synth 需要新的所有者。",
     ])
-      expect(within(window).getByText(sentence)).toBeTruthy();
+      expect(within(window).getByText(wholeDay(sentence))).toBeTruthy();
   });
+
+  it.each([
+    [
+      true,
+      true,
+      "无法登录。这里现在使用公司账号登录，而此账号只有密码。它仍占用一个席位。",
+    ],
+    [true, false, "无法登录。这里现在使用公司账号登录，而此账号只有密码。"],
+    [
+      false,
+      false,
+      "Can't sign in. People here use their company account now, and this account has only a password.",
+    ],
+  ])(
+    "says why an account cannot sign in: Chinese %s, seats %s",
+    async (zh, seats, sentence) => {
+      show(
+        accounts(
+          [account({ state: "cannot_sign_in", may: ["delete"] })],
+          seats ? {} : { seats: null },
+        ),
+        zh,
+      );
+      expect(
+        within(await open("Blake Rivers", zh)).getByText(sentence),
+      ).toBeTruthy();
+    },
+  );
 });
 
 describe("above the list", () => {
@@ -539,6 +570,15 @@ describe("above the list", () => {
         "唯一的席位仍在使用中。",
       );
     });
+  });
+  it.each([
+    [enUS, 8, 6, "8 accounts, 6 seats"],
+    [enUS, 2, 1, "2 accounts, 1 seat"],
+    [enUS, 6, 6, "6 of 6 seats in use"],
+    [zhCN, 8, 6, "8 个账号，6 个席位"],
+    [zhCN, 6, 6, "已使用 6 个席位，共 6 个"],
+  ])("counts on the row in Settings: %#", (t, accounts, seats, words) => {
+    expect(t.settings.navigation.seats(accounts, seats)).toBe(words);
   });
   it("says in Chinese who adds seats and who deletes, and how a seat becomes free", async () => {
     const seats = { in_use: 2, allowed: 2, state: "full" as const };
@@ -1323,7 +1363,7 @@ describe("who was deleted", () => {
     await row("Iris Vale");
     expect(screen.queryByText("Blake Rivers")).toBeNull();
     await group();
-    expect((await row("Blake Rivers")).textContent).toContain(
+    expect(plain((await row("Blake Rivers")).textContent)).toContain(
       "Deleted December 15",
     );
     expect(button("Deleted (1)").getAttribute("aria-expanded")).toBe("true");
@@ -1597,7 +1637,7 @@ describe("the message for a new person", () => {
     "and press “Continue with Example ID”. Use your work account, not your private one.";
   const block = async () => {
     const found = await screen.findByText(/is our AI assistant|我们工作用的/);
-    return found.textContent;
+    return plain(found.textContent);
   };
   const touch = (coarse: boolean) =>
     rs.spyOn(window, "matchMedia").mockImplementation(
@@ -1646,6 +1686,8 @@ describe("the message for a new person", () => {
     touch(true);
     page();
     expect(await block()).toBe(MESSAGE);
+    // Only on the page: what is sent holds plain spaces.
+    expect(document.body.textContent).toContain("Example\u00a0ID");
     expect(
       screen.getAllByRole("button").map(({ textContent }) => textContent),
     ).toEqual(["Send…", "Copy message", "Done"]);

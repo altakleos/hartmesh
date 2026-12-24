@@ -1,4 +1,4 @@
-import { type RefObject, useId, useState } from "react";
+import { type RefObject, useEffect, useId, useRef, useState } from "react";
 
 import { Input } from "@/components/ui/input";
 import { ActionDialog } from "@/components/workspace/connections/parts";
@@ -15,6 +15,7 @@ export function ChangeName({
   person,
   busy,
   error,
+  refused,
   returnFocus,
   onTyped,
   onClose,
@@ -23,6 +24,8 @@ export function ChangeName({
   person: Account;
   busy: boolean;
   error: string;
+  /** Whether that is about the name itself. */
+  refused: boolean;
   returnFocus: RefObject<HTMLElement | null>;
   onTyped: () => void;
   onClose: () => void;
@@ -31,11 +34,17 @@ export function ChangeName({
   const { copy } = usePeopleCopy();
   const id = useId();
   const [name, setName] = useState(person.name ?? "");
+  const field = useRef<HTMLInputElement>(null);
+  const wrong = refused && error !== "";
+  useEffect(() => {
+    if (wrong && !busy) field.current?.focus();
+  }, [wrong, busy]);
   return (
     <ActionDialog
       title={person.name ? copy.name.change : copy.name.add}
       confirm={copy.name.confirm}
       cancelBelow
+      narrow
       busy={busy}
       returnFocus={returnFocus}
       onClose={onClose}
@@ -49,27 +58,30 @@ export function ChangeName({
         {person.email}
       </p>
       <div className="space-y-1.5">
-        <label htmlFor={id} className="text-sm font-semibold">
+        <label htmlFor={id} className="block text-sm font-semibold">
           {copy.name.label}
         </label>
         <Input
+          ref={field}
           id={id}
           data-first
           autoComplete="off"
           maxLength={NAME_LENGTH}
           value={name}
           readOnly={busy}
-          aria-describedby={`${id}-hint`}
+          aria-invalid={wrong || undefined}
+          aria-describedby={wrong ? `${id}-error ${id}-hint` : `${id}-hint`}
           onChange={(event) => {
             setName(event.target.value);
             onTyped();
           }}
         />
+        {wrong && <Refusal id={`${id}-error`}>{error}</Refusal>}
         <p id={`${id}-hint`} className="text-muted-foreground text-sm">
           {copy.name.hint}
         </p>
       </div>
-      {error && <Refusal>{error}</Refusal>}
+      {error && !wrong && <Refusal>{error}</Refusal>}
     </ActionDialog>
   );
 }
