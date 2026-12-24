@@ -154,6 +154,7 @@ async function serve(
         },
         branding: provider ? { provider: { display_name: provider } } : {},
         ui: { technical_screens: answer.shown },
+        people: true,
       },
     });
   });
@@ -224,7 +225,7 @@ const pages = [
   ["subagents", "Subagents", "子智能体"],
   ["customAgents", "Custom agents", "自定义智能体"],
   ["skills", "Skills", "技能"],
-  ["people", "People and seats", "人员和席位"],
+  ["people", "People", "人员"],
   ["aiModels", "AI models", "AI 模型"],
 ] as const;
 

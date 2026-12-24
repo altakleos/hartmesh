@@ -72,20 +72,24 @@ describe("while administrators can make links", () => {
     expect(text).not.toContain(released);
   });
 
-  it("says why somebody was signed out, and still how to get a link", async () => {
+  it("sends nobody for another link who was just told to use the new one", async () => {
     search = "next=%2Fworkspace&error=new_link";
     const text = await page();
     expect(screen.getByRole("alert").textContent).toBe(signedOut);
-    expect(text).toContain(forgot);
+    expect(text).not.toContain(forgot);
+    expect(text).not.toContain(released);
   });
 
-  it("says both in Chinese", async () => {
+  it("does the same in Chinese", async () => {
     search = "error=new_link";
     const text = await page(true);
     expect(screen.getByRole("alert").textContent).toBe(
       "已为你生成新链接，因此你已被退出登录。 请使用新链接设置密码。",
     );
-    expect(text).toContain("忘记密码？请联系管理员获取新链接。");
+    expect(text).not.toMatch(/忘记密码|无法登录？/);
+    cleanup();
+    search = "";
+    expect(await page(true)).toContain("忘记密码？请联系管理员获取新链接。");
   });
 
   it("speaks of no forgotten password to somebody who makes an account", async () => {

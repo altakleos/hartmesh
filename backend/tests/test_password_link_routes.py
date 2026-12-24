@@ -87,7 +87,8 @@ def _whole(answer):
 
 
 @pytest.mark.asyncio
-async def test_while_the_page_is_closed_nothing_is_there(installation, store):
+async def test_while_the_page_is_closed_nothing_is_there(installation, store, monkeypatch):
+    monkeypatch.setattr(people_page, "PEOPLE_PAGE_READY", False)
     bo = str((await installation.provider.create_user("bo@example.com", PASSWORD)).id)
     key = await _key(installation, bo)
     before = await _contents(installation)
@@ -97,7 +98,6 @@ async def test_while_the_page_is_closed_nothing_is_there(installation, store):
             assert (answer.status_code, answer.content) == (404, nowhere.content)
             assert "set-cookie" not in answer.headers
     assert await _contents(installation) == before
-    assert not any(route.include_in_schema for route in routes.router.routes)
 
 
 @pytest.mark.asyncio

@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
-const state = rs.hoisted(() => ({ administrator: true }));
+const state = rs.hoisted(() => ({
+  administrator: true,
+  provider: null as string | null,
+}));
 const names = rs.hoisted(
   () =>
     new Map([
@@ -28,6 +37,10 @@ rs.mock("@/core/features", () => ({
     enabled: true,
     isLoading: false,
     ...(state.administrator ? { administrator: true } : {}),
+  }),
+  useBranding: () => ({
+    administrator: state.administrator,
+    providerName: state.provider,
   }),
   useDocumentTitle: () => undefined,
 }));
@@ -66,6 +79,7 @@ import { InstanceApiError } from "@/core/agent-instances/api";
 import * as synths from "@/core/agent-instances/synths";
 import type { CompanySynths } from "@/core/agent-instances/synths";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
 
 import { cleanSynth, renderSynth } from "../../../helpers/render-synth";
 
@@ -118,6 +132,7 @@ async function show() {
 }
 beforeEach(() => {
   state.administrator = true;
+  state.provider = null;
   rs.mocked(synths.getCompanySynths).mockReset().mockResolvedValue(answer());
   rs.mocked(synths.assignOwners).mockReset();
 });
@@ -131,10 +146,54 @@ test("anyone else who opens the address is told that only administrators can, an
   ).toBeDefined();
   expect(synths.getCompanySynths).not.toHaveBeenCalled();
 });
-test("shows the total, what only the provider can do, and how many each person owns without naming a synth", async () => {
+const KEPT_EN =
+  "Private synths of a person whose account is off come back when it is turned on, or are deleted with the account. ";
+const KEPT_ZH =
+  "账号已停用者的私有 Synth 会在账号重新启用后恢复；如果删除账号，它们也会一并删除。";
+test.each([
+  [
+    "en-US",
+    null,
+    `${KEPT_EN}Your provider can also delete only these synths, which frees their places while the seat stays taken.`,
+  ],
+  [
+    "en-US",
+    "Acme",
+    `${KEPT_EN}Acme can also delete only these synths, which frees their places while the seat stays taken.`,
+  ],
+  [
+    "zh-CN",
+    null,
+    `${KEPT_ZH}你的服务提供方也可以只删除这些 Synth，这样会空出 Synth 名额，但席位仍被占用。`,
+  ],
+  [
+    "zh-CN",
+    "Acme",
+    `${KEPT_ZH}Acme 也可以只删除这些 Synth，这样会空出 Synth 名额，但席位仍被占用。`,
+  ],
+] as const)(
+  "leads to People for an account, and says what became of a deleted one (%s, %s)",
+  async (locale, provider, note) => {
+    state.provider = provider;
+    const zh = locale === "zh-CN";
+    const words = (zh ? zhCN : enUS).synths.company;
+    // The first Chinese screen suspends while its words are loaded.
+    await act(async () => {
+      renderSynth(<CompanySynthsPage />, locale);
+    });
+    await screen.findByRole("region", { name: words.ownerless });
+    screen.getByText(
+      zh
+        ? "有人离开时，请在“设置 > 人员”中停用其账号。"
+        : "When someone leaves, turn their account off in Settings > People.",
+    );
+    screen.getByText(note);
+    screen.getByText(zh ? "账号已删除" : "Account deleted");
+  },
+);
+test("shows the total, and how many each person owns without naming a synth", async () => {
   await show();
   expect(screen.getByText(copy.total(7, 10))).toBeDefined();
-  expect(screen.getByText(copy.providerOnly)).toBeDefined();
   const people = region(copy.perPerson);
   const rows = people.getAllByRole("row").map((row) => row.textContent);
   expect(rows).toEqual([
@@ -143,7 +202,7 @@ test("shows the total, what only the provider can do, and how many each person o
     "Lee1",
   ]);
   expect(people.getByText(copy.perPersonNote)).toBeDefined();
-  expect(people.getByText(copy.accountOffNote)).toBeDefined();
+  expect(people.getByText(copy.accountOffNote(null))).toBeDefined();
   for (const name of ["Nova", "Orion", "Vega"])
     expect(people.queryByText(name)).toBeNull();
 });
@@ -153,7 +212,7 @@ test("says when there are more synths than are allowed", async () => {
   );
   await show();
   expect(screen.getByText(copy.over(12, 10))).toBeDefined();
-  expect(screen.queryByText(copy.accountOffNote)).toBeNull();
+  expect(screen.queryByText(copy.accountOffNote(null))).toBeNull();
 });
 test("lists synths without an owner with their people, previous owner, time and reason", async () => {
   await show();
