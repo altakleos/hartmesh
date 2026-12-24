@@ -1,0 +1,90 @@
+"""No function reads what a task holds because somebody may use the synth.
+
+The code is read, and compared with ``support/task_ways.txt``. A function that
+is new there makes this red, and so does one that asks only for the synth.
+"""
+
+from collections import defaultdict
+from pathlib import Path
+
+import pytest
+from support.task_readers import asking, functions, read, users, ways
+
+LIST = Path(__file__).parent / "support" / "task_ways.txt"
+
+
+def _listed():
+    groups, group = defaultdict(list), None
+    for line in LIST.read_text(encoding="utf-8").splitlines():
+        if line.startswith("["):
+            group = line.strip("[]")
+        elif line and not line.startswith("#"):
+            module, names = line.split(": ")
+            module = module.replace("h/", "packages/harness/deerflow/", 1) if module.startswith("h/") else module
+            groups[group] += [f"{module}::{name}" for name in names.split()]
+    return groups
+
+
+GROUPS = _listed()
+KNOWN = {where for group in GROUPS.values() for where in group}
+
+
+def test_every_function_that_reaches_a_task_is_listed_once():
+    assert sorted(where for group in GROUPS.values() for where in group) == sorted(KNOWN)
+    found = functions()
+    assert ways(found) - KNOWN == set(), "ask the task's rule there and list it under [asks]"
+    assert KNOWN - set(found) == set(), "gone from the code"
+
+
+def test_whoever_uses_a_step_is_listed_too():
+    found = functions()
+    unlisted = {helper: sorted(users(found, helper) - KNOWN) for helper in GROUPS["step"]}
+    assert {helper: more for helper, more in unlisted.items() if more} == {}
+
+
+@pytest.mark.xfail(strict=True, reason="the rule is not built yet")
+def test_whoever_reads_for_a_person_asks_the_rule():
+    listed = set(GROUPS["asks"])
+    assert listed - asking(functions(), listed) == set()
+
+
+NEW = {
+    "a table": "async def words(session, work_id):\n    return await session.get(AgentWorkRow, work_id)\n",
+    "a table under another name": "from x import AgentWorkEventRow as Note\ndef notes():\n    return select(Note)\n",
+    "a table through its module": "def notes():\n    return select(models.AgentWorkEventRow)\n",
+    "plain SQL": "def words(session):\n    return session.execute(text('SELECT objective FROM agent_work'))\n",
+    "a run's events": "def said(session):\n    return session.scalars(select(RunEventRow))\n",
+    "a conversation's title": "def title(session, thread_id):\n    return session.get(ThreadMetaRow, thread_id)\n",
+    "a task's folder": "async def files(request, work_id):\n    return await open_area(request, areas.ASSIGNMENT, work_id)\n",
+    "the synth's people alone": "async def page(session, synth, person):\n    return await agent_access.access(session, synth, person)\n",
+}
+
+
+@pytest.mark.parametrize("way", NEW)
+def test_a_new_function_is_noticed(way):
+    found = read(NEW[way], "app/new.py")
+    (where,) = ways(found)
+    assert where not in KNOWN
+    assert asking(found, {where}) == set()
+
+
+def test_a_new_function_that_asks_only_a_helper_of_the_synth_is_no_better():
+    source = """class New:
+    async def _may(self, person):
+        return await agent_access.access(self.session, self.synth, person)
+
+    async def read(self, person):
+        await self._may(person)
+        return select(AgentWorkRow)
+"""
+    found = read(source, "app/new.py")
+    assert ways(found) == {"app/new.py::New._may", "app/new.py::New.read"}
+    assert asking(found, ways(found)) == set()
+    found = read(source.replace("agent_access.access(", "task_access.may_read("), "app/new.py")
+    assert asking(found, ways(found)) == {"app/new.py::New.read"}
+
+
+def test_a_new_user_of_a_step_is_noticed():
+    helper = "packages/harness/deerflow/agent_instances/conversations.py::AgentConversations.described"
+    found = functions() | read("async def whose(authority, thread_id):\n    return (await authority.described(thread_id)).work_id\n", "app/new.py")
+    assert users(found, helper) - KNOWN == {"app/new.py::whose"}
