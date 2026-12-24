@@ -52,6 +52,9 @@ from _compose_connection_fixture import compare_candidate_write, compare_restore
 from _compose_gateway_restart import start_gateway, stop_gateway
 from _compose_search_key_fixture import compare_return as compare_search_key_return
 from _compose_search_key_fixture import compare_upgrade as compare_search_key_upgrade
+from _compose_stored_text_fixture import SENT, SHOWN, check_saved
+from _compose_stored_text_fixture import compare_return as compare_stored_text_return
+from _compose_stored_text_fixture import compare_upgrade as compare_stored_text_upgrade
 from _compose_upgrade_rehearsal import (
     ACCESS,
     AGENTS,
@@ -381,6 +384,12 @@ def administrators_fixture(bundle, action):
     """The same for who has the administrator role."""
     program = Path(__file__).with_name("_compose_administrators_fixture.py").read_text(encoding="utf-8")
     return json.loads(bundle.gateway("python", "-c", program, action).splitlines()[-1])
+
+
+def stored_text_fixture(r, bundle, action):
+    """The same for the stored JSON that holds a NUL."""
+    program = Path(__file__).with_name("_compose_stored_text_fixture.py").read_text(encoding="utf-8")
+    return json.loads(bundle.gateway("python", "-c", program, action, r.user_ids["admin"]).splitlines()[-1])
 
 
 CANDIDATE_PRODUCT = Path("/srv/hartmesh/operator/product")
@@ -803,6 +812,77 @@ def seed_accounts(r, phase):
     assert status == 200
     r.saved["accounts"] = {**left, "token": token, "token_thread": thread}
     phase["accounts"] = left
+
+
+def start_run(person, thread, message, *, expected=200):
+    context = {"mode": "flash", "model_name": "acceptance-model", "thinking_enabled": False, "subagent_enabled": False}
+    body = {"assistant_id": "lead_agent", "input": {"messages": [{"type": "human", "content": message}]}, "context": context}
+    return person.request("POST", f"/api/langgraph/threads/{thread}/runs", json=body, expected=expected).json()
+
+
+def runs_ended(person, thread):
+    return all(run["status"] not in ("pending", "running") for run in person.request("GET", f"/api/threads/{thread}/runs").json())
+
+
+def waiting_messages(r, person, *, blocked):
+    """The chat's list of messages sent while an answer was written; a NUL in one keeps the list from loading."""
+    answer = person.request("GET", f"/api/threads/{r.threads['stored-text']}/inputs", expected=500 if blocked else 200)
+    return None if blocked else answer.json()["items"]
+
+
+def seed_stored_text(r, phase):
+    """A web chat blocked by a message with a NUL, sent as a person does while an answer is written, and a Telegram reply."""
+    bundle, admin = r.older, r.person("admin")
+    thread = r.threads["stored-text"] = admin.thread()
+    token = uuid.uuid4().hex
+    armed, waiting = r.directory / f"armed-{token}", r.directory / f"waiting-{token}"
+    armed.touch()
+    try:
+        run = start_run(admin, thread, f"acceptance:queue-source:{token}")["run_id"]
+        eventually(waiting.exists, timeout=60, interval=0.2)
+        queued = admin.request("POST", f"/api/threads/{thread}/runs/{run}/inputs", json={"request_id": uuid.uuid4().hex, "text": SENT, "mode": "queue"}, expected=(200, 201, 202)).json()
+    finally:
+        armed.unlink(missing_ok=True)
+    eventually(lambda: len(admin.request("GET", f"/api/threads/{thread}/runs").json()) == 2, timeout=60, interval=1)
+    r.saved["stored_text"], r.saved["stored_text_input"] = stored_text_fixture(r, bundle, "seed"), queued["id"]
+    phase["stored_text"] = {"blocked": r.saved["stored_text"]["blocked"], "thread": thread}
+
+
+def check_stored_text_blocks(r):
+    """On the older release the chat's list does not load and a new message is refused, unless that release takes the NUL out."""
+    admin, thread = r.person("admin"), r.threads["stored-text"]
+    columns = check_saved(r.saved["stored_text"])
+    blocked = bool(columns)
+    waiting_messages(r, admin, blocked=blocked)
+    if blocked:
+        # The run that the queued message started ends within seconds; stopped by the NUL it stays for about a minute.
+        time.sleep(15)
+        refused = start_run(admin, thread, "acceptance:timing", expected=409)
+        assert "already has an active run" in refused["detail"], refused
+    else:
+        eventually(lambda: runs_ended(admin, thread), timeout=60, interval=1)
+    return {"blocked": columns}
+
+
+def check_stored_text(r):
+    """The blocked chat opens, shows the message without the NUL and with the typed escape, and answers a new one."""
+    admin, thread = r.person("admin"), r.threads["stored-text"]
+    detail = compare_stored_text_upgrade(r.saved["stored_text"], stored_text_fixture(r, r.candidate, "inspect"))
+    [item] = [item for item in waiting_messages(r, admin, blocked=False) if item["id"] == r.saved["stored_text_input"]]
+    assert item["text"] == SHOWN, item
+    # A run the older release left behind ends once its lease has run out.
+    eventually(lambda: runs_ended(admin, thread), timeout=180, interval=3)
+    run = admin.run(thread, message="acceptance:timing")["run_id"]
+    shown = [str(row["content"]) for row in admin.request("GET", f"/api/threads/{thread}/messages").json() if row["run_id"] == run]
+    assert any("Timing sample complete." in text for text in shown), shown
+    return detail
+
+
+def check_stored_text_return(r, older):
+    saved = r.saved["stored_text"]
+    detail = compare_stored_text_return(saved, stored_text_fixture(r, older, "inspect"))
+    waiting_messages(r, r.person("admin"), blocked=bool(saved["blocked"]))
+    return detail
 
 
 SEEDS = {"agents": seed_old_agents, "synths": seed_synths, "no-agents": seed_no_agents}
@@ -1378,6 +1458,8 @@ def test_phase_1_install_the_older_release_and_create_its_data(rehearsal):
         if r.data == "synths":
             seed_accounts(r, phase)
     r.saved["search_key"] = phase["search_key"] = search_key_fixture(r, r.older, "seed")
+    seed_stored_text(r, phase)
+    r.checks.run("stored-text-blocks-the-older-release", lambda: check_stored_text_blocks(r))
     r.saved["administrators"] = phase["administrators"] = administrators_fixture(r.older, "inspect")
 
     def older_is_what_its_bundle_says():
@@ -1463,6 +1545,7 @@ def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
     r.checks.run("administrators-through-upgrade", lambda: compare_administrators_upgrade(r.saved["administrators"], administrators_fixture(r.candidate, "inspect")))
     # Before any new run: a new run rewrites the files these checks look at.
     r.checks.run("existing-data-unchanged", lambda: _existing_data_unchanged(r, current))
+    r.checks.run("stored-text-through-upgrade", lambda: check_stored_text(r))
     if r.upgrades_agents:
         r.checks.run("storage-init-relabel-line", lambda: check_relabel_line(r, logs))
         r.checks.run("migration-line", lambda: check_migration_line(r, logs))
@@ -1503,6 +1586,7 @@ def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
     if r.way_back == "bundle":
         # Saved for the way back only: a restored disk is compared with phase 1 instead.
         r.saved["administrators"] = administrators_fixture(r.candidate, "inspect")
+        r.saved["stored_text"] = stored_text_fixture(r, r.candidate, "inspect")
         close_workspaces(r, r.candidate)
         os.sync()
         r.saved["phase_3"] = observe(r, homes=False)
@@ -1545,6 +1629,7 @@ def test_phase_4_the_way_back_restores_the_older_release(rehearsal):
     phase["fstab"] = fstab()
     r.checks.run("search-key-after-the-way-back", lambda: compare_search_key_return(r.saved["search_key"], search_key_fixture(r, older, "inspect")))
     r.checks.run("administrators-after-the-way-back", lambda: compare_administrators_return(r.saved["administrators"], administrators_fixture(older, "inspect")))
+    r.checks.run("stored-text-after-the-way-back", lambda: check_stored_text_return(r, older))
     # Use the older release again where nothing was left paused.
     agents_ready(r)
     phase["runs"] = {}

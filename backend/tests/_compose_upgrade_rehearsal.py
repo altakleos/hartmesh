@@ -1168,6 +1168,9 @@ CHECKS = {
     "administrators-after-the-way-back": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "the restored release has the roles it saved; the older bundle has those the candidate left"),
     "search-key-through-upgrade": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "a saved web-search key is on the candidate with who added it, or the older release saves none"),
     "search-key-after-the-way-back": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "the older release holds its saved web-search key again as it saved it, or saves none"),
+    "stored-text-blocks-the-older-release": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "a stored NUL keeps a web chat and a Telegram reply from opening on PostgreSQL, or the older release already takes it out"),
+    "stored-text-through-upgrade": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "no stored JSON holds a NUL any more, a typed escape is unchanged, and the chat a NUL blocked opens and answers"),
+    "stored-text-after-the-way-back": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "the restored release has its stored text again, NUL included; the older bundle has what the candidate left"),
     "older-bundle-on-upgraded-data": CheckSpec(SAME, EVERY_SCENARIO, "the older bundle starts on the upgraded data", frozenset({"bundle"})),
     "restored-older-release": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "the restored disk with the older bundle: ai list, ai status, pending operations, files and Homes are what was saved", frozenset({"snapshot"})),
 }

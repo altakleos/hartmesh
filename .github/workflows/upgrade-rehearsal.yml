@@ -238,6 +238,7 @@ jobs:
               --mount "type=bind,src=$data,dst=/data" \
               --mount "type=bind,src=$source,dst=/srv/hartmesh/operator/product,readonly" \
               --mount "type=bind,src=$support/_compose_connection_fixture.py,dst=/proof/_compose_connection_fixture.py,readonly" \
+              --mount "type=bind,src=$support/_compose_stored_text_fixture.py,dst=/proof/_compose_stored_text_fixture.py,readonly" \
               --mount "type=bind,src=$support/_signed_sqlite_connection_upgrade.py,dst=/proof/_signed_sqlite_connection_upgrade.py,readonly" \
               --entrypoint /app/backend/.venv/bin/python "$image" /proof/_signed_sqlite_connection_upgrade.py "$operation" /data "$REHEARSAL_WAY_BACK"
           }

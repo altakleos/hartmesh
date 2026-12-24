@@ -8,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import _compose_stored_text_fixture as stored_text
 import sqlalchemy as sa
 from _compose_connection_fixture import CONNECTION_TABLES, GRANTS, PERSONAL_ID, candidate_change, digest, new_empty_tables, schema_tables, seed_accounts, stored_snapshot
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -70,7 +71,7 @@ def snapshot(engine, cipher):
         rows = db.execute(sa.text("SELECT * FROM mcp_oauth_tokens WHERE server_key = 'sqlite-rehearsal'")).mappings().all()
         assert len(rows) == 1, "the pre-upgrade connection must survive"
         assert not db.exec_driver_sql("PRAGMA foreign_key_check").first(), "foreign-key violation during the SQLite rehearsal"
-        return {"revision": db.scalar(sa.text("SELECT version_num FROM alembic_version")), "legacy_token_row_sha256": digest(dict(rows[0])), "tables": tables}
+        return {"revision": db.scalar(sa.text("SELECT version_num FROM alembic_version")), "legacy_token_row_sha256": digest(dict(rows[0])), "tables": tables, "stored_text": stored_text.read(db)["documents"]}
 
 
 def pack_projection(engine, preserved, installed_pack, *, start=False):
@@ -151,6 +152,7 @@ def rehearse(phase, directory, way_back, *, installed_pack=Path("/srv/hartmesh/o
         if phase == "older":
             with engine.begin() as db:
                 db.execute(sa.text("INSERT INTO mcp_oauth_tokens (scope,owner_user_id,server_key,config_fingerprint,version,updated_at) VALUES ('deployment','','sqlite-rehearsal','preserve',1,0)"))
+                stored_text.seed(db, OWNER)
             if cipher:
                 seed_accounts(engine, cipher, OWNER)
             report = snapshot(engine, cipher)
@@ -159,6 +161,7 @@ def rehearse(phase, directory, way_back, *, installed_pack=Path("/srv/hartmesh/o
             previous = json.loads((directory / "older.json").read_text())
             current = snapshot(engine, cipher)
             assert current["legacy_token_row_sha256"] == previous["legacy_token_row_sha256"], "the upgrade changed the stored by-address token"
+            assert current["stored_text"] == previous["stored_text"], "the upgrade changed stored text, which SQLite can open"
             new = new_empty_tables(previous["tables"], current["tables"])
             packs = rehearse_pack_modes(database, bool(previous["tables"]), installed_pack)
             assert snapshot(engine, cipher) == current
