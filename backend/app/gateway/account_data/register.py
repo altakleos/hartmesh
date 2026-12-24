@@ -546,7 +546,7 @@ TABLES: tuple[Table, ...] = (
         "A sign-in this person began.",
         found={"user_id": PERSON},
         people="user_id outcome_detail outcome_account",
-        plain="state_hash service_id scope client_id code_verifier_enc return_to outcome client_origin created_at expires_at consumed_at outcome_at outcome_seen_at",
+        plain="state_hash service_id scope client_id code_verifier_enc return_to outcome client_origin created_at expires_at consumed_at outcome_at outcome_seen_at choice",
     ),
     Table(
         "mcp_oauth_tokens",

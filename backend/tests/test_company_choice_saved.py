@@ -293,6 +293,28 @@ async def test_the_owner_chooses_for_the_synth_and_everybody_with_it_reads_the_c
     assert entry_of(here, agent.id)["choice"] == "without"
 
 
+async def test_the_owner_may_name_the_choice_while_switching_on(lent, instances, monkeypatch):
+    here = await lent()
+    agents, authority, threads, _sf = await conversations(instances)
+    agent = await create(agents, shared_with=BOB)
+    owner, other = (application(agents, authority, threads, monkeypatch, actor) for actor in (ALICE, BOB))
+    path = f"/api/agent-instances/{agent.id}/connections"
+    at = f"{path}/{(await ask(owner, 'GET', path)).json()['connections'][0]['id']}"
+
+    refused = await ask(owner, "PUT", at, json={"choice": "with"})
+    assert (refused.status_code, refused.json()["reason"]) == (409, "company-choice") and entry_of(here, agent.id) is None
+    set_company_choice(here.service, here.slug, "with", ADMINISTRATOR)
+    for wrong in ({"choice": "Without"}, {"choice": None}, {"choice": "with", "more": 1}):
+        assert (await ask(owner, "PUT", at, json=wrong)).status_code == 422
+    assert (await ask(other, "PUT", at, json={"choice": "with"})).json()["reason"] == "not-owner" and entry_of(here, agent.id) is None
+
+    assert (await ask(owner, "PUT", at, json={"choice": "with"})).status_code == 204
+    assert entry_of(here, agent.id)["choice"] == "with"
+    assert (await ask(owner, "PUT", at, json={"choice": "without"})).status_code == 204
+    assert (await ask(owner, "PUT", at)).status_code == 204
+    assert entry_of(here, agent.id)["choice"] == "without"
+
+
 @pytest.mark.parametrize("choice", ["wihtout", None, 3])
 async def test_a_wrong_choice_in_the_file_can_be_switched_off_or_chosen_anew(lent, choice):
     here = await lent()
@@ -370,6 +392,15 @@ async def test_nothing_to_choose_without_sorted_tools_and_a_switch_never_begins_
     assert entry_of(here, "another")["choice"] == "without"
 
 
+@pytest.mark.parametrize(("actions", "chosen", "begins"), [(ACTIONS, "with", "without"), (ACTIONS, "without", "without"), (None, "with", "with"), (None, "without", "without")])
+async def test_a_new_switch_begins_with_everything_only_where_nothing_is_sorted_and_the_company_allows_it(lent, actions, chosen, begins):
+    here = await lent(actions)
+    here.change(choice=chosen)
+    [row] = connections.list_connections("employee", manager=True)
+    connections.change_grant("employee", row["id"], "ana", give=True)
+    assert entry_of(here, "employee")["choice"] == begins
+
+
 async def test_a_connection_that_is_gone_is_not_chosen_for(lent, monkeypatch):
     here = await lent()
     [row] = connections.list_connections("employee", manager=True)
@@ -390,7 +421,8 @@ async def test_closed_the_owners_switch_and_its_address_are_as_before(lent, inst
     path = f"/api/agent-instances/{agent.id}/connections"
     [row] = (await ask(owner, "GET", path)).json()["connections"]
     assert not {"choice", "company_choice", "choices"} & row.keys()
-    assert (await ask(owner, "PUT", f"{path}/{row['id']}")).status_code == 204
+    # A body meant nothing to this address, and still does not.
+    assert (await ask(owner, "PUT", f"{path}/{row['id']}", json={"choice": "wrong"})).status_code == 204
     assert entry_of(here, agent.id).keys() == {"given_by", "given_at"}
     answers = [await ask(owner, "PUT", f"{path}/{row['id']}/{end}", json={"choice": "without"}) for end in ("choice", "nothing-here")]
     assert (answers[0].status_code, answers[0].text) == (answers[1].status_code, answers[1].text) and answers[0].status_code == 404

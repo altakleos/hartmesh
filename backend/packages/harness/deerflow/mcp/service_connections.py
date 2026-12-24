@@ -105,6 +105,10 @@ def app_unavailable(row, service, ask):
     return ServiceConnectionUnavailable("app-unavailable", service=service, ask=ask, guidance=guidance)
 
 
+# The company's account belongs to nobody who could be asked in the conversation. In a synth its inventory note says who changes it.
+COMPANYS_HELD_BACK = "{service} was not used: the company's connection is on a setting that leaves this action out. Do not look for another way to do it."
+
+
 class ServiceConnectionUnavailable(RuntimeError):
     def __init__(self, reason, *, service="The service", ask="an administrator", guidance=None, tool_artifact=None):
         self.reason = reason

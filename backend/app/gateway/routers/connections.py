@@ -14,6 +14,7 @@ from app.gateway.once_open import OnceOpen
 from app.gateway.persistent_writes import run_drained_write
 from deerflow.agent_instances.company import NotAdministrator
 from deerflow.agent_instances.contract import Refusal
+from deerflow.config import synth_start
 
 
 class ConnectionRoute(APIRoute):
@@ -114,13 +115,21 @@ async def set_private_accounts(client_key: str, body: PrivateAccountsRequest, re
     return await run_drained_write("set private accounts switch", service.set_private_accounts, (Refusal,), client_key, body.allowed, actor)
 
 
+def _named_choice(request):
+    """What everybody may do with the company's account, beside the body: a service names the fields of its key itself."""
+    named = request.query_params.getlist("choice") if synth_start.SYNTH_START_READY else []
+    if len(named) > 1 or not {"with", "without"}.issuperset(named):
+        raise HTTPException(422, "Invalid connection fields.")
+    return named[0] if named else None
+
+
 @router.put("/{service_id}/key")
 async def save_company_key(service_id: str, body: dict[str, Annotated[str, Field(strict=True, min_length=1, max_length=2000)]], request: Request):
     from app.connections.probes import InvalidConnectionFields, put_key
 
     service, actor = await _administrator(request)
     try:
-        return await put_key(service, service_id, actor, body)
+        return await put_key(service, service_id, actor, body, choice=_named_choice(request))
     except InvalidConnectionFields:
         raise HTTPException(422, "Invalid connection fields.") from None
 

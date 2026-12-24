@@ -316,11 +316,20 @@ async def instance_connections(instance_id: str, request: Request):
     return {"connections": rows}
 
 
-async def _change_instance_connection(request, instance_id, connection_id, *, give=True, choose=None):
-    """``choose``: only what the synth may do with a connection that is switched on for it."""
+class ConnectionChoice(StrictRequest):
+    choice: Literal["with", "without"]
+
+
+class _RouteOnceOpen(OnceOpen, InstanceRoute):
+    pass
+
+
+async def _change_instance_connection(request, instance_id, connection_id, *, give=True, named=None, choose=None):
+    """``named``: what the synth may do once it is given. ``choose``: only change that, where it is switched on already."""
     from deerflow.agent_instances.connections import change_grant, choose_for_grant
     from deerflow.agent_instances.owner_gate import require_owner
     from deerflow.config.app_config import agent_connections_enabled
+    from deerflow.persistence.service_questions.sql import ending_for_company
 
     service = await _service(request)
     actor = await _actor(request)
@@ -331,10 +340,22 @@ async def _change_instance_connection(request, instance_id, connection_id, *, gi
         if not await run_file_io(agent_connections_enabled):
             raise AgentConflict("Connections for synths are switched off for this installation.", reason="not-available")
         if choose:
-            await await_drained(run_file_io(choose_for_grant, instance_id, connection_id, choose, synth_name=synth.name))
+            saved = await await_drained(run_file_io(choose_for_grant, instance_id, connection_id, choose, synth_name=synth.name))
         else:
-            await await_drained(run_file_io(change_grant, instance_id, connection_id, actor.subject_id, give=give))
+            saved = await await_drained(run_file_io(change_grant, instance_id, connection_id, actor.subject_id, give=give, choice=named))
+        # The synth's row is still held, so a question that arrives meanwhile reads what was saved.
+        if saved and (ending := ending_for_company(*saved, synth_id=instance_id)) is not None:
+            await session.execute(ending)
     return Response(status_code=204)
+
+
+@require_permission("agents", "write")
+async def give_instance_connection_with_choice(instance_id: str, connection_id: str, request: Request, body: ConnectionChoice | None = None):
+    return await _change_instance_connection(request, instance_id, connection_id, named=body and body.choice)
+
+
+# Before the ordinary one, which it stands in for once it is open.
+router.add_api_route("/{instance_id}/connections/{connection_id}", give_instance_connection_with_choice, methods=["PUT"], status_code=204, include_in_schema=False, route_class_override=_RouteOnceOpen)
 
 
 @router.put("/{instance_id}/connections/{connection_id}", status_code=204)
@@ -377,14 +398,6 @@ async def give_my_connection(instance_id: str, service_id: str, request: Request
 @require_permission("agents", "read")
 async def remove_my_connection(instance_id: str, service_id: str, request: Request):
     return await _my_connection(request, instance_id, service_id, give=False)
-
-
-class ConnectionChoice(StrictRequest):
-    choice: Literal["with", "without"]
-
-
-class _RouteOnceOpen(OnceOpen, InstanceRoute):
-    pass
 
 
 @require_permission("agents", "write")

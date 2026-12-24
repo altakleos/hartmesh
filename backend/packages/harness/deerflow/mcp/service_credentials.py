@@ -18,6 +18,7 @@ from sqlalchemy import select, update
 from deerflow.agent_instances.contract import AgentConflict
 from deerflow.mcp.headers import illegal_header_value_reason
 from deerflow.mcp.service_connections import (
+    COMPANYS_HELD_BACK,
     ConnectionNeedsReconnect,
     ServiceConnectionUnavailable,
     account_active,
@@ -185,7 +186,8 @@ def _read(definition, tool, user_id, *, check=False):
             # The definition may be from before the choice, so its limit is not trusted here.
             offered = offered_tools(entry, row.scope, shared_synth=shared_synth)
             if reason := why_not_given(tool, given_tools(entry, offered, choice), offered):
-                raise ServiceConnectionUnavailable(reason, service=entry.name)
+                companys = COMPANYS_HELD_BACK.format(service=entry.name) + " An administrator can change it." if reason == "held-back" and row.scope == "company" else None
+                raise ServiceConnectionUnavailable(reason, service=entry.name, guidance=companys)
         secrets = store.open_connection_secrets(row, session=db)
         if credentials_unreadable(store, db, row, entry, row_open=secrets is not None):
             raise _needs(store, db, definition, row, entry, "secret-unreadable", user_id)

@@ -21,9 +21,9 @@ run begins with a synthetic repeat of the stored tool call, executed by the
 run's own tool and interceptors with the stored state and picked value set on
 ``replaying``. The model receives that tool result; a declining value also
 blocks any later tool call of the run. When delivery fails, the row reopens,
-no model step runs and the run stops. A question that ended because the person
-keeps the tool from the synth is no failure: nothing is repeated, and the model
-is told that it was not done, or that nobody knows it.
+no model step runs and the run stops. A question that ended because a choice
+keeps the tool back is no failure: nothing is repeated, and the model is told
+that it was not done, or that nobody knows it.
 """
 
 from __future__ import annotations
@@ -64,10 +64,17 @@ _REPLAY = "_service_question_replay"
 _DECLINED = "_service_question_declined"
 _REFUSED = "_service_question_refused"
 _STATES = "_service_question_states"
-# What the model reads of a question that the person's choice ended, by the row's state. One that nobody has looked at since its run was stopped may have been answered.
-_ENDED = {"held_back": words.HELD_BACK, "unknown": words.UNKNOWN, "stopping": words.UNKNOWN}
 SERVER_OWNED_CONTEXT_KEYS = frozenset({ASKER_KEY, VENDOR_KEY, _CARDS, _REPLAY, _DECLINED, _REFUSED, _STATES})
 """Run context keys no caller may supply: the Gateway stamps the first, this middleware the rest."""
+
+
+def _ended(state: str | None, scope: str | None) -> str | None:
+    """What the model reads of a question that a choice ended, by the row's state, else None. One that nobody has looked at since its run was stopped may have been answered."""
+    if state == "held_back":
+        return words.HELD_BACK_COMPANYS if scope == "company" else words.HELD_BACK
+    if state in {"unknown", "stopping"}:
+        return words.UNKNOWN_COMPANYS if scope == "company" else words.UNKNOWN
+    return None
 
 
 def _repository():
@@ -205,7 +212,7 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             round=round_,
         )
         if request_id is None:
-            return _message(request, words.HELD_BACK.replace("{vendor}", vendor))
+            return _message(request, _ended("held_back", question.scope).replace("{vendor}", vendor))
         card = {
             "version": 1,
             "kind": "human_input_request",
@@ -254,9 +261,9 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             raise
         except Exception as exc:  # noqa: BLE001 - nothing reached the person; the question stays open
             state = await repository.release(row["id"], run_id, sent=bool(replay.sent))
-            if state in _ENDED:
+            if ended := _ended(state, row["scope"]):
                 context[_DECLINED] = row["choice_kind"] == "decline"
-                return _message(request, _ENDED[state].replace("{vendor}", row["vendor"]), artifact=outcome)
+                return _message(request, ended.replace("{vendor}", row["vendor"]), artifact=outcome)
             logger.warning("service question: the answer could not be sent (%s)", type(exc).__name__)
             context[_REPLAY]["failed"] = True
             return _message(request, "The answer was not sent.", artifact={"service_question_attempt": {"request_id": row["id"]}})
@@ -297,9 +304,9 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             return None
         call_id = f"call_{uuid4().hex}"
         call = AIMessage(content="", tool_calls=[{"name": row["tool"], "args": row["arguments"], "id": call_id, "type": "tool_call"}])
-        if row["state"] in _ENDED:
+        if ended := _ended(row["state"], row["scope"]):
             context[_DECLINED] = row["choice_kind"] == "decline"
-            return {"messages": [call, ToolMessage(content=_ENDED[row["state"]].replace("{vendor}", row["vendor"]), tool_call_id=call_id, name=row["tool"], status="error", artifact={"service_question_outcome": {"request_id": row["id"]}})]}
+            return {"messages": [call, ToolMessage(content=ended.replace("{vendor}", row["vendor"]), tool_call_id=call_id, name=row["tool"], status="error", artifact={"service_question_outcome": {"request_id": row["id"]}})]}
         if not row["form"]:
             return None
         context[_REPLAY] = {"call_id": call_id, "row": row}
@@ -316,8 +323,8 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
                 context[_STATES] = await repository.states(str(context.get("thread_id") or "")) if repository is not None else {}
             for index in cards:
                 card = messages[index]
-                notice = {"not_answered": words.NOT_ANSWERED, **_ENDED}.get(context[_STATES].get(_is_card(card), "not_answered"))
-                if notice:
+                state = context[_STATES].get(_is_card(card), "not_answered")
+                if notice := words.NOT_ANSWERED if state == "not_answered" else _ended(state, card.artifact["human_input"].get("scope")):
                     vendor = card.artifact["human_input"].get("vendor") or ""
                     messages[index] = append_notice_for_model(card, _message_for(card, notice.replace("{vendor}", vendor)))
         return request.override(messages=messages) if messages != list(request.messages) else request
