@@ -505,6 +505,11 @@ test("other words replace changed instructions only after a yes, and Stop ends t
     .getByRole("button", { name: words.en.keepMine })
     .press("Enter");
   await expect(field(page, words.en.instructions)).toHaveValue("Own rules.");
+  // The yes from before does not outlive the answer to keep them.
+  await button(page, "Change").click();
+  await button(page, own.goOn).click();
+  await question.getByRole("button", { name: words.en.keepMine }).click();
+  await expect(field(page, words.en.instructions)).toHaveValue("Own rules.");
 });
 
 test("pressing twice doesn't stop the writing, and Stop right after does @phone @workspace-smoke", async ({
@@ -556,7 +561,11 @@ test("pressing twice doesn't stop the writing, and Stop right after does @phone 
   await goesOn();
   // By the keyboard Stop is one step away.
   await goOn.press("Enter");
-  await expect(page.getByText(own.writing)).toBeFocused();
+  const line = page.getByText(own.writing);
+  await expect(line).toBeFocused();
+  // Marked at its words: a frame around the stretched line would look like an empty field.
+  await expect(line).toHaveCSS("text-decoration-line", "underline");
+  await expect(line).toHaveCSS("outline-style", "none");
   await stop.press("Enter");
   await expect(box).toBeFocused();
 });

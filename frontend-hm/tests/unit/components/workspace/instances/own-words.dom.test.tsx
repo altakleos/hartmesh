@@ -321,25 +321,47 @@ test("other words ask before they replace changed instructions", async () => {
   expect(field("Name").value).toBe("Map reader");
 });
 
-test("one yes to replacing them lasts until new ones are written", async () => {
+/** What can come of a writing that brings nothing. */
+const inVain = {
+  failure: async () => {
+    fails("not-written");
+    await press(start.replace.replace);
+    await waitFor(() => expect(described()).toContain(own.failed));
+  },
+  question: async () => {
+    answers({ kind: "question", text: "Old ones?" });
+    await press(start.replace.replace);
+    await waitFor(() => expect(described()).toContain("Old ones?"));
+  },
+  stop: async () => {
+    later();
+    await press(start.replace.replace);
+    await waitFor(() => button(own.stop));
+    await press(own.stop);
+  },
+};
+/** On the first page after a yes to replacing changed instructions, and a writing that brought nothing. */
+async function agreedInVain(ending: keyof typeof inVain) {
   answers(written);
   await show();
   await say(WORDS);
   type(field(start.instructions), "Sort by colour.");
   await press(start.change);
-  fails("not-written");
-  answers(
-    { kind: "question", text: "Which seeds do you mean?" },
-    { ...written, instructions: "Read.\nAsk." },
-    written,
-  );
   await say("I read maps.");
-  await press(start.replace.replace);
-  await waitFor(() => expect(described()).toContain(own.failed));
+  await inVain[ending]();
+  expect(asked()).toHaveLength(2);
+}
+
+test("a yes to replacing them lasts for the same words, until they are written", async () => {
+  await agreedInVain("failure");
+  answers(
+    { kind: "question", text: "Which maps do you mean?" },
+    { ...written, instructions: "Read.\nAsk." },
+  );
   await press(own.again);
+  expect(described()).toContain("Which maps do you mean?");
+  await press(own.goOn);
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(described()).toContain("Which seeds do you mean?");
-  await say("Those from the barn.");
   expect(address()).toBe(SECOND);
   expect(field(start.instructions).value).toBe("Read.\nAsk.");
 
@@ -349,6 +371,72 @@ test("one yes to replacing them lasts until new ones are written", async () => {
   expect(screen.getByRole("dialog")).toBeDefined();
   expect(asked()).toHaveLength(4);
 });
+
+const change = () => press(start.change);
+const again = () => press(new RegExp(`^(${own.goOn}|${own.again})$`));
+const instead = async (words: string) => {
+  type(box(), words);
+  await again();
+};
+const asTheyAre = () => press(own.asTheyAre);
+const byHand = () => press(start.byHand);
+const edit = async (text: string) => type(field(start.instructions), text);
+const job = () => press(/Read old maps/);
+const keep = () => press(start.replace.keep);
+const dismiss = () =>
+  act(async () => {
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  });
+const ways: [string, (() => Promise<unknown>)[], string?][] = [
+  ["a job", [job]],
+  ["other words", [() => instead("I read letters.")]],
+  ["the same words after a kept job", [job, keep, change, again]],
+  ["the same words after a dismissed job", [job, dismiss, again]],
+  [
+    "the same words after others were asked about",
+    [() => instead("I read letters."), dismiss, () => instead("I read maps.")],
+  ],
+  ["the same words after a look at the old", [byHand, change, again]],
+  [
+    "the same words after the old were edited",
+    [byHand, () => edit("Sort by size."), change, again],
+    "Sort by size.",
+  ],
+  [
+    "the same words after the old were edited and put back",
+    [
+      byHand,
+      () => edit("Sort by size."),
+      () => edit("Sort by colour."),
+      change,
+      again,
+    ],
+  ],
+];
+const plain: typeof ways = [
+  ["the words as they are", [asTheyAre]],
+  [
+    "the same words after their plain use was asked about",
+    [asTheyAre, keep, change, again],
+  ],
+];
+test.each([
+  ...[...ways, ...plain].map((way) => ["failure", ...way] as const),
+  ...[...ways, ...plain].map((way) => ["question", ...way] as const),
+  // After Stop the words can't be used as they are.
+  ...ways.map((way) => ["stop", ...way] as const),
+])(
+  "after a %s, a yes does not count for %s",
+  async (ending, _name, way, kept = "Sort by colour.") => {
+    await agreedInVain(ending);
+    for (const step of way) await step();
+    expect(screen.getByRole("dialog")).toBeDefined();
+    expect(asked()).toHaveLength(2);
+    await keep();
+    expect(address()).toBe(SECOND);
+    expect(field(start.instructions).value).toBe(kept);
+  },
+);
 
 test("a question back is asked beside the box, and only once in a row", async () => {
   answers({ kind: "question", text: "Which seeds do you mean?" }, written);

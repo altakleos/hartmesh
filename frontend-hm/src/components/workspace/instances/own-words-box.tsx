@@ -234,7 +234,12 @@ export function OwnWordsBox({
               aria-hidden
             />
             <div className="min-w-0 flex-1 space-y-2">
-              <p ref={progress} tabIndex={-1} className="wrap-anywhere">
+              {/* Marked at its words: a frame around the stretched line would look like an empty field. */}
+              <p
+                ref={progress}
+                tabIndex={-1}
+                className="decoration-primary wrap-anywhere underline-offset-4 focus-visible:underline focus-visible:outline-none!"
+              >
                 {copy.writing}
               </p>
               <Button

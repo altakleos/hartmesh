@@ -83,8 +83,8 @@ export function NewSynth() {
   const [replacement, setReplacement] = useState<Replacement | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const afterClosing = useRef<() => void>(undefined);
-  /** Changed instructions the person agreed to lose. They are not asked again until new ones are written. */
-  const givenUp = useRef<string>(null);
+  /** The description whose instructions may replace the changed ones: until the next question, or the next step. */
+  const agreed = useRef<string>(null);
   const opener = useRef<HTMLElement>(null);
   const keepMine = useRef<HTMLButtonElement>(null);
   const goesOn = useRef(false);
@@ -152,7 +152,8 @@ export function NewSynth() {
     if (locked && !atSecond && !nothingToChoose) router.push(SECOND_STEP);
   }, [atSecond, locked, nothingToChoose, router]);
   useEffect(() => {
-    if (!second) forget();
+    if (second) agreed.current = null;
+    else forget();
   }, [forget, second]);
 
   const { refetch } = jobs;
@@ -185,6 +186,7 @@ export function NewSynth() {
   function ask(pressed: HTMLElement, about: Replacement) {
     opener.current = pressed;
     goesOn.current = false;
+    agreed.current = null;
     setReplacement(about);
   }
   function choose(job: SynthJob | null, row: HTMLElement) {
@@ -199,14 +201,13 @@ export function NewSynth() {
     pressed: HTMLElement,
     write: () => void,
   ) {
-    if (synth.brief === givenUp.current || !replacesOwnWords(synth, own))
-      return true;
+    if (!replacesOwnWords(synth, own)) return true;
+    if (!own && agreed.current === words.trim()) return true;
     const replaced = own && beginWithWords(synth, own, locale);
     ask(pressed, { kept: synth, replaced, write });
     return false;
   }
   function beginOwn(own: OwnWords) {
-    givenUp.current = null;
     setSynth((now) => beginWithWords(now, own, locale));
     goOn();
   }
@@ -218,7 +219,7 @@ export function NewSynth() {
       setSynth(next);
       goOn();
     } else {
-      givenUp.current = synth.brief;
+      agreed.current = words.trim();
       afterClosing.current = replacement.write;
     }
     setReplacement(null);
