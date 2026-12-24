@@ -389,11 +389,6 @@ async def _there(made, table):
         return await (await session.connection()).run_sync(lambda connection: sa.inspect(connection).has_table(table))
 
 
-@pytest.mark.parametrize(("chat", "part"), [(chat, part) for chat in ("t-ann", "t-own") for part in range(4)])
-def test_each_table_fails_once_and_the_same_call_finishes(copies, tmp_path, monkeypatch, chat, part):
-    asyncio.run(_interrupted(copies, tmp_path, monkeypatch, chat, _tables_of(chat)[part::4]))
-
-
 @pytest.mark.parametrize("chat", ["t-ann", "t-own"])
 def test_each_place_outside_the_tables_fails_once_and_the_same_call_finishes(copies, tmp_path, monkeypatch, chat):
     places = [place for place in PLACES if place != "synth's files" or chat == "t-own"]

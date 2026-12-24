@@ -25,6 +25,7 @@ from fastapi import HTTPException, status
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.gateway.auth import people_page
 from app.gateway.auth.access import WRONG_ACCOUNT_CODE, AccessRefused, admitted_values, refuse_turned_off, role_for
 from app.gateway.auth.local_provider import LocalAuthProvider
 from app.gateway.auth.mode import account_refusal
@@ -130,7 +131,11 @@ async def get_or_provision_oidc_user(
         await _require_current_account(user, provider_config, identity)
         user.last_sign_in_at = now
         user.display_name = display_name
-        await _record_live_sign_in(local_provider, user, provider_config, identity)
+        says = role_for(provider_config, admitted, user.email) if provider_config.access_roles else None
+        user.system_role = limited_role(says or user.system_role, getattr(user, "role_limit", None))
+        await _record_live_sign_in(local_provider, user, provider_config, identity, says=says)
+        stored = await local_provider.get_user(str(user.id))
+        user.system_role = stored.system_role if stored is not None else user.system_role
         return {"user": user, "created": False}
 
     # 1. Existing OAuth link, pinned to the issuer that created it. The lookup
@@ -166,14 +171,14 @@ async def get_or_provision_oidc_user(
         existing.last_sign_in_at = now
         existing.display_name = display_name
 
-        def settle(address: str | None, *, regrade: bool) -> None:
-            """Put the account on *address* (or leave it on the one it held) and read its role from there."""
+        def settle(address: str | None, *, regrade: bool) -> str | None:
+            """Put the account on *address* (or leave it on the one it held) and answer with the role read from there, if one is."""
             existing.email = address if address is not None else held
             if not (provider_config.access_roles or regrade):
                 # Without the claim mapping the administrators' list decides,
                 # and it is keyed by address. An address that did not change
                 # is not an occasion to re-grade a role.
-                return
+                return None
             # With the mapping, the role follows the claim at every sign-in;
             # without it, the list is read from the address this sign-in
             # settled on -- or a person whose address changed would carry a
@@ -192,11 +197,14 @@ async def get_or_provision_oidc_user(
                 read_from = "the claim" if provider_config.access_roles else "the address it now holds"
                 logger.info("OIDC sign-in: role of subject %s at issuer %s is now %s (was %s), read from %s", identity.subject, provider_config.issuer, role, existing.system_role, read_from)
                 existing.system_role = role  # type: ignore[assignment]
+            return read
 
-        settle(follows, regrade=follows is not None)
+        # Where every sign-in reads the list, the write itself does, under its locks.
+        listed = _list_read_now(provider_config)
+        says = settle(follows, regrade=follows is not None and listed is None)
         # A targeted write: never the whole row, so a token_version read a
         # moment ago cannot land back over an end-sessions that ran meanwhile.
-        followed = await _record_live_sign_in(local_provider, existing, provider_config, identity, email=follows, **({"only_with_email": True} if first else {}))
+        followed = await _record_live_sign_in(local_provider, existing, provider_config, identity, says=says, email=follows, **({"only_with_email": True} if first else {}))
         if first and not followed:
             # Taken since it was asked. The person never had the address the account waits with.
             await _address_of_somebody_new(provider_id, provider_config, identity, local_provider, account=existing)
@@ -215,10 +223,13 @@ async def get_or_provision_oidc_user(
             existing.email = held
             if not provider_config.access_roles:
                 existing.system_role = was
-        if was == "admin" != existing.system_role:
-            # The write leaves the last administrator the role; say what it stored.
+        if listed is not None or was == "admin":
+            # The write leaves the last administrator the role, and an administrator may have
+            # taken it back since the account was read; say what is stored.
             stored = await local_provider.get_user(str(existing.id))
             existing.system_role = stored.system_role if stored is not None else existing.system_role
+        if listed is not None and was != existing.system_role:
+            logger.info("OIDC sign-in: role of subject %s at issuer %s is now %s (was %s), read from the administrators' list", identity.subject, provider_config.issuer, existing.system_role, was)
         if first and app is not None:
             from app.gateway.storage_spaces import assign_created_account
 
@@ -356,17 +367,27 @@ async def _require_current_account(user, provider_config, identity):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your account is linked to a different identity provider. Contact your administrator.")
 
 
-async def _record_live_sign_in(provider, user, config, identity, **values):
+def _list_read_now(config: OIDCProviderConfig) -> list[str] | None:
+    """The administrators' list, where every sign-in reads it; None where a claim decides, or only a new address counts."""
+    return config.admin_emails if people_page.ADMINISTRATORS_READY and not config.access_roles else None
+
+
+async def _record_live_sign_in(provider, user, config, identity, *, says=None, email=None, **values):
+    """Store the sign-in. ``says`` is what the company itself said of the role now, never what the account had when it was read."""
+    listed = _list_read_now(config)
     try:
         # Without a claim that says it, a role comes with a new address only.
-        return await provider.record_sign_in(user, role_of_email=not config.access_roles, **values)
+        return await provider.record_sign_in(user, says=says, email=email, role_of_email=not config.access_roles, listed=listed, **values)
     except ReleasedAccount:
         raise refuse_turned_off(config, identity) from None
     except (SQLAlchemyError, OSError) as exc:
         try:
             stored = await provider.let_in_unrecorded(user, exc)
             # The last administrator keeps the role, as when it can be stored.
-            withdrawn = stored is not None and stored.system_role == "admin" != user.system_role and not await provider.is_last_administrator(stored)
+            withdrawn = stored is not None and stored.system_role == "admin"
+            if withdrawn:
+                ended = user.system_role != "admin" if listed is None else await provider.list_ends_role(stored, listed=listed, email=email or stored.email)
+                withdrawn = ended and not await provider.is_last_administrator(stored)
         except (SQLAlchemyError, OSError):
             stored = None
         if stored is None:

@@ -5,6 +5,7 @@ import {
   type Page,
 } from "@playwright/test";
 
+import { plain } from "../../src/core/i18n/unbroken";
 import {
   account,
   accounts,
@@ -102,7 +103,7 @@ test("@workspace-smoke adds a person and hands out the link once", async ({
   await expect(button(page, "Copied")).toBeVisible();
   expect(
     await page.evaluate(() => (window as unknown as { sent: string[] }).sent),
-  ).toEqual([await text.textContent()]);
+  ).toEqual([plain((await text.textContent())!)]);
 
   await pressControl(page, button(page, "Done"));
   await expect(names(page)).toHaveCount(2);

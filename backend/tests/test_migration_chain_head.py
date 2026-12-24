@@ -73,7 +73,7 @@ IMPORTED_UPSTREAM_DIAMOND = {
     "0050_history_seed_authority": "0049_run_producer_fencing",
     "0051_merge_run_inputs_fencing": ("0049_run_inputs", "0050_history_seed_authority"),
 }
-HEAD = "0086_password_links"
+HEAD = "0087_administrator_sources"
 PUBLISHED_FIXTURES = [
     "release_39_ancestry.json",
     "release_43_ancestry.json",
@@ -105,7 +105,8 @@ def test_the_step_two_import_keeps_upstreams_diamond_on_the_appended_chain():
         assert len(revision) <= 32, "alembic_version.version_num is VARCHAR(32)"
     fresh = [step.revision.revision for step in script._upgrade_revs("head", "base")]
     assert fresh[-1] == HEAD
-    assert script.get_revision(HEAD).down_revision == "0085_account_work"
+    assert script.get_revision(HEAD).down_revision == "0086_password_links"
+    assert script.get_revision("0086_password_links").down_revision == "0085_account_work"
     assert script.get_revision("0085_account_work").down_revision == "0084_batch_item_stop"
     assert script.get_revision("0084_batch_item_stop").down_revision == "0083_held_while_off"
     assert script.get_revision("0083_held_while_off").down_revision == "0082_account_acts"

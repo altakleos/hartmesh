@@ -50,7 +50,7 @@ import re
 import time
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
@@ -82,6 +82,7 @@ class Replay:
     responses: dict
     binding: str
     round: int
+    sent: list = field(default_factory=list)  # Not empty once the answer was handed to the service, which may have acted on it.
 
 
 replaying: ContextVar[Replay | None] = ContextVar("deerflow_mcp_replaying", default=None)
@@ -473,6 +474,14 @@ async def _list_tools(connection: dict[str, Any], identity: types.Implementation
     return tools, sender.stateless, failure
 
 
+def _not_read(replay: Replay | None, failure: BaseException | None) -> None:
+    """A service that refuses the sign-in has not read the answer that came with it."""
+    from deerflow.mcp.service_connections import http_status_of
+
+    if replay is not None and failure is not None and http_status_of(failure) == 401:
+        replay.sent.clear()
+
+
 async def call_remote_tool(
     connection: dict[str, Any],
     name: str,
@@ -505,12 +514,19 @@ async def call_remote_tool(
         if form is None:
             raise ConnectionChangedError
     replay_round = replay.round if replay else 0
-    async with _session(connection, identity, init_timeout, server=server, tool=name, stateless=form, replay_round=replay_round) as sender:
-        extra = {"requestState": replay.state, "inputResponses": replay.responses} if replay is not None else {}
-        try:
-            answer = await sender.call(name, arguments, extra, input_schema)
-        except Exception as exc:  # Re-raised outside the session, as the adapter does.
-            failure = exc
+    try:
+        async with _session(connection, identity, init_timeout, server=server, tool=name, stateless=form, replay_round=replay_round) as sender:
+            extra = {"requestState": replay.state, "inputResponses": replay.responses} if replay is not None else {}
+            if replay is not None:
+                replay.sent.append(True)
+            try:
+                answer = await sender.call(name, arguments, extra, input_schema)
+            except Exception as exc:  # Re-raised outside the session, as the adapter does.
+                failure = exc
+    except Exception as exc:
+        _not_read(replay, exc)
+        raise
+    _not_read(replay, failure)
     answer_shape(server=server, tool=name, protocol=sender.protocol, answer=answer, failure=failure, omitted=omitted, output_schema=output_schema, replay_round=replay_round)
     if failure is not None:
         if replay is not None and isinstance(failure, McpError) and failure.error.code == _STATE_REFUSED:

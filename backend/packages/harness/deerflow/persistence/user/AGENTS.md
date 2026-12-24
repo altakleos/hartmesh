@@ -64,7 +64,7 @@ administrator, Space roles, identity, `disabled_identities` and `role_limits`,
 connect codes, person keys, Spaces by id, conversations (`threads_meta`),
 `users` by id, synths by id, a person's own connections and their grants,
 `scheduled_tasks` by id, `channel_connections` by id, hold records, access
-tokens, `password_links`. Schedules
+tokens, `password_links`, `administrator_sources`. Schedules
 come before the connections because a schedule's notice holds its schedule and
 then takes a bot's link, and whoever holds a link takes its connection. That holds
 only as long as a conversation with a synth has no schedule of its own. For the
@@ -172,6 +172,23 @@ password: whether, and that it is still the same, is decided under the lock.
 
 A new access token outlives its session, so creating one holds the `users` row
 (`hold_account`) and resolves the session again before it stores anything.
+
+`account_rules.settle_role` is the only writer of `users.system_role` and of
+`administrator_sources`, which says where an administrator's role comes from:
+`provider`, `here` or `start`. Any source makes an administrator; a limit ends them
+all, and lifting it gives none back. An earlier Gateway writes the role alone: the
+next write brings the sources into line with it.
+`tests/test_administrator_sources.py` finds a second writer.
+`app/gateway/auth/administrators.py` gives and ends the role; the page offers
+what its two `why_not_` rules allow, and the act asks them again. Sessions go on:
+requests look up the stored role. `people_page.ADMINISTRATORS_READY` opens all of this.
+`record_sign_in` also reads `admin_emails` each time, under its locks and for
+the address the account then holds; an empty list says nothing. `account_rules.sources_now`
+then answers `start` in place of `provider`, for the page and its acts, and
+stores nothing. A claim (`access_roles`)
+leaves the other sources without effect. Never pass the stored role as what a sign-in says.
+`accounts make-administrator` writes `here` with the operator as its maker, also before a
+first sign-in, and ends an unused link; `accounts list` has them as `administrator_sources`.
 
 `installation_facts.administrator_existed` closes `/initialize` for good. Every
 write that stores or takes away the administrator role calls

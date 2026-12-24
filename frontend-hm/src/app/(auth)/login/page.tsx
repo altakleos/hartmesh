@@ -275,7 +275,12 @@ export default function LoginPage() {
           </Link>
         </div>
       )}
-      {currentRefusal && <SignInNotice message={copy[currentRefusal]} />}
+      {currentRefusal && (
+        <SignInNotice
+          message={copy[currentRefusal]}
+          refusal={currentRefusal !== "newLink"}
+        />
+      )}
       {signOnOnly && !!providers?.length && (
         <p className="text-[15px]">{copy.companyAccount}</p>
       )}

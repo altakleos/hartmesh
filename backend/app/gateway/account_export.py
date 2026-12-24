@@ -192,7 +192,25 @@ async def password_links_export_document(user_id: str) -> list[dict[str, Any]] |
     columns = [column for column in PasswordLinkRow.__table__.c if column.name != "key_hash"]
     async with sessions() as session:
         rows = (await session.execute(select(*columns).where(PasswordLinkRow.account_id == user_id).order_by(PasswordLinkRow.made_at, PasswordLinkRow.id))).mappings().all()
+    return _plain_rows(rows)
 
+
+async def administrator_sources_export_document(user_id: str) -> list[dict[str, Any]] | None:
+    """Where the person's administrator role comes from; ``None`` for somebody without it."""
+    from sqlalchemy import select
+
+    from deerflow.persistence.engine import get_session_factory
+    from deerflow.persistence.user.administrator_source import AdministratorSourceRow
+
+    sessions = get_session_factory()
+    if sessions is None:
+        return None
+    async with sessions() as session:
+        rows = (await session.execute(select(*AdministratorSourceRow.__table__.c).where(AdministratorSourceRow.account_id == user_id).order_by(AdministratorSourceRow.source))).mappings().all()
+    return _plain_rows(rows)
+
+
+def _plain_rows(rows: Any) -> list[dict[str, Any]] | None:
     def plain(value: Any) -> Any:
         if isinstance(value, datetime) and value.tzinfo is None:
             value = value.replace(tzinfo=UTC)
@@ -707,6 +725,8 @@ def _readme(manifest: dict[str, Any], *, own_files: int, own_bytes: int, has: di
         lines.append("- `service-questions.json`: the questions connected services asked you in conversations, and your answers.")
     if has.get("links"):
         lines.append("- `password-links.json`: when you were given a link to choose your password, and when it was used. It holds no link.")
+    if has.get("administrator"):
+        lines.append("- `administrator-role.json`: where your administrator role comes from.")
     lines += ["", "This is a readable export, not an automatic restore format. Work changed during preparation may reflect different moments; skipped files are listed below."]
     lines += ["", "## Conversations", ""]
     if not manifest["conversations"]:
@@ -1364,6 +1384,9 @@ class AccountExportService:
             links = await password_links_export_document(user_id)
             if links is not None:
                 written.append(await self._off_loop(job, parts.add_bytes, "password-links.json", _json(links)))
+            administrator = await administrator_sources_export_document(user_id)
+            if administrator is not None:
+                written.append(await self._off_loop(job, parts.add_bytes, "administrator-role.json", _json(administrator)))
             memory = await self._memory(user_id, None, skipped)
             if memory is not None:
                 written.append(await self._off_loop(job, parts.add_bytes, "memory.json", _json(memory)))
@@ -1413,6 +1436,7 @@ class AccountExportService:
                     "telegram": telegram is not None,
                     "questions": questions is not None,
                     "links": links is not None,
+                    "administrator": administrator is not None,
                 },
             )
             written.append(await self._off_loop(job, parts.add_bytes, README_NAME, readme))

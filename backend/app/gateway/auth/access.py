@@ -16,6 +16,7 @@ from typing import Any
 
 from fastapi import HTTPException, status
 
+from app.gateway.auth.account_rules import on_list
 from app.gateway.auth.oidc import OIDCIdentity
 from deerflow.config.auth_config import OIDCProviderConfig
 
@@ -113,8 +114,7 @@ def role_for(provider_config: OIDCProviderConfig, admitted: frozenset[str] | Non
     if provider_config.access_roles:
         roles = {provider_config.access_roles[value] for value in (admitted or ()) if value in provider_config.access_roles}
         return "admin" if "admin" in roles else "user"
-    lowered = email.lower()
-    return "admin" if any(candidate.lower() == lowered for candidate in provider_config.admin_emails) else "user"
+    return "admin" if on_list(provider_config.admin_emails, email) else "user"
 
 
 def refuse_turned_off(provider_config: OIDCProviderConfig, identity: OIDCIdentity) -> AccessRefused:

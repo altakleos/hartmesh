@@ -46,8 +46,11 @@ async def test_a_command_stops_at_the_last_one_and_changes_nothing(installation,
         await _run(installation, command, "bo")
     assert str(refused.value) == "last_administrator" and "--allow-no-administrator" in refused.value.note
     assert await _facts(installation) == before
+    sessions = (await installation.users.get_user_by_email("bo@example.com")).token_version
     done = await _run(installation, command, "bo", allow_no_administrator=True)
     assert done["returncode"] == 0 and done["verdict"] in ("disabled", "limited")
+    bo = await installation.users.get_user_by_email("bo@example.com")
+    assert bo.token_version > sessions and (bo.disabled_at is not None if command == "disable" else bo.system_role == "user")
 
 
 @pytest.mark.asyncio
@@ -61,6 +64,21 @@ async def test_a_command_for_everybody_leaves_one_and_says_so(installation):
         last = document["identities"][-1]
         assert (last["error"], last["verdict"], last["returncode"]) == ("last_administrator", "refused", 1) and last["note"]
         assert document["totals"]["verdicts"][off] == 2
+
+
+@pytest.mark.asyncio
+async def test_who_is_off_is_limited_only_with_the_flag_while_nobody_else_could_administer(installation):
+    await _add(installation, "ana")
+    await _add(installation, "bo")
+    await _run(installation, "disable", "ana")
+    assert (await _run(installation, "limit-role", "ana"))["verdict"] == "limited", "bo is still there"
+    await _run(installation, "disable", "bo", allow_no_administrator=True)
+    before = await _facts(installation)
+    with pytest.raises(CommandError, match="^last_administrator$"):
+        await _run(installation, "limit-role", "bo")
+    assert await _facts(installation) == before
+    assert (await _run(installation, "limit-role", "bo", allow_no_administrator=True))["verdict"] == "limited"
+    assert (await _run(installation, "limit-role", "bo"))["returncode"] == 0, "the same limit again takes nothing more"
 
 
 @pytest.mark.asyncio

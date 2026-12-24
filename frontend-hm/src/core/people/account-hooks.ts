@@ -11,9 +11,11 @@ import {
   type AccountRefusal,
   type Accounts,
   AccountRefused,
+  type Change,
   type Deleted,
   carryOut,
   readAccounts,
+  ROLE_ACTS,
 } from "./accounts";
 import { addPerson, type LinkOutcome, type MadeLink, makeLink } from "./links";
 
@@ -36,10 +38,17 @@ export type Told = {
   unused: boolean;
 };
 
-/** Differs once somebody changed whether the account works, or is there. */
-const stamp = (person?: Account | Deleted) =>
+/**
+ * Differs once somebody changed what the act is about: the role, or whether the
+ * account works, or is there.
+ */
+const stamp = (act: Act, person?: Account | Deleted) =>
   person && "state" in person
-    ? JSON.stringify([person.state, person.last_change])
+    ? JSON.stringify(
+        ROLE_ACTS.some((one) => one === act)
+          ? person.administrator
+          : [person.state, person.last_change],
+      )
     : person?.id;
 
 const toldOf = (act: Act, person: Account | Deleted): Told | null =>
@@ -102,7 +111,7 @@ export function useAccounts() {
         if (
           sent?.lost &&
           sent === open.current &&
-          (accounts.act?.done || stamp(now) !== sent.before)
+          (accounts.act?.done || stamp(sent.act, now) !== sent.before)
         ) {
           open.current = null;
           setProblem(null);
@@ -142,21 +151,17 @@ export function useAccounts() {
   }, [barred, refreshUser]);
 
   /** Whether it is done. What stands against it is in `problem`. */
-  async function carry(
-    person: Account | Deleted,
-    act: Act,
-    change?: { name: string | null },
-  ) {
+  async function carry(person: Account | Deleted, act: Act, change?: Change) {
     if (busy) return false;
     const { id } = person;
-    const name = change?.name;
+    const name = change && "name" in change ? change.name : undefined;
     const last = open.current;
     const actId =
       last?.id === id && last.act === act && last.name === name
         ? last.actId
         : crypto.randomUUID();
     const tells = toldOf(act, person);
-    const sent = { id, act, actId, name, before: stamp(person), tells };
+    const sent = { id, act, actId, name, before: stamp(act, person), tells };
     open.current = sent;
     setBusy(true);
     setProblem(null);

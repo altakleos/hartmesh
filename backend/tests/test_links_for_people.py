@@ -91,7 +91,7 @@ async def test_somebody_is_added_with_a_link_and_gets_in(page, casey, everything
         assert (await _choose(sam, said["key"])).status_code == 200
         assert (await sam.get("/api/v1/auth/me")).json()["name"] == "Sam Example"
     person = await page.person(casey, said["id"])
-    assert (person["link"], person["group"], person["may"]) == (None, "on", ["turn_off", "new_link", "change_name"])
+    assert (person["link"], person["group"], person["may"]) == (None, "on", ["turn_off", "new_link", "change_name", "make_administrator"])
     acts = json.dumps(await page.installation.rows("account_acts"), default=str)
     assert [word for word in (said["key"], "Sam", "sam@") if word in acts] == []
     assert not [line for line in everything_said if said["key"] in line]

@@ -143,6 +143,7 @@ function LetIn({
     onClose: close,
     busy,
     returnFocus,
+    narrow: true,
     // Its button goes, so the focus starts at the title again.
     view: why ?? "question",
   };

@@ -18,6 +18,7 @@ from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.config.subagent_batches_config import SubagentBatchesConfig
 from deerflow.config.subagent_runtime_config import SubagentRuntimeConfig
 from deerflow.persistence.user.access import AccountActRow, DisabledIdentityRow, InstallationFactRow, RoleLimitRow
+from deerflow.persistence.user.administrator_source import AdministratorSourceRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.persistence.user.password_link import PasswordLinkRow
 from deerflow.subagents.batch_service import SubagentBatchService
@@ -36,7 +37,8 @@ async def test_batch_owner_lookup_does_not_block_the_host_loop(tmp_path, monkeyp
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/users.db")
     try:
         async with engine.begin() as connection:
-            await connection.run_sync(lambda sync: UserRow.metadata.create_all(sync, tables=[row.__table__ for row in (UserRow, PasswordLinkRow, AccountActRow, InstallationFactRow, DisabledIdentityRow, RoleLimitRow)]))
+            rows = (UserRow, AdministratorSourceRow, PasswordLinkRow, AccountActRow, InstallationFactRow, DisabledIdentityRow, RoleLimitRow)
+            await connection.run_sync(lambda sync: UserRow.metadata.create_all(sync, tables=[row.__table__ for row in rows]))
             await create_synth_tables(connection)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         repo = SQLiteUserRepository(sessions)
